@@ -86,6 +86,7 @@ import ManageSearchRoundedIcon from '@mui/icons-material/ManageSearchRounded';
 import StorageRoundedIcon from '@mui/icons-material/StorageRounded';
 import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
 import AccountBalanceWalletRoundedIcon from '@mui/icons-material/AccountBalanceWalletRounded';
+import StarRateRoundedIcon from '@mui/icons-material/StarRateRounded';
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded';
 import PercentRoundedIcon from '@mui/icons-material/PercentRounded';
 import HandshakeRoundedIcon from '@mui/icons-material/HandshakeRounded';
@@ -232,6 +233,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon /> },
       { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true },
       { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> },
+      { to: '/sale-assessments', label: 'Sale Assessment', icon: <StarRateRoundedIcon /> },
     ] },
     { key: 'agencies', label: 'Agency', items: [
       { to: '/agencies', label: 'Agencies', icon: <StorefrontRoundedIcon /> },

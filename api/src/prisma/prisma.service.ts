@@ -2461,6 +2461,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }
     this.logger.log('Seller name links ready');
     await this.ensureMangoSales();
+    await this.ensureSaleAssessments();
   }
 
   /**
@@ -2510,6 +2511,67 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`mango sales: ${(e as Error).message}`));
     }
     this.logger.log('Mango sales table ready');
+  }
+
+  /**
+   * Sale Assessment (FRS 2026-10-19, FR-02/FR-03).
+   *
+   * A rating of a Customer or an AGENCY — not of a person at an agency, because the database holds
+   * none: an Agency row has one free-text contact name and a count of agents, so there was no id
+   * for a rating to hang on (the owner chose the agency on 2026-10-19).
+   *
+   * Complaints are NOT created here. They live on `help_requests`, which already carries category,
+   * priority, SLA, assignment and an event trail; a second complaint table would have split one
+   * story across two places.
+   */
+  private async ensureSaleAssessments() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "sale_assessments" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "subject_type" TEXT NOT NULL,
+        "subject_id" TEXT NOT NULL,
+        "subject_name" TEXT,
+        "sale_owner_id" TEXT NOT NULL,
+        "assessed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "category" TEXT NOT NULL,
+        "rating" INTEGER NOT NULL,
+        "comments" TEXT,
+        "project_id" TEXT,
+        "booking_id" TEXT,
+        "lead_id" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'draft',
+        "reviewed_by_id" TEXT,
+        "reviewed_at" TIMESTAMP(3),
+        "review_note" TEXT,
+        "created_by_id" TEXT,
+        "updated_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      // the rating is checked in the rules too; the column refuses it as well, because a figure
+      // people are judged on should not depend on one layer being correct
+      `ALTER TABLE "sale_assessments" DROP CONSTRAINT IF EXISTS "sale_assessments_rating_check"`,
+      `ALTER TABLE "sale_assessments" ADD CONSTRAINT "sale_assessments_rating_check" CHECK ("rating" BETWEEN 1 AND 5)`,
+      `CREATE INDEX IF NOT EXISTS "sale_assessments_subject_idx" ON "sale_assessments"("subject_type","subject_id")`,
+      `CREATE INDEX IF NOT EXISTS "sale_assessments_sale_owner_idx" ON "sale_assessments"("sale_owner_id")`,
+      `CREATE INDEX IF NOT EXISTS "sale_assessments_status_idx" ON "sale_assessments"("status","assessed_at")`,
+
+      `CREATE TABLE IF NOT EXISTS "assessment_categories" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "key" TEXT NOT NULL,
+        "label" TEXT NOT NULL,
+        "applies_to" TEXT NOT NULL DEFAULT 'both',
+        "sort_order" INTEGER NOT NULL DEFAULT 100,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "assessment_categories_key_key" ON "assessment_categories"("key")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`sale assessments: ${(e as Error).message}`));
+    }
+    this.logger.log('Sale assessment tables ready');
   }
 
   /**

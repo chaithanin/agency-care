@@ -296,7 +296,8 @@ describe('the screen shows it, for the selected agency only', () => {
 describe('attachments on the request', () => {
   it('the advertising request is attachable through the shared store', () => {
     expect(SRC('attachments', 'attachments.rules.ts')).toContain("'advertising_request',");
-    expect(WEB('components', 'Attachments.tsx')).toContain("| 'advertising_request';");
+    // not pinned as the LAST entry any more: the assessment FRS added two kinds after it
+    expect(WEB('components', 'Attachments.tsx')).toContain("| 'advertising_request'");
   });
 
   it('the shared component is what renders it - not a second uploader', () => {
