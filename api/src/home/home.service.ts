@@ -4,7 +4,7 @@ import { RequestUser } from '../common/current-user.decorator';
 import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rules';
 import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
-import { checkinGpsLabel, officeVisitPurposeLabel } from './feed.rules';
+import { checkinGpsLabel, officeVisitPurposeLabel, photoUrls } from './feed.rules';
 
 const DAY = 86400000;
 
@@ -179,16 +179,18 @@ export class HomeService {
       const saleMap = new Map(sales.map((s) => [s.id, s.name]));
       const salePhoto = new Map(sales.map((s) => [s.id, s.photoUrl]));
       for (const o of ovs as any[]) {
-        const photoCount = Array.isArray(o.photos) ? o.photos.length : 0;
+        const photos = photoUrls(o.photos);
         posts.push({
           id: `ov-${o.id}`, type: 'office_visit', occurredAt: o.visitAt,
           actor: o.saleId ? saleMap.get(o.saleId) : undefined,
           actorPhoto: o.saleId ? salePhoto.get(o.saleId) ?? null : null,
           title: `Office visit · ${officeVisitPurposeLabel(o.purpose) || '—'}`,
           customerName: o.customerName ?? (o.agencyId ? agMap.get(o.agencyId) : '') ?? '',
-          description: [o.agencyId ? agMap.get(o.agencyId) : null, o.note, photoCount ? `📷 ${photoCount} photos` : null].filter(Boolean).join(' · '),
+          // the photos themselves go in the feed now, so the description no longer counts them
+          description: [o.agencyId ? agMap.get(o.agencyId) : null, o.note].filter(Boolean).join(' · '),
           status: o.status,
-          photoCount,
+          photos,
+          photoCount: photos.length,
         });
       }
     }
@@ -233,9 +235,11 @@ export class HomeService {
         include: {
           employee: { select: { name: true, user: { select: { photoUrl: true } } } },
           visitPlan: { include: { agency: { select: { name: true } } } },
+          photos: { select: { url: true }, orderBy: { takenAt: 'asc' } },
         },
       }).catch(() => [] as any[]);
       for (const c of checkins as any[]) {
+        const photos = photoUrls(c.photos);
         posts.push({
           id: `ci-${c.id}`, type: 'visit', occurredAt: c.checkinAt,
           actor: c.employee?.name,
@@ -244,6 +248,8 @@ export class HomeService {
           customerName: c.visitPlan?.agency?.name ?? '',
           description: `${c.distanceMeters ?? '?'} m · ${c.gpsStatus ?? ''}`,
           status: 'done',
+          photos,
+          photoCount: photos.length,
         });
       }
     }
@@ -716,9 +722,10 @@ export class HomeService {
           o.agencyId ? this.prisma.agency.findUnique({ where: { id: o.agencyId }, select: { name: true, code: true } }).catch(() => null) : null,
           o.saleId ? this.prisma.user.findUnique({ where: { id: o.saleId }, select: { name: true, photoUrl: true } }).catch(() => null) : null,
         ]);
-        const photoCount = Array.isArray(o.photos) ? o.photos.length : 0;
+        const ovPhotos = photoUrls(o.photos);
         return {
           kind: 'office_visit',
+          photos: ovPhotos,
           title: `Office visit · ${officeVisitPurposeLabel(o.purpose) || '—'}`,
           actor: ovSale?.name,
           actorPhoto: ovSale?.photoUrl ?? null,
@@ -740,7 +747,7 @@ export class HomeService {
             ...(o.result ? { Result: o.result } : {}),
             ...(o.nextAction ? { 'Next action': o.nextAction } : {}),
             ...(o.nextVisitDate ? { 'Next visit': o.nextVisitDate.toISOString().slice(0, 10) } : {}),
-            Photos: String(photoCount),
+            Photos: ovPhotos.length ? String(ovPhotos.length) : 'None',
           },
         };
       },
@@ -752,11 +759,13 @@ export class HomeService {
             contactName: true, contactPosition: true, contactPhone: true,
             employee: { select: { name: true, user: { select: { photoUrl: true } } } },
             visitPlan: { select: { planDate: true, status: true, actionType: true,
-              agency: { select: { name: true, code: true } } } } },
+              agency: { select: { name: true, code: true } } } },
+            photos: { select: { url: true }, orderBy: { takenAt: 'asc' } } },
         });
         if (!c) return null;
         return {
           kind: 'checkin',
+          photos: photoUrls(c.photos),
           title: 'Site Visit check-in',
           actor: c.employee?.name,
           actorPhoto: c.employee?.user?.photoUrl ?? null,
