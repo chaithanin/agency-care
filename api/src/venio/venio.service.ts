@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   missingVenioConfig, venioAuthError, venioConfigError, venioConfigured,
 } from './venio.rules';
+import { planCustomerImport, planSummary } from './venio-import.rules';
 
 // Venio CRM (GoFive) API — OAuth2 client credentials + Azure APIM subscription key
 const TOKEN_URL = process.env.VENIO_TOKEN_URL || 'https://login.gofive.co.th/connect/token';
@@ -519,57 +520,65 @@ export class VenioService {
     return [...byId.values()];
   }
 
-  // Import ลูกค้า Venio → Agency (upsert ตาม code — idempotent)
-  async importCustomers() {
+  /**
+   * Import Venio customers as agencies.
+   *
+   * It fills in what is empty and never writes over what a person put there. The version this
+   * replaced stamped `remark` with `venioId:...` on every agency whose code matched, which on
+   * production would have destroyed 191 hand-written notes and reset 91 real `source` values.
+   * Venio's id goes in `venioCode`, the column that exists for it.
+   *
+   * `dryRun` returns the same plan without writing anything.
+   */
+  async importCustomers(dryRun = false) {
     if (!venioConfigured(process.env)) {
       throw new ServiceUnavailableException(venioConfigError(missingVenioConfig(process.env)));
     }
     const customers = await this.fetchAllCustomers();
-    this.logger.log(`Venio: fetched ${customers.length} customers, importing…`);
+    const agencies = await this.prisma.agency.findMany({
+      select: { id: true, code: true, name: true, venioCode: true, source: true, remark: true },
+    });
+    const plan = planCustomerImport(customers, agencies);
+    const summary = planSummary(plan);
 
-    // รหัส agency ที่มีอยู่แล้ว (สำหรับนับ created/updated)
-    const existingCodes = new Set(
-      (await this.prisma.agency.findMany({ select: { code: true } })).map((a) => a.code),
-    );
+    if (dryRun) {
+      this.logger.log(`Venio customer import (dry run) — ${JSON.stringify(summary)}`);
+      return { dryRun: true, ...summary, plan };
+    }
 
-    let created = 0;
-    let updated = 0;
-    let skipped = 0;
-    for (const c of customers) {
-      const code = (c.customerCode || '').trim();
-      const name = (c.customerName || '').trim();
-      if (!code || !name) {
-        skipped++;
-        continue;
-      }
-      const isNew = !existingCodes.has(code);
-      const remark = `venioId:${c.customerId};venioType:${c.customerType ?? ''}`;
+    let created = 0, linked = 0, failed = 0;
+    for (const row of plan.create) {
       try {
-        await this.prisma.agency.upsert({
-          where: { code },
-          create: { code, name, source: 'venio', remark },
-          update: { name, source: 'venio', remark },
+        await this.prisma.agency.create({
+          data: {
+            code: row.venioCode, name: row.venioName,
+            source: 'venio', venioCode: row.venioCode,
+          },
         });
-        if (isNew) {
-          created++;
-          existingCodes.add(code);
-        } else {
-          updated++;
-        }
+        created++;
       } catch (e) {
-        this.logger.warn(`Venio upsert failed for ${code}: ${String(e).slice(0, 120)}`);
-        skipped++;
+        this.logger.warn(`Venio create failed for ${row.venioCode}: ${String(e).slice(0, 120)}`);
+        failed++;
+      }
+    }
+    for (const row of plan.link) {
+      try {
+        // the one field this import writes on an agency that already exists
+        await this.prisma.agency.update({
+          where: { id: row.agencyId }, data: { venioCode: row.venioCode },
+        });
+        linked++;
+      } catch (e) {
+        this.logger.warn(`Venio link failed for ${row.venioCode}: ${String(e).slice(0, 120)}`);
+        failed++;
       }
     }
 
-    const total = await this.prisma.agency.count();
-    this.logger.log(`Venio import done — created ${created}, updated ${updated}, skipped ${skipped}`);
-    return {
-      fetched: customers.length,
-      created,
-      updated,
-      skipped,
-      totalAgencies: total,
-    };
+    const totalAgencies = await this.prisma.agency.count();
+    this.logger.log(
+      `Venio customer import — created ${created}, linked ${linked}, `
+      + `already linked ${summary.alreadyLinked}, skipped ${summary.skipped}, failed ${failed}`,
+    );
+    return { dryRun: false, ...summary, created, linked, failed, totalAgencies };
   }
 }
