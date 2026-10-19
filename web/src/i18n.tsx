@@ -5,6 +5,8 @@ export type Lang = 'th' | 'en';
 const dict: Record<Lang, Record<string, string>> = {
   th: {
     'app.name': 'Agency Care',
+    'nav.searchMenu': 'ค้นหาเมนู',
+    'nav.searchNone': 'ไม่พบเมนูที่ตรงกับคำค้น',
     'nav.dashboard': 'แดชบอร์ด',
     'nav.agency': 'Agency',
     'nav.employees': 'พนักงาน',
@@ -503,6 +505,8 @@ const dict: Record<Lang, Record<string, string>> = {
   },
   en: {
     'app.name': 'Agency Care',
+    'nav.searchMenu': 'Search the menu',
+    'nav.searchNone': 'No menu entry matches that.',
     'nav.dashboard': 'Dashboard',
     'nav.agency': 'Agencies',
     'nav.employees': 'Staff',
