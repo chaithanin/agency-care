@@ -183,7 +183,7 @@ export default function RequestHelpDialog({
               {categories.map((c) => <MenuItem key={c} value={c}>{CATEGORY_LABEL[c] ?? c}</MenuItem>)}
             </TextField>
             <TextField select fullWidth size="small" label="Priority" value={priority} onChange={(e) => setPriority(e.target.value)}
-              helperText={`Respond within ${PRIORITY_SLA[priority]}`}>
+              helperText={`Respond within ${PRIORITY_SLA[priority]} of being raised — clock time, not working hours`}>
               <MenuItem value="low">Low</MenuItem>
               <MenuItem value="normal">Normal</MenuItem>
               <MenuItem value="high">High</MenuItem>
