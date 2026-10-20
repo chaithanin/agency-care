@@ -235,7 +235,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     // to Visits, and each original page is still reachable with `?legacy=1`.
     { key: 'overview', label: 'Overview', items: [
       { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
-    { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
+      { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
       { to: '/dashboard', label: 'Dashboard', icon: <DashboardRoundedIcon /> },
       // Management อยู่ใต้ Dashboard และเห็นเฉพาะ Businessman
       ...(isBusinessman
@@ -282,7 +282,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'work', label: 'Requests & Documents', items: [
       { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
-      { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
+      // Employee Chat lives under Overview, beside Home — it was listed here as well, so the same
+      // entry appeared twice in one menu (owner's call, 2026-10-20: keep the Overview one).
       { to: '/advertising', label: 'Advertising Requests', icon: <CampaignRoundedIcon /> },
       { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
       { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
@@ -348,6 +349,9 @@ export default function Layout({ children }: { children: ReactNode }) {
   ];
   const salesNav = [
     { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
+    // Internal chat is for every employee. It was only in the manager menu, so the people it was
+    // built for could reach it by typing the URL and no other way.
+    { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
@@ -373,6 +377,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   // HR / Marketing — office roles: announcements + help desk, not the field tools
   const staffNav = [
     { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
+    { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
