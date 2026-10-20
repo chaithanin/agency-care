@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common
 import { LeaveService } from './leave.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+import { can, ADMIN_OR_CLOSER_ROLES } from '../common/role-access';
 
 @Controller('leave')
 export class LeaveController {
@@ -23,7 +24,9 @@ export class LeaveController {
     @Query('month') month?: string,
     @Query('employeeId') employeeId?: string,
   ) {
-    const isManager = ['admin', 'super_admin', 'closer'].includes(user.activeRole);
+    // `manager` was missing from this list entirely, so a manager could never see the team's
+    // leave - and reading activeRole alone refused anyone whose switcher sat at sales.
+    const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
     return this.service.list({
       employeeId: isManager ? employeeId : user.employeeId,
       status,

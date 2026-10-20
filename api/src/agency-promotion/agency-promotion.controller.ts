@@ -8,6 +8,7 @@ import {
   CreatePromotionDto, DuplicatePromotionDto, ListQueryDto, TemplateDto,
   TermsTemplateDto, UpdatePromotionDto,
 } from './dto';
+import { effectiveRole } from '../common/role-access';
 
 type ReqUser = {
   user: { id: string; name?: string; activeRole?: string; role?: string };
@@ -18,12 +19,12 @@ type ReqUser = {
 export class AgencyPromotionController {
   constructor(private readonly svc: AgencyPromotionService) {}
 
-  /** สิทธิ์ตัดสินจาก activeRole (role ที่สลับอยู่) ไม่ใช่ role ในโปรไฟล์ */
+  /** The more privileged of the two roles - the switcher is a view, not a way to drop rights. */
   private actor(req: ReqUser): Actor {
     return {
       id: req.user.id,
       name: req.user.name,
-      role: req.user.activeRole ?? req.user.role ?? 'sales',
+      role: effectiveRole(req.user),
     };
   }
 
