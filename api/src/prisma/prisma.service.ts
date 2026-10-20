@@ -2475,10 +2475,23 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    * than what is still wrong.
    */
   private async ensureOfficeVisitProblemHelp() {
-    await this.$executeRawUnsafe(
+    const stmts = [
       `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "problem_help" TEXT`,
-    ).catch((e) => this.logger.warn(`office visit problem_help: ${(e as Error).message}`));
-    this.logger.log('Office visit problem/help column ready');
+      // The next plan, followed through: when it is meant to happen and where it has got to.
+      // `next_visit_date` already held the date — it was only ever labelled "Next Appointment"
+      // on the form and shown nowhere, so no data moves.
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "next_plan_status" TEXT`,
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "closer_id" TEXT`,
+      // four words or nothing — a status outside the list is a typo, not a state
+      `ALTER TABLE "office_visits" DROP CONSTRAINT IF EXISTS "office_visits_next_plan_status_check"`,
+      `ALTER TABLE "office_visits" ADD CONSTRAINT "office_visits_next_plan_status_check" CHECK ("next_plan_status" IS NULL OR "next_plan_status" IN ('planned','in_progress','done','cancelled'))`,
+      `CREATE INDEX IF NOT EXISTS "office_visits_closer_idx" ON "office_visits"("closer_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql)
+        .catch((e) => this.logger.warn(`office visit columns: ${(e as Error).message}`));
+    }
+    this.logger.log('Office visit problem/help, next plan status and closer ready');
   }
 
   /**

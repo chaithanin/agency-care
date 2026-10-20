@@ -2723,7 +2723,9 @@ model OfficeVisit {
   result         String? // ผลลัพธ์
   nextAction     String?   @map("next_action") // แผนครั้งถัดไป — สิ่งที่ตั้งใจจะทำต่อ (ไม่ใช่ผลของวันนี้)
   problemHelp    String?   @map("problem_help") // ปัญหาที่พบ / เรื่องที่ต้องการให้ช่วย
-  nextVisitDate  DateTime? @map("next_visit_date") @db.Date
+  nextVisitDate  DateTime? @map("next_visit_date") @db.Date // Next Plan Date — วันที่จะทำแผนครั้งถัดไป
+  nextPlanStatus String?   @map("next_plan_status") // planned|in_progress|done|cancelled
+  closerId       String?   @map("closer_id") // User — closer ที่ร่วมงานนี้
   status         String    @default("checked_in") // checked_in|completed
   discussionTopics String[] @default([]) @map("discussion_topics") // CRM 360 Discussion insight — Price|Promotion|Payment plan|Unit selection|Investment|Site visit|Booking|Competitor|...
   customerKind      String? @map("customer_kind")       // CRM 360 visitor flow — new|existing (Customer visit type)

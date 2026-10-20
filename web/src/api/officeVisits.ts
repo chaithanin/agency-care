@@ -21,6 +21,12 @@ export interface OfficeVisit {
   result?: string | null;
   nextAction?: string | null;
   problemHelp?: string | null;
+  nextPlanStatus?: string | null;
+  closerId?: string | null;
+  closerName?: string | null;
+  agencyStaffId?: string | null;
+  agencyStaffName?: string | null;
+  agencyStaffPosition?: string | null;
   nextVisitDate?: string | null;
   status: string;
   discussionTopics?: string[];
@@ -58,6 +64,10 @@ export interface OfficeVisitInput {
   result?: string;
   nextAction?: string;
   problemHelp?: string;
+  nextPlanStatus?: string;
+  // null clears the choice; undefined leaves whatever is stored alone
+  closerId?: string | null;
+  agencyStaffId?: string | null;
   nextVisitDate?: string;
   reportStatus?: string;
   status?: string;
@@ -178,3 +188,19 @@ export const officeVisitsApi = {
       .then((r) => r.data);
   },
 };
+
+/**
+ * Where the next plan has got to. Four words or nothing - the server refuses anything else, and a
+ * status that can be free text stops being a status the first time somebody types a sentence.
+ */
+export const NEXT_PLAN_STATUSES = [
+  { key: 'planned', label: 'Planned' },
+  { key: 'in_progress', label: 'In progress' },
+  { key: 'done', label: 'Done' },
+  { key: 'cancelled', label: 'Cancelled' },
+] as const;
+
+export function nextPlanStatusLabel(k?: string | null): string {
+  if (!k) return '-';
+  return NEXT_PLAN_STATUSES.find((s) => s.key === k)?.label ?? k;
+}
