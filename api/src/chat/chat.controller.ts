@@ -41,6 +41,15 @@ export class ChatController {
     return this.chat.listConversations(user.id);
   }
 
+  /**
+   * Search every conversation this person belongs to — the question somebody actually asks, which
+   * the per-conversation search could not answer. Membership is the access rule; see the service.
+   */
+  @Get('search')
+  search(@CurrentUser() user: any, @Query('q') q = '', @Query('limit') limit?: string) {
+    return this.chat.searchMessages(user.id, q, Number(limit) || 30);
+  }
+
   @Post('conversations/direct')
   direct(@CurrentUser() user: any, @Body() body: { targetUserId?: string }) {
     if (!body?.targetUserId) throw new BadRequestException('targetUserId is required');

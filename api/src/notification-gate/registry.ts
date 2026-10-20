@@ -37,12 +37,12 @@ export const CHANNEL_SWITCH_KEY: Record<Channel, string> = {
 export type Section =
   | 'Appointments' | 'Planning & Visits' | 'Sales & Leads' | 'Deals & Payments' | 'Tasks & Approvals'
   | 'Inventory & PR' | 'Construction' | 'Promotions & Marketing' | 'Training' | 'Announcements & Broadcasts'
-  | 'Help Requests' | 'Regulations' | 'To Agencies';
+  | 'Help Requests' | 'Regulations' | 'To Agencies' | 'Internal Chat';
 
 export const SECTIONS: Section[] = [
   'Appointments', 'Planning & Visits', 'Sales & Leads', 'Deals & Payments', 'Tasks & Approvals', 'Inventory & PR',
   'Construction', 'Promotions & Marketing', 'Training', 'Announcements & Broadcasts', 'Help Requests', 'Regulations',
-  'To Agencies',
+  'To Agencies', 'Internal Chat',
 ];
 
 export interface NotificationDef {
@@ -180,6 +180,12 @@ export const NOTIFICATIONS: NotificationDef[] = [
   auto({ key: 'attempt_passed', section: 'Training', label: 'Course Passed', when: 'When a test is passed', to: 'Learner · Assigner', channels: ['In-app'], description: 'Test result' }),
   auto({ key: 'attempt_failed', section: 'Training', label: 'Course Not Passed', when: 'When a test is failed', to: 'Learner · Assigner', channels: ['In-app'], description: 'Test result' }),
   auto({ key: 'certificate_issued', section: 'Training', label: 'Certificate Issued', when: 'When a certificate is issued', to: 'Learner', channels: ['In-app'], description: 'A certificate is ready' }),
+
+  // ── Internal Chat ───────────────────────────────────────────────────────────
+  // Staff messaging each other inside Agency Care. The switch here is the administrator's; each
+  // person can also mute a single conversation from the conversation itself, and that is a
+  // separate decision — either one off means no bell entry.
+  auto({ key: 'chat_message', section: 'Internal Chat', label: 'New Employee Chat Message', when: 'When a colleague writes to you', to: 'The other members of the conversation', channels: ['In-app'], description: 'The bell entry for a message in Chat. It never carries the message to LINE or email — internal chat stays inside Agency Care.' }),
 
   // ── Announcements & Broadcasts ──────────────────────────────────────────────
   manual({ key: 'announcement_published', section: 'Announcements & Broadcasts', label: 'Announcement', when: 'When someone publishes one (now or scheduled)', to: 'Announcement audience', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Sent when a person publishes it' }),

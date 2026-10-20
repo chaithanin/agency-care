@@ -26,6 +26,13 @@ type Conversation = {
   id: string; type: string; title?: string | null; members: Person[];
   lastMessage?: Message | null; lastMessageAt?: string | null;
   notificationEnabled?: boolean;
+  /** Messages somebody else sent since you last read this conversation. */
+  unreadCount?: number;
+};
+/** A hit from the search that looks across every conversation, not only the open one. */
+type SearchHit = Message & {
+  conversationId: string;
+  conversation: { id: string; type: string; title?: string | null; members: { user: Person }[] };
 };
 
 const initials = (name = '') => name.split(/\s+/).slice(0, 2).map((x) => x[0] ?? '').join('').toUpperCase();
@@ -41,6 +48,7 @@ export default function ChatPage() {
   const [query, setQuery] = useState('');
   const [messageSearch, setMessageSearch] = useState('');
   const [compose, setCompose] = useState('');
+  const [hits, setHits] = useState<SearchHit[]>([]);
   const [peopleQuery, setPeopleQuery] = useState('');
   const [people, setPeople] = useState<Person[]>([]);
   const [busy, setBusy] = useState(false);
@@ -93,6 +101,20 @@ export default function ChatPage() {
     const id = window.setTimeout(run, 250);
     return () => { cancelled = true; window.clearTimeout(id); };
   }, [peopleQuery]);
+
+  // The same box that filters the conversation list also searches what was said in them.
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      if (query.trim().length < 2) { setHits([]); return; }
+      try {
+        const { data } = await api.get('/chat/search', { params: { q: query.trim(), limit: 20 } });
+        if (!cancelled) setHits(data?.results ?? []);
+      } catch { if (!cancelled) setHits([]); }
+    };
+    const id = window.setTimeout(run, 300);
+    return () => { cancelled = true; window.clearTimeout(id); };
+  }, [query]);
 
   const startDirect = async (person: Person) => {
     setBusy(true);
@@ -162,14 +184,35 @@ export default function ChatPage() {
           <Button fullWidth sx={{ mt: 1 }} variant="contained" disabled={busy || groupMembers.length < 2 || !groupTitle.trim()} onClick={createGroup}>Create group</Button>
         </Box>}
         {!groupMode && peopleQuery.length > 1 && people.length > 0 && <List dense sx={{ px: 1 }}>{people.map((p) => <ListItemButton key={p.id} onClick={() => void startDirect(p)}><ListItemAvatar><Avatar src={p.photoUrl ?? undefined}>{initials(p.name)}</Avatar></ListItemAvatar><ListItemText primary={p.name} secondary={p.email} /></ListItemButton>)}</List>}
+        {/* Searching history: somebody remembers a sentence, not where they read it. The server
+            only searches conversations this person belongs to. */}
+        {hits.length > 0 && <>
+          <Divider />
+          <Box sx={{ px: 2, pt: 1 }}><Typography variant="overline" color="text.secondary">In past messages</Typography></Box>
+          <List dense sx={{ px: 1, maxHeight: 220, overflowY: 'auto' }}>
+            {hits.map((h) => (
+              <ListItemButton key={h.id} onClick={() => { setSelectedId(h.conversationId); navigate(`/chat/${h.conversationId}`); }} sx={{ borderRadius: 2 }}>
+                <ListItemText
+                  primary={<Typography variant="body2" noWrap>{h.body}</Typography>}
+                  secondary={<Typography variant="caption" color="text.secondary" noWrap>{h.sender?.name} · {h.conversation?.title || (h.conversation?.members ?? []).map((m) => m.user.name).filter((n) => n !== user?.name).join(', ')} · {formatTime(h.createdAt)}</Typography>}
+                />
+              </ListItemButton>
+            ))}
+          </List>
+        </>}
         <Divider />
         <Box sx={{ px: 2, pt: 1 }}><Typography variant="overline" color="text.secondary">Recent conversations</Typography></Box>
         <List sx={{ overflowY: 'auto', flex: 1, px: 1 }}>
           {loading && <Box sx={{ display: 'grid', placeItems: 'center', p: 3 }}><CircularProgress size={24} /></Box>}
           {conversations.filter((c) => `${titleFor(c)} ${c.lastMessage?.body ?? ''}`.toLowerCase().includes(query.toLowerCase())).map((c) => (
             <ListItemButton key={c.id} selected={selectedId === c.id} onClick={() => { setSelectedId(c.id); navigate(`/chat/${c.id}`); }} sx={{ borderRadius: 2, my: .3, py: 1 }}>
-              <ListItemAvatar><Badge color="primary" variant="dot" invisible={!c.lastMessageAt}><Avatar>{c.type === 'GROUP' ? <GroupsRoundedIcon /> : initials(titleFor(c))}</Avatar></Badge></ListItemAvatar>
-              <ListItemText primary={<Typography fontWeight={700} noWrap>{titleFor(c)}</Typography>} secondary={<Typography variant="body2" color="text.secondary" noWrap>{c.lastMessage?.body || c.lastMessage?.attachments?.[0]?.originalName || 'Start the conversation'}</Typography>} />
+              {/* The badge used to show on every conversation that had ever had a message, which
+                  made it a decoration rather than an indicator. It now carries the real count. */}
+              <ListItemAvatar><Badge color="primary" badgeContent={c.unreadCount ?? 0} max={99}><Avatar>{c.type === 'GROUP' ? <GroupsRoundedIcon /> : initials(titleFor(c))}</Avatar></Badge></ListItemAvatar>
+              <ListItemText
+                primary={<Typography fontWeight={c.unreadCount ? 800 : 700} noWrap>{titleFor(c)}</Typography>}
+                secondary={<Typography variant="body2" color={c.unreadCount ? 'text.primary' : 'text.secondary'} fontWeight={c.unreadCount ? 600 : 400} noWrap>{c.lastMessage?.body || c.lastMessage?.attachments?.[0]?.originalName || 'Start the conversation'}</Typography>}
+              />
               {c.type === 'GROUP' && <Chip size="small" label={c.members.length} />}
             </ListItemButton>
           ))}

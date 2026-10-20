@@ -4,6 +4,12 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { NotificationService } from '../notification/notification.service';
+import {
+  CHAT_MESSAGE_NOTIFICATION, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS,
+  messageBody, notificationBody, planGroupMembers, searchTerm, shouldNotify,
+  unreadByConversation, unreadWindows, withinDeleteWindow,
+} from './chat.rules';
 
 const userSummary = { id: true, name: true, email: true, photoUrl: true } as const;
 
@@ -15,6 +21,7 @@ export class ChatService implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly realtime: RealtimeGateway,
+    private readonly notifications: NotificationService,
   ) {}
 
   // This repository uses idempotent inline SQL migrations at startup instead of relying on
@@ -103,12 +110,33 @@ export class ChatService implements OnModuleInit {
       },
       orderBy: { conversation: { lastMessageAt: 'desc' } }, take: 100,
     });
+
+    /**
+     * The unread count, which is the number this whole feature exists to show. It was declared and
+     * never computed, so every conversation reported `undefined`.
+     *
+     * Each member has their own cutoff, so one query carries one clause per conversation rather
+     * than one query per conversation: at a hundred conversations that is the difference between
+     * one round trip and a hundred.
+     */
+    const windows = unreadWindows(rows.map((m) => ({ conversationId: m.conversationId, lastReadAt: m.lastReadAt })));
+    const counts = windows.length
+      ? await this.prisma.chatMessage.groupBy({
+        by: ['conversationId'],
+        where: {
+          deletedAt: null,
+          senderId: { not: userId }, // your own message is not news to you
+          OR: windows.map((w) => ({ conversationId: w.conversationId, createdAt: { gt: w.after } })),
+        },
+        _count: { _all: true },
+      })
+      : [];
+    const unread = unreadByConversation(counts);
+
     return rows.map((m) => ({
       id: m.conversation.id, type: m.conversation.type, title: m.conversation.title,
       members: m.conversation.members.map((x) => x.user),
-      unreadCount: m.lastReadAt
-        ? undefined
-        : undefined,
+      unreadCount: unread.get(m.conversationId) ?? 0,
       lastMessage: m.conversation.messages[0] ?? null,
       lastMessageAt: m.conversation.lastMessageAt,
       mutedUntil: m.mutedUntil, notificationEnabled: m.notificationEnabled,
@@ -140,10 +168,10 @@ export class ChatService implements OnModuleInit {
   async createGroup(userId: string, title: string, memberIds: string[]) {
     await this.requireActiveUser(userId);
     const cleanTitle = title.trim().slice(0, 100);
-    const ids = [...new Set([userId, ...memberIds.filter((x) => typeof x === 'string')])];
     if (!cleanTitle) throw new BadRequestException('Group name is required');
-    if (ids.length < 3) throw new BadRequestException('A group must contain at least three members including you');
-    if (ids.length > 50) throw new BadRequestException('A group can have at most 50 members');
+    const planned = planGroupMembers(userId, memberIds);
+    if (!planned.ok) throw new BadRequestException(planned.error);
+    const ids = planned.ids;
     const active = await this.prisma.user.findMany({ where: { id: { in: ids }, isActive: true }, select: { id: true } });
     if (active.length !== ids.length) throw new BadRequestException('One or more members are unavailable');
     const conversation = await this.prisma.chatConversation.create({
@@ -159,7 +187,8 @@ export class ChatService implements OnModuleInit {
     await this.requireMember(userId, conversationId);
     const take = Math.max(1, Math.min(100, options.limit || 50));
     const where: any = { conversationId, deletedAt: null };
-    if (options.search?.trim()) where.body = { contains: options.search.trim().slice(0, 120), mode: 'insensitive' };
+    const term = searchTerm(options.search);
+    if (term) where.body = { contains: term, mode: 'insensitive' };
     if (options.cursor) {
       const cursorMessage = await this.prisma.chatMessage.findFirst({ where: { id: options.cursor, conversationId }, select: { id: true, createdAt: true } });
       if (cursorMessage) where.OR = [
@@ -177,10 +206,48 @@ export class ChatService implements OnModuleInit {
     return { messages: page, nextCursor: hasMore ? page[0]?.id ?? null : null, hasMore };
   }
 
+  /**
+   * Search every conversation this person belongs to.
+   *
+   * The conversation-level search above only ever looked inside the conversation already open,
+   * which is not the question somebody asks: they remember a sentence, not where they read it.
+   *
+   * The membership list is the whole access rule — the query can only reach conversations this
+   * person is currently in, so there is no way to word a search that reads somebody else's.
+   */
+  async searchMessages(userId: string, search: unknown, limit = 30) {
+    await this.requireActiveUser(userId);
+    const term = searchTerm(search);
+    if (!term) return { term: null, results: [] };
+
+    const memberships = await this.prisma.chatMember.findMany({
+      where: { userId, leftAt: null, conversation: { archivedAt: null } },
+      select: { conversationId: true },
+    });
+    const ids = memberships.map((m) => m.conversationId);
+    if (!ids.length) return { term, results: [] };
+
+    const rows = await this.prisma.chatMessage.findMany({
+      where: { conversationId: { in: ids }, deletedAt: null, body: { contains: term, mode: 'insensitive' } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: Math.max(1, Math.min(100, limit || 30)),
+      include: {
+        sender: { select: userSummary },
+        conversation: {
+          select: {
+            id: true, type: true, title: true,
+            members: { where: { leftAt: null }, select: { user: { select: userSummary } } },
+          },
+        },
+      },
+    });
+    return { term, results: rows };
+  }
+
   async sendMessage(userId: string, conversationId: string, input: { body?: string; replyToMessageId?: string; clientRequestId?: string }, file?: Express.Multer.File) {
     await this.requireActiveUser(userId);
     await this.requireMember(userId, conversationId);
-    const body = input.body?.trim().slice(0, 10000) ?? '';
+    const body = messageBody(input.body);
     if (!body && !file) throw new BadRequestException('Message text or an attachment is required');
     if (input.clientRequestId) {
       const prior = await this.prisma.chatMessage.findFirst({ where: { senderId: userId, clientRequestId: input.clientRequestId },
@@ -193,13 +260,13 @@ export class ChatService implements OnModuleInit {
     }
     let stored: { path: string } | undefined;
     if (file) {
-      if (!file.buffer?.length || file.size > 10 * 1024 * 1024) throw new BadRequestException('File exceeds the 10 MB limit');
+      if (!file.buffer?.length || file.size > MAX_ATTACHMENT_BYTES) throw new BadRequestException('File exceeds the 10 MB limit');
       stored = await this.storage.savePrivate({ buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype }, 'employee-chat');
     }
     const message = await this.prisma.$transaction(async (tx) => {
       const created = await tx.chatMessage.create({
         data: {
-          conversationId, senderId: userId, body: body || null, type: file ? (body ? 'TEXT' : 'FILE') : 'TEXT',
+          conversationId, senderId: userId, body, type: file ? (body ? 'TEXT' : 'FILE') : 'TEXT',
           replyToMessageId: input.replyToMessageId || null, clientRequestId: input.clientRequestId || null,
           ...(file && stored ? { attachments: { create: {
             uploadedById: userId, originalName: file.originalname.replace(/[\r\n"]/g, '_').slice(0, 240),
@@ -216,14 +283,29 @@ export class ChatService implements OnModuleInit {
     for (const member of members) {
       this.realtime.emitToUser(member.userId, 'data:changed', { resource: 'chat', meta: { conversationId, message } });
       this.realtime.emitToUser(member.userId, 'data:changed', { resource: 'chat', meta: { conversationId } });
-      if (member.userId !== userId && member.notificationEnabled && (!member.mutedUntil || member.mutedUntil < new Date())) {
-        await this.prisma.inAppNotification.create({
-          data: { userId: member.userId, title: 'New employee chat message',
-            body: body ? body.slice(0, 140) : `File: ${file?.originalname ?? 'attachment'}`,
-            type: 'employee_chat', link: `/chat/${conversationId}` },
-        }).then((n) => this.realtime.emitToUser(member.userId, 'notify:new', {
-          id: n.id, title: n.title, body: n.body, type: n.type, link: n.link,
-        })).catch((e) => this.logger.warn(`Chat notification failed: ${(e as Error).message}`));
+      /**
+       * Two separate permissions, and both have to say yes.
+       *
+       * `shouldNotify` is the MEMBER's own choice — their mute on this conversation. `createInAppFor`
+       * asks the ADMINISTRATOR's switch for `chat_message`, and the In-app channel master with it.
+       * Writing to the notification table directly, as this did, goes around both: in this system
+       * every notification has a switch somebody can turn off (owner, 2026-09-22), and a test walks
+       * the source to make sure no new sender quietly reintroduces the raw call.
+       */
+      if (shouldNotify(member, userId)) {
+        await this.notifications.createInAppFor(
+          CHAT_MESSAGE_NOTIFICATION,
+          member.userId,
+          'New employee chat message',
+          notificationBody(body, file?.originalname),
+          'employee_chat',
+          `/chat/${conversationId}`,
+        ).then((n) => {
+          if (!n) return; // the switch, or the In-app channel, is off
+          this.realtime.emitToUser(member.userId, 'notify:new', {
+            id: n.id, title: n.title, body: n.body, type: n.type, link: n.link,
+          });
+        }).catch((e) => this.logger.warn(`Chat notification failed: ${(e as Error).message}`));
       }
     }
     return message;
@@ -279,7 +361,7 @@ export class ChatService implements OnModuleInit {
     if (!message) throw new NotFoundException('Message not found');
     await this.requireMember(userId, message.conversationId);
     if (message.senderId !== userId) throw new ForbiddenException('You can only delete your own messages');
-    if (Date.now() - message.createdAt.getTime() > 15 * 60 * 1000) throw new BadRequestException('Messages can only be deleted within 15 minutes');
+    if (!withinDeleteWindow(message.createdAt)) throw new BadRequestException('Messages can only be deleted within 15 minutes');
     await this.prisma.chatMessage.update({ where: { id: messageId }, data: { deletedAt: new Date(), body: null } });
     const members = await this.prisma.chatMember.findMany({ where: { conversationId: message.conversationId, leftAt: null }, select: { userId: true } });
     for (const m of members) this.realtime.emitToUser(m.userId, 'data:changed', { resource: 'chat', meta: { conversationId: message.conversationId, messageId } });
