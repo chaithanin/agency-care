@@ -190,6 +190,10 @@ model User {
   calendarFilters       CalendarFilter[]
   calendarEventVersions CalendarEventVersion[]
   calendarAuditLogs     CalendarAuditLog[]
+  chatConversationsCreated ChatConversation[] @relation("ChatConversationCreator")
+  chatMemberships          ChatMember[]
+  chatMessagesSent         ChatMessage[] @relation("ChatMessageSender")
+  chatAttachmentsUploaded  ChatAttachment[] @relation("ChatAttachmentUploader")
 
   agencyPromotionsCreated  AgencyPromotion[] @relation("AgencyPromotionCreatedBy")
   agencyPromotionsApproved AgencyPromotion[] @relation("AgencyPromotionApprovedBy")
@@ -4874,4 +4878,86 @@ model DealCommissionEvent {
   @@index([commissionId, createdAt])
   @@index([bookingId])
   @@map("deal_commission_events")
+}
+
+
+// Internal Employee Chat — separate from customer/lead conversations
+model ChatConversation {
+  id            String   @id @default(cuid())
+  type          String
+  title         String?
+  createdById   String   @map("created_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+  lastMessageAt DateTime? @map("last_message_at")
+  archivedAt    DateTime? @map("archived_at")
+
+  createdBy User        @relation("ChatConversationCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  members   ChatMember[]
+  messages  ChatMessage[]
+
+  @@index([lastMessageAt])
+  @@index([type, createdAt])
+  @@map("chat_conversations")
+}
+
+model ChatMember {
+  id                  String    @id @default(cuid())
+  conversationId      String    @map("conversation_id")
+  userId              String    @map("user_id")
+  role                String    @default("MEMBER")
+  joinedAt            DateTime  @default(now()) @map("joined_at")
+  leftAt              DateTime? @map("left_at")
+  lastReadMessageId   String?   @map("last_read_message_id")
+  lastReadAt          DateTime? @map("last_read_at")
+  mutedUntil          DateTime? @map("muted_until")
+  notificationEnabled Boolean   @default(true) @map("notification_enabled")
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId, leftAt, conversationId])
+  @@map("chat_members")
+}
+
+model ChatMessage {
+  id               String    @id @default(cuid())
+  conversationId   String    @map("conversation_id")
+  senderId         String    @map("sender_id")
+  body             String?
+  type             String    @default("TEXT")
+  replyToMessageId String?   @map("reply_to_message_id")
+  clientRequestId  String?   @map("client_request_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  deletedAt        DateTime? @map("deleted_at")
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User             @relation("ChatMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  replyTo      ChatMessage?     @relation("ChatMessageReplies", fields: [replyToMessageId], references: [id], onDelete: SetNull)
+  replies      ChatMessage[]    @relation("ChatMessageReplies")
+  attachments  ChatAttachment[]
+
+  @@unique([senderId, clientRequestId])
+  @@index([conversationId, createdAt, id])
+  @@index([senderId, createdAt])
+  @@map("chat_messages")
+}
+
+model ChatAttachment {
+  id           String   @id @default(cuid())
+  messageId    String   @map("message_id")
+  uploadedById String   @map("uploaded_by_id")
+  originalName String   @map("original_name")
+  storageKey   String   @map("storage_key")
+  mimeType     String   @map("mime_type")
+  sizeBytes    Int      @map("size_bytes")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  message    ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  uploadedBy User        @relation("ChatAttachmentUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@map("chat_attachments")
 }
