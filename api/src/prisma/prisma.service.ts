@@ -2463,6 +2463,22 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureMangoSales();
     await this.ensureSaleAssessments();
     await this.ensureComplaintFields();
+    await this.ensureOfficeVisitProblemHelp();
+  }
+
+  /**
+   * Office visit: what went wrong, and what is planned next (owner, 2026-10-20).
+   *
+   * `next_action` was already on the table and already written by the API - only the form had no
+   * box for it, so nothing was ever in it. `problem_help` is new: there was nowhere to say that a
+   * visit needs somebody's help, and it was going into `result`, which is what happened rather
+   * than what is still wrong.
+   */
+  private async ensureOfficeVisitProblemHelp() {
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "problem_help" TEXT`,
+    ).catch((e) => this.logger.warn(`office visit problem_help: ${(e as Error).message}`));
+    this.logger.log('Office visit problem/help column ready');
   }
 
   /**

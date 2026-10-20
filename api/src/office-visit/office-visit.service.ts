@@ -168,6 +168,7 @@ export class OfficeVisitService {
         note: dto.note || null,
         result: dto.result || null,
         nextAction: dto.nextAction || null,
+        problemHelp: dto.problemHelp || null,
         nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : null,
         status: this.reportComplete(dto.purpose, dto.note, dto.result) ? 'completed' : 'checked_in',
         discussionTopics: Array.isArray(dto.discussionTopics) ? dto.discussionTopics.map(String) : [],
