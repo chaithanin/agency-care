@@ -36,6 +36,12 @@ export class ChatController {
     return this.chat.searchUsers(user.id, search);
   }
 
+  /** The contact list the chat opens on — every colleague, whoever is connected first. */
+  @Get('contacts')
+  contacts(@CurrentUser() user: any) {
+    return this.chat.contacts(user.id);
+  }
+
   @Get('conversations')
   conversations(@CurrentUser() user: any) {
     return this.chat.listConversations(user.id);

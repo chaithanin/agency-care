@@ -3,6 +3,7 @@ import * as path from 'path';
 import {
   BEGINNING_OF_TIME, CHAT_MESSAGE_NOTIFICATION, DELETE_WINDOW_MS, EDIT_WINDOW_MS, MAX_BODY,
   MAX_GROUP_MEMBERS, MIN_GROUP_MEMBERS, TYPING_TTL_MS,
+  isInternal, orderContacts,
   messageBody, notificationBody, planGroupMembers, planMemberRemoval, planMute, searchTerm,
   shouldNotify, unreadByConversation, unreadTotal, unreadWindows, withinDeleteWindow, withinEditWindow,
 } from '../../src/chat/chat.rules';
@@ -380,6 +381,98 @@ describe('the tables announce themselves at startup', () => {
   it('logs the same "ready" wording the deploy check counts', () => {
     // a startup step that finishes silently is a step nobody can confirm ran
     expect(service).toMatch(/Internal employee chat tables ready/);
+  });
+});
+
+describe('this is the staff chat, so an agency account is not in it', () => {
+  it('an agency account is external; everybody else is staff', () => {
+    expect(isInternal('agency_user')).toBe(false);
+    for (const r of ['manager', 'super_admin', 'admin', 'closer', 'sales', 'hr', 'marketing', 'staff', 'read_only']) {
+      expect(isInternal(r)).toBe(true);
+    }
+  });
+
+  it('a role nobody has thought of yet is staff, not an outsider', () => {
+    // the failure of forgetting to list a new role is a colleague who cannot be messaged,
+    // which somebody reports — not an outsider who can read the staff directory, which nobody does
+    expect(isInternal('some_future_role')).toBe(true);
+    expect(isInternal(null)).toBe(true);
+  });
+
+  it('one definition feeds the directory, the search and both membership checks', () => {
+    // four places could each have been written with `isActive: true` alone
+    expect(service).toMatch(/private readonly internalStaff = \{ isActive: true, role: \{ notIn: EXTERNAL_ROLES/);
+    expect([...service.matchAll(/\.\.\.this\.internalStaff/g)]).toHaveLength(4);
+  });
+
+  it('an agency account cannot open the chat at all', () => {
+    const start = service.indexOf('private async requireActiveUser(');
+    const body = service.slice(start, service.indexOf('\n  /**', start + 10));
+    expect(body).toMatch(/if \(!isInternal\(user\.role\)\)/);
+  });
+});
+
+describe('the contact list the chat opens on', () => {
+  const people = [
+    { id: 'b', name: 'Bee', email: 'b@x.com' },
+    { id: 'a', name: 'Ann', email: 'a@x.com' },
+    { id: 'c', name: 'Cal', email: 'c@x.com' },
+  ];
+
+  it('puts whoever is connected first', () => {
+    // the person you can reach now is a different proposition from the one who reads it tomorrow
+    const r = orderContacts(people, new Set(['c']));
+    expect(r.online.map((p) => p.name)).toEqual(['Cal']);
+    expect(r.offline.map((p) => p.name)).toEqual(['Ann', 'Bee']);
+  });
+
+  it('sorts each group by name, so the list does not reshuffle as people connect', () => {
+    const r = orderContacts(people, new Set(['a', 'b']));
+    expect(r.online.map((p) => p.name)).toEqual(['Ann', 'Bee']);
+  });
+
+  it('marks each row, so the screen does not have to infer it from which list it is in', () => {
+    const r = orderContacts(people, new Set(['a']));
+    expect(r.online[0].online).toBe(true);
+    expect(r.offline[0].online).toBe(false);
+  });
+
+  it('loses nobody', () => {
+    const r = orderContacts(people, new Set(['a']));
+    expect(r.online.length + r.offline.length).toBe(people.length);
+  });
+
+  it('is served by its own endpoint', () => {
+    expect(controller).toMatch(/@Get\('contacts'\)/);
+  });
+});
+
+describe('starting a one-to-one chat is possible from the screen', () => {
+  const page = fs.readFileSync(
+    path.join(__dirname, '..', '..', '..', 'web', 'src', 'pages', 'ChatPage.tsx'), 'utf8');
+
+  /**
+   * The bug this guards: the only box bound to the people search lived inside the group builder,
+   * while the list of people you could click to start a direct chat rendered only when NOT in
+   * group mode. Two conditions that cannot both be true — so there was no way to start a direct
+   * conversation at all, on a screen whose search box said "Search conversations or employees".
+   */
+  it('the people list is not gated on a box that only exists in group mode', () => {
+    expect(page).not.toMatch(/!groupMode && peopleQuery\.length > 1/);
+  });
+
+  it('the main search box is what finds colleagues', () => {
+    expect(page).toMatch(/const matchingPeople = useMemo/);
+    expect(page).toMatch(/matchingPeople\.length > 0/);
+  });
+
+  it('clicking one opens the conversation', () => {
+    expect(page).toMatch(/matchingPeople\.map\(\(p\) => \([\s\S]{0,200}startDirect\(p\)/);
+  });
+
+  it('the first screen is the contact list, not an instruction to search', () => {
+    expect(page).toMatch(/Who you can talk to/);
+    expect(page).not.toMatch(/Choose a conversation or search for a colleague/);
   });
 });
 

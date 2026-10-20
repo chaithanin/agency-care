@@ -16,6 +16,49 @@
 /** The notification key for a new chat message. It must exist in the notification registry. */
 export const CHAT_MESSAGE_NOTIFICATION = 'chat_message';
 
+/**
+ * This is the INTERNAL employee chat, so an agency's own account has no place in it.
+ *
+ * `agency_user` is an account belonging to a partner agency, outside the company. Listing those
+ * people as colleagues to message — or letting one of them open the chat and search the staff
+ * directory — is not a feature anybody asked for, and the specification says in its first line
+ * that this is separate from agency communication.
+ *
+ * Expressed as "everyone except" rather than a list of allowed roles on purpose: a role added
+ * later is an employee until somebody decides otherwise, and the failure of forgetting to add it
+ * here is a colleague who cannot be messaged, not an outsider who can.
+ */
+export const EXTERNAL_ROLES = ['agency_user'];
+
+export function isInternal(role: string | null | undefined): boolean {
+  return !EXTERNAL_ROLES.includes(String(role ?? ''));
+}
+
+export interface ContactRow {
+  id: string;
+  name: string;
+  email: string;
+  photoUrl?: string | null;
+  role?: string | null;
+  position?: string | null;
+}
+
+/**
+ * The contact list, the way a messenger shows one: whoever is connected first, then everybody
+ * else, each group by name.
+ *
+ * Online-first is not decoration — it is the whole reason to look at this list. The person you can
+ * reach right now is a different proposition from the person who will read it tomorrow.
+ */
+export function orderContacts(people: ContactRow[], online: Set<string>) {
+  const withStatus = people.map((p) => ({ ...p, online: online.has(p.id) }));
+  const byName = (a: ContactRow, b: ContactRow) => (a.name || '').localeCompare(b.name || '');
+  return {
+    online: withStatus.filter((p) => p.online).sort(byName),
+    offline: withStatus.filter((p) => !p.online).sort(byName),
+  };
+}
+
 export const MAX_BODY = 10_000;
 export const MAX_GROUP_MEMBERS = 50;
 /** A group needs the creator plus two others; two people is a direct chat, which already exists. */
