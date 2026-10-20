@@ -19,6 +19,8 @@ import { useRealtime } from '../realtime/realtime';
 import { useNavigate, useParams } from 'react-router-dom';
 
 type Person = { id: string; name: string; email: string; photoUrl?: string | null };
+/** A colleague on the contact list: the same person, plus what the directory knows about them. */
+type Contact = Person & { online?: boolean; position?: string | null; nickname?: string | null };
 type Attachment = { id: string; originalName: string; mimeType: string; sizeBytes: number };
 type Message = {
   id: string; body?: string | null; senderId: string; sender: Person;
@@ -57,6 +59,8 @@ export default function ChatPage() {
   /** userId → when their typing signal expires. A signal, never a stored fact. */
   const [typing, setTyping] = useState<Record<string, { name: string; until: number }>>({});
   const [online, setOnline] = useState<string[]>([]);
+  const [contacts, setContacts] = useState<{ online: Contact[]; offline: Contact[] }>({ online: [], offline: [] });
+  const [contactsErr, setContactsErr] = useState('');
   const lastTypingSent = useRef(0);
   const [peopleQuery, setPeopleQuery] = useState('');
   const [people, setPeople] = useState<Person[]>([]);
@@ -133,11 +137,32 @@ export default function ChatPage() {
   const loadPresence = useCallback(() => {
     api.get('/chat/presence').then((r) => setOnline(r.data?.online ?? [])).catch(() => {});
   }, []);
+  /** The contact list, which carries its own online/offline split from the same source. */
+  const loadContacts = useCallback(() => {
+    api.get('/chat/contacts')
+      .then((r) => { setContacts({ online: r.data?.online ?? [], offline: r.data?.offline ?? [] }); setContactsErr(''); })
+      .catch((e) => setContactsErr(errMsg(e)));
+  }, []);
   useEffect(() => {
-    loadPresence();
-    const id = window.setInterval(loadPresence, 30000);
+    loadPresence(); loadContacts();
+    const id = window.setInterval(() => { loadPresence(); loadContacts(); }, 30000);
     return () => window.clearInterval(id);
-  }, [loadPresence]);
+  }, [loadPresence, loadContacts]);
+
+  /**
+   * Colleagues matching the one search box, minus the ones already in a direct conversation —
+   * those are in the list above, and offering the same person twice is two answers to one question.
+   */
+  const matchingPeople = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (q.length < 2) return [] as Contact[];
+    const already = new Set(conversations.filter((c) => c.type !== 'GROUP')
+      .flatMap((c) => c.members.map((m) => m.id)));
+    return [...contacts.online, ...contacts.offline]
+      .filter((p) => !already.has(p.id))
+      .filter((p) => `${p.name} ${p.nickname ?? ''} ${p.email}`.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [query, contacts, conversations]);
 
   const typingNames = useMemo(
     () => Object.values(typing).filter((t) => t.until > Date.now()).map((t) => t.name).filter(Boolean),
@@ -273,7 +298,30 @@ export default function ChatPage() {
           <Typography variant="caption" color="text.secondary">{groupMembers.length} member(s) selected, plus you</Typography>
           <Button fullWidth sx={{ mt: 1 }} variant="contained" disabled={busy || groupMembers.length < 2 || !groupTitle.trim()} onClick={createGroup}>Create group</Button>
         </Box>}
-        {!groupMode && peopleQuery.length > 1 && people.length > 0 && <List dense sx={{ px: 1 }}>{people.map((p) => <ListItemButton key={p.id} onClick={() => void startDirect(p)}><ListItemAvatar><Avatar src={p.photoUrl ?? undefined}>{initials(p.name)}</Avatar></ListItemAvatar><ListItemText primary={p.name} secondary={p.email} /></ListItemButton>)}</List>}
+        {/*
+          People matching the box above, to start a one-to-one chat with.
+
+          This used to be shown only while NOT in group mode, while the only box bound to the
+          search was inside the group builder — two conditions that cannot both be true, so there
+          was no way to start a direct conversation from the screen at all. It now reads the same
+          box as everything else, which is what its placeholder always promised.
+        */}
+        {!groupMode && matchingPeople.length > 0 && <>
+          <Divider />
+          <Box sx={{ px: 2, pt: 1 }}><Typography variant="overline" color="text.secondary">People</Typography></Box>
+          <List dense sx={{ px: 1 }}>
+            {matchingPeople.map((p) => (
+              <ListItemButton key={p.id} onClick={() => void startDirect(p)} sx={{ borderRadius: 2 }}>
+                <ListItemAvatar>
+                  <Badge color="success" variant="dot" overlap="circular" anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} invisible={!online.includes(p.id)}>
+                    <Avatar src={p.photoUrl ?? undefined}>{initials(p.name)}</Avatar>
+                  </Badge>
+                </ListItemAvatar>
+                <ListItemText primary={p.name} secondary={p.position || p.email} />
+              </ListItemButton>
+            ))}
+          </List>
+        </>}
         {/* Searching history: somebody remembers a sentence, not where they read it. The server
             only searches conversations this person belongs to. */}
         {hits.length > 0 && <>
@@ -393,7 +441,61 @@ export default function ChatPage() {
             </Stack>
             <Typography variant="caption" color="text.secondary">Enter to send · Shift+Enter for a new line · Attachments up to 10 MB</Typography>
           </Box>
-        </> : <Box sx={{ m: 'auto', textAlign: 'center', p: 4 }}><Avatar sx={{ width: 64, height: 64, mx: 'auto', mb: 2 }}><AddCommentRoundedIcon /></Avatar><Typography variant="h5" fontWeight={800}>Keep work moving</Typography><Typography color="text.secondary" sx={{ mt: 1 }}>Choose a conversation or search for a colleague.</Typography></Box>}
+        </> : (
+          /*
+           * The first screen is the contact list, the way a messenger has always opened: everyone
+           * you can write to, whoever is connected at the top, click a name and you are talking.
+           *
+           * What was here before was an empty state telling people to "search for a colleague" —
+           * with no box to search in that did it (the only one belonged to the group builder). The
+           * directory is small enough to read, so finding somebody should not need searching at all.
+           */
+          <Box sx={{ flex: 1, overflowY: 'auto', p: { xs: 2, sm: 3 } }}>
+            <Stack direction="row" alignItems="center" spacing={1} mb={1}>
+              <Typography variant="h6" fontWeight={800}>Who you can talk to</Typography>
+              <Box flexGrow={1} />
+              <TextField size="small" placeholder="Find a colleague" value={peopleQuery}
+                onChange={(e) => setPeopleQuery(e.target.value)} sx={{ width: { xs: 160, sm: 240 } }}
+                InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
+            </Stack>
+            {contactsErr && <Alert severity="warning" sx={{ mb: 2 }}>{contactsErr}</Alert>}
+            {([['Online', contacts.online], ['Offline', contacts.offline]] as const).map(([label, list]) => {
+              const shown = list.filter((p) => !peopleQuery.trim()
+                || `${p.name} ${p.nickname ?? ''} ${p.email}`.toLowerCase().includes(peopleQuery.trim().toLowerCase()));
+              if (!shown.length) return null;
+              return (
+                <Box key={label} sx={{ mb: 2 }}>
+                  <Typography variant="overline" color="text.secondary">
+                    {label} ({shown.length})
+                  </Typography>
+                  <List dense disablePadding>
+                    {shown.map((p) => (
+                      <ListItemButton key={p.id} onClick={() => void startDirect(p)} sx={{ borderRadius: 2 }}>
+                        <ListItemAvatar>
+                          <Badge color={label === 'Online' ? 'success' : 'default'} variant="dot" overlap="circular"
+                            anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} invisible={label !== 'Online'}>
+                            <Avatar src={p.photoUrl ?? undefined} sx={{ opacity: label === 'Online' ? 1 : .55 }}>{initials(p.name)}</Avatar>
+                          </Badge>
+                        </ListItemAvatar>
+                        <ListItemText
+                          primary={<Typography fontWeight={label === 'Online' ? 700 : 500}>{p.name}{p.nickname ? ` (${p.nickname})` : ''}</Typography>}
+                          secondary={<Typography variant="caption" color="text.secondary">{p.position || p.email}</Typography>}
+                        />
+                      </ListItemButton>
+                    ))}
+                  </List>
+                </Box>
+              );
+            })}
+            {!contactsErr && contacts.online.length + contacts.offline.length === 0 && (
+              <Box sx={{ textAlign: 'center', p: 4 }}>
+                <Avatar sx={{ width: 64, height: 64, mx: 'auto', mb: 2 }}><AddCommentRoundedIcon /></Avatar>
+                <Typography variant="h6">Nobody else yet</Typography>
+                <Typography color="text.secondary" variant="body2">You are the only active account on the staff list.</Typography>
+              </Box>
+            )}
+          </Box>
+        )}
       </Paper>
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ position: 'fixed', bottom: 24, right: 24, zIndex: 1500 }}>{error}</Alert>}
     </Box>

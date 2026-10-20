@@ -6,9 +6,10 @@ import { StorageService } from '../storage/storage.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
 import {
-  CHAT_MESSAGE_NOTIFICATION, MAX_ATTACHMENT_BYTES, TYPING_TTL_MS,
-  messageBody, notificationBody, planGroupMembers, planMemberRemoval, planMute, searchTerm,
-  shouldNotify, unreadByConversation, unreadTotal, unreadWindows, withinDeleteWindow, withinEditWindow,
+  CHAT_MESSAGE_NOTIFICATION, EXTERNAL_ROLES, MAX_ATTACHMENT_BYTES, TYPING_TTL_MS,
+  isInternal, messageBody, notificationBody, orderContacts, planGroupMembers, planMemberRemoval,
+  planMute, searchTerm, shouldNotify, unreadByConversation, unreadTotal, unreadWindows,
+  withinDeleteWindow, withinEditWindow,
 } from './chat.rules';
 
 const userSummary = { id: true, name: true, email: true, photoUrl: true } as const;
@@ -72,9 +73,43 @@ export class ChatService implements OnModuleInit {
   }
 
   private async requireActiveUser(userId: string) {
-    const user = await this.prisma.user.findFirst({ where: { id: userId, isActive: true }, select: userSummary });
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, isActive: true }, select: { ...userSummary, role: true },
+    });
     if (!user) throw new ForbiddenException('An active Agency Care account is required');
+    // An agency's own account is outside the company; this chat is between employees.
+    if (!isInternal(user.role)) throw new ForbiddenException('Employee chat is for Agency Care staff');
     return user;
+  }
+
+  /** The people an employee may chat with: active staff, never an agency's own account. */
+  private readonly internalStaff = { isActive: true, role: { notIn: EXTERNAL_ROLES as never } };
+
+  /**
+   * Everybody you can write to, with who is connected right now — the contact list the chat opens
+   * on. The directory is the company's own staff list, so finding a colleague is reading, not
+   * searching: nobody has to know how a name is spelled before they can start.
+   */
+  async contacts(userId: string) {
+    await this.requireActiveUser(userId);
+    const people = await this.prisma.user.findMany({
+      where: { ...this.internalStaff, id: { not: userId } },
+      select: { ...userSummary, role: true },
+      orderBy: { name: 'asc' },
+    });
+    // the job title people know each other by, where there is an employee record for it
+    const employees = await this.prisma.employee.findMany({
+      where: { userId: { in: people.map((p) => p.id) } },
+      select: { userId: true, position: true, nickname: true },
+    });
+    const byUser = new Map(employees.filter((e) => e.userId).map((e) => [e.userId as string, e]));
+    const rows = people.map((p) => ({
+      ...p,
+      position: byUser.get(p.id)?.position ?? null,
+      nickname: byUser.get(p.id)?.nickname ?? null,
+    }));
+    const online = new Set(this.realtime.onlineAmong(rows.map((r) => r.id)));
+    return orderContacts(rows, online);
   }
 
   private async requireMember(userId: string, conversationId: string) {
@@ -90,7 +125,7 @@ export class ChatService implements OnModuleInit {
     const q = search.trim().slice(0, 80);
     if (q.length < 2) return [];
     return this.prisma.user.findMany({
-      where: { isActive: true, id: { not: userId }, OR: [
+      where: { ...this.internalStaff, id: { not: userId }, OR: [
         { name: { contains: q, mode: 'insensitive' } },
         { email: { contains: q, mode: 'insensitive' } },
       ] },
@@ -175,7 +210,7 @@ export class ChatService implements OnModuleInit {
     const planned = planGroupMembers(userId, memberIds);
     if (!planned.ok) throw new BadRequestException(planned.error);
     const ids = planned.ids;
-    const active = await this.prisma.user.findMany({ where: { id: { in: ids }, isActive: true }, select: { id: true } });
+    const active = await this.prisma.user.findMany({ where: { ...this.internalStaff, id: { in: ids } }, select: { id: true } });
     if (active.length !== ids.length) throw new BadRequestException('One or more members are unavailable');
     const conversation = await this.prisma.chatConversation.create({
       data: { type: 'GROUP', title: cleanTitle, createdById: userId,
@@ -465,7 +500,7 @@ export class ChatService implements OnModuleInit {
     if (!conversation || conversation.type !== 'GROUP' || actor.role !== 'GROUP_ADMIN') throw new ForbiddenException('Only group admins can add members');
     const ids = [...new Set(memberIds)].filter((id) => id !== actorId);
     if (!ids.length || ids.length > 49) throw new BadRequestException('Choose between 1 and 49 members');
-    const active = await this.prisma.user.findMany({ where: { id: { in: ids }, isActive: true }, select: { id: true } });
+    const active = await this.prisma.user.findMany({ where: { ...this.internalStaff, id: { in: ids } }, select: { id: true } });
     if (active.length !== ids.length) throw new BadRequestException('One or more members are unavailable');
     for (const id of ids) {
       await this.prisma.chatMember.upsert({
