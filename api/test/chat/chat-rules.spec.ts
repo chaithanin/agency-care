@@ -1,9 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  BEGINNING_OF_TIME, CHAT_MESSAGE_NOTIFICATION, MAX_BODY, MAX_GROUP_MEMBERS, MIN_GROUP_MEMBERS,
-  messageBody, notificationBody, planGroupMembers, searchTerm, shouldNotify,
-  unreadByConversation, unreadWindows, withinDeleteWindow,
+  BEGINNING_OF_TIME, CHAT_MESSAGE_NOTIFICATION, DELETE_WINDOW_MS, EDIT_WINDOW_MS, MAX_BODY,
+  MAX_GROUP_MEMBERS, MIN_GROUP_MEMBERS, TYPING_TTL_MS,
+  messageBody, notificationBody, planGroupMembers, planMemberRemoval, planMute, searchTerm,
+  shouldNotify, unreadByConversation, unreadTotal, unreadWindows, withinDeleteWindow, withinEditWindow,
 } from '../../src/chat/chat.rules';
 import { NOTIFICATIONS, SECTIONS } from '../../src/notification-gate/registry';
 
@@ -201,6 +202,187 @@ describe('a message, and taking it back', () => {
   });
 });
 
+describe('a group is never left without an admin', () => {
+  const base = {
+    actorId: 'admin1', actorRole: 'GROUP_ADMIN', targetId: 'member1', targetRole: 'MEMBER',
+    isGroup: true, remainingAdmins: 1, remainingMembers: 4,
+  };
+
+  it('an admin removes an ordinary member', () => {
+    expect(planMemberRemoval(base)).toEqual({ ok: true, leaving: false });
+  });
+
+  it('anybody may leave by themselves', () => {
+    expect(planMemberRemoval({ ...base, actorId: 'member1', actorRole: 'MEMBER' }))
+      .toEqual({ ok: true, leaving: true });
+  });
+
+  it('an ordinary member cannot remove somebody else', () => {
+    const r = planMemberRemoval({ ...base, actorId: 'member2', actorRole: 'MEMBER' });
+    expect(r.ok).toBe(false);
+    expect((r as { error: string }).error).toMatch(/Only a group admin/);
+  });
+
+  it('the last admin cannot leave, and is told how to', () => {
+    // a group with no admin can never be changed again, and no screen can repair it
+    const r = planMemberRemoval({
+      ...base, actorId: 'admin1', targetId: 'admin1', targetRole: 'GROUP_ADMIN', remainingAdmins: 0,
+    });
+    expect(r.ok).toBe(false);
+    expect((r as { error: string }).error).toMatch(/make somebody else an admin before you leave/);
+  });
+
+  it('nor can the last admin be removed by anybody else', () => {
+    const r = planMemberRemoval({
+      ...base, actorId: 'admin2', targetId: 'admin1', targetRole: 'GROUP_ADMIN', remainingAdmins: 0,
+    });
+    expect(r.ok).toBe(false);
+    expect((r as { error: string }).error).toMatch(/make somebody else an admin first/);
+  });
+
+  it('the last person out may be an admin — an empty group needs nobody to run it', () => {
+    expect(planMemberRemoval({
+      ...base, actorId: 'admin1', targetId: 'admin1', targetRole: 'GROUP_ADMIN',
+      remainingAdmins: 0, remainingMembers: 0,
+    })).toEqual({ ok: true, leaving: true });
+  });
+
+  it('a second admin makes the first free to go', () => {
+    expect(planMemberRemoval({
+      ...base, actorId: 'admin1', targetId: 'admin1', targetRole: 'GROUP_ADMIN', remainingAdmins: 1,
+    })).toEqual({ ok: true, leaving: true });
+  });
+
+  it('nobody is removed from a direct conversation', () => {
+    const r = planMemberRemoval({ ...base, isGroup: false });
+    expect(r.ok).toBe(false);
+    expect((r as { error: string }).error).toMatch(/exactly two people/);
+  });
+
+  it('there is a way to hand over, or the rule above is a dead end', () => {
+    expect(service).toMatch(/async setMemberRole\(/);
+    // and the same dead end reached the other way: demoting the only admin
+    expect(service).toMatch(/A group needs at least one admin/);
+  });
+});
+
+describe('muting a conversation is the member’s own decision', () => {
+  const now = new Date('2026-10-20T00:00:00Z');
+
+  it('mute with no end date switches your notifications off for it', () => {
+    expect(planMute({}, now)).toEqual({ ok: true, data: { mutedUntil: null, notificationEnabled: false } });
+  });
+
+  it('unmuting clears both halves, so a stale date cannot mute you again', () => {
+    expect(planMute({ notificationEnabled: true }, now))
+      .toEqual({ ok: true, data: { mutedUntil: null, notificationEnabled: true } });
+  });
+
+  it('mute until a time', () => {
+    const until = new Date('2026-10-20T09:00:00Z');
+    expect(planMute({ mutedUntil: until.toISOString() }, now))
+      .toEqual({ ok: true, data: { mutedUntil: until, notificationEnabled: true } });
+  });
+
+  it('refuses a time that has already passed', () => {
+    const r = planMute({ mutedUntil: '2026-10-19T00:00:00Z' }, now);
+    expect(r.ok).toBe(false);
+    expect((r as { error: string }).error).toMatch(/in the future/);
+  });
+
+  it('refuses rubbish instead of storing an invalid date', () => {
+    expect(planMute({ mutedUntil: 'tomorrow-ish' }, now).ok).toBe(false);
+  });
+
+  it('has a ceiling — "muted for ever" is the no-end-date option, not the year 9999', () => {
+    expect(planMute({ mutedUntil: '2099-01-01T00:00:00Z' }, now).ok).toBe(false);
+  });
+});
+
+describe('editing your own message', () => {
+  it('has the same window as deleting it — a typo and a regret are one decision', () => {
+    expect(EDIT_WINDOW_MS).toBe(DELETE_WINDOW_MS);
+    const sent = new Date('2026-10-20T10:00:00Z');
+    expect(withinEditWindow(sent, new Date('2026-10-20T10:14:59Z'))).toBe(true);
+    expect(withinEditWindow(sent, new Date('2026-10-20T10:15:01Z'))).toBe(false);
+  });
+
+  it('cannot be used to empty a message — that is what deleting is for', () => {
+    expect(service).toMatch(/A message cannot be emptied/);
+  });
+
+  it('is only ever your own', () => {
+    const start = service.indexOf('async editMessage(');
+    const body = service.slice(start, service.indexOf('\n  async ', start));
+    expect(body).toMatch(/message\.senderId !== userId/);
+    expect(body).toMatch(/requireMember\(/);
+  });
+
+  it('shows that it changed rather than changing silently', () => {
+    const start = service.indexOf('async editMessage(');
+    expect(service.slice(start, service.indexOf('\n  async ', start))).toMatch(/updatedAt: new Date\(\)/);
+  });
+});
+
+describe('typing and presence', () => {
+  it('typing is a signal, never a stored fact', () => {
+    const start = service.indexOf('async typing(');
+    const body = service.slice(start, service.indexOf('\n  async ', start));
+    expect(body).toMatch(/emitToUser\(m\.userId, 'chat:typing'/);
+    expect(body).not.toMatch(/\.update\(|\.create\(/); // nothing is written down
+  });
+
+  it('a typing signal is forgotten on a timer, so a closed browser cannot type for ever', () => {
+    expect(TYPING_TTL_MS).toBeGreaterThan(0);
+    expect(service).toMatch(/ttl: TYPING_TTL_MS/);
+  });
+
+  it('typing only reaches people in that conversation', () => {
+    const start = service.indexOf('async typing(');
+    const body = service.slice(start, service.indexOf('\n  async ', start));
+    expect(body).toMatch(/requireMember\(/);
+    expect(body).toMatch(/userId: \{ not: userId \}/);
+  });
+
+  it('presence is only about people you already share a conversation with', () => {
+    const start = service.indexOf('async presence(');
+    const body = service.slice(start, service.indexOf('\n  private async ', start));
+    expect(body).toMatch(/conversationId: \{ in: ids \}/);
+    expect(body).toMatch(/onlineAmong\(/);
+  });
+
+  it('is online-now only — a stored last-seen is a business decision, not a field', () => {
+    expect(service).toMatch(/A stored "last seen"/);
+    expect(service).toMatch(/deliberately not here/);
+    expect(service).not.toMatch(/lastSeenAt/);
+  });
+
+  it('the gateway counts sockets, so a second device does not look like going offline', () => {
+    const gateway = fs.readFileSync(
+      path.join(__dirname, '..', '..', 'src', 'realtime', 'realtime.gateway.ts'), 'utf8');
+    expect(gateway).toMatch(/handleDisconnect/);
+    expect(gateway).toMatch(/\(this\.sockets\.get\(id\) \?\? 1\) - 1/);
+  });
+});
+
+describe('the unread badge on the navigation entry', () => {
+  it('adds up what the list already counts', () => {
+    expect(unreadTotal([{ _count: { _all: 3 } }, { _count: { _all: 4 } }])).toBe(7);
+    expect(unreadTotal([])).toBe(0);
+  });
+
+  it('has an endpoint of its own, so the sidebar does not load every conversation', () => {
+    expect(controller).toMatch(/@Get\('unread'\)/);
+  });
+});
+
+describe('the tables announce themselves at startup', () => {
+  it('logs the same "ready" wording the deploy check counts', () => {
+    // a startup step that finishes silently is a step nobody can confirm ran
+    expect(service).toMatch(/Internal employee chat tables ready/);
+  });
+});
+
 describe('nothing reaches a conversation without membership', () => {
   /**
    * The cross-user / cross-group rule the specification asks for. `requireMember` throws unless the
@@ -235,10 +417,11 @@ describe('nothing reaches a conversation without membership', () => {
     expect(body).toContain('archivedAt: null');
   });
 
-  it('only a group admin changes who is in a group, and anyone may leave', () => {
+  it('who may remove whom is decided in one place, against what would be left', () => {
     const start = service.indexOf('async removeMember(');
     const body = service.slice(start, service.indexOf('\n  async ', start));
-    expect(body).toMatch(/actor\.role !== 'GROUP_ADMIN' && actorId !== memberId/);
+    expect(body).toMatch(/planMemberRemoval\(\{/);
+    expect(body).toMatch(/remainingAdmins:/);
   });
 
   it('a direct conversation cannot have people added to it', () => {

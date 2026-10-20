@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Controller, Delete, Get, Param, Post, Query, Req,
+  BadRequestException, Controller, Delete, Get, Param, Patch, Post, Query,
   UploadedFile, UseInterceptors, Body, Res,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -82,6 +82,38 @@ export class ChatController {
   ) {
     if (!(body?.body?.trim()) && !file) throw new BadRequestException('Enter a message or attach a file');
     return this.chat.sendMessage(user.id, id, body ?? {}, file);
+  }
+
+  /** The badge on the navigation entry — everything unread, everywhere, in one number. */
+  @Get('unread')
+  unread(@CurrentUser() user: any) {
+    return this.chat.unreadTotal(user.id);
+  }
+
+  /** Of the people you share a conversation with, who is connected right now. */
+  @Get('presence')
+  presence(@CurrentUser() user: any) {
+    return this.chat.presence(user.id);
+  }
+
+  @Post('conversations/:id/typing')
+  typing(@CurrentUser() user: any, @Param('id') id: string) {
+    return this.chat.typing(user.id, id);
+  }
+
+  @Patch('conversations/:id/mute')
+  mute(@CurrentUser() user: any, @Param('id') id: string, @Body() body: { mutedUntil?: string | null; notificationEnabled?: boolean }) {
+    return this.chat.setMute(user.id, id, body ?? {});
+  }
+
+  @Patch('conversations/:id/members/:memberId/role')
+  setRole(@CurrentUser() user: any, @Param('id') id: string, @Param('memberId') memberId: string, @Body() body: { role?: string }) {
+    return this.chat.setMemberRole(user.id, id, memberId, body?.role ?? 'MEMBER');
+  }
+
+  @Patch('messages/:id')
+  editMessage(@CurrentUser() user: any, @Param('id') id: string, @Body() body: { body?: string }) {
+    return this.chat.editMessage(user.id, id, body?.body);
   }
 
   @Post('conversations/:id/read')

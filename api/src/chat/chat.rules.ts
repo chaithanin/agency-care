@@ -23,6 +23,20 @@ export const MIN_GROUP_MEMBERS = 3;
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 /** How long a sender may take their own message back. */
 export const DELETE_WINDOW_MS = 15 * 60 * 1000;
+/**
+ * How long a sender may correct their own message. The same window as deleting, deliberately: a
+ * typo and a regret are the same decision, and two different windows would be two things to
+ * remember and one more rule nobody could predict from the screen.
+ */
+export const EDIT_WINDOW_MS = DELETE_WINDOW_MS;
+/**
+ * How long a "someone is typing" signal stands before it is forgotten. The sender re-sends it
+ * while they keep typing; the receiver clears it on this timer, so a browser that closes mid-word
+ * cannot leave somebody typing forever.
+ */
+export const TYPING_TTL_MS = 6000;
+/** The longest a conversation can be muted for in one go. */
+export const MAX_MUTE_DAYS = 365;
 /** Short strings match everything; searching for them is slower and less useful than not searching. */
 export const MIN_SEARCH_CHARS = 2;
 export const MAX_SEARCH_CHARS = 120;
@@ -102,6 +116,76 @@ export function planGroupMembers(
 /** Whether a sender may still take a message back. */
 export function withinDeleteWindow(createdAt: Date, now: Date = new Date()): boolean {
   return now.getTime() - createdAt.getTime() <= DELETE_WINDOW_MS;
+}
+
+/** Whether a sender may still correct a message. */
+export function withinEditWindow(createdAt: Date, now: Date = new Date()): boolean {
+  return now.getTime() - createdAt.getTime() <= EDIT_WINDOW_MS;
+}
+
+/** The total across the conversation list, for the badge on the navigation entry. */
+export function unreadTotal(counts: { _count: { _all: number } }[]): number {
+  return counts.reduce((sum, c) => sum + c._count._all, 0);
+}
+
+/**
+ * Muting a conversation.
+ *
+ * `null` means "until I say otherwise" and is stored by switching the member's notifications off;
+ * a date mutes until then. Both are the member's own choice and neither touches anybody else.
+ */
+export function planMute(
+  input: { mutedUntil?: unknown; notificationEnabled?: unknown },
+  now: Date = new Date(),
+): { ok: true; data: { mutedUntil: Date | null; notificationEnabled: boolean } } | { ok: false; error: string } {
+  if (input.notificationEnabled === true) {
+    return { ok: true, data: { mutedUntil: null, notificationEnabled: true } };
+  }
+  if (input.mutedUntil === null || input.mutedUntil === undefined) {
+    return { ok: true, data: { mutedUntil: null, notificationEnabled: false } };
+  }
+  const until = new Date(String(input.mutedUntil));
+  if (Number.isNaN(until.getTime())) return { ok: false, error: 'That is not a date' };
+  if (until <= now) return { ok: false, error: 'Choose a time in the future, or mute with no end date' };
+  const ceiling = new Date(now.getTime() + MAX_MUTE_DAYS * 24 * 60 * 60 * 1000);
+  if (until > ceiling) return { ok: false, error: `A conversation can be muted for at most ${MAX_MUTE_DAYS} days at a time` };
+  return { ok: true, data: { mutedUntil: until, notificationEnabled: true } };
+}
+
+/**
+ * Whether this person may take that member out of the group — and whether the group would be left
+ * with nobody who can run it.
+ *
+ * A group with no admin cannot add anyone, remove anyone or be renamed by anybody, and there is no
+ * screen anywhere that can repair it. The last admin leaving is the one way to reach that state,
+ * so it is refused with the thing to do about it rather than a bare "no".
+ */
+export function planMemberRemoval(input: {
+  actorId: string;
+  actorRole: string;
+  targetId: string;
+  targetRole: string;
+  isGroup: boolean;
+  remainingAdmins: number;
+  remainingMembers: number;
+}): { ok: true; leaving: boolean } | { ok: false; error: string } {
+  const leaving = input.actorId === input.targetId;
+  if (!input.isGroup) {
+    return { ok: false, error: 'A direct conversation has exactly two people and neither can be removed' };
+  }
+  if (!leaving && input.actorRole !== 'GROUP_ADMIN') {
+    return { ok: false, error: 'Only a group admin can remove somebody else' };
+  }
+  // `remainingAdmins` counts the admins who would be left if this went ahead.
+  if (input.targetRole === 'GROUP_ADMIN' && input.remainingAdmins === 0 && input.remainingMembers > 0) {
+    return {
+      ok: false,
+      error: leaving
+        ? 'You are the only admin of this group — make somebody else an admin before you leave'
+        : 'That is the only admin of this group — make somebody else an admin first',
+    };
+  }
+  return { ok: true, leaving };
 }
 
 /**

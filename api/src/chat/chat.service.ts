@@ -6,9 +6,9 @@ import { StorageService } from '../storage/storage.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
 import {
-  CHAT_MESSAGE_NOTIFICATION, MAX_ATTACHMENT_BYTES, MAX_GROUP_MEMBERS,
-  messageBody, notificationBody, planGroupMembers, searchTerm, shouldNotify,
-  unreadByConversation, unreadWindows, withinDeleteWindow,
+  CHAT_MESSAGE_NOTIFICATION, MAX_ATTACHMENT_BYTES, TYPING_TTL_MS,
+  messageBody, notificationBody, planGroupMembers, planMemberRemoval, planMute, searchTerm,
+  shouldNotify, unreadByConversation, unreadTotal, unreadWindows, withinDeleteWindow, withinEditWindow,
 } from './chat.rules';
 
 const userSummary = { id: true, name: true, email: true, photoUrl: true } as const;
@@ -66,6 +66,9 @@ export class ChatService implements OnModuleInit {
         throw error;
       }
     }
+    // Every startup migration in this service says so in the same words, and the canary check after
+    // a deploy counts those lines. A step that finishes silently is a step nobody can confirm ran.
+    this.logger.log('Internal employee chat tables ready');
   }
 
   private async requireActiveUser(userId: string) {
@@ -324,6 +327,138 @@ export class ChatService implements OnModuleInit {
     return { success: true, lastReadAt };
   }
 
+  /**
+   * Correct your own message, for as long as you could have deleted it.
+   *
+   * The edit is marked, not hidden: `updatedAt` moves and the screen says "edited", because a
+   * message that changes silently after somebody has read it is worse than one that cannot change.
+   */
+  async editMessage(userId: string, messageId: string, body: unknown) {
+    const message = await this.prisma.chatMessage.findUnique({ where: { id: messageId } });
+    if (!message || message.deletedAt) throw new NotFoundException('Message not found');
+    await this.requireMember(userId, message.conversationId);
+    if (message.senderId !== userId) throw new ForbiddenException('You can only edit your own messages');
+    if (!withinEditWindow(message.createdAt)) throw new BadRequestException('Messages can only be edited within 15 minutes');
+    const next = messageBody(body);
+    if (!next) throw new BadRequestException('A message cannot be emptied — delete it instead');
+
+    const updated = await this.prisma.chatMessage.update({
+      where: { id: messageId }, data: { body: next, updatedAt: new Date() },
+      include: { sender: { select: userSummary }, attachments: { select: { id: true, originalName: true, mimeType: true, sizeBytes: true } } },
+    });
+    await this.fanOut(message.conversationId, { messageId });
+    return updated;
+  }
+
+  /**
+   * Mute or unmute this conversation, for yourself only.
+   *
+   * This is the member's own switch and it is separate from the administrator's `chat_message`
+   * switch — either one off means no bell entry, which is why both are checked when a message is
+   * sent rather than one standing in for the other.
+   */
+  async setMute(userId: string, conversationId: string, input: { mutedUntil?: unknown; notificationEnabled?: unknown }) {
+    await this.requireMember(userId, conversationId);
+    const planned = planMute(input);
+    if (!planned.ok) throw new BadRequestException(planned.error);
+    await this.prisma.chatMember.updateMany({
+      where: { userId, conversationId, leftAt: null }, data: planned.data,
+    });
+    this.realtime.emitToUser(userId, 'data:changed', { resource: 'chat', meta: { conversationId } });
+    return planned.data;
+  }
+
+  /** Make somebody a group admin, or take it back — so the last admin has a way to hand over. */
+  async setMemberRole(actorId: string, conversationId: string, memberId: string, role: string) {
+    const actor = await this.requireMember(actorId, conversationId);
+    const conversation = await this.prisma.chatConversation.findUnique({ where: { id: conversationId } });
+    if (!conversation || conversation.type !== 'GROUP') throw new BadRequestException('Only a group has admins');
+    if (actor.role !== 'GROUP_ADMIN') throw new ForbiddenException('Only a group admin can change who runs the group');
+    const next = role === 'GROUP_ADMIN' ? 'GROUP_ADMIN' : 'MEMBER';
+    const target = await this.prisma.chatMember.findFirst({ where: { conversationId, userId: memberId, leftAt: null } });
+    if (!target) throw new NotFoundException('Member not found');
+    if (next === 'MEMBER' && target.role === 'GROUP_ADMIN') {
+      const otherAdmins = await this.prisma.chatMember.count({
+        where: { conversationId, leftAt: null, role: 'GROUP_ADMIN', userId: { not: memberId } },
+      });
+      // the same dead end as the last admin leaving, reached the other way round
+      if (otherAdmins === 0) throw new ForbiddenException('A group needs at least one admin — make somebody else an admin first');
+    }
+    await this.prisma.chatMember.update({ where: { id: target.id }, data: { role: next } });
+    await this.fanOut(conversationId, {});
+    return { success: true, role: next };
+  }
+
+  /** The number behind the badge on the navigation entry: everything unread, everywhere. */
+  async unreadTotal(userId: string) {
+    const memberships = await this.prisma.chatMember.findMany({
+      where: { userId, leftAt: null, conversation: { archivedAt: null } },
+      select: { conversationId: true, lastReadAt: true },
+    });
+    const windows = unreadWindows(memberships);
+    if (!windows.length) return { unread: 0 };
+    const counts = await this.prisma.chatMessage.groupBy({
+      by: ['conversationId'],
+      where: {
+        deletedAt: null, senderId: { not: userId },
+        OR: windows.map((w) => ({ conversationId: w.conversationId, createdAt: { gt: w.after } })),
+      },
+      _count: { _all: true },
+    });
+    return { unread: unreadTotal(counts) };
+  }
+
+  /**
+   * "Someone is typing" — a signal, not a stored fact.
+   *
+   * It is sent to the other members and never written down: nothing about it is worth keeping, and
+   * a typing flag left in a table after a browser closes is a lie that outlives the typing. The
+   * receiver forgets it after TYPING_TTL_MS unless another one arrives.
+   */
+  async typing(userId: string, conversationId: string) {
+    await this.requireMember(userId, conversationId);
+    const members = await this.prisma.chatMember.findMany({
+      where: { conversationId, leftAt: null, userId: { not: userId } }, select: { userId: true },
+    });
+    const me = await this.prisma.user.findUnique({ where: { id: userId }, select: { name: true } });
+    for (const m of members) {
+      this.realtime.emitToUser(m.userId, 'chat:typing', { conversationId, userId, name: me?.name ?? '', ttl: TYPING_TTL_MS });
+    }
+    return { success: true };
+  }
+
+  /**
+   * Who, of the people you share a conversation with, is connected right now.
+   *
+   * Only "online now", which the gateway already knows from its live sockets. A stored "last seen"
+   * is deliberately not here: it would mean recording where every employee is every minute of the
+   * day, and the specification itself asks for that to be privacy-conscious — which is a decision
+   * for the business, not a field to add quietly because it was easy.
+   */
+  async presence(userId: string) {
+    await this.requireActiveUser(userId);
+    const mine = await this.prisma.chatMember.findMany({
+      where: { userId, leftAt: null }, select: { conversationId: true },
+    });
+    const ids = mine.map((m) => m.conversationId);
+    if (!ids.length) return { online: [] };
+    const peers = await this.prisma.chatMember.findMany({
+      where: { conversationId: { in: ids }, leftAt: null, userId: { not: userId } },
+      select: { userId: true }, distinct: ['userId'],
+    });
+    return { online: this.realtime.onlineAmong(peers.map((p) => p.userId)) };
+  }
+
+  /** Tell every current member that something about this conversation changed. */
+  private async fanOut(conversationId: string, meta: Record<string, unknown>) {
+    const members = await this.prisma.chatMember.findMany({
+      where: { conversationId, leftAt: null }, select: { userId: true },
+    });
+    for (const m of members) {
+      this.realtime.emitToUser(m.userId, 'data:changed', { resource: 'chat', meta: { conversationId, ...meta } });
+    }
+  }
+
   async addMembers(actorId: string, conversationId: string, memberIds: string[]) {
     const actor = await this.requireMember(actorId, conversationId);
     const conversation = await this.prisma.chatConversation.findUnique({ where: { id: conversationId } });
@@ -346,11 +481,24 @@ export class ChatService implements OnModuleInit {
   async removeMember(actorId: string, conversationId: string, memberId: string) {
     const actor = await this.requireMember(actorId, conversationId);
     const conversation = await this.prisma.chatConversation.findUnique({ where: { id: conversationId } });
-    if (!conversation || conversation.type !== 'GROUP' || (actor.role !== 'GROUP_ADMIN' && actorId !== memberId)) {
-      throw new ForbiddenException('Only group admins can remove members or members can leave a group');
-    }
+    if (!conversation) throw new NotFoundException('Conversation not found');
     const target = await this.prisma.chatMember.findFirst({ where: { conversationId, userId: memberId, leftAt: null } });
     if (!target) throw new NotFoundException('Member not found');
+
+    // Who would be left. A group with no admin can never be changed again by anybody, and no
+    // screen in the system can repair it — so the last admin leaving is refused, with the fix.
+    const others = await this.prisma.chatMember.findMany({
+      where: { conversationId, leftAt: null, userId: { not: memberId } },
+      select: { role: true },
+    });
+    const planned = planMemberRemoval({
+      actorId, actorRole: actor.role, targetId: memberId, targetRole: target.role,
+      isGroup: conversation.type === 'GROUP',
+      remainingAdmins: others.filter((m) => m.role === 'GROUP_ADMIN').length,
+      remainingMembers: others.length,
+    });
+    if (!planned.ok) throw new ForbiddenException(planned.error);
+
     await this.prisma.chatMember.update({ where: { id: target.id }, data: { leftAt: new Date() } });
     this.realtime.emitToUser(memberId, 'data:changed', { resource: 'chat', meta: { conversationId } });
     return { success: true };

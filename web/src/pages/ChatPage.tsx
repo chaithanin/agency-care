@@ -10,6 +10,9 @@ import AddCommentRoundedIcon from '@mui/icons-material/AddCommentRounded';
 import AttachFileRoundedIcon from '@mui/icons-material/AttachFileRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
+import EditRoundedIcon from '@mui/icons-material/EditRounded';
+import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
+import NotificationsOffRoundedIcon from '@mui/icons-material/NotificationsOffRounded';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
@@ -19,13 +22,13 @@ type Person = { id: string; name: string; email: string; photoUrl?: string | nul
 type Attachment = { id: string; originalName: string; mimeType: string; sizeBytes: number };
 type Message = {
   id: string; body?: string | null; senderId: string; sender: Person;
-  createdAt: string; deletedAt?: string | null; attachments?: Attachment[];
+  createdAt: string; updatedAt?: string | null; deletedAt?: string | null; attachments?: Attachment[];
   replyTo?: { id: string; body?: string | null; sender: Person } | null;
 };
 type Conversation = {
   id: string; type: string; title?: string | null; members: Person[];
   lastMessage?: Message | null; lastMessageAt?: string | null;
-  notificationEnabled?: boolean;
+  notificationEnabled?: boolean; mutedUntil?: string | null;
   /** Messages somebody else sent since you last read this conversation. */
   unreadCount?: number;
 };
@@ -49,6 +52,12 @@ export default function ChatPage() {
   const [messageSearch, setMessageSearch] = useState('');
   const [compose, setCompose] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  /** userId → when their typing signal expires. A signal, never a stored fact. */
+  const [typing, setTyping] = useState<Record<string, { name: string; until: number }>>({});
+  const [online, setOnline] = useState<string[]>([]);
+  const lastTypingSent = useRef(0);
   const [peopleQuery, setPeopleQuery] = useState('');
   const [people, setPeople] = useState<Person[]>([]);
   const [busy, setBusy] = useState(false);
@@ -61,6 +70,16 @@ export default function ChatPage() {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const active = useMemo(() => conversations.find((c) => c.id === selectedId) ?? null, [conversations, selectedId]);
+  /** Muted means: notifications switched off for it, or muted until a time still ahead. */
+  const muted = !!active && (active.notificationEnabled === false
+    || (!!active.mutedUntil && new Date(active.mutedUntil) > new Date()));
+  const onlineHere = useMemo(
+    () => (active?.members ?? []).filter((m) => m.id !== user?.id && online.includes(m.id)).length,
+    [active, online, user?.id],
+  );
+  /** A message still inside its fifteen minutes, which is the same window as deleting. */
+  const canStillChange = (m: Message) => Date.now() - new Date(m.createdAt).getTime() <= 15 * 60 * 1000;
+  const edited = (m: Message) => !!m.updatedAt && new Date(m.updatedAt).getTime() - new Date(m.createdAt).getTime() > 1000;
 
   const loadConversations = useCallback(async () => {
     try {
@@ -88,6 +107,42 @@ export default function ChatPage() {
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages.length, selectedId]);
 
   useRealtime('chat', () => { void loadConversations(); void loadMessages(); });
+
+  /**
+   * "Someone is typing" arrives on its own socket event and is never stored anywhere — it expires
+   * on a timer, so a browser closed mid-word cannot leave somebody typing for ever.
+   */
+  useRealtime('@chat:typing', (meta) => {
+    const p = meta as { conversationId?: string; userId?: string; name?: string; ttl?: number } | undefined;
+    if (!p?.userId || p.conversationId !== selectedId || p.userId === user?.id) return;
+    setTyping((old) => ({ ...old, [p.userId!]: { name: p.name ?? '', until: Date.now() + (p.ttl ?? 6000) } }));
+  });
+
+  useEffect(() => {
+    const sweep = window.setInterval(() => {
+      setTyping((old) => {
+        const now = Date.now();
+        const next = Object.fromEntries(Object.entries(old).filter(([, v]) => v.until > now));
+        return Object.keys(next).length === Object.keys(old).length ? old : next;
+      });
+    }, 1000);
+    return () => window.clearInterval(sweep);
+  }, []);
+
+  // Who of the people you already chat with is connected. Online now only — nothing is stored.
+  const loadPresence = useCallback(() => {
+    api.get('/chat/presence').then((r) => setOnline(r.data?.online ?? [])).catch(() => {});
+  }, []);
+  useEffect(() => {
+    loadPresence();
+    const id = window.setInterval(loadPresence, 30000);
+    return () => window.clearInterval(id);
+  }, [loadPresence]);
+
+  const typingNames = useMemo(
+    () => Object.values(typing).filter((t) => t.until > Date.now()).map((t) => t.name).filter(Boolean),
+    [typing],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -153,6 +208,41 @@ export default function ChatPage() {
     finally { setBusy(false); }
   };
 
+  /** Correct your own message, for as long as you could have deleted it. */
+  const saveEdit = async (messageId: string) => {
+    if (!editDraft.trim() || busy) return;
+    setBusy(true); setError('');
+    try {
+      await api.patch(`/chat/messages/${messageId}`, { body: editDraft.trim() });
+      setEditingId(null); setEditDraft('');
+      await loadMessages(); await loadConversations();
+    } catch (e) { setError(errMsg(e)); }
+    finally { setBusy(false); }
+  };
+
+  /** Mute or unmute, for yourself only. The administrator's switch is a separate thing. */
+  const toggleMute = async () => {
+    if (!selectedId || busy) return;
+    setBusy(true); setError('');
+    try {
+      await api.patch(`/chat/conversations/${selectedId}/mute`, muted ? { notificationEnabled: true } : {});
+      await loadConversations();
+    } catch (e) { setError(errMsg(e)); }
+    finally { setBusy(false); }
+  };
+
+  /**
+   * Tell the others you are typing, at most once every two seconds. The signal is not worth a
+   * request per keystroke, and the app refuses more than a hundred a minute anyway.
+   */
+  const pingTyping = () => {
+    if (!selectedId) return;
+    const now = Date.now();
+    if (now - lastTypingSent.current < 2000) return;
+    lastTypingSent.current = now;
+    api.post(`/chat/conversations/${selectedId}/typing`).catch(() => {});
+  };
+
   const openAttachment = async (attachment: Attachment) => {
     try {
       const response = await api.get(`/chat/attachments/${attachment.id}`, { responseType: 'blob' });
@@ -208,7 +298,16 @@ export default function ChatPage() {
             <ListItemButton key={c.id} selected={selectedId === c.id} onClick={() => { setSelectedId(c.id); navigate(`/chat/${c.id}`); }} sx={{ borderRadius: 2, my: .3, py: 1 }}>
               {/* The badge used to show on every conversation that had ever had a message, which
                   made it a decoration rather than an indicator. It now carries the real count. */}
-              <ListItemAvatar><Badge color="primary" badgeContent={c.unreadCount ?? 0} max={99}><Avatar>{c.type === 'GROUP' ? <GroupsRoundedIcon /> : initials(titleFor(c))}</Avatar></Badge></ListItemAvatar>
+              <ListItemAvatar>
+                <Badge color="primary" badgeContent={c.unreadCount ?? 0} max={99}>
+                  {/* the green dot is "connected right now" — nothing is stored about where
+                      anybody was, which is a decision for the business, not a field */}
+                  <Badge color="success" variant="dot" overlap="circular" anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                    invisible={c.type === 'GROUP' || !c.members.some((m) => m.id !== user?.id && online.includes(m.id))}>
+                    <Avatar>{c.type === 'GROUP' ? <GroupsRoundedIcon /> : initials(titleFor(c))}</Avatar>
+                  </Badge>
+                </Badge>
+              </ListItemAvatar>
               <ListItemText
                 primary={<Typography fontWeight={c.unreadCount ? 800 : 700} noWrap>{titleFor(c)}</Typography>}
                 secondary={<Typography variant="body2" color={c.unreadCount ? 'text.primary' : 'text.secondary'} fontWeight={c.unreadCount ? 600 : 400} noWrap>{c.lastMessage?.body || c.lastMessage?.attachments?.[0]?.originalName || 'Start the conversation'}</Typography>}
@@ -225,7 +324,20 @@ export default function ChatPage() {
           <Stack direction="row" alignItems="center" spacing={1.5} sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
             <IconButton sx={{ display: { xs: 'inline-flex', md: 'none' } }} onClick={() => { setSelectedId(null); navigate('/chat'); }}><ArrowBackRoundedIcon /></IconButton>
             <Avatar>{active.type === 'GROUP' ? <GroupsRoundedIcon /> : initials(titleFor(active))}</Avatar>
-            <Box sx={{ minWidth: 0, flex: 1 }}><Typography fontWeight={800} noWrap>{titleFor(active)}</Typography><Typography variant="caption" color="text.secondary">{active.members.length} participant(s)</Typography></Box>
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Typography fontWeight={800} noWrap>{titleFor(active)}</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {active.members.length} participant(s)
+                {onlineHere > 0 && <> · <Box component="span" sx={{ color: 'success.main', fontWeight: 700 }}>{onlineHere} online</Box></>}
+              </Typography>
+            </Box>
+            {/* The member's own switch, separate from the administrator's. Silencing one
+                conversation is not the same decision as silencing chat for the company. */}
+            <Tooltip title={muted ? 'Notifications are off for this conversation' : 'Mute this conversation'}>
+              <IconButton onClick={() => void toggleMute()} disabled={busy} color={muted ? 'default' : 'primary'}>
+                {muted ? <NotificationsOffRoundedIcon /> : <NotificationsActiveRoundedIcon />}
+              </IconButton>
+            </Tooltip>
             <TextField size="small" placeholder="Search messages" value={messageSearch} onChange={(e) => setMessageSearch(e.target.value)} sx={{ width: { xs: 125, sm: 220 } }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
           </Stack>
           <Box sx={{ flex: 1, overflowY: 'auto', p: { xs: 1.5, sm: 3 }, display: 'flex', flexDirection: 'column', gap: 1.5, bgcolor: 'action.hover' }}>
@@ -235,12 +347,39 @@ export default function ChatPage() {
                 {!mine && <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>{m.sender.name}</Typography>}
                 <Paper elevation={0} sx={{ p: 1.5, borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px', bgcolor: mine ? 'primary.main' : 'background.paper', color: mine ? 'primary.contrastText' : 'text.primary', border: mine ? 0 : 1, borderColor: 'divider', overflowWrap: 'anywhere' }}>
                   {m.replyTo && <Box sx={{ mb: 1, pl: 1, borderLeft: 2, borderColor: 'divider', opacity: .8 }}><Typography variant="caption">Reply to {m.replyTo.sender.name}</Typography><Typography variant="body2" noWrap>{m.replyTo.body}</Typography></Box>}
-                  {m.deletedAt ? <Typography variant="body2" fontStyle="italic">Message deleted</Typography> : m.body && <Typography sx={{ whiteSpace: 'pre-wrap' }}>{m.body}</Typography>}
+                  {m.deletedAt
+                    ? <Typography variant="body2" fontStyle="italic">Message deleted</Typography>
+                    : editingId === m.id
+                      ? <Stack spacing={1}>
+                        <TextField autoFocus fullWidth multiline maxRows={6} size="small" value={editDraft} onChange={(e) => setEditDraft(e.target.value)} />
+                        <Stack direction="row" spacing={1} justifyContent="flex-end">
+                          <Button size="small" color="inherit" onClick={() => setEditingId(null)}>Cancel</Button>
+                          <Button size="small" variant="contained" disabled={busy || !editDraft.trim()} onClick={() => void saveEdit(m.id)}>Save</Button>
+                        </Stack>
+                      </Stack>
+                      : m.body && <Typography sx={{ whiteSpace: 'pre-wrap' }}>{m.body}</Typography>}
                   {m.attachments?.map((a) => <Button key={a.id} size="small" color={mine ? 'inherit' : 'primary'} startIcon={<AttachFileRoundedIcon />} onClick={() => void openAttachment(a)} sx={{ mt: .5, display: 'flex', maxWidth: '100%', justifyContent: 'flex-start', textTransform: 'none' }}>{a.originalName} · {(a.sizeBytes / 1024).toFixed(0)} KB</Button>)}
-                  <Typography variant="caption" sx={{ display: 'block', opacity: .7, textAlign: 'right', mt: .5 }}>{formatTime(m.createdAt)}</Typography>
+                  <Stack direction="row" spacing={.5} alignItems="center" justifyContent="flex-end" sx={{ mt: .5 }}>
+                    {/* An edited message says so. One that changes silently after somebody has
+                        read it is worse than one that cannot change at all. */}
+                    {edited(m) && <Typography variant="caption" sx={{ opacity: .7 }}>edited</Typography>}
+                    <Typography variant="caption" sx={{ opacity: .7 }}>{formatTime(m.createdAt)}</Typography>
+                    {mine && !m.deletedAt && editingId !== m.id && canStillChange(m) && (
+                      <Tooltip title="Edit (within 15 minutes)">
+                        <IconButton size="small" color="inherit" sx={{ opacity: .8, p: .25 }} onClick={() => { setEditingId(m.id); setEditDraft(m.body ?? ''); }}>
+                          <EditRoundedIcon sx={{ fontSize: 14 }} />
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                  </Stack>
                 </Paper>
               </Box>;
             })}
+            {typingNames.length > 0 && (
+              <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'flex-start', fontStyle: 'italic', px: 1 }}>
+                {typingNames.join(', ')} {typingNames.length === 1 ? 'is' : 'are'} typing…
+              </Typography>
+            )}
             {messages.length === 0 && <Box sx={{ m: 'auto', textAlign: 'center', maxWidth: 300 }}><Avatar sx={{ mx: 'auto', mb: 2, width: 56, height: 56 }}><AddCommentRoundedIcon /></Avatar><Typography variant="h6">Your conversation starts here</Typography><Typography color="text.secondary" variant="body2">Send a message or share a document with your team.</Typography></Box>}
             <div ref={bottomRef} />
           </Box>
@@ -249,7 +388,7 @@ export default function ChatPage() {
             <Stack direction="row" spacing={1} alignItems="flex-end">
               <input ref={fileRef} type="file" hidden onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
               <Tooltip title="Attach a file (max 10 MB)"><IconButton onClick={() => fileRef.current?.click()} disabled={busy}><AttachFileRoundedIcon /></IconButton></Tooltip>
-              <TextField fullWidth multiline maxRows={5} placeholder="Write a message…" value={compose} onChange={(e) => setCompose(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} />
+              <TextField fullWidth multiline maxRows={5} placeholder="Write a message…" value={compose} onChange={(e) => { setCompose(e.target.value); pingTyping(); }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} />
               <Button variant="contained" onClick={() => void send()} disabled={busy || (!compose.trim() && !file)} sx={{ minWidth: 48, height: 48 }} aria-label="Send message">{busy ? <CircularProgress size={20} color="inherit" /> : <SendRoundedIcon />}</Button>
             </Stack>
             <Typography variant="caption" color="text.secondary">Enter to send · Shift+Enter for a new line · Attachments up to 10 MB</Typography>
