@@ -1861,7 +1861,10 @@ export class DealsService {
    * - เจ้าของงาน = Employee ของ sale (ถ้าไม่มี ใช้ของผู้แก้ไข) — ถ้าไม่มี Employee เลย ข้าม
    * - ล้างวันนัด → cancel Task ที่ค้าง
    */
-  private async syncFollowUpTask(user: RequestUser, deal: { id: string; nextFollowUpAt: Date | null; saleId: string | null; agencyId: string | null; customerName: string | null; bookingNo: string | null }) {
+  // Public so that handing a deal to another seller can move its reminder too — see
+  // departed-deals.service.ts. Changing the seller without this leaves the follow-up task on the
+  // person who left.
+  async syncFollowUpTask(user: RequestUser, deal: { id: string; nextFollowUpAt: Date | null; saleId: string | null; agencyId: string | null; customerName: string | null; bookingNo: string | null }) {
     const existing = await this.prisma.task.findFirst({
       where: { dealId: deal.id, type: 'auto', status: { notIn: ['done', 'cancelled'] } },
       orderBy: { createdAt: 'desc' },

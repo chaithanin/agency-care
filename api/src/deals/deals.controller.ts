@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { DealsService } from './deals.service';
 import { SellerLinkService } from './seller-link.service';
+import { DepartedDealsService } from './departed-deals.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
 
@@ -9,6 +10,7 @@ export class DealsController {
   constructor(
     private service: DealsService,
     private sellerLinks: SellerLinkService,
+    private departed: DepartedDealsService,
   ) {}
 
   /**
@@ -37,6 +39,28 @@ export class DealsController {
   @Delete('seller-links/:id')
   unlinkSeller(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.sellerLinks.unlink(user, id);
+  }
+
+  /**
+   * Open deals still sitting with a seller who has left (owner, 2026-10-20).
+   *
+   * The Team page lists people who are still here, so these deals appear in nobody's figures and in
+   * no overdue count however late they get. Like the seller mappings above, `@Roles` is not enough
+   * on its own — the service checks the permanent role as well.
+   */
+  @Roles('admin', 'super_admin', 'manager')
+  @Get('departed-sellers')
+  departedSellers(@CurrentUser() user: RequestUser) {
+    return this.departed.board(user);
+  }
+
+  @Roles('admin', 'super_admin', 'manager')
+  @Post('departed-sellers/reassign')
+  reassignDeparted(
+    @CurrentUser() user: RequestUser,
+    @Body() body: { dealIds?: string[]; toUserId?: string },
+  ) {
+    return this.departed.reassign(user, body);
   }
 
   @Get('board')
