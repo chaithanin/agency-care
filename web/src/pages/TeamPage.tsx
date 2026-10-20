@@ -3,8 +3,9 @@ import {
   Box, Paper, Stack, Typography, Avatar, Table, TableHead, TableRow, TableCell, TableBody,
   Grid, Chip, TextField, InputAdornment,
   Select, MenuItem, FormControl, InputLabel, Button, Divider, useMediaQuery,
-  Alert, Tooltip,
+  Alert, Tooltip, Link,
 } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
 import SearchIcon from '@mui/icons-material/Search';
 import GroupsIcon from '@mui/icons-material/Groups';
 import { api, errMsg } from '../api/client';
@@ -206,6 +207,19 @@ export default function TeamPage() {
           ))}
         </Grid>
       </Stack>
+
+      {/*
+        These four figures cover the people on this page, and this page lists the staff who are
+        still here. An open deal left behind by somebody who has gone is therefore in none of them,
+        however late it gets - so the page says so rather than letting the tiles read as complete.
+      */}
+      {canSeeOverview && (
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
+          These figures cover people who are still here. Open deals left behind by somebody who has
+          gone are counted nowhere —{' '}
+          <Link component={RouterLink} to="/deals/departed" underline="hover">hand them to somebody who is here</Link>.
+        </Typography>
+      )}
 
       {/* AC-08 - per-team metrics. Admin only, and the server enforces it too. */}
       {canSeeOverview && ovErr && (

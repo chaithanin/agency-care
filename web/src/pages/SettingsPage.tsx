@@ -14,6 +14,7 @@ import ManageAccountsRoundedIcon from '@mui/icons-material/ManageAccountsRounded
 import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
 import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
+import PersonOffRoundedIcon from '@mui/icons-material/PersonOffRounded';
 import DevicesOtherRoundedIcon from '@mui/icons-material/DevicesOtherRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
@@ -151,6 +152,17 @@ export default function SettingsPage() {
                 title="Imported seller names"
                 desc="Map seller names from Venio or a spreadsheet to our own people"
                 href="/settings/seller-mapping"
+              />
+            </Grid>
+            {/* A seller who leaves takes their open deals out of sight: the Team page lists active
+                staff, so those deals are in nobody's figures and no overdue count. */}
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<PersonOffRoundedIcon />}
+                iconBg="#b26a00"
+                title="Deals of people who have left"
+                desc="Hand open deals from a seller who has gone to somebody who is still here"
+                href="/deals/departed"
               />
             </Grid>
           </Grid>
