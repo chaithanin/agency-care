@@ -9,7 +9,7 @@ import {
   TableCell,
   TableBody,
   Stack,
-  MenuItem,
+  MenuItem, FormControlLabel, Switch,
   Select,
   FormControl,
   InputLabel,
@@ -27,7 +27,12 @@ import {
   DialogContent,
   DialogActions,
   useMediaQuery,
+  ToggleButton,
+  ToggleButtonGroup,
 } from '@mui/material';
+import MonthCalendar from '../components/MonthCalendar';
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
+import ViewListIcon from '@mui/icons-material/ViewList';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import DownloadIcon from '@mui/icons-material/Download';
 import { openKpiReport } from '../utils/saleReports';
@@ -37,9 +42,15 @@ import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
 import { ddmmyy } from '../utils/exportName';
 import EmptyState from '../components/EmptyState';
+import PersonChip from '../components/PersonChip';
+import DeltaChip from '../components/DeltaChip';
+import { shiftPeriod, type CompareMode } from '../utils/comparePeriod';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoney } from '../utils/format';
+import { toast } from '../components/toast';
+import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 
 /** "Sep 2026" for a YYYY-MM period. */
 const periodLabel = (p: string) => formatDate(`${p}-01T00:00:00`, { month: 'short', year: 'numeric' });
@@ -111,12 +122,15 @@ function MetricCard({
   target,
   pct,
   suffix = '',
+  compare,
 }: {
   label: string;
   actual: number | string;
   target?: number;
   pct?: number;
   suffix?: string;
+  /** The same figure in the compared period, and which way is better for it. */
+  compare?: { before: number | null | undefined; now: number | null | undefined; good: 'up' | 'down' | 'none'; label: string };
 }) {
   const color = pct !== undefined ? progressColor(pct) : undefined;
   return (
@@ -140,6 +154,12 @@ function MetricCard({
             </Typography>
           )}
         </Stack>
+        {compare && (
+          <Box sx={{ mb: pct !== undefined ? 1 : 0 }}>
+            <DeltaChip now={compare.now} before={compare.before} good={compare.good}
+              comparedLabel={compare.label} />
+          </Box>
+        )}
         {pct !== undefined && color && (
           <Stack spacing={0.5}>
             <LinearProgress
@@ -235,11 +255,16 @@ function TeamKpiTable({
   canSetTarget?: boolean;
   onSetTarget?: (r: TeamKpiRow) => void;
 }) {
+  // The rows already carry `employeeId`, so the photo is a lookup rather than a change to the KPI
+  // payload. The hook shares one request across every table on the page and falls back to initials.
+  const photos = useStaffPhotos();
   const { t } = useT();
   const isMobile = useMediaQuery('(max-width:600px)');
   // Drill-down modal (click a number → view the actual records)
   const [drill, setDrill] = useState<{ name: string; label: string } | null>(null);
   const [drillRows, setDrillRows] = useState<{ date: string; agency: string; code: string; detail: string; status: string }[]>([]);
+  // Calendar view of the records behind a KPI figure (owner, stage 2).
+  const [drillView, setDrillView] = useState<'list' | 'calendar'>('list');
   const [drillLoading, setDrillLoading] = useState(false);
   const [drillError, setDrillError] = useState('');
   const [drillArgs, setDrillArgs] = useState<{ r: TeamKpiRow; type: string; label: string } | null>(null);
@@ -295,10 +320,8 @@ function TeamKpiTable({
           return (
             <Paper key={r.employeeId ?? idx} variant="outlined" sx={{ p: 1.5 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                <Box>
-                  <Typography variant="body2" fontWeight={700}>{r.employee?.name ?? '—'}</Typography>
-                  <Typography variant="caption" color="text.secondary">{r.employee?.code ?? ''}</Typography>
-                </Box>
+                <PersonChip name={r.employee?.name} sub={r.employee?.code}
+                  photoUrl={photos.byEmployee[r.employeeId]} size={32} bold />
                 <Chip size="small" label={`${r.visitRate}%`} color={visitColor} />
               </Stack>
               <Stack spacing={0.5} mt={1}>
@@ -370,10 +393,8 @@ function TeamKpiTable({
             return (
               <TableRow key={r.employeeId ?? idx}>
                 <TableCell>
-                  {r.employee?.name ?? '—'}
-                  <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
-                    ({r.employee?.code ?? ''})
-                  </Typography>
+                  <PersonChip name={r.employee?.name} sub={r.employee?.code}
+                    photoUrl={photos.byEmployee[r.employeeId]} bold />
                 </TableCell>
                 <TableCell align="center">
                   <Stack spacing={0.25} alignItems="center">
@@ -423,19 +444,54 @@ function TeamKpiTable({
         ) : !drillLoading && drillRows.length === 0 ? (
           <EmptyState title="No records" message="Nothing was logged for this figure in the selected month." />
         ) : (
-          <Table size="small">
-            <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Agency</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
-            <TableBody>
-              {drillLoading && <TableSkeleton rows={5} cols={3} />}
-              {drillRows.map((d, i) => (
-                <TableRow key={i}>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(d.date)}</TableCell>
-                  <TableCell>{d.agency} <Typography component="span" variant="caption" color="text.secondary">{d.code}</Typography></TableCell>
-                  <TableCell>{d.detail || '—'}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <>
+            {/*
+              Calendar view (owner, stage 2). A KPI itself is four numbers for a month, so there is
+              nothing to lay out by day at that level — but the records BEHIND a figure each carry a
+              date, and seeing them spread across the month is what "calendar view" is useful for
+              here: whether the work was steady or all crammed into three days.
+            */}
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+              <ToggleButtonGroup size="small" exclusive value={drillView} onChange={(_, v) => { if (v) setDrillView(v); }}>
+                <ToggleButton value="list" aria-label="List view"><ViewListIcon fontSize="small" /></ToggleButton>
+                <ToggleButton value="calendar" aria-label="Calendar view"><CalendarMonthIcon fontSize="small" /></ToggleButton>
+              </ToggleButtonGroup>
+              <Typography variant="caption" color="text.secondary">
+                {drillView === 'calendar' ? 'The same records, by day' : `${drillRows.length} records`}
+              </Typography>
+            </Stack>
+
+            {drillView === 'calendar' ? (
+              <MonthCalendar
+                // The figure belongs to one month, so the calendar opens on it rather than today.
+                month={drillArgs?.r.period ?? new Date().toLocaleDateString('sv-SE').slice(0, 7)}
+                onMonthChange={() => undefined}
+                items={drillRows.map((d, i) => ({
+                  id: `${d.date}-${i}`,
+                  date: d.date,
+                  label: d.agency || d.code || 'Record',
+                  sub: d.detail || null,
+                  color: 'primary' as const,
+                }))}
+                dense
+                emptyHint="Nothing was logged on any day of this month."
+              />
+            ) : (
+              <Table size="small">
+                <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Agency</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
+                <TableBody>
+                  {drillLoading && <TableSkeleton rows={5} cols={3} />}
+                  {drillRows.map((d, i) => (
+                    <TableRow key={i}>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(d.date)}</TableCell>
+                      <TableCell>{d.agency} <Typography component="span" variant="caption" color="text.secondary">{d.code}</Typography></TableCell>
+                      <TableCell>{d.detail || '—'}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </>
         )}
       </DialogContent>
     </Dialog>
@@ -445,7 +501,12 @@ function TeamKpiTable({
 
 // ─── Org summary cards ────────────────────────────────────────────────────────
 
-function OrgSummarySection({ org }: { org: OrgKpi }) {
+function OrgSummarySection({ org, prevOrg, comparedLabel }: {
+  org: OrgKpi;
+  /** The same org figures for the compared period, or null when no comparison is on. */
+  prevOrg?: OrgKpi | null;
+  comparedLabel?: string;
+}) {
   const { t } = useT();
   const totalSalesNum =
     typeof org.totalSales === 'string' ? parseFloat(org.totalSales) : org.totalSales;
@@ -462,6 +523,7 @@ function OrgSummarySection({ org }: { org: OrgKpi }) {
             actual={org.completedVisits}
             target={org.totalVisits}
             pct={org.completionRate}
+            compare={prevOrg ? { now: org.completedVisits, before: prevOrg.completedVisits, good: 'up', label: comparedLabel ?? '' } : undefined}
           />
         </Grid>
         <Grid item xs={12} sm={6} md={4}>
@@ -470,12 +532,19 @@ function OrgSummarySection({ org }: { org: OrgKpi }) {
             actual={org.activeAgencies}
             target={org.totalAgencies}
             pct={org.coverageRate}
+            compare={prevOrg ? { now: org.activeAgencies, before: prevOrg.activeAgencies, good: 'up', label: comparedLabel ?? '' } : undefined}
           />
         </Grid>
         <Grid item xs={12} sm={6} md={4}>
           <MetricCard
             label={t('kpi.sales')}
             actual={formatMoney(isNaN(totalSalesNum) ? 0 : totalSalesNum)}
+            compare={prevOrg ? {
+              now: isNaN(totalSalesNum) ? null : totalSalesNum,
+              before: (() => { const v = typeof prevOrg.totalSales === 'string' ? parseFloat(prevOrg.totalSales) : prevOrg.totalSales; return isNaN(v as number) ? null : v; })(),
+              good: 'up',
+              label: comparedLabel ?? '',
+            } : undefined}
           />
         </Grid>
       </Grid>
@@ -495,6 +564,15 @@ export default function KpiPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sellerSearch, setSellerSearch] = useState('');
+  /**
+   * Compare this month against an earlier one (owner, 2026-10-06).
+   *
+   * This report is addressed by a yyyy-mm period rather than a date range, so the earlier period is
+   * a month shift, not a range shift: the previous month is -1 and the same month last year is -12.
+   * The earlier figures come from the same /kpi/org endpoint with that period.
+   */
+  const [compare, setCompare] = useState<CompareMode | ''>('');
+  const [prevOrg, setPrevOrg] = useState<OrgKpi | null>(null);
 
   // Data states
   const [myKpi, setMyKpi] = useState<EmployeeKpi | null>(null);
@@ -506,7 +584,7 @@ export default function KpiPage() {
   const [dateRangeEnd, setDateRangeEnd] = useState<string>('');
 
   const activeRole = user?.activeRole;
-  const canSetTarget = ['admin', 'super_admin', 'manager', 'closer'].includes(activeRole ?? '');
+  const canSetTarget = can(user, ADMIN_OR_CLOSER_ROLES);
   const [targetFor, setTargetFor] = useState<TeamKpiRow | null>(null);
   const employeeId = user?.employee?.id ?? '';
 
@@ -516,6 +594,7 @@ export default function KpiPage() {
     setMyKpi(null);
     setTeamKpi([]);
     setOrgKpi(null);
+    setPrevOrg(null);
     try {
       if (activeRole === 'sales') {
         const res = await api.get('/kpi/me', { params: { period } });
@@ -536,12 +615,21 @@ export default function KpiPage() {
         setOrgKpi(orgRes.data);
         setTeamKpi(Array.isArray(teamRes.data) ? teamRes.data : []);
       }
+      // A failed comparison leaves the report intact and shows no deltas, rather than failing the
+      // whole screen over a secondary figure.
+      if (compare) {
+        const earlier = shiftPeriod(period, compare === 'yearAgo' ? -12 : -1);
+        const res = await api.get('/kpi/org', { params: { period: earlier } }).catch(() => null);
+        setPrevOrg(res?.data ?? null);
+      } else {
+        setPrevOrg(null);
+      }
     } catch (e: unknown) {
       setError(errMsg(e));
     } finally {
       setLoading(false);
     }
-  }, [period, activeRole, employeeId]);
+  }, [period, activeRole, employeeId, compare]);
 
   useEffect(() => {
     loadData();
@@ -573,6 +661,15 @@ export default function KpiPage() {
                   {periodLabel(p)}
                 </MenuItem>
               ))}
+            </Select>
+          </FormControl>
+          <FormControl size="small" sx={{ minWidth: 185 }}>
+            <InputLabel>Compare with</InputLabel>
+            <Select value={compare} label="Compare with"
+              onChange={(e) => setCompare(e.target.value as CompareMode | '')}>
+              <MenuItem value="">No comparison</MenuItem>
+              <MenuItem value="previous">Previous month</MenuItem>
+              <MenuItem value="yearAgo">Same month last year</MenuItem>
             </Select>
           </FormControl>
           <Button
@@ -656,16 +753,16 @@ export default function KpiPage() {
           {orgKpi && (
             <>
               <Divider />
-              <OrgSummarySection org={orgKpi} />
+              <OrgSummarySection org={orgKpi} prevOrg={prevOrg} comparedLabel={periodLabel(shiftPeriod(period, compare === 'yearAgo' ? -12 : -1))} />
             </>
           )}
         </Stack>
       )}
 
       {/* Admin / super_admin view: org summary + full team table */}
-      {(['manager', 'super_admin', 'admin'].includes(activeRole ?? '')) && !loading && (
+      {can(user, ADMIN_ROLES) && !loading && (
         <Stack spacing={3}>
-          {orgKpi && <OrgSummarySection org={orgKpi} />}
+          {orgKpi && <OrgSummarySection org={orgKpi} prevOrg={prevOrg} comparedLabel={periodLabel(shiftPeriod(period, compare === 'yearAgo' ? -12 : -1))} />}
 
           {teamKpi.length > 0 && (
             <>
@@ -833,7 +930,7 @@ export default function KpiPage() {
       )}
 
       {targetFor && (
-        <SetTargetDialog row={targetFor} period={period}
+        <SetTargetDialog row={targetFor} everyone={teamKpi} period={period}
           onClose={() => setTargetFor(null)}
           onSaved={() => { setTargetFor(null); loadData(); }} />
       )}
@@ -842,8 +939,16 @@ export default function KpiPage() {
 }
 
 /** ตั้งเป้า KPI ให้ seller — visit / new agency / follow-up / ยอดขาย */
-function SetTargetDialog({ row, period, onClose, onSaved }: {
-  row: TeamKpiRow; period: string; onClose: () => void; onSaved: () => void;
+/**
+ * Set a target for one salesperson, or for several at once (owner, 2026-10-02 — management asked to
+ * "assign it to one or several sellers"). The server has taken several since the KPI module was
+ * built; nothing on screen reached it, so it could only ever be done one person at a time.
+ *
+ * `row` = the one person whose Set button was clicked. `everyone` = the rows on screen, which the
+ * dialog offers as a multi-select once you switch it to several.
+ */
+function SetTargetDialog({ row, everyone, period, onClose, onSaved }: {
+  row: TeamKpiRow; everyone: TeamKpiRow[]; period: string; onClose: () => void; onSaved: () => void;
 }) {
   const [f, setF] = useState({
     visitTarget: row.visitTarget ?? 0,
@@ -851,26 +956,63 @@ function SetTargetDialog({ row, period, onClose, onSaved }: {
     followupTarget: (row as any).followupTarget ?? 0,
     salesTarget: (row as any).salesTarget ?? 0,
   });
+  const [many, setMany] = useState(false);
+  const [ids, setIds] = useState<string[]>([row.employeeId].filter(Boolean) as string[]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const upd = (k: string, v: string) => setF((p) => ({ ...p, [k]: Number(v) }));
+
+  const people = everyone.filter((r) => r.employeeId);
+  const nameOf = (id: string) => people.find((r) => r.employeeId === id)?.employee?.name ?? id;
 
   const LABELS: Record<string, string> = { visitTarget: 'Visit target', newAgencyTarget: 'New agency target', followupTarget: 'Follow-up target', salesTarget: 'Sales target' };
   const save = async () => {
     const bad = Object.entries(f).find(([, v]) => !Number.isFinite(v) || v < 0);
     if (bad) { setErr(`${LABELS[bad[0]] ?? bad[0]} must be 0 or more.`); return; }
+    if (many && !ids.length) { setErr('Choose at least one salesperson.'); return; }
     setBusy(true); setErr('');
-    try { await api.post(`/kpi/target/${row.employeeId}`, f, { params: { period } }); onSaved(); }
-    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try {
+      if (many) {
+        // One call sets the same four figures for everyone chosen; the server reports how many it wrote.
+        const { data } = await api.post<{ updated: number }>('/kpi/target-bulk', { employeeIds: ids, ...f }, { params: { period } });
+        toast.success(`Target set for ${data?.updated ?? ids.length} salespeople`);
+      } else {
+        await api.post(`/kpi/target/${row.employeeId}`, f, { params: { period } });
+      }
+      onSaved();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
     <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>Set KPI Target — {row.employee?.name}</DialogTitle>
+      <DialogTitle>{many ? 'Set KPI Target — several salespeople' : `Set KPI Target — ${row.employee?.name}`}</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
         <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>Period: {periodLabel(period)}</Typography>
         <Stack spacing={2}>
+          <FormControlLabel
+            control={<Switch size="small" checked={many} onChange={(e) => {
+              setMany(e.target.checked);
+              if (e.target.checked && !ids.length && row.employeeId) setIds([row.employeeId]);
+            }} />}
+            label={<Typography variant="body2">Set the same target for several salespeople</Typography>}
+          />
+          {many && (
+            <TextField
+              select size="small" fullWidth label="Salespeople"
+              SelectProps={{
+                multiple: true,
+                value: ids,
+                onChange: (e) => setIds(typeof e.target.value === 'string' ? e.target.value.split(',') : (e.target.value as string[])),
+                renderValue: (sel) => `${(sel as string[]).length} chosen`,
+              }}
+              helperText={ids.length ? ids.map(nameOf).join(', ') : 'Nobody chosen yet'}
+            >
+              {people.map((r) => (
+                <MenuItem key={r.employeeId!} value={r.employeeId!}>{r.employee?.name ?? r.employeeId}</MenuItem>
+              ))}
+            </TextField>
+          )}
           <TextField size="small" fullWidth type="number" label="Visit target" value={f.visitTarget} inputProps={{ min: 0 }} onChange={(e) => upd('visitTarget', e.target.value)} />
           <TextField size="small" fullWidth type="number" label="New agency target" value={f.newAgencyTarget} inputProps={{ min: 0 }} onChange={(e) => upd('newAgencyTarget', e.target.value)} />
           <TextField size="small" fullWidth type="number" label="Follow-up target" value={f.followupTarget} inputProps={{ min: 0 }} onChange={(e) => upd('followupTarget', e.target.value)} />
@@ -879,7 +1021,9 @@ function SetTargetDialog({ row, period, onClose, onSaved }: {
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button variant="contained" onClick={save} disabled={busy}>Save</Button>
+        <Button variant="contained" onClick={save} disabled={busy}>
+          {many ? `Save for ${ids.length || 0}` : 'Save'}
+        </Button>
       </DialogActions>
     </Dialog>
   );

@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { mergeRoster, recordedAttendees, StaffRef } from '../utils/staffRoster';
 import {
+  Autocomplete,
   Box,
   Typography,
   Paper,
@@ -29,6 +31,7 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  Tooltip,
 } from '@mui/material';
 import EventBusyIcon from '@mui/icons-material/EventBusy';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
@@ -60,7 +63,9 @@ import { statusColor, statusLabel } from '../utils/status';
 import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import Attachments from '../components/Attachments';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { can } from '../auth/roleAccess';
 
 const fmtClock = (d: string) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -89,7 +94,9 @@ interface Plan {
   note?: string;
   purpose?: string[];
   agency: { code: string; name: string; latitude?: number; longitude?: number; phone?: string };
-  employee: { name: string };
+  employee: { id: string; name: string };
+  /** Who else was at this visit besides the salesperson (owner, 2026-10-05). */
+  attendees?: { employeeId: string; role?: string | null; employee?: { id: string; name: string; code: string } }[];
   checkin?: Checkin | null;
   report?: Report | null;
   workPhotos?: WorkPhoto[];
@@ -142,15 +149,27 @@ async function watermark(file: File, lines: string[]): Promise<Blob> {
 
 const gpsChipColor = (s: string) =>
   s === 'in_area' ? ('success' as const) : s === 'near' ? ('warning' as const) : s === 'no_gps' ? ('default' as const) : ('error' as const);
+/**
+ * FR22: `no_gps` used to borrow the "in area" label, so a check-in nobody could place read as one
+ * that had been placed. It says what it is now, and the banner above it stops being green.
+ */
 const gpsChipI18nKey = (s: string) =>
-  s === 'in_area' ? 'vd.gpsInArea' : s === 'near' ? 'vd.gpsNear' : s === 'no_gps' ? 'vd.gpsInArea' : 'vd.gpsOut';
+  s === 'in_area' ? 'vd.gpsInArea' : s === 'near' ? 'vd.gpsNear' : s === 'no_gps' ? 'vd.gpsNoGps' : 'vd.gpsOut';
 
 export default function VisitDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
   const { t } = useT();
+  /**
+   * FR14 - read a stored purpose key through PURPOSES, the list the editor already uses, so the
+   * header and the Plan stage cannot end up calling the same purpose two different things.
+   */
+  const purposeLabel = (k: string) => {
+    const hit = PURPOSES.find((pp) => pp.key === k);
+    return hit ? t(hit.i18nKey) : k.replace(/_/g, ' ');
+  };
   // Who can act on this page: sales/closer (task owner) + manager/admin (acting on behalf/reviewing)
-  const isSales = ['sales', 'closer', 'manager', 'admin', 'super_admin'].includes(user?.activeRole ?? user?.role ?? '');
+  const isSales = can(user, ['sales', 'closer', 'manager', 'admin', 'super_admin']);
   const [plan, setPlan] = useState<Plan | null>(null);
   // #routine-visit-redesign — lifted from VisitWorkflowPanel so this page can branch on template.
   const [wf, setWf] = useState<WorkflowProgress | null>(null);
@@ -179,6 +198,18 @@ export default function VisitDetailPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rsSaving, setRsSaving] = useState(false);
   const [rsErr, setRsErr] = useState('');
+  /**
+   * FR07 - the Complete button has to say what is missing BEFORE it is pressed.
+   *
+   * The server now refuses `done` for these templates until the report is in, and its refusal does
+   * name the missing fields. But a button that looks available and then fails teaches people the
+   * page is broken. The same `report-status` the checked-in view already uses answers it here too,
+   * for the templates that have no check-in at all and so never reached that view.
+   */
+  const [planRpt, setPlanRpt] = useState<RptStatus | null>(null);
+  // FR07 — only hold the button when the server told us it WILL refuse. A failed report-status
+  // read leaves `planRpt` null and the button usable; the server is the gate either way.
+  const reportBlocked = !!planRpt?.enforced && !planRpt.complete;
 
   const load = () => {
     setLoadError(null);
@@ -187,6 +218,13 @@ export default function VisitDetailPage() {
   useEffect(() => {
     load(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+  useEffect(() => {
+    if (!plan) return;
+    api.get<RptStatus>(`/visits/plans/${id}/report-status`)
+      .then((r) => setPlanRpt(r.data))
+      .catch(() => setPlanRpt(null)); // the button stays usable; the server is still the gate
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, plan?.status, plan?.outcome, plan?.nextActionType, plan?.report?.summary, plan?.report?.conversation]);
 
   // ขอพิกัดแบบ Promise — คืน coords หรือ throw GeolocationPositionError
   const getPosition = (opts: PositionOptions) =>
@@ -297,6 +335,32 @@ export default function VisitDetailPage() {
                 <Chip size="small" color="warning" label={t('vd.noGps')} />
               )}
             </Stack>
+            {/**
+              * FR14 - the planned purpose, before the visit, for EVERY template.
+              *
+              * It used to appear only inside RoutineVisitPlanSection, which renders for
+              * `routine_visit` alone - so on the other five templates the seller's stated reason
+              * for going was stored and never shown anywhere. Read-only here on purpose: the
+              * editable Plan stage is still the one place it is set.
+              *
+              * Planned and reported are labelled separately because they are different claims,
+              * and the outcome is a third thing again.
+              */}
+            {(plan.purpose?.length ?? 0) > 0 && (
+              <Typography variant="caption" color="text.secondary" display="block" mt={1}>
+                Planned purpose: {plan.purpose!.map(purposeLabel).join(', ')}
+              </Typography>
+            )}
+            {(plan.report?.purposes?.length ?? 0) > 0 && (
+              <Typography variant="caption" color="text.secondary" display="block">
+                Reported: {plan.report!.purposes.map(purposeLabel).join(', ')}
+              </Typography>
+            )}
+            {plan.outcome && (
+              <Typography variant="caption" color="text.secondary" display="block">
+                Outcome: {plan.outcome.replace(/_/g, ' ')}
+              </Typography>
+            )}
           </Box>
           {isSales && (
             <Stack direction="row" spacing={1} flexShrink={0}>
@@ -308,8 +372,15 @@ export default function VisitDetailPage() {
                   Activity/Check-out/Report/Next Action); hidden for Routine Visit (backend also blocks
                   it — see VisitService.updateStatus()). Unaffected for every other template. */}
               {plan.status !== 'done' && !isRoutineVisit && !isCallText && (
-                <Button variant="contained" size="small" color="success" startIcon={<CheckCircleIcon />}
-                  disabled={completing} onClick={complete}>Complete</Button>
+                <Tooltip title={reportBlocked ? `Missing: ${planRpt?.missing.join(', ')}` : ''}>
+                  <span>
+                    <Button variant="contained" size="small" color={reportBlocked ? 'inherit' : 'success'}
+                      startIcon={<CheckCircleIcon />}
+                      disabled={completing || reportBlocked} onClick={complete}>
+                      {reportBlocked ? 'Report required' : 'Complete'}
+                    </Button>
+                  </span>
+                </Tooltip>
               )}
             </Stack>
           )}
@@ -317,6 +388,22 @@ export default function VisitDetailPage() {
       </Paper>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {/* FR07 — said on the page, not only in the button's tooltip: a tooltip does not open on a
+          phone, which is where this work is actually done. */}
+      {isSales && plan.status !== 'done' && !isRoutineVisit && !isCallText && reportBlocked && (
+        <Alert severity="warning" icon={false} sx={{ mb: 2 }}>
+          <Typography fontWeight={700} fontSize={14} sx={{ mb: 0.5 }}>Report required before Complete</Typography>
+          <Stack spacing={0.25}>
+            {(planRpt?.items ?? []).map((i) => (
+              <Stack key={i.key} direction="row" alignItems="center" spacing={1}>
+                {i.ok ? <CheckCircleIcon sx={{ fontSize: 16, color: 'success.main' }} /> : <RadioButtonUncheckedIcon sx={{ fontSize: 16, color: 'text.disabled' }} />}
+                <Typography fontSize={13} color={i.ok ? 'text.secondary' : 'text.primary'}>{i.label}{i.ok ? '' : ' *'}</Typography>
+              </Stack>
+            ))}
+          </Stack>
+        </Alert>
+      )}
 
       {/* Guided workflow: stepper + checklist + outcome + next action.
           #call-text-redesign — hidden for Call / Text, which renders its own 4-stage UI below. */}
@@ -405,6 +492,18 @@ export default function VisitDetailPage() {
       </Paper>
       )}
 
+      {/*
+        Documents on the plan's report (owner, 2026-10-05). The work photos above cover a camera;
+        this covers everything else a report needs to carry — a quote, a signed letter, a PDF the
+        agency handed over. It sits on the plan, which is what the report belongs to, so a file
+        added here is the same file the plan shows everywhere else rather than a second copy.
+        Shown for every kind of plan, including routine visits and call/text, which have no photo
+        section at all above.
+      */}
+      <Paper sx={{ p: 2, mt: 2 }}>
+        <Attachments entity="visit_plan" id={plan.id} label="Documents on this report" />
+      </Paper>
+
       {/* ---- Reschedule dialog ---- */}
       <Dialog open={rsOpen} onClose={() => !rsSaving && setRsOpen(false)} fullWidth maxWidth="xs">
         <DialogTitle>{t('vd.reschedule')} — {plan.agency.name}</DialogTitle>
@@ -457,6 +556,26 @@ function CheckedInSection({
 
   const [purposes, setPurposes] = useState<string[]>(plan.report?.purposes ?? []);
   const [visitType, setVisitType] = useState<string>(plan.report?.visitType ?? 'visit_agency');
+  /**
+   * Who else was at this visit (owner, 2026-10-05). A visit recorded one salesperson and nobody
+   * else, so "how many times did the agency meet our manager" could not be answered at all.
+   * The visit stays ONE visit — it simply appears in each of these people's reports too.
+   */
+  const [attendees, setAttendees] = useState<string[]>((plan.attendees ?? []).map((a: { employeeId: string }) => a.employeeId));
+  /**
+   * `/employees` is admin/closer-only, so every salesperson writing a report was refused it and
+   * got an empty attendee picker. `options` answers for anyone signed in, but it leaves out
+   * resigned staff -- and this list is the Autocomplete's `value`, not just its `options`. Seeding
+   * it from the attendees the report already names means somebody who has since left cannot
+   * disappear from the field and be dropped by the next save. See `mergeRoster`.
+   */
+  const alreadyNamed = useMemo(() => recordedAttendees(plan.attendees), [plan.attendees]);
+  const [staff, setStaff] = useState<StaffRef[]>(alreadyNamed);
+  useEffect(() => {
+    api.get<StaffRef[]>('/employees/options')
+      .then((r) => setStaff(mergeRoster(alreadyNamed, r.data ?? [])))
+      .catch(() => setStaff(alreadyNamed));   // keep the recorded attendees; never erase them
+  }, [alreadyNamed]);
   const [newLeads, setNewLeads] = useState<string>(plan.report?.newLeads != null ? String(plan.report.newLeads) : '');
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
   const [conversation, setConversation] = useState(plan.report?.conversation ?? '');
@@ -547,6 +666,9 @@ function CheckedInSection({
         summary: summary || undefined, conversation: conversation || undefined,
         problems: problems || undefined, actionPlan: actionPlan || undefined,
         nextVisitDate: nextVisitDate || undefined,
+        // Who else was there (owner, 2026-10-05). Always sent from this form, including as an
+        // empty list, because here an empty list means "nobody else" rather than "do not touch".
+        attendees: attendees.map((id) => ({ employeeId: id })),
       });
       await reload(); await loadRpt();
     } catch (e) { setErr(errMsg(e)); } finally { setSavingReport(false); }
@@ -568,9 +690,9 @@ function CheckedInSection({
 
   return (
     <Box>
-      <Alert severity={checkin.gpsStatus === 'in_area' || checkin.gpsStatus === 'no_gps' ? 'success' : 'warning'} sx={{ mb: 2 }}>
+      <Alert severity={checkin.gpsStatus === 'in_area' ? 'success' : checkin.gpsStatus === 'no_gps' ? 'info' : 'warning'} sx={{ mb: 2 }}>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={checkin.gpsStatus === 'no_gps' ? 'No GPS' : t(gpsChipI18nKey(checkin.gpsStatus))} />
+          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={t(gpsChipI18nKey(checkin.gpsStatus))} />
           <span>{checkin.distanceMeters != null ? `${t('vd.distanceAway')} ${checkin.distanceMeters} ${t('vd.meters')} · ` : ''}{t('vd.checkinTime')} {fmtClock(checkin.checkinAt)}</span>
           {checkin.checkOutAt && <span>· {t('vd.checkoutTime')} {fmtClock(checkin.checkOutAt)}</span>}
           {dur != null && <Chip size="small" label={`${t('vd.totalDur')} ${Math.floor(dur / 60)} ${t('vd.hours')} ${dur % 60} ${t('vd.minutes')}`} />}
@@ -672,6 +794,29 @@ function CheckedInSection({
           <TextField label="Customers brought by agency (count)" type="number" size="small" value={newLeads}
             onChange={(e) => setNewLeads(e.target.value)} disabled={!isSales} sx={{ mb: 1, width: 220 }} InputProps={{ inputProps: { min: 0 } }} />
         )}
+
+        {/*
+          Who else was at this visit (owner, 2026-10-05). It stays ONE visit — it simply appears in
+          each of these people's reports as well as the salesperson's, which is what makes "how many
+          times did they meet our manager" answerable at all. The salesperson who owns the plan is
+          not in this list: they are the visit's owner, not somebody who also came.
+        */}
+        <Typography variant="subtitle2" color="text.secondary" mt={1}>Who else attended</Typography>
+        <Autocomplete
+          multiple
+          size="small"
+          disabled={!isSales}
+          options={staff.filter((e) => e.id !== plan.employee.id)}
+          getOptionLabel={(o) => `${o.name} (${o.code})`}
+          value={staff.filter((e) => attendees.includes(e.id))}
+          onChange={(_, v) => setAttendees(v.map((e) => e.id))}
+          sx={{ mb: 1, maxWidth: 520 }}
+          renderInput={(p) => (
+            <TextField {...p}
+              placeholder={attendees.length ? '' : 'Nobody else — just the salesperson'}
+              helperText="The visit still counts once. It appears in their reports as well." />
+          )}
+        />
 
         <Typography variant="subtitle2" color="text.secondary" mt={1}>{t('vd.purpose')}</Typography>
         <FormGroup row>
@@ -1058,9 +1203,9 @@ function RoutineVisitCheckedInSection({
 
   return (
     <Box>
-      <Alert severity={checkin.gpsStatus === 'in_area' || checkin.gpsStatus === 'no_gps' ? 'success' : 'warning'} sx={{ mb: 2 }}>
+      <Alert severity={checkin.gpsStatus === 'in_area' ? 'success' : checkin.gpsStatus === 'no_gps' ? 'info' : 'warning'} sx={{ mb: 2 }}>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={checkin.gpsStatus === 'no_gps' ? 'No GPS' : t(gpsChipI18nKey(checkin.gpsStatus))} />
+          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={t(gpsChipI18nKey(checkin.gpsStatus))} />
           <span>{t('vd.checkinTime')} {fmtClock(checkin.checkinAt)}</span>
           {checkin.checkOutAt && <span>· {t('vd.checkoutTime')} {fmtClock(checkin.checkOutAt)}</span>}
         </Stack>
@@ -1141,11 +1286,16 @@ function RoutineVisitReportSection({
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
   const [result, setResult] = useState(plan.report?.conversation ?? '');
   const [problems, setProblems] = useState(plan.report?.problems ?? '');
+  // The plan for next time, kept apart from "Result / Next Action" — that one records what came
+  // of today, this one is what the salesperson intends to do, and reading them as one field lost
+  // the second half of every report.
+  const [actionPlan, setActionPlan] = useState(plan.report?.actionPlan ?? '');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const [reportSavedOpen, setReportSavedOpen] = useState(false);
-  const reportDirty = JSON.stringify([purposes, summary, result, problems]) !== JSON.stringify([
-    plan.report?.purposes ?? [], plan.report?.summary ?? '', plan.report?.conversation ?? '', plan.report?.problems ?? '',
+  const reportDirty = JSON.stringify([purposes, summary, result, problems, actionPlan]) !== JSON.stringify([
+    plan.report?.purposes ?? [], plan.report?.summary ?? '', plan.report?.conversation ?? '',
+    plan.report?.problems ?? '', plan.report?.actionPlan ?? '',
   ]);
   useUnsavedGuard(isSales && reportDirty, { page: true });
 
@@ -1155,7 +1305,8 @@ function RoutineVisitReportSection({
     setSaving(true); setErr('');
     try {
       await api.post(`/visits/plans/${plan.id}/report`, {
-        purposes, summary: summary || undefined, conversation: result || undefined, problems: problems || undefined,
+        purposes, summary: summary || undefined, conversation: result || undefined,
+        problems: problems || undefined, actionPlan: actionPlan || undefined,
       });
       await reload(); bumpWf();
       // #report-saved-dialog — confirm only after successful persistence + refresh (never on failure).
@@ -1186,7 +1337,10 @@ function RoutineVisitReportSection({
       <Stack spacing={2}>
         <TextField label="Discussion / Summary *" multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
         <TextField label="Result / Next Action *" placeholder="The result of today's visit / general conclusion" multiline minRows={2} value={result} onChange={(e) => setResult(e.target.value)} disabled={!isSales} />
-        <TextField label="Issue Found" multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
+        <TextField label={t('vd.problems')} placeholder="What went wrong, or what you need help with"
+          multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
+        <TextField label={t('vd.nextPlan')} placeholder="What you plan to do with this agency next"
+          multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
         {isSales && <Button variant="contained" onClick={saveReport} disabled={saving}>{saving ? t('vd.savingReport') : t('vd.saveReport')}</Button>}
       </Stack>
 
@@ -1354,10 +1508,12 @@ function CallTextStage({
 function CallTextReport({
   plan, isSales, reload, bumpWf,
 }: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  const { t } = useT();
   const [recipientName, setRecipientName] = useState(plan.report?.recipientName ?? '');
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
   const [result, setResult] = useState(plan.report?.conversation ?? '');
   const [problems, setProblems] = useState(plan.report?.problems ?? '');
+  const [actionPlan, setActionPlan] = useState(plan.report?.actionPlan ?? '');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const [reportSavedOpen, setReportSavedOpen] = useState(false);
@@ -1370,6 +1526,7 @@ function CallTextReport({
         purposes: plan.report?.purposes ?? [],
         recipientName: recipientName || undefined, summary: summary || undefined,
         conversation: result || undefined, problems: problems || undefined,
+        actionPlan: actionPlan || undefined,
       });
       await reload(); bumpWf();
       // #report-saved-dialog — confirm only after successful persistence + refresh (never on failure).
@@ -1389,7 +1546,10 @@ function CallTextReport({
         <TextField label="Recipient Name *" value={recipientName} onChange={(e) => setRecipientName(e.target.value)} disabled={!isSales} />
         <TextField label="Discussion / Summary *" placeholder="What happened during the communication" multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
         <TextField label="Result / Next Action *" placeholder="The result of today's communication / general conclusion" multiline minRows={2} value={result} onChange={(e) => setResult(e.target.value)} disabled={!isSales} />
-        <TextField label="Issue Found" multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
+        <TextField label={t('vd.problems')} placeholder="What went wrong, or what you need help with"
+          multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
+        <TextField label={t('vd.nextPlan')} placeholder="What you plan to do with this agency next"
+          multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
         {isSales && <Button variant="contained" onClick={saveReport} disabled={!ready || saving}>{saving ? 'Saving...' : 'Save Report'}</Button>}
       </Stack>
     </Paper>

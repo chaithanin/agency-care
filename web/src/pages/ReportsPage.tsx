@@ -61,7 +61,10 @@ import OneReportTab from './OneReportTab';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import PersonChip from '../components/PersonChip';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import { formatDate } from '../utils/format';
+import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface AgActivityRow {
@@ -170,6 +173,9 @@ function SummaryCard({ icon, label, value, sub }: { icon: React.ReactNode; label
 // ─── Tab 1: Weekly Activity Summary ──────────────────────────────────────────
 function WeeklyTab() {
   const { t } = useT();
+  // Staff faces beside the names (owner, 2026-10-02). Fetched once for the whole page and shared by
+  // every tab; a name with no photo falls back to initials, as it always did.
+  const photos = useStaffPhotos();
   const isMobile = useMediaQuery('(max-width:600px)');
   const [from, setFrom] = useState(weekAgoStr());
   const [to, setTo] = useState(todayStr());
@@ -280,8 +286,7 @@ function WeeklyTab() {
                 {filteredRows.map((r) => (
                   <TableRow key={r.id} hover>
                     <TableCell>
-                      <Typography variant="body2" fontWeight={600}>{r.name}</Typography>
-                      <Typography variant="caption" color="text.secondary">{r.code}</Typography>
+                      <PersonChip name={r.name} sub={r.code} photoUrl={photos.byEmployee[r.id]} bold />
                     </TableCell>
                     <TableCell align="right">{r.planned}</TableCell>
                     <TableCell align="right" sx={{ fontWeight: 700 }}>{r.completed}</TableCell>
@@ -352,10 +357,7 @@ function WeeklyTab() {
               {filteredRows.map((r) => (
                 <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5}>
-                    <Box>
-                      <Typography variant="body2" fontWeight={700}>{r.name}</Typography>
-                      <Typography variant="caption" color="text.secondary">{r.code}</Typography>
-                    </Box>
+                    <PersonChip name={r.name} sub={r.code} photoUrl={photos.byEmployee[r.id]} size={32} bold />
                     <Box textAlign="right">
                       <Typography variant="h6" fontWeight={800} lineHeight={1}>{r.total}</Typography>
                       <Typography variant="caption" color="text.secondary">{t('rpt.total')}</Typography>
@@ -408,8 +410,7 @@ function WeeklyTab() {
                 {filteredRows.map((r) => (
                   <TableRow key={r.id} hover>
                     <TableCell>
-                      <Typography variant="body2" fontWeight={600}>{r.name}</Typography>
-                      <Typography variant="caption" color="text.secondary">{r.code}</Typography>
+                      <PersonChip name={r.name} sub={r.code} photoUrl={photos.byEmployee[r.id]} bold />
                     </TableCell>
                     {cols.map((c) => {
                       const val = r[c.key as keyof WeeklyRow] as number;
@@ -469,6 +470,7 @@ function WeeklyTab() {
 // ─── Tab 2: Monthly Submission Log ───────────────────────────────────────────
 function MonthlyTab() {
   const { t } = useT();
+  const photos = useStaffPhotos();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -565,8 +567,7 @@ function MonthlyTab() {
                 {data.rows.map((r) => (
                   <TableRow key={r.id} hover>
                     <TableCell>
-                      <Typography variant="body2" fontWeight={600}>{r.name}</Typography>
-                      <Typography variant="caption" color="text.secondary">{r.code}</Typography>
+                      <PersonChip name={r.name} sub={r.code} photoUrl={photos.byEmployee[r.id]} bold />
                     </TableCell>
                     <TableCell align="center">{r.planned}</TableCell>
                     <TableCell align="center">{r.completed}</TableCell>
@@ -610,7 +611,7 @@ function MonthlyTab() {
 function AgencyPerfTab() {
   const { t } = useT();
   const { user } = useAuth();
-  const isAdmin = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? '');
+  const isAdmin = can(user, ADMIN_OR_CLOSER_ROLES);
   const [from, setFrom] = useState(firstOfMonth());
   const [to, setTo] = useState(todayStr());
   const [data, setData] = useState<AgPerfData | null>(null);
@@ -1158,6 +1159,7 @@ function AgencyActivityTab() {
 // ─── Tab 5: Daily Visit Tracker ───────────────────────────────────────────────
 function DailyTrackerTab() {
   const { t } = useT();
+  const photos = useStaffPhotos();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -1322,8 +1324,7 @@ function DailyTrackerTab() {
                   return (
                     <TableRow key={r.id} hover>
                       <TableCell>
-                        <Typography variant="body2" fontWeight={600} noWrap>{r.name}</Typography>
-                        <Typography variant="caption" color="text.disabled">{r.code}</Typography>
+                        <PersonChip name={r.name} sub={r.code} photoUrl={photos.byEmployee[r.id]} bold />
                       </TableCell>
                       <TableCell>
                         <Typography variant="caption" noWrap>{r.team ?? '-'}</Typography>

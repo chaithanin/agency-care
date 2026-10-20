@@ -2,6 +2,7 @@ import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuard
 import { JwtAuthGuard } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { VenioService } from '../venio/venio.service';
+import { BulkCalculateDto, CreateAgencyScoreDto, UpdateAgencyScoreDto } from './agency-scores.dto';
 
 interface ReqUser { user: { id: string } }
 
@@ -27,15 +28,12 @@ export class AgencyScoresController {
   }
 
   @Post()
-  create(@Req() req: ReqUser, @Body() dto: {
-    agencyId: string; month: number; year: number;
-    visitScore?: number; salesScore?: number; growthScore?: number; riskScore?: number; overallScore?: number; grade?: string; notes?: string;
-  }) {
+  create(@Req() req: ReqUser, @Body() dto: CreateAgencyScoreDto) {
     return this.db.agencyScore.create({ data: { ...dto, createdById: req.user.id } });
   }
 
   @Post('bulk-calculate')
-  async bulkCalculate(@Req() req: ReqUser, @Body() body: { month: number; year: number }) {
+  async bulkCalculate(@Req() req: ReqUser, @Body() body: BulkCalculateDto) {
     const { month, year } = body;
     const agencies = await this.db.agency.findMany({ where: { status: 'active' } });
     const results = [];
@@ -62,7 +60,7 @@ export class AgencyScoresController {
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: Record<string, unknown>) {
+  update(@Param('id') id: string, @Body() dto: UpdateAgencyScoreDto) {
     return this.db.agencyScore.update({ where: { id }, data: dto });
   }
 

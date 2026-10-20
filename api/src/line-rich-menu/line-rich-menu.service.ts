@@ -5,10 +5,12 @@ import { createHash } from 'crypto';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
+import { describeError } from '../common/swallow';
 import {
   AUDIENCES, Audience, MENUS, audienceFor, buildRichMenuBody, gridBounds, isLineUserId, partitionLineUserIds,
   planLinks, validateDefinition,
 } from './rich-menu.definitions';
+import { CatchCron } from '../common/catch-cron';
 
 const API = 'https://api.line.me/v2/bot';
 const API_DATA = 'https://api-data.line.me/v2/bot';
@@ -122,7 +124,7 @@ export class LineRichMenuService {
       }
     } catch (e) {
       await this.call('DELETE', `${API}/richmenu/${newId}`);
-      throw new BadRequestException(`Publishing the ${audience} menu failed and was rolled back — ${(e as Error).message}`);
+      throw new BadRequestException(`Publishing the ${audience} menu failed and was rolled back — ${describeError(e)}`);
     }
 
     const previous = (await this.published()).find((p) => p.audience === audience)?.rich_menu_id ?? null;
@@ -166,11 +168,12 @@ export class LineRichMenuService {
    * LINE link are picked up without hooks in every screen.
    */
   @Cron('*/30 * * * *')
+  @CatchCron()
   async scheduledReconcile() {
     if (process.env.LINE_RICH_MENU_SYNC_DISABLED === 'true' || !this.token) return;
     const published = await this.published().catch(() => []);
     if (!published.some((p) => p.audience !== 'default')) return;
-    await this.reconcile().catch((e) => this.logger.warn(`rich menu reconcile skipped: ${(e as Error).message.slice(0, 120)}`));
+    await this.reconcile().catch((e) => this.logger.warn(`rich menu reconcile skipped: ${describeError(e, 120)}`));
   }
 
   async reconcile() {
@@ -178,16 +181,41 @@ export class LineRichMenuService {
     this.syncing = true;
     try {
       const [employees, agencies, currentRows, published] = await Promise.all([
-        this.prisma.employee.findMany({ where: { lineUserId: { not: null }, isActive: true }, select: { lineUserId: true } }),
-        this.prisma.agency.findMany({ where: { lineUserId: { not: null } }, select: { lineUserId: true } }),
+        // `code`/`name` are selected so a record LINE will not accept can be NAMED in the warning —
+        // counting them told nobody which rows to fix (2026-10-07).
+        this.prisma.employee.findMany({ where: { lineUserId: { not: null }, isActive: true }, select: { lineUserId: true, code: true, name: true } }),
+        this.prisma.agency.findMany({ where: { lineUserId: { not: null } }, select: { lineUserId: true, code: true, name: true } }),
         this.prisma.$queryRawUnsafe<LinkRow[]>(`SELECT "line_user_id","audience","rich_menu_id" FROM "line_rich_menu_links"`),
         this.published(),
       ]);
       // only ids LINE will accept: a blank or hand-typed value used to make the whole batch fail
       const staffPart = partitionLineUserIds(employees.map((e) => e.lineUserId));
       const agencyPart = partitionLineUserIds(agencies.map((a) => a.lineUserId));
+      /**
+       * Name the records LINE will not accept (2026-10-07).
+       *
+       * This said "skipped 8 record(s)" and ran every 30 minutes — 60 times in the day it was
+       * found, the same 8 rows each time, with nothing to identify any of them. A warning nobody
+       * can act on is not a warning; it is noise that hides the ones that matter.
+       *
+       * The LINE id itself is NOT logged: it identifies a person on LINE, and the row's own code is
+       * what someone needs in order to go and fix it. Capped so a bad import cannot write a
+       * thousand names into one line, with the remainder counted.
+       */
+      const named = (rows: { lineUserId: string | null; code: string | null; name: string | null }[], invalid: string[]) => {
+        const bad = new Set(invalid);
+        return rows.filter((r) => bad.has(String(r.lineUserId ?? ''))).map((r) => r.code || r.name || '(unnamed)');
+      };
+      const offenders = [...named(employees, staffPart.invalid), ...named(agencies, agencyPart.invalid)];
       const skipped = staffPart.invalid.length + agencyPart.invalid.length;
-      if (skipped) this.logger.warn(`rich menu reconcile: skipped ${skipped} record(s) whose LINE id is blank or malformed`);
+      if (skipped) {
+        const shown = offenders.slice(0, 20);
+        const more = offenders.length > shown.length ? ` (+${offenders.length - shown.length} more)` : '';
+        this.logger.warn(
+          `rich menu reconcile: skipped ${skipped} record(s) whose LINE id is blank or malformed`
+          + (shown.length ? ` — ${shown.join(', ')}${more}. Fix the LINE id on these records.` : ''),
+        );
+      }
 
       const staffIds = new Set(staffPart.valid);
       const desired = new Map<string, Audience>();
@@ -259,7 +287,7 @@ export class LineRichMenuService {
         if (res.ok) await this.prisma.$executeRawUnsafe(`DELETE FROM "line_rich_menu_links" WHERE "line_user_id" = $1`, lineUserId);
       }
     } catch (e) {
-      this.logger.warn(`rich menu refresh skipped: ${(e as Error).message.slice(0, 120)}`);
+      this.logger.warn(`rich menu refresh skipped: ${describeError(e, 120)}`);
     }
   }
 
@@ -343,7 +371,7 @@ export class LineRichMenuService {
       const details = Array.isArray(json?.details) ? ' — ' + json.details.map((d: any) => `${d.property ?? ''} ${d.message ?? ''}`.trim()).join('; ') : '';
       return { ok: false, status: res.status, json, error: `${res.status} ${json?.message ?? text.slice(0, 160)}${details}` };
     } catch (e) {
-      return { ok: false, status: 0, error: (e as Error).message };
+      return { ok: false, status: 0, error: describeError(e) };
     }
   }
 }

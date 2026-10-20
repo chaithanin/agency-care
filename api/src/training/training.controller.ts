@@ -7,6 +7,7 @@ import { memoryStorage } from 'multer';
 import { JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
+import { parseDayUTC } from '../common/day-range';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
 
@@ -19,6 +20,8 @@ interface TrainingDto {
   attachments?: Array<{ name: string; url: string; type?: string; size?: number }>;
 }
 
+
+
 @Controller('training')
 @UseGuards(JwtAuthGuard)
 @Roles('admin', 'closer') // ข้อมูลอบรม = เฉพาะ admin/closer (+ manager/super_admin)
@@ -29,11 +32,23 @@ export class TrainingController {
   ) {}
 
   @Get()
-  findAll(@Query('employeeId') employeeId?: string, @Query('year') year?: string) {
+  findAll(
+    @Query('employeeId') employeeId?: string,
+    @Query('year') year?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    // A from/to range wins over the year (owner, 2026-10-02 — the year was the only choice).
+    // `to` counts in full; half a range still narrows, an unreadable date is ignored.
+    const f = parseDayUTC(from);
+    const t = parseDayUTC(to);
+    const window = (f || t)
+      ? { trainingDate: { ...(f ? { gte: f } : {}), ...(t ? { lt: new Date(t.getTime() + 86400000) } : {}) } }
+      : (year ? { trainingDate: { gte: new Date(`${year}-01-01`), lte: new Date(`${year}-12-31`) } } : {});
     return this.db.trainingRecord.findMany({
       where: {
         ...(employeeId ? { employeeId } : {}),
-        ...(year ? { trainingDate: { gte: new Date(`${year}-01-01`), lte: new Date(`${year}-12-31`) } } : {}),
+        ...window,
       },
       include: { employee: { select: { id: true, name: true, code: true } }, createdBy: { select: { id: true, name: true } } },
       orderBy: { trainingDate: 'desc' },

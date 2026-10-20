@@ -6,6 +6,14 @@ import { JwtAuthGuard, Roles } from '../auth/guards';
 import { CurrentUser } from '../common/current-user.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { BroadcastService } from './broadcast.service';
+import { BroadcastBodyDto, BroadcastTemplateDto } from './broadcast.dto';
+
+/** The form's fields as database columns: a cleared date ('') becomes null rather than an invalid date. */
+function broadcastData(body: BroadcastBodyDto) {
+  const d: Record<string, unknown> = { ...body };
+  for (const k of ['scheduledAt', 'recurringUntil'] as const) if (d[k] === '') d[k] = null;
+  return d;
+}
 
 @Controller('broadcasts')
 @UseGuards(JwtAuthGuard)
@@ -68,15 +76,15 @@ export class BroadcastController {
   }
 
   @Post('templates')
-  createTemplate(@Body() body: any, @CurrentUser('id') userId: string) {
+  createTemplate(@Body() body: BroadcastTemplateDto, @CurrentUser('id') userId: string) {
     return this.db.broadcastTemplate.create({
-      data: { ...body, createdById: userId },
+      data: { ...(body as any), createdById: userId },
     });
   }
 
   @Patch('templates/:id')
-  updateTemplate(@Param('id') id: string, @Body() body: any) {
-    return this.db.broadcastTemplate.update({ where: { id }, data: body });
+  updateTemplate(@Param('id') id: string, @Body() body: BroadcastTemplateDto) {
+    return this.db.broadcastTemplate.update({ where: { id }, data: body as any });
   }
 
   @Delete('templates/:id')
@@ -128,9 +136,9 @@ export class BroadcastController {
   }
 
   @Post()
-  async create(@Body() body: any, @CurrentUser('id') userId: string) {
+  async create(@Body() body: BroadcastBodyDto, @CurrentUser('id') userId: string) {
     const broadcast = await this.db.broadcast.create({
-      data: { ...body, createdById: userId, status: 'draft' },
+      data: { ...(broadcastData(body) as any), createdById: userId, status: 'draft' },
     });
     await this.db.broadcastLog.create({
       data: { broadcastId: broadcast.id, action: 'created', userId, detail: broadcast.title },
@@ -139,8 +147,8 @@ export class BroadcastController {
   }
 
   @Patch(':id')
-  async update(@Param('id') id: string, @Body() body: any, @CurrentUser('id') userId: string) {
-    const broadcast = await this.db.broadcast.update({ where: { id }, data: body });
+  async update(@Param('id') id: string, @Body() body: BroadcastBodyDto, @CurrentUser('id') userId: string) {
+    const broadcast = await this.db.broadcast.update({ where: { id }, data: broadcastData(body) as any });
     await this.db.broadcastLog.create({
       data: { broadcastId: id, action: 'edited', userId },
     });

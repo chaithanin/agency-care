@@ -17,6 +17,8 @@ import { statusColor, type ChipColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import Attachments from '../components/Attachments';
+import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 
 // 'pending_review' and 'signing' are not in utils/status.ts yet: review is moving along (like
 // under_review), a document waiting for signatures needs someone's attention (like pending).
@@ -88,8 +90,8 @@ export default function DocDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
-  const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? user?.role ?? '');
+  const isAdmin = can(user, ADMIN_ROLES);
+  const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
 
   const [doc, setDoc] = useState<DocDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -191,9 +193,9 @@ export default function DocDetailPage() {
       {/* Header */}
       <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={3}>
         <Box display="flex" alignItems="center" gap={1}>
-          <Tooltip title="Back to Documents"><IconButton aria-label="Back to Documents" onClick={() => navigate('/docs')}><ArrowBack /></IconButton></Tooltip>
+          <Tooltip title="Back to Signed Forms"><IconButton aria-label="Back to Signed Forms" onClick={() => navigate('/docs')}><ArrowBack /></IconButton></Tooltip>
           <Box>
-            <PageBreadcrumbs items={[{ label: 'Documents', to: '/docs' }, { label: doc.docNumber ?? doc.id.slice(0, 12) }]} />
+            <PageBreadcrumbs items={[{ label: 'Signed Forms', to: '/docs' }, { label: doc.docNumber ?? doc.id.slice(0, 12) }]} />
             <Typography variant="h5" fontWeight={700}>{doc.docNumber ?? doc.id.slice(0, 12)}</Typography>
             <Typography variant="body2" color="text.secondary">{DOC_TITLE[doc.docType]} · V{doc.version} · {MONTH_TH[doc.month]} {doc.year}</Typography>
           </Box>
@@ -329,6 +331,16 @@ export default function DocDetailPage() {
               </Box>
             </Paper>
           )}
+
+          {/*
+            Files on the document (owner, 2026-10-02 — stage 2). Management asked to import documents
+            and memos; the module could only create its three fixed types, with nothing to upload.
+            This does not make the document itself an upload — the record and its printed form stay
+            as they are — it lets the scan, the signed copy and the memo live with it.
+          */}
+          <Paper sx={{ p: 2, mb: 2 }}>
+            <Attachments entity="document" id={doc.id} label="Scans, memos and signed copies" />
+          </Paper>
 
           {/* SVR Activity Summary */}
           {doc.docType === 'svr' && activityRows.length > 0 && (

@@ -56,10 +56,12 @@ export function missingAgencyProfile(a: AgencyProfileFields): string[] {
   if (!OFFICE_TYPES.includes((a.officeType ?? '') as never)) missing.push('Office Type');
   if (!filled(a.province)) missing.push('Province');
   if (!filled(a.zone)) missing.push('Zone');
+  // Coordinates are NOT required (owner, 2026-09-28). Requiring them blocked Sales from planning
+  // visits and writing reports for the ~250 agencies that never had a location recorded, while
+  // check-in itself already works without GPS (it stores `no_gps` for a manager to review).
+  // Coordinates are still tracked, and filled in on the Location Verification page.
   if (a.officeType && a.officeType !== 'non_physical') {
     if (!filled(a.address)) missing.push('Address');
-    if (a.latitude === null || a.latitude === undefined) missing.push('Latitude');
-    if (a.longitude === null || a.longitude === undefined) missing.push('Longitude');
   }
 
   // 5. Agency Photos + marketing

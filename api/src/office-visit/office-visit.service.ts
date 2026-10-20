@@ -7,6 +7,7 @@ import { WorkflowService } from '../automation/automation.service';
 import { NotificationService } from '../notification/notification.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
+import { normaliseNextPlanStatus } from './next-plan.rules';
 
 const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
 
@@ -49,7 +50,8 @@ export class OfficeVisitService {
 
   // resolve ชื่อ agency + sale ให้ชุด record (ไม่มี FK จึง query แยก)
   // Entry-type tokens live in the `purpose` string alongside the actual purposes; exclude them.
-  private static readonly ENTRY_KEYS = ['old_customer', 'agency_appointment', 'agency_no_appointment', 'new_agency', 'online', 'walk_in', 'repeat_customer', 'agency_brings', 'agency'];
+  // `direct_call` — Direct Customer → Call (Gallery Appointments): a caller who came to meet us.
+  private static readonly ENTRY_KEYS = ['old_customer', 'agency_appointment', 'agency_no_appointment', 'new_agency', 'online', 'direct_call', 'walk_in', 'repeat_customer', 'agency_brings', 'agency'];
 
   /**
    * A visit's report is COMPLETE only when the salesperson has filled all mandatory report fields:
@@ -88,13 +90,18 @@ export class OfficeVisitService {
       ...rows.flatMap((r) => (Array.isArray(r.saleIds) ? r.saleIds : [])).filter(Boolean),
       ...rows.map((r) => r.createdById).filter(Boolean),
       ...rows.map((r) => r.deletedById).filter(Boolean),
+      ...rows.map((r) => r.closerId).filter(Boolean),
     ] as string[])];
-    const [ags, users] = await Promise.all([
+    // the agent who was met - the column and the API have always held it, nothing showed it
+    const staffIds = [...new Set(rows.map((r) => r.agencyStaffId).filter(Boolean) as string[])];
+    const [ags, users, staff] = await Promise.all([
       agIds.length ? this.db.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true, code: true } }) : [],
       saleIds.length ? this.db.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }) : [],
+      staffIds.length ? this.db.agencyStaff.findMany({ where: { id: { in: staffIds } }, select: { id: true, name: true, position: true } }) : [],
     ]);
     const agMap = new Map(ags.map((a) => [a.id, a]));
     const uMap = new Map(users.map((u) => [u.id, u.name]));
+    const stMap = new Map(staff.map((x) => [x.id, x]));
     return rows.map((r) => ({
       ...r,
       photos: Array.isArray(r.photos) ? r.photos : [],
@@ -104,6 +111,9 @@ export class OfficeVisitService {
       saleName: r.saleId ? uMap.get(r.saleId) ?? null : null,
       saleNames: (Array.isArray(r.saleIds) && r.saleIds.length ? r.saleIds : (r.saleId ? [r.saleId] : []))
         .map((id: string) => uMap.get(id)).filter(Boolean),
+      closerName: r.closerId ? uMap.get(r.closerId) ?? null : null,
+      agencyStaffName: r.agencyStaffId ? stMap.get(r.agencyStaffId)?.name ?? null : null,
+      agencyStaffPosition: r.agencyStaffId ? stMap.get(r.agencyStaffId)?.position ?? null : null,
       createdByName: r.createdById ? uMap.get(r.createdById) ?? null : null,
       deletedByName: r.deletedById ? uMap.get(r.deletedById) ?? null : null,
     }));
@@ -167,6 +177,9 @@ export class OfficeVisitService {
         note: dto.note || null,
         result: dto.result || null,
         nextAction: dto.nextAction || null,
+        problemHelp: dto.problemHelp || null,
+        nextPlanStatus: normaliseNextPlanStatus(dto.nextPlanStatus),
+        closerId: dto.closerId ? String(dto.closerId) : null,
         nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : null,
         status: this.reportComplete(dto.purpose, dto.note, dto.result) ? 'completed' : 'checked_in',
         discussionTopics: Array.isArray(dto.discussionTopics) ? dto.discussionTopics.map(String) : [],
@@ -257,7 +270,7 @@ export class OfficeVisitService {
     if (created.status !== 'completed') {
       for (const uid of saleIds) {
         if (uid === userId) continue;
-        await this.notify.createInApp(uid, '🏢 Office visit assigned to you',
+        await this.notify.createInAppFor('office_visit_assigned', uid, '🏢 Office visit assigned to you',
           `${created.customerName} — please complete your report on My Day`, 'task_assigned', '/my-day').catch(() => {});
       }
     }
@@ -340,7 +353,10 @@ export class OfficeVisitService {
     const {
       id: _id, visitNo: _vn, createdById: _cb, createdAt: _ca, updatedAt: _ua,
       agencyName: _an, saleName: _sn, createdByName: _cbn, photoCount: _pc,
+      closerName: _cn, agencyStaffName: _asn, agencyStaffPosition: _asp,
       reportStatus, // ไม่ใช่คอลัมน์ของ visit — เขียนลงที่ lead แทน
+      // the link to the appointment an arrival created is set once, never by the edit form
+      appointmentId: _appt, meetingMode: _mm, visitProjectIds: _vp, deletedAt: _da, deletedById: _dbi, deleteReason: _dr,
       ...data
     } = dto;
     // keep the primary saleId in sync with the multi-assignee saleIds when reassigned
@@ -351,6 +367,8 @@ export class OfficeVisitService {
     const effPurpose = data.purpose !== undefined ? data.purpose : row.purpose;
     const effNote = data.note !== undefined ? data.note : row.note;
     const effResult = data.result !== undefined ? data.result : row.result;
+    // the same validation create uses, so an edit cannot store a status create would refuse
+    if (data.nextPlanStatus !== undefined) data.nextPlanStatus = normaliseNextPlanStatus(data.nextPlanStatus);
     const derivedStatus = this.reportComplete(effPurpose, effNote, effResult) ? 'completed' : 'checked_in';
 
     // Phase 4 — switching the type must CLEAR the fields the new type hides, even though the form
@@ -442,7 +460,7 @@ export class OfficeVisitService {
   }
 
   async remove(id: string, userId: string, role: string, reason: string) {
-    const row = await this.db.officeVisit.findUnique({ where: { id }, select: { id: true, createdById: true, agencyId: true, deletedAt: true } });
+    const row = await this.db.officeVisit.findUnique({ where: { id }, select: { id: true, createdById: true, agencyId: true, deletedAt: true, appointmentId: true, visitNo: true } });
     if (!row) throw new NotFoundException('Office visit not found');
     if (row.deletedAt) return { ok: true }; // already deleted — idempotent
     // Permission: admin/manager, Agency Support Manager, or the CREATOR (an assigned sale alone can't delete).
@@ -453,7 +471,26 @@ export class OfficeVisitService {
     }
     if (!allowed) throw new ForbiddenException('You do not have permission to delete this office visit');
     if (!reason || !reason.trim()) throw new BadRequestException('A deletion reason is required');
-    await this.db.officeVisit.update({ where: { id }, data: { deletedAt: new Date(), deleteReason: reason.trim(), deletedById: userId } });
+    await this.db.$transaction(async (tx) => {
+      await tx.officeVisit.update({ where: { id }, data: { deletedAt: new Date(), deleteReason: reason.trim(), deletedById: userId } });
+      // A visit made by "Customer arrived": with the visit gone, the appointment is open again rather
+      // than showing Arrived with nothing behind it — and its history says why.
+      if (row.appointmentId) {
+        const reopened = await tx.appointment.updateMany({
+          where: { id: row.appointmentId, status: 'checked_in' },
+          data: { status: 'pending', checkInAt: null },
+        });
+        if (reopened.count) {
+          await tx.appointmentEvent.create({
+            data: {
+              appointmentId: row.appointmentId, action: 'arrival_undone', byUserId: userId,
+              reason: `Office visit ${row.visitNo} deleted: ${reason.trim()}`,
+              changes: { status: ['checked_in', 'pending'], visitNo: [row.visitNo, null] },
+            },
+          });
+        }
+      }
+    });
     void this.audit.log(userId, 'delete', 'office_visit', id, { reason: reason.trim() });
     this.realtime.emitChange('appointments', { agencyId: row.agencyId ?? undefined });
     return { ok: true };

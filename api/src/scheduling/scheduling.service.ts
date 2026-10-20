@@ -3,6 +3,17 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
+import { parseDayUTC } from '../common/day-range';
+import { businessDay } from '../common/day-range';
+import { CatchCron } from '../common/catch-cron';
+import {
+  appointmentIsFor, buildCalendarDays, type AppointmentRow, type CalendarDayRow,
+} from './calendar-merge.rules';
+
+// Re-exported: these moved to calendar-merge.rules.ts when appointments joined the merge (FR11),
+// and the old import path is what the existing calendar tests and callers use.
+export { buildCalendarDays };
+export type { CalendarDayRow };
 
 // กฎธุรกิจ (ปรับได้ผ่าน env)
 const RULES = {
@@ -30,7 +41,23 @@ export class SchedulingService {
     private config: ConfigService,
   ) {}
 
-  private ym(year?: number, month?: number) {
+  /**
+   * The window a figure is counted over.
+   *
+   * With no dates this is the whole month (year/month, defaulting to now) — the original behaviour.
+   * With `from`/`to` it is that range instead, inclusive of both days (owner, 2026-10-02: the date
+   * boxes on Seller Performance were on screen but never reached here, so the figures never moved).
+   * `y`/`m` still come back because the monthly TARGETS are stored per month: a custom range takes
+   * the targets of the month it starts in, which is the only month it can mean.
+   */
+  private ym(year?: number, month?: number, from?: string, to?: string) {
+
+    const f = parseDayUTC(from);
+    const t = parseDayUTC(to);
+    if (f && t && t >= f) {
+      const lt = new Date(t.getTime() + 86400000); // `to` is inclusive
+      return { y: f.getUTCFullYear(), m: f.getUTCMonth() + 1, gte: f, lt };
+    }
     const n = new Date();
     const y = year ?? n.getUTCFullYear();
     const m = month ?? n.getUTCMonth() + 1;
@@ -212,8 +239,9 @@ export class SchedulingService {
     if (!emp) return { error: 'This account is not linked to an employee' };
     // Date RANGE (From–To). Default = yesterday → tomorrow. A legacy single `date` maps to a 1-day range.
     const dayUTC = (s?: string) => { const d = new Date(s as string); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); };
-    const now = new Date();
-    const todayUTC = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    // The centre of the default window is the THAI date, not the UTC one: before 07:00 in Thailand
+    // those are different days, and the calendar would open on yesterday.
+    const todayUTC = businessDay().dateKey;
     const DAY = 86400000;
     const rangeFrom = fromStr ? dayUTC(fromStr) : dateStr ? dayUTC(dateStr) : new Date(todayUTC.getTime() - DAY);
     const rangeToDay = toStr ? dayUTC(toStr) : dateStr ? dayUTC(dateStr) : new Date(todayUTC.getTime() + DAY);
@@ -346,6 +374,14 @@ export class SchedulingService {
     return { ok: true };
   }
 
+  /** id + name only - what a picker needs. See the note on the controller route. */
+  teamOptions() {
+    return this.prisma.team.findMany({
+      orderBy: { code: 'asc' },
+      select: { id: true, name: true },
+    });
+  }
+
   async teams() {
     return this.prisma.team.findMany({
       include: {
@@ -360,8 +396,8 @@ export class SchedulingService {
   }
 
   // ===== Seller Performance Dashboard (ตาม mockup) =====
-  async sellerPerformance(employeeId?: string, year?: number, month?: number) {
-    const { y, m, gte, lt } = this.ym(year, month);
+  async sellerPerformance(employeeId?: string, year?: number, month?: number, from?: string, to?: string, employeeIds?: string[]) {
+    const { y, m, gte, lt } = this.ym(year, month, from, to);
     const sellers = await this.prisma.employee.findMany({
       where: { isActive: true, position: { in: ['sales', 'closer'] } },
       select: { id: true, name: true, code: true, position: true, inTraining: true, team: { select: { name: true } }, user: { select: { photoUrl: true } } },
@@ -419,8 +455,10 @@ export class SchedulingService {
     }
     const pipeline = { pass, partial, none: agencies - pass - partial, total: agencies };
 
-    // ตารางสัปดาห์นี้ (จ-ส)
-    const ref = new Date();
+    // The week strip. Normally this week; with a chosen range, the week the range starts in, so the
+    // strip belongs to the period the rest of the page is showing.
+    const now = new Date();
+    const ref = gte > now || lt <= now ? gte : now;
     const dow = (ref.getUTCDay() + 6) % 7; // จ=0
     const monday = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate() - dow));
     const todayStr = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate())).toISOString().slice(0, 10);
@@ -452,6 +490,44 @@ export class SchedulingService {
       };
     });
 
+    /**
+     * Several sellers side by side (owner, 2026-10-02 - stage 2).
+     *
+     * "See several sellers at once" is the single most repeated ask in management's document, and
+     * this page could only ever show one. Everything above is untouched: the chosen seller's own
+     * figures, the week strip and the leaderboard all behave exactly as before. This is an extra
+     * block, empty unless someone asks for it, so nothing that reads this endpoint today changes.
+     *
+     * The targets are the same ones the single view uses - the seller's monthly plan if they have
+     * one, otherwise the rule of two visits per agency - so a figure means the same thing whether
+     * it is read here or on its own.
+     */
+    const compareIds = (employeeIds ?? []).filter((id) => sellers.some((s) => s.id === id));
+    let compare: {
+      employeeId: string; name: string; code: string; position: string; photoUrl: string | null;
+      visitsDone: number; visitTarget: number; completionPct: number;
+      agencies: number; newAgencies: number; newAgencyTarget: number;
+    }[] = [];
+    if (compareIds.length) {
+      compare = compareIds.map((id) => {
+        const s = sellers.find((x) => x.id === id)!;
+        const p = planMap.get(id);
+        const done = doneMap.get(id) || 0;
+        const ags = assignMap.get(id) || 0;
+        const target = p?.visitTarget ?? ags * RULES.VISITS_PER_AGENCY;
+        return {
+          employeeId: id, name: s.name, code: s.code, position: s.position,
+          photoUrl: s.user?.photoUrl ?? null,
+          visitsDone: done,
+          visitTarget: target,
+          completionPct: target ? Math.round((done / target) * 100) : 0,
+          agencies: ags,
+          newAgencies: addedMap.get(id) || 0,
+          newAgencyTarget: p?.newAgencyTarget ?? RULES.NEW_AGENCY_TARGET,
+        };
+      });
+    }
+
     return {
       sellers,
       selected: { id: sel.id, name: sel.name, code: sel.code, position: sel.position, inTraining: sel.inTraining, team: sel.team?.name ?? null },
@@ -467,13 +543,50 @@ export class SchedulingService {
       pipeline,
       week,
       leaderboard,
+      compare,
     };
   }
 
   // ===== ปฏิทินรายเดือน — VisitPlan ต่อวัน (ดูตารางงานทั้งเดือน) =====
+  /**
+   * The appointments a calendar window shows (FR11).
+   *
+   * The seller filter is an EMPLOYEE id while an appointment points at USERS, so the employee's
+   * `userId` is resolved first; an employee with no user account can hold no appointment, and gets
+   * an empty list rather than everybody's.
+   *
+   * Membership is decided by `appointmentIsFor` in JS rather than by an OR in the query. The window
+   * is a month at most and appointments are meetings, so the row count is small - and the rule that
+   * says who an appointment belongs to then lives in exactly one place, where a test can reach it,
+   * instead of being written once in SQL and once again for the tests to check.
+   */
+  private async appointmentsForCalendar(gte: Date, lt: Date, employeeId?: string): Promise<AppointmentRow[]> {
+    let userId = '';
+    if (employeeId) {
+      const emp = await this.prisma.employee
+        .findUnique({ where: { id: employeeId }, select: { userId: true } })
+        .catch(() => null);
+      userId = emp?.userId ?? '';
+      if (!userId) return [];
+    }
+    const rows = await this.prisma.appointment.findMany({
+      where: { apptDate: { gte, lt }, deletedAt: null },
+      select: {
+        id: true, apptDate: true, startTime: true, endTime: true, status: true, apptType: true,
+        postponeCount: true, originalDate: true, customerName: true,
+        saleId: true, closerId: true, coSaleIds: true, participantIds: true,
+        agency: { select: { name: true } },
+        sale: { select: { name: true } },
+        closer: { select: { name: true } },
+      },
+      orderBy: [{ apptDate: 'asc' }, { startTime: 'asc' }],
+    });
+    return userId ? rows.filter((r) => appointmentIsFor(r, userId)) : rows;
+  }
+
   async calendar(year?: number, month?: number, employeeId?: string) {
     const { y, m, gte, lt } = this.ym(year, month);
-    const [plans, tasks, holidays, sales] = await Promise.all([
+    const [plans, tasks, holidays, sales, appts] = await Promise.all([
       this.prisma.visitPlan.findMany({
         where: { planDate: { gte, lt }, ...(employeeId ? { employeeId } : {}) },
         include: { agency: { select: { name: true } }, employee: { select: { name: true } } },
@@ -486,17 +599,9 @@ export class SchedulingService {
       }),
       this.prisma.workCalendar.findMany({ where: { date: { gte, lt }, isHoliday: true }, select: { date: true } }),
       this.prisma.employee.findMany({ where: { position: 'sales', isActive: true }, select: { id: true, name: true }, orderBy: { code: 'asc' } }),
+      this.appointmentsForCalendar(gte, lt, employeeId),
     ]);
-    const days: Record<string, { agencyName: string; status: string; employeeName: string }[]> = {};
-    for (const p of plans) {
-      const ds = p.planDate.toISOString().slice(0, 10);
-      (days[ds] ??= []).push({ agencyName: p.agency.name, status: p.status, employeeName: p.employee.name });
-    }
-    for (const t of tasks) {
-      if (!t.dueDate) continue;
-      const ds = t.dueDate.toISOString().slice(0, 10);
-      (days[ds] ??= []).push({ agencyName: t.agency?.name ?? t.title ?? 'Task', status: t.status, employeeName: t.assignedTo.name });
-    }
+    const days = buildCalendarDays(plans, tasks, appts);
     // วันหยุดราย user (ถ้าเลือกเซลส์)
     const empHolidays = employeeId
       ? (await this.prisma.employeeHoliday.findMany({ where: { employeeId, date: { gte, lt } }, select: { date: true } }))
@@ -545,7 +650,9 @@ export class SchedulingService {
         include: { agency: { select: { name: true } } },
       }),
       this.prisma.appointment.findMany({
-        where: { apptDate: { gte, lt }, saleId: { in: userIds }, deletedAt: null },
+        // Sale Plan is agency planning, like the Matrix: gallery appointments (meetingMode set) stay out —
+        // they show on My Day and the Dashboard instead, and a Direct Customer one has no agency row.
+        where: { apptDate: { gte, lt }, saleId: { in: userIds }, deletedAt: null, meetingMode: null },
         include: { agency: { select: { name: true } } },
       }),
       // agency ที่แต่ละเซลดูแล (สร้าง sub-row ต่อ agency ตามไฟล์ Excel)
@@ -795,7 +902,7 @@ export class SchedulingService {
     const gte = new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth(), f.getUTCDate()));
     const lt = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate() + 1));
 
-    const [plans, tasks, holidays, sales] = await Promise.all([
+    const [plans, tasks, holidays, sales, appts] = await Promise.all([
       this.prisma.visitPlan.findMany({
         where: { planDate: { gte, lt }, ...(employeeId ? { employeeId } : {}) },
         include: { agency: { select: { name: true } }, employee: { select: { name: true } } },
@@ -808,18 +915,10 @@ export class SchedulingService {
       }),
       this.prisma.workCalendar.findMany({ where: { date: { gte, lt }, isHoliday: true }, select: { date: true } }),
       this.prisma.employee.findMany({ where: { position: 'sales', isActive: true }, select: { id: true, name: true }, orderBy: { code: 'asc' } }),
+      this.appointmentsForCalendar(gte, lt, employeeId),
     ]);
 
-    const days: Record<string, { agencyName: string; status: string; employeeName: string }[]> = {};
-    for (const p of plans) {
-      const ds = p.planDate.toISOString().slice(0, 10);
-      (days[ds] ??= []).push({ agencyName: p.agency.name, status: p.status, employeeName: p.employee.name });
-    }
-    for (const t of tasks) {
-      if (!t.dueDate) continue;
-      const ds = t.dueDate.toISOString().slice(0, 10);
-      (days[ds] ??= []).push({ agencyName: t.agency?.name ?? t.title ?? 'Task', status: t.status, employeeName: t.assignedTo.name });
-    }
+    const days = buildCalendarDays(plans, tasks, appts);
     const empHolidays = employeeId
       ? (await this.prisma.employeeHoliday.findMany({ where: { employeeId, date: { gte, lt } }, select: { date: true } }))
           .map((h) => h.date.toISOString().slice(0, 10))
@@ -1167,6 +1266,7 @@ export class SchedulingService {
   }
 
   @Cron('0 1 * * *', { timeZone: 'Asia/Bangkok' }) // วางแผนราย 2 สัปดาห์ (วันที่ 1 และ 16)
+  @CatchCron()
   async biweeklyAuto() {
     if (!this.enabled()) return;
     const now = new Date();
@@ -1180,6 +1280,7 @@ export class SchedulingService {
   }
 
   @Cron('0 17 * * *', { timeZone: 'Asia/Bangkok' }) // 17:00 ตรวจ GPS/รูป + ปิดงานวัน
+  @CatchCron()
   async eveningCheck() {
     if (!this.enabled()) return;
     const office = await this.officeStatus();

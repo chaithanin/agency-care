@@ -1,79 +1,133 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res,
+  UploadedFile, UseGuards, UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
+import { StorageService } from '../storage/storage.service';
+import { ExpensesService, type ExpenseActor } from './expenses.service';
+import { CreateExpenseDto, ExpenseDecisionDto, UpdateExpenseDto } from './expenses.dto';
+import { isExpenseManager } from './expenses.rules';
+import { parseDayUTC } from '../common/day-range';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
+
+
+
+/**
+ * The window a list is asked for: an explicit range, else the month, else the year, else everything.
+ * The range wins because it is the more specific thing to ask for (owner, 2026-10-02 — month and year
+ * used to be the only choice). `to` counts in full; half a range still narrows, an unreadable date is
+ * ignored rather than returning nothing.
+ */
+function dateWindow(from?: string, to?: string, month?: string, year?: string) {
+  const f = parseDayUTC(from);
+  const t = parseDayUTC(to);
+  if (f || t) {
+    return { date: { ...(f ? { gte: f } : {}), ...(t ? { lt: new Date(t.getTime() + 86400000) } : {}) } };
+  }
+  if (month && year) {
+    return { date: { gte: new Date(`${year}-${month.padStart(2, '0')}-01`), lt: new Date(`${year}-${String(Number(month) + 1).padStart(2, '0')}-01`) } };
+  }
+  if (year) return { date: { gte: new Date(`${year}-01-01`), lte: new Date(`${year}-12-31`) } };
+  return {};
+}
+
+/**
+ * The permanent role, never the role switcher.
+ *
+ * This read `activeRole ?? role`, so who may approve an expense depended on a dropdown in the
+ * profile menu. The switcher is a VIEW — every other guard in this project decides from
+ * `user.role` — and FR25 asks for approver permissions, which cannot rest on a setting the person
+ * being checked can change.
+ */
+const actorOf = (req: ReqUser): ExpenseActor => ({
+  userId: req.user.id,
+  role: req.user.role ?? 'sales',
+  employeeId: req.user.employeeId,
+});
 
 @Controller('expenses')
 @UseGuards(JwtAuthGuard)
 export class ExpensesController {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly svc: ExpensesService,
+    private readonly storage: StorageService,
+  ) {}
 
   @Get()
-  findAll(@Req() req: ReqUser, @Query('employeeId') qEmp?: string, @Query('status') status?: string, @Query('month') month?: string, @Query('year') year?: string) {
-    const role = req.user.activeRole ?? req.user.role ?? 'sales';
-    const isSales = role === 'sales';
-    const empId = isSales ? req.user.employeeId : qEmp;
-    return this.db.expenseReport.findMany({
-      where: {
-        ...(empId ? { employeeId: empId } : {}),
-        ...(status ? { status } : {}),
-        ...(month && year ? {
-          date: { gte: new Date(`${year}-${month.padStart(2,'0')}-01`), lt: new Date(`${year}-${String(Number(month)+1).padStart(2,'0')}-01`) }
-        } : year ? { date: { gte: new Date(`${year}-01-01`), lte: new Date(`${year}-12-31`) } } : {}),
-      },
-      include: {
-        employee: { select: { id: true, name: true, code: true } },
-        approvedBy: { select: { id: true, name: true } },
-      },
-      orderBy: { date: 'desc' },
+  findAll(
+    @Req() req: ReqUser,
+    @Query('employeeId') qEmp?: string,
+    @Query('status') status?: string,
+    @Query('month') month?: string,
+    @Query('year') year?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('approverId') approverId?: string,
+  ) {
+    // The query lives in the service so the FR25 names come back with the rows; the window stays
+    // here because it is about reading the request.
+    return this.svc.list(actorOf(req), {
+      employeeId: qEmp, status, agencyId, departmentId, approverId,
+      where: dateWindow(from, to, month, year),
     });
   }
 
   @Post()
-  create(@Req() req: ReqUser, @Body() dto: {
-    employeeId: string; visitPlanId?: string; date: string; category: string; amount: number; description?: string; receiptUrl?: string;
-  }) {
-    return this.db.expenseReport.create({
-      data: { ...dto, date: new Date(dto.date), amount: dto.amount },
-    });
+  create(@Req() req: ReqUser, @Body() dto: CreateExpenseDto) {
+    return this.svc.create(actorOf(req), dto);
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: Record<string, unknown>) {
-    const data = { ...dto };
-    if (data.date) data.date = new Date(data.date as string);
-    return this.db.expenseReport.update({ where: { id }, data });
+  update(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: UpdateExpenseDto) {
+    return this.svc.update(actorOf(req), id, dto);
+  }
+
+  /** The receipt — a photo or PDF of what was spent. Private storage; read back through the proxy below. */
+  @Post(':id/receipt')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }))
+  async uploadReceipt(@Req() req: ReqUser, @Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Please attach the receipt');
+    const { path } = await this.storage.savePrivate(file, 'expense-receipts');
+    return this.svc.attachReceipt(actorOf(req), id, path);
+  }
+
+  /** Auth-gated proxy: the stored path is never handed out, so a receipt cannot be guessed at. */
+  @Get(':id/receipt')
+  async receipt(@Req() req: ReqUser, @Param('id') id: string, @Res() res: Response) {
+    const path = await this.svc.receiptPathOf(actorOf(req), id);
+    const { buffer, contentType } = await this.storage.getPrivate(path);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `inline; filename="receipt-${id}"`);
+    res.send(buffer);
+  }
+
+  /** Draft → waiting for a decision (FR25). The attachment rule is checked here, not on save. */
+  @Patch(':id/submit')
+  submit(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.submit(actorOf(req), id);
+  }
+
+  /** The approval history — every submit, decision and post-approval revision (FR25). */
+  @Get(':id/history')
+  history(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.history(actorOf(req), id);
   }
 
   @Patch(':id/approve')
-  approve(@Req() req: ReqUser, @Param('id') id: string, @Body() body: { action: 'approve' | 'reject'; note?: string }) {
-    return this.db.expenseReport.update({
-      where: { id },
-      data: { status: body.action === 'approve' ? 'approved' : 'rejected', approvedById: req.user.id, approvedAt: new Date(), note: body.note },
-    });
+  approve(@Req() req: ReqUser, @Param('id') id: string, @Body() body: ExpenseDecisionDto) {
+    return this.svc.decide(actorOf(req), id, body.action, body.note);
   }
 
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.db.expenseReport.delete({ where: { id } });
-  }
-
-  @Get('summary/:employeeId')
-  async summary(@Param('employeeId') employeeId: string, @Query('year') year?: string) {
-    const expenses = await this.db.expenseReport.findMany({
-      where: {
-        employeeId,
-        ...(year ? { date: { gte: new Date(`${year}-01-01`), lte: new Date(`${year}-12-31`) } } : {}),
-      },
-    });
-    const totalAmount = expenses.reduce((s, e) => s + Number(e.amount), 0);
-    const byCategory = expenses.reduce((m, e) => {
-      m[e.category] = (m[e.category] ?? 0) + Number(e.amount); return m;
-    }, {} as Record<string, number>);
-    const byStatus = expenses.reduce((m, e) => {
-      m[e.status] = (m[e.status] ?? 0) + 1; return m;
-    }, {} as Record<string, number>);
-    return { totalAmount, totalCount: expenses.length, byCategory, byStatus };
   }
 }

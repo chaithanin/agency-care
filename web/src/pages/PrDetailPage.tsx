@@ -18,6 +18,7 @@ import { statusColor, statusLabel, type ChipColor } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import LoadError from '../components/LoadError';
 import { toast } from '../components/toast';
+import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 
 type PrStatus = 'draft' | 'submitted' | 'waiting_approval' | 'approved' | 'purchasing' | 'ordered' | 'received' | 'completed' | 'cancelled' | 'rejected';
 
@@ -101,7 +102,7 @@ export default function PrDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? user?.role ?? '');
+  const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
 
   const [pr, setPr] = useState<PrDetail | null>(null);
   const [loading, setLoading] = useState(true);

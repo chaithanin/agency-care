@@ -38,8 +38,13 @@ export class BookingController {
   }
 
   @Get()
-  list(@CurrentUser() user: RequestUser, @Query('status') status?: string) {
-    return this.service.list(user, { status });
+  list(
+    @CurrentUser() user: RequestUser,
+    @Query('status') status?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.service.list(user, { status, from, to });
   }
 
   @Get('summary')
@@ -66,6 +71,19 @@ export class BookingController {
   @Get('price-list-stats')
   priceListStats() {
     return this.service.priceListStats();
+  }
+
+  /** AC-04 - units by project and building, split by ownership quota. */
+  @Get('quota-report')
+  quotaReport(
+    @Query('project') project?: string,
+    @Query('building') building?: string,
+    @Query('floor') floor?: string,
+    @Query('size') size?: string,
+    @Query('status') status?: string,
+    @Query('room') room?: string,
+  ) {
+    return this.service.quotaReport({ project, building, floor, size, status, room });
   }
 
   @Get('units/:id/price-history')

@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
+import { CHANNELS, CHANNEL_SWITCH_KEY, NOTIFICATIONS, SECTIONS } from '../notification-gate/registry';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
@@ -9,6 +11,21 @@ import { WhatsAppService } from './whatsapp.service';
 import { WeComService } from './wecom.service';
 import { NotificationService } from './notification.service';
 import { randomUUID } from 'crypto';
+import { notifEnabled } from './notif-enabled.util';
+import { FIVE_DAY_ALERT_ROLES, SCHEDULED_JOB_KEYS, ScheduledJobKey, fiveDayDigest, groupPendingPlans } from './scheduled-jobs';
+import { NOTIFICATION_EVENTS } from '../notification-outbox/events';
+import { applicablePref, resolveChannels } from '../notification-outbox/channels';
+import { zeroOnError , describeError } from '../common/swallow';
+import { CatchCron } from '../common/catch-cron';
+
+/** Who a scheduled message goes to. userId (the login) lets the person's own choice apply. */
+interface Recipient {
+  userId?: string | null;
+  employeeId?: string | null; // for the send log
+  lineUserId?: string | null;
+  email?: string | null;
+  role?: string;
+}
 
 const APP_URL = process.env.APP_URL ?? 'https://agency-care-1027220843311.asia-east2.run.app';
 
@@ -27,6 +44,7 @@ export class SmartNotificationService {
     private wecom: WeComService,
     private notif: NotificationService,
     private richMenu: LineRichMenuService,
+    private gate: NotificationGate,
   ) {}
 
   // ============================================================
@@ -38,7 +56,26 @@ export class SmartNotificationService {
   }
 
   async updateSetting(notifType: string, data: { isEnabled?: boolean; channelInApp?: boolean; channelPush?: boolean; channelLine?: boolean; channelEmail?: boolean; channelSms?: boolean; cronTime?: string }) {
-    return this.prisma.notificationSetting.update({ where: { notifType }, data });
+    const row = await this.prisma.notificationSetting.update({ where: { notifType }, data });
+    this.gate.invalidate(); // the change applies to the very next message, not in 30 seconds
+    return row;
+  }
+
+  /** The Notification Center page: channel masters + every notification, each with its current state. */
+  async switches() {
+    const rows = await this.prisma.notificationSetting.findMany({ select: { notifType: true, isEnabled: true } });
+    const on = new Map(rows.map((r) => [r.notifType, r.isEnabled]));
+    return {
+      channels: CHANNELS.map((c) => ({
+        ...c, switchKey: CHANNEL_SWITCH_KEY[c.key], enabled: on.get(CHANNEL_SWITCH_KEY[c.key]) ?? c.defaultOn,
+      })),
+      sections: SECTIONS,
+      notifications: NOTIFICATIONS.map((n) => ({
+        ...n,
+        // a person-sent notification has no switch of its own — it follows the channel masters
+        enabled: n.kind === 'manual' ? null : on.get(n.key) ?? n.defaultOn,
+      })),
+    };
   }
 
   // ── Notification Templates (CRUD) ──
@@ -74,6 +111,58 @@ export class SmartNotificationService {
   }
 
   /**
+   * Send one scheduled message to one person, honouring — in this order —
+   *   1. the company-wide switch on the Notification Center page (checked by the caller, once per run);
+   *   2. the person's own choice in Notification Settings → Scheduled reminders, else their role's
+   *      default, else the event's default (which reproduces what the job always did).
+   * Returns whether anything was delivered. LINE sends are written to the send log.
+   */
+  private async deliver(eventKey: ScheduledJobKey, to: Recipient, msg: { title: string; text: string; link: string; html?: string }): Promise<boolean> {
+    const def = NOTIFICATION_EVENTS.find((e) => e.key === eventKey);
+    const eventDefault = { system: def?.defaultSystem !== false, line: !!def?.defaultLine, email: !!def?.defaultEmail };
+    let userPref = null as { system: boolean; line: boolean; email: boolean } | null;
+    let roleDefault = null as { system: boolean; line: boolean; email: boolean } | null;
+    if (to.userId) {
+      const [pref, user] = await Promise.all([
+        this.prisma.notificationUserPref.findUnique({ where: { userId_eventKey: { userId: to.userId, eventKey } } }).catch(() => null),
+        this.prisma.user.findUnique({ where: { id: to.userId }, select: { role: true } }).catch(() => null),
+      ]);
+      // `canManageNotifications` (admin, super_admin, manager) choose for themselves; for everyone
+    // else the company switch decides
+      const own = applicablePref(pref, user?.role);
+      if (own) userPref = { system: own.system, line: own.line, email: own.email };
+      if (user?.role) {
+        const rd = await this.prisma.notificationRoleDefault.findUnique({ where: { role_eventKey: { role: user.role, eventKey } } }).catch(() => null);
+        if (rd) roleDefault = { system: rd.system, line: rd.line, email: rd.email };
+      }
+    }
+    const ch = resolveChannels({
+      userPref, roleDefault, eventDefault,
+      canLine: !!to.lineUserId && this.line.enabled,
+      canEmail: !!to.email,
+    });
+
+    let delivered = false;
+    if (ch.line && to.lineUserId) {
+      const ok = await this.line.pushSmart(to.lineUserId, msg.text).catch(() => false);
+      delivered = delivered || ok;
+      if (to.employeeId) {
+        await this.log({ notifType: eventKey, channel: 'line', recipientId: to.employeeId, role: to.role ?? '', taskCount: 0, overdueCount: 0, messageBody: msg.text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(to.lineUserId) }).catch(() => {});
+      }
+    }
+    // in-app only for someone who has a login (and only if they — or their role — asked for it)
+    if (ch.system && to.userId && (await this.gate.channelOn('in_app'))) {
+      const ok = await this.prisma.inAppNotification.create({ data: { userId: to.userId, title: msg.title, body: msg.text, type: eventKey, link: msg.link } }).then(() => true).catch(() => false);
+      delivered = delivered || ok;
+    }
+    if (ch.email && to.email) {
+      const ok = await this.notif.sendEmail(to.email, msg.title, msg.html ?? `<pre style="font-family:inherit">${msg.text}</pre>`).catch(() => false);
+      delivered = delivered || ok;
+    }
+    return delivered;
+  }
+
+  /**
    * One-shot LINE health check for the Communication → LINE Checker page.
    * Reports every condition a report/message must pass to reach LINE.
    */
@@ -91,8 +180,8 @@ export class SmartNotificationService {
     for (const e of linked) { const p = e.position || 'none'; byPositionLinked[p] = (byPositionLinked[p] || 0) + 1; }
 
     const [agencyTotal, agencyLinked] = await Promise.all([
-      this.prisma.agency.count().catch(() => 0),
-      this.prisma.agency.count({ where: { lineUserId: { not: null } } }).catch(() => 0),
+      this.prisma.agency.count().catch(zeroOnError(this.logger, 'LINE health: agencies')),
+      this.prisma.agency.count({ where: { lineUserId: { not: null } } }).catch(zeroOnError(this.logger, 'LINE health: agencies linked')),
     ]);
 
     // Friend-of-OA check: getProfile succeeds only if the user has added the OA (and the id is valid).
@@ -156,7 +245,7 @@ export class SmartNotificationService {
     const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { lineUserId: true, name: true } }).catch(() => null);
     if (!emp) return { ok: false, reason: 'not_found', message: 'Staff not found.' };
     if (!emp.lineUserId) return { ok: false, reason: 'not_linked', message: `${emp.name} has not linked LINE.` };
-    const ok = await this.line.pushText(emp.lineUserId, `✅ LINE test — ${emp.name}, Agency Care can reach you. If you see this, LINE delivery works.`);
+    const ok = await this.line.pushTestText(emp.lineUserId, `✅ LINE test — ${emp.name}, Agency Care can reach you. If you see this, LINE delivery works.`);
     return { ok, reason: ok ? 'sent' : 'push_failed', message: ok ? `Test sent to ${emp.name} — check their LINE.` : `Push to ${emp.name} failed — they may not have added the OA as a friend, or the monthly quota is exhausted.` };
   }
 
@@ -166,7 +255,7 @@ export class SmartNotificationService {
     const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { lineUserId: true, name: true } }).catch(() => null);
     if (!emp?.lineUserId) return { ok: false, reason: 'not_linked', message: 'You have not linked your LINE account yet.' };
     if (!this.line.enabled) return { ok: false, reason: 'no_token', message: 'LINE_CHANNEL_ACCESS_TOKEN is not set.' };
-    const ok = await this.line.pushText(emp.lineUserId, `✅ LINE test — Agency Care can reach you, ${emp.name}. If you see this, your LINE is fully connected.`);
+    const ok = await this.line.pushTestText(emp.lineUserId, `✅ LINE test — Agency Care can reach you, ${emp.name}. If you see this, your LINE is fully connected.`);
     return { ok, reason: ok ? 'sent' : 'push_failed', message: ok ? 'Test message sent — check your LINE.' : 'Push failed — you may not have added the OA as a friend, or the monthly quota is exhausted.' };
   }
 
@@ -175,7 +264,7 @@ export class SmartNotificationService {
   // ============================================================
 
   private async log(params: {
-    notifType: NotifType;
+    notifType: NotifType | ScheduledJobKey;
     channel: string;
     recipientId: string;
     role: string;
@@ -226,6 +315,7 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('0 8 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runDailyBrief() {
     if (!(await this.isEnabled('daily_brief'))) return;
     this.logger.log('Smart Notification: Daily Brief 08:00');
@@ -285,7 +375,7 @@ export class SmartNotificationService {
           appUrl: `${APP_URL}/my-day`,
         });
         const ok = await this.line.pushFlex(emp.lineUserId, `Daily Brief — ${emp.name}`, { type: 'carousel', contents: [bubble] });
-        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: todayPlans, overdueCount: overduePlans, messageBody: `${todayPlans} tasks, ${overduePlans} overdue`, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: todayPlans, overdueCount: overduePlans, messageBody: `${todayPlans} tasks, ${overduePlans} overdue`, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(emp.lineUserId) });
         if (ok) results.sales++;
       }
       // Telegram (text) — ส่งควบคู่ถ้าผูก Telegram ไว้
@@ -343,7 +433,7 @@ export class SmartNotificationService {
       if (closer.lineUserId && this.line.enabled) {
         const bubble = this.line.buildTeamBubble({ teamName, totalTasks, overdueTotal, members: memberData, appUrl: `${APP_URL}/team-dashboard` });
         const ok = await this.line.pushFlex(closer.lineUserId, `Team Daily Brief — ${teamName}`, { type: 'carousel', contents: [bubble] });
-        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: totalTasks, overdueCount: overdueTotal, messageBody: `Team ${teamName}: ${totalTasks} tasks, ${overdueTotal} overdue`, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: totalTasks, overdueCount: overdueTotal, messageBody: `Team ${teamName}: ${totalTasks} tasks, ${overdueTotal} overdue`, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(closer.lineUserId) });
         if (ok) results.closer++;
       }
     }
@@ -369,7 +459,7 @@ export class SmartNotificationService {
       const bubble = this.line.buildExecutiveBubble({ totalTasks, completed, overdue: overduePlans, overdueEmployees: overdueEmployees.length, teams: teamStats.sort((a, b) => b.overdue - a.overdue), appUrl: `${APP_URL}/` });
       const ok = await this.line.pushFlex(exec.employee.lineUserId, 'Executive Daily Brief', { type: 'carousel', contents: [bubble] });
       if (exec.employee.id) {
-        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: totalTasks, overdueCount: overduePlans, messageBody: `Org: ${totalTasks} tasks, ${overduePlans} overdue`, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: totalTasks, overdueCount: overduePlans, messageBody: `Org: ${totalTasks} tasks, ${overduePlans} overdue`, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(exec.employee.lineUserId) });
       }
       if (ok) results.exec++;
     }
@@ -383,6 +473,7 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('0 12 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runMidday() {
     if (!(await this.isEnabled('midday'))) return;
     this.logger.log('Smart Notification: Midday 12:00');
@@ -406,7 +497,7 @@ export class SmartNotificationService {
       if (emp.lineUserId && this.line.enabled) {
         const text = `⏰ Midday Reminder\n${emp.name}\nUnfinished tasks: ${pending}\nPlease complete before end of day\n👉 ${APP_URL}/my-day`;
         const ok = await this.line.pushSmart(emp.lineUserId, text);
-        await this.log({ notifType: 'midday', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: pending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'midday', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: pending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(emp.lineUserId) });
         if (ok) sent++;
       }
     }
@@ -429,7 +520,7 @@ export class SmartNotificationService {
       const text = `📢 Team Midday Reminder\nTotal pending tasks in team: ${totalPending}\n${lines}\n👉 ${APP_URL}/team-dashboard`;
       if (closer.lineUserId && this.line.enabled) {
         const ok = await this.line.pushSmart(closer.lineUserId, text);
-        await this.log({ notifType: 'midday', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: totalPending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'midday', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: totalPending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(closer.lineUserId) });
       }
     }
 
@@ -446,7 +537,7 @@ export class SmartNotificationService {
       const text = `⏰ Midday Org Summary\nOrg-wide pending tasks: ${orgPending}\n👉 ${APP_URL}/`;
       const ok = await this.line.pushSmart(exec.employee.lineUserId, text);
       if (exec.employee.id) {
-        await this.log({ notifType: 'midday', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: orgPending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'midday', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: orgPending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(exec.employee.lineUserId) });
       }
     }
 
@@ -458,6 +549,7 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('0 16 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runAfternoon() {
     if (!(await this.isEnabled('afternoon'))) return;
     this.logger.log('Smart Notification: Afternoon 16:00');
@@ -483,7 +575,7 @@ export class SmartNotificationService {
       if (emp.lineUserId && this.line.enabled) {
         const text = `🔔 End-of-Day Reminder\n${emp.name}\nUnfinished tasks: ${pending}\n⚠️ Please take action or report progress\n👉 ${APP_URL}/my-day`;
         const ok = await this.line.pushSmart(emp.lineUserId, text);
-        await this.log({ notifType: 'afternoon', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: pending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'afternoon', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: pending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(emp.lineUserId) });
       }
     }
 
@@ -502,7 +594,7 @@ export class SmartNotificationService {
       const text = `⚠️ Afternoon Escalation\nTeam still has ${total} pending tasks:\n${lines}\n👉 ${APP_URL}/team-dashboard`;
       if (closer.lineUserId && this.line.enabled) {
         const ok = await this.line.pushSmart(closer.lineUserId, text);
-        await this.log({ notifType: 'afternoon', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: total, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'afternoon', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: total, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(closer.lineUserId) });
       }
     }
 
@@ -517,7 +609,7 @@ export class SmartNotificationService {
       const text = `🔔 Afternoon Org Summary\n${escalatedSales.length} employees have pending tasks (${orgAfternoonPending} total)\n👉 ${APP_URL}/`;
       const ok = await this.line.pushSmart(exec.employee.lineUserId, text);
       if (exec.employee.id) {
-        await this.log({ notifType: 'afternoon', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: orgAfternoonPending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'afternoon', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: orgAfternoonPending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(exec.employee.lineUserId) });
       }
     }
 
@@ -529,6 +621,7 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('0 18 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runEvening() {
     if (!(await this.isEnabled('evening'))) return;
     this.logger.log('Smart Notification: Evening 18:00');
@@ -555,7 +648,7 @@ export class SmartNotificationService {
       if (emp.lineUserId && this.line.enabled) {
         const text = `🚨 Overdue Tasks\n${emp.name}\nTasks not actioned today: ${overdue}\nPlease update the status or contact your supervisor\n👉 ${APP_URL}/my-day`;
         const ok = await this.line.pushSmart(emp.lineUserId, text);
-        await this.log({ notifType: 'evening', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: overdue, overdueCount: overdue, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'evening', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: overdue, overdueCount: overdue, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(emp.lineUserId) });
       }
     }
 
@@ -574,7 +667,7 @@ export class SmartNotificationService {
       if (closer.lineUserId && this.line.enabled) {
         const bubble = this.line.buildTeamBubble({ teamName, totalTasks: total, overdueTotal: total, members: teamOverdue.map((m) => ({ name: m.name, overdue: m.count })), appUrl: `${APP_URL}/team-dashboard`, isEvening: true });
         const ok = await this.line.pushFlex(closer.lineUserId, `🚨 Evening Escalation — ${teamName}`, { type: 'carousel', contents: [bubble] });
-        await this.log({ notifType: 'evening', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: total, overdueCount: total, messageBody: `Team evening: ${total} overdue`, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'evening', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: total, overdueCount: total, messageBody: `Team evening: ${total} overdue`, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(closer.lineUserId) });
       }
     }
 
@@ -595,7 +688,7 @@ export class SmartNotificationService {
       const bubble = this.line.buildExecutiveBubble({ totalTasks: totalOverdue, completed: 0, overdue: totalOverdue, overdueEmployees: overdueByMember.length, teams: teamStats.sort((a, b) => b.overdue - a.overdue), appUrl: `${APP_URL}/`, isEvening: true });
       const ok = await this.line.pushFlex(exec.employee.lineUserId, '🚨 Evening Executive Escalation', { type: 'carousel', contents: [bubble] });
       if (exec.employee.id) {
-        await this.log({ notifType: 'evening', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: totalOverdue, overdueCount: totalOverdue, messageBody: `Org evening: ${totalOverdue} overdue, ${overdueByMember.length} employees`, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'evening', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: totalOverdue, overdueCount: totalOverdue, messageBody: `Org evening: ${totalOverdue} overdue, ${overdueByMember.length} employees`, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(exec.employee.lineUserId) });
       }
     }
 
@@ -642,12 +735,15 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('30 8 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runPrEscalation() {
+    if (!(await notifEnabled(this.prisma, SCHEDULED_JOB_KEYS.prEscalation))) return;
     this.logger.log('PR Escalation: 08:30');
     await this.sendPrNotifications();
   }
 
   async sendPrNotifications() {
+    const key = SCHEDULED_JOB_KEYS.prEscalation;
     const prs = await this.prisma.purchaseRequest.findMany({
       where: { status: { in: ['submitted', 'waiting_approval', 'approved', 'purchasing', 'ordered', 'received'] } },
       include: {
@@ -668,14 +764,12 @@ export class SmartNotificationService {
 
     let sent = 0;
     for (const { emp, prs: empPrs } of byEmployee.values()) {
-      if (!emp?.lineUserId || !this.line.enabled) continue;
+      if (!emp) continue;
       const list = empPrs.slice(0, 5).map((p) => `• ${p.prNumber}`).join('\n');
       const more = empPrs.length > 5 ? `\n…and ${empPrs.length - 5} more items` : '';
       const text = `📌 PR Reminder\n${emp.name}\nYou have ${empPrs.length} open PRs\n${list}${more}\nPlease update the status\n👉 ${APP_URL}/pr`;
-      const ok = await this.line.pushSmart(emp.lineUserId, text);
-      if (emp.id) {
-        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: empPrs.length, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
-      }
+      const ok = await this.deliver(key, { userId: emp.userId, employeeId: emp.id, lineUserId: emp.lineUserId, role: 'sales' },
+        { title: `📌 PR Reminder — ${empPrs.length} open`, text, link: '/pr' });
       if (ok) sent++;
     }
 
@@ -688,7 +782,7 @@ export class SmartNotificationService {
 
     const closers = await this.prisma.employee.findMany({
       where: { position: 'closer', isActive: true, lineUserId: { not: null } },
-      select: { id: true, name: true, lineUserId: true, teamId: true },
+      select: { id: true, name: true, lineUserId: true, teamId: true, userId: true },
     });
 
     // Group by team for closer
@@ -705,7 +799,8 @@ export class SmartNotificationService {
       const items = byTeam.get(closer.teamId)!;
       const list = items.slice(0, 5).map((i) => `• ${i.pr.prNumber} (${i.daysOpen} days)`).join('\n');
       const text = `⚠️ Team Pending PRs\nTeam — ${items.length} PRs open over 7 days\n${list}\n👉 ${APP_URL}/pr`;
-      if (closer.lineUserId && this.line.enabled) await this.line.pushSmart(closer.lineUserId, text);
+      await this.deliver(key, { userId: closer.userId, employeeId: closer.id, lineUserId: closer.lineUserId, role: 'closer' },
+        { title: `⚠️ Team Pending PRs — ${items.length}`, text, link: '/pr' });
     }
 
     // 14-day escalation — notify executives
@@ -714,12 +809,12 @@ export class SmartNotificationService {
 
     const executives = await this.prisma.user.findMany({
       where: { role: { in: ['admin', 'super_admin'] }, isActive: true },
-      select: { employee: { select: { id: true, lineUserId: true, name: true } } },
+      select: { id: true, employee: { select: { id: true, lineUserId: true, name: true } } },
     });
     for (const exec of executives) {
-      if (!exec.employee?.lineUserId || !this.line.enabled) continue;
       const text = `🚨 PRs Overdue 14 Days\nOrg has ${veryLongOverdue.length} PRs open over 2 weeks\n👉 ${APP_URL}/pr`;
-      await this.line.pushSmart(exec.employee.lineUserId, text);
+      await this.deliver(key, { userId: exec.id, employeeId: exec.employee?.id, lineUserId: exec.employee?.lineUserId, role: 'admin' },
+        { title: `🚨 PRs Overdue 14 Days — ${veryLongOverdue.length}`, text, link: '/pr' });
     }
 
     return { sent };
@@ -727,7 +822,9 @@ export class SmartNotificationService {
 
   // Due date reminder — 3 days before (run at 08:15)
   @Cron('15 8 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runPrDueReminder() {
+    if (!(await notifEnabled(this.prisma, SCHEDULED_JOB_KEYS.prDueSoon))) return;
     const in3days = new Date(Date.now() + 3 * 86400000);
     const in3daysEnd = new Date(in3days.getTime() + 86400000);
     const upcoming = await this.prisma.purchaseRequest.findMany({
@@ -735,12 +832,14 @@ export class SmartNotificationService {
         status: { in: ['submitted', 'waiting_approval', 'approved', 'purchasing', 'ordered', 'received'] },
         dueDate: { gte: in3days, lt: in3daysEnd },
       },
-      include: { responsible: { select: { id: true, name: true, lineUserId: true } } },
+      include: { responsible: { select: { id: true, name: true, lineUserId: true, userId: true } } },
     });
     for (const pr of upcoming) {
-      if (!pr.responsible?.lineUserId || !this.line.enabled) continue;
+      if (!pr.responsible) continue;
       const text = `⏳ PR Due Soon\n${pr.prNumber}: ${pr.title}\nDue date: ${pr.dueDate?.toISOString().slice(0, 10)}\n👉 ${APP_URL}/pr/${pr.id}`;
-      await this.line.pushSmart(pr.responsible.lineUserId, text);
+      await this.deliver(SCHEDULED_JOB_KEYS.prDueSoon,
+        { userId: pr.responsible.userId, employeeId: pr.responsible.id, lineUserId: pr.responsible.lineUserId, role: 'sales' },
+        { title: `⏳ PR Due Soon — ${pr.prNumber}`, text, link: `/pr/${pr.id}` });
     }
   }
 
@@ -749,13 +848,16 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('0 9 * * 1', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runWeeklyPriceList() {
+    const key = SCHEDULED_JOB_KEYS.weeklyPriceList;
+    if (!(await notifEnabled(this.prisma, key))) return { sent: 0, disabled: true };
     const priceListUrl = this.config.get<string>('PRICE_LIST_URL') ?? `${APP_URL}/products`;
     const bookingUrl = this.config.get<string>('BOOKING_URL') ?? `${APP_URL}/products`;
 
     const salesEmployees = await this.prisma.employee.findMany({
       where: { isActive: true, position: 'sales', lineUserId: { not: null } },
-      select: { id: true, name: true, lineUserId: true },
+      select: { id: true, name: true, lineUserId: true, userId: true },
     });
 
     const text = [
@@ -767,23 +869,24 @@ export class SmartNotificationService {
       `💡 Feel free to share with customers`,
     ].join('\n');
 
+    let sent = 0;
     for (const emp of salesEmployees) {
-      if (!emp.lineUserId || !this.line.enabled) continue;
-      await this.line.pushSmart(emp.lineUserId, text);
+      if (await this.deliver(key, { userId: emp.userId, employeeId: emp.id, lineUserId: emp.lineUserId, role: 'sales' },
+        { title: '📋 Weekly Price List', text, link: '/products' })) sent++;
     }
 
     // แจ้ง admin ด้วย
     const admins = await this.prisma.user.findMany({
       where: { role: { in: ['admin', 'super_admin'] }, isActive: true },
-      select: { employee: { select: { lineUserId: true } } },
+      select: { id: true, employee: { select: { id: true, lineUserId: true } } },
     });
-    const adminText = `📋 Price List sent to Sales (${salesEmployees.length} people)`;
+    const adminText = `📋 Price List sent to Sales (${sent} people)`;
     for (const a of admins) {
-      if (!a.employee?.lineUserId || !this.line.enabled) continue;
-      await this.line.pushSmart(a.employee.lineUserId, adminText);
+      await this.deliver(key, { userId: a.id, employeeId: a.employee?.id, lineUserId: a.employee?.lineUserId, role: 'admin' },
+        { title: adminText, text: adminText, link: '/products' });
     }
 
-    return { sent: salesEmployees.length };
+    return { sent };
   }
 
   // ============================================================
@@ -791,7 +894,10 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('35 8 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runFiveDayAlert() {
+    const key = SCHEDULED_JOB_KEYS.fiveDayAlert;
+    if (!(await notifEnabled(this.prisma, key))) return { alerted: 0, disabled: true };
     const fiveDaysAgo = new Date(Date.now() - 5 * 86400000);
     // Only genuinely UN-executed plans: no site check-in, no report, still open, older than 5 days.
     // (A check-in/report already flips the plan to 'done' — this also guards partially-updated rows.)
@@ -834,35 +940,24 @@ export class SmartNotificationService {
 
     if (overduePlans.length === 0) return { alerted: 0 };
 
-    // Group by employee
-    const byEmp = new Map<string, { emp: { id: string; name: string; lineUserId: string | null }; plans: typeof overduePlans }>();
-    for (const plan of overduePlans) {
-      const key = plan.employeeId;
-      if (!byEmp.has(key)) byEmp.set(key, { emp: plan.employee, plans: [] });
-      byEmp.get(key)!.plans.push(plan);
-    }
+    // ONE message per manager for the whole team — it used to be one per salesperson, which is how a
+    // manager got several near-identical LINE messages every morning.
+    const groups = groupPendingPlans(overduePlans.map((p) => ({ employeeId: p.employeeId, employeeName: p.employee.name, planDate: p.planDate })));
+    const digest = fiveDayDigest(groups, APP_URL);
 
-    // แจ้ง manager/admin
+    // แจ้ง manager/admin — managers added 2026-09-22 (the role was missing, though the alert is for them)
     const managers = await this.prisma.user.findMany({
-      where: { role: { in: ['admin', 'super_admin', 'closer'] }, isActive: true },
-      select: { employee: { select: { lineUserId: true } } },
+      where: { role: { in: FIVE_DAY_ALERT_ROLES }, isActive: true },
+      select: { id: true, role: true, employee: { select: { id: true, lineUserId: true } } },
     });
 
-    for (const [, { emp, plans }] of byEmp) {
-      const lines = [
-        `⚠️ Alert: ${emp.name} has ${plans.length} tasks pending over 5 days`,
-        ...plans.slice(0, 5).map((p) => `  • ${p.agency.code} ${p.agency.name} (${p.planDate.toISOString().slice(0, 10)})`),
-        plans.length > 5 ? `  ... and ${plans.length - 5} more items` : '',
-        `👉 ${APP_URL}/plans`,
-      ].filter(Boolean).join('\n');
-
-      for (const mgr of managers) {
-        if (!mgr.employee?.lineUserId || !this.line.enabled) continue;
-        await this.line.pushSmart(mgr.employee.lineUserId, lines);
-      }
+    let delivered = 0;
+    for (const mgr of managers) {
+      if (await this.deliver(key, { userId: mgr.id, employeeId: mgr.employee?.id, lineUserId: mgr.employee?.lineUserId, role: mgr.role },
+        { title: digest.title, text: digest.text, link: '/plans' })) delivered++;
     }
 
-    return { alerted: byEmp.size };
+    return { alerted: groups.length, delivered };
   }
 
   // ============================================================
@@ -870,7 +965,10 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('5 9 * * 1', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runWeeklyEmailAlert() {
+    const key = SCHEDULED_JOB_KEYS.weeklyEmailAlert;
+    if (!(await notifEnabled(this.prisma, key))) return { emailSent: 0, disabled: true };
     const sevenDaysAgo = new Date(Date.now() - 7 * 86400000);
     const overduePlans = await this.prisma.visitPlan.findMany({
       where: {
@@ -905,22 +1003,25 @@ ${rows}
 </table>
 <p><a href="${APP_URL}/plans">View more details</a></p>`;
 
+    const subject = `⚠️ Pending Plans Report — ${overduePlans.length} items — ${dateLabel}`;
     const adminEmail = this.config.get<string>('ADMIN_EMAIL');
-    const adminUsers = await this.prisma.user.findMany({
-      where: { role: { in: ['admin', 'super_admin', 'closer'] }, isActive: true },
-      select: { email: true },
-    });
-    const emails = adminEmail
-      ? adminEmail.split(',').map((e) => e.trim())
-      : adminUsers.map((u) => u.email);
-
     let sent = 0;
-    for (const to of emails) {
-      try {
-        if (await this.notif.sendEmail(to, `⚠️ Pending Plans Report — ${overduePlans.length} items — ${dateLabel}`, html)) {
-          sent++;
-        }
-      } catch (e) { this.logger.warn(`7-day email to ${to}: ${(e as Error).message}`); }
+    if (adminEmail) {
+      // a fixed address list set by the ADMIN_EMAIL setting — not a person's account, so no personal choice applies
+      for (const to of adminEmail.split(',').map((e) => e.trim()).filter(Boolean)) {
+        try {
+          if (await this.notif.sendEmail(to, subject, html)) sent++;
+        } catch (e) { this.logger.warn(`7-day email: ${describeError(e)}`); }
+      }
+    } else {
+      const adminUsers = await this.prisma.user.findMany({
+        where: { role: { in: ['admin', 'super_admin', 'closer'] }, isActive: true },
+        select: { id: true, email: true, role: true, employee: { select: { id: true, lineUserId: true } } },
+      });
+      for (const u of adminUsers) {
+        if (await this.deliver(key, { userId: u.id, employeeId: u.employee?.id, lineUserId: u.employee?.lineUserId, email: u.email, role: u.role },
+          { title: subject, text: `${subject}\nFound ${overduePlans.length} unactioned plans across ${byEmp.size} sales reps\n👉 ${APP_URL}/plans`, link: '/plans', html })) sent++;
+      }
     }
     return { emailSent: sent, plans: overduePlans.length };
   }
@@ -931,19 +1032,21 @@ ${rows}
   // ============================================================
 
   @Cron('45 8 1,8,15,22 * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runMonthlyLineReminder() {
+    const key = SCHEDULED_JOB_KEYS.monthlyLineReminder;
+    if (!(await notifEnabled(this.prisma, key))) return { sent: 0, disabled: true };
     this.logger.log('Monthly LINE Reminder: 4x/month');
     const today = new Date();
     const in7 = new Date(today.getTime() + 7 * 86400000);
 
     const salesEmployees = await this.prisma.employee.findMany({
       where: { position: 'sales', isActive: true, lineUserId: { not: null } },
-      select: { id: true, name: true, lineUserId: true },
+      select: { id: true, name: true, lineUserId: true, userId: true },
     });
 
     let sent = 0;
     for (const emp of salesEmployees) {
-      if (!emp.lineUserId || !this.line.enabled) continue;
 
       const plans = await this.prisma.visitPlan.findMany({
         where: {
@@ -981,18 +1084,19 @@ ${rows}
         `👉 ${APP_URL}/plans`,
       ].filter((s) => s !== null && s !== undefined).join('\n');
 
-      const ok = await this.line.pushSmart(emp.lineUserId, text);
+      const ok = await this.deliver(key, { userId: emp.userId, employeeId: emp.id, lineUserId: emp.lineUserId, role: 'sales' },
+        { title: `📅 This Week's Plan (${dateRange})`, text, link: '/plans' });
       if (ok) sent++;
     }
 
     const admins = await this.prisma.user.findMany({
       where: { role: { in: ['admin', 'super_admin'] }, isActive: true },
-      select: { employee: { select: { lineUserId: true } } },
+      select: { id: true, employee: { select: { id: true, lineUserId: true } } },
     });
     const adminText = `📊 Monthly Reminder (4x/month) sent to Sales (${sent}/${salesEmployees.length} people)`;
     for (const a of admins) {
-      if (!a.employee?.lineUserId || !this.line.enabled) continue;
-      await this.line.pushSmart(a.employee.lineUserId, adminText);
+      await this.deliver(key, { userId: a.id, employeeId: a.employee?.id, lineUserId: a.employee?.lineUserId, role: 'admin' },
+        { title: adminText, text: adminText, link: '/plans' });
     }
 
     return { sent, total: salesEmployees.length };

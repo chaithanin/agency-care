@@ -29,6 +29,7 @@ import { useAuth } from '../auth/AuthContext';
 import { statusColor } from '../utils/status';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 interface TeamRow {
   teamId: string;
@@ -115,7 +116,7 @@ function StatCard({ label, value, color }: { label: string; value: string | numb
 export default function SchedulingPage() {
   const { t } = useT();
   const { user } = useAuth();
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
+  const isAdmin = can(user, ADMIN_ROLES);
   const [month, setMonth] = useState(thisMonth());
   const [teams, setTeams] = useState<TeamRow[]>([]);
   const [coverage, setCoverage] = useState<Coverage | null>(null);

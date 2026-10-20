@@ -1,0 +1,220 @@
+/**
+ * Every notification the system sends, in one list (owner's decision, 2026-09-22: every notification
+ * has a switch an administrator can use). The Notification Center page is built from this list, the
+ * switches are seeded from it, and every sender names its key when it asks NotificationGate.
+ *
+ *   kind 'auto'   — the system sends it on a schedule or when something happens: it has its own
+ *                   On/Off-for-everyone switch AND obeys the channel masters.
+ *   kind 'manual' — a person sends it (a broadcast, an announcement, a promotion email, an admin
+ *                   "run now"): it obeys the channel masters only — no separate switch, because a
+ *                   person chose to send it just then.
+ *
+ * defaultOn is what the switch starts as the first time it is seeded — ON where the notification
+ * runs today, OFF where it does not (the jobs that needed NOTIFY_ENABLED / DAILY_SUMMARY_ENABLED,
+ * which were never set). An existing switch is never overwritten by the seed.
+ *
+ * Replies inside a chat conversation (the LINE / Telegram / WhatsApp bots answering the person who
+ * just wrote) and the LINE test button are deliberately not in this list and never gated.
+ */
+
+export type Channel = 'line' | 'in_app' | 'email' | 'messaging';
+export type ChannelLabel = 'LINE' | 'In-app' | 'Email' | 'Telegram/WhatsApp/WeCom';
+
+export const CHANNELS: { key: Channel; label: ChannelLabel; description: string; defaultOn: boolean }[] = [
+  { key: 'line', label: 'LINE', description: 'Every LINE message from the system — automatic or sent by a person.', defaultOn: true },
+  { key: 'in_app', label: 'In-app', description: 'The bell in Agency Care, and the phone push that goes with it.', defaultOn: true },
+  { key: 'email', label: 'Email', description: 'Every email from the system. Off: staff rarely use email (owner, 2026-09-22).', defaultOn: false },
+  { key: 'messaging', label: 'Telegram/WhatsApp/WeCom', description: 'Messages to staff who linked Telegram, WhatsApp or WeCom.', defaultOn: true },
+];
+
+export const CHANNEL_SWITCH_KEY: Record<Channel, string> = {
+  line: 'channel_line',
+  in_app: 'channel_in_app',
+  email: 'channel_email',
+  messaging: 'channel_messaging',
+};
+
+export type Section =
+  | 'Appointments' | 'Planning & Visits' | 'Sales & Leads' | 'Deals & Payments' | 'Tasks & Approvals'
+  | 'Inventory & PR' | 'Construction' | 'Promotions & Marketing' | 'Training' | 'Announcements & Broadcasts'
+  | 'Help Requests' | 'Regulations' | 'To Agencies';
+
+export const SECTIONS: Section[] = [
+  'Appointments', 'Planning & Visits', 'Sales & Leads', 'Deals & Payments', 'Tasks & Approvals', 'Inventory & PR',
+  'Construction', 'Promotions & Marketing', 'Training', 'Announcements & Broadcasts', 'Help Requests', 'Regulations',
+  'To Agencies',
+];
+
+export interface NotificationDef {
+  key: string;
+  section: Section;
+  label: string;
+  when: string; // a time ("08:35 Mon–Sat") or what triggers it ("When a task is assigned")
+  to: string;
+  channels: ChannelLabel[];
+  kind: 'auto' | 'manual';
+  defaultOn: boolean;
+  description: string;
+  sample?: string;
+}
+
+const auto = (d: Omit<NotificationDef, 'kind' | 'defaultOn'> & { defaultOn?: boolean }): NotificationDef => ({ kind: 'auto', defaultOn: true, ...d });
+const manual = (d: Omit<NotificationDef, 'kind' | 'defaultOn'>): NotificationDef => ({ kind: 'manual', defaultOn: true, ...d });
+
+export const NOTIFICATIONS: NotificationDef[] = [
+  // ── Appointments ────────────────────────────────────────────────────────────
+  auto({ key: 'confirm_appointment', section: 'Appointments', label: 'Appointment Reminders (1 day / 2 h / 30 min)', when: 'Every 15 min', to: 'Salesperson · Closer', channels: ['LINE'], description: 'Reminds the salesperson before every appointment', sample: '📅 Appointment reminder (in 2 hours)\n22 Sep 14:00\n🏢 ABC Agency' }),
+  auto({ key: 'appointment_alarm', section: 'Appointments', label: '15-Minute Alarm', when: '15 min before a gallery appointment', to: 'Booker · Salesperson · Closer · Co-sales', channels: ['LINE', 'In-app'], description: 'An alarm so staff are ready before the customer arrives', sample: '⏰ Appointment in 15 min — 14:00\nABC Property, bringing Mr. Lee\nVisit Marina Office' }),
+  auto({ key: 'appointment_assigned', section: 'Appointments', label: 'Appointment Booked for Me', when: 'When someone is put on an appointment', to: 'Newly assigned people', channels: ['LINE', 'In-app'], description: 'Tells people an appointment was booked for them' }),
+  auto({ key: 'appointment_changed', section: 'Appointments', label: 'Appointment Postponed or Cancelled', when: 'On postpone / cancel', to: 'Booker · Assigned people', channels: ['LINE', 'In-app'], description: 'Carries the new time or the cancellation reason' }),
+  auto({ key: 'appointment_arrived', section: 'Appointments', label: 'Customer Arrived', when: 'When Arrived is pressed', to: 'Salesperson · Co-sales', channels: ['LINE', 'In-app'], description: 'The visit report is waiting on My Day' }),
+
+  // ── Planning & Visits ───────────────────────────────────────────────────────
+  auto({ key: 'daily_brief', section: 'Planning & Visits', label: 'Morning Brief', when: '08:00 Mon–Sat', to: 'Sales · Closer · Manager', channels: ['LINE', 'In-app', 'Telegram/WhatsApp/WeCom'], description: "Today's tasks & overdue summary", sample: '📋 Good morning, John!\nToday you have 5 tasks (2 overdue).' }),
+  auto({ key: 'midday', section: 'Planning & Visits', label: 'Midday Update', when: '12:00 Mon–Sat', to: 'Sales · Closer · Manager', channels: ['LINE'], description: 'Pending tasks at midday' }),
+  auto({ key: 'afternoon', section: 'Planning & Visits', label: 'Afternoon Update', when: '16:00 Mon–Sat', to: 'Sales · Closer · Manager', channels: ['LINE'], description: 'Remaining tasks before end of day' }),
+  auto({ key: 'evening', section: 'Planning & Visits', label: 'Evening Summary (brief)', when: '18:00 Mon–Sat', to: 'Sales · Closer · Manager', channels: ['LINE'], description: 'End-of-day performance summary' }),
+  auto({ key: 'dpc_l1', section: 'Planning & Visits', label: 'Daily Planning · L1 Notify Sales', when: '07:30', to: 'Sales · Closer', channels: ['LINE', 'In-app'], description: 'Below minimum activities today → remind the user' }),
+  auto({ key: 'dpc_l2', section: 'Planning & Visits', label: 'Daily Planning · L2 Notify Manager', when: '07:45', to: 'Manager', channels: ['LINE', 'In-app'], description: 'List of users below target' }),
+  auto({ key: 'dpc_l3', section: 'Planning & Visits', label: 'Daily Planning · L3 Re-alert', when: '08:00', to: 'Manager', channels: ['LINE', 'In-app'], description: 'Still below target → re-alert' }),
+  auto({ key: 'plan_reminder', section: 'Planning & Visits', label: 'Plan Reminder', when: '17:00', to: 'Sales', channels: ['LINE', 'In-app'], description: 'Planned visit not executed yet' }),
+  auto({ key: 'plan_escalation', section: 'Planning & Visits', label: 'Plan Escalation', when: '17:30', to: 'Manager', channels: ['LINE', 'In-app'], description: 'Escalate unexecuted plans' }),
+  auto({ key: 'five_day_alert', section: 'Planning & Visits', label: '5-Day Plan Alert', when: '08:35 Mon–Sat', to: 'Manager · Admin · Super admin · Closer', channels: ['LINE'], description: 'One message for the team: salespeople with plans still open after 5 days', sample: '⚠️ Plans pending over 5 days — 2 salespeople, 17 plans\n• Anna — 12 (oldest 2026-08-20)' }),
+  auto({ key: 'monthly_line_reminder', section: 'Planning & Visits', label: "This Week's Plan", when: '08:45 on the 1st, 8th, 15th, 22nd', to: 'Sales · Admin (summary)', channels: ['LINE'], description: "Each salesperson's plans for the next 7 days" }),
+  auto({ key: 'weekly_email_alert', section: 'Planning & Visits', label: 'Weekly Pending-Plans Email', when: '09:05 Monday', to: 'Admin · Super admin · Closer', channels: ['Email'], description: 'Plans still open after 7 days, by salesperson' }),
+  auto({ key: 'visit_no_plan', section: 'Planning & Visits', label: 'No Plan Reminder', when: '09:00', to: 'Sales', channels: ['In-app'], description: 'Sales has no visit plan today' }),
+  auto({ key: 'visit_escalate', section: 'Planning & Visits', label: 'Escalate No Plan', when: '10:00', to: 'Manager', channels: ['In-app'], description: 'Escalate sales with no plan' }),
+  auto({ key: 'visit_sla', section: 'Planning & Visits', label: 'Pending Reports (SLA)', when: '14:00', to: 'Manager', channels: ['In-app'], description: 'Reports pending over SLA' }),
+  auto({ key: 'notif_daily', section: 'Planning & Visits', label: 'Daily Schedule Push', when: '08:00', to: 'Sales', channels: ['LINE', 'In-app'], description: "Today's plan pushed to LINE", defaultOn: false }),
+  auto({ key: 'team_no_checkin', section: 'Planning & Visits', label: 'Team Not Checked In', when: '10:30', to: 'Closer', channels: ['LINE', 'In-app'], description: 'Team members with no check-in yet today', defaultOn: false }),
+  auto({ key: 'focus_agencies', section: 'Planning & Visits', label: 'Focus Agencies & Onboarding', when: '09:00', to: 'Sales', channels: ['In-app'], description: 'Agencies to focus on today, and onboarding steps due', defaultOn: false }),
+  auto({ key: 'notif_summary', section: 'Planning & Visits', label: 'Evening Daily Summary (admins)', when: '18:00', to: 'Admin', channels: ['LINE', 'In-app', 'Email'], description: 'End-of-day org summary', defaultOn: false }),
+  auto({ key: 'notif_tomorrow', section: 'Planning & Visits', label: "Tomorrow's Plans", when: '19:00', to: 'Sales', channels: ['LINE', 'In-app'], description: 'Preview tomorrow plans', defaultOn: false }),
+  auto({ key: 'notif_underplanned', section: 'Planning & Visits', label: 'Underplanned Warning (<3)', when: '19:30', to: 'Sales', channels: ['LINE', 'In-app'], description: 'Fewer than 3 plans for tomorrow', defaultOn: false }),
+  auto({ key: 'monthly_low_plan', section: 'Planning & Visits', label: 'Monthly Low-Plan Alert', when: '09:00 on the 2nd', to: 'Closer', channels: ['LINE', 'In-app'], description: 'Salespeople with too few plans for the month', defaultOn: false }),
+  auto({ key: 'visit_overdue_nudge', section: 'Planning & Visits', label: 'Visit Running Over 30 Min', when: 'Every 10 min', to: 'The salesperson', channels: ['LINE', 'Telegram/WhatsApp/WeCom'], description: 'A visit checked in more than 30 minutes ago without check-out' }),
+  auto({ key: 'visit_checkout_thanks', section: 'Planning & Visits', label: 'Visit Check-out Thank-you', when: 'On visit check-out', to: 'The salesperson', channels: ['LINE'], description: 'A thank-you after checking out of a visit' }),
+  auto({ key: 'office_visit_assigned', section: 'Planning & Visits', label: 'Office Visit Assigned', when: 'When an office visit is assigned', to: 'Assigned salespeople', channels: ['In-app'], description: 'Please complete your report on My Day' }),
+
+  // ── Sales & Leads ───────────────────────────────────────────────────────────
+  auto({ key: 'lead_created', section: 'Sales & Leads', label: 'New Lead', when: 'When a lead is created', to: 'Owners · Managers', channels: ['In-app'], description: 'A new lead was registered' }),
+  auto({ key: 'lead_assigned', section: 'Sales & Leads', label: 'Lead Assigned to Me', when: 'When a lead is assigned', to: 'New owners', channels: ['In-app'], description: 'A lead was assigned to you' }),
+  auto({ key: 'lead_status_changed', section: 'Sales & Leads', label: 'Lead Closed or Reopened', when: 'When a lead is closed or reopened', to: 'Owners · Managers', channels: ['In-app'], description: 'The lead changed status' }),
+  auto({ key: 'followup_reminders', section: 'Sales & Leads', label: 'Follow-up Reminders', when: '08:00 · 13:00 · 16:00 · 18:00', to: 'Lead owners · Task assignees', channels: ['In-app'], description: 'Follow-ups and tasks due' }),
+  auto({ key: 'followup_escalation', section: 'Sales & Leads', label: 'Overdue Follow-up Escalation', when: '09:00', to: 'Owner, then managers', channels: ['In-app'], description: 'Follow-ups overdue by 1 / 3 / 5 / 7 days' }),
+  auto({ key: 'daily_reminders', section: 'Sales & Leads', label: 'Daily Reminders (No visit / No sales)', when: '08:00', to: 'Owner', channels: ['In-app'], description: 'No visit 30d / no sales 60d / no follow-up' }),
+  auto({ key: 'contract_expiry', section: 'Sales & Leads', label: 'Contract Expiry Alert', when: '08:15', to: 'Owner · Manager', channels: ['In-app'], description: 'Agency agreement expiring soon' }),
+  auto({ key: 'weekly_price_list', section: 'Sales & Leads', label: 'Weekly Price List', when: '09:00 Monday', to: 'Sales · Admin (summary)', channels: ['LINE'], description: 'Price list and booking links for the week' }),
+
+  // ── Deals & Payments ────────────────────────────────────────────────────────
+  auto({ key: 'deal_digest', section: 'Deals & Payments', label: 'Deals to Follow Up', when: '08:05', to: 'Deal owner', channels: ['In-app'], description: 'Overdue & stale deals per owner' }),
+  auto({ key: 'deal_call_task', section: 'Deals & Payments', label: 'New Deal — Call the Customer', when: 'When a deal is created', to: 'Deal owner', channels: ['In-app'], description: 'A task to call the customer' }),
+  auto({ key: 'deal_won_lost', section: 'Deals & Payments', label: 'Deal Won or Lost', when: 'When a deal is won or lost', to: 'Salesperson · Closer', channels: ['In-app'], description: 'The outcome of a deal' }),
+  auto({ key: 'payment_reminder', section: 'Deals & Payments', label: 'Payment Due', when: '07:30', to: "Deal's salesperson", channels: ['In-app'], description: 'An instalment is due (7 / 3 / 0 days, 1 day overdue)' }),
+  auto({ key: 'deposit_followup', section: 'Deals & Payments', label: 'Open Deposit Follow-up', when: '08:00', to: "Lead's salesperson", channels: ['LINE'], description: 'An agency deposit is still open' }),
+  manual({ key: 'deposit_followup_manual', section: 'Deals & Payments', label: 'Deposit Follow-up (sent by a person)', when: 'When someone presses Follow up', to: 'The salesperson', channels: ['LINE'], description: 'Sent from the Deposits page' }),
+  auto({ key: 'unit_request', section: 'Deals & Payments', label: 'Unit Request Updates', when: 'When a unit request is created, assigned or given an appointment', to: 'Closer · Requester', channels: ['In-app', 'Telegram/WhatsApp/WeCom', 'LINE'], description: 'Unit request progress' }),
+
+  // ── Tasks & Approvals ───────────────────────────────────────────────────────
+  auto({ key: 'task_assigned', section: 'Tasks & Approvals', label: 'Task Assigned to Me', when: 'When a task is created or assigned', to: 'Assignees', channels: ['In-app'], description: 'Includes tasks created by a workflow step' }),
+  // FR08: the rescheduling itself. In-app only - a moved deadline is news, not an interruption.
+  // ── Holding units (spec 2026-10-14, phase 3) ──
+  // Only the six this phase actually emits. The refund workflow's five keys are registered with
+  // the workflow in phase 4: a switch that can never fire is worse than an honest gap.
+  auto({ key: 'holding_assigned', section: 'Sales & Leads', label: 'Holding Assigned to Me', when: 'When a holding is created for you', to: 'Seller · Closer', channels: ['In-app'], description: 'A unit is being held for your customer' }),
+  auto({ key: 'holding_followup_due', section: 'Sales & Leads', label: 'Holding Follow-up Due', when: '08:20 on the day', to: 'The seller on the follow-up', channels: ['In-app', 'LINE'], description: 'Says that recording the outcome is what completes it' }),
+  auto({ key: 'holding_followup_overdue', section: 'Sales & Leads', label: 'Holding Follow-up Not Recorded', when: '17:00, while no outcome is recorded', to: 'Seller · Manager', channels: ['In-app', 'LINE'], description: 'A follow-up whose day has passed with nothing written' }),
+  auto({ key: 'holding_expiring', section: 'Sales & Leads', label: 'Holding Expiring Soon', when: '3 days and 1 day before the deadline', to: 'Seller · Closer · Manager', channels: ['In-app', 'LINE'], description: 'Counts today as a day, because today is the last chance' }),
+  auto({ key: 'holding_expired', section: 'Sales & Leads', label: 'Holding Expired', when: 'The morning after it runs out', to: 'Seller · Closer · Manager', channels: ['In-app', 'LINE'], description: 'The unit is no longer being held' }),
+  auto({ key: 'holding_escalation', section: 'Sales & Leads', label: 'Holding Needs Attention', when: '17:00, on two missed follow-ups or a low probability', to: 'Manager · Closer', channels: ['In-app'], description: 'Goes to a manager rather than nagging the seller again' }),
+  // ── Holding refunds (spec section 7, phase 4) ──
+  auto({ key: 'holding_refund_requested', section: 'Sales & Leads', label: 'Holding Refund Requested', when: 'When a seller records a refund request', to: 'Manager · Closer', channels: ['In-app', 'LINE'], description: 'Says whether the holding is refundable by its own terms' }),
+  auto({ key: 'holding_manager_meeting', section: 'Sales & Leads', label: 'Customer Meeting Needed', when: 'When a manager starts reviewing a refund', to: 'The assigned manager', channels: ['In-app', 'LINE'], description: 'A refundable holding is never held up by the meeting, and the message says so' }),
+  auto({ key: 'holding_refund_decision', section: 'Sales & Leads', label: 'Holding Refund Decided', when: 'When a manager records the outcome', to: 'Seller · Closer', channels: ['In-app', 'LINE'], description: 'Carries the outcome and the reason' }),
+  auto({ key: 'holding_refund_paid', section: 'Sales & Leads', label: 'Holding Refund Paid', when: 'When the refund is completed', to: 'Seller · Closer · Manager', channels: ['In-app', 'LINE'], description: 'With the amount and the transaction reference' }),
+  auto({ key: 'holding_refund_overdue_review', section: 'Sales & Leads', label: 'Refund Waiting Too Long', when: `17:00, after 3 days with no decision`, to: 'Manager · Admin', channels: ['In-app', 'LINE'], description: 'The money’s clock, not the manager’s convenience' }),
+  auto({ key: 'task_due_changed', section: 'Tasks & Approvals', label: 'Task Due Date Changed', when: 'When somebody moves a task’s due date', to: 'Everybody responsible, except whoever moved it', channels: ['In-app'], description: 'Says both dates, and whether it got sooner' }),
+  auto({ key: 'task_overdue_daily', section: 'Tasks & Approvals', label: 'Overdue Tasks', when: '09:00 and 14:00', to: 'Assignees', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'One list per person of tasks past their due date, on the first day they are late', defaultOn: false }),
+  // The second half of the owner's 5 October rule: once something has been ignored for more than a
+  // day the pace steps up. Its own switch, so the nagging half can be turned off without losing the
+  // daily list — which is what someone would otherwise do by muting everything.
+  auto({ key: 'task_overdue_escalation', section: 'Tasks & Approvals', label: 'Overdue Tasks — repeated reminder', when: 'Every 2 hours, 09:00–18:00', to: 'Assignees', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'For tasks more than one day late, until they are done', defaultOn: false }),
+  auto({ key: 'management_task_flow', section: 'Tasks & Approvals', label: 'Management Task Updates', when: 'Assigned · waiting approval · approved · rejected · transferred', to: 'Assignee or managers', channels: ['In-app'], description: 'The management task flow' }),
+  auto({ key: 'approval_requested', section: 'Tasks & Approvals', label: 'Approval Requested', when: 'When an approval is requested', to: 'Approver', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Something is waiting for your approval' }),
+  auto({ key: 'expense_submitted', section: 'Tasks & Approvals', label: 'Expense Submitted', when: 'When an expense is raised', to: 'Approvers', channels: ['In-app'], description: 'An expense is waiting for approval' }),
+  auto({ key: 'expense_approved', section: 'Tasks & Approvals', label: 'Expense Approved', when: 'When an expense is approved', to: 'The person who raised it', channels: ['In-app'], description: 'Your expense was approved' }),
+  auto({ key: 'expense_rejected', section: 'Tasks & Approvals', label: 'Expense Rejected', when: 'When an expense is rejected', to: 'The person who raised it', channels: ['In-app'], description: 'Your expense was rejected, with the reason' }),
+
+  // ── Inventory & PR ──────────────────────────────────────────────────────────
+  auto({ key: 'pr_morning', section: 'Inventory & PR', label: 'PR Morning Alert', when: '08:30', to: 'Admin · PR owner', channels: ['LINE'], description: 'Open/overdue PRs each morning' }),
+  auto({ key: 'pr_due_soon', section: 'Inventory & PR', label: 'PR Due in 3 Days', when: '08:15 Mon–Sat', to: 'PR owner', channels: ['LINE'], description: 'A PR is due in 3 days' }),
+  auto({ key: 'pr_escalation', section: 'Inventory & PR', label: 'PR Escalation', when: '08:30 Mon–Sat', to: 'PR owner · Closer (7d) · Admin (14d)', channels: ['LINE'], description: 'Open PRs; team closers after 7 days, admins after 14' }),
+  auto({ key: 'pr_submitted', section: 'Inventory & PR', label: 'PR Submitted', when: 'When a PR is submitted', to: 'Approvers', channels: ['In-app', 'LINE'], description: 'A purchase request needs approval' }),
+  // FR08 "notify on replies": before this a PR comment reached nobody at all.
+  auto({ key: 'pr_comment', section: 'Inventory & PR', label: 'New PR Comment', when: 'When somebody comments on a PR', to: 'Requester, responsible person and approver, except the commenter', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Carries the first 200 characters of the comment' }),
+  auto({ key: 'pr_approved', section: 'Inventory & PR', label: 'PR Approved', when: 'When a PR is approved', to: 'PR owner', channels: ['In-app', 'LINE'], description: 'Your purchase request was approved' }),
+  auto({ key: 'pr_rejected', section: 'Inventory & PR', label: 'PR Rejected', when: 'When a PR is rejected', to: 'PR owner', channels: ['In-app', 'LINE'], description: 'Your purchase request was rejected' }),
+  auto({ key: 'stock_received', section: 'Inventory & PR', label: 'Stock Received', when: 'When stock is received', to: 'PR owner', channels: ['In-app'], description: 'Items on a PR were received' }),
+  auto({ key: 'stock_low', section: 'Inventory & PR', label: 'Stock Below Minimum', when: 'When stock drops below minimum', to: 'Managers', channels: ['In-app', 'Email'], description: 'An item needs reordering' }),
+  auto({ key: 'stock_distributed', section: 'Inventory & PR', label: 'Brochures Distributed', when: 'When brochures are distributed', to: 'Managers', channels: ['In-app'], description: 'A brochure distribution was recorded' }),
+
+  // ── Construction ────────────────────────────────────────────────────────────
+  auto({ key: 'construction_upcoming', section: 'Construction', label: 'Construction Update Upcoming', when: '08:10', to: 'Responsible person', channels: ['In-app'], description: 'A construction update is coming due' }),
+  auto({ key: 'construction_due', section: 'Construction', label: 'Construction Update Due', when: '08:10', to: 'Responsible person', channels: ['In-app', 'LINE'], description: 'A construction update is due today' }),
+  auto({ key: 'construction_overdue', section: 'Construction', label: 'Construction Update Overdue', when: '17:30', to: 'Responsible person · Approver · Managers', channels: ['In-app', 'LINE', 'Email'], description: 'A construction update is overdue' }),
+  auto({ key: 'construction_submitted', section: 'Construction', label: 'Construction Update Submitted', when: 'When an update is submitted', to: 'Approvers', channels: ['In-app'], description: 'An update is waiting for approval' }),
+  auto({ key: 'construction_approved', section: 'Construction', label: 'Construction Update Approved', when: 'When an update is approved', to: 'Owner', channels: ['In-app'], description: 'Your update was approved' }),
+
+  // ── Promotions & Marketing ──────────────────────────────────────────────────
+  manual({ key: 'promotion_published', section: 'Promotions & Marketing', label: 'Promotion Published', when: 'When someone publishes a promotion', to: 'Promotion audience', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Sent when a person publishes' }),
+  auto({ key: 'promotion_reminders', section: 'Promotions & Marketing', label: 'Promotion Start & Expiry Reminders', when: 'Every 10 min (start, 7 / 3 / 1 days left, expired)', to: 'Promotion audience', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Scheduled publishing and countdown reminders' }),
+  manual({ key: 'promotion_message_send', section: 'Promotions & Marketing', label: 'External Promotion Message', when: 'When someone sends it', to: 'The emails / LINE ids typed in', channels: ['Email', 'LINE'], description: 'Sent from Promotion Messages' }),
+  auto({ key: 'promo_message_sent', section: 'Promotions & Marketing', label: 'External Message Sent (notice)', when: 'After an external message is sent', to: 'Author · Managers', channels: ['In-app'], description: 'Record that a message went out' }),
+  auto({ key: 'quota_unit_added', section: 'Promotions & Marketing', label: 'Unit Added to a Campaign', when: 'When a unit is added', to: 'Campaign audience', channels: ['In-app'], description: 'Selling quota change' }),
+  auto({ key: 'quota_unit_moved', section: 'Promotions & Marketing', label: 'Unit Moved Between Campaigns', when: 'When a unit is moved', to: 'Campaign audience', channels: ['In-app'], description: 'Selling quota change' }),
+  auto({ key: 'advertising_updates', section: 'Promotions & Marketing', label: 'Advertising Request Updates', when: 'Submitted · stage change · rejected', to: 'Creator · Managers', channels: ['In-app'], description: 'Advertising support request progress' }),
+
+  // ── Training ────────────────────────────────────────────────────────────────
+  auto({ key: 'course_assigned', section: 'Training', label: 'Course Assigned to Me', when: 'When a course is assigned', to: 'Learner', channels: ['In-app', 'LINE', 'Email'], description: 'A training course to complete' }),
+  auto({ key: 'course_updated', section: 'Training', label: 'Course Updated', when: 'When a course gets a new version', to: 'Assignees', channels: ['In-app'], description: 'A course changed' }),
+  auto({ key: 'attempt_passed', section: 'Training', label: 'Course Passed', when: 'When a test is passed', to: 'Learner · Assigner', channels: ['In-app'], description: 'Test result' }),
+  auto({ key: 'attempt_failed', section: 'Training', label: 'Course Not Passed', when: 'When a test is failed', to: 'Learner · Assigner', channels: ['In-app'], description: 'Test result' }),
+  auto({ key: 'certificate_issued', section: 'Training', label: 'Certificate Issued', when: 'When a certificate is issued', to: 'Learner', channels: ['In-app'], description: 'A certificate is ready' }),
+
+  // ── Announcements & Broadcasts ──────────────────────────────────────────────
+  manual({ key: 'announcement_published', section: 'Announcements & Broadcasts', label: 'Announcement', when: 'When someone publishes one (now or scheduled)', to: 'Announcement audience', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Sent when a person publishes it' }),
+  manual({ key: 'broadcast', section: 'Announcements & Broadcasts', label: 'Broadcast', when: 'When someone sends one (now, scheduled or recurring)', to: 'Chosen employees or agencies', channels: ['LINE'], description: 'LINE broadcast from the Broadcast page' }),
+  manual({ key: 'admin_run_now', section: 'Announcements & Broadcasts', label: 'Admin "Run Now" Buttons', when: 'When an admin presses Run / Send now', to: 'As the notification it runs', channels: ['LINE', 'In-app', 'Email'], description: 'The manual triggers on the Notification Center page' }),
+
+  // ── Help Requests ───────────────────────────────────────────────────────────
+  auto({ key: 'help_request_updates', section: 'Help Requests', label: 'Help Request Updates', when: 'Created · status changed · new comment', to: 'Handlers or requester', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Help request progress' }),
+  auto({ key: 'help_request_sla', section: 'Help Requests', label: 'Help Request Overdue (SLA)', when: 'Every 15 min', to: 'Handlers · Managers', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'A help request is past its SLA' }),
+
+  // ── Regulations ─────────────────────────────────────────────────────────────
+  manual({ key: 'regulation_published', section: 'Regulations', label: 'Regulation Published', when: 'When someone publishes a version', to: 'Regulation audience', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Sent when a person publishes' }),
+  auto({ key: 'regulation_ack_reminder', section: 'Regulations', label: 'Regulation Not Acknowledged', when: '10:00 (day 1 / 3 / 7)', to: 'Members who have not acknowledged', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Please read and acknowledge' }),
+
+  // ── To Agencies ─────────────────────────────────────────────────────────────
+  auto({ key: 'agency_welcome_email', section: 'To Agencies', label: 'Agency Welcome Email', when: 'When an agency is approved', to: 'The agency', channels: ['Email'], description: 'Welcome to the Chaithanin Agency Network' }),
+  auto({ key: 'agency_onboarding_greeting', section: 'To Agencies', label: 'New Agency — Greeting to the Salesperson', when: 'When an agency is approved', to: 'Assigned salesperson', channels: ['LINE'], description: 'Asks the salesperson to greet the new agency' }),
+  auto({ key: 'agency_contact_sales', section: 'To Agencies', label: 'Agency Tapped "Contact My Sales"', when: 'When an agency taps it in LINE (at most once an hour)', to: 'Assigned sellers (or managers)', channels: ['In-app', 'LINE'], description: 'An agency wants to talk to their salesperson' }),
+];
+
+export const NOTIFICATION_KEYS = new Set(NOTIFICATIONS.map((n) => n.key));
+
+/** The rows seeded into notification_settings: [key, label, defaultOn]. Channels first. */
+export function seedRows(): [string, string, boolean][] {
+  return [
+    ...CHANNELS.map((c) => [CHANNEL_SWITCH_KEY[c.key], `Channel: ${c.label}`, c.defaultOn] as [string, string, boolean]),
+    ...NOTIFICATIONS.filter((n) => n.kind === 'auto').map((n) => [n.key, n.label, n.defaultOn] as [string, string, boolean]),
+  ];
+}
+
+/**
+ * Switched OFF once at deploy, whatever they said before (owner, 2026-09-22): these never actually
+ * ran — they also needed NOTIFY_ENABLED / DAILY_SUMMARY_ENABLED, which were never set — but their
+ * cards said "On". Applied once (a marker row records it), so a later restart never turns off again
+ * a switch an administrator has since turned on.
+ */
+export const OFF_AT_DEPLOY_2026_09 = ['notif_daily', 'notif_summary', 'notif_tomorrow', 'notif_underplanned'];
+export const OFF_AT_DEPLOY_MARKER = '_applied_2026_09_env_gated_off';

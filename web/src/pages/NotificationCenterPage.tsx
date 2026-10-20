@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Switch, FormControlLabel, Button, Chip,
   Table, TableHead, TableRow, TableCell, TableBody, Alert, Tabs, Tab,
   TextField, Select, MenuItem, FormControl, InputLabel, CircularProgress,
   Divider, Grid, Card, CardContent, CardHeader, IconButton, Tooltip,
-  Dialog, DialogTitle, DialogContent, DialogActions, Checkbox, Stack,
+  Dialog, DialogTitle, DialogContent, DialogActions, Checkbox, Stack, Link,
 } from '@mui/material';
 import { Send, Settings, History, NotificationsActive, CheckCircle, Error, PlayArrow, Description, Add, Edit, Delete } from '@mui/icons-material';
 import { useT } from '../i18n';
@@ -17,6 +18,9 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useAuth } from '../auth/AuthContext';
+import NotificationSwitches from '../components/NotificationSwitches';
+import Attachments from '../components/Attachments';
 
 interface NotifSetting {
   id: string;
@@ -31,10 +35,6 @@ interface NotifSetting {
   channelSms: boolean;
 }
 
-interface CatalogItem {
-  key: string; category: string; label: string; time: string; days: string;
-  channels: string[]; to: string; description: string; control: string; sample?: string;
-}
 
 interface NotifTemplate {
   id: string;
@@ -97,9 +97,15 @@ function fmtDate(d: string) {
 
 export default function NotificationCenterPage() {
   const { t } = useT();
+  const navigate = useNavigate();
+  // Administrators, super admins and - since 2026-10-14, on the owner's instruction - managers
+  // switch notifications on or off for EVERYONE in the company. The server decides the same way in
+  // `canManageNotifications`; this list only decides whether the controls are offered, and it is a
+  // second copy of that rule because the web app cannot import from the API.
+  const { user } = useAuth();
+  const canControl = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
   const [tab, setTab] = useState(0);
   const [settings, setSettings] = useState<NotifSetting[]>([]);
-  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [logs, setLogs] = useState<NotifLog[]>([]);
   const [loadingSettings, setLoadingSettings] = useState(true);
   const [loadingLogs, setLoadingLogs] = useState(false);
@@ -228,7 +234,6 @@ export default function NotificationCenterPage() {
     } finally {
       setLoadingSettings(false);
     }
-    api.get<CatalogItem[]>('/notifications/scheduled-catalog').then((r) => setCatalog(r.data)).catch(() => {});
   };
 
   const fetchLogs = async () => {
@@ -342,6 +347,16 @@ export default function NotificationCenterPage() {
             </Table>
           </Paper>
 
+          {/* Who may switch — these switches apply to EVERYONE in the company */}
+          <Alert severity={canControl ? 'info' : 'warning'} sx={{ mb: 2 }}>
+            {/* The role list is the server's: `canManageNotifications` admits admin, super_admin
+                and manager. A manager reading "only administrators can change them" while the
+                switches work under their hand learns to distrust the sentence, not the screen. */}
+            {canControl
+              ? 'These switches turn a notification on or off for everyone in the company. An administrator, super admin or manager can change them.'
+              : 'These switches turn notifications on or off for everyone in the company. Only an administrator, super admin or manager can change them.'}
+          </Alert>
+
           {/* Settings cards */}
           {settingsErr && !loadingSettings ? (
             <LoadError what="notification settings" error={settingsErr} onRetry={fetchSettings} />
@@ -382,7 +397,7 @@ export default function NotificationCenterPage() {
                             <Switch
                               checked={s.isEnabled}
                               onChange={(e) => patchSetting(s.notifType, { isEnabled: e.target.checked })}
-                              disabled={saving === s.notifType}
+                              disabled={!canControl || saving === s.notifType}
                             />
                           }
                           label={t('ntf.enable')}
@@ -395,7 +410,7 @@ export default function NotificationCenterPage() {
                                 size="small"
                                 checked={Boolean(s[ch.key])}
                                 onChange={(e) => patchSetting(s.notifType, { [ch.key]: e.target.checked } as Partial<NotifSetting>)}
-                                disabled={saving === s.notifType}
+                                disabled={!canControl || saving === s.notifType}
                               />
                             }
                             label={ch.label}
@@ -408,12 +423,13 @@ export default function NotificationCenterPage() {
                           value={s.cronTime}
                           size="small"
                           sx={{ width: 180 }}
+                          disabled={!canControl}
                           onChange={(e) => setSettings((prev) => prev.map((x) => x.notifType === s.notifType ? { ...x, cronTime: e.target.value } : x))}
                         />
                         <Button
                           size="small"
                           variant="outlined"
-                          disabled={saving === s.notifType}
+                          disabled={!canControl || saving === s.notifType}
                           onClick={() => patchSetting(s.notifType, { cronTime: s.cronTime })}
                         >
                           {saving === s.notifType ? <CircularProgress size={16} /> : 'Save'}
@@ -426,56 +442,8 @@ export default function NotificationCenterPage() {
             </Grid>
           )}
 
-          {/* All scheduled notifications (system catalog, read-only) */}
-          {catalog.length > 0 && (
-            <Box mt={4}>
-              <Typography variant="subtitle1" fontWeight={700} mb={0.5}>All Scheduled Notifications</Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ mb: 2, display: 'block' }}>
-                Every automated notification configured in the system ({catalog.length})
-              </Typography>
-              {[...new Set(catalog.map((c) => c.category))].map((cat) => (
-                <Box key={cat} mb={2}>
-                  <Typography variant="overline" color="text.secondary">{cat}</Typography>
-                  <Grid container spacing={2} sx={{ mt: 0 }}>
-                    {catalog.filter((c) => c.category === cat).map((c) => {
-                      const st = settings.find((s) => s.notifType === c.key);
-                      const enabled = st ? st.isEnabled : true;
-                      return (
-                      <Grid item xs={12} sm={6} md={4} key={c.key}>
-                        <Card variant="outlined" sx={{ borderLeft: `4px solid ${enabled ? '#0ea5e9' : '#CBD5E1'}`, height: '100%', opacity: enabled ? 1 : 0.65 }}>
-                          <CardContent sx={{ py: 1.5 }}>
-                            <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mb={0.5}>
-                              <Typography variant="subtitle2" fontWeight={700} sx={{ lineHeight: 1.2 }}>{c.label}</Typography>
-                              <Chip label={c.time} size="small" color="primary" variant="outlined" sx={{ fontWeight: 700, flexShrink: 0 }} />
-                            </Box>
-                            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>{c.description}</Typography>
-                            {c.sample && (
-                              <Box sx={{ bgcolor: 'action.hover', borderRadius: 1.5, p: 1, mb: 1, borderLeft: '3px solid', borderColor: 'primary.light' }}>
-                                <Typography variant="caption" color="text.disabled" sx={{ display: 'block', fontWeight: 700, mb: 0.25 }}>PREVIEW</Typography>
-                                <Typography variant="caption" sx={{ whiteSpace: 'pre-line', lineHeight: 1.4 }}>{c.sample}</Typography>
-                              </Box>
-                            )}
-                            <Box display="flex" flexWrap="wrap" gap={0.5} alignItems="center">
-                              {c.channels.map((ch) => <Chip key={ch} label={ch} size="small" sx={{ height: 20, fontSize: 10 }} />)}
-                              <Chip label={`👤 ${c.to}`} size="small" variant="outlined" sx={{ height: 20, fontSize: 10 }} />
-                              <Chip label={c.days} size="small" variant="outlined" sx={{ height: 20, fontSize: 10 }} />
-                            </Box>
-                            <Box mt={0.5}>
-                              <FormControlLabel
-                                control={<Switch size="small" checked={enabled} disabled={saving === c.key}
-                                  onChange={(e) => patchSetting(c.key, { isEnabled: e.target.checked })} />}
-                                label={<Typography variant="caption">{enabled ? 'Enabled' : 'Disabled'}</Typography>}
-                              />
-                            </Box>
-                          </CardContent>
-                        </Card>
-                      </Grid>
-                    ); })}
-                  </Grid>
-                </Box>
-              ))}
-            </Box>
-          )}
+          {/* Channel masters + every notification, each On/Off for everyone (notification-gate/registry.ts) */}
+          <NotificationSwitches canControl={canControl} />
 
           {/* LINE OA info */}
           <Paper sx={{ p: 2, mt: 3 }}>
@@ -645,7 +613,16 @@ export default function NotificationCenterPage() {
                         </TableCell>
                         <TableCell align="center">{log.taskCount}</TableCell>
                         <TableCell align="center">
-                          {log.overdueCount > 0 ? <Typography variant="body2" color="error" fontWeight={700}>{log.overdueCount}</Typography> : '—'}
+                          {log.overdueCount > 0 ? (
+                            // Follow the figure through to the tasks behind it (owner, 2026-10-02).
+                            <Link
+                              component="button" type="button" underline="hover"
+                              onClick={() => navigate('/tasks?status=overdue')}
+                              aria-label={`See the ${log.overdueCount} overdue tasks`}
+                            >
+                              <Typography variant="body2" color="error" fontWeight={700}>{log.overdueCount}</Typography>
+                            </Link>
+                          ) : '—'}
                         </TableCell>
                         <TableCell>{statusChip(log.status)}</TableCell>
                       </TableRow>
@@ -734,6 +711,23 @@ export default function NotificationCenterPage() {
                 <TextField label="Subject (for Email)" fullWidth size="small" value={tplForm.subject} onChange={(e) => setTplForm((f) => ({ ...f, subject: e.target.value }))} />
                 <TextField label="Content (you can use variables {{name}} {{taskCount}})" required fullWidth multiline rows={5} value={tplForm.body} onChange={(e) => setTplForm((f) => ({ ...f, body: e.target.value }))} />
                 <FormControlLabel control={<Switch checked={tplForm.isActive} onChange={(e) => setTplForm((f) => ({ ...f, isActive: e.target.checked }))} />} label="Active" />
+                {/*
+                  Files on the template (owner, 2026-10-02 — stage 2). A template held wording only.
+                  A file can only hang off a template that exists, so this appears once it is saved.
+                  Note what it does NOT do: the channels above send text, so a file here travels with
+                  the record, not with the message.
+                */}
+                {tplEditing ? (
+                  <>
+                    <Divider />
+                    <Attachments entity="notification_template" id={tplEditing.id}
+                      label="Photos and files kept with this template" dense />
+                  </>
+                ) : (
+                  <Typography variant="caption" color="text.disabled">
+                    Save the template first, then reopen it to attach photos and files.
+                  </Typography>
+                )}
               </Stack>
             </DialogContent>
             <DialogActions>

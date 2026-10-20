@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useRealtime } from '../realtime/realtime';
 import {
   Box, Typography, Paper, Stack, Button, Chip, Table, TableHead, TableRow, TableCell, TableBody,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Grid, IconButton,
   CircularProgress, Alert, Tooltip, Autocomplete, useMediaQuery,
+  ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
 import { Add, ArrowForward, ArrowBack, Cancel, Refresh, Edit } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
@@ -11,6 +13,10 @@ import AgencyCard from '../components/AgencyCard';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import Attachments from '../components/Attachments';
+import MonthCalendar from '../components/MonthCalendar';
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
+import ViewListIcon from '@mui/icons-material/ViewList';
 import { formatDate, formatMoney } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
@@ -34,6 +40,8 @@ interface Booking {
   projectName?: string | null; agencyId?: string | null;
 }
 interface AgencyOpt { id: string; name: string; code: string }
+// `/users/options` returns id + name only; the role filter is applied server-side.
+interface UserRef { id: string; name: string }
 const fmtB = (n?: number | null) => (n != null ? formatMoney(n) : '-');
 
 interface Unit { id: string; project: string; building?: string | null; floor?: string | null; room: string; roomType?: string | null; size?: string | null; view?: string | null; priceFQ?: number | null; priceTC?: number | null }
@@ -50,6 +58,12 @@ export default function BookingPage() {
   const [editId, setEditId] = useState<string | null>(null);
   const [summary, setSummary] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState('');
+  // Booking date range (owner, 2026-10-02). Both ends are optional; either one narrows the list.
+  // Calendar view (owner, stage 2) — reservation expiries by day, from the same rows as the list.
+  const [bkView, setBkView] = useState<'list' | 'calendar'>('list');
+  const [bkMonth, setBkMonth] = useState(() => new Date().toLocaleDateString('sv-SE').slice(0, 7));
+  const [bkFrom, setBkFrom] = useState('');
+  const [bkTo, setBkTo] = useState('');
   // stage เดียวกับหน้า Deals
   const [dealStages, setDealStages] = useState<DealStage[]>([]);
   useEffect(() => { api.get<DealStage[]>('/deals/stages').then((r) => setDealStages(r.data ?? [])).catch(() => {}); }, []);
@@ -67,7 +81,7 @@ export default function BookingPage() {
   const [formErr, setFormErr] = useState('');
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({});
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
-  const [users, setUsers] = useState<{ id: string; name: string; role: string }[]>([]);
+  const [users, setUsers] = useState<UserRef[]>([]);
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ ...emptyForm });
@@ -98,17 +112,21 @@ export default function BookingPage() {
   const load = useCallback(() => {
     setLoading(true); setError(''); setLoadErr(null);
     Promise.all([
-      api.get<Booking[]>('/bookings', { params: filter ? { status: filter } : {} }),
+      api.get<Booking[]>('/bookings', { params: { ...(filter ? { status: filter } : {}), ...(bkFrom ? { from: bkFrom } : {}), ...(bkTo ? { to: bkTo } : {}) } }),
       api.get<Record<string, number>>('/bookings/summary'),
     ]).then(([r, s]) => { setRows(r.data); setSummary(s.data); })
       .catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
-  }, [filter]);
+  }, [filter, bkFrom, bkTo]);
   useEffect(() => { load(); }, [load]);
   // Booking = Deal ตารางเดียวกัน — ฟัง channel เดียวกับ Deals ให้ sync กัน
   useRealtime('deals', load);
   useEffect(() => {
     api.get('/projects').then((r) => setProjects(r.data)).catch(() => {});
-    api.get('/users').then((r) => setUsers(Array.isArray(r.data) ? r.data : (r.data?.users ?? []))).catch(() => {});
+    // The only use of this list is the Sales/Closer dropdown, which filtered `u.role` in the
+    // browser — so it fetched the admin-only list and was refused. The filter moved to the server
+    // (`?role=`), which is why `role` is no longer needed in the payload.
+    api.get<UserRef[]>('/users/options', { params: { role: 'sales,closer' } })
+      .then((r) => setUsers(r.data ?? [])).catch(() => {});
   }, []);
   const searchAgency = (q: string) => {
     if (!q) return;
@@ -160,6 +178,31 @@ export default function BookingPage() {
     setFormErr(''); setFieldErr({}); setEditId(null); setForm({ ...emptyForm }); setBaseForm({ ...emptyForm });
     setDraftHandled(false); setOpen(true);
   };
+
+  /**
+   * Arriving from the Price List with ?unit=<id>&project=<name> (owner, 2026-10-02 — management asked
+   * for a button from the price list through to booking). The project is needed because the available
+   * units are fetched per project; once they arrive the unit is picked and its price filled in, the
+   * same as choosing it by hand. The parameters are dropped afterwards so a refresh does not reopen it.
+   */
+  const [sp, setSp] = useSearchParams();
+  const [pendingUnit, setPendingUnit] = useState<string | null>(null);
+  useEffect(() => {
+    const unitId = sp.get('unit');
+    const project = sp.get('project');
+    if (!unitId) return;
+    openNew();
+    if (project) setUnitProject(project);
+    setPendingUnit(unitId);
+    const n = new URLSearchParams(sp); n.delete('unit'); n.delete('project'); setSp(n, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sp]);
+  useEffect(() => {
+    if (!pendingUnit || !availUnits.length) return;
+    const u = availUnits.find((x) => x.id === pendingUnit);
+    if (u) { pickUnit(u); setPendingUnit(null); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingUnit, availUnits]);
   const closeForm = () => { if (formDirty && !editId) draft.clear(); setOpen(false); setEditId(null); };
   const openEdit = (b: Booking) => {
     setFormErr(''); setFieldErr({});
@@ -224,7 +267,55 @@ export default function BookingPage() {
           sx={{ color: filter === 'cancelled' ? '#fff' : cancelledColor, bgcolor: filter === 'cancelled' ? cancelledColor : undefined, borderColor: cancelledColor }} />
       </Stack>
 
+      {/* Booking date range (owner, 2026-10-02 — "search from date to date"). Either end narrows. */}
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mb={2}>
+        <TextField size="small" type="date" label="Booked from" value={bkFrom}
+          onChange={(e) => setBkFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
+        <TextField size="small" type="date" label="to" value={bkTo}
+          onChange={(e) => setBkTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
+        {(bkFrom || bkTo) && (
+          <Button size="small" onClick={() => { setBkFrom(''); setBkTo(''); }}>Clear dates</Button>
+        )}
+      </Stack>
+
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {/*
+        Calendar view (owner, stage 2). The document asks for "a calendar of what is due and when".
+        What this page holds is the EXPIRY of each reservation, so that is what it plots, and the
+        toggle says so rather than implying it covers the instalment schedule — those dates live on
+        the deal's payment panel and reaching them from here is a separate piece of work. Showing
+        expiries under a label that promises payments would be worse than showing nothing.
+      */}
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+        <ToggleButtonGroup size="small" exclusive value={bkView} onChange={(_, v) => { if (v) setBkView(v); }}>
+          <ToggleButton value="list" aria-label="List view"><ViewListIcon fontSize="small" /></ToggleButton>
+          <ToggleButton value="calendar" aria-label="Expiry calendar"><CalendarMonthIcon fontSize="small" /></ToggleButton>
+        </ToggleButtonGroup>
+        <Typography variant="caption" color="text.secondary">
+          {bkView === 'calendar' ? 'When each reservation expires' : `${rows.length} bookings`}
+        </Typography>
+      </Stack>
+
+      {bkView === 'calendar' && (
+        <Box sx={{ mb: 2 }}>
+          <MonthCalendar
+            month={bkMonth}
+            onMonthChange={setBkMonth}
+            items={rows.map((b) => {
+              const expired = !!b.expireDate && new Date(b.expireDate) < new Date();
+              return {
+                id: b.id,
+                date: b.expireDate ?? null,
+                label: b.customerName || b.bookingNo || 'Booking',
+                sub: `${b.bookingNo ?? ''}${expired ? ' · expired' : ''}`.trim(),
+                color: (expired ? 'error' : 'warning') as 'error' | 'warning',
+              };
+            })}
+            emptyHint="No reservations expire in this month. The filters above apply here too."
+          />
+        </Box>
+      )}
 
       <Paper variant="outlined" sx={{ overflowX: 'auto', borderRadius: 2 }}>
         {loading && !rows.length ? (isMobile ? <ListSkeleton rows={5} /> : (
@@ -393,7 +484,7 @@ export default function BookingPage() {
             <Grid item xs={12} sm={6}>
               <TextField select size="small" fullWidth label="Sales" value={form.saleId} onChange={(e) => setForm((f) => ({ ...f, saleId: e.target.value }))}>
                 <MenuItem value="">—</MenuItem>
-                {users.filter((u) => ['sales', 'closer'].includes(u.role)).map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
+                {users.map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
               </TextField>
             </Grid>
             <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Booking Fee" inputProps={{ min: 0 }} {...fe('bookingFee')} value={form.bookingFee} onChange={(e) => setForm((f) => ({ ...f, bookingFee: e.target.value }))} /></Grid>
@@ -402,6 +493,25 @@ export default function BookingPage() {
             <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="date" label="Booking Date" InputLabelProps={{ shrink: true }} value={form.bookingDate} onChange={(e) => setForm((f) => ({ ...f, bookingDate: e.target.value }))} /></Grid>
             <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="date" label="Expire Date" InputLabelProps={{ shrink: true }} {...fe('expireDate')} value={form.expireDate} onChange={(e) => setForm((f) => ({ ...f, expireDate: e.target.value }))} /></Grid>
             <Grid item xs={12}><TextField size="small" fullWidth multiline minRows={2} label="Notes" value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} /></Grid>
+            {/*
+              Documents on the deal (owner, 2026-10-02 — stage 2). Management asked for a copy of the
+              reservation form and the contract, which until now could only be a link typed into a
+              field. Files go to private storage and are read back through the server, so a document
+              here is reachable only by this deal's sale, its closer, its creator and management.
+              Papers identifying the customer are the owner's call, not ours: this box takes whatever
+              is put in it, and who may keep what, for how long, is a decision for him and the
+              company's PDPA position — it is raised in the handover, not settled here.
+            */}
+            <Grid item xs={12}>
+              {editId ? (
+                <Attachments entity="booking" id={editId}
+                  label="Documents — reservation form, contract, customer papers" dense />
+              ) : (
+                <Typography variant="caption" color="text.disabled">
+                  Save the booking first, then reopen it to attach the reservation form and the contract.
+                </Typography>
+              )}
+            </Grid>
           </Grid>
         </DialogContent>
         <DialogActions>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Typography, Stack, TextField, MenuItem, Button, Paper, Chip,
+  Alert, Box, Typography, Stack, TextField, MenuItem, Button, Paper, Chip,
   Table, TableHead, TableBody, TableRow, TableCell, Dialog, DialogTitle, DialogContent,
   DialogActions, IconButton, Grid, Autocomplete, Divider, Tooltip, useMediaQuery,
 } from '@mui/material';
@@ -25,6 +25,7 @@ import { useAuth } from '../auth/AuthContext';
 import { exportOfficeVisitsPdf } from '../utils/exportOfficeVisitsPdf';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
 import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, channelLabel } from '../api/officeVisits';
+import { nextPlanStatusLabel } from '../api/officeVisits';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
@@ -72,10 +73,34 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
 
   useEffect(() => {
     if (!isAdmin) return;
-    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true')
-      .then((r) => { const d = r.data as any; setUserOpts(Array.isArray(d) ? d : d?.users ?? []); })
+    // names-only picker list, callable by every signed-in user (`/users` is admin-only).
+    // `isAdmin` here includes `manager`, which the admin-only list refuses — so this was asked
+    // for and refused by exactly the people the page meant to let through.
+    api.get<UserOpt[]>('/users/options')
+      .then((r) => setUserOpts(r.data ?? []))
       .catch(() => {});
   }, [isAdmin]);
+
+  /**
+   * FR14 - open one office visit straight from a link (`?open=<id>`).
+   *
+   * It is fetched BY ID, not looked for in `rows`: this page defaults to the last two days, and a
+   * timeline entry from last month is not in that list. Searching the list would have failed
+   * silently - the link would simply do nothing, which is the worst of the three outcomes.
+   *
+   * A visit the user may not read, or one that has been deleted, says so instead of leaving the
+   * page looking like the link was ignored.
+   */
+  const openId = searchParams.get('open');
+  const [openErr, setOpenErr] = useState('');
+  useEffect(() => {
+    if (!openId) return;
+    let cancelled = false;
+    officeVisitsApi.get(openId)
+      .then((v) => { if (!cancelled) { setDetail(v); setOpenErr(''); } })
+      .catch((e) => { if (!cancelled) setOpenErr(errMsg(e)); });
+    return () => { cancelled = true; };
+  }, [openId]);
 
   const load = useCallback(() => {
     setRows(null); setLoadError(null);
@@ -100,8 +125,14 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
           .filter(Boolean).join(' · ') || '-',
         discussion: r.note || '-',
         result: r.result || '-',
+        problemHelp: r.problemHelp || '-',
+        nextPlan: r.nextAction || '-',
+        nextPlanDate: r.nextVisitDate ? formatDate(r.nextVisitDate) : '-',
+        nextPlanStatus: nextPlanStatusLabel(r.nextPlanStatus),
         agency: r.agencyName ?? '-',
+        agencyStaff: r.agencyStaffName ?? '-',
         sales: r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-'),
+        closer: r.closerName ?? '-',
         photos: String(r.photoCount ?? r.photos?.length ?? 0),
         status: r.deletedAt ? 'Deleted' : (r.status === 'completed' ? 'Completed' : 'Pending'),
       })),
@@ -160,6 +191,12 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
         <Paper variant="outlined"><Table size="small"><TableBody><TableSkeleton cols={summary ? 9 : 10} /></TableBody></Table></Paper>
       ))}
       {loadError && <LoadError what="office visits" error={loadError} onRetry={load} />}
+      {/* FR14 - a link that cannot be opened says why. Silence would read as a dead link. */}
+      {openErr && (
+        <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setOpenErr('')}>
+          That office visit could not be opened - {openErr}
+        </Alert>
+      )}
       {!loadError && rows?.length === 0 && (
         <Paper variant="outlined">
           {purpose || search.trim() || saleId
@@ -202,8 +239,14 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 <TableCell>Type</TableCell>
                 <TableCell>Discussion Topics</TableCell>
                 <TableCell>Result</TableCell>
+                <TableCell>Problem / Help</TableCell>
+                <TableCell>Next Plan</TableCell>
+                <TableCell>Next Plan Date</TableCell>
+                <TableCell>Next Plan Status</TableCell>
                 <TableCell>Agency</TableCell>
+                <TableCell>Agency Staff</TableCell>
                 <TableCell>Sales</TableCell>
+                <TableCell>Closer</TableCell>
                 <TableCell align="center">Photos</TableCell>
                 <TableCell>Status</TableCell>
                 {!summary && <TableCell align="right" className="pdf-hide" />}
@@ -219,6 +262,10 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                   <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.note || '-'}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.result || '-'}</TableCell>
+                  <TableCell sx={{ maxWidth: 220, whiteSpace: 'pre-wrap' }}>{r.problemHelp || '-'}</TableCell>
+                  <TableCell sx={{ maxWidth: 220, whiteSpace: 'pre-wrap' }}>{r.nextAction || '-'}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.nextVisitDate ? formatDate(r.nextVisitDate) : '-'}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{nextPlanStatusLabel(r.nextPlanStatus)}</TableCell>
                   <TableCell>
                     {r.agencyName && (r as any).agencyId ? (
                       <Typography variant="body2" onClick={(e) => { e.stopPropagation(); setCardFor((r as any).agencyId); }}
@@ -227,7 +274,9 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                       </Typography>
                     ) : (r.agencyName ?? '-')}
                   </TableCell>
+                  <TableCell>{r.agencyStaffName ? (r.agencyStaffPosition ? `${r.agencyStaffName} · ${r.agencyStaffPosition}` : r.agencyStaffName) : '-'}</TableCell>
                   <TableCell>{r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-')}</TableCell>
+                  <TableCell>{r.closerName ?? '-'}</TableCell>
                   <TableCell align="center">{(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</TableCell>
                   <TableCell>
                     {/* On screen: the coloured Chip. In the PDF export: the `.pdf-only` word (html2canvas
@@ -307,7 +356,8 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 {detail.customerPhone && <Typography variant="body2">📞 {detail.customerPhone}</Typography>}
                 {detail.note && <Typography variant="body2">📝 {detail.note}</Typography>}
                 {detail.result && <Typography variant="body2">✅ Result: {detail.result}</Typography>}
-                {detail.nextAction && <Typography variant="body2">➡️ Next appointment: {detail.nextAction}</Typography>}
+                {detail.problemHelp && <Typography variant="body2">⚠️ Problem / help needed: {detail.problemHelp}</Typography>}
+                {detail.nextAction && <Typography variant="body2">➡️ Next plan: {detail.nextAction}</Typography>}
                 <Typography variant="body2" color="text.secondary">Recorded by: {detail.createdByName ?? '-'}</Typography>
                 {detail.photos?.length > 0 && (
                   <>

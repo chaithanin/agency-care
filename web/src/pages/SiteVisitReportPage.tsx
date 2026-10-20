@@ -56,14 +56,18 @@ import { statusColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
+import SearchField, { useTextFilter } from '../components/SearchField';
+import PersonChip from '../components/PersonChip';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import { ADMIN_ROLES, can, isAboveSales } from '../auth/roleAccess';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface DashboardSummary {
   scheduled: number; completed: number; confirmed: number;
-  overdue: number; cancelled: number; checkinSuccess: number; photosUploaded: number;
+  overdue: number; cancelled: number; checkinSuccess: number; checkinNeedsReview: number; photosUploaded: number;
 }
 
 interface ReportRow {
@@ -250,7 +254,7 @@ function exportCsv(rows: ReportRow[]) {
  * ไม่งั้นเลขในการ์ดกับจำนวนแถวใน popup จะไม่ตรงกัน
  * หมายเหตุ: dashboard นับเฉพาะ VisitPlan → ต้องตัดแถว appointment ออกก่อน
  */
-type KpiKey = 'scheduled' | 'completed' | 'confirmed' | 'overdue' | 'cancelled' | 'checkinSuccess' | 'photosUploaded';
+type KpiKey = 'scheduled' | 'completed' | 'confirmed' | 'overdue' | 'cancelled' | 'checkinSuccess' | 'checkinNeedsReview' | 'photosUploaded';
 const KPI_FILTER: Record<KpiKey, (r: ReportRow) => boolean> = {
   scheduled: () => true,
   completed: (r) => r.status === 'done',
@@ -258,12 +262,16 @@ const KPI_FILTER: Record<KpiKey, (r: ReportRow) => boolean> = {
   overdue: (r) => ['pending', 'waiting_confirmation', 'on_route'].includes(r.status),
   cancelled: (r) => r.status === 'cancelled',
   checkinSuccess: (r) => r.checkin?.withinRadius === true,
+  // FR22: the visit happened, the position could not be checked. Its own row rather than folded
+  // into the success figure, which used to claim a position nobody had verified.
+  checkinNeedsReview: (r) => !!r.checkin && r.checkin.gpsStatus === 'no_gps',
   photosUploaded: (r) => (r.checkin?.photos.length ?? 0) > 0,
 };
 const KPI_TITLE: Record<KpiKey, string> = {
   scheduled: 'Scheduled visits', completed: 'Completed visits', confirmed: 'Confirmed visits',
   overdue: 'Overdue visits', cancelled: 'Cancelled visits',
-  checkinSuccess: 'Successful check-ins', photosUploaded: 'Visits with photos',
+  checkinSuccess: 'Successful check-ins', checkinNeedsReview: 'Check-ins with no GPS — position unverified',
+  photosUploaded: 'Visits with photos',
 };
 
 function KpiCard({ icon, label, value, color, onClick }: {
@@ -551,9 +559,9 @@ function InfoItem({ label, value }: { label: string; value: React.ReactNode }) {
 export default function SiteVisitReportPage() {
   const { t } = useT();
   const { user } = useAuth();
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
-  const isCloser = user?.activeRole === 'closer';
-  const isManager = user?.activeRole !== 'sales';
+  const isAdmin = can(user, ADMIN_ROLES);
+  const isCloser = can(user, ['closer']);
+  const isManager = isAboveSales(user);
   const isMobile = useMediaQuery('(max-width:600px)');
 
   // Dashboard summary
@@ -573,7 +581,16 @@ export default function SiteVisitReportPage() {
   const [rows, setRows] = useState<ReportRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const pg = usePagination(rows, 'site-visit-report');
+  const photos = useStaffPhotos();
+  // The filter panel narrows on the server; this narrows the loaded page by text, before paging.
+  // Searchable text only - a photo count or a GPS radius is not something anyone types.
+  const { query, setQuery, filter, active: searching } = useTextFilter<ReportRow>(
+    (r) => [r.agency.code, r.agency.name, r.agency.zone, r.agency.province, r.employee.name,
+      r.employee.code, r.closer?.name, r.status, r.actionType, r.workflowTemplate,
+      r.report?.visitType, r.report?.summary, r.note, r.callNote, r.outcome],
+  );
+  const shown = filter(rows);
+  const pg = usePagination(shown, 'site-visit-report');
 
   // Detail dialog
   const [selected, setSelected] = useState<ReportRow | null>(null);
@@ -670,6 +687,10 @@ export default function SiteVisitReportPage() {
   const saleOptions = employees;
   const { from: _f, to: _t, ...narrowing } = appliedFilters;
   const hasNarrowingFilters = Object.entries(narrowing).some(([k, v]) => !!v && !(k === 'closerId' && closerFilterLocked));
+  const noMatchState = (
+    <EmptyState title={`No visit matches “${query}”`}
+      message="The search looks at the agency, the sale and closer, the activity and the note or summary. It searches the visits already loaded - widen the date range to load more." />
+  );
   const emptyState = hasNarrowingFilters
     ? <EmptyState title="No matching visits" message="Try clearing some filters or widening the date range." />
     : <EmptyState title={t('svr.noData')} message="No visits in this date range. Pick another date, or use This Month in the filters." />;
@@ -686,7 +707,7 @@ export default function SiteVisitReportPage() {
                 variant="outlined"
                 size="small"
                 startIcon={<Download />}
-                onClick={() => exportCsv(rows)}
+                onClick={() => exportCsv(shown)}
                 disabled={rows.length === 0}
               >
                 Export CSV
@@ -745,6 +766,7 @@ export default function SiteVisitReportPage() {
           <KpiCard icon={<Warning />} label="Overdue" value={summary?.overdue ?? 0} color="warning.main" onClick={() => setKpiOpen('overdue')} />
           <KpiCard icon={<Close sx={{ fontSize: 20 }} />} label="Cancelled" value={summary?.cancelled ?? 0} color="error.main" onClick={() => setKpiOpen('cancelled')} />
           <KpiCard icon={<Place />} label={t('svr.checkinSuccess')} value={summary?.checkinSuccess ?? 0} color="success.dark" onClick={() => setKpiOpen('checkinSuccess')} />
+          <KpiCard icon={<Warning />} label="No GPS" value={summary?.checkinNeedsReview ?? 0} color="text.secondary" onClick={() => setKpiOpen('checkinNeedsReview')} />
           <KpiCard icon={<PhotoCamera />} label="Photos" value={summary?.photosUploaded ?? 0} color="secondary.main" onClick={() => setKpiOpen('photosUploaded')} />
         </Stack>
       </Paper>
@@ -881,8 +903,10 @@ export default function SiteVisitReportPage() {
       <Paper sx={{ borderRadius: 3 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
           <Typography variant="subtitle1" fontWeight={700}>
-            {t('svr.visitReport')} {rows.length > 0 && `(${rows.length} ${t('svr.itemUnit')})`}
+            {t('svr.visitReport')} {rows.length > 0 && `(${shown.length}${searching ? ` of ${rows.length}` : ''} ${t('svr.itemUnit')})`}
           </Typography>
+          <SearchField value={query} onChange={setQuery}
+            placeholder="Search agency, sale, closer or note" width={300} />
         </Stack>
         {loading && rows.length > 0 && <LinearProgress />}
         {error && <Box sx={{ px: 2 }}><LoadError what="the visit report" error={error} onRetry={() => loadReport(appliedFilters)} /></Box>}
@@ -890,6 +914,7 @@ export default function SiteVisitReportPage() {
           <Stack spacing={1} sx={{ p: 1 }}>
             {loading && rows.length === 0 && <ListSkeleton />}
             {!loading && !error && rows.length === 0 && emptyState}
+            {!loading && !error && rows.length > 0 && shown.length === 0 && noMatchState}
             {pg.pageRows.map((r) => {
               const photoCount = (r.checkin?.photos.length ?? 0) + r.workPhotos.length;
               return (
@@ -903,9 +928,16 @@ export default function SiteVisitReportPage() {
                   </Stack>
                   <Stack spacing={0.5} mt={1}>
                     <Typography variant="caption" color="text.secondary">{t('pl2.date')}: {formatDate(r.planDate)}</Typography>
-                    <Typography variant="caption" color="text.secondary">Sales: {r.employee.name}</Typography>
+                    <Stack direction="row" spacing={0.5} alignItems="center">
+                      <Typography variant="caption" color="text.secondary">Sales:</Typography>
+                      <PersonChip name={r.employee.name} photoUrl={photos.byEmployee[r.employee.id]} size={20} />
+                    </Stack>
                     {isManager && (
-                      <Typography variant="caption" color="text.secondary">Closer: {r.closer?.name ?? '-'}</Typography>
+                      <Stack direction="row" spacing={0.5} alignItems="center">
+                        <Typography variant="caption" color="text.secondary">Closer:</Typography>
+                        <PersonChip name={r.closer?.name} size={20}
+                          photoUrl={r.closer ? photos.byEmployee[r.closer.id] : undefined} />
+                      </Stack>
                     )}
                     {templateLabel(r.workflowTemplate) && (
                       <Chip size="small" color="primary" variant="outlined" label={templateLabel(r.workflowTemplate)} sx={{ alignSelf: 'flex-start' }} />
@@ -977,6 +1009,13 @@ export default function SiteVisitReportPage() {
                   </TableCell>
                 </TableRow>
               )}
+              {!loading && !error && rows.length > 0 && shown.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={isManager ? 14 : 13}>
+                    {noMatchState}
+                  </TableCell>
+                </TableRow>
+              )}
               {pg.pageRows.map((r) => {
                 const photoCount = (r.checkin?.photos.length ?? 0) + r.workPhotos.length;
                 const needsCheckin = expectsCheckin(r.actionType);
@@ -998,11 +1037,11 @@ export default function SiteVisitReportPage() {
                       </Box>
                     </TableCell>
                     <TableCell>
-                      <Typography variant="body2">{r.employee.name}</Typography>
+                      <PersonChip name={r.employee.name} photoUrl={photos.byEmployee[r.employee.id]} />
                     </TableCell>
                     {isManager && (
                       <TableCell>
-                        <Typography variant="body2">{r.closer?.name ?? '-'}</Typography>
+                        <PersonChip name={r.closer?.name} photoUrl={r.closer ? photos.byEmployee[r.closer.id] : undefined} />
                       </TableCell>
                     )}
                     <TableCell>
@@ -1114,6 +1153,9 @@ function KpiDrillDialog({ kpi, date, rows, totalPhotos, onClose, onPick }: {
   onClose: () => void; onPick: (r: ReportRow) => void;
 }) {
   const { t } = useT();
+  // Before the early return: a hook after `if (!kpi) return null` would run on some renders and not
+  // others, which is the one way to break this.
+  const photos = useStaffPhotos();
   if (!kpi) return null;
   const list = rows.filter(KPI_FILTER[kpi]);
   return (
@@ -1151,7 +1193,9 @@ function KpiDrillDialog({ kpi, date, rows, totalPhotos, onClose, onPick }: {
                     <Typography variant="body2" fontWeight={600}>{r.agency.name}</Typography>
                     <Typography variant="caption" color="text.secondary">{r.agency.code}</Typography>
                   </TableCell>
-                  <TableCell><Typography variant="body2">{r.employee.name}</Typography></TableCell>
+                  <TableCell>
+                    <PersonChip name={r.employee.name} photoUrl={photos.byEmployee[r.employee.id]} />
+                  </TableCell>
                   <TableCell><Chip size="small" variant="outlined" label={activityLabel(r.actionType)} /></TableCell>
                   <TableCell><Chip size="small" label={t(STATUS_LABEL_KEY[r.status] ?? r.status)} color={statusColor(r.status, 'plan')} /></TableCell>
                   <TableCell align="center">{(r.checkin?.photos.length ?? 0) + r.workPhotos.length || '—'}</TableCell>

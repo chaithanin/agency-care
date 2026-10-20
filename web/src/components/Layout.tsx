@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Typography,
@@ -20,7 +20,11 @@ import {
   Button,
   Chip,
   Collapse,
+  TextField,
+  InputAdornment,
 } from '@mui/material';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import { searchFlatMenu, searchMenu, searchWords } from '../utils/menuSearch';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import SchoolRoundedIcon from '@mui/icons-material/SchoolRounded';
@@ -78,12 +82,16 @@ import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded';
 import FolderSpecialRoundedIcon from '@mui/icons-material/FolderSpecialRounded';
 import HubRoundedIcon from '@mui/icons-material/HubRounded';
 import GridViewRoundedIcon from '@mui/icons-material/GridViewRounded';
+import { can } from '../auth/roleAccess';
 import SellRoundedIcon from '@mui/icons-material/SellRounded';
+import EventBusyRoundedIcon from '@mui/icons-material/EventBusyRounded';
 import HowToVoteRoundedIcon from '@mui/icons-material/HowToVoteRounded';
 import ManageSearchRoundedIcon from '@mui/icons-material/ManageSearchRounded';
 import StorageRoundedIcon from '@mui/icons-material/StorageRounded';
 import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
 import AccountBalanceWalletRoundedIcon from '@mui/icons-material/AccountBalanceWalletRounded';
+import StarRateRoundedIcon from '@mui/icons-material/StarRateRounded';
+import ReportProblemRoundedIcon from '@mui/icons-material/ReportProblemRounded';
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded';
 import PercentRoundedIcon from '@mui/icons-material/PercentRounded';
 import HandshakeRoundedIcon from '@mui/icons-material/HandshakeRounded';
@@ -148,7 +156,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   // admin หลายคน default activeRole=sales จึงต้อง fallback ไป role ไม่งั้นเมนูหาย)
   const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
   const isAdmin = ADMIN_ROLES.includes(user?.activeRole ?? '') || ADMIN_ROLES.includes(user?.role ?? '');
-  const isCloser = user?.activeRole === 'closer';
+  const isCloser = can(user, ['closer']);
   const isManager = isAdmin || isCloser;
   // Management = Businessman หรือผู้บริหาร (admin/manager) — sales ทั่วไปไม่เห็น
   const isBusinessman = user?.employee?.position === 'businessman' || isAdmin;
@@ -156,9 +164,10 @@ export default function Layout({ children }: { children: ReactNode }) {
   const isSupportManagerUp = isAdmin
     || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
   // HR / Marketing get their own focused menu (not the field/sales tools)
-  const isStaff = ['hr', 'marketing'].includes(user?.activeRole ?? '');
+  const isStaff = can(user, ['hr', 'marketing']);
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [menuQuery, setMenuQuery] = useState('');
   const [roleMenuAnchor, setRoleMenuAnchor] = useState<null | HTMLElement>(null);
   const [switchingRole, setSwitchingRole] = useState(false);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
@@ -224,10 +233,17 @@ export default function Layout({ children }: { children: ReactNode }) {
       // renamed: the board is the lead funnel, and a closed deal is a sold deal
       { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
       { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon /> },
+      // Holding Unit Information (spec 2026-10-14): units held for a customer, with the deadline
+      // and the holding payment. Under Sales, which is where the spec asks for it.
+      { to: '/holdings', label: 'Holding Unit Information', icon: <EventBusyRoundedIcon /> },
       { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
       { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon /> },
       { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true },
       { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> },
+      { to: '/sale-assessments', label: 'Sale Assessment', icon: <StarRateRoundedIcon /> },
+      // FRS 2026-10-19 §2: one page, filtered by type — not a second module for the same records
+      { to: '/help-requests?category=complaint', label: 'Complaint Management', icon: <ReportProblemRoundedIcon /> },
+      { to: '/assessment-dashboard', label: 'Assessment Dashboard', icon: <InsightsRoundedIcon /> },
     ] },
     { key: 'agencies', label: 'Agency', items: [
       { to: '/agencies', label: 'Agencies', icon: <StorefrontRoundedIcon /> },
@@ -255,7 +271,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
       { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
       { to: '/pr', label: 'PR Tracking', icon: <ReceiptLongRoundedIcon /> },
-      { to: '/docs', label: 'Documents', icon: <FolderSpecialRoundedIcon /> },
+      { to: '/docs', label: 'Signed Forms', icon: <FolderSpecialRoundedIcon /> },
       { to: '/expenses', label: 'Expenses', icon: <ReceiptLongRoundedIcon /> },
     ] },
     { key: 'reports', label: 'Reports', visible: isSupportManagerUp, items: [
@@ -272,10 +288,13 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'master', label: 'Master Data', items: [
       { to: '/projects', label: 'Projects', icon: <ApartmentRoundedIcon /> },
       { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
-      { to: '/inventory', label: 'Units', icon: <Inventory2RoundedIcon /> },
       { to: '/payment-plans', label: 'Payment Plans', icon: <ReceiptLongRoundedIcon /> },
       { to: '/promotions', label: 'Promotions', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
+      // AC-02: this is the marketing-material stock, not property units. It was
+      // labelled "Units" and sat under Price List, where people looking for a unit
+      // found a leaflet cupboard and the marketing team found nothing at all.
+      { to: '/inventory', label: 'Marketing Materials', icon: <Inventory2RoundedIcon /> },
       { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/construction', label: 'Construction', icon: <EngineeringRoundedIcon /> },
       { to: '/master-data', label: 'Master Data', icon: <StorageRoundedIcon /> },
@@ -326,6 +345,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
     { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon /> },
+    // A seller sees the holdings they are the seller or closer on; the server decides that.
+    { to: '/holdings', label: 'Holding Units', icon: <EventBusyRoundedIcon /> },
     { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
     { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
@@ -339,11 +360,12 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
+      { to: '/inventory', label: 'Marketing Materials', icon: <Inventory2RoundedIcon /> },
       { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
-    { to: '/docs', label: 'Documents', icon: <FolderSpecialRoundedIcon /> },
+    { to: '/docs', label: 'Signed Forms', icon: <FolderSpecialRoundedIcon /> },
     { to: '/venio', label: 'Venio (previous data)', icon: <HandshakeRoundedIcon /> },
     { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
     { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
@@ -384,6 +406,29 @@ export default function Layout({ children }: { children: ReactNode }) {
   const dateStr = new Date().toLocaleDateString(lang === 'th' ? 'th-TH' : 'en-US', {
     weekday: 'long', day: 'numeric', month: 'long',
   });
+
+  /**
+   * Clear the filter once they have gone somewhere. A query left behind turns the sidebar into
+   * a three-item menu the next time they look at it, which reads as the menu having broken.
+   */
+  useEffect(() => { setMenuQuery(''); }, [loc.pathname]);
+
+  /**
+   * The hits for the current menu search, or null when there is no query — null means "show
+   * the menu as it is", which is not the same as an empty list, which means "nothing matched".
+   */
+  const menuHits = useMemo(() => {
+    if (!searchWords(menuQuery).length) return null;
+    if (!isManager) return searchFlatMenu(navItems, menuQuery);
+    const visible = managerGroups
+      .filter((g) => (g as { visible?: boolean }).visible !== false)
+      .map((g) => ({
+        ...g,
+        // the same adminOnly rule the groups below use, so search cannot reveal a hidden page
+        items: g.items.filter((it) => !(it as { adminOnly?: boolean }).adminOnly || isAdmin),
+      }));
+    return searchMenu(visible, menuQuery);
+  }, [menuQuery, isManager, isAdmin, managerGroups, navItems]);
 
   const renderNavItem = (n: { to: string; label: string; icon: ReactNode }) => {
     // UX-008: match by path (ignoring query) + detail-route prefix, and by full path+query for ?tab= items,
@@ -426,10 +471,63 @@ export default function Layout({ children }: { children: ReactNode }) {
         <Box component="img" src="/logo.png" alt="Agency Care" sx={{ width: '100%', maxWidth: 180, height: 'auto', display: 'block', mx: 'auto', borderRadius: 2 }} />
       </Box>
 
+      {/*
+        Search the menu. Eleven collapsed groups means a page somebody opens twice a month is a
+        page they hunt for; typing filters every group at once and says which group each hit
+        lives in, so the next time they know where to look.
+      */}
+      <Box sx={{ px: 0.5, mb: 1 }}>
+        <TextField
+          size="small" fullWidth value={menuQuery}
+          onChange={(e) => setMenuQuery(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setMenuQuery(''); }}
+          placeholder={t('nav.searchMenu')}
+          inputProps={{ 'aria-label': t('nav.searchMenu') }}
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <SearchRoundedIcon fontSize="small" sx={{ color: 'text.disabled' }} />
+              </InputAdornment>
+            ),
+            endAdornment: menuQuery ? (
+              <InputAdornment position="end">
+                <IconButton size="small" aria-label="Clear menu search" onClick={() => setMenuQuery('')}>
+                  <CloseRoundedIcon fontSize="small" />
+                </IconButton>
+              </InputAdornment>
+            ) : undefined,
+            sx: { borderRadius: 2, fontSize: 14 },
+          }}
+        />
+      </Box>
+
       {/* Nav */}
       <List sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', px: 0.5, py: 0,
         '&::-webkit-scrollbar': { width: 5 } }}>
-        {isManager
+        {menuHits !== null
+          ? (menuHits.length === 0
+            ? (
+              <Box sx={{ px: 1.5, py: 2 }}>
+                <Typography variant="body2" color="text.secondary">
+                  {t('nav.searchNone')}
+                </Typography>
+              </Box>
+            )
+            : menuHits.map((h) => (
+              <Box key={h.item.to}>
+                {h.groupLabel && (
+                  <Typography variant="caption" sx={{
+                    display: 'block', px: 1.5, pt: 0.5,
+                    color: 'text.disabled', fontWeight: 700, letterSpacing: 0.4,
+                    textTransform: 'uppercase', fontSize: 10,
+                  }}>
+                    {h.groupLabel}
+                  </Typography>
+                )}
+                {renderNavItem(h.item)}
+              </Box>
+            )))
+          : isManager
           ? managerGroups.filter((g) => (g as { visible?: boolean }).visible !== false).map((g) => {
               const open = openGroups.has(g.key);
               // Hide adminOnly menus (e.g. Audit) from closer — visible only to admin/manager/super_admin

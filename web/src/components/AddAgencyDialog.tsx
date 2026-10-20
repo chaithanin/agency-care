@@ -22,6 +22,7 @@ import {
   FormGroup,
   FormHelperText,
   FormLabel,
+  InputAdornment,
   MenuItem,
   Radio,
   RadioGroup,
@@ -38,6 +39,7 @@ import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import Block from '@mui/icons-material/Block';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
+import { coordsFrom, formatCoords, parseCoords } from '../utils/coords';
 import { useDraft } from '../hooks/useDraft';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useT } from '../i18n';
@@ -135,6 +137,9 @@ const emptyForm = {
   agreementActive: false,
   agreementStartDate: '',
   agreementExpiry: '',
+  // Commission (owner's rule 2026-09-24): '' type = not set; '' rate = the company default for the type
+  agencyType: '',
+  commissionRatePct: '',
   // Section 3 — Sales
   isNewAgency: false,
   sellsOurProjects: false,
@@ -292,6 +297,39 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   // Confirmed discard of a new agency also drops its stored draft, so it is not offered again.
   const discardAndClose = () => { if (dirty && !editFor) draft.clear(); onClose(); };
 
+  // Coordinates (2026-09-28). They are no longer required, but this is where they get filled in:
+  // type or paste a pair, or press the button to read them out of the Google Map Link above.
+  const [coordText, setCoordText] = useState('');
+  const [coordBusy, setCoordBusy] = useState(false);
+  const [coordMsg, setCoordMsg] = useState('');
+  /** Text → form.latitude/longitude. Blank clears them; anything unreadable leaves them cleared. */
+  const applyCoordText = (text: string) => {
+    setCoordText(text);
+    setCoordMsg('');
+    const hit = parseCoords(text);
+    setForm((prev) => ({
+      ...prev,
+      latitude: hit ? String(hit.lat) : '',
+      longitude: hit ? String(hit.lng) : '',
+    }));
+  };
+  const fillCoordsFromLink = async () => {
+    const link = form.locationLink.trim();
+    if (!link) { setCoordMsg('Paste the Google Map Link first.'); return; }
+    setCoordBusy(true); setCoordMsg('');
+    try {
+      const hit = await coordsFrom(link);
+      if (!hit) { setCoordMsg('No coordinates in that link — open it in Google Maps and copy the full link.'); return; }
+      setCoordText(formatCoords(hit.lat, hit.lng));
+      setForm((prev) => ({ ...prev, latitude: String(hit.lat), longitude: String(hit.lng) }));
+      setCoordMsg('Coordinates filled in from the link.');
+    } catch (e) {
+      setCoordMsg(errMsg(e));
+    } finally {
+      setCoordBusy(false);
+    }
+  };
+
   // อัปโหลดรูป agency ทีละหลายไฟล์ — เก็บ url ไว้ในฟอร์ม แล้วบันทึกพร้อม agency
   const onPickPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -322,27 +360,89 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   const [openMap, setOpenMap] = useState<Record<number, boolean>>({ 1: true });
   const toggleSection = (n: number) => setOpenMap((p) => ({ ...p, [n]: !p[n] }));
 
-  // ── Load closers on mount ────────────────────────────────────────────────
+  /**
+   * ── The people pickers ───────────────────────────────────────────────────
+   *
+   * Both of these used to fetch `/employees`, which is `@Roles('admin','closer')`: for a
+   * salesperson, a staff account or a read-only account it answered **403**, the `.catch` swallowed
+   * it, and the Closer and Seller dropdowns came up EMPTY with nothing on screen saying why. Nobody
+   * could assign a closer or a seller from this form unless they were an admin.
+   *
+   * They now ask `/employees/options`, which is open to any signed-in user and returns names and
+   * codes only. The `position` filter does the narrowing the client used to attempt — and `list()`
+   * never honoured the `?position=closer` it was sent, so even an admin's "Closers" list was really
+   * everyone.
+   *
+   * Two other things were wrong and are fixed here:
+   *   - both effects ran on MOUNT with `[]` deps, so a page that merely renders this dialog closed
+   *     fired three requests. They are gated on `open` now, like the rate effect below always was.
+   *   - the old failure path retried the unfiltered list, which could only 403 for the same reason.
+   *     A fallback makes sense for a 404; for a refusal it just doubles the failure.
+   */
+  const [peopleError, setPeopleError] = useState('');
   useEffect(() => {
-    api.get('/employees?position=closer')
-      .then((r) => setClosers(r.data))
-      .catch(() => {
-        // fallback: load all employees and filter client-side
-        api.get('/employees').then((r) => {
-          const all: EmpOpt[] = r.data;
-          const filtered = all.filter((e) => !e.position || e.position === 'closer');
-          setClosers(filtered.length > 0 ? filtered : all);
-        }).catch(() => {});
-      });
-  }, []);
+    if (!open) return;
+    setPeopleError('');
+    api.get<EmpOpt[]>('/employees/options', { params: { position: 'closer' } })
+      .then((r) => {
+        const rows = r.data ?? [];
+        if (rows.length) { setClosers(rows); return; }
+        /**
+         * Nobody holds the Closer position. Until now `?position=closer` was ignored by the server,
+         * so this list was really EVERYONE — narrowing it correctly could otherwise leave an admin
+         * unable to choose anyone at all. Show the full roster and say why, rather than an empty
+         * box: the data is what needs fixing, and silence is how this went unnoticed for so long.
+         */
+        return api.get<EmpOpt[]>('/employees/options').then((all) => {
+          setClosers(all.data ?? []);
+          setPeopleError('No one is recorded with the Closer position, so every employee is listed. Set the position on the Employees page to narrow this.');
+        });
+      })
+      .catch((x) => setPeopleError(errMsg(x)));
+  }, [open]);
 
   // Assigned seller (AgencyAssignment) — sales + closer
+  // Commission rate defaults (8% Company / 3% Freelance) and whether this person may change the rate.
+  // The server decides both; the form only mirrors them.
+  const [rateCfg, setRateCfg] = useState<{ companyDefaultPct: number; freelanceDefaultPct: number; canEditAgencyRates: boolean } | null>(null);
+  // Until the person types in the rate box, it shows the default for the chosen type.
+  const [rateTouched, setRateTouched] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setRateTouched(false);
+    api.get('/commission-settings').then((r) => setRateCfg(r.data)).catch(() => setRateCfg(null));
+  }, [open]);
+  const canRate = !!rateCfg?.canEditAgencyRates;
+  const typeDefault = form.agencyType === 'company' ? rateCfg?.companyDefaultPct
+    : form.agencyType === 'freelance' ? rateCfg?.freelanceDefaultPct : undefined;
+  const rateShown = form.commissionRatePct !== '' || rateTouched ? form.commissionRatePct : (typeDefault != null ? String(typeDefault) : '');
+  /** What is saved: null = follows the default for the type; a number = this agency's contract rate. */
+  const rateToSave = (): number | null => {
+    if (!form.agencyType || rateShown.trim() === '') return null;
+    const n = Math.round(Number(rateShown) * 100) / 100;
+    return typeDefault != null && n === typeDefault ? null : n;
+  };
+  const typeLabel = form.agencyType === 'company' ? 'Company' : form.agencyType === 'freelance' ? 'Freelance' : '';
+  const rateHelper = (() => {
+    if (!form.agencyType) return canRate ? 'Choose the agency type first' : 'Agency type not set yet';
+    const n = rateShown.trim() === '' ? null : Number(rateShown);
+    const isDefault = n === null || (typeDefault != null && n === typeDefault);
+    const base = isDefault
+      ? `${typeLabel} default${typeDefault != null ? ` (${typeDefault}%)` : ''}`
+      : `Contract rate — the ${typeLabel} default is ${typeDefault ?? '?'}%. Used for new deals while the agreement is in force.`;
+    return canRate ? base : `${base} · set by a manager or an administrator`;
+  })();
+
   const [sellers, setSellers] = useState<EmpOpt[]>([]);
   const [sellerId, setSellerId] = useState('');
   const origSellerRef = useRef('');
   useEffect(() => {
-    api.get('/employees').then((r) => setSellers((r.data as EmpOpt[]).filter((e) => !e.position || ['sales', 'closer'].includes(e.position)))).catch(() => {});
-  }, []);
+    if (!open) return;
+    // The seller picker wants both: sales people and closers can hold an agency.
+    api.get<EmpOpt[]>('/employees/options', { params: { position: 'sales,closer' } })
+      .then((r) => setSellers(r.data ?? []))
+      .catch((x) => setPeopleError(errMsg(x)));
+  }, [open]);
 
   // ── Populate form when editing ──────────────────────────────────────────
   useEffect(() => {
@@ -370,6 +470,9 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         // #2 — date columns come back as ISO timestamps; <input type="date"> ต้องการ YYYY-MM-DD ไม่งั้นแสดง mm/dd/yyyy ว่าง
         agreementStartDate: (editFor.agreementStartDate ?? '').slice(0, 10),
         agreementExpiry: (editFor.agreementExpiry ?? '').slice(0, 10),
+        agencyType: (editFor as { agencyType?: string | null }).agencyType ?? '',
+        commissionRatePct: (editFor as { commissionRatePct?: number | null }).commissionRatePct != null
+          ? String((editFor as { commissionRatePct?: number | null }).commissionRatePct) : '',
         sellsOurProjects: editFor.sellsOurProjects ?? false,
         lastSaleDate: (editFor.lastSaleDate ?? '').slice(0, 10),
         lastUnitsSold: editFor.lastUnitsSold != null ? String(editFor.lastUnitsSold) : '',
@@ -401,11 +504,14 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         _projectInput: '',
       };
       setForm(initial);
+      setCoordText(formatCoords(initial.latitude, initial.longitude));
+      setCoordMsg('');
       setBaseline(JSON.stringify(initial));
       const sid = (editFor as { assignments?: { employee?: { id?: string } | null }[] }).assignments?.[0]?.employee?.id ?? '';
       setSellerId(sid); origSellerRef.current = sid;
     } else {
       setForm({ ...emptyForm });
+      setCoordText(''); setCoordMsg('');
       setBaseline(JSON.stringify(emptyForm));
       setAgreementFile(null);
       setMessageFile(null);
@@ -535,8 +641,27 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       setError(`These numbers cannot be negative: ${negative.join(' · ')}`);
       return;
     }
+    if (canRate && form.agencyType && rateShown.trim() !== '') {
+      const n = Number(rateShown);
+      if (!Number.isFinite(n) || n <= 0 || n > 100) {
+        setOpenMap((p) => ({ ...p, 2: true }));
+        setError('Commission rate must be more than 0% and at most 100% (Section 2).');
+        return;
+      }
+    }
     setSaving(true);
     setError('');
+
+    // Nobody typed coordinates but there is a map link — read it now, so the agency is saved with a
+    // location. Best-effort: a link the server cannot open must not stop the agency being saved.
+    let lat = form.latitude;
+    let lng = form.longitude;
+    if (!lat && form.locationLink.trim()) {
+      try {
+        const hit = await coordsFrom(form.locationLink.trim());
+        if (hit) { lat = String(hit.lat); lng = String(hit.lng); }
+      } catch { /* saved without coordinates — they can be added later */ }
+    }
 
     const payload: Record<string, any> = {
       name: form.name,
@@ -555,6 +680,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       agreementActive: form.agreementStartDate || form.agreementExpiry ? true : form.agreementActive,
       agreementStartDate: form.agreementStartDate || undefined,
       agreementExpiry: form.agreementExpiry || undefined,
+      // Only sent by someone allowed to change them — anyone else's save leaves them untouched.
+      ...(canRate ? { agencyType: form.agencyType || null, commissionRatePct: rateToSave() } : {}),
       isNewAgency: form.isNewAgency,
       officeType: form.officeType || undefined,
       photos: form.photos,
@@ -567,8 +694,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       address: form.address || undefined,
       province: form.province || undefined,
       zone: form.zone || undefined,
-      latitude: form.latitude ? Number(form.latitude) : undefined,
-      longitude: form.longitude ? Number(form.longitude) : undefined,
+      latitude: lat ? Number(lat) : undefined,
+      longitude: lng ? Number(lng) : undefined,
       numSalesAgents: form.numSalesAgents ? Number(form.numSalesAgents) : undefined,
       advertisesOurProjects: form.advertisesOurProjects,
       paidAds: form.paidAds,
@@ -669,6 +796,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               </Alert>
             )}
             {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+            {/* The people pickers used to fail in silence and simply come up empty. */}
+            {peopleError && <Alert severity="warning" onClose={() => setPeopleError('')}>{peopleError}</Alert>}
 
             {/* Tax ID / National ID ซ้ำ — บล็อก */}
             {taxIdTaken && (
@@ -816,7 +945,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   helperText="Change to assign a different seller"
                 >
                   <MenuItem value="">— None —</MenuItem>
-                  {sellers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}{s.position === 'closer' ? ' (closer)' : ''}</MenuItem>)}
+                  {/* `options` returns no position field, so the closer tag comes from the closers list we already hold. */}
+                  {sellers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}{closers.some((c) => c.id === s.id) ? ' (closer)' : ''}</MenuItem>)}
                 </TextField>
               </Stack>
 
@@ -875,6 +1005,35 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   size="small"
                   InputLabelProps={{ shrink: true }}
                   helperText="Auto = start date + 6 months (editable)"
+                  sx={{ flex: 1 }}
+                />
+              </Stack>
+
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mt: 2 }}>
+                <TextField
+                  select
+                  label="Agency Type"
+                  value={form.agencyType}
+                  onChange={(e) => setStr('agencyType', e.target.value)}
+                  size="small"
+                  disabled={!canRate}
+                  helperText="Decides the default commission rate"
+                  sx={{ flex: 1 }}
+                >
+                  <MenuItem value=""><em>Not set</em></MenuItem>
+                  <MenuItem value="company">Company</MenuItem>
+                  <MenuItem value="freelance">Freelance</MenuItem>
+                </TextField>
+                <TextField
+                  label="Commission Rate"
+                  type="number"
+                  value={rateShown}
+                  onChange={(e) => { setRateTouched(true); setStr('commissionRatePct', e.target.value); }}
+                  size="small"
+                  disabled={!canRate || !form.agencyType}
+                  InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
+                  inputProps={{ min: 0.01, max: 100, step: 0.01 }}
+                  helperText={rateHelper}
                   sx={{ flex: 1 }}
                 />
               </Stack>
@@ -1039,6 +1198,22 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 placeholder="Paste a Google Maps link"
                 fullWidth
               />
+
+              {/* Coordinates — optional. Used to check how close a check-in was to the agency. */}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'flex-start' }}>
+                <TextField
+                  label="Coordinates (optional)"
+                  value={coordText}
+                  onChange={(e) => applyCoordText(e.target.value)}
+                  size="small"
+                  placeholder="13.7563, 100.5018"
+                  helperText={coordMsg || 'Type a pair, or take them from the map link'}
+                  sx={{ flex: 1 }}
+                />
+                <Button size="small" variant="outlined" onClick={fillCoordsFromLink} disabled={coordBusy} sx={{ mt: { sm: 0.25 } }}>
+                  {coordBusy ? 'Reading…' : 'Get from link'}
+                </Button>
+              </Stack>
 
               {/* Agency Photo — persisted via the existing photos[] array (at least 1 required). */}
               <Box>

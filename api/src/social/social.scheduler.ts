@@ -6,6 +6,7 @@ import { ProviderFactory } from './providers/provider.factory';
 import { SocialAccountService } from './social-account.service';
 import { SocialPostService } from './social-post.service';
 import { MediaItem, Platform, PublishInput, SocialError } from './providers/social-provider.interface';
+import { CatchCron } from '../common/catch-cron';
 
 // The publishing engine. Two in-process @Cron jobs (single-instance safe, matching how the rest of
 // Agency Care runs background work — see docs/social-media audit §9):
@@ -39,6 +40,7 @@ export class SocialScheduler {
   private disabled(): boolean { return String(process.env.SOCIAL_PUBLISHER_DISABLED ?? 'false').toLowerCase() === 'true'; }
 
   @Cron(CronExpression.EVERY_30_SECONDS)
+  @CatchCron()
   async publishWorker() {
     if (this.disabled() || this.workerRunning) return;
     this.workerRunning = true;
@@ -141,6 +143,7 @@ export class SocialScheduler {
   }
 
   @Cron('0 * * * * *') // every minute
+  @CatchCron()
   async scheduleDispatcher() {
     if (this.disabled()) return;
     const now = new Date();

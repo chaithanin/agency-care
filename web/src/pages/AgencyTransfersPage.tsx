@@ -10,13 +10,16 @@ import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import ReasonDialog from '../components/ReasonDialog';
+import NewTransferRequestDialog from '../components/NewTransferRequestDialog';
 import { TableSkeleton } from '../components/Skeletons';
 import TablePager from '../components/TablePager';
 import { usePagination } from '../hooks/usePagination';
+import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDateTime } from '../utils/format';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 interface Req {
   id: string; status: string; kind: string; reason: string | null; createdAt: string;
@@ -33,13 +36,19 @@ const fmt = (d?: string | null) => formatDateTime(d);
  */
 export default function AgencyTransfersPage() {
   const { user } = useAuth();
-  const isManager = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
+  const isManager = can(user, ADMIN_ROLES);
   const [status, setStatus] = useState('pending');
   const [rows, setRows] = useState<Req[] | null>(null);
   const [err, setErr] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const pg = usePagination(rows ?? [], 'agency-transfers');
+  // Search (owner, stage 2). Filtering happens before paging, so it looks through every request
+  // rather than only the page on screen.
+  const { query, setQuery, filter, active: searching } = useTextFilter<Req>(
+    (r) => [r.agency.name, r.agency.code, r.fromName, r.toName, r.requestedByName, r.reason, r.status, r.kind],
+  );
+  const shown = filter(rows ?? []);
+  const pg = usePagination(shown, 'agency-transfers');
 
   const load = useCallback(() => {
     setRows(null); setLoadError(null);
@@ -50,6 +59,8 @@ export default function AgencyTransfersPage() {
   useRealtime('agency-transfers', load);
 
   const [rejectId, setRejectId] = useState<string | null>(null);
+  // FR04: the page had no way to RAISE a request, only to approve one.
+  const [newOpen, setNewOpen] = useState(false);
 
   const run = async (id: string, action: 'approve' | 'reject' | 'cancel', note?: string) => {
     setBusy(id); setErr('');
@@ -74,11 +85,26 @@ export default function AgencyTransfersPage() {
 
   return (
     <Box>
-      <Typography variant="h5" fontWeight={800}>Agency Transfers</Typography>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap>
+        <Typography variant="h5" fontWeight={800}>Agency Transfers</Typography>
+        <Button variant="contained" startIcon={<SwapHorizIcon />} onClick={() => setNewOpen(true)}>
+          New request
+        </Button>
+      </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Requests to move or share an agency between sellers. A manager approves; on approval the
         agency is reassigned automatically.
       </Typography>
+
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
+        <SearchField value={query} onChange={setQuery}
+          placeholder="Search agency, seller, reason or status" width={320} />
+        {searching && (
+          <Typography variant="caption" color="text.secondary">
+            {shown.length} of {(rows ?? []).length}
+          </Typography>
+        )}
+      </Stack>
 
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
@@ -111,6 +137,9 @@ export default function AgencyTransfersPage() {
             </TableHead>
             <TableBody>
               {!rows && <TableSkeleton cols={7} />}
+              {rows && rows.length > 0 && shown.length === 0 && (
+                <NoMatchRow query={query} cols={7} what="request" onClear={() => setQuery('')} />
+              )}
               {pg.pageRows.map((r) => (
                 <TableRow key={r.id} hover>
                   <TableCell>
@@ -157,6 +186,12 @@ export default function AgencyTransfersPage() {
           <TablePager {...pg.pager} />
         </>)}
       </Paper>
+
+      <NewTransferRequestDialog
+        open={newOpen}
+        onClose={() => setNewOpen(false)}
+        onCreated={load}
+      />
 
       <ReasonDialog
         open={!!rejectId}

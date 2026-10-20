@@ -7,6 +7,7 @@ import {
 } from '@mui/material';
 import {
   Refresh, MyLocation, CameraAlt, UploadFile, Delete, SwapHoriz, Phone, Check, Close, EventRepeat as EventRepeatIcon, Lock, Search,
+  ChevronLeft, ChevronRight, CalendarMonth as CalendarMonthIcon,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
@@ -23,6 +24,7 @@ import { ListSkeleton } from '../components/Skeletons';
 import { OFFICE_PURPOSES } from '../constants/purposes';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { formatDate, formatDateTime } from '../utils/format';
+import { can } from '../auth/roleAccess';
 
 type ActType = 'plan' | 'call' | 'line' | 'visit' | 'visit_us' | 'bring_customer' | 'event' | 'other';
 const TYPES: ActType[] = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'];
@@ -160,7 +162,7 @@ function getGps(): Promise<{ latitude: number; longitude: number } | null> {
 export default function AgencyMatrixPage() {
   const { user } = useAuth();
   const mgrRoles = ['manager', 'super_admin', 'admin', 'closer'];
-  const isManager = mgrRoles.includes(user?.role ?? '') || mgrRoles.includes(user?.activeRole ?? '');
+  const isManager = can(user, mgrRoles);
 
   const [employees, setEmployees] = useState<Emp[]>([]);
   const [employeeId, setEmployeeId] = useState('');
@@ -187,6 +189,15 @@ export default function AgencyMatrixPage() {
   }, [start, employeeId, isManager]);
 
   useEffect(() => { load(); }, [load]);
+
+  /** Where the shown seller sits in the list the dropdown offers, or -1 while it is still arriving. */
+  const sellerIndex = employees.findIndex((e) => e.id === employeeId);
+  /** Move one seller along that same list, staying inside it. */
+  const stepSeller = (by: number) => {
+    if (sellerIndex < 0) return;
+    const next = employees[sellerIndex + by];
+    if (next) setEmployeeId(next.id);
+  };
   // real-time: refetch when mark/plan/visit changes from another device
   useRealtime(['matrix', 'plans', 'visits', 'appointments'], load);
 
@@ -242,15 +253,53 @@ export default function AgencyMatrixPage() {
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center">
+          {/*
+            Stepping between sellers (owner, 2026-10-05). The grid is one seller by twenty working
+            days, so comparing people means looking at them one after another. The dropdown was the
+            only way through and it costs two clicks and a hunt for the name each time; these step
+            through the same list in the order it already has, and say where you are in it.
+          */}
           {isManager && (
-            <TextField select size="small" value={employeeId}
-              label={<span className="notranslate" translate="no">Sale</span>}
-              onChange={(e) => setEmployeeId(e.target.value)} sx={{ minWidth: 160 }}>
-              {employees.map((e) => <MenuItem key={e.id} value={e.id}><span className="notranslate" translate="no">{e.name}</span></MenuItem>)}
-            </TextField>
+            <Stack direction="row" spacing={0.5} alignItems="center">
+              <Tooltip title="Previous sale">
+                <span>
+                  <IconButton size="small" aria-label="Previous sale" onClick={() => stepSeller(-1)}
+                    disabled={loading || sellerIndex <= 0}>
+                    <ChevronLeft />
+                  </IconButton>
+                </span>
+              </Tooltip>
+              <TextField select size="small" value={employeeId}
+                label={<span className="notranslate" translate="no">Sale</span>}
+                onChange={(e) => setEmployeeId(e.target.value)} sx={{ minWidth: 160 }}
+                helperText={employees.length ? `${sellerIndex + 1} / ${employees.length}` : undefined}>
+                {employees.map((e) => <MenuItem key={e.id} value={e.id}><span className="notranslate" translate="no">{e.name}</span></MenuItem>)}
+              </TextField>
+              <Tooltip title="Next sale">
+                <span>
+                  <IconButton size="small" aria-label="Next sale" onClick={() => stepSeller(1)}
+                    disabled={loading || sellerIndex < 0 || sellerIndex >= employees.length - 1}>
+                    <ChevronRight />
+                  </IconButton>
+                </span>
+              </Tooltip>
+            </Stack>
           )}
           <TextField size="small" type="date" label="Start date" value={start}
             onChange={(e) => setStart(e.target.value)} InputLabelProps={{ shrink: true }} />
+          {/*
+            Into the staff calendar, on the window being looked at (owner, stage 2 — "all plans and
+            activities, linked to the staff calendar"). It carries the start date across, so the
+            calendar opens on this period rather than jumping to today.
+          */}
+          <Tooltip title="Open the staff calendar on this period">
+            <span>
+              <IconButton aria-label="Open the staff calendar"
+                onClick={() => nav(`/staff-calendar?date=${start}`)}>
+                <CalendarMonthIcon />
+              </IconButton>
+            </span>
+          </Tooltip>
           <Tooltip title="Refresh">
             <span><IconButton onClick={load} disabled={loading} aria-label="Refresh"><Refresh /></IconButton></span>
           </Tooltip>

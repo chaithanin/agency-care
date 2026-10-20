@@ -1,3 +1,4 @@
+import { round2 } from '../common/money';
 /**
  * Phase 2 · Financial — the rules, with no database and no framework in sight.
  *
@@ -35,10 +36,11 @@ export type ScheduleLike = {
   transactions?: TxLike[];
 };
 
-/** Money is compared and reported to 2 decimals — never trust a raw float sum. */
-export function round2(n: number): number {
-  return Math.round((n + Number.EPSILON) * 100) / 100;
-}
+/**
+ * Money is compared and reported to 2 decimals - never trust a raw float sum.
+ * Re-exported from the shared helper; this copy turned a missing value into NaN.
+ */
+export { round2 };
 
 /** Date-only, in UTC, so a schedule due "30 Sep" is the same day everywhere. */
 export function dayStart(d: Date | string): Date {

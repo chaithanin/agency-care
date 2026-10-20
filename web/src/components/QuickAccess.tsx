@@ -6,13 +6,14 @@ import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import PushPinRoundedIcon from '@mui/icons-material/PushPinRounded';
 import { getFavorites, getRecent, getShortcuts, QuickItem, Shortcut } from '../utils/quickAccess';
 import { useAuth } from '../auth/AuthContext';
+import { isAboveSales } from '../auth/roleAccess';
 
 /** Home widget: pinned shortcuts (#8) + favorites (#6) + recently opened (#7). */
 export default function QuickAccess() {
   const navigate = useNavigate();
   const { user } = useAuth();
   // Mirror App.tsx's route split so shortcut links land on routes that exist for this role.
-  const isManager = user?.activeRole !== 'sales';
+  const isManager = isAboveSales(user);
   const [favs, setFavs] = useState<QuickItem[]>([]);
   const [recent, setRecent] = useState<QuickItem[]>([]);
   const [shortcuts, setShortcuts] = useState<Shortcut[]>([]);

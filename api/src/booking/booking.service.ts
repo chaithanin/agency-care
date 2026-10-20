@@ -1,11 +1,17 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  QUOTA_BASIS, provenanceOf, quotaTotals, rollUpQuota,
+} from './quota-report.rules';
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
+import { stripSystemFields } from '../common/sanitize';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { CommissionService } from '../commission/commission.service';
+import { CommissionSettingsService } from '../commission/commission-settings.service';
+import { parseDayUTC } from '../common/day-range';
 
 // ลำดับ workflow: reserve → booking → deposit → contract → transfer → completed
 // Phase 1: 'reserve' merged into 'holding_reservation' (the sub status says which it is).
@@ -21,6 +27,8 @@ export class BookingService {
     private readonly realtime: RealtimeGateway,
     private readonly storage: StorageService,
     private readonly commission: CommissionService,
+    // optional only for bare unit tests; always present in the app
+    @Optional() private readonly rates?: CommissionSettingsService,
   ) {}
 
   // ── HR-00047: Price List PDF files (versioned) ──
@@ -76,7 +84,7 @@ export class BookingService {
     return `${prefix}-${p(count + 1)}`;
   }
 
-  async list(user: RequestUser, params: { status?: string }) {
+  async list(user: RequestUser, params: { status?: string; from?: string; to?: string }) {
     // Booking กับ Deal คือตารางเดียวกัน — ต้อง sync ตัวกรองให้ตรงกับหน้า Deals
     // ไม่งั้น /bookings โชว์ legacy/ที่ถูกลบ/ก่อนวันเริ่ม ในขณะที่ /deals ไม่โชว์
     const where: Record<string, unknown> = {
@@ -84,6 +92,17 @@ export class BookingService {
       dataScope: { not: 'legacy' },       // ข้อมูล import อยู่ที่ /venio
     };
     if (params.status) where.status = params.status;
+    // Booking date range (owner, 2026-10-02 — management asked to "search from date to date"). Filters
+    // on the booking date, which is what people mean by when a booking happened; `to` counts in full.
+
+    const from = parseDayUTC(params.from);
+    const to = parseDayUTC(params.to);
+    if (from || to) {
+      where.bookingDate = {
+        ...(from ? { gte: from } : {}),
+        ...(to ? { lt: new Date(to.getTime() + 86400000) } : {}),
+      };
+    }
     // RBAC: sales เห็นเฉพาะของตัวเอง
     if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { createdById: user.id }];
     // วันเริ่มต้นเดียวกับ Deals (ตั้งใน Deals → Stage Settings)
@@ -117,9 +136,14 @@ export class BookingService {
   async create(user: RequestUser, body: Record<string, unknown>) {
     const bookingNo = await this.genBookingNo();
     const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
+    // Commission PR 2: fill in the agency's rate (a rate sent with the booking wins)
+    const prefill = (await this.rates?.prefillForAgency((body.agencyId as string) || null).catch(() => null)) ?? null;
     const b = await this.prisma.booking.create({
       data: {
         bookingNo,
+        commissionPct: num(body.commissionPct) ?? prefill?.ratePct ?? null,
+        commissionPctPrefill: prefill?.ratePct ?? null,
+        commissionPctPrefillSource: prefill?.source ?? null,
         // a booking is a Reservation: it lands on the merged stage carrying that sub status,
         // so it still appears on the board and still counts as Reservation in every report
         status: (body.status as string) || MERGED_STAGE,
@@ -159,9 +183,17 @@ export class BookingService {
   }
 
   async update(id: string, body: Record<string, unknown>, userId?: string) {
-    const data: Record<string, unknown> = { ...body };
-    delete data.id; delete data.bookingNo; delete data.createdAt; delete data.updatedAt; delete data.createdById;
-    delete data.agencyName; delete data.projectDisplay; delete data.saleName;
+    // The hand-written delete list this replaced covered id/bookingNo/timestamps/createdById and
+    // three display-only fields, and left the provenance columns settable: dataScope,
+    // reportEligible, importedByUserId, importBatchId, importedAt. Flipping dataScope off 'legacy'
+    // is how imported rows would start appearing in reports — the exact hazard the July hotfix was
+    // about. The shared list already covers them, so the denylist lives in one place instead of
+    // being re-remembered per endpoint.
+    const data: Record<string, unknown> = stripSystemFields(body, [
+      'bookingNo',      // issued by the server
+      'createdById',
+      'agencyName', 'projectDisplay', 'saleName', // display-only, derived on read
+    ]);
     for (const k of ['sellingPrice', 'discount', 'bookingFee', 'deposit']) if (k in data) data[k] = data[k] === '' || data[k] == null ? null : Number(data[k]);
     // "" ต้องกลายเป็น null ไม่ใช่ปล่อยเป็นสตริงว่าง (Prisma จะ error: Expected ISO-8601 DateTime)
     for (const k of ['bookingDate', 'expireDate']) {
@@ -285,6 +317,85 @@ export class BookingService {
       else p.other += n;
     }
     return Object.values(byProject).sort((a, b) => b.total - a.total);
+  }
+
+  /**
+   * Units by project and building, split by ownership quota (AC-04).
+   *
+   * Filters apply to the UNITS, which is what the acceptance measures - "a user can filter the
+   * report by each specified field and see matching units only". The same filtered set produces the
+   * table, the totals and the provenance, so the three cannot disagree.
+   *
+   * The sold-under half is read from closed bookings, never from the unit rows: a unit's prices say
+   * what it CAN be sold under, and only the booking says what it WAS sold under. See
+   * quota-report.rules.ts for why the two are kept apart.
+   */
+  async quotaReport(q: {
+    project?: string; building?: string; floor?: string; size?: string; status?: string; room?: string;
+  } = {}) {
+    const like = (v?: string) => (v && v.trim() ? { contains: v.trim(), mode: 'insensitive' as const } : undefined);
+    const where: Record<string, unknown> = {};
+    if (q.project?.trim()) where.project = q.project.trim();
+    if (q.building?.trim()) where.building = q.building.trim();
+    if (q.floor?.trim()) where.floor = q.floor.trim();
+    if (q.size?.trim()) where.size = q.size.trim();
+    if (q.status?.trim()) where.status = q.status.trim();
+    const room = like(q.room);
+    if (room) where.room = room;
+
+    const units = await this.prisma.unit.findMany({
+      where,
+      select: {
+        id: true, project: true, building: true, floor: true, room: true, size: true, status: true,
+        priceTQ: true, priceFQ: true, priceTC: true, source: true, externalId: true, updatedAt: true,
+      },
+      orderBy: [{ project: 'asc' }, { building: 'asc' }, { room: 'asc' }],
+      take: 5000,
+    });
+
+    /**
+     * Closed bookings for the same projects. Only the won stages count as sold, read from the
+     * database rather than a hardcoded list - the same definition the agency pages use.
+     */
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })
+      .catch(() => [] as { key: string }[])).map((k) => k.key);
+    const projects = [...new Set(units.map((u) => u.project))];
+    const sold = wonKeys.length && projects.length
+      ? await this.prisma.booking.findMany({
+          where: {
+            deletedAt: null,
+            status: { in: wonKeys },
+            projectName: q.project?.trim() ? q.project.trim() : { in: projects },
+            // A rental is not a sale under a quota.
+            dealType: { not: 'rental' },
+          },
+          select: { projectName: true, quotaCategory: true, unitCount: true },
+        }).catch(() => [] as { projectName: string | null; quotaCategory: string | null; unitCount: number | null }[])
+      : [];
+
+    const groups = rollUpQuota(
+      units as never,
+      sold.map((b) => ({ project: b.projectName, building: null, quotaCategory: b.quotaCategory, unitCount: b.unitCount })),
+    );
+
+    return {
+      groups,
+      totals: quotaTotals(groups),
+      basis: QUOTA_BASIS,
+      provenance: provenanceOf(units as never),
+      /**
+       * The filter options come from the rows themselves, so a filter can never offer a value that
+       * matches nothing. The master-plan view AC-04 also asks for needs the plan images from AC-01,
+       * which are not in the system yet - saying so beats an empty tab.
+       */
+      options: {
+        projects: [...new Set(units.map((u) => u.project))].sort(),
+        buildings: [...new Set(units.map((u) => u.building).filter(Boolean) as string[])].sort(),
+        floors: [...new Set(units.map((u) => u.floor).filter(Boolean) as string[])].sort(),
+        sizes: [...new Set(units.map((u) => u.size).filter(Boolean) as string[])].sort(),
+      },
+      masterPlanView: { available: false, reason: 'Floor and master plans are not stored for units yet (AC-01).' },
+    };
   }
 
   // ตั้ง/ยกเลิก promo (hot deal) ให้ยูนิต

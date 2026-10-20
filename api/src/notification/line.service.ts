@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 
 export interface LineFlexMessage {
   type: 'flex';
@@ -17,7 +18,8 @@ export class LineService {
   private readonly logger = new Logger(LineService.name);
   private readonly baseUrl = 'https://api.line.me/v2/bot/message';
 
-  constructor(private config: ConfigService) {}
+  // The gate is optional only so unit tests can build this service bare; in the app it is always there.
+  constructor(private config: ConfigService, @Optional() private gate?: NotificationGate) {}
 
   get token(): string {
     return this.config.get<string>('LINE_CHANNEL_ACCESS_TOKEN') ?? '';
@@ -59,12 +61,36 @@ export class LineService {
   }
 
   async pushText(lineUserId: string, text: string): Promise<boolean> {
-    if (!this.enabled) return false;
+    if (!this.enabled) {
+      this.lastError.set(lineUserId, 'LINE_CHANNEL_ACCESS_TOKEN is not configured');
+      return false;
+    }
     return this.push(lineUserId, { type: 'text', text });
   }
 
+  /**
+   * The LINE test button — deliberately NOT stopped by the LINE master switch (owner, 2026-09-22):
+   * it is the tool for checking whether LINE works at all.
+   */
+  async pushTestText(lineUserId: string, text: string): Promise<boolean> {
+    if (!this.enabled) {
+      this.lastError.set(lineUserId, 'LINE_CHANNEL_ACCESS_TOKEN is not configured');
+      return false;
+    }
+    return this.push(lineUserId, { type: 'text', text }, true);
+  }
+
+  /** A LINE text that belongs to a notification on the Notification Center page — sent only while it is on. */
+  async pushTextFor(key: string, lineUserId: string, text: string): Promise<boolean> {
+    if (this.gate && !(await this.gate.isOn(key))) return false;
+    return this.pushText(lineUserId, text);
+  }
+
   async pushFlex(lineUserId: string, altText: string, contents: object): Promise<boolean> {
-    if (!this.enabled) return false;
+    if (!this.enabled) {
+      this.lastError.set(lineUserId, 'LINE_CHANNEL_ACCESS_TOKEN is not configured');
+      return false;
+    }
     return this.push(lineUserId, { type: 'flex', altText, contents });
   }
 
@@ -91,7 +117,36 @@ export class LineService {
     }
   }
 
-  private async push(lineUserId: string, message: object): Promise<boolean> {
+  /**
+   * Why the last push to this recipient failed (owner, 2026-10-19: "แก้ errorMsg ให้บันทึกเหตุผล").
+   *
+   * Every failure was being stored as `status: 'failed'` with `errorMsg: null` — 130 of them in the
+   * log, which says that something broke and nothing about what. The reason was already known here
+   * and only written to the container log, where nobody reading the notification history can see
+   * it.
+   *
+   * Keyed BY RECIPIENT rather than kept as one "last error" field, because channel fan-out runs
+   * these in parallel: a single field would hand one recipient's reason to another's log row, and a
+   * wrong reason is worse than none. Read once and cleared, so a stale reason cannot attach itself
+   * to a later success.
+   */
+  private lastError = new Map<string, string>();
+
+  /** Take and clear the reason the last push to this recipient failed. */
+  takeLastError(lineUserId: string): string | undefined {
+    const e = this.lastError.get(lineUserId);
+    if (e !== undefined) this.lastError.delete(lineUserId);
+    return e;
+  }
+
+  private async push(lineUserId: string, message: object, bypassMaster = false): Promise<boolean> {
+    // the LINE master switch on the Notification Center page stops every push (pushText, pushFlex,
+    // pushSmart — they all come through here)
+    if (!bypassMaster && this.gate && !(await this.gate.channelOn('line'))) {
+      // not a failure of LINE's: an administrator turned the channel off
+      this.lastError.set(lineUserId, 'The LINE channel is switched off in Notification Center');
+      return false;
+    }
     try {
       const res = await fetch(`${this.baseUrl}/push`, {
         method: 'POST',
@@ -105,12 +160,15 @@ export class LineService {
           ? ' — LINE OA monthly push quota is likely exhausted (free plan = 200 messages/month). Check the LINE Official Account Manager.'
           : '';
         this.logger.warn(`LINE push failed to ${lineUserId}: HTTP ${res.status} ${body.slice(0, 200)}${hint}`);
+        this.lastError.set(lineUserId, `HTTP ${res.status} ${body.slice(0, 200)}${hint}`.slice(0, 500));
         return false;
       }
+      this.lastError.delete(lineUserId);
       return true;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.warn(`LINE push failed to ${lineUserId}: ${msg}`);
+      this.lastError.set(lineUserId, msg.slice(0, 500));
       return false;
     }
   }

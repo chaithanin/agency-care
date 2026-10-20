@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -9,6 +10,7 @@ import { LineService } from '../notification/line.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { userGrants } from '../auth/guards';
+import { CatchCron } from '../common/catch-cron';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -40,6 +42,7 @@ export class RegulationService {
     private messaging: MessagingService,
     private line: LineService,
     private storage: StorageService,
+    private gate: NotificationGate,
   ) {}
 
   /** สร้าง/แก้ไข/เผยแพร่: Admin · IT · Management(manager) · HR */
@@ -334,7 +337,11 @@ export class RegulationService {
    * remindersSent อยู่บนแถว ack จึงเป็นรายคน×รายเวอร์ชัน ไม่เตือนคนที่กดแล้ว
    */
   @Cron('0 10 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async remindPending() {
+    // switched off: nothing sent or recorded - the next run after switching on sends only the current
+    // round (d1 / d3 / d7), never a backlog
+    if (!(await this.gate.isOn('regulation_ack_reminder'))) return { sent: 0, disabled: true };
     const published = await this.prisma.regulationVersion.findMany({
       where: { status: 'published', publishedAt: { not: null } },
       include: { regulation: true }, take: 200,

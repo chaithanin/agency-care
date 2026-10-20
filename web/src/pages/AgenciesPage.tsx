@@ -49,6 +49,7 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
+import { coordsFrom } from '../utils/coords';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -808,7 +809,10 @@ export default function AgenciesPage() {
   const retryLoad = () => { setLoading(true); load(); };
   useEffect(() => {
     load();
-    api.get('/employees').then((r) => setEmployees(r.data)).catch(() => {});
+    // Agency List is a sales screen, and `/employees` is admin/closer - the three seller
+    // pickers on this page (assign, transfer, filter) were empty for every salesperson.
+    // `/employees/options` returns the id/name/code they use, to any signed-in user.
+    api.get('/employees/options').then((r) => setEmployees(r.data)).catch(() => {});
   }, []);
 
   const openCreate = () => {
@@ -842,26 +846,17 @@ export default function AgenciesPage() {
     } catch (e) { toast.error(errMsg(e)); }
   };
 
-  const parseCoords = (text: string) => {
-    const tr = text.trim();
-    const at = tr.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
-    const q = tr.match(/[?&]q=(-?\d+\.\d+),(-?\d+\.\d+)/);
-    const plain = tr.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
-    const m = at || q || plain;
-    if (!m) return null;
-    const lat = Number(m[1]); const lng = Number(m[2]);
-    if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
-    return { lat, lng };
-  };
-
+  // A short maps.app.goo.gl link has no coordinates in its text — the server opens it (utils/coords).
+  const [gpsBusy, setGpsBusy] = useState(false);
   const saveGps = async () => {
-    if (!gpsFor) return; setGpsErr('');
-    const c = parseCoords(gpsText);
-    if (!c) { setGpsErr(t('ag.gpsParseErr')); return; }
+    if (!gpsFor) return; setGpsErr(''); setGpsBusy(true);
     try {
+      const c = await coordsFrom(gpsText);
+      if (!c) { setGpsErr(t('ag.gpsParseErr')); return; }
       await api.patch(`/agencies/${gpsFor.id}`, { latitude: c.lat, longitude: c.lng });
       setGpsFor(null); setGpsText(''); load();
     } catch (e) { setGpsErr(errMsg(e)); }
+    finally { setGpsBusy(false); }
   };
 
 
@@ -1120,16 +1115,30 @@ export default function AgenciesPage() {
                     <Checkbox size="small" checked={isSelected} onChange={() => toggleSelect(a.id)} />
                   </TableCell>
                   <TableCell>
-                    <Typography variant="body2" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
-                      onClick={() => setTimelineFor(a)}>
-                      {a.code}
-                    </Typography>
+                    <Tooltip title={`History of ${a.name}`}>
+                      <Typography variant="body2" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                        onClick={() => setTimelineFor(a)}>
+                        {a.code}
+                      </Typography>
+                    </Tooltip>
                   </TableCell>
                   <TableCell>
-                    <Typography variant="body2" sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
-                      onClick={() => setTimelineFor(a)}>
-                      {a.name}
-                    </Typography>
+                    {/*
+                      The name opens the agency's own page. It used to open the history dialog, the
+                      same thing the code beside it and the History button at the end of the row
+                      both do - which left the agency page reachable only from the phone layout.
+                    */}
+                    <Tooltip title={`Open ${a.name}`}>
+                      <Typography variant="body2" role="link" tabIndex={0}
+                        aria-label={`Open ${a.name}`}
+                        sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
+                        onClick={() => navigate(`/agencies/${a.id}`)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/agencies/${a.id}`); }
+                        }}>
+                        {a.name}
+                      </Typography>
+                    </Tooltip>
                     <Stack direction="row" spacing={0.3} flexWrap="wrap" useFlexGap sx={{ mt: 0.3 }}>
                       {(() => {
                         const cd = agreementCountdown(a.agreementExpiry, a.agreementActive);
@@ -1169,10 +1178,21 @@ export default function AgenciesPage() {
                     )}
                   </TableCell>
                   <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }}>
-                    <Button size="small" startIcon={<HistoryIcon fontSize="small" />}
-                      onClick={() => setTimelineFor(a)}>
-                      {t('ag.history')}
-                    </Button>
+                    <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
+                      {/* Coordinates — same quick dialog the phone view has (2026-09-28) */}
+                      <Tooltip title={a.latitude == null ? 'No coordinates yet — set them' : `${a.latitude}, ${a.longitude}`}>
+                        <Chip size="small" clickable
+                          aria-label={a.latitude == null ? `Set coordinates for ${a.name}` : `Edit coordinates for ${a.name}`}
+                          color={a.latitude == null ? 'warning' : a.geocodeSource === 'google' ? 'info' : 'success'}
+                          label={a.latitude == null ? 'GPS?' : '📍'}
+                          onClick={() => { setGpsFor(a); setGpsText(''); setGpsErr(''); }}
+                        />
+                      </Tooltip>
+                      <Button size="small" startIcon={<HistoryIcon fontSize="small" />}
+                        onClick={() => setTimelineFor(a)}>
+                        {t('ag.history')}
+                      </Button>
+                    </Stack>
                   </TableCell>
                 </TableRow>
               );
@@ -1271,7 +1291,7 @@ export default function AgenciesPage() {
             {gpsErr && <Alert severity="error">{gpsErr}</Alert>}
             <Typography variant="body2" color="text.secondary">{t('ag.gpsHowto')}</Typography>
             <TextField label={t('ag.gpsLabel')}
-              placeholder="13.7563, 100.5018  /  https://maps.google.com/...@13.75,100.50"
+              placeholder="13.7563, 100.5018  /  https://maps.google.com/...  /  https://maps.app.goo.gl/..."
               value={gpsText} onChange={(e) => setGpsText(e.target.value)} multiline minRows={2} autoFocus />
             {gpsFor?.latitude != null && (
               <Typography variant="caption" color="text.secondary">
@@ -1282,7 +1302,9 @@ export default function AgenciesPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setGpsFor(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveGps}>{t('ag.saveGps')}</Button>
+          <Button variant="contained" onClick={saveGps} disabled={gpsBusy || !gpsText.trim()}>
+            {gpsBusy ? 'Reading…' : t('ag.saveGps')}
+          </Button>
         </DialogActions>
       </Dialog>
 

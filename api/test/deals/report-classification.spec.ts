@@ -11,19 +11,21 @@ const MGR = { id: 'mgr', role: 'admin', activeRole: 'admin' } as any;
 
 const db = (deals: any[]) => ({
   dealsSetting: { findUnique: jest.fn().mockResolvedValue(null) },
+  dealStage: { findMany: jest.fn().mockResolvedValue([{ key: 'open' }, { key: 'first_follow_up' }, { key: 'second_follow_up' }, { key: 'third_follow_up' }, { key: 'fourth_follow_up' }, { key: 'holding_reservation' }, { key: 'missed' }, { key: 'completed' }, { key: 'cancelled' }]) },
   booking: { findMany: jest.fn().mockResolvedValue(deals) },
   customerLead: { findMany: jest.fn().mockResolvedValue([]) },
   employee: { findMany: jest.fn().mockResolvedValue([]) },
   user: { findMany: jest.fn().mockResolvedValue([]) },
 } as any);
 const svc = (d: any) => new DealsService(d, {} as any, {} as any, {} as any);
-const deal = (id: string, status: string, reportStatus: any = null) =>
-  ({ id, leadId: null, saleId: 'u1', closerId: null, status, reportStatus, customerName: id });
+// Holding and Reservation are one stage now; which of the two a deal is lives in its sub status.
+const deal = (id: string, status: string, reportStatus: any = null, subStatus: any = null) =>
+  ({ id, leadId: null, saleId: 'u1', closerId: null, status, subStatus, reportStatus, customerName: id });
 
 describe('report classification — current stage, not stale reportStatus', () => {
   it('maps every active stage to its bucket, one deal = one bucket', async () => {
     const r = await svc(db([
-      deal('a', 'holding'), deal('b', 'reserve'), deal('c', 'open'),
+      deal('a', 'holding_reservation', null, 'holding'), deal('b', 'holding_reservation', null, 'reservation'), deal('c', 'open'),
       deal('d', 'first_follow_up'), deal('e', 'second_follow_up'), deal('f', 'third_follow_up'),
       deal('g', 'missed'), deal('h', 'completed'), deal('i', 'cancelled'),
     ])).report(MGR, {});
@@ -52,13 +54,16 @@ describe('report classification — current stage, not stale reportStatus', () =
     expect(r.totals.holding).toBe(0);
   });
 
-  it('unmapped/inactive stage → no bucket, still counted as a customer + dealCount', async () => {
-    const r = await svc(db([deal('d1', 'booking')])).report(MGR, {}); // legacy inactive stage
+  it('a deal in an inactive/unmapped stage is left out of the report entirely', async () => {
+    // The report is filtered to the board's ACTIVE stages so that report total = sum of the stage
+    // columns = cards on the board (deals.service.ts). A legacy stage such as 'booking' is therefore
+    // not reported at all — it used to still count towards customers/dealCount.
+    const r = await svc(db([deal('d1', 'booking')])).report(MGR, {});
     const t = r.totals;
     const bucketSum = t.holding + t.reservation + t.open + t.followUp1 + t.followUp2 + t.followUp3 + t.followUp4 + t.missed + t.closedDeals + t.cancelled;
     expect(bucketSum).toBe(0);
-    expect(t.customers).toBe(1);
-    expect(r.dealCount).toBe(1);
+    expect(t.customers).toBe(0);
+    expect(r.dealCount).toBe(0);
   });
 
   it('fourth_follow_up → followUp4 bucket, exactly once, without touching other follow-up buckets', async () => {

@@ -4,6 +4,7 @@ import { NotificationService } from '../notification/notification.service';
 import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { originOf } from '../task/task-origin.rules';
 import { TaskStatus } from '@prisma/client';
 
 /** ประเภทงาน + หัวข้อ/checklist อัตโนมัติ (สเปกขั้นตอนที่ 1) */
@@ -243,6 +244,10 @@ export class ManagementService {
       assigneePosition: t.assignedTo?.jobPosition?.name ?? this.posLabel(t.assignedTo?.position),
       rejectReason: t.rejectReason, startedAt: t.startedAt, approvedAt: t.approvedAt,
       createdAt: t.createdAt, tag: t.tag,
+      // FR10: "the task links back to the originating customer/record". Computed on the server
+      // from the one ranking in task-origin.rules, so the page does not re-decide which of the
+      // links a task carries is the one it came from.
+      origin: originOf(t),
     };
   }
 
@@ -287,7 +292,7 @@ export class ManagementService {
         assignerName: assigner?.name ?? null, assigneeNames: [emp.name],
         assignedAt: task.createdAt, dueDate: task.dueDate,
       });
-      await this.notify.createInApp(emp.userId, taskAssignedTitle, body, 'task_assigned', taskLink(task.id)).catch(() => {});
+      await this.notify.createInAppFor('management_task_flow', emp.userId, taskAssignedTitle, body, 'task_assigned', taskLink(task.id)).catch(() => {});
     }
     return task;
   }
@@ -359,7 +364,7 @@ export class ManagementService {
     const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
     const who = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { name: true } });
     for (const m of mgrs) {
-      await this.notify.createInApp(m.id, '🟣 Task waiting for approval',
+      await this.notify.createInAppFor('management_task_flow', m.id, '🟣 Task waiting for approval',
         `${who?.name ?? ''} submitted: ${t.title}`, 'task_submitted', `/management/tasks/${id}`).catch(() => {});
     }
     return updated;
@@ -373,7 +378,7 @@ export class ManagementService {
     });
     const emp = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { userId: true } });
     if (emp?.userId) {
-      await this.notify.createInApp(emp.userId, '✅ Task approved', `${t.title} — approved and closed`, 'task_approved', `/management/tasks/${id}`).catch(() => {});
+      await this.notify.createInAppFor('management_task_flow', emp.userId, '✅ Task approved', `${t.title} — approved and closed`, 'task_approved', `/management/tasks/${id}`).catch(() => {});
     }
     // Auto-create the next follow-up activity from the approved report (if a date was set).
     await this.spawnNextFollowUp(t, user).catch(() => {});
@@ -418,7 +423,7 @@ export class ManagementService {
     });
     const emp = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { userId: true } });
     if (emp?.userId) {
-      await this.notify.createInApp(emp.userId, '🔁 Next follow-up scheduled',
+      await this.notify.createInAppFor('management_task_flow', emp.userId, '🔁 Next follow-up scheduled',
         `${title} — due ${due.toISOString().slice(0, 10)}`, 'task_followup', `/management/tasks/${created.id}`).catch(() => {});
     }
     return created;
@@ -433,7 +438,7 @@ export class ManagementService {
     });
     const emp = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { userId: true } });
     if (emp?.userId) {
-      await this.notify.createInApp(emp.userId, '↩️ Task sent back for revision', `${t.title} — ${reason.trim()}`, 'task_rejected', `/management/tasks/${id}`).catch(() => {});
+      await this.notify.createInAppFor('management_task_flow', emp.userId, '↩️ Task sent back for revision', `${t.title} — ${reason.trim()}`, 'task_rejected', `/management/tasks/${id}`).catch(() => {});
     }
     return updated;
   }
@@ -466,7 +471,7 @@ export class ManagementService {
           assignerName: assigner?.name ?? null, assigneeNames: [emp.name],
           assignedAt: new Date(), dueDate: updated.dueDate,
         });
-        await this.notify.createInApp(emp.userId, '📋 Task transferred to you', body, 'task_assigned', taskLink(id)).catch(() => {});
+        await this.notify.createInAppFor('management_task_flow', emp.userId, '📋 Task transferred to you', body, 'task_assigned', taskLink(id)).catch(() => {});
       }
     }
     return updated;

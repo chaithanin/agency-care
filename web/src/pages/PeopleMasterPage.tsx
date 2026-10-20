@@ -9,6 +9,7 @@ import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import { api, errMsg } from '../api/client';
 import EmptyState from '../components/EmptyState';
+import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
@@ -38,6 +39,12 @@ export default function PeopleMasterPage() {
   const setTab = (k: Kind) => { const n = new URLSearchParams(sp); n.set('tab', k); setSp(n, { replace: true }); };
 
   const [rows, setRows] = useState<Row[] | null>(null);
+  // Departments and zones stay short, but a company's Position list runs to dozens, and this is
+  // the page where someone goes to check whether a title already exists before adding a duplicate.
+  const { query, setQuery, filter, active: searching } = useTextFilter<Row>(
+    (r) => [r.name, r.code, r.department?.name],
+  );
+  const shown = filter(rows ?? []);
   const [depts, setDepts] = useState<Row[]>([]);
   const [err, setErr] = useState('');
   const [newName, setNewName] = useState('');
@@ -91,9 +98,18 @@ export default function PeopleMasterPage() {
 
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
-      <ToggleButtonGroup exclusive size="small" value={tab} onChange={(_, v) => v && setTab(v)} sx={{ mb: 2 }}>
-        {TABS.map((t) => <ToggleButton key={t.k} value={t.k} sx={{ px: 2.5, fontWeight: 700 }}>{t.label}</ToggleButton>)}
-      </ToggleButtonGroup>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }} flexWrap="wrap" useFlexGap>
+        <ToggleButtonGroup exclusive size="small" value={tab} onChange={(_, v) => v && setTab(v)}>
+          {TABS.map((t) => <ToggleButton key={t.k} value={t.k} sx={{ px: 2.5, fontWeight: 700 }}>{t.label}</ToggleButton>)}
+        </ToggleButtonGroup>
+        <Box flexGrow={1} />
+        <SearchField value={query} onChange={setQuery} placeholder="Search name, code or department" />
+        {searching && (
+          <Typography variant="caption" color="text.secondary">
+            {shown.length} of {(rows ?? []).length}
+          </Typography>
+        )}
+      </Stack>
 
       {editable && (
         <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
@@ -127,7 +143,7 @@ export default function PeopleMasterPage() {
             </TableHead>
             <TableBody>
               {!rows && <TableSkeleton cols={(tab === 'positions' ? 5 : 4) + (editable ? 1 : 0)} rows={5} />}
-              {(rows ?? []).map((r) => (
+              {shown.map((r) => (
                 <TableRow key={r.id} hover>
                   <TableCell>
                     {editable ? (
@@ -170,6 +186,10 @@ export default function PeopleMasterPage() {
                   <EmptyState title={`No ${tab} yet`}
                     message={editable ? `Add a new ${tab.replace(/s$/, '')} with the field above.` : 'Teams are managed from the Employees page (Manage Teams).'} />
                 </TableCell></TableRow>
+              )}
+              {rows && rows.length > 0 && shown.length === 0 && (
+                <NoMatchRow query={query} cols={(tab === 'positions' ? 5 : 4) + (editable ? 1 : 0)}
+                  what={tab.replace(/s$/, '')} onClear={() => setQuery('')} />
               )}
             </TableBody>
           </Table>

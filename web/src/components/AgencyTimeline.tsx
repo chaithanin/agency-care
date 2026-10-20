@@ -10,7 +10,9 @@ import { formatDateTime } from '../utils/format';
 import EmptyState from './EmptyState';
 import LoadError from './LoadError';
 import { ListSkeleton } from './Skeletons';
-import { eventLabel, TIMELINE_TYPES, type TimelineEvent } from '../utils/timelineEvents';
+import { Link as RouterLink } from 'react-router-dom';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import { eventLabel, eventHref, plannedVsActual, TIMELINE_TYPES, type TimelineEvent } from '../utils/timelineEvents';
 
 interface Emp { id: string; name: string }
 
@@ -24,8 +26,13 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
   const [types, setTypes] = useState<string[]>(initialTypes ?? []);
   const [employeeId, setEmployeeId] = useState('');
   const [employees, setEmployees] = useState<Emp[]>([]);
+  // FR03 — narrow to one project. See the note beside the picker for what it can apply to.
+  const [project, setProject] = useState('');
+  const [projects, setProjects] = useState<string[]>([]);
+  const [totalBeforeProject, setTotalBeforeProject] = useState(0);
 
-  useEffect(() => { api.get<Emp[]>('/employees').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
+  // names-only picker, callable by every signed-in user (`/employees` is admin/closer only)
+  useEffect(() => { api.get<Emp[]>('/employees/options').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
 
   const load = useCallback(() => {
     if (!agencyId) return;
@@ -35,16 +42,21 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
     if (to) params.to = to;
     if (types.length) params.type = types.join(',');
     if (employeeId) params.employeeId = employeeId;
-    api.get<{ events: TimelineEvent[] }>(`/agencies/${agencyId}/timeline`, { params })
-      .then((r) => setEvents(r.data?.events ?? []))
+    if (project) params.project = project;
+    api.get<{ events: TimelineEvent[]; projects?: string[]; totalBeforeProject?: number }>(`/agencies/${agencyId}/timeline`, { params })
+      .then((r) => {
+        setEvents(r.data?.events ?? []);
+        setProjects(r.data?.projects ?? []);
+        setTotalBeforeProject(r.data?.totalBeforeProject ?? (r.data?.events?.length ?? 0));
+      })
       .catch((e) => setErr(errMsg(e)))
       .finally(() => setLoading(false));
-  }, [agencyId, from, to, types, employeeId]);
+  }, [agencyId, from, to, types, employeeId, project]);
   useEffect(() => { load(); }, [load]);
 
   const toggleType = (k: string) => setTypes((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
-  const reset = () => { setFrom(''); setTo(''); setTypes([]); setEmployeeId(''); };
-  const filtered = !!(from || to || types.length || employeeId);
+  const reset = () => { setFrom(''); setTo(''); setTypes([]); setEmployeeId(''); setProject(''); };
+  const filtered = !!(from || to || types.length || employeeId || project);
 
   return (
     <Paper sx={{ p: 2 }}>
@@ -68,8 +80,26 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
             {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
           </Select>
         </FormControl>
-        <Button size="small" onClick={reset} disabled={!from && !to && !types.length && !employeeId}>Clear</Button>
+        <FormControl size="small" sx={{ minWidth: 170 }} disabled={!projects.length}>
+          <InputLabel>Project</InputLabel>
+          <Select label="Project" value={project} onChange={(e) => setProject(e.target.value)}>
+            <MenuItem value="">All</MenuItem>
+            {projects.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+          </Select>
+        </FormControl>
+        <Button size="small" onClick={reset} disabled={!from && !to && !types.length && !employeeId && !project}>Clear</Button>
       </Stack>
+      {!!project && (
+        /*
+          Said out loud because it is surprising: only bookings, appointments and office visits
+          carry a project. Visits, tasks, assignments and the rest have no project in the data, so
+          choosing one legitimately removes them. Without this line the page looks broken.
+        */
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+          Showing {events.length} of {totalBeforeProject} events. Project applies to bookings,
+          appointments and office visits; other entries have no project recorded.
+        </Typography>
+      )}
       <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap mb={2}>
         {TIMELINE_TYPES.map((t) => (
           <Chip key={t.key} size="small" label={t.label} variant={types.includes(t.key) ? 'filled' : 'outlined'}
@@ -90,20 +120,92 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
           <Stack spacing={1.5}>
             {events.map((e, i) => {
               const { title, detail, color } = eventLabel(e);
+              /**
+               * The photos taken on that visit (owner, 2026-10-05). They were being stored and
+               * never shown here, which made the agency's own history the one place you could not
+               * see what the visit looked like. Thumbnails only — the full picture opens in a tab,
+               * because a history is for scanning, not for viewing one photo at a time.
+               */
+              const photos = (e.metadata?.photos ?? []) as { id: string; url: string; caption?: string | null }[];
+              // FR14 - the same record, reachable from here too. Null for the entry kinds that
+              // have no detail view; those render exactly as they always have.
+              const href = eventHref(e);
+              const { planned, actual } = plannedVsActual(e);
+              const participants = (e.metadata?.participants ?? []) as string[];
+              /**
+               * FR15 - the names of what is attached, not the files themselves. Promotion files
+               * live in private storage behind an auth proxy; naming them is enough to see what a
+               * promotion carried, and the entry opens the record where they can be opened.
+               */
+              const attachedNames = (e.metadata?.attachmentNames ?? []) as string[];
+              const attachedCount = Number(e.metadata?.attachmentCount ?? 0);
               return (
                 <Box key={i} sx={{ position: 'relative', pl: 2 }}>
                   <Box sx={{ position: 'absolute', left: -1.5, top: 4, width: 11, height: 11, borderRadius: '50%', bgcolor: color, border: '2px solid', borderColor: 'background.paper' }} />
                   <Paper variant="outlined" sx={{ p: 1.25, borderLeft: `4px solid ${color}` }}>
                     <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                       <Box sx={{ minWidth: 0 }}>
-                        <Typography variant="body2" fontWeight={700}>{title}</Typography>
+                        {href ? (
+                          <Typography
+                            component={RouterLink}
+                            to={href}
+                            variant="body2"
+                            fontWeight={700}
+                            sx={{ color: 'primary.main', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
+                          >
+                            {title}
+                            <OpenInNewIcon sx={{ fontSize: 13, ml: 0.4, verticalAlign: 'middle' }} />
+                          </Typography>
+                        ) : (
+                          <Typography variant="body2" fontWeight={700}>{title}</Typography>
+                        )}
                         {detail && <Typography variant="caption" color="text.secondary">{detail}</Typography>}
+                        {/* FR14 - planned purpose and what was reported are different claims and
+                            are labelled as such. Planned shows even with no report yet, which is
+                            the case this timeline used to render as "no purpose". */}
+                        {planned.length > 0 && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Planned purpose: {planned.join(', ')}
+                          </Typography>
+                        )}
+                        {actual.length > 0 && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Reported: {actual.join(', ')}
+                          </Typography>
+                        )}
+                        {participants.length > 0 && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Participants: {participants.join(', ')}
+                          </Typography>
+                        )}
+                        {attachedNames.length > 0 && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Files: {attachedNames.join(', ')}
+                            {attachedCount > attachedNames.length ? ` +${attachedCount - attachedNames.length} more` : ''}
+                          </Typography>
+                        )}
                       </Box>
                       <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
                         <Typography variant="caption" color="text.secondary" display="block">{formatDateTime(e.date)}</Typography>
                         {e.actor && e.actor !== 'System' && <Typography variant="caption" color="text.disabled">{e.actor}</Typography>}
                       </Box>
                     </Stack>
+                    {photos.length > 0 && (
+                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+                        {photos.slice(0, 8).map((p) => (
+                          <a key={p.id} href={p.url} target="_blank" rel="noopener noreferrer"
+                            title={p.caption || 'Photo from this visit'}>
+                            <Box component="img" src={p.url} alt={p.caption || 'Photo from this visit'} loading="lazy"
+                              sx={{ width: 58, height: 58, objectFit: 'cover', borderRadius: 1, display: 'block', border: '1px solid', borderColor: 'divider' }} />
+                          </a>
+                        ))}
+                        {photos.length > 8 && (
+                          <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
+                            +{photos.length - 8}
+                          </Typography>
+                        )}
+                      </Stack>
+                    )}
                   </Paper>
                 </Box>
               );

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
@@ -6,6 +6,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PushService } from '../push/push.service';
 import { notifEnabled } from './notif-enabled.util';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
+import { describeError } from '../common/swallow';
+import { CatchCron } from '../common/catch-cron';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
+import { reminders, remindable, unassigned } from './onboarding-reminder.rules';
 
 @Injectable()
 export class NotificationService {
@@ -17,6 +22,11 @@ export class NotificationService {
     private config: ConfigService,
     private push: PushService,
     private realtime: RealtimeGateway,
+    @Optional() private gate?: NotificationGate, // optional only for bare unit tests
+    // The 09:00 onboarding reminder reads the Onboarding page's own list, so the figures in the
+    // reminder are the figures on the screen. Optional for the same reason as the gate: a bare
+    // unit test constructs this service with neither.
+    @Optional() private onboarding?: AgencyOnboardingService,
   ) {}
 
   private get token(): string | undefined {
@@ -39,6 +49,8 @@ export class NotificationService {
   }
 
   async sendEmail(to: string, subject: string, html: string): Promise<boolean> {
+    // the Email master switch stops every email — automatic or sent by a person
+    if (this.gate && !(await this.gate.channelOn('email'))) return false;
     const m = this.getMailer();
     if (!m) { this.logger.warn('SMTP not configured — skipping email'); return false; }
     await m.sendMail({ from: this.config.get('MAIL_FROM', 'Agency Care <noreply@agencycare.local>'), to, subject, html });
@@ -48,6 +60,8 @@ export class NotificationService {
   // ---- LINE push ----
   async pushMessage(to: string, text: string) {
     if (!this.token) throw new Error('LINE_CHANNEL_ACCESS_TOKEN is not set');
+    // the LINE master switch — skipped quietly (callers count successes; a switched-off channel is not an error)
+    if (this.gate && !(await this.gate.channelOn('line'))) return;
     const res = await fetch('https://api.line.me/v2/bot/message/push', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.token}` },
@@ -57,7 +71,33 @@ export class NotificationService {
   }
 
   // ---- In-App Notification ----
+  /**
+   * Is this notification switched on for everyone (Notification Center)? The page switch is the one
+   * control — NOTIFY_ENABLED / DAILY_SUMMARY_ENABLED are no longer required (owner, 2026-09-22).
+   */
+  private async switchOn(key: string): Promise<boolean> {
+    return this.gate ? this.gate.isOn(key) : notifEnabled(this.prisma, key);
+  }
+
+  /**
+   * An in-app notice that belongs to a notification on the Notification Center page: sent only while
+   * that notification is switched on for everyone (and the In-app channel is on). Every sender that
+   * is not a scheduled job or a person's own send uses this — never createInApp directly.
+   */
+  async createInAppFor(key: string, userId: string, title: string, body: string, type: string, link?: string) {
+    if (!(await this.switchOn(key))) return null;
+    return this.createInApp(userId, title, body, type, link);
+  }
+
+  /** An email that belongs to a notification — sent only while it is on (and the Email channel is on). */
+  async sendEmailFor(key: string, to: string, subject: string, html: string): Promise<boolean> {
+    if (!(await this.switchOn(key))) return false;
+    return this.sendEmail(to, subject, html);
+  }
+
   async createInApp(userId: string, title: string, body: string, type: string, link?: string) {
+    // the In-app master switch stops the bell entry, the live toast and the phone push together
+    if (this.gate && !(await this.gate.channelOn('in_app'))) return null;
     const n = await this.prisma.inAppNotification.create({ data: { userId, title, body, type, link } });
     // live balloon toast → เฉพาะเจ้าตัว (ทุกหน้า) ผ่าน per-user socket room
     this.realtime.emitToUser(userId, 'notify:new', { id: n.id, title, body, type, link: link ?? null });
@@ -122,7 +162,7 @@ export class NotificationService {
 
       if (e.lineUserId && this.token) {
         try { await this.pushMessage(e.lineUserId, text); results.push({ employee: e.name, sent: true }); }
-        catch (err) { results.push({ employee: e.name, sent: false, reason: (err as Error).message }); }
+        catch (err) { results.push({ employee: e.name, sent: false, reason: describeError(err) }); }
       } else {
         results.push({ employee: e.name, sent: false, reason: 'LINE not linked' });
       }
@@ -162,7 +202,7 @@ export class NotificationService {
       let sent = false; let reason: string | undefined;
       if (s.lineUserId && this.token) {
         try { await this.pushMessage(s.lineUserId, text); sent = true; }
-        catch (err) { reason = (err as Error).message; }
+        catch (err) { reason = describeError(err); }
       } else { reason = 'LINE not linked'; }
       if (s.userId) {
         await this.createInApp(s.userId, `Tomorrow's plan incomplete (${cnt}/${minPlans})`,
@@ -223,7 +263,7 @@ export class NotificationService {
 
       if (closer.lineUserId && this.token) {
         try { await this.pushMessage(closer.lineUserId, text); results.push({ closer: closer.name, sent: true }); }
-        catch (err) { results.push({ closer: closer.name, sent: false, reason: (err as Error).message }); }
+        catch (err) { results.push({ closer: closer.name, sent: false, reason: describeError(err) }); }
       } else {
         results.push({ closer: closer.name, sent: false, reason: 'LINE not linked' });
       }
@@ -339,7 +379,7 @@ export class NotificationService {
     const adminEmail = this.config.get<string>('ADMIN_EMAIL');
     const emails = adminEmail ? adminEmail.split(',').map(e => e.trim()) : admins.map(a => a.email);
     for (const to of emails) {
-      try { if (await this.sendEmail(to, `Daily Summary ${dateLabel}`, html)) res.email++; } catch (e) { this.logger.warn(`email: ${(e as Error).message}`); }
+      try { if (await this.sendEmail(to, `Daily Summary ${dateLabel}`, html)) res.email++; } catch (e) { this.logger.warn(`email: ${describeError(e)}`); }
     }
     return { ...res, summary: text };
   }
@@ -367,7 +407,7 @@ export class NotificationService {
       const more = e.agencies.length > 10 ? `\n…and ${e.agencies.length - 10} more agencies` : '';
       const text = `🔔 Visit Task Reminder\n${e.name}, you have ${e.agencies.length} pending agencies:\n${list}${more}`;
       try { await this.pushMessage(e.lineUserId, text); results.push({ employee: e.name, count: e.agencies.length, sent: true }); }
-      catch (err) { results.push({ employee: e.name, count: e.agencies.length, sent: false, reason: (err as Error).message }); }
+      catch (err) { results.push({ employee: e.name, count: e.agencies.length, sent: false, reason: describeError(err) }); }
     }
     return { date: today.toISOString().slice(0, 10), totalEmployees: results.length, results };
   }
@@ -394,7 +434,7 @@ export class NotificationService {
       const text = `📅 You have ${e.agencies.length} appointments today (${date.toISOString().slice(0, 10)})\n${e.name}\n${lines}\n\nDon't forget to Check-in on-site.`;
       if (e.lineUserId && this.token) {
         try { await this.pushMessage(e.lineUserId, text); results.push({ employee: e.name, sent: true }); }
-        catch (err) { results.push({ employee: e.name, sent: false, reason: (err as Error).message }); }
+        catch (err) { results.push({ employee: e.name, sent: false, reason: describeError(err) }); }
       } else { results.push({ employee: e.name, sent: false, reason: 'LINE not linked' }); }
       if (e.userId) {
         await this.createInApp(e.userId, `${e.agencies.length} appointments today`, e.agencies.slice(0, 5).join(', '), 'visit_reminder', '/my-day').catch(() => {});
@@ -408,30 +448,32 @@ export class NotificationService {
   // ============================================================
 
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async dailyReminder() {
-    if (!(await notifEnabled(this.prisma, 'notif_daily'))) return;
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('notif_daily'))) return;
     if (!this.token) return;
     try {
       const sched = await this.notifyDailySchedule();
       const r     = await this.notifyPendingVisits();
       this.logger.log(`08:00: scheduled ${sched.results.filter(x => x.sent).length}/${sched.total} · pending ${r.results.filter(x => x.sent).length}/${r.totalEmployees}`);
-    } catch (e) { this.logger.error(`08:00: ${(e as Error).message}`); }
+    } catch (e) { this.logger.error(`08:00: ${describeError(e)}`); }
   }
 
   @Cron('30 10 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async teamCheckinCron() {
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('team_no_checkin'))) return;
     try {
       const r = await this.notifyTeamNoCheckin();
       this.logger.log(`10:30 no-checkin: ${r.closersNotified} closers`);
-    } catch (e) { this.logger.error(`10:30: ${(e as Error).message}`); }
+    } catch (e) { this.logger.error(`10:30: ${describeError(e)}`); }
   }
 
   // เตือน Focus agency ที่ไม่ได้ติดต่อ >30 วัน + งาน Onboarding ที่ยังไม่ปิด (09:00 ทุกวัน)
   @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async focusAndOnboardingReminder() {
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('focus_agencies'))) return;
     try {
       const focus = await this.prisma.agency.findMany({
         where: { status: 'active', OR: [{ isFocus: true }, { gradeRelationship: { in: ['A', 'A+'] } }] },
@@ -457,56 +499,78 @@ export class NotificationService {
         await this.createInApp(userId, `⭐ ${names.length} focus agencies need contact`, names.slice(0, 8).join(', '), 'focus_reminder', '/agencies?section=focus').catch(() => {});
         focusSent++;
       }
-      const obs = await this.prisma.agencyOnboarding.findMany({ where: { status: 'open' } });
+      // ── the onboarding half ──────────────────────────────────────────────
+      //
+      // This read the OLD `agency_onboardings` table, which nothing has written to since the
+      // 7-phase module took over: the reminder has been finding zero rows and sending nothing,
+      // silently, for weeks. It now reads what the Onboarding page reads.
+      //
+      // Through the page's own `list()` rather than a second query of the same table, so the
+      // progress in the reminder is the progress on the screen. A reminder that says 3/12 while
+      // the page says 5/14 is worse than no reminder - the recipient has to open the page to find
+      // out which is true, which is what the reminder was supposed to save them.
+      //
+      // To the primary responsible seller only. Participants (FR13) see the onboarding on their
+      // dashboard, but one checklist nagging four people every morning is how a team learns to
+      // ignore the bell.
+      const board = this.onboarding
+        // `system_admin` so no row is filtered out: the job then sends each one only to its own
+        // seller, which is narrower than what any human with this actor could read.
+        ? await this.onboarding.list({ userId: 'cron', role: 'system_admin', employeeId: null }).catch(() => null)
+        : null;
+      const open = remindable(board?.items ?? []);
+      const empIds = [...new Set(open.map((i) => i.employeeId).filter(Boolean) as string[])];
+      const users = empIds.length
+        ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, userId: true } }).catch(() => [])
+        : [];
+      const userOf = new Map(users.map((e) => [e.id, e.userId]));
+
       let obSent = 0;
-      for (const ob of obs) {
-        if (!ob.employeeId) continue;
-        const emp = await this.prisma.employee.findUnique({ where: { id: ob.employeeId }, select: { userId: true } });
-        if (!emp?.userId) continue;
-        const items = ob.items as unknown as { done: boolean }[];
-        const done = items.filter((i) => i.done).length;
-        const ag = await this.prisma.agency.findUnique({ where: { id: ob.agencyId }, select: { name: true } });
-        await this.createInApp(emp.userId, `📋 Onboarding: ${ag?.name ?? ''} (${done}/${items.length})`, 'Complete the remaining onboarding checklist items.', 'onboarding_reminder', '/onboarding').catch(() => {});
+      for (const msg of reminders(open, userOf)) {
+        await this.createInApp(msg.userId, msg.title, msg.body, 'onboarding_reminder', '/onboarding').catch(() => {});
         obSent++;
       }
-      this.logger.log(`09:00 focus/onboarding: focus ${focusSent}, onboarding ${obSent}`);
-    } catch (e) { this.logger.error(`09:00 focus/onboarding: ${(e as Error).message}`); }
+      // Counted, not hidden: an onboarding with no seller has nobody to remind, and the only way
+      // anyone finds out is this number.
+      this.logger.log(`09:00 focus/onboarding: focus ${focusSent}, onboarding ${obSent} of ${open.length} open (${unassigned(open)} with no seller)`);
+    } catch (e) { this.logger.error(`09:00 focus/onboarding: ${describeError(e)}`); }
   }
 
   @Cron('0 18 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async dailySummaryCron() {
-    if (!(await notifEnabled(this.prisma, 'notif_summary'))) return;
-    if (this.config.get('DAILY_SUMMARY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('notif_summary'))) return;
     try {
       const r = await this.dailyAdminSummary();
       this.logger.log(`18:00 summary: LINE ${r.line} · email ${r.email} · in-app ${r.inApp}`);
-    } catch (e) { this.logger.error(`18:00: ${(e as Error).message}`); }
+    } catch (e) { this.logger.error(`18:00: ${describeError(e)}`); }
   }
 
   @Cron('0 19 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async tomorrowReminderCron() {
-    if (!(await notifEnabled(this.prisma, 'notif_tomorrow'))) return;
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('notif_tomorrow'))) return;
     try {
       const r = await this.notifyTomorrowSchedule();
       this.logger.log(`19:00 tomorrow: ${r.results.filter(x => x.sent).length}/${r.results.length}`);
-    } catch (e) { this.logger.error(`19:00: ${(e as Error).message}`); }
+    } catch (e) { this.logger.error(`19:00: ${describeError(e)}`); }
   }
 
   // 19:30 — เตือนเซลที่พรุ่งนี้มีแผน < 3 ให้จัดตารางเพิ่ม
   @Cron('30 19 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async underplannedCron() {
-    if (!(await notifEnabled(this.prisma, 'notif_underplanned'))) return;
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('notif_underplanned'))) return;
     try {
       const r = await this.notifyUnderplanned();
       this.logger.log(`19:30 tomorrow plans <3: reminded ${r.notified}`);
-    } catch (e) { this.logger.error(`19:30 underplanned: ${(e as Error).message}`); }
+    } catch (e) { this.logger.error(`19:30 underplanned: ${describeError(e)}`); }
   }
 
   @Cron('0 9 2 * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async lowPlanCron() {
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
-    try { await this.notifyLowPlanCount(); } catch (e) { this.logger.error(`low-plan: ${(e as Error).message}`); }
+    if (!(await this.switchOn('monthly_low_plan'))) return;
+    try { await this.notifyLowPlanCount(); } catch (e) { this.logger.error(`low-plan: ${describeError(e)}`); }
   }
 }

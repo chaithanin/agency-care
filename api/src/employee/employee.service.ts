@@ -1,15 +1,67 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import * as argon2 from 'argon2';
+import { EmployeePosition, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { CreateEmployeeDto, UpdateEmployeeDto } from './dto/employee.dto';
+
+/**
+ * A `position` query turned into a where-clause, or nothing at all.
+ *
+ * `GET /employees?position=closer` has been sent by the Add Agency form since it was written, and
+ * `list()` took no query parameter — so it was ignored in silence and the Closer dropdown was really
+ * the whole staff list. A param an endpoint quietly drops is worse than one it rejects, because the
+ * screen looks plausible. Accepts a comma list for a picker that wants more than one.
+ *
+ * Unknown values are passed through to the filter rather than mapped: they then match nothing, which
+ * is the honest answer to "give me the people whose position is X" when there are none.
+ */
+/**
+ * "Not linked to LINE" is NULL, never an empty string (2026-10-11).
+ *
+ * The employee form sends `lineUserId: ''` when the field is left blank, and it was written
+ * through verbatim - `teamId` was normalised right beside it and this was not. Eight staff rows
+ * ended up holding `''`, and the rich-menu reconcile counted each of them as a malformed id,
+ * warning about the same eight every 30 minutes for days:
+ *
+ *   rich menu reconcile: skipped 8 record(s) whose LINE id is blank or malformed
+ *     - 10791, 10813, 10817, 10822, 10825, Agent Ploy, Osman, test
+ *
+ * `partitionLineUserIds` treats NULL as "nobody to link" and silently ignores it, which is the
+ * right answer for somebody who has simply not linked LINE yet. An empty string is a different
+ * thing to the database and a different thing to that function, but it means exactly the same to
+ * a person - so it is normalised here, at the one place the value is written.
+ *
+ * Trimmed as well, because "  " reaches `partitionLineUserIds` as a non-null value and would be
+ * reported as malformed for the same reason.
+ */
+export function normaliseLineUserId<T>(v: T): T | null {
+  return typeof v === 'string' && v.trim() === '' ? null : v;
+}
+
+export function positionWhere(position?: string): Prisma.EmployeeWhereInput {
+  const asked = String(position ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!asked.length) return {};
+  const known = Object.values(EmployeePosition) as string[];
+  const values = asked.filter((v) => known.includes(v)) as EmployeePosition[];
+  /**
+   * Asked for positions, none of which exist. The honest answer is "nobody", not "everybody" —
+   * dropping the filter is how the ignored parameter behaved, and it is the reason the Closer
+   * dropdown was silently the whole staff list. The value also cannot simply be passed through:
+   * `position` is an enum column, and Prisma rejects a value outside it at RUNTIME, which would
+   * turn a harmless typo in a query string into a 500.
+   */
+  if (!values.length) return { id: { in: [] } };
+  return { position: { in: values } };
+}
 
 @Injectable()
 export class EmployeeService {
   constructor(private prisma: PrismaService, private audit: AuditService) {}
 
-  list() {
+  list(position?: string) {
     return this.prisma.employee.findMany({
+      where: positionWhere(position),
       orderBy: { code: 'asc' },
       include: {
         user: { select: { email: true, role: true, isActive: true, photoUrl: true } },
@@ -23,10 +75,18 @@ export class EmployeeService {
   /**
    * Minimal roster for name resolution + assignment pickers — id/name/code only.
    * Safe for any authenticated user (no email/role/status), unlike the full list().
+   *
+   * `position` narrows it ('closer', or 'sales,closer' for a picker that wants both). It adds a
+   * FILTER, not a field: the position itself is never returned, so this endpoint still shows an
+   * external agency login exactly what it showed before — names and codes (owner's choice (ก),
+   * 2026-10-07). Pickers that used to fetch the manager-only full list to filter client-side now ask
+   * for the slice they want instead, which is why a salesperson's Closer and Seller dropdowns were
+   * empty: the full list answers 403 to everyone but admin/closer/manager.
    */
-  options() {
+  options(position?: string) {
     return this.prisma.employee.findMany({
-      where: { isActive: true }, // exclude resigned/disabled staff (matches the Disable button)
+      // exclude resigned/disabled staff (matches the Disable button)
+      where: { isActive: true, ...positionWhere(position) },
       orderBy: { code: 'asc' },
       select: { id: true, name: true, code: true },
     });
@@ -140,7 +200,7 @@ export class EmployeeService {
         name: dto.name,
         phone: dto.phone,
         zone: dto.zone,
-        lineUserId: dto.lineUserId,
+        lineUserId: normaliseLineUserId(dto.lineUserId),
         ...(dto.position ? { position: dto.position } : {}),
         userId,
       },
@@ -189,10 +249,11 @@ export class EmployeeService {
       await this.prisma.user.update({ where: { id: nameSyncUserId }, data: { name: rest.name } });
     }
 
-    // teamId '' -> null
+    // teamId and lineUserId: '' -> null (see normaliseLineUserId for why the second one matters)
     const data = {
       ...rest,
       teamId: dto.teamId === '' ? null : dto.teamId,
+      ...(dto.lineUserId !== undefined ? { lineUserId: normaliseLineUserId(dto.lineUserId) } : {}),
       ...(resolvedUserId !== undefined ? { userId: resolvedUserId } : {}),
     };
     return this.prisma.employee.update({ where: { id }, data });

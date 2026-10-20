@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Logger,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -12,7 +13,10 @@ import { isPlanExemptPosition, isSupportManagerPosition } from '../common/positi
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
-import { templateFor, NEXT_ACTIONS, platformsFor } from './visit-workflow.service';
+import { templateFor, NEXT_ACTIONS, platformsFor, settleTerminalStatus, isReportGatedTemplate, requiresOutcome } from './visit-workflow.service';
+import { dayKey, dayOffError, dayOffIndex, isOffOn } from '../staff-schedule/day-off.rules';
+import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
+import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager } from './visit-access';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -28,6 +32,7 @@ function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number):
 
 @Injectable()
 export class VisitService {
+  private readonly logger = new Logger(VisitService.name);
   constructor(
     private prisma: PrismaService,
     private config: ConfigService,
@@ -48,6 +53,27 @@ export class VisitService {
     const emp = await this.prisma.employee.findUnique({ where: { userId } });
     if (!emp) throw new ForbiddenException('This account is not linked to a sales employee');
     return emp;
+  }
+
+  /**
+   * The actor an access decision is made on: the PERMANENT role, plus the employee id the scoped
+   * rules compare against.
+   *
+   * The employee id is resolved from the DATABASE rather than taken from the token. The token
+   * declares `employeeId` optional and a user whose link was created after their last sign-in has
+   * none in it, so trusting the token alone would refuse them their own visits. It is looked up only
+   * when a scoped role actually needs it: management never does, and an admin has commonly no
+   * employee record at all — which is exactly how the old `activeRole === 'sales'` path could throw
+   * for an admin viewing as sales.
+   */
+  private async visitActor(user: RequestUser): Promise<{ role: string; employeeId: string | null }> {
+    const role = user.role;
+    if (isExternalRole(role) || isVisitManager(role)) return { role, employeeId: null };
+    if (user.employeeId) return { role, employeeId: user.employeeId };
+    const emp = await this.prisma.employee
+      .findFirst({ where: { userId: user.id }, select: { id: true } })
+      .catch(() => null);
+    return { role, employeeId: emp?.id ?? null };
   }
 
   // manager/admin ทำ check-in/checkout/complete แทนได้ (role switcher เป็น UI-only ใช้ role ถาวรด้วย)
@@ -88,10 +114,45 @@ export class VisitService {
   }
 
   // ---- Visit Plans ----
+  /**
+   * Refuse to put work on somebody's day off (AC-07).
+   *
+   * One query for every date the caller asked for, so a recurring plan over three months costs the
+   * same as a single one. It throws rather than skipping the blocked dates: silently creating 11 of
+   * 12 plans would look like success and leave a gap nobody is told about.
+   */
+  private async assertNotOnDayOff(employeeId: string, dates: Date[], employeeName?: string) {
+    const keys = [...new Set(dates.map((d) => dayKey(d)).filter(Boolean))];
+    if (!keys.length) return;
+    /**
+     * The whole lookup is guarded, not just the promise: a query that rejects and a schedule table
+     * that cannot be reached at all are the same thing to a caller, and the rule is the same for
+     * both - do not block real work because the schedule could not be read. Failing closed here
+     * would stop every plan in the product the moment one table hiccuped.
+     *
+     * The refusal below is deliberately OUTSIDE this guard, so a genuine day off still throws.
+     */
+    let rows: { employeeId: string; date: Date; type: string }[] = [];
+    try {
+      rows = await this.prisma.staffSchedule.findMany({
+        where: { employeeId, type: 'day_off', date: { in: keys.map((k) => new Date(`${k}T00:00:00.000Z`)) } },
+        select: { employeeId: true, date: true, type: true },
+      });
+    } catch {
+      return;
+    }
+    if (!rows.length) return;
+    const index = dayOffIndex(rows);
+    const hit = keys.filter((k) => isOffOn(index, employeeId, k));
+    if (!hit.length) return;
+    throw new BadRequestException(dayOffError(employeeName ?? '', hit));
+  }
+
   async createPlan(dto: CreatePlanDto, user: RequestUser) {
-    // Sales can only create a plan for themselves — the submitted employeeId is never trusted for
-    // this role (same self-scope pattern as listPlans()/getPlan()/buildRoleFilter() below).
-    if (user.activeRole === 'sales') {
+    // Someone scoped to their own work can only create a plan for themselves — the submitted
+    // employeeId is never trusted for them. A manager or closer may create one for anybody,
+    // including somebody on another team, whatever their role switcher currently says.
+    if (isSelfScoped({ role: user.role, employeeId: user.employeeId })) {
       const emp = await this.requireEmployee(user.id);
       dto.employeeId = emp.id;
     }
@@ -122,6 +183,8 @@ export class VisitService {
     };
 
     if (!dto.isRecurring || !dto.recurringFreq || !dto.recurringUntil) {
+      // AC-07 - checked before the write, so a blocked plan leaves nothing behind.
+      await this.assertNotOnDayOff(dto.employeeId, [new Date(dto.planDate)], employee.name);
       const plan = await this.prisma.visitPlan.create({
         data: { ...baseData, planDate: new Date(dto.planDate) },
       });
@@ -140,6 +203,12 @@ export class VisitService {
       else cur.setMonth(cur.getMonth() + 1); // monthly
     }
 
+    /**
+     * AC-07 - every date in the series is checked, and ONE of them being a day off refuses the whole
+     * request. Creating the other eleven would be a silent gap in a recurring plan, which is worse
+     * than being told to pick different dates.
+     */
+    await this.assertNotOnDayOff(dto.employeeId, dates, employee.name);
     await this.prisma.visitPlan.createMany({
       data: dates.map((d) => ({ ...baseData, planDate: d })),
       skipDuplicates: true,
@@ -165,6 +234,9 @@ export class VisitService {
     const dateStr = dto.planDate || (dto as { date?: string }).date;
     const planDate = dateStr ? new Date(dateStr) : new Date(NaN);
     if (isNaN(planDate.getTime())) throw new BadRequestException('Please provide a valid date');
+    // AC-07 - one date, many agencies: if the seller is off, none of them are created.
+    const who = await this.prisma.employee.findUnique({ where: { id: dto.employeeId }, select: { name: true } }).catch(() => null);
+    await this.assertNotOnDayOff(dto.employeeId, [planDate], who?.name ?? undefined);
     const result = await this.prisma.visitPlan.createMany({
       data: dto.agencyIds.map((agencyId) => ({
         agencyId,
@@ -183,21 +255,47 @@ export class VisitService {
     return { created: result.count, pendingWarning };
   }
 
-  // list ตามช่วงวัน/เซลส์ — admin เห็นหมด, sales เห็นเฉพาะตัวเอง
-  async listPlans(user: RequestUser, params: { date?: string; from?: string; to?: string; employeeId?: string; actionType?: string; status?: string }) {
+  // list ตามช่วงวัน/เซลส์ — admin/manager/closer เห็นหมด, sales เห็นเฉพาะตัวเอง
+  async listPlans(user: RequestUser, params: { date?: string; from?: string; to?: string; employeeId?: string; employeeIds?: string[]; actionType?: string; status?: string }) {
     const where: Prisma.VisitPlanWhereInput = {};
 
-    if (user.activeRole === 'sales') {
+    /**
+     * Who sees whose plans (owner's decision, 2026-10-05).
+     *
+     * A salesperson sees their own, and a list of ids cannot widen that.
+     *
+     * A CLOSER NOW SEES EVERY PLAN, like a manager. Until today a closer was held to their own team
+     * unless they named a single person — except the single-person branch never actually applied the
+     * team restriction, so the comment there and the behaviour disagreed, and the behaviour was the
+     * looser of the two. The owner was asked which was right and answered that closers and managers
+     * must see all deals and search any seller's, so the team restriction is gone rather than the
+     * leak being closed. This widens what a closer sees; it is deliberate.
+     */
+    const manyIds = (params.employeeIds ?? []).filter(Boolean);
+    const seesEveryone = !isSelfScoped({ role: user.role, employeeId: user.employeeId });
+
+    /**
+     * "This person's visits" means the ones they own AND the ones they attended (owner, 2026-10-05).
+     *
+     * A visit attended by two people is one visit that appears in two people's reports, so asking
+     * for a person's plans has to return both kinds. It is a filter on whose list this is, not a
+     * count: the same plan can legitimately come back for two different people, and anything adding
+     * up a company total counts plans, not rows.
+     */
+    const ownedOrAttended = (ids: string[]): Prisma.VisitPlanWhereInput => ({
+      OR: [
+        { employeeId: ids.length === 1 ? ids[0] : { in: ids } },
+        { attendees: { some: { employeeId: { in: ids } } } },
+      ],
+    });
+
+    if (!seesEveryone) {
       const emp = await this.requireEmployee(user.id);
-      where.employeeId = emp.id;
-    } else if (user.activeRole === 'closer') {
-      // closer เห็นเฉพาะทีมตัวเอง (ถ้าไม่มีทีม → เฉพาะตัวเอง) — เจาะรายคนในทีมได้ผ่าน employeeId
-      const emp = await this.requireEmployee(user.id);
-      if (params.employeeId) where.employeeId = params.employeeId;
-      else if (emp.teamId) where.employee = { teamId: emp.teamId };
-      else where.employeeId = emp.id;
+      Object.assign(where, ownedOrAttended([emp.id]));
     } else if (params.employeeId) {
-      where.employeeId = params.employeeId;
+      Object.assign(where, ownedOrAttended([params.employeeId]));
+    } else if (manyIds.length) {
+      Object.assign(where, ownedOrAttended(manyIds));
     }
 
     if (params.date) {
@@ -216,6 +314,8 @@ export class VisitService {
       include: {
         agency: { select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, zone: true } },
         employee: { select: { id: true, code: true, name: true } },
+        // Who else was there (owner, 2026-10-05) — the list a visit appears in two reports because of.
+        attendees: { select: { employeeId: true, role: true, employee: { select: { id: true, name: true, code: true } } } },
         checkin: { select: { id: true, checkinAt: true, withinRadius: true, distanceMeters: true } },
         report: { select: { id: true, summary: true } },
       },
@@ -228,16 +328,26 @@ export class VisitService {
       include: {
         agency: true,
         employee: { select: { id: true, code: true, name: true } },
+        attendees: { select: { employeeId: true, role: true, employee: { select: { id: true, name: true, code: true } } } },
         checkin: { include: { photos: true } },
         report: true,
         workPhotos: { orderBy: { takenAt: 'asc' } },
       },
     });
     if (!plan) throw new NotFoundException('Visit plan not found');
-    if (user.activeRole === 'sales') {
-      const emp = await this.requireEmployee(user.id);
-      if (plan.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
-    }
+    /**
+     * One rule, in visit-access.ts, shared with the attachments panel so the two cannot drift —
+     * they already had, and the panel was answering 403 on plans this page opened.
+     *
+     * This check used to key off `activeRole`, so it applied only to someone *currently viewing as*
+     * sales. That is backwards twice over: a scoped user who switched their view stopped being
+     * scoped, and an admin viewing as sales fell into `requireEmployee`, which admins commonly have
+     * no record for. It now reads the PERMANENT role, which is this project's standing rule.
+     *
+     * Attendees are still admitted to read (owner, 2026-10-05): a visit that appears in someone's
+     * report and refuses to open is worse than not listing it. Writing is checked in submitReport.
+     */
+    assertPlanRead(await this.visitActor(user), plan);
     return plan;
   }
 
@@ -365,6 +475,31 @@ export class VisitService {
     if (plan.status === 'cancelled' || plan.status === 'done') throw new BadRequestException('This plan is already finalized');
     const unable = !!plan.checkinSkippedReason;
     if (!unable && !plan.communicationType) throw new BadRequestException('Record the Call / Text activity first');
+    /**
+     * FR07 - the same hole, in the one action that can complete a Call / Text plan.
+     *
+     * Saving Next Action wrote `status: 'done'` after checking only that the activity had been
+     * recorded, so a Call / Text could be Completed with an empty report even though its stepper
+     * lists Report as a stage. The three fields are the Report step's own definition in
+     * `stepStates`, so the stage and the gate say the same thing.
+     *
+     * The unable path is exempt: it ends at `cancelled`, not Completed, and it carries its own
+     * recorded reason.
+     */
+    if (!unable) {
+      const missingReport = [
+        ...(plan.report?.summary?.trim() ? [] : ['Meeting Summary']),
+        ...(plan.report?.conversation?.trim() ? [] : ['Result / Next Action']),
+        ...(plan.report?.recipientName?.trim() ? [] : ['Recipient Name']),
+      ];
+      if (VisitService.REPORT_GATE_ON && missingReport.length) {
+        throw new BadRequestException({
+          code: 'REPORT_INCOMPLETE',
+          message: `Please complete the report first — missing: ${missingReport.join(', ')}`,
+          missing: missingReport,
+        });
+      }
+    }
 
     const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
@@ -395,7 +530,20 @@ export class VisitService {
     if (templateFor(plan) === 'call_appointment') {
       throw new BadRequestException('Call / Text can only progress through the guided workflow (record the Call / Text, report, next action, Cancel Plan, or Unable to Call / Text) — use those actions instead.');
     }
-    // (ยกเลิกเงื่อนไข check-in + photo — ปิดงานได้เลย)
+    /**
+     * FR07 - the generic status endpoint was the way round the report.
+     *
+     * The two guided templates are blocked above because it skips their whole workflow. For the
+     * other four it accepted `done` outright, which meant a meeting could be marked Completed with
+     * nothing written about it at all - the plainest possible breach of "a meeting cannot become
+     * Completed until its required report is submitted".
+     *
+     * Only `done` is gated. Cancelling, postponing and rescheduling are not completions, they carry
+     * their own reasons, and holding them for a report would trap work that is not going to happen.
+     */
+    if (dto.status === 'done' && isReportGatedTemplate(plan)) {
+      await this.assertReportComplete(plan.id);
+    }
     const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
       data: { status: dto.status, note: dto.note ?? plan.note },
@@ -488,7 +636,11 @@ export class VisitService {
         latitude: dto.latitude ?? null,
         longitude: dto.longitude ?? null,
         distanceMeters: dist,
-        withinRadius: gpsStatus === 'in_area' || gpsStatus === 'no_gps',
+        // FR22 (owner, 2026-10-17: "แยกเป็น รอตรวจ"): only a check-in whose distance was
+        // actually measured counts as inside the radius. A check-in with no coordinates — on
+        // either side — was never verified, and counting it as verified made the figure claim
+        // something nobody had checked.
+        withinRadius: gpsStatus === 'in_area',
         gpsStatus,
         accuracyMeters: dto.accuracy,
         isMockGps: dto.isMock ?? false,
@@ -504,13 +656,24 @@ export class VisitService {
     // completes — see setNextAction()). Its status stays `pending` through the workflow; the
     // check-in row's existence is what marks "checked in / on site". Every other template keeps
     // the original behavior (check-in = done).
-    if (templateFor(plan) !== 'routine_visit') {
+    /**
+     * FR07 - check-in is not the end of a meeting.
+     *
+     * It used to mark every template except Visit Agency `done` right here, so the plan read as
+     * Completed the moment somebody arrived, before a word of the report existed. The four
+     * report-gated templates now stay live and are settled by `settleTerminalStatus` once their
+     * report is in; Call / Text is finalised by its own Next Action action.
+     */
+    if (!isReportGatedTemplate(plan) && templateFor(plan) !== 'routine_visit') {
       await this.prisma.visitPlan.update({ where: { id: plan.id }, data: { status: 'done' } });
     }
     await this.auditPlan(user.id, 'update', plan.id, { changes: ['checkin'], gpsStatus, distanceMeters: dist, agencyId: plan.agencyId });
     this.realtime.emitChange('visits', { planId: plan.id, agencyId: plan.agencyId });
     const warn = gpsStatus === 'near' ? ' (⚠️ nearby, outside the accurate radius)'
-      : gpsStatus === 'out' ? ` (⚠️ over ${this.warnRadius} m away — flagged for manager review)` : '';
+      : gpsStatus === 'out' ? ` (⚠️ over ${this.warnRadius} m away — flagged for manager review)`
+      // FR22: say it at the moment it happens, so nobody is surprised later by a visit that did
+      // not count towards the check-in figure.
+      : gpsStatus === 'no_gps' ? ' (⚠️ no GPS — the position could not be checked, flagged for manager review)' : '';
     const mockWarn = dto.isMock ? ' ⚠️ Fake GPS signal detected' : '';
     const where = dist != null ? ` (${dist} m away)` : ' (no GPS)';
     return { ...checkin, message: `Check-in successful${where}${warn}${mockWarn}` };
@@ -531,7 +694,23 @@ export class VisitService {
     });
     if (!plan) throw new NotFoundException('Plan not found');
     // Conversation ผ่านได้ทั้งช่องใน report หรือมี ConversationLog อย่างน้อย 1 รายการ
-    const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: planId } }).catch(() => 0);
+    /**
+     * `null` means COULD NOT TELL, which is not the same as none (2026-10-06).
+     *
+     * This count feeds the mandatory report gate below, and the gate is a hard block:
+     * assertReportComplete throws REPORT_INCOMPLETE. Swallowing a failed count as 0 made the gate
+     * assert "missing: Conversation" at someone who had logged one, and no amount of further work
+     * would clear it — the only fix was for the database to come back.
+     *
+     * So an unreadable count fails OPEN on that one item. This gate is a data-quality check, not a
+     * security control; letting one report through unlogged is a smaller harm than refusing real
+     * work over a transient error. The warning is there so it is not silent either way.
+     */
+    const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: planId } })
+      .catch((e: unknown) => {
+        this.logger.warn(`report gate: could not count conversation logs for plan ${planId} — not holding the report for it (${(e as Error).message})`);
+        return null;
+      });
     // #routine-visit-redesign — Outcome is invisible/background for this template (never shown,
     // never required); the "Conversation" concept is relabeled to match the Report stage's new
     // "Result / Next Action" field. Every other template keeps the original 4-item gate unchanged.
@@ -541,8 +720,12 @@ export class VisitService {
     // Photo (กล้อง) + GPS (โลเคชั่น) ไม่บังคับแล้ว — เหลือเฉพาะฟิลด์เนื้อหา
     const items = [
       { key: 'summary', label: 'Meeting Summary', ok: !!plan.report?.summary?.trim() },
-      { key: 'conversation', label: guided ? 'Result / Next Action' : 'Conversation', ok: !!plan.report?.conversation?.trim() || convCount > 0 },
-      ...(guided ? [] : [{ key: 'result', label: 'Result (Outcome)', ok: !!plan.outcome }]),
+      // `convCount === null` is "could not tell", and the gate must not claim the requirement is
+      // unmet on the strength of a failed query.
+      { key: 'conversation', label: guided ? 'Result / Next Action' : 'Conversation', ok: !!plan.report?.conversation?.trim() || convCount === null || convCount > 0 },
+      // FR07 - only templates that HAVE an Outcome stage are asked for one. Training does not, and
+      // demanding a field its flow never shows would make a Training plan impossible to complete.
+      ...(requiresOutcome(plan) ? [{ key: 'result', label: 'Result (Outcome)', ok: !!plan.outcome }] : []),
       { key: 'nextAction', label: 'Next Action', ok: !!plan.nextActionType },
     ];
     const missing = items.filter((i) => !i.ok).map((i) => i.label);
@@ -597,8 +780,9 @@ export class VisitService {
       const guided = ['routine_visit', 'call_appointment'].includes(templateFor(p));
       if (!p.report?.summary?.trim()) missing.push('Meeting Summary');
       if (!p.report?.conversation?.trim() && !(convMap.get(p.id) ?? 0)) missing.push(guided ? 'Result / Next Action' : 'Conversation');
-      // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for the guided templates; never flagged.
-      if (!guided && !p.outcome) missing.push('Result');
+      // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for the guided
+      // templates; never flagged. FR07 — nor for Training, which has no Outcome stage at all.
+      if (requiresOutcome(p) && !p.outcome) missing.push('Result');
       if (!p.nextActionType) missing.push('Next Action');
       // Photo/GPS ไม่บังคับแล้ว
       if (missing.length) pending.push({ planId: p.id, agency: p.agency.name, planDate: p.planDate, missing });
@@ -780,17 +964,21 @@ export class VisitService {
     }
     const now = new Date();
     const minutes = Math.max(1, Math.round((now.getTime() - checkin.checkinAt.getTime()) / 60000));
-    return this.prisma.visitCheckin.update({
+    const row = await this.prisma.visitCheckin.update({
       where: { id: checkinId },
       data: { checkOutAt: now, durationMinutes: minutes },
     });
+    // Check-out can be the step that finishes a Visit Agency plan — when Next Action was saved
+    // first. Before this, that order left the plan at `pending` with nothing to move it.
+    await settleTerminalStatus(this.prisma, checkin.visitPlanId, this.logger);
+    return row;
   }
 
   async getPlanById(id: string) {
     return this.prisma.visitPlan.findUnique({ where: { id }, select: { id: true, agencyId: true, employeeId: true } });
   }
 
-  async sendThankYouReminder(planId: string, employeeId: string, agencyId: string, line: { pushText: (to: string, text: string) => Promise<boolean>; enabled: boolean }) {
+  async sendThankYouReminder(planId: string, employeeId: string, agencyId: string, line: { pushTextFor: (key: string, to: string, text: string) => Promise<boolean>; enabled: boolean }) {
     const [emp, agency] = await Promise.all([
       this.prisma.employee.findUnique({ where: { id: employeeId }, select: { name: true, lineUserId: true } }),
       this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true, ownerName: true, managerName: true, phone: true } }),
@@ -806,7 +994,7 @@ export class VisitService {
       `หากมีข้อสงสัยหรือต้องการข้อมูลเพิ่มเติม`,
       `ติดต่อได้เลยครับ 🙏`,
     ].join('\n');
-    if (line.enabled) await line.pushText(emp.lineUserId, text);
+    if (line.enabled) await line.pushTextFor('visit_checkout_thanks', emp.lineUserId, text);
   }
 
   // ---- Smart Replacement — หาร้านทดแทนใกล้เคียงเมื่อ reschedule ─────────
@@ -1006,6 +1194,21 @@ export class VisitService {
   // ---- Report ----
   async submitReport(user: RequestUser, planId: string, dto: ReportDto) {
     const plan = await this.getPlan(user, planId);
+    /**
+     * Attending a visit lets you read it, not write its report (owner, 2026-10-05). getPlan now
+     * admits attendees so the visit opens from their own report; the write stays with the
+     * salesperson whose visit it is, and with management.
+     *
+     * Decided on the PERMANENT role: a manager or closer who had switched their view to "sales"
+     * used to be refused the report of a visit that was not theirs, which is the opposite of what
+     * the owner asked for — they may bring in somebody from another team to do the report.
+     */
+    if (isSelfScoped({ role: user.role, employeeId: user.employeeId })) {
+      const emp = await this.requireEmployee(user.id);
+      if (plan.employeeId !== emp.id) {
+        throw new ForbiddenException('You attended this visit, but its report belongs to the salesperson who made it');
+      }
+    }
     // #routine-visit-redesign — Report completeness is evaluated here, at save time, instead of
     // at checkout. Discussion/Summary and "Result / Next Action" (stored in the existing
     // `conversation` column, relabeled on the frontend) are the two mandatory fields. Other
@@ -1041,11 +1244,34 @@ export class VisitService {
       nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : undefined,
       recipientName: dto.recipientName, // #call-text-redesign
     };
-    return this.prisma.visitReport.upsert({
+    const saved = await this.prisma.visitReport.upsert({
       where: { visitPlanId: plan.id },
       create: { visitPlanId: plan.id, ...data },
       update: data,
     });
+
+    /**
+     * Who else was there (owner, 2026-10-05). Only touched when the report actually carries the
+     * field — a report saved by anything that does not know about attendees must not silently
+     * clear a list somebody filled in.
+     */
+    if (dto.attendees !== undefined) {
+      const rows = normaliseAttendees(dto.attendees, plan.employeeId);
+      const tooMany = attendeeCountError(rows);
+      if (tooMany) throw new BadRequestException(tooMany);
+      // Replace the set wholesale: the form submits who was there, not a diff.
+      await this.prisma.visitAttendee.deleteMany({ where: { visitPlanId: plan.id } });
+      if (rows.length) {
+        await this.prisma.visitAttendee.createMany({
+          data: rows.map((r) => ({ visitPlanId: plan.id, employeeId: r.employeeId, role: r.role, addedById: user.id })),
+          skipDuplicates: true,
+        });
+      }
+    }
+    // The Report step is the other one that can be last — a plan checked out and given a Next
+    // Action is finished the moment its summary and result are saved.
+    await settleTerminalStatus(this.prisma, plan.id, this.logger);
+    return saved;
   }
 
   // ---- Site Visit Report Dashboard ----
@@ -1058,7 +1284,7 @@ export class VisitService {
     const plans = await this.prisma.visitPlan.findMany({
       where: { planDate, ...roleFilter },
       include: {
-        checkin: { select: { withinRadius: true, photos: { select: { id: true } } } },
+        checkin: { select: { withinRadius: true, gpsStatus: true, photos: { select: { id: true } } } },
       },
     });
 
@@ -1070,6 +1296,9 @@ export class VisitService {
       overdue: plans.filter((p) => ACTIVE.includes(p.status) && p.status !== 'confirmed').length,
       cancelled: plans.filter((p) => p.status === 'cancelled').length,
       checkinSuccess: plans.filter((p) => p.checkin?.withinRadius).length,
+      // FR22: counted separately rather than folded into either side. These are real visits whose
+      // position nobody can confirm, which is a thing for a manager to look at, not a failure.
+      checkinNeedsReview: plans.filter((p) => p.checkin && p.checkin.gpsStatus === 'no_gps').length,
       photosUploaded: plans.reduce((s, p) => s + (p.checkin?.photos.length ?? 0), 0),
     };
   }
@@ -1148,7 +1377,7 @@ export class VisitService {
         checkin: {
           select: {
             id: true, checkinAt: true, checkOutAt: true, durationMinutes: true,
-            withinRadius: true, distanceMeters: true, latitude: true, longitude: true,
+            withinRadius: true, gpsStatus: true, distanceMeters: true, latitude: true, longitude: true,
             contactName: true, contactPosition: true, contactPhone: true,
             photos: { select: { id: true, url: true, phase: true, takenAt: true } },
           },
@@ -1235,7 +1464,11 @@ export class VisitService {
       if (params.to) f.lte = new Date(params.to);
       if (Object.keys(f).length) where.apptDate = f;
     }
-    if (params.agencyId) where.agencyId = params.agencyId;
+    // This is the agency site-visit report: only old-form agency appointments belong in it. A gallery
+    // appointment becomes an office visit when the customer arrives, and a Direct Customer one has no
+    // agency at all — the report page reads `agency.code` on every row.
+    where.meetingMode = null;
+    where.agencyId = params.agencyId ? params.agencyId : { not: null };
 
     const appts = await this.prisma.appointment.findMany({
       where,
@@ -1335,7 +1568,7 @@ export class VisitService {
   }
 
   private async buildRoleFilter(user: RequestUser): Promise<Prisma.VisitPlanWhereInput> {
-    if (user.activeRole === 'sales') {
+    if (isSelfScoped({ role: user.role, employeeId: user.employeeId })) {
       const emp = await this.requireEmployee(user.id);
       return { employeeId: emp.id };
     }

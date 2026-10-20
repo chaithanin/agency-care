@@ -1,8 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
-import { ChannelSet, channelList, resolveChannels, unavailableChannels } from './channels';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
+import { ChannelSet, applicablePref, canManageNotifications, channelList, resolveChannels, unavailableChannels } from './channels';
 import { EVENT_KEYS, GROUP_LABELS, NOTIFICATION_EVENTS } from './events';
 
 const cuid = () => `c${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
@@ -15,6 +16,7 @@ export class OutboxService {
     private prisma: PrismaService,
     private notif: NotificationService,
     private line: LineService,
+    private gate: NotificationGate,
   ) {}
 
   /**
@@ -32,15 +34,25 @@ export class OutboxService {
     link?: string;
   }): Promise<{ deduped: boolean; channels: string[] }> {
     if (!EVENT_KEYS.has(input.eventKey)) return { deduped: false, channels: [] };
+    // switched off for everyone on the Notification Center page → nothing is claimed or sent
+    if (!(await this.gate.isOn(input.eventKey))) return { deduped: false, channels: [] };
 
     // claim the (event, user, ref) slot — ON CONFLICT DO NOTHING is the dedup
     const id = cuid();
+    // A FAILED insert is not a dedup. This used to be `.catch(() => 0)`, and 0 rows is exactly what
+    // ON CONFLICT DO NOTHING returns for a genuine duplicate — so a database error was reported as
+    // "already queued/sent", the notification was dropped, and nothing logged it: the error never
+    // reached emit(), which only counts rejections. Failure and duplication are now told apart.
     const claimed = await this.prisma.$executeRawUnsafe(
       `INSERT INTO "notification_outbox" ("id","event_key","target_user_id","ref_id","title","body","link")
        VALUES ($1,$2,$3,$4,$5,$6,$7)
        ON CONFLICT ("event_key","target_user_id","ref_id") DO NOTHING`,
       id, input.eventKey, input.targetUserId, input.refId, input.title, input.body, input.link ?? null,
-    ).catch(() => 0);
+    ).catch((e: unknown) => {
+      this.logger.warn(`outbox claim failed for ${input.eventKey}/${input.refId} -> ${input.targetUserId}: ${e instanceof Error ? e.message : String(e)}`);
+      return null;   // null = could not tell, distinct from 0 = already there
+    });
+    if (claimed === null) throw new Error(`could not queue ${input.eventKey} for ${input.targetUserId}`);
     if (!claimed) return { deduped: true, channels: [] }; // already queued/sent
 
     const chosen = await this.effectiveChannels(input.eventKey, input.targetUserId);
@@ -51,7 +63,7 @@ export class OutboxService {
     // dispatch
     const target = await this.prisma.user.findUnique({ where: { id: input.targetUserId }, select: { email: true, employee: { select: { lineUserId: true } } } });
     let systemSent = false, lineSent = false, emailSent = false;
-    if (chosen.system) {
+    if (chosen.system && (await this.gate.channelOn('in_app'))) {
       await this.prisma.inAppNotification.create({
         data: { userId: input.targetUserId, title: input.title, body: input.body, type: input.eventKey, link: input.link ?? null },
       }).then(() => { systemSent = true; }).catch(() => {});
@@ -114,8 +126,9 @@ export class OutboxService {
       ? { system: event.defaultSystem, line: event.defaultLine, email: event.defaultEmail }
       : { system: true, line: false, email: false };
 
+    const own = applicablePref(pref, user?.role); // only admins / super admins choose for themselves
     return resolveChannels({
-      userPref: pref ? { system: pref.system, line: pref.line, email: pref.email } : null,
+      userPref: own ? { system: own.system, line: own.line, email: own.email } : null,
       roleDefault: roleDefault ? { system: roleDefault.system, line: roleDefault.line, email: roleDefault.email } : null,
       eventDefault,
       canLine: !!user?.employee?.lineUserId,
@@ -135,11 +148,13 @@ export class OutboxService {
     const canLine = !!user?.employee?.lineUserId;
     const canEmail = !!user?.email;
 
-    const pMap = new Map(prefs.map((p) => [p.eventKey, p]));
+    const canEdit = canManageNotifications(user?.role);
+    // someone who may not choose sees what they actually receive — their old saved choices do not apply
+    const pMap = new Map(canEdit ? prefs.map((p) => [p.eventKey, p]) : []);
     const rMap = new Map(roleDefaults.map((r) => [r.eventKey, r]));
 
     return {
-      canLine, canEmail,
+      canLine, canEmail, canEdit,
       groups: GROUP_LABELS,
       events: events.map((e) => {
         const pref = pMap.get(e.id);
@@ -158,7 +173,10 @@ export class OutboxService {
     };
   }
 
-  async setUserPref(userId: string, eventKey: string, channels: ChannelSet) {
+  async setUserPref(userId: string, role: string | undefined, eventKey: string, channels: ChannelSet) {
+    if (!canManageNotifications(role)) {
+      throw new ForbiddenException('Notifications are set by the company. Ask an administrator if one should change.');
+    }
     if (!EVENT_KEYS.has(eventKey)) return { ok: false };
     await this.prisma.notificationUserPref.upsert({
       where: { userId_eventKey: { userId, eventKey } },

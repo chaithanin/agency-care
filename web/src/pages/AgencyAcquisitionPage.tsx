@@ -22,6 +22,7 @@ import { useDraft } from '../hooks/useDraft';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { formatDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
+import { businessToday } from '../utils/today';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTip,
   FunnelChart, Funnel, LabelList, ResponsiveContainer,
@@ -117,6 +118,8 @@ const TERMINAL = ['not_qualified', 'rejected'];
 
 /** Every pipeline status, in order. Colors and labels come from statusColor / statusLabel (UX-009). */
 const ALL_STATUSES = [...STEPS.map((s) => s.key), ...TERMINAL];
+/** The History view sits past the last real step, so it can never be mistaken for one. */
+const HISTORY_STEP = 99;
 
 const SOURCES = ['Walk-in', 'Referral', 'Facebook', 'Event', 'Website', 'LINE', 'Other'];
 const CONTACT_RESULTS = [
@@ -178,6 +181,9 @@ export default function AgencyAcquisitionPage() {
   const [dash, setDash] = useState<DashData | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [search, setSearch] = useState('');
+  // Date range over when the lead was recorded (owner, 2026-10-02).
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<Lead | null>(null);
@@ -211,16 +217,72 @@ export default function AgencyAcquisitionPage() {
   };
 
   const searchWords = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const fromAt = /^\d{4}-\d{2}-\d{2}$/.test(from) ? new Date(`${from}T00:00:00.000Z`) : null;
+  const toAt = /^\d{4}-\d{2}-\d{2}$/.test(to) ? new Date(new Date(`${to}T00:00:00.000Z`).getTime() + 86400000) : null;
   const filteredLeads = leads.filter(l => {
     const matchStatus = filterStatus === 'all' || l.status === filterStatus;
-    // Multi-word search (every word must match) across all fields
+    /*
+     * Search inside the workflow, not only over the lead (owner, 2026-10-05).
+     *
+     * The box used to look at the name, the contact, the phone and the top-level notes. Everything
+     * people actually write as they work a lead — what was said on a call, what the site visit
+     * found, why it was approved or rejected, what the training covered — lives in the fourteen
+     * steps and was unsearchable, so a lead could only be found by something typed on day one.
+     *
+     * Every word still has to match somewhere, as before.
+     */
     const hay = [
-      l.agencyName, l.contactPerson, l.phone, l.email, l.source, l.notes, l.status,
-      l.assignedTo?.name,
+      l.agencyName, l.contactPerson, l.phone, l.email, l.province, l.facebook, l.website,
+      l.source, l.notes, l.status, l.assignedTo?.name, l.recordedBy?.name,
+      // Step 2-3 · qualifying
+      l.qualResult, l.qualPropertyType, l.qualServiceArea, l.qualNotes,
+      // Step 6-7 · evaluation and approval
+      l.evalNotes, l.approvalDecision, l.approvalNotes, l.rejectReason,
+      // Step 8-9 · agreement
+      l.agreementNo,
+      // Step 11 · training
+      l.trainingTopics, l.trainingTrainer,
+      // Step 14 · first sale
+      l.firstSaleProject,
+      // The repeating entries under each step
+      ...(l.contacts ?? []).flatMap((c) => [c.result, c.contactedBy, c.notes]),
+      ...(l.appointments ?? []).flatMap((a) => [a.type, a.location, a.attendees, a.notes]),
+      ...(l.siteVisits ?? []).map((v) => v.report),
+      ...(l.marketingItems ?? []).flatMap((m) => [m.type, m.notes]),
     ].filter(Boolean).join(' ').toLowerCase();
     const matchSearch = !searchWords.length || searchWords.every(w => hay.includes(w));
-    return matchStatus && matchSearch;
+    // Recorded between these dates; the last day counts in full.
+    const at = l.createdAt ? new Date(l.createdAt) : null;
+    const matchDate = (!fromAt && !toAt) || (!!at && (!fromAt || at >= fromAt) && (!toAt || at < toAt));
+    return matchStatus && matchSearch && matchDate;
   });
+
+  const anyFilter = !!search.trim() || filterStatus !== 'all' || !!fromAt || !!toAt;
+  const clearFilters = () => { setSearch(''); setFilterStatus('all'); setFrom(''); setTo(''); };
+
+  /**
+   * The Dashboard's figures (owner, 2026-10-02). With no filter they are the server's, exactly as
+   * before. With a filter they are recomputed from the leads on screen, so the three tabs always
+   * agree — a dashboard that ignored the filter next to a list that honoured it is how people end up
+   * quoting two different numbers for the same question.
+   */
+  const shownDash: DashData | null = !anyFilter ? dash : (() => {
+    const byStatus: Record<string, number> = {};
+    const monthly: Record<string, number> = {};
+    for (const l of filteredLeads) {
+      byStatus[l.status] = (byStatus[l.status] ?? 0) + 1;
+      const m = (l.createdAt ?? '').slice(0, 7);
+      if (m) monthly[m] = (monthly[m] ?? 0) + 1;
+    }
+    const active = filteredLeads.filter((l) => l.status === 'active_agency').length;
+    return {
+      total: filteredLeads.length,
+      active,
+      convRate: filteredLeads.length ? Math.round((active / filteredLeads.length) * 100) : 0,
+      byStatus,
+      monthly,
+    };
+  })();
 
   return (
     <Box sx={{ p: 3 }}>
@@ -233,6 +295,30 @@ export default function AgencyAcquisitionPage() {
         <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>
           + New Lead
         </Button>
+      </Stack>
+
+      {/* One filter bar for every tab (owner, 2026-10-02 — search used to work on the List only). */}
+      <Stack direction="row" spacing={1.5} mb={2} flexWrap="wrap" alignItems="center" useFlexGap>
+        <TextField
+          size="small" placeholder="Search agency, contact, phone — or anything written in the steps"
+          value={search} onChange={e => setSearch(e.target.value)}
+          sx={{ width: 260 }}
+        />
+        <TextField select size="small" value={filterStatus} onChange={e => setFilterStatus(e.target.value)} sx={{ minWidth: 160 }}>
+          <MenuItem value="all">All Statuses</MenuItem>
+          {ALL_STATUSES.map((k) => (
+            <MenuItem key={k} value={k}>{statusLabel(k)}</MenuItem>
+          ))}
+        </TextField>
+        <TextField size="small" type="date" label="Recorded from" value={from}
+          onChange={e => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
+        <TextField size="small" type="date" label="to" value={to}
+          onChange={e => setTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 150 }} />
+        {anyFilter && <Button size="small" onClick={clearFilters}>Clear</Button>}
+        <Box sx={{ flexGrow: 1 }} />
+        <Typography variant="body2" color="text.secondary">
+          {anyFilter ? `${filteredLeads.length} of ${leads.length} leads` : `${leads.length} leads`}
+        </Typography>
       </Stack>
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
@@ -249,28 +335,17 @@ export default function AgencyAcquisitionPage() {
         <>
           {/* ── Dashboard Tab ── */}
           <Box hidden={tab !== 0}>
-            <DashboardView dash={dash} />
+            <DashboardView dash={shownDash} />
           </Box>
 
           {/* ── Pipeline Tab ── */}
           <Box hidden={tab !== 1}>
-            <PipelineView leads={leads} onSelect={openLead} onRefresh={load} />
+            <PipelineView leads={filteredLeads} onSelect={openLead} onRefresh={load} />
           </Box>
 
           {/* ── List Tab ── */}
           <Box hidden={tab !== 2}>
             <Stack direction="row" spacing={1.5} mb={2} flexWrap="wrap" alignItems="center">
-              <TextField
-                size="small" placeholder="Search Agency / Name / Phone"
-                value={search} onChange={e => setSearch(e.target.value)}
-                sx={{ width: 260 }}
-              />
-              <TextField select size="small" value={filterStatus} onChange={e => setFilterStatus(e.target.value)} sx={{ minWidth: 160 }}>
-                <MenuItem value="all">All Statuses</MenuItem>
-                {ALL_STATUSES.map((k) => (
-                  <MenuItem key={k} value={k}>{statusLabel(k)}</MenuItem>
-                ))}
-              </TextField>
               <ExportPdfButton
                 tableId="acquisition-table"
                 filename="agency-acquisition"
@@ -283,7 +358,7 @@ export default function AgencyAcquisitionPage() {
               </Typography>
             </Stack>
             <ListView leads={filteredLeads} onSelect={openLead}
-              filtered={leads.length > 0} onClear={() => { setSearch(''); setFilterStatus('all'); }}
+              filtered={leads.length > 0} onClear={clearFilters}
               onCreate={() => setCreateOpen(true)} />
           </Box>
         </>
@@ -693,6 +768,12 @@ function LeadDetailDrawer({ lead, employees, activeStep, setActiveStep, onClose,
               </StepButton>
             </Step>
           ))}
+          {/* Not a step of the workflow — a way to read all fourteen at once (owner, 2026-10-05). */}
+          <Step key="history" completed={false}>
+            <StepButton onClick={() => setActiveStep(HISTORY_STEP)}>
+              <Typography fontSize={10} noWrap fontWeight={activeStep === HISTORY_STEP ? 700 : 400}>History</Typography>
+            </StepButton>
+          </Step>
         </Stepper>
       </Box>
 
@@ -718,8 +799,73 @@ function LeadDetailDrawer({ lead, employees, activeStep, setActiveStep, onClose,
         {activeStep === 11 && <StepMarketing lead={lead} onRefresh={onRefresh} />}
         {activeStep === 12 && <StepFirstSale lead={lead} onRefresh={onRefresh} />}
         {activeStep === 13 && <StepActiveAgency lead={lead} />}
+        {activeStep === HISTORY_STEP && <LeadHistory lead={lead} />}
       </Box>
     </>
+  );
+}
+
+/**
+ * Everything that happened to this lead, in one dated list (owner, 2026-10-05).
+ *
+ * Until now the record of a lead was spread across fourteen step tabs: the calls under Contact, the
+ * meetings under Appointment, the visit report under Site Visit, the hand-outs under Marketing, and
+ * the milestones scattered among the rest. Answering "what has actually happened with this one" meant
+ * opening every tab in turn and holding the dates in your head.
+ *
+ * Nothing new is recorded for this. It reads what the steps already hold and puts it in order, so a
+ * line here and the step it came from can never disagree.
+ */
+function LeadHistory({ lead }: { lead: Lead }) {
+  type Row = { at: string | null; step: string; what: string; detail?: string | null };
+  const rows: Row[] = [];
+  const push = (at: string | null | undefined, step: string, what: string, detail?: string | null) => {
+    if (!at && !detail && !what) return;
+    rows.push({ at: at ?? null, step, what, detail: detail ?? null });
+  };
+
+  push(lead.createdAt, 'Lead', `Recorded${lead.source ? ` from ${lead.source}` : ''}`, lead.notes);
+  if (lead.assignedTo) push(null, 'Assign', `Assigned to ${lead.assignedTo.name}`);
+  if (lead.qualResult) push(null, 'Qualification', `Result: ${lead.qualResult}`, lead.qualNotes);
+  for (const c of lead.contacts ?? []) push(c.contactDate, 'Contact', c.result || 'Contacted', [c.contactedBy, c.notes].filter(Boolean).join(' · '));
+  for (const a of lead.appointments ?? []) push(a.apptDate, 'Appointment', a.type || 'Meeting', [a.location, a.attendees, a.notes].filter(Boolean).join(' · '));
+  for (const v of lead.siteVisits ?? []) push(v.visitedAt ?? null, 'Site visit', 'Visited', v.report);
+  if (lead.evalTotalScore != null) push(null, 'Evaluation', `Scored ${lead.evalTotalScore}`, lead.evalNotes);
+  if (lead.approvalDecision) push(null, 'Approval', lead.approvalDecision, lead.approvalNotes || lead.rejectReason);
+  if (lead.agreementSigned || lead.agreementStart) push(lead.agreementStart ?? null, 'Agreement', `Signed${lead.agreementNo ? ` · ${lead.agreementNo}` : ''}`, lead.agreementEnd ? `Ends ${formatDate(lead.agreementEnd)}` : null);
+  if (lead.trainingDate || lead.trainingCertified) push(lead.trainingDate ?? null, 'Training', lead.trainingCertified ? 'Certified' : 'Training held', [lead.trainingTopics, lead.trainingTrainer].filter(Boolean).join(' · '));
+  for (const m of lead.marketingItems ?? []) push(m.deliveredAt ?? null, 'Marketing', `${m.type}${m.quantity ? ` × ${m.quantity}` : ''}`, m.notes);
+  if (lead.firstSaleDate) push(lead.firstSaleDate, 'First sale', [lead.firstSaleProject, lead.firstSaleUnits ? `${lead.firstSaleUnits} units` : null].filter(Boolean).join(' · '), lead.firstSaleValue ? formatMoney(lead.firstSaleValue) : null);
+
+  // Newest first. Entries the steps never dated sit at the end rather than pretending to a day.
+  const dated = rows.filter((r) => r.at).sort((a, b) => (a.at! < b.at! ? 1 : -1));
+  const undated = rows.filter((r) => !r.at);
+  const all = [...dated, ...undated];
+
+  if (!all.length) return <Typography variant="body2" color="text.secondary">Nothing has been recorded on this lead yet.</Typography>;
+
+  return (
+    <Box>
+      <Typography variant="subtitle2" fontWeight={700} mb={0.5}>History</Typography>
+      <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>
+        Everything recorded in the steps, newest first. {undated.length > 0 && 'Entries the steps keep no date for are listed at the end.'}
+      </Typography>
+      <Stack spacing={1}>
+        {all.map((r, i) => (
+          <Paper key={i} variant="outlined" sx={{ p: 1.25 }}>
+            <Stack direction="row" spacing={1} alignItems="baseline" flexWrap="wrap">
+              <Chip size="small" label={r.step} variant="outlined" />
+              <Typography variant="body2" fontWeight={600}>{r.what}</Typography>
+              <Box sx={{ flexGrow: 1 }} />
+              <Typography variant="caption" color={r.at ? 'text.secondary' : 'text.disabled'}>
+                {r.at ? formatDate(r.at) : 'no date recorded'}
+              </Typography>
+            </Stack>
+            {r.detail && <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>{r.detail}</Typography>}
+          </Paper>
+        ))}
+      </Stack>
+    </Box>
   );
 }
 
@@ -887,7 +1033,7 @@ function StepQualification({ lead, onRefresh }: { lead: Lead; onRefresh: () => v
 
 // Step 4
 function StepContact({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }) {
-  const [form, setForm] = useState({ contactDate: new Date().toISOString().slice(0, 10), result: '', contactedBy: '', notes: '' });
+  const [form, setForm] = useState({ contactDate: businessToday(), result: '', contactedBy: '', notes: '' });
   const [saving, setSaving] = useState(false);
   const save = async () => {
     if (!form.result) { toast.error('Choose the call result'); return; }
@@ -1177,7 +1323,7 @@ function StepTraining({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }
 
 // Step 12
 function StepMarketing({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }) {
-  const [form, setForm] = useState({ type: '', quantity: '', notes: '', deliveredAt: new Date().toISOString().slice(0, 10) });
+  const [form, setForm] = useState({ type: '', quantity: '', notes: '', deliveredAt: businessToday() });
   const [saving, setSaving] = useState(false);
   const save = async () => {
     if (!form.type) { toast.error('Choose the marketing support type'); return; }
@@ -1225,7 +1371,7 @@ function StepMarketing({ lead, onRefresh }: { lead: Lead; onRefresh: () => void 
 // Step 13
 function StepFirstSale({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }) {
   const [form, setForm] = useState({
-    date: new Date().toISOString().slice(0, 10),
+    date: businessToday(),
     project: '', units: '', value: '',
   });
   const [saving, setSaving] = useState(false);

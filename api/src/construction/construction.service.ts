@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { checkLinks, groupByMonth, linkError } from './drive-link.rules';
 import {
   Frequency, ReviewStatus, canTransition, daysLate, displayStatus, isFrequency, nextDueDate,
 } from './construction.rules';
@@ -100,6 +101,16 @@ export class ConstructionService {
   }
 
   async addItem(actor: Actor, roundId: string, dto: { content: string; photos?: { url: string; name?: string }[]; progressPct?: number }) {
+    /**
+     * AC-05 - a link that cannot be used is refused now, with what is wrong with it.
+     *
+     * The alternative is storing it and rendering it like any other link: nobody finds out until
+     * they click it, months later, looking for the photos of a month that has already been signed
+     * off. Every bad entry is named so one save fixes them all.
+     */
+    const checked = checkLinks(dto.photos);
+    const problem = linkError(checked);
+    if (problem) throw new BadRequestException(problem);
     const round = await this.prisma.constructionRound.findUnique({ where: { id: roundId } });
     if (!round) throw new NotFoundException('Round not found');
     if (round.reviewStatus === 'approved') throw new BadRequestException('This round is approved and can no longer be edited');
@@ -110,6 +121,50 @@ export class ConstructionService {
   }
 
   /** Submit a round — allowed even after the deadline (not locked); days-late is recorded. */
+  /**
+   * A project's construction updates, grouped by the month they were due (AC-05).
+   *
+   * Reads every round of every schedule for the project, because a project can have more than one
+   * schedule over its life and the history is about the project, not about a schedule.
+   *
+   * Nothing is merged: each round and each update keeps its own row, which is what "adding a new
+   * month's record does not overwrite earlier records" means on the read side.
+   */
+  async history(project: string) {
+    const name = String(project ?? '').trim();
+    if (!name) throw new BadRequestException('Which project?');
+    const schedules = await this.prisma.constructionSchedule.findMany({
+      where: { project: name },
+      select: { id: true, frequency: true, isActive: true },
+    });
+    if (!schedules.length) {
+      return { project: name, months: [], totals: { rounds: 0, updates: 0, links: 0, unusableLinks: 0 }, schedules: [] };
+    }
+    const rounds = await this.prisma.constructionRound.findMany({
+      where: { scheduleId: { in: schedules.map((x) => x.id) } },
+      orderBy: { dueDate: 'desc' },
+      select: {
+        id: true, dueDate: true, reviewStatus: true, submittedAt: true, note: true,
+        items: { select: { id: true, content: true, progressPct: true, photos: true }, orderBy: { createdAt: 'asc' } },
+      },
+      take: 500,
+    });
+    const months = groupByMonth(rounds as never);
+    return {
+      project: name,
+      months,
+      totals: {
+        rounds: rounds.length,
+        updates: months.reduce((n, m) => n + m.updates, 0),
+        links: months.reduce((n, m) => n + m.links, 0),
+        // Surfaced on purpose: a link stored before this check existed can still be unusable, and
+        // the page says so rather than offering it as if it worked.
+        unusableLinks: months.reduce((n, m) => n + m.unusableLinks, 0),
+      },
+      schedules,
+    };
+  }
+
   async submit(actor: Actor, roundId: string) {
     const round = await this.prisma.constructionRound.findUnique({ where: { id: roundId }, include: { schedule: true } });
     if (!round) throw new NotFoundException('Round not found');

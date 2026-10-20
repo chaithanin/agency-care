@@ -2,12 +2,21 @@ import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { Roles } from '../auth/guards';
+import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
+import { describeAudit } from './describe-audit.rules';
 
 @UseGuards(JwtAuthGuard)
 @Controller('audit-logs')
 export class AuditLogsController {
   constructor(private prisma: PrismaService) {}
 
+  /**
+   * AC-12 - read-only, and the only route this controller has.
+   *
+   * "Users cannot alter audit history without explicit authorized controls" is satisfied by there
+   * being nothing to call: no create, update or delete endpoint exists anywhere for audit_logs, and
+   * rows are written only by AuditService from inside the server. A test pins that.
+   */
   @Get()
   @Roles('manager', 'super_admin', 'admin')
   async list(
@@ -16,6 +25,7 @@ export class AuditLogsController {
     @Query('search') search?: string,
     @Query('action') action?: string,
     @Query('entity') entity?: string,
+    @Query('userId') userId?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
@@ -25,11 +35,21 @@ export class AuditLogsController {
     const where: Record<string, unknown> = {};
     if (action) where.action = action;
     if (entity) where.entity = entity;
-    if (from || to) {
-      const range: Record<string, Date> = {};
-      if (from) range.gte = new Date(from);
-      if (to) { const t = new Date(to); t.setHours(23, 59, 59, 999); range.lte = t; }
-      where.createdAt = range;
+    // AC-12 - filter by the person, by id. `search` already matched a name, but two people called
+    // Kate are one filter nobody can use.
+    if (userId) where.userId = userId;
+    /**
+     * Half-open range, from the shared helper.
+     *
+     * This was `const t = new Date(to); t.setHours(23, 59, 59, 999); range.lte = t`. `setHours` is
+     * LOCAL time, and the server runs UTC while the business runs in Bangkok - so "to 13 October"
+     * reached 13 Oct 23:59:59.999Z, which is 14 Oct 06:59 Bangkok. The last day of a range was not
+     * missing; it was seven hours too long, and quietly included the next morning's rows.
+     */
+    const gte = parseDayUTC(from);
+    const lt = endOfDayExclusive(to);
+    if (gte || lt) {
+      where.createdAt = { ...(gte ? { gte } : {}), ...(lt ? { lt } : {}) };
     }
     if (search) {
       where.OR = [
@@ -58,6 +78,14 @@ export class AuditLogsController {
         action: l.action,
         entity: l.entity,
         entityId: l.entityId,
+        /**
+         * AC-12 - the readable sentence, built on the server.
+         *
+         * `detail` is kept beside it: the page shows the sentence, and the raw metadata is still
+         * there for anyone who needs to see exactly what was recorded. Removing it would lose
+         * information that is already stored.
+         */
+        description: describeAudit(l.action, l.entity, l.metadata as Record<string, unknown> | null),
         detail: l.metadata,
         actorId: l.userId,
         actor: l.user ? { id: l.user.id, name: l.user.name, email: l.user.email } : null,

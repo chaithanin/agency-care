@@ -1,9 +1,35 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import * as argon2 from 'argon2';
+import { Prisma, UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { LineService } from '../notification/line.service';
 import { CreateUserDto, ResetPasswordDto, UpdateUserDto } from './dto/user.dto';
+
+/**
+ * `role` narrows `GET /users/options` — the exact counterpart of `positionWhere` for
+ * `GET /employees/options`, and deliberately written the same way.
+ *
+ * It adds a FILTER, not a field. `role` is never returned, so this endpoint still shows an
+ * external agency login exactly what it showed before: id and name of active accounts. That
+ * matters because pickers which used to fetch the admin-only full list and filter on `u.role`
+ * client-side cannot be moved onto `options` unless the filtering moves to the server — and
+ * returning `role` to every authenticated caller is the one thing the `/employees/options`
+ * decision (owner's choice, 2026-10-07) ruled out.
+ *
+ * Asked for roles, none of which exist -> nobody, not everybody. Dropping an unrecognised filter
+ * is how the ignored `position` parameter once turned a Closer dropdown into the whole staff list.
+ * The value also cannot be passed through: `role` is an enum column and Prisma rejects an
+ * out-of-enum value at RUNTIME, so a typo in a query string would become a 500.
+ */
+export function roleWhere(role?: string): Prisma.UserWhereInput {
+  const asked = String(role ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!asked.length) return {};
+  const known = Object.values(UserRole) as string[];
+  const values = asked.filter((v) => known.includes(v)) as UserRole[];
+  if (!values.length) return { id: { in: [] } };
+  return { role: { in: values } };
+}
 
 @Injectable()
 export class UserService {
@@ -43,6 +69,19 @@ export class UserService {
       action: 'sync-line-photos', total: emps.length, updated, skipped, noProfile,
     });
     return { total: emps.length, updated, skipped, noProfile, details };
+  }
+
+  /**
+   * Names only, for a picker (2026-10-08). Active accounts, id and name, nothing else — no email,
+   * no role, no status — because the pages that ask only label a dropdown with it. The endpoint
+   * above it is open to any authenticated user, so this `select` IS the access control.
+   */
+  options(role?: string) {
+    return this.prisma.user.findMany({
+      where: { isActive: true, ...roleWhere(role) },
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true },
+    });
   }
 
   list(activeOnly = false) {

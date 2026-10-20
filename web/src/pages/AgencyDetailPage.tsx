@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid, TableContainer,
-  CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead,
+  CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead, Alert,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import EditIcon from '@mui/icons-material/Edit';
@@ -13,13 +13,19 @@ import ChatBubbleIcon from '@mui/icons-material/ChatBubbleOutline';
 import StorefrontIcon from '@mui/icons-material/Storefront';
 import GridViewIcon from '@mui/icons-material/GridView';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import { api, errMsg } from '../api/client';
+import { api, errMsg, refusalMsg } from '../api/client';
 import AgencyTimeline from '../components/AgencyTimeline';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import AgencyPromotionsTab from '../components/promotion/AgencyPromotionsTab';
 import AgencyVisitsTab from '../components/AgencyVisitsTab';
 import AgencyLastVisitCard from '../components/AgencyLastVisitCard';
+import AgencyAssessmentsTab from '../components/agency/AgencyAssessmentsTab';
+import AgencyContactsCard from '../components/agency/AgencyContactsCard';
+import AgencyDocumentsTab from '../components/agency/AgencyDocumentsTab';
+import AgencyExpensesTab from '../components/agency/AgencyExpensesTab';
+import AgencyTasksTab from '../components/agency/AgencyTasksTab';
+import AgencyRateCard from '../components/AgencyRateCard';
 import { formatDate as fmtDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
 
@@ -28,7 +34,64 @@ const OFFICE_LABEL: Record<string, string> = {
 };
 const yn = (v?: boolean | null) => (v === true ? 'Yes' : v === false ? 'No' : '—');
 
-const TABS = ['Overview', 'Visits', 'Activity', 'Leads & Deals', 'Staff', 'Commission', 'Promotions', 'Documents'] as const;
+interface Relationship {
+  unitsSold: number; salesValue: number; projects: string[]; dealsWon: number;
+  customersBrought: number; visitsWeMade: number; theyVisitedUs: number; calls: number;
+  commissionTotal: number; agreementStart?: string | null; agreementExpiry?: string | null;
+}
+
+/**
+ * What this agency has done with us, totalled (owner, 2026-10-02). Every figure here existed
+ * somewhere in the system as a list; none of it was ever added up, so "how many units have they
+ * sold" could only be answered by counting rows by hand.
+ */
+function RelationshipCard({ agencyId }: { agencyId: string }) {
+  const [r, setR] = useState<Relationship | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    setR(null); setErr('');
+    api.get<Relationship>(`/agencies/${agencyId}/relationship`)
+      .then((res) => setR(res.data)).catch((e) => setErr(errMsg(e)));
+  }, [agencyId]);
+
+  if (err) return <Typography variant="caption" color="text.secondary">History unavailable: {err}</Typography>;
+  if (!r) return <Typography variant="caption" color="text.disabled">Counting…</Typography>;
+
+  const money = (n: number) => `฿${Math.round(n).toLocaleString()}`;
+  const figures: { label: string; value: string; hint?: string }[] = [
+    { label: 'Units sold', value: String(r.unitsSold), hint: 'Won deals only' },
+    { label: 'Sales value', value: money(r.salesValue), hint: 'Selling price less discount' },
+    { label: 'Customers brought', value: String(r.customersBrought) },
+    { label: 'We visited them', value: String(r.visitsWeMade), hint: 'Completed visits' },
+    { label: 'They visited us', value: String(r.theyVisitedUs) },
+    { label: 'Chats opened', value: String(r.calls), hint: 'LINE and WhatsApp — phone calls are not recorded' },
+    { label: 'Commission', value: money(r.commissionTotal) },
+  ];
+
+  return (
+    <Box>
+      <Grid container spacing={1.5}>
+        {figures.map((f) => (
+          <Grid item xs={6} sm={4} md={3} key={f.label}>
+            <Paper variant="outlined" sx={{ p: 1.25 }}>
+              <Typography variant="h6" fontWeight={800} lineHeight={1.2}>{f.value}</Typography>
+              <Typography variant="caption" color="text.secondary" display="block">{f.label}</Typography>
+              {f.hint && <Typography variant="caption" color="text.disabled" display="block" sx={{ fontSize: 10 }}>{f.hint}</Typography>}
+            </Paper>
+          </Grid>
+        ))}
+      </Grid>
+      {r.projects.length > 0 && (
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
+          Projects sold: {r.projects.join(', ')}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
+const TABS = ['Overview', 'Visits', 'Activity', 'Leads & Deals', 'Staff', 'Tasks', 'Expenses',
+  'Assessments', 'Commission', 'Promotions', 'Documents'] as const;
 type TabName = typeof TABS[number];
 
 export default function AgencyDetailPage() {
@@ -86,6 +149,11 @@ export default function AgencyDetailPage() {
           <Paper sx={{ p: 2, minHeight: 320 }}>
             {tab === 'Overview' && (
               <Grid container spacing={3}>
+                <Grid item xs={12}>
+                  <Typography variant="subtitle2" fontWeight={700} gutterBottom>History with us</Typography>
+                  <RelationshipCard agencyId={String(id)} />
+                  <Divider sx={{ mt: 2 }} />
+                </Grid>
                 <Grid item xs={12} sm={6}>
                   <Typography variant="subtitle2" fontWeight={700} gutterBottom>Status</Typography>
                   <Row label="Pipeline stage" value={a.pipelineStage} />
@@ -93,6 +161,8 @@ export default function AgencyDetailPage() {
                   <Row label="Verification" value={a.verificationStatus} />
                   <Row label="Agreement active" value={yn(a.agreementActive)} />
                   <Row label="Agreement expiry" value={a.agreementExpiry ? fmtDate(a.agreementExpiry) : undefined} />
+                  <Row label="Agency type" value={a.agencyType === 'company' ? 'Company' : a.agencyType === 'freelance' ? 'Freelance' : undefined} />
+                  <Row label="Commission rate" value={a.commissionRatePct != null ? `${a.commissionRatePct}% (contract)` : a.agencyType ? 'Company default' : undefined} />
                   <Row label="Agency score" value={a.agencyScoreNum ?? a.agencyScore} />
                   <Row label="Level" value={a.level} />
                   <Row label="Tier" value={a.tier} />
@@ -122,16 +192,22 @@ export default function AgencyDetailPage() {
             {tab === 'Activity' && <AgencyTimeline agencyId={String(id)} />}
             {tab === 'Leads & Deals' && <AgencyLeadsTab agencyId={String(id)} />}
             {tab === 'Staff' && <AgencyStaffTab agencyId={String(id)} />}
+            {tab === 'Tasks' && <AgencyTasksTab agencyId={String(id)} />}
+            {tab === 'Expenses' && <AgencyExpensesTab agencyId={String(id)} />}
+            {tab === 'Assessments' && <AgencyAssessmentsTab agencyId={String(id)} />}
             {tab === 'Commission' && <AgencyCommissionTab agencyId={String(id)} />}
             {tab === 'Promotions' && <AgencyPromotionsTab agencyId={String(id)} />}
             {tab === 'Documents' && <AgencyDocumentsTab agency={a} />}
           </Paper>
         </Grid>
 
-        {/* Right — Last Visit (computed) then the contact panel */}
+        {/* Right — Last Visit (computed), then the people, then the agency's own details */}
         <Grid item xs={12} md={4}>
           <Box sx={{ mb: 2 }}>
             <AgencyLastVisitCard agencyId={String(id)} />
+          </Box>
+          <Box sx={{ mb: 2 }}>
+            <AgencyContactsCard agencyId={String(id)} onSeeAll={() => setTab('Staff')} />
           </Box>
           <Paper sx={{ p: 2 }}>
             <Typography variant="subtitle2" fontWeight={700} gutterBottom>Agency Details</Typography>
@@ -204,10 +280,19 @@ function AgencyLeadsTab({ agencyId }: { agencyId: string }) {
 // ── Agency office staff ─────────────────────────────────────────────────────
 function AgencyStaffTab({ agencyId }: { agencyId: string }) {
   const [rows, setRows] = useState<any[] | null>(null);
+  /**
+   * A refusal is not an empty list. Swallowing the 403 made this tab state "No staff recorded for
+   * this agency", which is not merely unhelpful - it is untrue, and it reads as a fact about the
+   * agency rather than about the reader's own access. Say which it is.
+   */
+  const [refusal, setRefusal] = useState<string | null>(null);
   useEffect(() => {
-    api.get(`/agencies/${agencyId}/staff`).then((r) => setRows(r.data ?? [])).catch(() => setRows([]));
+    api.get(`/agencies/${agencyId}/staff`)
+      .then((r) => setRows(r.data ?? []))
+      .catch((e) => { setRefusal(refusalMsg(e)); setRows([]); });
   }, [agencyId]);
   if (!rows) return <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>;
+  if (refusal) return <Alert severity="info" sx={{ mt: 1 }}>{refusal}</Alert>;
   if (!rows.length) return <Typography variant="body2" color="text.secondary">No staff recorded for this agency.</Typography>;
   return (
     <TableContainer sx={{ overflowX: 'auto' }}>
@@ -237,8 +322,15 @@ function AgencyCommissionTab({ agencyId }: { agencyId: string }) {
     api.get(`/agencies/${agencyId}/commissions`).then((r) => setRows(r.data ?? [])).catch(() => setRows([]));
   }, [agencyId]);
   if (!rows) return <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>;
-  if (!rows.length) return <Typography variant="body2" color="text.secondary">No commission or bonus entries.</Typography>;
+  if (!rows.length) return (
+    <>
+      <AgencyRateCard agencyId={agencyId} />
+      <Typography variant="body2" color="text.secondary">No commission or bonus entries.</Typography>
+    </>
+  );
   return (
+    <>
+    <AgencyRateCard agencyId={agencyId} />
     <TableContainer sx={{ overflowX: 'auto' }}>
     <Table size="small">
       <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
@@ -256,22 +348,8 @@ function AgencyCommissionTab({ agencyId }: { agencyId: string }) {
       </TableBody>
     </Table>
     </TableContainer>
+    </>
   );
 }
 
 // ── Documents (agreement file) ──────────────────────────────────────────────
-function AgencyDocumentsTab({ agency }: { agency: any }) {
-  const files: { name: string; path: string }[] = Array.isArray(agency.agreementFiles) ? agency.agreementFiles : [];
-  if (!files.length) return <Typography variant="body2" color="text.secondary">No documents uploaded. Add agreement files from the Edit form.</Typography>;
-  return (
-    <Stack spacing={1}>
-      {files.map((f) => (
-        <Paper key={f.path} variant="outlined" sx={{ p: 1.2, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Typography variant="body2">{f.name}</Typography>
-          <Button size="small" startIcon={<OpenInNewIcon />} component="a" target="_blank" rel="noreferrer"
-            href={`/api/agencies/${agency.id}/agreement-file/download?path=${encodeURIComponent(f.path)}`}>Open</Button>
-        </Paper>
-      ))}
-    </Stack>
-  );
-}

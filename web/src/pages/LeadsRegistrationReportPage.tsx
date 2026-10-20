@@ -10,6 +10,9 @@ import { api, errMsg } from '../api/client';
 import { leadRegistration, REGISTRATION_FIELDS } from '../utils/leadRegistration';
 import { exportTableToPdf } from '../utils/exportPdf';
 import EmptyState from '../components/EmptyState';
+import SearchField, { useTextFilter } from '../components/SearchField';
+import PersonChip from '../components/PersonChip';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
@@ -20,11 +23,37 @@ interface Lead {
   primaryType?: string; createdAt?: string;
 }
 
+/**
+ * The lead's owners, with faces where they can be matched to an id with certainty.
+ *
+ * The server sends `ownerIds` (employee ids) and `ownerName` as ONE comma-joined string built from
+ * those ids — but it drops any id with no matching employee, and falls back to a legacy free-text
+ * owner when there are no ids at all. So the two are only safely paired by position when the counts
+ * agree. When they do not, the names are shown as they arrive: a face against the wrong name is
+ * worse than no face, because the reader has no way to tell it is wrong.
+ */
+function Owners({ lead, photos }: { lead: { ownerIds?: string[]; ownerName?: string }; photos: { byEmployee: Record<string, string> } }) {
+  const names = (lead.ownerName ?? '').split(',').map((n) => n.trim()).filter(Boolean);
+  const ids = lead.ownerIds ?? [];
+  if (!names.length) return null;
+  if (ids.length !== names.length) {
+    return <Typography variant="body2">{lead.ownerName}</Typography>;
+  }
+  return (
+    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+      {names.map((n, i) => (
+        <PersonChip key={`${ids[i]}-${i}`} name={n} photoUrl={photos.byEmployee[ids[i]]} />
+      ))}
+    </Stack>
+  );
+}
+
 export default function LeadsRegistrationReportPage() {
   const navigate = useNavigate();
   const [leads, setLeads] = useState<Lead[] | null>(null);
   const [err, setErr] = useState('');
   const [filter, setFilter] = useState<'all' | 'incomplete' | 'complete'>('all');
+  const photos = useStaffPhotos();
 
   const load = () => {
     // Backend caps `limit` at 200 per page → must page through ALL rows so the report's
@@ -63,8 +92,16 @@ export default function LeadsRegistrationReportPage() {
     return { total, complete, incomplete: total - complete, byMissing };
   }, [enriched]);
 
-  const shown = enriched.filter((l) =>
+  // The three buttons narrow by registration state; this narrows by text. Both run over every lead
+  // the report loaded - the loader pages through all of them, so this searches the whole report and
+  // not a first page of 200.
+  const { query, setQuery, filter: byText, active: searching } = useTextFilter<typeof enriched[number]>(
+    (l) => [l.name, l.phone, l.mobile, l.email, l.nationalId, l.leadType, l.source, l.ownerName,
+      ...l.reg.missing],
+  );
+  const byState = enriched.filter((l) =>
     filter === 'all' ? true : filter === 'complete' ? l.reg.complete : !l.reg.complete);
+  const shown = byText(byState);
 
   const contact = (l: Lead) => l.phone || l.mobile || l.email || '';
 
@@ -124,6 +161,16 @@ export default function LeadsRegistrationReportPage() {
             <ToggleButton value="complete">Registered ({summary.complete})</ToggleButton>
           </ToggleButtonGroup>
 
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
+            <SearchField value={query} onChange={setQuery}
+              placeholder="Search lead, contact, source, owner or missing field" width={360} />
+            {searching && (
+              <Typography variant="caption" color="text.secondary">
+                {shown.length} of {byState.length}
+              </Typography>
+            )}
+          </Stack>
+
           <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
             <Table size="small" sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
               <TableHead>
@@ -144,7 +191,7 @@ export default function LeadsRegistrationReportPage() {
                     <TableCell>{contact(l) || <Typography variant="caption" color="error">—</Typography>}</TableCell>
                     <TableCell>{l.leadType || <Typography variant="caption" color="error">—</Typography>}</TableCell>
                     <TableCell>{l.source || <Typography variant="caption" color="error">—</Typography>}</TableCell>
-                    <TableCell>{l.ownerName || <Typography variant="caption" color="error">—</Typography>}</TableCell>
+                    <TableCell>{l.ownerName ? <Owners lead={l} photos={photos} /> : <Typography variant="caption" color="error">—</Typography>}</TableCell>
                     <TableCell>
                       {l.reg.complete
                         ? <Chip size="small" color="success" label="Registered" />
@@ -159,9 +206,13 @@ export default function LeadsRegistrationReportPage() {
                 ))}
                 {shown.length === 0 && (
                   <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>
-                    {summary.total > 0
-                      ? <EmptyState title="No matching leads" message="No leads are in this group. Pick another filter above." onCreate={() => setFilter('all')} createLabel="Show all" />
-                      : <EmptyState title="No leads yet" message="Leads registered on the Lead Registration page appear in this report." />}
+                    {summary.total === 0
+                      ? <EmptyState title="No leads yet" message="Leads registered on the Lead Registration page appear in this report." />
+                      : byState.length === 0
+                        ? <EmptyState title="No matching leads" message="No leads are in this group. Pick another filter above." onCreate={() => setFilter('all')} createLabel="Show all" />
+                        : <EmptyState title={`No lead matches “${query}”`}
+                            message="The search looks at the name, every contact detail, the lead type, the source, the owner and the names of the missing fields."
+                            onCreate={() => setQuery('')} createLabel="Clear search" />}
                   </TableCell></TableRow>
                 )}
               </TableBody>

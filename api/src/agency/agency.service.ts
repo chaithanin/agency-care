@@ -3,6 +3,11 @@ import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { agencyNamesEverUsed } from './agency-names.rules';
+import {
+  describePeriod, locationView, soldUnitsSummary,
+} from './sold-units.rules';
+import { totalsByAgency, totalsFor } from './commission-totals';
 import { missingAgencyProfile } from './agency-profile.util';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
@@ -10,6 +15,9 @@ import { CreateAgencyDto, UpdateAgencyDto } from './dto/agency.dto';
 import { RequestUser } from '../common/current-user.decorator';
 import { CtnOutboxService } from '../integration/ctn-outbox.service';
 import { toCtnAgencyData, isSuspendedStatus } from '../integration/ctn-mapping';
+import { agencyRateChanges, canSetAgencyRate, readAgencyRateInput, RateChangeRow } from '../commission/agency-rate.rules';
+import { splitValues } from '../deals/deal-kind';
+import { sumMoney } from '../common/money';
 
 // เลขผู้เสียภาษี/บัตรประชาชน → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค
 function normAgencyTaxId(v?: string | null): string {
@@ -55,6 +63,52 @@ export class AgencyService {
   ): void {
     const type = isSuspendedStatus(agency.status) ? 'agency.suspended' : kind;
     void this.ctnOutbox.enqueueAgencyEvent(type, toCtnAgencyData(agency));
+  }
+
+  /**
+   * Agencies for a picker (FR04). See the controller for why this is not scoped to the caller.
+   *
+   * Searches the four things a person actually knows when they are looking for an agency: its
+   * name, its code, the alias it trades under, and a phone number. `GET /agencies` searches only
+   * name and code, which is the second half of the reported complaint - "search by agency name,
+   * alias or phone" could not be done because two of those three were not searched.
+   *
+   * A blank query returns the first page rather than everything, so the picker opens with
+   * something in it instead of looking broken.
+   */
+  async options(q?: string) {
+    const term = String(q ?? '').trim();
+    const where: Prisma.AgencyWhereInput = term
+      ? {
+          OR: [
+            { name: { contains: term, mode: 'insensitive' } },
+            { code: { contains: term, mode: 'insensitive' } },
+            { customerAlias: { contains: term, mode: 'insensitive' } },
+            { phone: { contains: term, mode: 'insensitive' } },
+          ],
+        }
+      : {};
+    const rows = await this.prisma.agency.findMany({
+      where,
+      orderBy: { name: 'asc' },
+      take: 30,
+      select: {
+        id: true, code: true, name: true, customerAlias: true,
+        assignments: {
+          where: { isActive: true },
+          select: { employee: { select: { id: true, name: true } } },
+          take: 1,
+        },
+      },
+    });
+    return rows.map((a) => ({
+      id: a.id,
+      code: a.code,
+      name: a.name,
+      alias: a.customerAlias,
+      ownerId: a.assignments[0]?.employee?.id ?? null,
+      ownerName: a.assignments[0]?.employee?.name ?? null,
+    }));
   }
 
   async list(user: RequestUser, params: { zone?: string; status?: string; q?: string; limit?: number }) {
@@ -106,18 +160,28 @@ export class AgencyService {
             appointments: true,
           },
         },
-        commissions: {
-          select: { type: true, amount: true },
-        },
       },
     });
+
+    /**
+     * The two commission figures, counted by the database (2026-10-07).
+     *
+     * This used to `include` every commission row for every agency on the page and add them up in
+     * JavaScript — the reason this endpoint measured 0.73s at the 95th percentile while everything
+     * else sat under 0.07s. One grouped query returns a row per (agency, type) instead of a row per
+     * commission, so the cost stops growing with the number of commissions ever recorded.
+     */
+    const commissionGroups = agencies.length
+      ? await this.prisma.agencyCommission.groupBy({
+        by: ['agencyId', 'type'],
+        where: { agencyId: { in: agencies.map((a) => a.id) } },
+        _sum: { amount: true },
+      })
+      : [];
+    const totals = totalsByAgency(commissionGroups);
+
     return agencies.map((a) => {
-      const totalCommission = a.commissions
-        .filter((c) => c.type === 'commission')
-        .reduce((s, c) => s + Number(c.amount), 0);
-      const totalBonus = a.commissions
-        .filter((c) => c.type === 'bonus')
-        .reduce((s, c) => s + Number(c.amount), 0);
+      const { totalCommission, totalBonus } = totalsFor(totals, a.id);
       const owners = a.assignments.map((x) => x.employeeId);
       return {
         ...a,
@@ -131,7 +195,28 @@ export class AgencyService {
         totalCommission,
         totalBonus,
         visitPlans: undefined,
-        commissions: undefined,
+        /**
+         * The three heaviest columns, left out of the LIST (2026-10-07).
+         *
+         * Measured, not guessed: this endpoint answers with about 5 MB — `responseSize` averaged
+         * 4,970 KB across every slow call on three different revisions, and those calls take
+         * 0.7–1.0s while the same endpoint answers a scoped 40 KB list in 0.01s. The time tracks
+         * the PAYLOAD, not the query: it was identical before and after the commission groupBy, so
+         * the row-reading I changed earlier was never the bottleneck.
+         *
+         * `Agency` has 121 columns and `include` returns all of them per row. These three are the
+         * bulk — `profileData` is the whole Agency Information Form, and the other two are file and
+         * photo lists — and nothing on the list screens reads any of them. The detail endpoints,
+         * the upload responses and `/agencies/:id` are untouched, which is where the pages that do
+         * need them actually get them.
+         *
+         * Dropped here rather than through `select` because `select` would mean naming 118 fields
+         * and would silently drop the next column someone adds; Prisma 5.20's `omit` is still a
+         * preview feature. `undefined` is how this mapper already removes `visitPlans`.
+         */
+        profileData: undefined,
+        agreementFiles: undefined,
+        photos: undefined,
       };
     });
   }
@@ -240,6 +325,9 @@ export class AgencyService {
       },
       select: {
         id: true, code: true, name: true, zone: true, tier: true, isFocus: true,
+        // nationality (owner, 2026-10-02): management asked to search this list by seller, agency,
+        // nationality or grade. The other three were there; this one was never returned.
+        nationality: true,
         gradeRelationship: true, lastVisitAt: true, phone: true,
         assignments: { where: { isActive: true }, select: { employee: { select: { id: true, name: true } } } },
         visitPlans: { where: { status: 'done' }, orderBy: { planDate: 'desc' }, take: 1, select: { planDate: true } },
@@ -253,6 +341,7 @@ export class AgencyService {
       const daysSince = last ? Math.floor((now - new Date(last).getTime()) / 86400000) : null;
       return {
         id: a.id, code: a.code, name: a.name, zone: a.zone, tier: a.tier,
+        nationality: a.nationality,
         grade: a.gradeRelationship, isFocus: a.isFocus, phone: a.phone,
         sellers: a.assignments.map((x) => x.employee.name),
         lastContact: last, daysSince,
@@ -331,7 +420,8 @@ export class AgencyService {
     return { agencyId: id, name: a.name, complete: missing.length === 0, missing };
   }
 
-  async create(dto: CreateAgencyDto, userId?: string) {
+  async create(dto: CreateAgencyDto, userId?: string, user?: RequestUser) {
+    const rate = this.checkAgencyRate(dto, { agencyType: null, commissionRatePct: null }, user);
     // code ว่างได้ → gen ให้อัตโนมัติ (ไม่ชนกับ code เดิม)
     const code = dto.code?.trim() || `AG${Date.now().toString().slice(-8)}`;
     const dup = await this.prisma.agency.findUnique({ where: { code } });
@@ -369,6 +459,7 @@ export class AgencyService {
       data: { userId, action: 'create', entity: 'agency', entityId: agency.id,
         metadata: { after: { name: agency.name, code: agency.code } } },
     });
+    await this.logAgencyRateChanges(agency.id, rate, user);
     const score = calcAgencyScore(dto.totalUnitsSold ?? 0);
     if (score !== 'D') {
       await this.prisma.agency.update({ where: { id: agency.id }, data: { agencyScore: score } });
@@ -490,6 +581,143 @@ export class AgencyService {
   }
 
   // HR-00046 — log a communication action (WhatsApp / LINE opened) → shows in the agency timeline
+  /**
+   * What this agency has actually done with us, as totals (owner, 2026-10-02 — management asked
+   * "how many units they sold, how many times they brought us customers, how many times we visited
+   * their office, how many times we called them"). Every one of these was listed somewhere already
+   * and never added up, so nobody could answer the question without counting rows by hand.
+   *
+   * `unitsSold` counts only WON deals, so a held or cancelled unit is never presented as a sale.
+   * Phone calls are not tracked anywhere in the system, so `calls` counts the LINE and WhatsApp
+   * conversations opened from the agency page — what is honestly recorded, labelled as such.
+   */
+  async relationship(user: RequestUser, id: string) {
+    await this.assertAgencyAccess(id, user);
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
+
+    const [visitsWeMade, theyVisitedUs, wonDeals, leadsBrought, comms, commission, agreementStart] = await Promise.all([
+      this.prisma.visitPlan.count({ where: { agencyId: id, status: 'done' } }),
+      this.prisma.appointment.count({ where: { agencyId: id, deletedAt: null } }),
+      wonKeys.length
+        ? this.prisma.booking.findMany({
+            where: { agencyId: id, deletedAt: null, status: { in: wonKeys } },
+            select: {
+              unitCount: true, sellingPrice: true, discount: true, projectName: true,
+              // A2 — a rental is reported beside sales value, never inside it
+              dealType: true, rentMonthly: true, rentMonths: true,
+            },
+          })
+        : [],
+      this.prisma.customerLead.count({ where: { agencyId: id } }),
+      this.prisma.auditLog.count({ where: { entity: 'agency', entityId: id, action: 'communication' } }),
+      this.prisma.agencyCommission.aggregate({ where: { agencyId: id }, _sum: { amount: true } }).catch(() => null),
+      this.prisma.agency.findUnique({ where: { id }, select: { agreementStartDate: true, agreementExpiry: true } }),
+    ]);
+
+    const unitsSold = wonDeals.reduce((n, d) => n + (d.unitCount ?? 1), 0);
+    // A2 (owner, 2026-10-08) — sales and rental are two figures, never one mixed number. A lease at
+    // 30,000 a month for a year is 360,000 against a multi-million sale; adding them would distort
+    // this agency's performance and every ranking built on it. See deals/deal-kind.ts.
+    const { salesValue, rentalValue, rentalDeals } = splitValues(wonDeals);
+    const projects = [...new Set(wonDeals.map((d) => d.projectName).filter(Boolean))] as string[];
+
+    return {
+      unitsSold,
+      salesValue,
+      rentalValue,
+      rentalDeals,
+      projects,
+      /**
+       * FR16 - the count travels with its own explanation.
+       *
+       * `unitsSold` above is kept exactly as it was so nothing that already reads it breaks; this
+       * is the same figure with its definition, its period and where it came from attached. One
+       * builder for both, so two screens cannot describe one number two ways.
+       */
+      soldUnits: soldUnitsSummary(
+        {
+          count: unitsSold,
+          dealsWon: wonDeals.length,
+          salesValue,
+          rentalValue,
+          rentalDeals,
+        },
+        describePeriod(null, null),
+      ),
+      dealsWon: wonDeals.length,
+      customersBrought: leadsBrought,
+      visitsWeMade,
+      theyVisitedUs,
+      calls: comms,
+      commissionTotal: Number(commission?._sum?.amount ?? 0),
+      agreementStart: agreementStart?.agreementStartDate ?? null,
+      agreementExpiry: agreementStart?.agreementExpiry ?? null,
+    };
+  }
+
+  /**
+   * Everything an advertising request needs to know about the agency it is for (FR16).
+   *
+   * Its acceptance opens with "Displayed history and sold count belong to the selected agency ID",
+   * which is a warning about the obvious failure: a screen that picks up whatever agency context
+   * was loaded last. So this is ONE call for ONE id, and every part of the answer is read with that
+   * id - there is no second source for any of it to drift from.
+   *
+   * It composes pieces that already existed rather than recomputing them. `relationship()` has
+   * always produced the sold-unit figures (and had no caller anywhere in the product);
+   * `getTimeline()` has always produced the history. This adds the agency's own identity, the
+   * location view, and the active sellers - and trims the history, because an advertising form
+   * wants recent context, not an audit.
+   */
+  async adContext(user: RequestUser, id: string, limit = 8) {
+    await this.assertAgencyAccess(id, user);
+    const agency = await this.prisma.agency.findUnique({
+      where: { id },
+      select: {
+        id: true, code: true, name: true, logo: true, customerAlias: true,
+        ownerName: true, managerName: true, phone: true, email: true, address: true,
+        latitude: true, longitude: true, verificationStatus: true, lastVerifiedAt: true,
+      },
+    });
+    if (!agency) throw new NotFoundException('Agency not found');
+
+    const [relationship, timeline, assignments] = await Promise.all([
+      this.relationship(user, id),
+      this.getTimeline(id, undefined, user).catch(() => ({ events: [] as unknown[] })),
+      this.prisma.agencyAssignment.findMany({
+        where: { agencyId: id, isActive: true },
+        select: { assignedAt: true, employee: { select: { id: true, name: true, code: true, photoUrl: true } } },
+        orderBy: { assignedAt: 'desc' },
+      }).catch(() => [] as { assignedAt: Date; employee: { id: string; name: string; code: string; photoUrl: string | null } }[]),
+    ]);
+
+    return {
+      agency: {
+        id: agency.id,
+        code: agency.code,
+        name: agency.name,
+        alias: agency.customerAlias ?? null,
+        logo: agency.logo ?? null,
+        ownerName: agency.ownerName ?? null,
+        managerName: agency.managerName ?? null,
+        phone: agency.phone ?? null,
+        email: agency.email ?? null,
+        address: agency.address ?? null,
+      },
+      // FR16 - never a guess: see locationView for why an unchecked pin is labelled, not trusted.
+      location: locationView(agency),
+      sellers: assignments.map((a) => ({
+        id: a.employee.id, name: a.employee.name, code: a.employee.code,
+        photoUrl: a.employee.photoUrl ?? null, assignedAt: a.assignedAt,
+      })),
+      soldUnits: relationship.soldUnits,
+      projects: relationship.projects,
+      // Recent context, not the whole audit. The agency's own page is where the full history lives.
+      history: ((timeline as { events?: unknown[] }).events ?? []).slice(0, limit),
+      historyTotal: ((timeline as { events?: unknown[] }).events ?? []).length,
+    };
+  }
+
   async logCommunication(user: RequestUser, id: string, channel: string) {
     const ch = ['whatsapp', 'line', 'line_oa', 'phone', 'email'].includes(channel) ? channel : 'other';
     const label: Record<string, string> = { whatsapp: 'WhatsApp', line: 'LINE', line_oa: 'LINE OA', phone: 'Phone', email: 'Email' };
@@ -519,6 +747,7 @@ export class AgencyService {
   async update(id: string, dto: UpdateAgencyDto, userId?: string, user?: RequestUser) {
     await this.assertCanEditAgency(id, user);
     const before = await this.get(id);
+    const rate = this.checkAgencyRate(dto, before, user);
     if (dto.totalUnitsSold !== undefined) {
       dto.agencyScore = calcAgencyScore(dto.totalUnitsSold);
     }
@@ -551,8 +780,56 @@ export class AgencyService {
           metadata: { before: beforeSnap, after: afterSnap, changes } },
       });
     }
+    await this.logAgencyRateChanges(id, rate, user);
     this.notifyCtn('agency.updated', after);
     return after;
+  }
+
+  /**
+   * Agency type + contract commission rate (Commission PR 1, owner's rule 2026-09-24).
+   * Reads and normalises the two fields in place on `dto`. Only a manager or an administrator may
+   * change them; anyone else saving the form without changing them is not refused (the fields are
+   * simply left as they were). A contract rate needs a type, because the type decides the default
+   * the rate falls back to when the agreement expires.
+   */
+  private checkAgencyRate(
+    dto: CreateAgencyDto | UpdateAgencyDto,
+    before: { agencyType?: string | null; commissionRatePct?: number | null },
+    user?: RequestUser,
+  ): RateChangeRow[] {
+    const body = dto as unknown as Record<string, unknown>;
+    const input = readAgencyRateInput(body);
+    if (!input.present) return [];
+    if (input.error) throw new BadRequestException(input.error);
+    const next = {
+      agencyType: input.agencyType !== undefined ? input.agencyType : before.agencyType ?? null,
+      commissionRatePct: input.commissionRatePct !== undefined ? input.commissionRatePct : before.commissionRatePct ?? null,
+    };
+    const changes = agencyRateChanges(before, next);
+    if (!changes.length) {
+      delete body.agencyType;
+      delete body.commissionRatePct;
+      return [];
+    }
+    if (!canSetAgencyRate(user?.role)) {
+      throw new ForbiddenException("Only a manager or an administrator can change an agency's type or commission rate.");
+    }
+    if (next.commissionRatePct !== null && !next.agencyType) {
+      throw new BadRequestException('Set the agency type (Company or Freelance) before giving it a contract commission rate.');
+    }
+    body.agencyType = next.agencyType;
+    body.commissionRatePct = next.commissionRatePct;
+    return changes;
+  }
+
+  private async logAgencyRateChanges(agencyId: string, rows: RateChangeRow[], user?: RequestUser) {
+    if (!rows.length) return;
+    await this.prisma.commissionRateChange.createMany({
+      data: rows.map((r) => ({
+        scope: 'agency', agencyId, field: r.field, fromValue: r.fromValue, toValue: r.toValue,
+        changedById: user?.id ?? null, changedByName: user?.name ?? null,
+      })),
+    });
   }
 
   async getContractExpiryAlerts(): Promise<{ agencyId: string; name: string; expiry: Date; daysLeft: number }[]> {
@@ -577,16 +854,27 @@ export class AgencyService {
   }
 
   // ── Agency Timeline ────────────────────────────────────────────────────────
-  async getTimeline(agencyId: string, filters?: { from?: string; to?: string; type?: string; employeeId?: string }, user?: RequestUser) {
+  async getTimeline(agencyId: string, filters?: { from?: string; to?: string; type?: string; employeeId?: string; project?: string }, user?: RequestUser) {
     await this.assertAgencyAccess(agencyId, user);
-    const [agency, visits, auditEntries, assignments, bookings, officeVisits] = await Promise.all([
+    const [agency, visits, auditEntries, assignments, bookings, officeVisits, promotions] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true, createdAt: true } }),
       this.prisma.visitPlan.findMany({
         where: { agencyId },
         include: {
           employee: { select: { name: true, code: true } },
           report: { select: { visitType: true, purposes: true, summary: true, interestLevel: true, newLeads: true } },
-          checkin: { select: { checkinAt: true, checkOutAt: true, durationMinutes: true } },
+          checkin: {
+            select: {
+              checkinAt: true, checkOutAt: true, durationMinutes: true,
+              // Check-in photos (owner, 2026-10-05): the visit's pictures were taken and stored,
+              // and the agency's own page was the one place that never showed them.
+              photos: { select: { id: true, url: true, phase: true }, orderBy: { takenAt: 'asc' } },
+            },
+          },
+          workPhotos: { select: { id: true, url: true, caption: true }, orderBy: { takenAt: 'asc' } },
+          // FR14 - participants. A visit run by three sellers is ONE visit with three people on
+          // it, and the agency's own history was the place that showed only the owner.
+          attendees: { select: { employee: { select: { id: true, name: true } } } },
         },
         orderBy: { planDate: 'desc' },
         take: 100,
@@ -608,13 +896,48 @@ export class AgencyService {
       this.prisma.officeVisit.findMany({
         where: { deletedAt: null, agencyId }, orderBy: { visitAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
+      /**
+       * FR15 - promotions belong in the agency's own history.
+       *
+       * They were missing entirely: a promotion issued to this agency left no trace on the one
+       * page that is supposed to show everything that happened with it. `.catch` because a
+       * timeline must still render if this one table is unreadable - the rest of the history is
+       * more use than an error page.
+       */
+      this.prisma.agencyPromotion.findMany({
+        where: { agencyId },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+        select: {
+          id: true, promotionNumber: true, title: true, promotionType: true, status: true,
+          startDate: true, endDate: true, createdAt: true, publishedAt: true,
+          createdBy: { select: { name: true } },
+          offers: { select: { offerType: true, offerValue: true, offerUnit: true, currency: true, description: true }, orderBy: { sortOrder: 'asc' } },
+        },
+      }).catch(() => [] as any[]),
     ]);
 
     if (!agency) throw new NotFoundException('Agency not found');
 
-    // เงินจอง (Deposit) — link ผ่าน AgencyLead.agencyName = ชื่อ agency (ไม่มี FK ตรง)
+    /**
+     * Deposits (FR02). `AgencyLead` has no agencyId, so the ONLY link between an agency and its
+     * deposits is the lead's agency name as text. Renaming an agency therefore did not merely
+     * leave an old label behind - it silently dropped every deposit off this timeline, because
+     * nothing matched the new name any more.
+     *
+     * `agencyNamesEverUsed` works out which names to match - see agency-names.rules.ts for why the
+     * old ones are recoverable without a column or a backfill.
+     *
+     * This has its own query on purpose: the timeline's audit list is capped at 50 rows, and a
+     * rename old enough to fall off the end of that list is exactly the one that needs matching.
+     */
+    const renames = await this.prisma.auditLog.findMany({
+      where: { entity: 'agency', entityId: agencyId, action: 'update' },
+      select: { metadata: true },
+    }).catch(() => [] as { metadata: unknown }[]);
+    const agencyNames = agencyNamesEverUsed(agency.name, renames);
     const deposits = await this.prisma.agencyDeposit.findMany({
-      where: { lead: { agencyName: agency.name } },
+      where: { lead: { agencyName: { in: agencyNames } } },
       orderBy: { createdAt: 'desc' }, take: 50,
     }).catch(() => [] as never[]);
 
@@ -623,6 +946,14 @@ export class AgencyService {
       icon?: string; description: string; metadata?: any;
     };
 
+    // FR03 — office visits store a projectId, not a name; the timeline shows names.
+    const ovProjectIds = [...new Set((officeVisits as any[]).map((o) => o.projectId).filter(Boolean))] as string[];
+    const ovProjectMap = new Map<string, string>(
+      ovProjectIds.length
+        ? (await this.prisma.project.findMany({ where: { id: { in: ovProjectIds } }, select: { id: true, name: true } })
+            .catch(() => [] as { id: string; name: string }[])).map((pr) => [pr.id, pr.name])
+        : [],
+    );
     const events: TimelineEvent[] = [];
 
     // Audit events (create/update)
@@ -655,10 +986,21 @@ export class AgencyService {
         on_route: '🚗 On route', waiting_confirmation: '⏳ Awaiting confirmation', postponed: '📌 Postponed',
       };
       const typeLabel = v.report?.visitType === 'agency_brings_client' ? 'Agency brings client' : 'Visit agency';
+      /**
+       * The visit's pictures (owner, 2026-10-05). A visit can carry two sets that were taken in
+       * different ways — work photos, which need no check-in, and the check-in photos themselves —
+       * and the agency's page showed neither. They are merged into one list here, in the order they
+       * were taken, because to someone reading the agency's history they are simply "the photos
+       * from that visit"; which button took them is not a distinction worth making on this screen.
+       */
+      const photos = [
+        ...(v.workPhotos ?? []).map((p) => ({ id: p.id, url: p.url, caption: p.caption ?? null })),
+        ...(v.checkin?.photos ?? []).map((p) => ({ id: p.id, url: p.url, caption: p.phase ?? null })),
+      ];
       events.push({
         type: 'visit', date: v.planDate.toISOString(),
         actor: v.employee.name, icon: 'visit',
-        description: `${statusLabel[v.status] ?? v.status} — ${typeLabel}`,
+        description: `${statusLabel[v.status] ?? v.status} — ${typeLabel}${photos.length ? ` · 📷 ${photos.length}` : ''}`,
         metadata: {
           status: v.status,
           visitType: v.report?.visitType,
@@ -669,6 +1011,78 @@ export class AgencyService {
           checkinAt: v.checkin?.checkinAt,
           duration: v.checkin?.durationMinutes,
           employee: v.employee.name,
+          /**
+           * FR14 - planned purpose and actual outcome are two different things, and the timeline
+           * carried only the second.
+           *
+           * `visit_plans.purpose` is what the seller SAID they were going for, set at the Plan
+           * stage before leaving. `visit_reports.purposes` (above) is what they reported doing
+           * once back. Showing only the report's version meant a plan with no report yet looked
+           * like a visit with no purpose, and there was no way to see what had been intended.
+           */
+          plannedPurpose: v.purpose ?? [],
+          participants: (v.attendees ?? [])
+            .map((a) => a.employee?.name)
+            .filter((n): n is string => !!n),
+          planId: v.id,
+          photos,
+        },
+      });
+    }
+
+    /**
+     * Promotion events (FR15).
+     *
+     * Dated by `publishedAt` where there is one, else `createdAt`: a promotion's place in the
+     * history is when it reached the agency, not when somebody started typing it. A draft has no
+     * publish date and sits at its creation, which is correct - it is in the history as a draft.
+     *
+     * `attachmentCount` comes from the shared attachments table, which is where FR15's
+     * "show executed activity attachments in ... agency history" is satisfied: the count says
+     * there is something, and the entry opens the record where the files already work.
+     */
+    const promoIds = (promotions as any[]).map((x) => x.id);
+    const attachCounts = new Map<string, number>();
+    const attachNames = new Map<string, string[]>();
+    if (promoIds.length) {
+      const files = await this.prisma.attachment.findMany({
+        where: { entity: 'agency_promotion', entityId: { in: promoIds } },
+        select: { entityId: true, name: true },
+        orderBy: { createdAt: 'asc' },
+      }).catch(() => [] as { entityId: string; name: string }[]);
+      for (const f of files) {
+        attachCounts.set(f.entityId, (attachCounts.get(f.entityId) ?? 0) + 1);
+        const names = attachNames.get(f.entityId) ?? [];
+        if (names.length < 5) names.push(f.name);
+        attachNames.set(f.entityId, names);
+      }
+    }
+    for (const pr of promotions as any[]) {
+      const offerBits = (pr.offers ?? []).map((o: any) => {
+        if (o.offerValue != null) {
+          const unit = o.offerUnit === '%' ? '%' : ` ${o.offerUnit ?? o.currency ?? ''}`.trimEnd();
+          return `${Number(o.offerValue).toLocaleString()}${unit}`;
+        }
+        return o.description ?? null;
+      }).filter(Boolean);
+      events.push({
+        type: 'promotion',
+        date: new Date(pr.publishedAt ?? pr.createdAt).toISOString(),
+        actor: pr.createdBy?.name ?? undefined,
+        icon: 'promotion',
+        description: `${pr.promotionNumber} · ${pr.title}`,
+        metadata: {
+          promotionId: pr.id,
+          promotionNumber: pr.promotionNumber,
+          title: pr.title,
+          promotionType: pr.promotionType,
+          status: pr.status,
+          startDate: pr.startDate,
+          endDate: pr.endDate,
+          published: !!pr.publishedAt,
+          offers: offerBits,
+          attachmentCount: attachCounts.get(pr.id) ?? 0,
+          attachmentNames: attachNames.get(pr.id) ?? [],
         },
       });
     }
@@ -709,6 +1123,7 @@ export class AgencyService {
           actor: o.saleId ? ovSaleMap.get(o.saleId) : undefined, icon: 'office_visit',
           description: `🏢 Customer office visit · ${purposeLabel[o.purpose] ?? o.purpose} · ${o.customerName}${photoCount ? ` · 📷 ${photoCount} photos` : ''}${o.status === 'completed' ? ' ✅' : ''}`,
           metadata: {
+            project: o.projectId ? ovProjectMap.get(o.projectId) ?? null : null,
             visitId: o.id, purpose: o.purpose, customerName: o.customerName,
             note: o.note, result: o.result, status: o.status, photoCount, photos: o.photos,
           },
@@ -749,7 +1164,7 @@ export class AgencyService {
       events.push({
         type: 'appointment', date: new Date(a.apptDate).toISOString(), actor: a.sale?.name, icon: 'appointment',
         description: `📅 Appointment [${a.status}]${a.apptType ? ' · ' + a.apptType : ''}${a.meetingRoom ? ' @' + a.meetingRoom : ''}`,
-        metadata: { status: a.status, apptType: a.apptType, purpose: a.purpose, customerName: a.customerName },
+        metadata: { status: a.status, apptType: a.apptType, purpose: a.purpose, customerName: a.customerName, project: a.projectName ?? null },
       });
     }
     for (const f of followUps as any[]) {
@@ -792,9 +1207,40 @@ export class AgencyService {
       if (name) out = out.filter((e) => e.actor === name);
     }
 
+    /**
+     * FR03 — narrow to one project.
+     *
+     * Only four of the twelve event kinds have a project at all: booking, appointment,
+     * office_visit and lead. The other eight - created, updated, assigned, visit, deposit,
+     * followup, task, conversation - have no project dimension in the data, so asking for a
+     * project legitimately removes them. That is not a bug, but it IS surprising: pick a project
+     * and most of the timeline disappears.
+     *
+     * So the response says how many events there were before the project narrowed them, and the
+     * screen says which kinds it can apply to. A filter that silently empties a page teaches
+     * people the page is broken.
+     */
+    const beforeProject = out.length;
+    // Built BEFORE the filter runs, or choosing a project would empty the picker that chose it.
+    const projectsOnTimeline = [...new Set(
+      out.map((e) => String(e.metadata?.project ?? '').trim()).filter(Boolean),
+    )].sort();
+    if (filters?.project) {
+      const want = filters.project.trim().toLowerCase();
+      out = out.filter((e) => String(e.metadata?.project ?? '').trim().toLowerCase() === want);
+    }
+
     out.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-    return { agencyId, agencyName: agency.name, events: out };
+    return {
+      agencyId,
+      agencyName: agency.name,
+      events: out,
+      /** Events before the project filter, so the screen can say "N of M". */
+      totalBeforeProject: beforeProject,
+      /** Every project on this agency's timeline, for the picker. Unaffected by the filter. */
+      projects: projectsOnTimeline,
+    };
   }
 
   // ── Bulk Import (Venio CRM / Excel) ──────────────────────────────────────
@@ -1047,7 +1493,7 @@ export class AgencyService {
       ``,
       `ระบบได้สร้าง Task onboarding ให้อัตโนมัติแล้วใน /tasks`,
     ].join('\n');
-    await this.line.pushText(assigneeEmployee.lineUserId, text);
+    await this.line.pushTextFor('agency_onboarding_greeting', assigneeEmployee.lineUserId, text);
   }
 
   async rejectAgency(id: string, userId: string, reason?: string) {
@@ -1160,6 +1606,6 @@ export class AgencyService {
 </ol>
 <p>For questions, contact your Seller: <b>${assigneeName}</b></p>
 <p>Thank you for being part of the Chaithanin family 🙏</p>`;
-    return this.notif.sendEmail(agency.email, `Welcome ${agency.name} to the Chaithanin Agency Network!`, html);
+    return this.notif.sendEmailFor('agency_welcome_email', agency.email, `Welcome ${agency.name} to the Chaithanin Agency Network!`, html);
   }
 }

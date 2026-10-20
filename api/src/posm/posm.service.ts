@@ -3,10 +3,60 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertVisitAccess } from '../common/visit-ownership';
 import { CreatePosmItemDto, CreatePosmTxnDto, UpdatePosmItemDto } from './dto/posm.dto';
+import { InventoryService } from '../inventory/inventory.service';
+import {
+  IssueLeg, ledgerIsAuthority, planAdjustment, planIssue,
+} from '../inventory/issue-plan.rules';
 
 @Injectable()
 export class PosmService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private ledger: InventoryService) {}
+
+  /**
+   * AC-02 - the two paths below used to change `PosmItem.stockQty` directly, which is
+   * only a mirror of the ledger: the next ledger post recomputed it and the change
+   * vanished. They now post through the ledger, so the Inventory page, the balances
+   * and this column tell one story. Where no stock location exists there is nothing
+   * to post against, and the old direct write is still the right answer.
+   */
+  private async stockContext(itemId: string) {
+    const [locations, balances] = await Promise.all([
+      this.prisma.stockLocation.findMany({ where: { isActive: true } }),
+      this.prisma.stockBalance.findMany({ where: { itemId } }),
+    ]);
+    return { locations, balances, viaLedger: ledgerIsAuthority(locations.length) };
+  }
+
+  /**
+   * Post the planned legs. `skipPermission` is deliberate: who may do this was already
+   * decided by the caller - the controller's roles for a correction, visit access for a
+   * handout - and a salesperson handing out a leaflet is not granted stock-keeping rights
+   * by it.
+   */
+  private async postLegs(
+    user: RequestUser,
+    itemId: string,
+    legs: IssueLeg[],
+    type: 'issue' | 'receive',
+    ref: { refType: string; refId?: string; note?: string },
+  ) {
+    const actor = await this.ledger.actorOf(user);
+    for (const leg of legs) {
+      await this.ledger.post(
+        actor,
+        {
+          itemId,
+          locationId: leg.locationId,
+          type,
+          qty: leg.qty,
+          note: ref.note,
+          refType: ref.refType,
+          refId: ref.refId,
+        },
+        { skipPermission: true },
+      );
+    }
+  }
 
   // ---- master items ----
   listItems() {
@@ -26,12 +76,26 @@ export class PosmService {
   }
 
   // รับของเข้า/ปรับสต็อก (delta บวก=เติม) — atomic, กันติดลบ
-  async adjustStock(id: string, delta: number) {
+  async adjustStock(user: RequestUser, id: string, delta: number) {
+    const item = await this.prisma.posmItem.findUnique({ where: { id } });
+    if (!item) throw new NotFoundException('Media item not found');
+
+    const { locations, balances, viaLedger } = await this.stockContext(id);
+    if (viaLedger) {
+      const plan = planAdjustment(locations, balances, delta, { itemLabel: item.name, unit: item.unit });
+      if (!plan.ok) throw new BadRequestException(plan.error);
+      await this.postLegs(user, id, plan.legs, delta > 0 ? 'receive' : 'issue', {
+        refType: 'posm_adjust',
+        note: 'Stock correction from the media list',
+      });
+      return this.prisma.posmItem.findUnique({ where: { id } });
+    }
+
     return this.prisma.$transaction(async (tx) => {
-      const item = await tx.posmItem.findUnique({ where: { id } });
-      if (!item) throw new NotFoundException('Media item not found');
-      const next = item.stockQty + delta;
-      if (next < 0) throw new BadRequestException(`Not enough stock (remaining ${item.stockQty})`);
+      const fresh = await tx.posmItem.findUnique({ where: { id } });
+      if (!fresh) throw new NotFoundException('Media item not found');
+      const next = fresh.stockQty + delta;
+      if (next < 0) throw new BadRequestException(`Not enough stock (remaining ${fresh.stockQty})`);
       return tx.posmItem.update({ where: { id }, data: { stockQty: next } });
     });
   }
@@ -170,16 +234,40 @@ export class PosmService {
   async giveOut(user: RequestUser, dto: CreatePosmTxnDto) {
     await assertVisitAccess(this.prisma, user, dto.visitPlanId);
 
+    const item = await this.prisma.posmItem.findUnique({ where: { id: dto.posmItemId } });
+    if (!item) throw new NotFoundException('Media item not found');
+
+    const { locations, balances, viaLedger } = await this.stockContext(dto.posmItemId);
+    if (viaLedger) {
+      // The handout is recorded first so a ledger failure cannot leave stock issued
+      // against a visit that holds no record of it; the ledger post is what moves stock.
+      const plan = planIssue(locations, balances, dto.quantity, { itemLabel: item.name, unit: item.unit });
+      if (!plan.ok) throw new BadRequestException(plan.error);
+      const txn = await this.prisma.posmTransaction.create({
+        data: { visitPlanId: dto.visitPlanId, posmItemId: dto.posmItemId, quantity: dto.quantity },
+        include: { posmItem: { select: { code: true, name: true, unit: true } } },
+      });
+      try {
+        await this.postLegs(user, dto.posmItemId, plan.legs, 'issue', {
+          refType: 'posm_handout', refId: txn.id, note: 'Handed out on a visit',
+        });
+      } catch (e) {
+        await this.prisma.posmTransaction.delete({ where: { id: txn.id } }).catch(() => {});
+        throw e;
+      }
+      return txn;
+    }
+
     return this.prisma.$transaction(async (tx) => {
-      const item = await tx.posmItem.findUnique({ where: { id: dto.posmItemId } });
-      if (!item) throw new NotFoundException('Media item not found');
-      if (item.stockQty < dto.quantity) {
+      const fresh = await tx.posmItem.findUnique({ where: { id: dto.posmItemId } });
+      if (!fresh) throw new NotFoundException('Media item not found');
+      if (fresh.stockQty < dto.quantity) {
         throw new BadRequestException(
-          `สต็อก ${item.name} เหลือ ${item.stockQty} ${item.unit} (ขอ ${dto.quantity})`,
+          `สต็อก ${fresh.name} เหลือ ${fresh.stockQty} ${fresh.unit} (ขอ ${dto.quantity})`,
         );
       }
       await tx.posmItem.update({
-        where: { id: item.id },
+        where: { id: fresh.id },
         data: { stockQty: { decrement: dto.quantity } },
       });
       return tx.posmTransaction.create({

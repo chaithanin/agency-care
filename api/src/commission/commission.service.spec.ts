@@ -234,30 +234,40 @@ describe('the promotion value snapshot', () => {
 });
 
 describe('when a deal becomes a Sold Deal', () => {
-  it('creates the agency entry from the rate already on the deal, in Calculated', async () => {
+  it('creates the agency entry from the rate already on the deal, and its Cash Bonus on top, in Draft', async () => {
     const db = prismaMock();
     db.dealCommission.create.mockImplementation(({ data }: any) => Promise.resolve({ id: 'c1', ...data }));
     const svc = new CommissionService(db, audit, realtime);
 
     const made = await svc.onDealSold('d1', ADMIN);
 
-    expect(made).toBe(1);
+    expect(made).toBe(2);
+    // owner, 2026-09-24: on the Net Price — 3,500,000 − 50,000 − 100,000 = 3,350,000 × 3% = 100,500
     expect(db.dealCommission.create.mock.calls[0][0].data).toMatchObject({
-      recipientType: 'agency', ratePct: 3, amount: 105000,
+      recipientType: 'agency', basisType: 'net_price', basisAmount: 3350000, ratePct: 3, amount: 100500,
+    });
+    expect(db.dealCommission.create.mock.calls[1][0].data).toMatchObject({
+      recipientType: 'agency', lineKind: 'cash_bonus', fixedAmount: 40000, amount: 40000, basisType: 'custom',
     });
     // nothing advances on its own — the entry is left where a person must move it
     expect(db.dealCommission.create.mock.calls[0][0].data.status).toBeUndefined();
   });
 
-  it('creates nothing twice, and nothing at all without a rate', async () => {
+  it('creates nothing twice; without a rate only the Cash Bonus; with neither, nothing', async () => {
     const db = prismaMock();
     db.dealCommission.count.mockResolvedValue(1);
     expect(await new CommissionService(db, audit, realtime).onDealSold('d1', ADMIN)).toBe(0);
 
     const db2 = prismaMock();
     db2.booking.findFirst.mockResolvedValue({ ...DEAL, commissionPct: null });
-    expect(await new CommissionService(db2, audit, realtime).onDealSold('d1', ADMIN)).toBe(0);
-    expect(db2.dealCommission.create).not.toHaveBeenCalled();
+    db2.dealCommission.create.mockImplementation(({ data }: any) => Promise.resolve({ id: 'c2', ...data }));
+    expect(await new CommissionService(db2, audit, realtime).onDealSold('d1', ADMIN)).toBe(1);
+    expect(db2.dealCommission.create.mock.calls[0][0].data.lineKind).toBe('cash_bonus');
+
+    const db3 = prismaMock();
+    db3.booking.findFirst.mockResolvedValue({ ...DEAL, commissionPct: null, cashBonus: 0 });
+    expect(await new CommissionService(db3, audit, realtime).onDealSold('d1', ADMIN)).toBe(0);
+    expect(db3.dealCommission.create).not.toHaveBeenCalled();
   });
 });
 

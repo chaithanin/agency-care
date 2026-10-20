@@ -5,7 +5,7 @@ import {
   Dialog, DialogTitle, DialogContent, IconButton, InputAdornment, Divider, MenuItem, Button,
 } from '@mui/material';
 import {
-  Search, Groups, EventNote, PeopleAlt, Close,
+  Search, Groups, PeopleAlt, Close,
   CheckCircle, DoNotDisturbOn, FiberManualRecord,
 } from '@mui/icons-material';
 import { Link } from 'react-router-dom';
@@ -14,6 +14,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
+import DashboardAppointments from '../components/DashboardAppointments';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 
@@ -26,7 +27,7 @@ interface OvAppt { id: string; time: string; seller: string; agency: string; con
 interface Overview {
   date: string;
   range: { from: string; to: string };
-  newLeads: { total: number; byType: { walk_in: number; online: number; agency: number; unspecified: number }; platforms: { key: string; label: string; count: number }[] };
+  newLeads: { total: number; byType: { walk_in: number; online: number; call?: number; agency: number; unspecified: number }; platforms: { key: string; label: string; count: number }[] };
   holdings: number;
   activity: { visitAgency: number; callText: number; officeVisit: number; total: number };
   weekPlan: { planned: number; visitedSuccessfully: number; unableToComplete: number; completionPct: number };
@@ -125,7 +126,6 @@ export default function DashboardPage() {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const matchWords = (hay: string) => words.every((w) => hay.toLowerCase().includes(w));
   const sellersFiltered = useMemo(() => (ov?.sellers ?? []).filter((s) => !words.length || matchWords(`${s.name} ${s.code} ${s.position}`)), [ov, search]); // eslint-disable-line
-  const apptsFiltered = useMemo(() => (ov?.todayAppointments ?? []).filter((a) => !words.length || matchWords(`${a.seller} ${a.agency} ${a.contact} ${a.type}`)), [ov, search]); // eslint-disable-line
 
   const openPlanDrill = async (bucket: string, title: string) => {
     setPlanDrill({ title, rows: [] });
@@ -148,7 +148,7 @@ export default function DashboardPage() {
 
   const nl = ov?.newLeads;
   const breakdown = nl ? [
-    ['Walk-in', nl.byType.walk_in], ['Online', nl.byType.online], ['Agency', nl.byType.agency],
+    ['Walk-in', nl.byType.walk_in], ['Online', nl.byType.online], ['Call', nl.byType.call ?? 0], ['Agency', nl.byType.agency],
     ...(nl.byType.unspecified ? [['Unspecified', nl.byType.unspecified] as [string, number]] : []),
   ] as [string, number][] : [];
 
@@ -366,36 +366,8 @@ export default function DashboardPage() {
             </Paper>
           </Box>
 
-          {/* Today's appointments (box 8) */}
-          <Paper sx={{ p: 2, mt: 2 }}>
-            <Stack direction="row" alignItems="center" gap={1} mb={1}>
-              <EventNote fontSize="small" color="primary" />
-              <Typography variant="subtitle1" fontWeight={700}>Today&apos;s Appointments ({apptsFiltered.length})</Typography>
-              <Chip size="small" label="Under Development" sx={{ height: 20, fontSize: 10.5, fontWeight: 700, color: '#b3731a', bgcolor: 'rgba(217,119,6,.12)' }} />
-            </Stack>
-            <Box sx={{ maxHeight: 300, overflowY: 'auto', overflowX: 'auto' }}>
-              <Table size="small" stickyHeader>
-                <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover' } }}>
-                  <TableCell>Time</TableCell><TableCell>Seller</TableCell><TableCell>Agency</TableCell><TableCell>Customer</TableCell><TableCell>Type</TableCell><TableCell>Status</TableCell>
-                </TableRow></TableHead>
-                <TableBody>
-                  {apptsFiltered.length === 0 ? (
-                    <TableRow><TableCell colSpan={6} sx={{ p: 0 }}>
-                      {words.length
-                        ? <EmptyState title="No matching appointments" message="Try different search words, or clear the search." />
-                        : <EmptyState title="No appointments today" message="Appointments booked for today will show here." />}
-                    </TableCell></TableRow>
-                  ) : apptsFiltered.map((a) => (
-                    <TableRow key={a.id} hover component={Link} to={`/appointments`} sx={{ textDecoration: 'none', cursor: 'pointer' }}>
-                      <TableCell>{a.time || '—'}</TableCell><TableCell>{a.seller || '—'}</TableCell><TableCell>{a.agency}</TableCell>
-                      <TableCell>{a.contact || '—'}</TableCell><TableCell><Chip size="small" label={a.type} variant="outlined" /></TableCell>
-                      <TableCell><Chip size="small" label={statusLabel(a.status)} color={statusColor(a.status, 'plan')} /></TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </Box>
-          </Paper>
+          {/* Today's appointments (box 8) — gallery appointments: today's list + figures, and a period */}
+          <DashboardAppointments search={search} />
         </Box>
       )}
 

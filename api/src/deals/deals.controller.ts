@@ -1,11 +1,83 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { DealsService } from './deals.service';
+import { SellerLinkService } from './seller-link.service';
+import { DepartedDealsService } from './departed-deals.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
 
 @Controller('deals')
 export class DealsController {
-  constructor(private service: DealsService) {}
+  constructor(
+    private service: DealsService,
+    private sellerLinks: SellerLinkService,
+    private departed: DepartedDealsService,
+  ) {}
+
+  /**
+   * Imported seller names waiting to be mapped, and the mappings already made (owner, 2026-10-16).
+   *
+   * `@Roles` is not enough on its own — RolesGuard lets a manager and a super admin through every
+   * list — so the service checks the PERMANENT role as well (`SELLER_LINK_ROLES`). Attribution
+   * decides whose sales figure a deal lands in, which is the number people are paid on.
+   */
+  @Roles('admin', 'super_admin', 'manager')
+  @Get('seller-links')
+  sellerLinks_board(@CurrentUser() user: RequestUser) {
+    return this.sellerLinks.board(user);
+  }
+
+  @Roles('admin', 'super_admin', 'manager')
+  @Post('seller-links')
+  linkSeller(
+    @CurrentUser() user: RequestUser,
+    @Body() body: { name: string; userId?: string | null; ignored?: boolean; note?: string },
+  ) {
+    return this.sellerLinks.link(user, body);
+  }
+
+  @Roles('admin', 'super_admin', 'manager')
+  @Delete('seller-links/:id')
+  unlinkSeller(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.sellerLinks.unlink(user, id);
+  }
+
+  /**
+   * Open deals still sitting with a seller who has left (owner, 2026-10-20).
+   *
+   * The Team page lists people who are still here, so these deals appear in nobody's figures and in
+   * no overdue count however late they get. Like the seller mappings above, `@Roles` is not enough
+   * on its own — the service checks the permanent role as well.
+   */
+  @Roles('admin', 'super_admin', 'manager')
+  @Get('departed-sellers')
+  departedSellers(@CurrentUser() user: RequestUser) {
+    return this.departed.board(user);
+  }
+
+  /**
+   * Open deals the Kanban board does not draw as a card, whoever holds them, and the action that
+   * brings an imported one back into operation. See the service for what that flag really governs.
+   */
+  @Roles('admin', 'super_admin', 'manager')
+  @Get('hidden-from-board')
+  hiddenFromBoard(@CurrentUser() user: RequestUser) {
+    return this.departed.hiddenFromBoard(user);
+  }
+
+  @Roles('admin', 'super_admin', 'manager')
+  @Post('hidden-from-board/show')
+  showOnBoard(@CurrentUser() user: RequestUser, @Body() body: { dealIds?: string[] }) {
+    return this.departed.showOnBoard(user, body);
+  }
+
+  @Roles('admin', 'super_admin', 'manager')
+  @Post('departed-sellers/reassign')
+  reassignDeparted(
+    @CurrentUser() user: RequestUser,
+    @Body() body: { dealIds?: string[]; toUserId?: string },
+  ) {
+    return this.departed.reassign(user, body);
+  }
 
   @Get('board')
   board(
@@ -23,8 +95,9 @@ export class DealsController {
     @Query('dateField') dateField?: string,
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
+    @Query('missing') missing?: string,
   ) {
-    return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, nextAction, q, probability, stages, dateField, dateFrom, dateTo });
+    return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, nextAction, q, probability, stages, dateField, dateFrom, dateTo, missing });
   }
 
   // #10 — Closed Deals module
@@ -37,8 +110,22 @@ export class DealsController {
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('status') status?: string,
+    @Query('project') project?: string,
+    @Query('nationality') nationality?: string,
   ) {
-    return this.service.closedDeals(user, { q, owner, agencyId, from, to, status });
+    return this.service.closedDeals(user, { q, owner, agencyId, from, to, status, project, nationality });
+  }
+
+  /**
+   * The nationalities actually recorded, for the filter dropdowns (owner, 2026-10-02).
+   *
+   * The field has been stored since September and could never be searched on. The full ISO country
+   * list is already in the web app, but offering two hundred countries when eleven are in use makes
+   * the filter worse, so this returns only what is really there.
+   */
+  @Get('nationalities')
+  nationalities() {
+    return this.service.nationalitiesInUse();
   }
 
   @Post('closed/:id/restore')

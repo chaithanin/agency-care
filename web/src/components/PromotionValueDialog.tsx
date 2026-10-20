@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { commissionApi, type PromotionContext, type PromotionLine } from '../api/commission';
 import { formatMoney } from '../utils/format';
+import { applyStacking } from '../utils/promotionStacking';
 import { toast } from './toast';
 
 // Phase 3 — the promotion value the commission basis depends on.
@@ -47,9 +48,20 @@ export default function PromotionValueDialog({ open, dealId, onCancel, onSaved }
   const set = (key: string, patch: Partial<Draft>) =>
     setLines((l) => l.map((x) => (x.key === key ? { ...x, ...patch } : x)));
 
-  const included = useMemo(() => lines.filter((l) => l.reducesBasis === true && l.amount > 0), [lines]);
+  // Promotions do not stack (A6): two lines of the same kind of benefit leave only the best one, so
+  // the preview has to apply the rule live as the amounts are edited — otherwise the Net Price shown
+  // here and the one the server saves would disagree. See utils/promotionStacking.ts.
+  const displaced = useMemo(() => applyStacking(lines), [lines]);
+  const included = useMemo(
+    () => lines.filter((l) => !displaced.has(l.source) && l.reducesBasis === true && l.amount > 0),
+    [lines, displaced],
+  );
   const total = useMemo(() => Math.round(included.reduce((s, l) => s + (Number(l.amount) || 0), 0) * 100) / 100, [included]);
-  const undecided = useMemo(() => lines.filter((l) => l.reducesBasis === null && Number(l.amount) > 0), [lines]);
+  // A displaced line needs no answer — it is out of the total either way — so it is not also asked about.
+  const undecided = useMemo(
+    () => lines.filter((l) => !displaced.has(l.source) && l.reducesBasis === null && Number(l.amount) > 0),
+    [lines, displaced],
+  );
   const netPrice = ctx ? Math.max(ctx.deal.sellingPrice - ctx.deal.discount - total, 0) : 0;
 
   const save = async () => {
@@ -80,7 +92,7 @@ export default function PromotionValueDialog({ open, dealId, onCancel, onSaved }
         )}
         {ctx?.saved.isStale && (
           <Alert severity="info" sx={{ mb: 2 }}>
-            The deal's cashback or cash bonus has changed since this was last saved. The value does not follow on its own —
+            The deal's cashback has changed since this was last saved. The value does not follow on its own —
             confirm the lines to re-derive it, and the change is written to the audit log.
           </Alert>
         )}
@@ -128,9 +140,20 @@ export default function PromotionValueDialog({ open, dealId, onCancel, onSaved }
                   </ToggleButtonGroup>
                 </TableCell>
                 <TableCell>
-                  {l.reducesBasis === true && <Chip size="small" color="success" label="Counted" />}
-                  {l.reducesBasis === false && <Chip size="small" variant="outlined" label="Excluded" />}
-                  {l.reducesBasis === null && <Chip size="small" color="warning" label="Excluded — nobody has decided" />}
+                  {displaced.has(l.source) ? (
+                    <Stack gap={0.5} alignItems="flex-start">
+                      <Chip size="small" variant="outlined" label="Not counted — a better offer applies" />
+                      <Typography variant="caption" color="text.secondary">
+                        {displaced.get(l.source)!.label} gives more ({formatMoney(displaced.get(l.source)!.amount)}). Promotions do not stack.
+                      </Typography>
+                    </Stack>
+                  ) : (
+                    <>
+                      {l.reducesBasis === true && <Chip size="small" color="success" label="Counted" />}
+                      {l.reducesBasis === false && <Chip size="small" variant="outlined" label="Excluded" />}
+                      {l.reducesBasis === null && <Chip size="small" color="warning" label="Excluded — nobody has decided" />}
+                    </>
+                  )}
                 </TableCell>
               </TableRow>
             ))}
@@ -138,7 +161,15 @@ export default function PromotionValueDialog({ open, dealId, onCancel, onSaved }
         </Table>
 
         {!lines.length && !loading && (
-          <Alert severity="info" sx={{ mt: 2 }}>This deal has no cashback, cash bonus or agency promotion to account for.</Alert>
+          <Alert severity="info" sx={{ mt: 2 }}>This deal has no cashback or agency promotion to account for. (A Cash Bonus is paid to the agency on top of its commission, not taken off the price.)</Alert>
+        )}
+
+        {displaced.size > 0 && (
+          <Alert severity="info" sx={{ mt: 2 }}>
+            {displaced.size} promotion{displaced.size > 1 ? 's are' : ' is'} not counted because a better offer of the
+            same kind applies — the customer gets the best one, not the sum. To let a promotion add on top of another,
+            mark it <strong>stackable</strong> on the promotion itself.
+          </Alert>
         )}
 
         {undecided.length > 0 && (

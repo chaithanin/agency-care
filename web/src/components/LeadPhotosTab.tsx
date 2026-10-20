@@ -17,7 +17,7 @@ import {
 } from '../api/leadPhotos';
 
 /** Loads a private photo through the authenticated proxy and renders it as an object URL. */
-function AuthPhoto({ recordId, onClick, style }: { recordId: string; onClick?: () => void; style?: React.CSSProperties }) {
+export function AuthPhoto({ recordId, onClick, style }: { recordId: string; onClick?: () => void; style?: React.CSSProperties }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -75,7 +75,7 @@ export default function LeadPhotosTab({ leadId }: { leadId: string }) {
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
-        <Typography variant="subtitle2" fontWeight={700}>Photo Evidence ({rows.length})</Typography>
+        <Typography variant="subtitle2" fontWeight={700}>Photo report ({rows.length})</Typography>
         <Button size="small" startIcon={busy ? <CircularProgress size={14} /> : <AddPhotoAlternateIcon />}
           variant="contained" disabled={busy} onClick={() => fileRef.current?.click()}>
           Add photos

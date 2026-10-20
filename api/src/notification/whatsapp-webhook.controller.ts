@@ -62,9 +62,9 @@ export class WhatsAppWebhookController {
           if (payload.purpose !== 'whatsapp-link') throw new Error('bad purpose');
           await this.db.employee.updateMany({ where: { whatsappNumber: from, NOT: { id: payload.employeeId } }, data: { whatsappNumber: null } });
           await this.db.employee.update({ where: { id: payload.employeeId }, data: { whatsappNumber: from } });
-          await this.wa.sendText(from, '✅ WhatsApp linked successfully! You will now receive Agency Care notifications here.');
+          await this.wa.replyText(from, '✅ WhatsApp linked successfully! You will now receive Agency Care notifications here.');
         } catch {
-          await this.wa.sendText(from, '❌ Link expired or invalid. Open the app and try "Connect WhatsApp" again.');
+          await this.wa.replyText(from, '❌ Link expired or invalid. Open the app and try "Connect WhatsApp" again.');
         }
         continue;
       }
@@ -72,7 +72,7 @@ export class WhatsAppWebhookController {
       const lower = text.toLowerCase();
       if (lower === 'status') {
         const emp = await this.db.employee.findFirst({ where: { whatsappNumber: from } });
-        if (!emp) { await this.wa.sendText(from, '❌ Account not linked. Open the app and connect WhatsApp first.'); continue; }
+        if (!emp) { await this.wa.replyText(from, '❌ Account not linked. Open the app and connect WhatsApp first.'); continue; }
         const today = new Date();
         const start = new Date(today.setHours(0, 0, 0, 0));
         const end = new Date(today.setHours(23, 59, 59, 999));
@@ -80,11 +80,11 @@ export class WhatsAppWebhookController {
           this.db.visitCheckin.count({ where: { employeeId: emp.id, checkinAt: { gte: start, lte: end } } }),
           this.db.task.count({ where: { assignedToId: emp.id, status: { not: 'done' } } }),
         ]);
-        await this.wa.sendText(from, `📊 Your Status Today\n✅ Check-ins: ${checkins}\n📋 Pending Tasks: ${tasks}`);
+        await this.wa.replyText(from, `📊 Your Status Today\n✅ Check-ins: ${checkins}\n📋 Pending Tasks: ${tasks}`);
         continue;
       }
       if (lower === 'help') {
-        await this.wa.sendText(from, '🤖 Agency Care\nCommands: status, help\nYou receive automatic reminders here.');
+        await this.wa.replyText(from, '🤖 Agency Care\nCommands: status, help\nYou receive automatic reminders here.');
         continue;
       }
     }

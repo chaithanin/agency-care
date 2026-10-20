@@ -3,6 +3,8 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { constructionRef, constructionReminder, recipients } from '../notification-outbox/emit.rules';
+import { describeError } from '../common/swallow';
+import { CatchCron } from '../common/catch-cron';
 
 const DAY = 86_400_000;
 
@@ -25,10 +27,12 @@ export class ConstructionReminders {
   constructor(private prisma: PrismaService, private outbox: OutboxService) {}
 
   @Cron('10 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   morning() { return this.run(); }
 
   // after the default 17:00 deadline, so same-day overdue (remind-after 0) is caught
   @Cron('30 17 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   evening() { return this.run(); }
 
   async run(now = new Date()): Promise<number> {
@@ -58,7 +62,7 @@ export class ConstructionReminders {
         });
       }
     } catch (e) {
-      this.logger.warn(`construction reminders skipped: ${(e as Error).message.slice(0, 120)}`);
+      this.logger.warn(`construction reminders skipped: ${describeError(e, 120)}`);
     }
     return sent;
   }

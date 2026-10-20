@@ -1,3 +1,6 @@
+import { round2 } from '../common/money';
+import { applyStacking, Displacement, displacedReason } from './promotion-stacking';
+import { rentalCommissionBasis } from '../deals/deal-kind';
 /**
  * Phase 3 · Commission — the arithmetic and the workflow, with no database in sight.
  *
@@ -13,13 +16,15 @@
 
 // ── The basis ───────────────────────────────────────────────────────────────
 
-export const BASIS_TYPES = ['sale_price', 'net_price', 'agency_commission', 'custom'] as const;
+export const BASIS_TYPES = ['sale_price', 'net_price', 'agency_commission', 'rental_contract', 'custom'] as const;
 export type BasisType = (typeof BASIS_TYPES)[number];
 
 export const BASIS_LABEL: Record<BasisType, string> = {
   sale_price: 'Sale Price',
   net_price: 'Net Price',
   agency_commission: 'Agency Commission',
+  // A2 (owner, 2026-10-08) — a rental has no sale price, so its rate is charged on the whole lease.
+  rental_contract: 'Total Contract Rent',
   custom: 'Custom amount',
 };
 
@@ -28,22 +33,38 @@ export type RecipientType = (typeof RECIPIENT_TYPES)[number];
 
 /** What each kind of recipient is normally calculated on — a default, never a lock. */
 export const DEFAULT_BASIS: Record<RecipientType, BasisType> = {
-  agency: 'sale_price',
+  agency: 'net_price', // owner, 2026-09-24: agency commission is on the Net Price (was Sale Price)
   seller: 'net_price',
   closer: 'net_price',
   agent: 'agency_commission',
   referral: 'net_price',
 };
 
-/** Money is compared and reported to 2 decimals — per entry, then summed. Never sum then round. */
-export function round2(n: number): number {
-  return Math.round(((Number(n) || 0) + Number.EPSILON) * 100) / 100;
+/**
+ * The same defaults, but a rental has no sale price and therefore no Net Price: everyone paid out of
+ * the deal is paid on the total contract rent (A2, owner 2026-10-08). An `agent` is still paid out
+ * of the agency's commission, which is the one basis that does not change with the kind of deal.
+ */
+export function defaultBasisFor(recipient: RecipientType, dealType: string | null | undefined): BasisType {
+  if (String(dealType ?? '').trim() !== 'rental') return DEFAULT_BASIS[recipient];
+  return recipient === 'agent' ? 'agency_commission' : 'rental_contract';
 }
+
+/**
+ * Money is compared and reported to 2 decimals - per entry, then summed. Never sum then round.
+ * Re-exported from the shared helper: there were three of these and they disagreed, see
+ * src/common/money.ts.
+ */
+export { round2 };
 
 export type DealMoney = {
   sellingPrice?: number | null;
   discount?: number | null;
   promotionValue?: number | null;
+  /** A2 — set on a rental; the `rental_contract` basis is charged on monthly x months. */
+  dealType?: string | null;
+  rentMonthly?: number | null;
+  rentMonths?: number | null;
 };
 
 /**
@@ -73,6 +94,9 @@ export function basisAmount(
     case 'sale_price': return salePrice(ctx.deal);
     case 'net_price': return netPrice(ctx.deal);
     case 'agency_commission': return round2(ctx.agencyCommission ?? 0);
+    // A rental's whole lease. A missing term is 0, never an assumed twelve months — inventing a
+    // term would invent commission. See deals/deal-kind.ts.
+    case 'rental_contract': return rentalCommissionBasis(ctx.deal);
     case 'custom': return round2(ctx.customAmount ?? 0);
     default: return 0;
   }
@@ -97,13 +121,17 @@ export function entryAmount(e: { basisAmount: number; ratePct?: number | null; f
 export const PROMOTION_TYPE_REDUCES: Record<string, boolean | null> = {
   cash_back: true,
   cashback: true,
-  cash_bonus: true,
+  // Owner, 2026-09-24: a Cash Bonus is paid to the agency on top of its commission — it is not a
+  // price cut, so it never comes out of the basis.
+  cash_bonus: false,
   discount: true,
   free_gift: true,
   additional_commission: false,
   fixed_commission: false,
-  marketing_support: null,
-  special_unit: null,
+  // Owner, 2026-09-24: these two never reduce the basis.
+  marketing_support: false,
+  special_unit: false,
+  // Custom varies: it reduces the basis only if it lowers the net price, so it is asked each time.
   custom: null,
 };
 
@@ -124,6 +152,13 @@ export type PromotionLine = {
   reason: string;
   promotionId?: string | null;
   promotionType?: string | null;
+  /** Set on the promotion master — a stackable promotion is a deliberate exception to best-of. */
+  stackable?: boolean | null;
+  /**
+   * The better offer that beat this line, or null. Promotions do not stack (A6, 2026-10-08), so when
+   * two lines are the same kind of benefit only the largest counts and the loser says who won.
+   */
+  displacedBy?: Displacement | null;
 };
 
 export type PromotionBreakdown = {
@@ -131,33 +166,46 @@ export type PromotionBreakdown = {
   total: number;
   /** Lines nobody has ruled on yet — the wizard must ask before the figure can be trusted. */
   undecided: PromotionLine[];
+  /** Lines a better offer displaced — shown, never silently dropped. */
+  displaced: PromotionLine[];
 };
 
 /**
  * Resolve a set of candidate lines into the breakdown stored on the deal. Each line states its own
  * answer; this function only applies it and adds the sentence explaining what happened, so the
  * stored snapshot can be read by a person six months later.
+ *
+ * Two things can keep a line out of the total, and they are kept apart on purpose: nobody has
+ * decided whether it reduces the basis (`undecided` — somebody must answer), or a better offer of
+ * the same kind displaced it (`displaced` — nothing to answer, promotions do not stack). A displaced
+ * line is NOT also reported as undecided: it is out of the total either way, so asking about it
+ * would be a question with no consequence.
  */
 export function buildPromotionBreakdown(lines: (Omit<PromotionLine, 'included' | 'reason'> & { included?: boolean; reason?: string })[]): PromotionBreakdown {
+  const beaten = applyStacking(lines);
   const items: PromotionLine[] = lines.map((l) => {
     const amount = round2(l.amount ?? 0);
     const decided = l.reducesBasis;
-    const included = decided === true && amount > 0;
+    const displacedBy = beaten.get(l.source) ?? null;
+    const included = !displacedBy && decided === true && amount > 0;
     return {
       source: l.source,
       label: l.label,
       amount,
       reducesBasis: decided ?? null,
       included,
-      reason: l.reason ?? reasonFor(decided, amount, l.promotionType ?? null),
+      reason: l.reason ?? (displacedBy ? displacedReason(displacedBy) : reasonFor(decided, amount, l.promotionType ?? null)),
       promotionId: l.promotionId ?? null,
       promotionType: l.promotionType ?? null,
+      stackable: l.stackable ?? null,
+      displacedBy,
     };
   });
   return {
     items,
     total: round2(items.filter((i) => i.included).reduce((s, i) => s + i.amount, 0)),
-    undecided: items.filter((i) => i.reducesBasis === null && i.amount > 0),
+    undecided: items.filter((i) => i.reducesBasis === null && i.amount > 0 && !i.displacedBy),
+    displaced: items.filter((i) => !!i.displacedBy),
   };
 }
 
@@ -165,9 +213,11 @@ function reasonFor(reduces: boolean | null | undefined, amount: number, promotio
   if (amount <= 0) return 'No amount on this line';
   if (reduces === true) return 'Money back to the customer — it reduces what they effectively pay';
   if (reduces === false) {
-    return promotionType === 'additional_commission' || promotionType === 'fixed_commission'
-      ? 'Changes the commission itself — deducting it as well would pay the same benefit twice'
-      : 'Does not cut the price';
+    if (promotionType === 'additional_commission' || promotionType === 'fixed_commission') {
+      return 'Changes the commission itself — deducting it as well would pay the same benefit twice';
+    }
+    if (promotionType === 'cash_bonus') return 'Paid to the agency on top of its commission — not a price cut';
+    return 'Does not cut the price';
   }
   return 'Nobody has decided whether this reduces the basis — excluded until someone answers';
 }
@@ -179,11 +229,16 @@ export function snapshotIsStale(
 ): boolean {
   if (!items?.length) return false;
   const stored = (source: string) => items.find((i) => i.source === source)?.amount ?? 0;
-  return (
-    round2(deal.cashback ?? 0) !== round2(stored('deal.cashback')) ||
-    round2(deal.cashBonus ?? 0) !== round2(stored('deal.cash_bonus'))
-  );
+  // The Cash Bonus left the basis (owner, 2026-09-24) — it is its own line to the agency — so only
+  // the cashback can make a saved breakdown out of date.
+  return round2(deal.cashback ?? 0) !== round2(stored('deal.cashback'));
 }
+
+// ── Line kinds ──────────────────────────────────────────────────────────────
+
+/** commission = a rate on a basis; cash_bonus = a fixed amount paid to the agency on top of it. */
+export const LINE_KINDS = ['commission', 'cash_bonus'] as const;
+export type LineKind = (typeof LINE_KINDS)[number];
 
 // ── The workflow ────────────────────────────────────────────────────────────
 
@@ -194,10 +249,10 @@ export const COMMISSION_STATUSES = [
 export type CommissionStatus = (typeof COMMISSION_STATUSES)[number];
 
 export const STATUS_LABEL: Record<CommissionStatus, string> = {
-  calculated: 'Calculated',
+  calculated: 'Draft', // stored key unchanged — renamed for people (owner, 2026-09-24)
   pending_approval: 'Pending Approval',
   approved: 'Approved',
-  ready_for_payment: 'Ready for Payment',
+  ready_for_payment: 'Pending Payment', // stored key unchanged — renamed (owner, 2026-09-24)
   paid: 'Paid',
   rejected: 'Rejected',
   on_hold: 'On Hold',
@@ -206,9 +261,9 @@ export const STATUS_LABEL: Record<CommissionStatus, string> = {
 };
 
 /**
- * Calculated → Pending Approval → Approved → Ready for Payment → Paid, with Rejected, On Hold and
- * Cancelled beside it because real operations need them. Nothing advances on its own: until the
- * payment threshold is decided (OPEN_DECISIONS §1) a person moves an entry to Pending Approval.
+ * Draft (key: calculated) → Pending Approval → Approved → Pending Payment (key: ready_for_payment) → Paid, with Rejected, On Hold and
+ * Cancelled beside it because real operations need them. Nothing advances on its own: the owner
+ * decided (2026-09-24, OPEN_DECISIONS §1) that a person moves an entry to Pending Approval.
  */
 export const TRANSITIONS: Record<CommissionStatus, CommissionStatus[]> = {
   calculated: ['pending_approval', 'on_hold', 'cancelled'],
@@ -230,13 +285,18 @@ export function isCommitted(status: string): boolean {
 }
 
 /** Editable means the amount can still change in place; otherwise it takes an adjustment entry. */
+/**
+ * Owner, 2026-09-24: the rate can be changed freely while the entry is a Draft. Once it has been
+ * submitted it is locked, and any change is an adjustment (amount, reason, who, when) that goes
+ * through approval itself. A rejected or held entry is taken back to Draft to be edited.
+ */
 export function isEditable(status: string): boolean {
-  return ['calculated', 'pending_approval', 'rejected', 'on_hold'].includes(status);
+  return status === 'calculated';
 }
 
 /** A sale-price change recalculates exactly these — never an approved entry. */
 export function isRecalculable(status: string): boolean {
-  return ['calculated', 'pending_approval', 'rejected', 'on_hold'].includes(status);
+  return status === 'calculated';
 }
 
 // ── Who may do what — checked on the server against user.role ───────────────
@@ -287,16 +347,32 @@ export function canRole(action: CommissionAction, role: string): boolean {
 }
 
 /**
+ * Owner, 2026-09-24: closers approve too — but only the agency's lines (commission and cash bonus)
+ * and the agency salesperson's. Staff commission is worked out outside the system, so a closer is
+ * never approving money of their own.
+ */
+export const CLOSER_ACTIONS: CommissionAction[] = ['approve', 'reject'];
+export const CLOSER_RECIPIENTS = ['agency', 'agent'];
+
+export function canRoleFor(action: CommissionAction, role: string, recipientType?: string | null): boolean {
+  if (canRole(action, role)) return true;
+  return role === 'closer' && CLOSER_ACTIONS.includes(action) && CLOSER_RECIPIENTS.includes(String(recipientType ?? ''));
+}
+
+/**
  * The one place a refusal is decided, so the API says the same thing wherever it is called from.
  * Returns the sentence to show, or null when the action may proceed.
  */
 export function actionError(
   action: CommissionAction,
-  entry: { status: string; recipientName?: string | null },
+  entry: { status: string; recipientName?: string | null; recipientType?: string | null },
   ctx: { role: string; reason?: string | null },
 ): string | null {
   if (!ACTION_ROLES[action]) return 'That is not something that can be done to a commission entry.';
-  if (!canRole(action, ctx.role)) {
+  if (!canRoleFor(action, ctx.role, entry.recipientType)) {
+    if (ctx.role === 'closer' && CLOSER_ACTIONS.includes(action)) {
+      return 'A closer can approve or reject only the agency and agency-salesperson lines.';
+    }
     const who = ACTION_ROLES[action].includes('manager') ? 'a manager or an administrator' : 'an administrator';
     return `Only ${who} can ${action === 'pay' ? 'record a commission payment' : action} this entry.`;
   }
@@ -313,15 +389,38 @@ export function actionError(
   return null;
 }
 
-/** Sales may look; nobody below review may change an entry, and nobody may edit a committed one. */
+/** Sales may look; nobody below review may change an entry, and only a Draft can be edited. */
 export function editError(entry: { status: string }, role: string): string | null {
   if (!REVIEW_ROLES.includes(role) && !FINANCE_ROLES.includes(role)) {
     return 'Only a manager or an administrator can change a commission entry.';
   }
   if (!isEditable(entry.status)) {
-    return `This entry is ${STATUS_LABEL[entry.status as CommissionStatus] ?? entry.status} — it can no longer be edited. Issue an adjustment instead.`;
+    return `This entry is ${STATUS_LABEL[entry.status as CommissionStatus] ?? entry.status} — only a Draft can be edited. Issue an adjustment instead.`;
   }
   return null;
+}
+
+/** An adjustment corrects a locked entry. A Draft is simply edited; money that is gone is not adjusted. */
+export function adjustError(entry: { status: string; isAdjustment?: boolean }, role: string): string | null {
+  if (!REVIEW_ROLES.includes(role) && !FINANCE_ROLES.includes(role)) {
+    return 'Only a manager or an administrator can issue a commission adjustment.';
+  }
+  if (entry.isAdjustment) return 'Adjust the original entry, not an adjustment.';
+  if (entry.status === 'calculated') return 'This entry is still a Draft — edit it directly.';
+  if (['cancelled', 'rejected', 'reversed'].includes(entry.status)) {
+    return `A ${STATUS_LABEL[entry.status as CommissionStatus] ?? entry.status} entry is not owed, so it cannot be adjusted.`;
+  }
+  return null;
+}
+
+const ALL_ACTIONS: CommissionAction[] = ['submit', 'approve', 'reject', 'hold', 'release', 'ready', 'pay', 'cancel', 'reverse'];
+
+/** What this person may do to this entry right now — the panel shows exactly these, and the server checks again. */
+export function allowedActions(
+  entry: { status: string; recipientType?: string | null },
+  role: string,
+): CommissionAction[] {
+  return ALL_ACTIONS.filter((a) => actionError(a, entry, { role, reason: 'x' }) === null);
 }
 
 // ── Totals ──────────────────────────────────────────────────────────────────
@@ -336,6 +435,70 @@ export type CommissionTotals = {
   paid: number;
   byStatus: Record<string, number>;
 };
+
+// ── The summary on the Commission page (PR 4) ──────────────────────────────
+
+export type SummaryRow = {
+  amount: number;
+  status: string;
+  lineKind?: string | null;
+  projectName?: string | null;
+  agencyId?: string | null;
+  agencyName?: string | null;
+  agencyType?: string | null;
+  calculatedAt: Date | string;
+};
+
+export type Bucket = { key: string; label: string; amount: number; count: number };
+
+export type CommissionSummary = {
+  /** Approved (or pending payment) but not yet paid — what the company still owes. */
+  outstanding: number;
+  /** Cash Bonus lines, owed or paid (not cancelled / rejected / reversed). */
+  cashBonus: number;
+  byProject: Bucket[];
+  byAgency: Bucket[];
+  byAgencyType: Bucket[];
+  /** Calendar months in Bangkok time, oldest first. */
+  byMonth: Bucket[];
+};
+
+const NOT_OWED = ['cancelled', 'rejected', 'reversed'];
+const AGENCY_TYPE_NAME: Record<string, string> = { company: 'Company', freelance: 'Freelance' };
+
+function bucketise(rows: SummaryRow[], keyOf: (r: SummaryRow) => [string, string]): Bucket[] {
+  const m = new Map<string, Bucket>();
+  for (const r of rows) {
+    const [key, label] = keyOf(r);
+    const b = m.get(key) ?? { key, label, amount: 0, count: 0 };
+    b.amount = round2(b.amount + round2(r.amount));
+    b.count += 1;
+    m.set(key, b);
+  }
+  return [...m.values()];
+}
+
+/**
+ * The breakdowns shown above the Commission list. Built from exactly the rows the list shows (same
+ * filters), so the tiles, the breakdowns and the table always agree. Money that is not owed
+ * (cancelled / rejected / reversed) is left out, as it is from the Total tile.
+ */
+export function summarise(rows: SummaryRow[]): CommissionSummary {
+  const owed = rows.filter((r) => !NOT_OWED.includes(r.status));
+  const byAmount = (a: Bucket, b: Bucket) => b.amount - a.amount || a.label.localeCompare(b.label);
+  const month = (d: Date | string) => {
+    const t = new Date(d).getTime();
+    return Number.isFinite(t) ? new Date(t + 7 * 3600 * 1000).toISOString().slice(0, 7) : 'Unknown';
+  };
+  return {
+    outstanding: round2(owed.filter((r) => r.status === 'approved' || r.status === 'ready_for_payment').reduce((s, r) => s + r.amount, 0)),
+    cashBonus: round2(owed.filter((r) => r.lineKind === 'cash_bonus').reduce((s, r) => s + r.amount, 0)),
+    byProject: bucketise(owed, (r) => [r.projectName || '—', r.projectName || 'No project']).sort(byAmount),
+    byAgency: bucketise(owed, (r) => [r.agencyId || '—', r.agencyName || 'No agency']).sort(byAmount),
+    byAgencyType: bucketise(owed, (r) => [r.agencyType || '—', AGENCY_TYPE_NAME[r.agencyType ?? ''] ?? 'Type not set']).sort(byAmount),
+    byMonth: bucketise(owed, (r) => [month(r.calculatedAt), month(r.calculatedAt)]).sort((a, b) => a.key.localeCompare(b.key)),
+  };
+}
 
 /**
  * The four tiles on the sheet. Cancelled and reversed entries leave the total — the money is not

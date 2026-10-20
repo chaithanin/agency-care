@@ -6,6 +6,8 @@
  * reorder, and never borrow a status colour for a series.
  * worst adjacent CVD ΔE 8.4 · normal vision ΔE 19.3
  */
+import { businessDaysAgo, businessToday } from '../../utils/today';
+
 export const SERIES = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181'] as const;
 
 export const TONE: Record<string, string> = {
@@ -114,5 +116,5 @@ export const DATE_PRESETS: { key: string; label: string; days: number }[] = [
   { key: '90', label: 'Last 90 days', days: 90 },
 ];
 
-export const isoDaysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
-export const isoToday = () => new Date().toISOString().slice(0, 10);
+export const isoDaysAgo = (n: number) => businessDaysAgo(n);
+export const isoToday = () => businessToday();

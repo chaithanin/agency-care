@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { HomeService } from './home.service';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 interface ReqUser { user: { id: string } }
 
@@ -45,8 +46,21 @@ export class HomeController {
     return this.svc.pendingReplies(req.user.id);
   }
 
+  /**
+   * AC-08 - Admin only, checked in the service against `user.role`.
+   *
+   * Not `@Roles()`: the global RolesGuard lets manager and super_admin through every `@Roles` list
+   * by design, so a decorator cannot express "admin only". Same approach as
+   * commission-settings.controller.ts.
+   */
   @Get('team')
-  team(@Query('teamId') teamId?: string, @Query('role') role?: string) {
-    return this.svc.team({ teamId, role });
+  team(@CurrentUser() user: RequestUser, @Query('teamId') teamId?: string, @Query('role') role?: string) {
+    return this.svc.team(user, { teamId, role });
+  }
+
+  /** AC-08 - per-team metrics. Admin only, same rule, checked in the service. */
+  @Get('teams-overview')
+  teamsOverview(@CurrentUser() user: RequestUser, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.svc.teamsOverview(user, { from, to });
   }
 }

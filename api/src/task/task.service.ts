@@ -2,14 +2,21 @@ import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nest
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, TaskType } from '@prisma/client';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import { pickClientOrigins } from './task-origin.rules';
+import {
+  dueChangeBody, dueChangeRecipients, dueChangeTitle, dueDateChanged,
+} from './due-change.rules';
+import { daysOverdue } from './task-overdue.rules';
 import { WorkflowService } from '../workflow/workflow.service';
 import { AuditService } from '../audit/audit.service';
 import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
 import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
+import { CatchCron } from '../common/catch-cron';
 
 @Injectable()
 export class TaskService {
@@ -21,6 +28,7 @@ export class TaskService {
     private readonly audit: AuditService,
     private readonly messaging: MessagingService,
     private readonly notif: NotificationService,
+    private readonly gate: NotificationGate,
   ) {}
 
   /**
@@ -28,6 +36,37 @@ export class TaskService {
    * the assignment date and the due date. Never notifies the person who did the assigning, and
    * never fails the task write.
    */
+  /**
+   * Tell everybody responsible that the deadline moved - except whoever moved it.
+   *
+   * In-app only and keyed, so it carries the admin switch like every other notification and does
+   * not put a LINE message on somebody's phone for an edit they can see next time they open the
+   * task.
+   */
+  private async notifyDueChange(
+    before: { id: string; title: string; dueDate: Date | null; assignedToId: string | null; assigneeIds?: string[] | null },
+    after: { dueDate: Date | null },
+    user: RequestUser,
+  ) {
+    const actorEmp = await this.prisma.employee
+      .findFirst({ where: { userId: user.id }, select: { id: true, name: true } })
+      .catch(() => null);
+    const ids = dueChangeRecipients(before, actorEmp?.id ?? null);
+    if (!ids.length) return;
+    const emps = await this.prisma.employee
+      .findMany({ where: { id: { in: ids } }, select: { id: true, userId: true } })
+      .catch(() => []);
+    const body = dueChangeBody({
+      title: before.title, before: before.dueDate, after: after.dueDate, byName: actorEmp?.name ?? null,
+    });
+    for (const e of emps) {
+      if (!e.userId) continue;
+      await this.notif
+        .createInAppFor('task_due_changed', e.userId, dueChangeTitle, body, 'task_due_changed', taskLink(before.id))
+        .catch(() => {});
+    }
+  }
+
   private async notifyAssignment(
     task: { id: string; title: string; description?: string | null; dueDate?: Date | null; createdAt?: Date },
     assigneeIds: string[],
@@ -48,7 +87,7 @@ export class TaskService {
     for (const id of assigneeIds) {
       if (id === assignerEmployeeId) continue; // assigning to yourself needs no notification
       const userId = byId.get(id)?.userId;
-      if (userId) await this.notif.createInApp(userId, taskAssignedTitle, body, 'task_assigned', taskLink(task.id)).catch(() => {});
+      if (userId) await this.notif.createInAppFor('task_assigned', userId, taskAssignedTitle, body, 'task_assigned', taskLink(task.id)).catch(() => {});
     }
   }
 
@@ -85,6 +124,9 @@ export class TaskService {
       createdById: callerEmp.id,
       tag: dto.tag,
       customerName: dto.customerName,
+      // FR10 - the record this task was raised from. Only these three come from the client;
+      // deal, visit, workflow and agency links are set by the flows that own them.
+      ...pickClientOrigins(dto),
       isRecurring: dto.isRecurring ?? false,
       recurringFreq: dto.recurringFreq,
       recurringUntil: dto.recurringUntil ? new Date(dto.recurringUntil) : undefined,
@@ -207,6 +249,12 @@ export class TaskService {
     if (added.length) {
       const actorEmp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } }).catch(() => null);
       await this.notifyAssignment(updated, added, actorEmp?.id ?? '');
+    }
+    // FR08 - the rescheduling itself. The overdue jobs already read dueDate at run time, so
+    // future reminders followed a moved deadline; the person who has to do the work was the one
+    // nobody told. Compared by day, because re-saving an unchanged form re-parses the same date.
+    if (dto.dueDate !== undefined && dueDateChanged(task.dueDate, updated.dueDate)) {
+      await this.notifyDueChange(task, updated, user).catch(() => {});
     }
     const changes: Record<string, unknown> = {};
     if (dto.title !== undefined) changes.title = dto.title;
@@ -370,6 +418,7 @@ export class TaskService {
 
   // Cron: mark overdue tasks (every night 00:05)
   @Cron('5 0 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async markOverdueCron() {
     if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
     const now = new Date();
@@ -393,11 +442,91 @@ export class TaskService {
     return; // disabled
   }
 
-  /** เตือนงานค้างทุกเช้า 09:00 — ย้ำทุกวันจนกว่าจะกดเสร็จ */
-  @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
+  /**
+   * The digest, twice on the first day something is late (owner, 2026-10-05).
+   *
+   * One list per person, never one message per task. The afternoon send was added when the owner
+   * settled the pace: the original ask was every two hours from the moment a task went overdue,
+   * which is five messages a day each, and the predictable answer to that is muting the system.
+   */
+  @Cron('0 9,14 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async dailyTaskReminderCron() {
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    // the Notification Center switch replaces NOTIFY_ENABLED (owner, 2026-09-22); it starts off
+    if (!(await this.gate.isOn('task_overdue_daily'))) return;
     await this.sendDailyTaskReminders();
+  }
+
+  /**
+   * The repeated reminder, for work that has been ignored for more than a day (owner, 2026-10-05).
+   *
+   * Every two hours inside working hours, and ONLY for tasks at least two days past their due date —
+   * day one is the digest's job, and sending both would be the volume the pace was designed to
+   * avoid. Its own switch, so this half can be turned off without losing the daily list.
+   */
+  @Cron('0 9,11,13,15,17 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
+  async overdueEscalationCron() {
+    if (!(await this.gate.isOn('task_overdue_escalation'))) return;
+    await this.sendOverdueEscalation();
+  }
+
+  /**
+   * One message per person listing the work they have let run more than a day late.
+   *
+   * It reuses the digest's shape deliberately: a person with four such tasks gets one message, not
+   * four. The pace is what escalates, not the number of messages per send.
+   */
+  async sendOverdueEscalation(dateStr?: string, preview = false) {
+    const today = dateStr ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+    // Two days back from today: anything due on or before then is at least two days late.
+    const cutoff = new Date(Date.parse(`${today}T00:00:00.000Z`) - 2 * 86400000);
+
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        status: { in: ['pending', 'in_progress', 'overdue'] },
+        dueDate: { lte: cutoff },
+      },
+      select: {
+        id: true, title: true, priority: true, dueDate: true,
+        assignedToId: true, assigneeIds: true,
+        agency: { select: { name: true } },
+      },
+      take: 2000,
+    });
+    if (!tasks.length) return { people: 0, tasks: 0 };
+
+    // A task can be shared, so it is listed for everyone responsible — same rule as the digest.
+    const byEmployee = new Map<string, typeof tasks>();
+    for (const t of tasks) {
+      const people = t.assigneeIds?.length ? t.assigneeIds : [t.assignedToId];
+      for (const empId of new Set(people)) {
+        byEmployee.set(empId, [...(byEmployee.get(empId) ?? []), t]);
+      }
+    }
+    const emps = await this.prisma.employee.findMany({
+      where: { id: { in: [...byEmployee.keys()] }, isActive: true },
+      select: { id: true, name: true, userId: true },
+    });
+
+    let sent = 0;
+    for (const emp of emps) {
+      const list = byEmployee.get(emp.id) ?? [];
+      if (!list.length || !emp.userId) continue;
+      const lines = list
+        .slice(0, 10)
+        .map((t) => `• ${t.title}${t.agency?.name ? ` — ${t.agency.name}` : ''} (${daysOverdue(t.dueDate, today)}d late)`);
+      const more = list.length > 10 ? `\n…and ${list.length - 10} more` : '';
+      const body = `${list.length} task${list.length > 1 ? 's' : ''} more than a day late:\n${lines.join('\n')}${more}`;
+      if (!preview) {
+        // Same route the daily digest uses, under its own key so the switch is separate.
+        await this.notif
+          .createInAppFor('task_overdue_escalation', emp.userId, `⏰ ${list.length} task(s) more than a day late`, body, 'task_reminder', '/tasks')
+          .catch(() => undefined);   // one person's channel failing must not stop the rest
+      }
+      sent++;
+    }
+    return { people: sent, tasks: tasks.length };
   }
 
   /**
@@ -468,9 +597,9 @@ export class TaskService {
       }
 
       if (emp.userId) {
-        await this.notif.createInApp(emp.userId, `⏰ ${list.length} overdue task(s)`, lines.slice(0, 3).join('\n'), 'task_reminder', '/tasks').catch(() => {});
+        await this.notif.createInAppFor('task_overdue_daily', emp.userId, `⏰ ${list.length} overdue task(s)`, lines.slice(0, 3).join('\n'), 'task_reminder', '/tasks').catch(() => {});
       }
-      await this.messaging.notifyEmployee(emp.id, text).catch(() => {});
+      await this.messaging.notifyEmployeeFor('task_overdue_daily', emp.id, text).catch(() => {});
       sent++;
     }
     if (preview) return { preview: true, day, people: sent, tasks: tasks.length, rows: previewRows };

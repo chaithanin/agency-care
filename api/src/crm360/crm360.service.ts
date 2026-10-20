@@ -3,8 +3,55 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { bucketForStage, RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { KANBAN_STAGES } from '../common/kanban-stages';
+import {
+  DirectLane, KindTally, MEETING_MODES, ModeTally, countKind, directLaneOf, emptyKind, emptyModes,
+  meetingModeOf, withAppointment,
+} from './crm360.lanes';
+import { buildDemand } from './demand';
+import { openDeals, openStageKeys } from './opportunities';
+import { splitValues } from '../deals/deal-kind';
+import { sumMoney } from '../common/money';
+
+/**
+ * The Purpose-of-Visit chips, as the words people picked. Stored on a visit as tokens, so every place
+ * a person reads a purpose — the chips, the Top purpose figure, the Purpose x PIC table — maps through here.
+ */
+const PURPOSE_LABELS: Record<string, string> = {
+  buy_condo: 'Buy condo', payment_condo: 'Payment for condo', buy_villa: 'Buy villa', payment_villa: 'Payment for villa',
+  video_call: 'Video call with Customer', orientation: 'Project Orientation', request_materials: 'Request for Marketing Materials',
+  request_advertising: 'Request for Advertising Support', sign_agreement: 'Sign agency agreement', sign_vip: 'Sign VIP Offer',
+  sign_reservation: 'Sign Reservation', sign_contract: 'Sign Contract', sign_transfer: 'Sign documents for Transfer Ownership',
+  sign_other: 'Sign other Documents', collect_docs: 'Collect Signed Documents', meet_management: 'Meet Management',
+  collect_cheque: 'Collect Cheque', submit_commission_docs: 'Submit Documents for Commission',
+  make_media_project: 'Make Photo/Video for Project', collect_receipt: 'Collect Receipt',
+};
+const purposeLabel = (t: string): string => PURPOSE_LABELS[t] ?? t;
+
+/**
+ * The purpose tokens on a visit, without the entry type.
+ *
+ * `office_visits.purpose` is a comma string whose FIRST token is the entry type — `online`,
+ * `walk_in`, `agency_appointment`, `new_agency` — followed by the purposes the person picked. The
+ * entry type is read elsewhere by position (see `isNewAgencyEntry`), which is what gave it away.
+ *
+ * Counting the raw tokens therefore counted the entry type as if it were a reason for the visit, so
+ * "Top purpose" could read `agency_appointment` — a figure about how someone arrived, printed under
+ * a heading about why. Worse, EVERY visit contributes exactly one entry token, so the denominator of
+ * "% of talk" was inflated by one per visit and every purpose's share was understated.
+ *
+ * Only known purposes count. An unrecognised token is not a purpose: it is either an entry type or a
+ * value this list has not been taught, and in both cases guessing is worse than leaving it out.
+ */
+export function purposeTokens(purpose: string | null | undefined): string[] {
+  return String(purpose ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((t) => t in PURPOSE_LABELS);
+}
 
 export type Crm360Filters = {
+  /** Gallery Appointments: marina_office | online_meeting | project_visit — blank counts all three */
+  mode?: string;
   dateFrom?: string;
   dateTo?: string;
   project?: string;
@@ -16,11 +63,13 @@ export type Crm360Filters = {
 };
 
 /**
- * CRM 360° daily dashboard aggregation (Phase 3a — read-only, existing data only).
- * Sources: OfficeVisit (visitor flow / KPIs) + Booking (room status / lead stages / pipeline).
- * Panels with no backing field yet (discussion topics, quota category, online-vs-walkin,
- * new-vs-existing, appointment cancel/no-show) are returned as null and the UI keeps its sample
- * placeholder for those — they are wired in Phase 3b once the fields exist.
+ * CRM 360° daily dashboard aggregation — read-only.
+ *
+ * Sources: OfficeVisit (visitor flow, KPIs, purpose, demand) + Booking (holding/reservation, lead
+ * stages, pipeline). Every panel on the page is fed from here; the fields this comment once listed
+ * as "no backing field yet" all exist now (quota category, online-vs-walk-in, new-vs-existing), and
+ * the page has no sample placeholder left to fall back to. An empty period returns real zeros, and
+ * the page says "no data" rather than drawing something believable.
  */
 @Injectable()
 export class Crm360Service {
@@ -54,9 +103,9 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true },
+      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true, appointmentId: true, meetingMode: true, location: true },
       take: 5000,
-    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null; newAgencyName: string | null; visitAt: Date; status: string; interestedProjects: string[]; interestedQuota: string | null }[]);
+    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null; newAgencyName: string | null; visitAt: Date; status: string; interestedProjects: string[]; interestedQuota: string | null; appointmentId: string | null; meetingMode: string | null; location: string }[]);
 
     // resolve names for every assignee (primary saleId + all multi-assignee saleIds) so the Agency Branch
     // PIC column can list co-sales, not just the primary handler.
@@ -74,6 +123,11 @@ export class Crm360Service {
     const teamRows = teamIds.length ? await this.prisma.team.findMany({ where: { id: { in: teamIds } }, select: { id: true, name: true } }) : [];
     const tName = new Map(teamRows.map((t) => [t.id, t.name]));
     if (teamUserIds) visits = visits.filter((v) => v.saleId && teamUserIds!.has(v.saleId));
+    // Meeting type filter (Gallery Appointments). All three are counted by default; this narrows the
+    // whole visitor flow to one of them. Older visits read as Marina Office, or Project Visit when
+    // their location was a project.
+    const modeFilter = (MEETING_MODES as string[]).includes(f.mode ?? '') ? f.mode : null;
+    if (modeFilter) visits = visits.filter((v) => meetingModeOf(v) === modeFilter);
 
     // New Agency Visits (prospective agencies, no master agencyId) are tracked in their OWN table and are
     // deliberately kept OUT of the hero counters and every other visitor-flow branch. Capture them first,
@@ -94,14 +148,15 @@ export class Crm360Service {
     const topOwner = this.topN(tally((v) => (v.saleId ? uName.get(v.saleId) : null)), 1)[0];
     const topTeam = this.topN(tally((v) => { const t = v.saleId ? userTeam.get(v.saleId) : null; return t ? tName.get(t) : null; }), 1)[0];
 
-    // purpose (free comma string) → counts + top + purpose×PIC matrix
+    // purpose → counts + top + purpose×PIC matrix. `purposeTokens` drops the entry type that leads
+    // the stored string, so "Top purpose" is a purpose and "% of talk" is a share of purposes.
     const purposeCount = new Map<string, number>();
     const picCount = new Map<string, number>();
     const purposePicMap = new Map<string, Map<string, number>>();
     for (const v of visits) {
       const pic = v.saleId ? uName.get(v.saleId) ?? '—' : '—';
       if (v.saleId) picCount.set(pic, (picCount.get(pic) ?? 0) + 1);
-      for (const raw of String(v.purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
+      for (const raw of purposeTokens(v.purpose)) {
         purposeCount.set(raw, (purposeCount.get(raw) ?? 0) + 1);
         if (!purposePicMap.has(raw)) purposePicMap.set(raw, new Map());
         const inner = purposePicMap.get(raw)!;
@@ -115,7 +170,7 @@ export class Crm360Service {
     const purposePic = topPics.length
       ? {
           pics: topPics,
-          rows: topPurposes.map((p) => ({ name: p, values: topPics.map((pic) => purposePicMap.get(p)?.get(pic) ?? 0) })),
+          rows: topPurposes.map((p) => ({ name: purposeLabel(p), values: topPics.map((pic) => purposePicMap.get(p)?.get(pic) ?? 0) })),
         }
       : null;
 
@@ -149,23 +204,38 @@ export class Crm360Service {
         id: true, status: true, agencyId: true, agentName: true, customerName: true,
         projectName: true, interestedProjects: true, unit: true, sellingPrice: true, discount: true,
         saleId: true, unitCount: true, quotaCategory: true, leadId: true, customerSource: true,
+        // A2 — a lease is reported beside the pipeline figure, never inside it
+        dealType: true, rentMonthly: true, rentMonths: true,
       },
       take: 5000,
     }).catch(() => [] as {
       id: string; status: string; agencyId: string | null; agentName: string | null; customerName: string | null;
       projectName: string | null; interestedProjects: string[]; unit: string | null; sellingPrice: number | null; discount: number | null;
       saleId: string | null; unitCount: number | null; quotaCategory: string | null; leadId: string | null; customerSource: string | null;
+      dealType: string; rentMonthly: number | null; rentMonths: number | null;
     }[]);
     void bookings; // (typed above; reassigned only if further narrowing is added)
 
     const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } }).catch(() => [] as { key: string; isWon: boolean; isLost: boolean }[]);
-    const openKeys = new Set(stages.filter((s) => !s.isWon && !s.isLost).map((s) => s.key));
-
-    const value = (b: (typeof bookings)[number]) => (b.sellingPrice ?? 0) - (b.discount ?? 0);
+    const openKeys = openStageKeys(stages);
 
     // pipeline $ stays booking-based (it's a value metric); holding/reservation/online-lead-stage below
     // are LIVE SNAPSHOTS sourced from each lead's current stage (not date-filtered).
-    const pipelineValue = bookings.filter((b) => openKeys.has(b.status)).reduce((n, b) => n + value(b), 0);
+    //
+    // `opportunities` is the COUNT of this same array and `pipelineValue` is its total — one filter,
+    // held in one variable, so the two figures on the panel cannot describe different sets. See
+    // crm360/opportunities.ts for why that was the only defensible definition.
+    //
+    // A2 — `pipelineValue` is a SALES figure, so a lease is counted beside it rather than inside
+    // it (deals/deal-kind.ts). The opportunity COUNT still includes rentals: they are real open
+    // deals, and leaving them out of the count while showing their value would be the same
+    // mismatch between a count and a total that opportunities.ts exists to prevent.
+    const openDealRows = openDeals(bookings, openKeys);
+    const opportunities = openDealRows.length;
+    const openSplit = splitValues(openDealRows);
+    const pipelineValue = openSplit.salesValue;
+    const rentalPipelineValue = openSplit.rentalValue;
+    const rentalOpportunities = openSplit.rentalDeals;
 
     // ── Live snapshot of leads by their CURRENT stage ──────────────────────────
     //  current stage = the lead's linked deal Booking.status if it has one (matches the Lead Status
@@ -207,8 +277,9 @@ export class Crm360Service {
       const lbl = (l.dealStages ?? [])[0];
       return lbl ? (LABEL_TO_KEY.get(lbl) ?? null) : null;
     };
-    const sourceOfLead = (l: (typeof snapLeads)[number]): 'agency' | 'walkin' | 'online' =>
-      l.agencyId ? 'agency' : (l.leadType === 'online' ? 'online' : 'walkin');
+    // Lead Source "Call" (added with Gallery Appointments) is its own source, not a walk-in
+    const sourceOfLead = (l: (typeof snapLeads)[number]): 'agency' | 'walkin' | 'online' | 'call' =>
+      l.agencyId ? 'agency' : l.leadType === 'online' ? 'online' : l.leadType === 'call' ? 'call' : 'walkin';
     const rowOfLead = (l: (typeof snapLeads)[number]) => {
       const bk = bkByLead.get(l.id);
       return {
@@ -226,14 +297,31 @@ export class Crm360Service {
       bucketForStage(stageOfLead(l), bkByLead.get(l.id)?.subStatus ?? subStatusForReportStatus(l.reportStatus));
     const holdingLeads = snapLeads.filter((l) => sideOfLead(l) === 'holding');
     const reserveLeads = snapLeads.filter((l) => sideOfLead(l) === 'reservation');
-    const reservationValue = reserveLeads.reduce((n, l) => n + rowOfLead(l).value, 0);
+    const reservationValue = sumMoney(reserveLeads.map((l) => rowOfLead(l).value));
+
+    // Holding / Reservation are ONE column on the board (Phase 1), so the dashboard reports them as one
+    // bucket too (owner, 2026-09-28): everything sitting in it right now, with the Holding vs Reservation
+    // split, where it came from, and new vs returning. The separate figures above are kept for the older
+    // dashboard page, which still reads them.
+    const hrLeads = [...holdingLeads, ...reserveLeads];
+    const hrValue = sumMoney(hrLeads.map((l) => rowOfLead(l).value));
+    const hrSource: Record<'agency' | 'walkin' | 'online' | 'call', number> = { agency: 0, walkin: 0, online: 0, call: 0 };
+    const hrKind = { new: 0, existing: 0 };
+    for (const l of hrLeads) {
+      hrSource[sourceOfLead(l)]++;
+      if (wonLeadSet.has(l.id)) hrKind.existing++; else hrKind.new++;
+    }
+    const hrRows = hrLeads
+      .map((l) => ({ ...rowOfLead(l), status: sideOfLead(l) === 'reservation' ? 'Reservation' : 'Holding' }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 16);
 
     const holdingSplit = { agency: { new: 0, existing: 0 }, direct: { new: 0, existing: 0 } };
     for (const l of holdingLeads) {
       const lane = l.agencyId ? 'agency' : 'direct';
       if (wonLeadSet.has(l.id)) holdingSplit[lane].existing++; else holdingSplit[lane].new++;
     }
-    const reservationSplit = { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0 } };
+    const reservationSplit = { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0, call: 0 } };
     for (const l of reserveLeads) {
       if (wonLeadSet.has(l.id)) reservationSplit.kind.existing++; else reservationSplit.kind.new++;
       reservationSplit.source[sourceOfLead(l)]++;
@@ -250,39 +338,15 @@ export class Crm360Service {
 
     // demand — interested project × quota category, sourced from OFFICE VISITS (where Sales actually
     // record "Interested Project" + "Interested Quota"), not bookings whose quotaCategory is rarely set.
-    // Same 5 quota categories as the visit dialog's INTERESTED_QUOTA.
-    const QUOTA_CATS = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
-    const projTotal = new Map<string, number>();
-    const projQuota = new Map<string, number[]>();
-    for (const v of visits) {
-      const projs = [...new Set(v.interestedProjects ?? [])];
-      const qi = v.interestedQuota ? QUOTA_CATS.indexOf(v.interestedQuota) : -1;
-      for (const p of projs) {
-        projTotal.set(p, (projTotal.get(p) ?? 0) + 1);
-        if (!projQuota.has(p)) projQuota.set(p, [0, 0, 0, 0, 0]);
-        if (qi >= 0) projQuota.get(p)![qi] += 1;
-      }
-    }
-    const demand = {
-      categories: QUOTA_CATS,
-      projects: this.topN([...projTotal.entries()], 6).map(([name]) => ({ name, total: projTotal.get(name) ?? 0, bars: projQuota.get(name) ?? [0, 0, 0, 0, 0] })),
-    };
+    // The categories, their bar order and the "Not specified" bucket all live in ./demand now, so the
+    // legend reads the same list the bars are indexed by instead of a second copy of it.
+    const demand = buildDemand(visits);
 
     // discussion insight — the categorised Purpose-of-Visit chips actually selected (label counts)
-    const PURPOSE_LABELS: Record<string, string> = {
-      buy_condo: 'Buy condo', payment_condo: 'Payment for condo', buy_villa: 'Buy villa', payment_villa: 'Payment for villa',
-      video_call: 'Video call with Customer', orientation: 'Project Orientation', request_materials: 'Request for Marketing Materials',
-      request_advertising: 'Request for Advertising Support', sign_agreement: 'Sign agency agreement', sign_vip: 'Sign VIP Offer',
-      sign_reservation: 'Sign Reservation', sign_contract: 'Sign Contract', sign_transfer: 'Sign documents for Transfer Ownership',
-      sign_other: 'Sign other Documents', collect_docs: 'Collect Signed Documents', meet_management: 'Meet Management',
-      collect_cheque: 'Collect Cheque', submit_commission_docs: 'Submit Documents for Commission',
-      make_media_project: 'Make Photo/Video for Project', collect_receipt: 'Collect Receipt',
-    };
     const purposeChipCount = new Map<string, number>();
     for (const v of visits) {
-      for (const t of String(v.purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
-        const label = PURPOSE_LABELS[t];
-        if (label) purposeChipCount.set(label, (purposeChipCount.get(label) ?? 0) + 1);
+      for (const label of purposeTokens(v.purpose).map(purposeLabel)) {
+        purposeChipCount.set(label, (purposeChipCount.get(label) ?? 0) + 1);
       }
     }
     const discussion: [string, number][] | null = purposeChipCount.size ? this.topN([...purposeChipCount.entries()], 10) : null;
@@ -290,24 +354,23 @@ export class Crm360Service {
     // visitor flow — driven by the restructured Visit-Type sub-choices:
     //   entry type (first purpose token) → online vs walk-in, and agency with vs without appointment
     //   broughtCustomer (agency) → brought vs not brought · customerKind (Customer visit) → new vs old
-    const entryOf = (v: (typeof visits)[number]) => String(v.purpose ?? '').split(',')[0]?.trim() ?? '';
-    const isOnline = (e: string) => e === 'online';
-    const isAgencyAppt = (e: string) => e === 'agency_appointment' || e === 'agency_brings';
+    //   Gallery Appointments: a visit that came from an appointment is "with appointment" on either
+    //   branch, and the Direct branch has three lanes — Online / Call / Walk-in (see crm360.lanes.ts).
     const vf = {
       appt: { withAppt: 0, withoutAppt: 0 },
       agencyBrought: { yes: 0, no: 0 },
-      customers: { walkin: 0, online: 0 },
+      customers: { walkin: 0, online: 0, call: 0 },
       walkinKind: { old: 0, new: 0 },
     };
     for (const v of visits) {
-      const e = entryOf(v);
       if (v.agencyId) {
-        if (isAgencyAppt(e)) vf.appt.withAppt++;
+        if (withAppointment(v)) vf.appt.withAppt++;
         else vf.appt.withoutAppt++;
         if (v.broughtCustomer === 'yes') vf.agencyBrought.yes++;
         else if (v.broughtCustomer === 'no') vf.agencyBrought.no++;
       } else {
-        if (isOnline(e)) vf.customers.online++;
+        const lane = directLaneOf(v);
+        if (lane !== 'walkin') vf.customers[lane]++;
         else {
           vf.customers.walkin++;
           // Old/New strictly from the manual customerKind (Decision 1a). Unanswered walk-ins are
@@ -325,7 +388,6 @@ export class Crm360Service {
     //    Appt status from the visit-type entry token; brought/not strictly from broughtCustomer (blanks
     //    excluded from the donuts). PIC·purpose lists every agency visit (customer = yes/no/null) so no
     //    handler/purpose is dropped; purposes use the friendly labels (entry tokens excluded).
-    const AGENCY_APPT_ENTRIES = new Set(['agency_appointment', 'agency_brings']);
     // per-row drill-down: the visits behind each PIC·Purpose row (for the CRM 360 report modal)
     type PicVisit = { id: string; date: Date; customer: string | null; status: string };
     type ABRow = { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisit[] };
@@ -333,11 +395,14 @@ export class Crm360Service {
     // yes/no counted in the donut; blank = "not recorded" (shown as a note, not a slice)
     const abBrought = { with: { yes: 0, no: 0, blank: 0 }, without: { yes: 0, no: 0, blank: 0 } };
     const abPP: { with: Map<string, ABRow>; without: Map<string, ABRow> } = { with: new Map(), without: new Map() };
+    // the customer an agency brought: new or existing (only counted where a customer came)
+    const abBroughtKind: { with: KindTally; without: KindTally } = { with: emptyKind(), without: emptyKind() };
     for (const v of visits) {
       if (!v.agencyId) continue;
-      const lane: 'with' | 'without' = AGENCY_APPT_ENTRIES.has(entryOf(v)) ? 'with' : 'without';
+      const lane: 'with' | 'without' = withAppointment(v) ? 'with' : 'without';
       abAppt[lane]++;
       const customer: 'yes' | 'no' | null = v.broughtCustomer === 'yes' ? 'yes' : v.broughtCustomer === 'no' ? 'no' : null;
+      if (customer === 'yes') countKind(abBroughtKind[lane], v.customerKind);
       if (customer === 'yes') abBrought[lane].yes++;
       else if (customer === 'no') abBrought[lane].no++;
       else abBrought[lane].blank++;
@@ -345,8 +410,7 @@ export class Crm360Service {
       const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
       const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
       const pic = names.length ? names.join(', ') : '—';
-      const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
-        .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
+      const labels = purposeTokens(v.purpose).map(purposeLabel);
       // one row per visit, keyed by the whole purpose-SET (sorted) so QTYs reconcile with the donut
       const purposeList = [labels.length ? [...new Set(labels)].sort().join(', ') : '—'];
       for (const purpose of purposeList) {
@@ -361,20 +425,20 @@ export class Crm360Service {
     const agencyBranch = {
       appt: abAppt,
       brought: abBrought,
+      broughtKind: abBroughtKind,
       picPurpose: { with: abRows(abPP.with), without: abRows(abPP.without) },
     };
 
     // ── Customer Branch: PIC·Purpose scoped to walk-in vs online customer visits (labels, all PICs) ──
     type CPRow = { pic: string; purpose: string; count: number; visits: PicVisit[] };
-    const cpp: { walkin: Map<string, CPRow>; online: Map<string, CPRow> } = { walkin: new Map(), online: new Map() };
+    const cpp: Record<DirectLane, Map<string, CPRow>> = { walkin: new Map(), online: new Map(), call: new Map() };
     for (const v of visits) {
       if (v.agencyId) continue; // customer branch = came without an agency
-      const lane: 'walkin' | 'online' = isOnline(entryOf(v)) ? 'online' : 'walkin';
+      const lane = directLaneOf(v);
       const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
       const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
       const pic = names.length ? names.join(', ') : '—';
-      const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
-        .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
+      const labels = purposeTokens(v.purpose).map(purposeLabel);
       // one row per visit, keyed by the whole purpose-SET (sorted) so QTYs reconcile with the donut
       const purposeList = [labels.length ? [...new Set(labels)].sort().join(', ') : '—'];
       for (const purpose of purposeList) {
@@ -386,7 +450,33 @@ export class Crm360Service {
       }
     }
     const cpRows = (m: Map<string, CPRow>) => [...m.values()].sort((a, b) => b.count - a.count);
-    const customerBranch = { picPurpose: { walkin: cpRows(cpp.walkin), online: cpRows(cpp.online) } };
+    const customerBranch = { picPurpose: { walkin: cpRows(cpp.walkin), online: cpRows(cpp.online), call: cpRows(cpp.call) } };
+
+    // ── Direct Customer lanes (Gallery Appointments) — laid out like the Agency branch:
+    //    Online and Call each split With / Without Appointment, each of those New / Existing;
+    //    Walk-in has no appointment, so it is New / Existing only.
+    type ApptLane = { appt: { with: number; without: number }; kind: { with: KindTally; without: KindTally } };
+    const apptLane = (): ApptLane => ({ appt: { with: 0, without: 0 }, kind: { with: emptyKind(), without: emptyKind() } });
+    const directBranch = { online: apptLane(), call: apptLane(), walkin: { total: 0, kind: emptyKind() } };
+    // Meeting type — all three are counted in the flow; this is how they split, overall and per lane
+    const byMode: { all: ModeTally; agency: ModeTally } & Record<DirectLane, ModeTally> = {
+      all: emptyModes(), agency: emptyModes(), online: emptyModes(), call: emptyModes(), walkin: emptyModes(),
+    };
+    for (const v of visits) {
+      const mode = meetingModeOf(v);
+      byMode.all[mode]++;
+      if (v.agencyId) { byMode.agency[mode]++; continue; }
+      const lane = directLaneOf(v);
+      byMode[lane][mode]++;
+      if (lane === 'walkin') {
+        directBranch.walkin.total++;
+        countKind(directBranch.walkin.kind, v.customerKind);
+      } else {
+        const side: 'with' | 'without' = withAppointment(v) ? 'with' : 'without';
+        directBranch[lane].appt[side]++;
+        countKind(directBranch[lane].kind[side], v.customerKind);
+      }
+    }
 
     // ── New Agency Branch: PIC · New Agency · Purpose · Qty (pending/completed via visit.status) ──
     //    Prospective agencies visiting for the first time — its own table under "Agency visits by name".
@@ -397,8 +487,7 @@ export class Crm360Service {
       const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
       const pic = names.length ? names.join(', ') : '—';
       const agency = (v.newAgencyName ?? '').trim() || '—';
-      const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
-        .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
+      const labels = purposeTokens(v.purpose).map(purposeLabel);
       const purpose = labels.length ? [...new Set(labels)].sort().join(', ') : '—';
       const key = `${pic}|${agency}|${purpose}`;
       const row = naMap.get(key) ?? { pic, agency, purpose, count: 0, visits: [] as PicVisit[] };
@@ -411,15 +500,17 @@ export class Crm360Service {
     // ── Online Lead Channels — online CUSTOMER VISITS (not registrations), by the platform captured
     //    on the visit. Same population as the "Online" slice of the Direct Customers donut: office
     //    visits with no agency and Visit Type = Online. Unknown/legacy → "Other"; missing → "Not specified".
+    //    "Direct Call" is not an online channel any more — those visits are in the Call lane (see
+    //    crm360.lanes.ts), so they are neither listed here nor counted as "Other".
     const CH_KNOWN: [string, string][] = [
       ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['google_ads', 'Google Ads (Website)'],
-      ['direct_call', 'Direct Call'], ['whatsapp', 'WhatsApp'], ['line', 'LINE'],
+      ['whatsapp', 'WhatsApp'], ['line', 'LINE'],
       ['line_official', 'LINE Official'], ['tiktok', 'Tiktok'], ['telegram', 'Telegram'],
     ];
     const CH_KEYS = new Set(CH_KNOWN.map(([k]) => k));
     const chCount = new Map<string, number>([...CH_KNOWN.map(([k]) => [k, 0] as [string, number]), ['other', 0], ['unspecified', 0]]);
     for (const v of visits) {
-      if (v.agencyId || !isOnline(entryOf(v))) continue; // online customer visits only
+      if (v.agencyId || directLaneOf(v) !== 'online') continue; // online customer visits only
       const raw = (v.onlineChannel ?? '').trim();
       const key = !raw ? 'unspecified' : CH_KEYS.has(raw) ? raw : 'other';
       chCount.set(key, (chCount.get(key) ?? 0) + 1);
@@ -445,10 +536,15 @@ export class Crm360Service {
         topSalesOwner: topOwner?.[0] ?? null,
         topTeam: topTeam?.[0] ?? null,
         topTeamCount: topTeam?.[1] ?? 0,
-        topPurpose: topPurpose?.[0] ?? null,
+        topPurpose: topPurpose ? purposeLabel(topPurpose[0]) : null,
         topPurposePct: topPurpose ? Math.round((topPurpose[1] / totalPurposeHits) * 100) : 0,
         reservations: reserveLeads.length,
+        // the count and the value of the SAME open-deal array — never filtered apart
+        opportunities,
         pipelineValue,
+        // A2 — a lease sits beside the sales pipeline, not inside it
+        rentalPipelineValue,
+        rentalOpportunities,
       },
       visitorSplit: { agency: agencyVisitors, customer: Math.max(0, totalVisitors - agencyVisitors), total: totalVisitors },
       agencyVisits,
@@ -460,17 +556,30 @@ export class Crm360Service {
         holdingDirect: holdingLeads.filter((l) => !l.agencyId).length,
         reservationCount: reserveLeads.length,
         reservationValue,
+        opportunities,
         pipelineValue,
+        rentalPipelineValue,
+        rentalOpportunities,
         holdingSplit,
         reservationSplit,
         holdingRows: holdingLeads.slice(0, 12).map(rowOfLead),
         reservationRows: reserveLeads.slice(0, 12).map(rowOfLead),
+        // the merged view (2026-09-28)
+        hrTotal: hrLeads.length,
+        hrHolding: holdingLeads.length,
+        hrReservation: reserveLeads.length,
+        hrValue,
+        hrSource,
+        hrKind,
+        hrRows,
       },
       demand,
       discussion,
       visitorFlow,
       agencyBranch,
       customerBranch,
+      directBranch,
+      meetingModes: { filter: modeFilter, ...byMode },
       newAgencyBranch,
       onlineChannels,
     };

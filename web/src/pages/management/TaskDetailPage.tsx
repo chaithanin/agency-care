@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  Grid, MenuItem, Paper, Stack, TextField, Typography,
+  Grid, Link, MenuItem, Paper, Stack, TextField, Typography,
 } from '@mui/material';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import MgmtNav from './MgmtNav';
@@ -11,6 +11,7 @@ import { BIG, PRIORITY, dueText, shownStatus } from './mgmt';
 import { formatDate, formatDateTime } from '../../utils/format';
 import LoadError from '../../components/LoadError';
 import PageBreadcrumbs from '../../components/PageBreadcrumbs';
+import { ADMIN_ROLES, can } from '../../auth/roleAccess';
 
 interface Detail {
   id: string; title: string; status: string; priority: string; assignee?: string | null;
@@ -20,6 +21,8 @@ interface Detail {
   createdAt?: string | null; submittedAt?: string | null; assigneePosition?: string | null;
   assignedBy?: string | null; assignedByPosition?: string | null;
   report?: Rpt | null;
+  /** FR10 - the record this task was raised from, decided on the server. */
+  origin?: { kind: string; id: string; path: string; label: string } | null;
 }
 interface Photo { url: string; name?: string }
 interface Rpt { discussionSummary?: string; customerFeedback?: string; visitResult?: string; nextFollowUpDate?: string; tags?: string[]; managerComment?: string; photos?: Photo[] }
@@ -37,7 +40,7 @@ export default function TaskDetailPage() {
   const { id } = useParams();
   const nav = useNavigate();
   const { user } = useAuth();
-  const isManager = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
+  const isManager = can(user, ADMIN_ROLES);
   const [t, setT] = useState<Detail | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -155,6 +158,17 @@ export default function TaskDetailPage() {
             </Grid>
           ))}
         </Grid>
+        {/* FR10 - "the task links back to the originating customer/record". The server decides
+            WHICH link is the origin (a task raised from a lead also carries its agency), so this
+            only renders what it was told. */}
+        {t.origin && (
+          <Stack direction="row" spacing={1.5} sx={{ mt: 2 }} alignItems="center">
+            <Typography sx={{ fontSize: BIG.body, color: 'text.secondary', width: 130 }}>From</Typography>
+            <Link component={RouterLink} to={t.origin.path} sx={{ fontSize: BIG.body, fontWeight: 700 }}>
+              {t.origin.label}
+            </Link>
+          </Stack>
+        )}
       </Paper>
 
       {/* สิ่งที่ต้องทำ */}

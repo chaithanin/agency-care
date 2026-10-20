@@ -1,0 +1,348 @@
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { OutboxService } from '../notification-outbox/outbox.service';
+import { recipients, refKey } from '../notification-outbox/emit.rules';
+import {
+  ExpenseDecisionAction, decisionError, editError, expenseEvent, isExpenseManager, isRevision,
+  parseAmount, parseCurrency, submitError,
+} from './expenses.rules';
+
+export interface ExpenseActor {
+  userId: string;
+  role?: string | null;
+  employeeId?: string | null;
+}
+
+/**
+ * Expenses (owner, 2026-10-02).
+ *
+ * The decision lives here, not in the two controllers that offer it — the Expenses page and the
+ * Approval Centre both decide the same expense, and before this only the Expenses page wrote the
+ * reason while neither told anybody. One place now, so a decision always notifies.
+ */
+@Injectable()
+export class ExpensesService {
+  constructor(
+    private readonly db: PrismaService,
+    private readonly outbox: OutboxService,
+  ) {}
+
+  private async employeeUserIds(employeeId: string | null | undefined): Promise<string[]> {
+    return this.outbox.userIdsForEmployees([employeeId]);
+  }
+
+  /**
+   * The list, with the FR25 names resolved beside their ids.
+   *
+   * `agencyId`, `departmentId` and `approverId` are plain columns with no foreign key — a removed
+   * agency must not take a financial record with it — so the names are looked up here, three
+   * queries however many rows there are, and arrive as `null` when nothing carries that id any
+   * more. The page then shows the id rather than an empty cell.
+   */
+  async list(actor: ExpenseActor, q: {
+    employeeId?: string; status?: string; agencyId?: string; departmentId?: string; approverId?: string;
+    where?: Record<string, unknown>;
+  }) {
+    // Sales see their own; everyone else may ask for one person or all.
+    const empId = isExpenseManager(actor.role) ? q.employeeId : actor.employeeId;
+    const rows = await this.db.expenseReport.findMany({
+      where: {
+        ...(empId ? { employeeId: empId } : {}),
+        ...(q.status ? { status: q.status } : {}),
+        ...(q.agencyId ? { agencyId: q.agencyId } : {}),
+        ...(q.departmentId ? { departmentId: q.departmentId } : {}),
+        ...(q.approverId ? { approverId: q.approverId } : {}),
+        ...(q.where ?? {}),
+      },
+      include: {
+        employee: { select: { id: true, name: true, code: true } },
+        approvedBy: { select: { id: true, name: true } },
+      },
+      orderBy: { date: 'desc' },
+    });
+
+    const ids = (field: 'agencyId' | 'departmentId' | 'approverId') =>
+      [...new Set(rows.map((r) => r[field]).filter(Boolean) as string[])];
+    const agencyIds = ids('agencyId');
+    const deptIds = ids('departmentId');
+    const approverIds = ids('approverId');
+
+    const [agencies, departments, approvers] = await Promise.all([
+      agencyIds.length
+        ? this.db.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }).catch(() => [])
+        : Promise.resolve([] as { id: string; name: string }[]),
+      deptIds.length
+        ? this.db.department.findMany({ where: { id: { in: deptIds } }, select: { id: true, name: true } }).catch(() => [])
+        : Promise.resolve([] as { id: string; name: string }[]),
+      approverIds.length
+        ? this.db.user.findMany({ where: { id: { in: approverIds } }, select: { id: true, name: true } }).catch(() => [])
+        : Promise.resolve([] as { id: string; name: string }[]),
+    ]);
+    const aMap = new Map(agencies.map((a) => [a.id, a.name]));
+    const dMap = new Map(departments.map((d) => [d.id, d.name]));
+    const uMap = new Map(approvers.map((u) => [u.id, u.name]));
+
+    return rows.map((r) => ({
+      ...r,
+      agencyName: r.agencyId ? aMap.get(r.agencyId) ?? null : null,
+      departmentName: r.departmentId ? dMap.get(r.departmentId) ?? null : null,
+      approverName: r.approverId ? uMap.get(r.approverId) ?? null : null,
+    }));
+  }
+
+  /**
+   * Raising an expense tells the people who can approve it — unless it is saved as a draft, which
+   * tells nobody. A draft is a claim the filer has not finished, and interrupting an approver about
+   * one is how an approver learns to stop looking (FR25, assumption 1).
+   */
+  async create(actor: ExpenseActor, dto: {
+    employeeId?: string; visitPlanId?: string; date?: string; category?: string;
+    amount?: number | string; description?: string;
+    agencyId?: string; purpose?: string; departmentId?: string; currency?: string; approverId?: string;
+    draft?: boolean;
+  }) {
+    const employeeId = isExpenseManager(actor.role) ? (dto.employeeId ?? actor.employeeId) : actor.employeeId;
+    if (!employeeId) throw new BadRequestException('This account has no staff profile, so it cannot raise an expense');
+    const { value: amount, error } = parseAmount(dto.amount);
+    if (error) throw new BadRequestException(error);
+    const { value: currency, error: ccyError } = parseCurrency(dto.currency);
+    if (ccyError) throw new BadRequestException(ccyError);
+
+    const draft = dto.draft === true;
+    const expense = await this.db.expenseReport.create({
+      data: {
+        employeeId,
+        visitPlanId: dto.visitPlanId || null,
+        date: dto.date ? new Date(dto.date) : new Date(),
+        category: dto.category || 'other',
+        amount: amount as number,
+        description: dto.description || null,
+        agencyId: dto.agencyId || null,
+        purpose: dto.purpose || null,
+        departmentId: dto.departmentId || null,
+        currency,
+        approverId: dto.approverId || null,
+        status: draft ? 'draft' : 'pending',
+        submittedAt: draft ? null : new Date(),
+        // approvedById / approvedAt are never taken from the request: a decision is made through
+        // decide() alone.
+      },
+      include: { employee: { select: { name: true } } },
+    });
+
+    if (draft) return expense;
+    await this.logDecision(expense.id, 'submit', actor.userId, null, expense.amount, 'pending');
+    await this.notifySubmitted(expense, actor.userId).catch(() => undefined);
+    return expense;
+  }
+
+  /**
+   * Draft → submitted (FR25). The attachment check lives here rather than on save, because a photo
+   * usually arrives after the figure does, and refusing to SAVE a claim without one would push
+   * people back to writing the figure on paper.
+   */
+  async submit(actor: ExpenseActor, id: string) {
+    const before = await this.db.expenseReport.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Expense not found');
+
+    const attachments = await this.evidenceCount(before.id, before.receiptUrl);
+    const err = submitError({
+      role: actor.role,
+      ownerEmployeeId: before.employeeId,
+      userEmployeeId: actor.employeeId,
+      status: before.status,
+      attachments,
+      category: before.category,
+    });
+    if (err) throw new ForbiddenException(err);
+
+    const updated = await this.db.expenseReport.update({
+      where: { id },
+      data: { status: 'pending', submittedAt: new Date() },
+      include: { employee: { select: { name: true } } },
+    });
+    await this.logDecision(id, 'submit', actor.userId, null, updated.amount, 'pending');
+    await this.notifySubmitted(updated, actor.userId).catch(() => undefined);
+    return updated;
+  }
+
+  /** Everything an approver can look at: the receipt field plus the shared file box. */
+  private async evidenceCount(expenseId: string, receiptUrl: string | null): Promise<number> {
+    // `?.` because a bare unit test hands this service a database double with only the models that
+    // test needs, and counting evidence must never be the reason a submit cannot be tested.
+    const files = (await this.db.attachment
+      ?.count({ where: { entity: 'expense', entityId: expenseId } })
+      .catch(() => 0)) ?? 0;
+    return files + (receiptUrl ? 1 : 0);
+  }
+
+  /**
+   * One row of approval history. Never fails the action it describes: a claim that was approved
+   * but whose history row did not save is a reporting problem, while a refused approval over a
+   * logging failure is somebody's afternoon.
+   */
+  private async logDecision(
+    expenseId: string,
+    action: ExpenseDecisionAction,
+    byId: string | null,
+    note: string | null,
+    amountAt: unknown,
+    statusAfter: string,
+  ) {
+    // `?.` for the same reason as `evidenceCount`: a history row is worth less than the action it
+    // describes, so neither a database error nor a test double without this model may break one.
+    await this.db.expenseDecision?.create({
+      data: {
+        expenseId,
+        action,
+        byId: byId || null,
+        note: note || null,
+        amountAt: amountAt === null || amountAt === undefined ? null : (amountAt as never),
+        statusAfter,
+      },
+    }).catch(() => undefined);
+  }
+
+  /** The approval history of one claim, oldest first — it reads as a story that way. */
+  async history(actor: ExpenseActor, id: string) {
+    const e = await this.db.expenseReport.findUnique({ where: { id }, select: { employeeId: true } });
+    if (!e) throw new NotFoundException('Expense not found');
+    const mine = !!actor.employeeId && actor.employeeId === e.employeeId;
+    if (!isExpenseManager(actor.role) && !mine) throw new ForbiddenException('Not your expense');
+    return this.db.expenseDecision.findMany({
+      where: { expenseId: id },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  async update(actor: ExpenseActor, id: string, dto: {
+    visitPlanId?: string; date?: string; category?: string; amount?: number | string; description?: string;
+    agencyId?: string; purpose?: string; departmentId?: string; currency?: string; approverId?: string;
+  }) {
+    const before = await this.db.expenseReport.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Expense not found');
+    const err = editError(actor.role, before.employeeId, actor.employeeId, before.status);
+    if (err) throw new ForbiddenException(err);
+
+    const data: Record<string, unknown> = {};
+    if (dto.visitPlanId !== undefined) data.visitPlanId = dto.visitPlanId || null;
+    if (dto.date !== undefined && dto.date) data.date = new Date(dto.date);
+    if (dto.category !== undefined) data.category = dto.category || 'other';
+    if (dto.description !== undefined) data.description = dto.description || null;
+    if (dto.agencyId !== undefined) data.agencyId = dto.agencyId || null;
+    if (dto.purpose !== undefined) data.purpose = dto.purpose || null;
+    if (dto.departmentId !== undefined) data.departmentId = dto.departmentId || null;
+    if (dto.approverId !== undefined) data.approverId = dto.approverId || null;
+    if (dto.currency !== undefined) {
+      const { value, error } = parseCurrency(dto.currency);
+      if (error) throw new BadRequestException(error);
+      data.currency = value;
+    }
+    if (dto.amount !== undefined) {
+      const { value, error } = parseAmount(dto.amount);
+      if (error) throw new BadRequestException(error);
+      data.amount = value as number;
+    }
+    const updated = await this.db.expenseReport.update({ where: { id }, data });
+    // Editing a DECIDED claim is a revision (assumption 3): the earlier approval stays exactly as
+    // it was, and this row says what changed and what the amount became, so "approved ฿4,000"
+    // cannot quietly turn into "approved ฿40,000".
+    if (isRevision(before.status)) {
+      const changed = Object.keys(data).join(', ') || 'nothing';
+      await this.logDecision(
+        id, 'revise', actor.userId,
+        `Changed after being ${before.status}: ${changed}`,
+        updated.amount, updated.status,
+      );
+    }
+    return updated;
+  }
+
+  /** The receipt. Stored privately, so the path is only ever reachable through the download proxy. */
+  async attachReceipt(actor: ExpenseActor, id: string, path: string) {
+    const before = await this.db.expenseReport.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Expense not found');
+    const err = editError(actor.role, before.employeeId, actor.employeeId, before.status);
+    if (err) throw new ForbiddenException(err);
+    return this.db.expenseReport.update({ where: { id }, data: { receiptUrl: path } });
+  }
+
+  /** The stored path of a receipt, for the download proxy. Managers and the owner only. */
+  async receiptPathOf(actor: ExpenseActor, id: string): Promise<string> {
+    const e = await this.db.expenseReport.findUnique({ where: { id }, select: { receiptUrl: true, employeeId: true } });
+    if (!e?.receiptUrl) throw new NotFoundException('This expense has no receipt');
+    const mine = !!actor.employeeId && actor.employeeId === e.employeeId;
+    if (!isExpenseManager(actor.role) && !mine) throw new ForbiddenException('Not your expense');
+    return e.receiptUrl;
+  }
+
+  /**
+   * Approve or reject. Both the Expenses page and the Approval Centre come through here, so the
+   * reason is always written and the person who raised it is always told.
+   */
+  async decide(actor: ExpenseActor, id: string, action: 'approve' | 'reject', note?: string) {
+    const before = await this.db.expenseReport.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Expense not found');
+    const err = decisionError(actor.role, before.status, action, {
+      approverId: before.approverId, userId: actor.userId,
+    });
+    if (err) throw new ForbiddenException(err);
+    if (action === 'reject' && !note?.trim()) {
+      throw new BadRequestException('Please give the reason this expense was rejected');
+    }
+
+    const updated = await this.db.expenseReport.update({
+      where: { id },
+      data: {
+        status: action === 'approve' ? 'approved' : 'rejected',
+        approvedById: actor.userId,
+        approvedAt: new Date(),
+        note: note?.trim() || before.note,
+      },
+      include: { employee: { select: { name: true } } },
+    });
+
+    await this.logDecision(id, action, actor.userId, note?.trim() || null, updated.amount, updated.status);
+
+    const owners = recipients(await this.employeeUserIds(updated.employeeId), actor.userId);
+    const money = this.money(updated.amount, updated.currency);
+    await this.outbox.emit(expenseEvent(action), owners, {
+      refId: refKey(updated.id, updated.status, updated.updatedAt.getTime()),
+      link: '/expenses',
+      title: `Expense ${updated.status}: ${money}`,
+      body: `${updated.category}${updated.description ? ` — ${updated.description}` : ''}` +
+        (action === 'reject' && note ? `\nReason: ${note}` : ''),
+    }).catch(() => undefined);
+
+    return updated;
+  }
+
+  /** ฿ only for baht; any other currency is printed as its code, never as the wrong symbol. */
+  private money(amount: unknown, currency?: string | null): string {
+    const n = Number(amount).toLocaleString();
+    const c = (currency ?? 'THB').toUpperCase();
+    return c === 'THB' ? `฿${n}` : `${n} ${c}`;
+  }
+
+  private async notifySubmitted(
+    expense: {
+      id: string; amount: unknown; category: string; description: string | null; createdAt: Date;
+      currency?: string | null; approverId?: string | null; employee?: { name: string } | null;
+    },
+    actorUserId: string,
+  ) {
+    // A named approver is told instead of every manager. Naming one and then telling everybody
+    // means nobody is responsible for looking, which is the state this requirement was asked for.
+    const pool = expense.approverId ? [expense.approverId] : await this.outbox.managerUserIds();
+    const approvers = recipients(pool, actorUserId);
+    if (!approvers.length) return;
+    const money = this.money(expense.amount, expense.currency);
+    await this.outbox.emit('expense_submitted', approvers, {
+      refId: refKey(expense.id, 'submitted', expense.createdAt.getTime()),
+      link: '/approvals',
+      title: `Expense waiting for approval: ${money}`,
+      body: `${expense.employee?.name ?? 'A staff member'} — ${expense.category}` +
+        (expense.description ? ` — ${expense.description}` : ''),
+    });
+  }
+}

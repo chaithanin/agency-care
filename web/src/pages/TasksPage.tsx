@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Chip, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, FormControl, FormControlLabel, IconButton,
@@ -27,10 +28,12 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
+import Attachments from '../components/Attachments';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 interface Task {
   id: string;
@@ -86,8 +89,8 @@ export default function TasksPage() {
   const { user } = useAuth();
   const { t } = useT();
   const isMobile = useMediaQuery('(max-width:600px)');
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
-  const isCloser = user?.activeRole === 'closer';
+  const isAdmin = can(user, ADMIN_ROLES);
+  const isCloser = can(user, ['closer']);
   const isManager = isAdmin || isCloser;
 
   const [tab, setTab] = useState(0);
@@ -99,7 +102,16 @@ export default function TasksPage() {
   const [loadError, setLoadError] = useState('');
 
   // ─── Filters ─────────────────────────────────────────────────────────────
-  const [filterStatus, setFilterStatus] = useState('');
+  // ?status=overdue in the link opens this page already filtered (owner, 2026-10-02 — the overdue
+  // figure on the Notification Center was a number you could not follow).
+  const [sp, setSp] = useSearchParams();
+  const [filterStatus, setFilterStatus] = useState(() => sp.get('status') ?? '');
+  useEffect(() => {
+    const s = sp.get('status');
+    if (!s) return;
+    setFilterStatus(s);
+    const n = new URLSearchParams(sp); n.delete('status'); setSp(n, { replace: true });
+  }, [sp, setSp]);
   const [filterEmployee, setFilterEmployee] = useState('');
   const [filterTag, setFilterTag] = useState('');
   const [filterCustomer, setFilterCustomer] = useState('');
@@ -674,6 +686,18 @@ export default function TasksPage() {
                   {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
                 </Select>
               </FormControl>
+            )}
+            {/*
+              Files on the task itself (owner, 2026-10-02). Management asked to attach a photo or a
+              file to a reminder note. A task report already takes photos; this is for the task — the
+              quote, the drawing, the letter that explains what has to be done. It saves on its own,
+              so it is outside the form's unsaved-changes guard on purpose.
+            */}
+            {editTask && (
+              <>
+                <Divider />
+                <Attachments entity="task" id={editTask.id} label="Photos and files" dense />
+              </>
             )}
           </Stack>
         </DialogContent>

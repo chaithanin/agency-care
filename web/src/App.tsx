@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { CircularProgress, Box } from '@mui/material';
 import { useAuth } from './auth/AuthContext';
+import { isAboveSales } from './auth/roleAccess';
 import { AppThemeProvider } from './theme/ThemeContext';
 import { ExportProvider } from './context/ExportContext';
 import Layout from './components/Layout';
@@ -19,6 +20,7 @@ const ActivityPlanPage = lazy(() => import('./pages/ActivityPlanPage'));
 const AdvertisingRequestsPage = lazy(() => import('./pages/AdvertisingRequestsPage'));
 const PosmPage = lazy(() => import('./pages/PosmPage'));
 const InventoryPage = lazy(() => import('./pages/InventoryPage'));
+const HoldingUnitsPage = lazy(() => import('./pages/HoldingUnitsPage'));
 const ProductsPage = lazy(() => import('./pages/ProductsPage'));
 const ModelsPage = lazy(() => import('./pages/ModelsPage'));
 const RoutePage = lazy(() => import('./pages/RoutePage'));
@@ -69,6 +71,9 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const NotificationSettingsPage = lazy(() => import('./pages/NotificationSettingsPage'));
 const ConversationsPage = lazy(() => import('./pages/ConversationsPage'));
 const RespondIoSettingsPage = lazy(() => import('./pages/RespondIoSettingsPage'));
+const SellerMappingPage = lazy(() => import('./pages/SellerMappingPage'));
+const SaleAssessmentPage = lazy(() => import('./pages/SaleAssessmentPage'));
+const AssessmentDashboardPage = lazy(() => import('./pages/AssessmentDashboardPage'));
 const DailyComplianceSettingsPage = lazy(() => import('./pages/DailyComplianceSettingsPage'));
 const ManagementDashboard = lazy(() => import('./pages/management/ManagementDashboard'));
 const ManagementTasks = lazy(() => import('./pages/management/ManagementTasks'));
@@ -111,6 +116,8 @@ const AgencyMatrixPage = lazy(() => import('./pages/AgencyMatrixPage'));
 const BookingPage = lazy(() => import('./pages/BookingPage'));
 const DealsPage = lazy(() => import('./pages/DealsPage'));
 const ClosedDealsPage = lazy(() => import('./pages/ClosedDealsPage'));
+const DepartedDealsPage = lazy(() => import('./pages/DepartedDealsPage'));
+const HiddenDealsPage = lazy(() => import('./pages/HiddenDealsPage'));
 const CallsPage = lazy(() => import('./pages/CallsPage'));
 const LineHealthPage = lazy(() => import('./pages/LineHealthPage'));
 const LineRichMenuPage = lazy(() => import('./pages/LineRichMenuPage'));
@@ -156,7 +163,9 @@ export default function App() {
     );
   }
 
-  const isManager = user.activeRole !== 'sales';
+  // Either role decides which route tree mounts: a switcher left at `sales` is a view, not a
+  // withdrawal of privileges (see auth/roleAccess).
+  const isManager = isAboveSales(user);
 
   return (
     <AppThemeProvider>
@@ -197,6 +206,7 @@ export default function App() {
             <Route path="/advertising/:id" element={<AdvertisingRequestsPage />} />
             <Route path="/posm" element={<PosmPage />} />
             <Route path="/inventory" element={<InventoryPage />} />
+            <Route path="/holdings" element={<HoldingUnitsPage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/models" element={<ModelsPage />} />
             <Route path="/kpi" element={<Navigate to="/reports?section=kpi" replace />} />
@@ -244,6 +254,9 @@ export default function App() {
             <Route path="/notification-settings" element={<NotificationSettingsPage />} />
             <Route path="/conversations" element={<ConversationsPage />} />
             <Route path="/settings/respondio" element={<RespondIoSettingsPage />} />
+            <Route path="/settings/seller-mapping" element={<SellerMappingPage />} />
+            <Route path="/sale-assessments" element={<SaleAssessmentPage />} />
+            <Route path="/assessment-dashboard" element={<AssessmentDashboardPage />} />
             <Route path="/daily-compliance-settings" element={<DailyComplianceSettingsPage />} />
             <Route path="/management" element={<ManagementDashboard />} />
             <Route path="/management/tasks" element={<ManagementTasks />} />
@@ -334,6 +347,10 @@ export default function App() {
         <Route path="/bookings" element={<BookingPage />} />
         <Route path="/deals" element={<DealsPage />} />
         <Route path="/closed-deals" element={<ClosedDealsPage />} />
+        {/* Open deals whose seller has left — they are in nobody's figures until somebody takes them on */}
+        <Route path="/deals/departed" element={<DepartedDealsPage />} />
+        {/* Open deals the board draws nowhere — imported history, a switched-off stage, or too old */}
+        <Route path="/deals/hidden" element={<HiddenDealsPage />} />
         <Route path="/payments" element={<PaymentsPage />} />
         <Route path="/payment-plans" element={<PaymentPlansPage />} />
         <Route path="/commissions" element={<CommissionsPage />} />

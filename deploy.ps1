@@ -19,6 +19,14 @@
 #     take production. Verify the canary, then switch to a pinned revision using
 #     the command printed at the end.
 # =====================================================================
+# -RunMigrationJob (#13.2): run the database changes as their own step - a Cloud Run job
+# ("agency-care-migrate", same image, `node dist/migrate.js`) - and deploy the revision with
+# MIGRATIONS_ON_BOOT=false so its instances skip them at startup. Without the switch nothing
+# changes: every instance keeps running them at startup, as before. A later deploy without the
+# switch drops MIGRATIONS_ON_BOOT again (--set-env-vars replaces the set), so going back is just
+# leaving the switch off.
+param([switch]$RunMigrationJob)
+
 $ErrorActionPreference = "Stop"
 
 # ===== Constants =====
@@ -29,6 +37,22 @@ $BUCKET   = "agency-care-uploads-$PROJECT"        # public bucket (save -> publi
 $PRIVATE_BUCKET = "agency-care-private-$PROJECT"  # private bucket (savePrivate -> auth-gated proxy)
 $SQL_CONN = "${PROJECT}:${REGION}:agency-care-db" # Cloud SQL instance connection name
 $TAG      = "canary"
+
+# ===== Run only from this folder =====
+# `--source .` uploads the CURRENT folder, not this script's folder. Run from anywhere else it
+# ships the wrong tree - from D:\github it once uploaded every project there to Cloud Build.
+$here = (Get-Location).ProviderPath.TrimEnd('\')
+$home_ = $PSScriptRoot.TrimEnd('\')
+if ($here -ne $home_) {
+  Write-Host "Run this from its own folder - nothing was deployed." -ForegroundColor Red
+  Write-Host "    cd $home_"
+  Write-Host "    .\deploy.ps1"
+  exit 1
+}
+if (-not (Test-Path (Join-Path $home_ "Dockerfile")) -or -not (Test-Path (Join-Path $home_ "api"))) {
+  Write-Host "No Dockerfile + api/ next to this script - this is not the Agency Care repo. Nothing was deployed." -ForegroundColor Red
+  exit 1
+}
 
 # ===== Secrets that must exist =====
 # If any is missing the deploy stops, so a revision can never come up with pieces gone.
@@ -57,6 +81,19 @@ $OPTIONAL_SECRETS = [ordered]@{
   "GEMINI_API_KEY"      = @("agency-gemini-key")
   # Booking integration: without it /api/integrations/booking answers 503 (closed)
   "BOOKING_WEBHOOK_SECRET" = @("agency-booking-webhook-secret")
+  # Mango RE, read only (2026-10-17). The SAME two secrets CollectPro logs in with - there is one
+  # Mango account and one password, and a second copy would be a second thing to rotate.
+  # Optional on purpose: without them the Mango section says "not connected" instead of failing the
+  # deploy, which is how this service has run until now.
+  "MANGO_USER" = @("mango-user")
+  "MANGO_PASS" = @("mango-pass")
+  # Venio CRM (2026-10-19). These three were NEVER on the service, so every Venio page has
+  # been answering an error since the integration was written - we asked Venio for a token
+  # with an empty client id and it refused us as "invalid_client". Optional, like Mango:
+  # without them the Venio pages say "not connected" instead of failing the deploy.
+  "VENIO_CLIENT_ID"         = @("venio-client-id")
+  "VENIO_CLIENT_SECRET"     = @("venio-client-secret")
+  "VENIO_SUBSCRIPTION_KEY"  = @("venio-subscription-key")
 }
 
 function Test-SecretExists([string]$name) {
@@ -103,9 +140,24 @@ if ($missing.Count -gt 0) {
 }
 $SECRETS = ($pairs -join ",")
 
+# ===== Environment (this flag REPLACES the whole set - see note 1 at the top) =====
+$ENV_VARS = "GCS_BUCKET=$BUCKET,GCS_PRIVATE_BUCKET=$PRIVATE_BUCKET,ANALYTICS_PROVIDER=gemini,CORS_ORIGIN=*,JWT_ACCESS_TTL=15m,JWT_REFRESH_TTL=7d,CTN_WEBHOOK_URL=https://ctn-booking-mzapico4uq-as.a.run.app/api/v1/webhooks/agency-care,CTN_SSO_ISSUER=https://agency-care.chaithanin.com,CTN_SSO_AUDIENCE=ctn-bookingnow,CTN_APP_URL=https://booking.chaithanin.com,SUREMDM_BASE_URL=https://chaithanin.in.suremdm.io"
+if ($RunMigrationJob) {
+  $ENV_VARS += ",MIGRATIONS_ON_BOOT=false"
+  Write-Host ""
+  Write-Host "==> -RunMigrationJob: database changes run as their own step after the build;" -ForegroundColor Cyan
+  Write-Host "    the new revision starts with MIGRATIONS_ON_BOOT=false." -ForegroundColor Cyan
+}
+
 # ===== Deploy as a 0% canary (built from the Dockerfile on Cloud Build) =====
 Write-Host ""
 Write-Host "==> deploying $SERVICE to Cloud Run ($REGION) as a 0% canary ..." -ForegroundColor Cyan
+# PowerShell 5.1 turns a native command's stderr into an ErrorRecord, and with
+# $ErrorActionPreference = "Stop" that aborts this script even when gcloud is only printing
+# progress. The exit-code check below is what actually decides whether the deploy worked, so the
+# call runs with Continue - the same window Test-SecretExists above opens for the same reason.
+$eapDeploy = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 gcloud run deploy $SERVICE `
   --source . `
   --project $PROJECT `
@@ -117,8 +169,9 @@ gcloud run deploy $SERVICE `
   --add-cloudsql-instances $SQL_CONN `
   --no-traffic `
   --tag $TAG `
-  --set-env-vars "GCS_BUCKET=$BUCKET,GCS_PRIVATE_BUCKET=$PRIVATE_BUCKET,ANALYTICS_PROVIDER=gemini,CORS_ORIGIN=*,JWT_ACCESS_TTL=15m,JWT_REFRESH_TTL=7d,CTN_WEBHOOK_URL=https://ctn-booking-mzapico4uq-as.a.run.app/api/v1/webhooks/agency-care,CTN_SSO_ISSUER=https://agency-care.chaithanin.com,CTN_SSO_AUDIENCE=ctn-bookingnow,CTN_APP_URL=https://booking.chaithanin.com,SUREMDM_BASE_URL=https://chaithanin.in.suremdm.io" `
+  --set-env-vars $ENV_VARS `
   --set-secrets $SECRETS
+$ErrorActionPreference = $eapDeploy
 
 # A failed build still leaves the previous revision as the newest one, so without
 # this check the script cheerfully reports the OLD revision as a fresh canary and
@@ -134,11 +187,50 @@ if ($LASTEXITCODE -ne 0) {
 $REV = gcloud run revisions list --service $SERVICE --project $PROJECT --region $REGION `
   --format="value(metadata.name)" --sort-by="~metadata.creationTimestamp" --limit 1
 
+# ===== #13.2 - database changes as their own step (only with -RunMigrationJob) =====
+# Runs the same idempotent statements the app runs at startup, once, from the image just built.
+# The canary takes no traffic, so it doesn't matter that it came up a minute before this finishes.
+if ($RunMigrationJob) {
+  $JOB = "$SERVICE-migrate"
+  $IMG = gcloud run revisions describe $REV --project $PROJECT --region $REGION --format="value(spec.containers[0].image)"
+  $SA  = gcloud run services describe $SERVICE --project $PROJECT --region $REGION --format="value(spec.template.spec.serviceAccountName)"
+  Write-Host ""
+  Write-Host "==> database changes: running $JOB from $REV ..." -ForegroundColor Cyan
+  gcloud run jobs deploy $JOB `
+    --image $IMG `
+    --project $PROJECT `
+    --region $REGION `
+    --service-account $SA `
+    --command node `
+    --args dist/migrate.js `
+    --set-cloudsql-instances $SQL_CONN `
+    --set-secrets "DATABASE_URL=agency-database-url:latest" `
+    --memory 512Mi `
+    --max-retries 0 `
+    --task-timeout 900s
+  if ($LASTEXITCODE -eq 0) {
+    gcloud run jobs execute $JOB --project $PROJECT --region $REGION --wait
+  }
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host ""
+    Write-Host "The database step did not finish cleanly - stopping here." -ForegroundColor Red
+    Write-Host "The canary $REV stays at 0% and live traffic is untouched. Its log says which step:" -ForegroundColor Red
+    Write-Host "   gcloud logging read 'resource.type=`"cloud_run_job`" AND resource.labels.job_name=`"$JOB`"' --project $PROJECT --freshness=30m --limit 50 --format=`"value(textPayload)`""
+    Write-Host "To go back to the old way, deploy again without -RunMigrationJob." -ForegroundColor Red
+    exit 1
+  }
+  Write-Host "==> database changes done" -ForegroundColor Green
+}
+
 Write-Host ""
 Write-Host "==> canary is up: $REV (still receiving 0% of traffic)" -ForegroundColor Green
 Write-Host ""
-Write-Host "1) Warm it first - migrations finish in the background after startup," -ForegroundColor Cyan
-Write-Host "   so an idle 0% revision never gets there. Hit it about 40 times:" -ForegroundColor Cyan
+if ($RunMigrationJob) {
+  Write-Host "1) Warm it (the database step already ran). Hit it about 40 times:" -ForegroundColor Cyan
+} else {
+  Write-Host "1) Warm it first - migrations finish in the background after startup," -ForegroundColor Cyan
+  Write-Host "   so an idle 0% revision never gets there. Hit it about 40 times:" -ForegroundColor Cyan
+}
 Write-Host "   https://$TAG---$SERVICE-oohrdxzlwq-df.a.run.app/api/health"
 Write-Host ""
 Write-Host "2) Confirm the migrations ran:" -ForegroundColor Cyan

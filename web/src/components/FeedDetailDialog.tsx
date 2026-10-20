@@ -10,6 +10,8 @@ import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import { formatDateTime } from '../utils/format';
 import LoadError from './LoadError';
+import PhotoStrip from './PhotoStrip';
+import { photoCountLabel } from '../utils/photoStrip';
 
 interface Change { field: string; label: string; before: string; after: string }
 interface Detail {
@@ -17,6 +19,7 @@ interface Detail {
   actor?: string; actorPhoto?: string | null; occurredAt?: string;
   changes?: Change[]; context?: Record<string, string>;
   link?: string | null; remark?: string | null;
+  photos?: string[];
 }
 
 const ENTITY_LABEL: Record<string, string> = {
@@ -107,6 +110,16 @@ export default function FeedDetailDialog({ feedId, onClose }: { feedId: string |
             )}
 
             {data.remark && <Alert severity="info" sx={{ mb: 2 }}>{data.remark}</Alert>}
+
+            {/* The photos themselves, not a count of them */}
+            {!!data.photos?.length && (
+              <Box sx={{ mb: 2 }}>
+                <Typography variant="caption" color="text.secondary" fontWeight={700} display="block">
+                  {photoCountLabel(data.photos.length)}
+                </Typography>
+                <PhotoStrip photos={data.photos} size={72} limit={8} label={data.title} />
+              </Box>
+            )}
 
             {/* บริบทของงาน */}
             {context.length > 0 && (

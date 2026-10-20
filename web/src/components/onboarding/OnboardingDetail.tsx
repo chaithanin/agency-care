@@ -9,13 +9,17 @@ import UploadFileIcon from '@mui/icons-material/UploadFile';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import LockIcon from '@mui/icons-material/Lock';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import AddTaskIcon from '@mui/icons-material/AddTask';
+import AddTaskDialog from '../AddTaskDialog';
 import { api, errMsg } from '../../api/client';
 import { toast } from '../toast';
 import { statusColor, statusLabel } from '../../utils/status';
 import { formatDate as fmtDate, formatDateTime as fmtDateTime, formatMoney } from '../../utils/format';
+import { openAuthedFile } from '../../utils/download';
 import LoadError from '../LoadError';
 import ReasonDialog from '../ReasonDialog';
 import { errText } from './OnboardingDashboard';
+import OnboardingParticipants from './OnboardingParticipants';
 import {
   ACTIVITY_TYPES, AGREEMENT_STAGES, OnbActivity,
   OnbAuditRow, OnbChecklistItem, OnbDetail, statusBarColor, statusTextColor,
@@ -29,6 +33,7 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
   const [audit, setAudit] = useState<OnbAuditRow[]>([]);
   const [activities, setActivities] = useState<OnbActivity[]>([]);
   const [error, setError] = useState('');
+  const [followUpOpen, setFollowUpOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
@@ -76,9 +81,22 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
           <Typography variant="caption" color="text.secondary">
             {String(d.agency.code ?? '')} · Assigned: {d.seller?.name || '—'} · Last activity {fmtDateTime(d.lastActivityAt)}
           </Typography>
+          {/* FR13 — who else took part. Sits under the primary seller so the two read together. */}
+          <OnboardingParticipants
+            agencyId={agencyId}
+            participants={d.participants ?? []}
+            primarySellerId={d.seller?.id ?? null}
+            canEdit={!!d.can?.reassign}
+            onSaved={load}
+          />
         </Box>
         <Chip color={statusColor(d.status)} label={statusLabel(d.status)} />
-      </Stack>
+              {/* FR13 - "tasks have an explicit responsible assignee and due date". An onboarding had
+            no way to raise one at all, so a request made during the session lived in the notes. */}
+        <Button size="small" variant="outlined" startIcon={<AddTaskIcon />} onClick={() => setFollowUpOpen(true)}>
+          Follow-up task
+        </Button>
+</Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {d.completedAt && (
@@ -120,6 +138,14 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
       )}
       {tab === 1 && <AuditPanel rows={audit} />}
       {tab === 2 && <MandatoryPanel d={d} />}
+      <AddTaskDialog
+        open={followUpOpen}
+        onClose={() => setFollowUpOpen(false)}
+        onCreated={load}
+        onboardingId={agencyId}
+        originLabel={agencyName}
+        defaultTitle={`Onboarding follow-up: ${agencyName}`}
+      />
     </Box>
   );
 }
@@ -266,7 +292,7 @@ function DocumentsPanel({ d, busy, act, agencyId }: {
                 <TableCell>
                   {doc.hasFile ? (
                     <Button size="small" startIcon={<VisibilityIcon />}
-                      href={`/api/agency-onboarding/${agencyId}/documents/${doc.key}/download`} target="_blank" rel="noreferrer">
+                      onClick={() => openAuthedFile(`/agency-onboarding/${agencyId}/documents/${doc.key}/download`)}>
                       View
                     </Button>
                   ) : <Typography variant="caption" color="text.secondary">—</Typography>}
@@ -510,7 +536,7 @@ function AgreementPanel({ d, busy, act, agencyId }: {
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
         {d.agreement?.fileName && (
           <Button size="small" startIcon={<VisibilityIcon />}
-            href={`/api/agency-onboarding/${agencyId}/documents/signed_agreement/download`} target="_blank" rel="noreferrer">
+            onClick={() => openAuthedFile(`/agency-onboarding/${agencyId}/documents/signed_agreement/download`)}>
             {d.agreement.fileName}
           </Button>
         )}

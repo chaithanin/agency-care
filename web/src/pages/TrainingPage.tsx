@@ -21,6 +21,7 @@ import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { isAboveSales } from '../auth/roleAccess';
 
 interface Attachment { name: string; url: string; type?: string; size?: number }
 interface Training {
@@ -47,7 +48,7 @@ type FormT = typeof EMPTY & { id?: string };
 
 export default function TrainingPage() {
   const { user } = useAuth();
-  const isManager = (user?.activeRole ?? user?.role) !== 'sales';
+  const isManager = isAboveSales(user);
   const [items, setItems] = useState<Training[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -60,6 +61,19 @@ export default function TrainingPage() {
   const [filterEmp, setFilterEmp] = useState('');
   const [searchText, setSearchText] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'passed' | 'failed'>('all');
+  /**
+   * Date range (owner, #87 — "filter training by date range").
+   *
+   * The server side of this already existed and was unreachable: /training has taken from/to since
+   * 2026-10-02, and this page only ever sent employeeId, so neither the range NOR the year filter
+   * behind it could be used from the UI. Nothing on the server changed here; the page simply started
+   * sending what it accepts.
+   *
+   * It narrows on the SERVER, unlike the search box and status below which narrow the loaded rows,
+   * because a date range is how you avoid loading years of records in the first place.
+   */
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [uploading, setUploading] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
 
@@ -81,6 +95,10 @@ export default function TrainingPage() {
     try {
       const params = new URLSearchParams();
       if (filterEmp) params.set('employeeId', filterEmp);
+      // Half a range still narrows — "from 1 Jan" with no end is a reasonable thing to ask for, and
+      // the server already treats either side as optional.
+      if (dateFrom) params.set('from', dateFrom);
+      if (dateTo) params.set('to', dateTo);
       const res = await api.get<Training[]>(`/training?${params}`);
       setItems(res.data ?? []);
       setLoadErr(null);
@@ -92,7 +110,7 @@ export default function TrainingPage() {
     load();
     api.get<Emp[]>('/employees').then(r => setEmployees(r.data ?? [])).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterEmp]);
+  }, [filterEmp, dateFrom, dateTo]);
 
   const filteredItems = items.filter(item => {
     const s = searchText.toLowerCase();
@@ -107,7 +125,7 @@ export default function TrainingPage() {
       (filterStatus === 'passed' && item.passed) || (filterStatus === 'failed' && !item.passed);
     return matchesSearch && matchesStatus;
   });
-  const hasActiveFilters = searchText !== '' || filterStatus !== 'all';
+  const hasActiveFilters = searchText !== '' || filterStatus !== 'all' || dateFrom !== '' || dateTo !== '';
 
   const save = async () => {
     if (!editItem) return;
@@ -287,7 +305,13 @@ export default function TrainingPage() {
               </Select>
             </FormControl>
           )}
-          {hasActiveFilters && <Button size="small" onClick={() => { setSearchText(''); setFilterStatus('all'); }} sx={{ whiteSpace: 'nowrap' }}>Clear Filters</Button>}
+          <TextField size="small" type="date" label="From" InputLabelProps={{ shrink: true }}
+            value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} sx={{ minWidth: 150 }} />
+          <TextField size="small" type="date" label="To" InputLabelProps={{ shrink: true }}
+            value={dateTo} onChange={(e) => setDateTo(e.target.value)} sx={{ minWidth: 150 }}
+            error={!!dateFrom && !!dateTo && dateTo < dateFrom}
+            helperText={!!dateFrom && !!dateTo && dateTo < dateFrom ? 'Ends before it starts' : undefined} />
+          {hasActiveFilters && <Button size="small" onClick={() => { setSearchText(''); setFilterStatus('all'); setDateFrom(''); setDateTo(''); }} sx={{ whiteSpace: 'nowrap' }}>Clear Filters</Button>}
         </Box>
         <Typography variant="caption" color="text.secondary" sx={{ mt: 1.5, display: 'block' }}>
           Showing {total} of {items.length} training record{items.length !== 1 ? 's' : ''}{hasActiveFilters && ` (filtered)`}

@@ -7,8 +7,11 @@ import {
 } from './promotion.constants';
 import {
   ApprovePromotionDto, CancelPromotionDto, CreatePromotionDto, DuplicatePromotionDto,
-  ListQueryDto, TemplateDto, TermsTemplateDto, UpdatePromotionDto,
-} from './dto';
+  ListQueryDto, TemplateDto, TermsTemplateDto, UpdatePromotionDto, BulkCreatePromotionDto } from './dto';
+import {
+  AudienceKind, AudiencePlan, chunk, describeAudience,
+  normaliseAgencyIds, partitionSelection, planAudience,
+} from './audience.rules';
 
 export interface Actor {
   id: string;
@@ -38,6 +41,20 @@ export class AgencyPromotionService {
     }
   }
 
+  /**
+   * Who may issue a promotion to a whole audience (FR15).
+   *
+   * One promotion for one agency is ordinary work. One for every agency in the company is a
+   * management decision - it issues hundreds of numbered documents at once - so it sits at the same
+   * bar as approving and publishing. The preview is gated the same way, because a button that
+   * previews happily and then refuses teaches people the feature is broken rather than not theirs.
+   */
+  private assertCanBulkIssue(actor: Actor) {
+    if (!this.isApprover(actor.role)) {
+      throw new ForbiddenException('Only a Manager or above can issue a promotion to more than one agency');
+    }
+  }
+
   private assertCanManageMasters(actor: Actor) {
     if (!this.isAdmin(actor.role)) {
       throw new ForbiddenException('Only an Admin can manage templates and the company standard terms');
@@ -62,20 +79,39 @@ export class AgencyPromotionService {
   }
 
   // ── เลขที่เอกสาร ──────────────────────────────────────────────────────
-  private async nextPromotionNumber(): Promise<string> {
+  /**
+   * Reserve a BLOCK of document numbers in one go (FR15).
+   *
+   * Issuing a promotion to every agency needs N numbers. Calling the single-number allocator N
+   * times would open N transactions on one row - slow, and on this database (one connection in the
+   * pool) a transaction per number is how a bulk request starves everything else. Worse, calling it
+   * from inside the create's own transaction would have it wait on a row that transaction holds.
+   *
+   * So the whole block is taken once, before any promotion is written, and handed out from memory.
+   * A failure afterwards leaves the reserved numbers unused: `promotionNumber` is unique, so a gap
+   * is harmless, while reusing a number is not.
+   */
+  private async reservePromotionNumbers(n: number): Promise<string[]> {
+    if (n < 1) return [];
     const year = new Date().getFullYear();
-    const seq = await this.prisma.$transaction(async (tx) => {
+    const last = await this.prisma.$transaction(async (tx) => {
       const cur = await tx.agencyPromotionSequence.findUnique({ where: { id: 'singleton' } });
-      const last = cur?.year === year ? cur.lastSeq : 0;
-      const next = last + 1;
+      // A new year restarts the count; the year is stored beside it so this cannot be guessed wrong.
+      const base = cur?.year === year ? cur.lastSeq : 0;
       await tx.agencyPromotionSequence.upsert({
         where: { id: 'singleton' },
-        update: { lastSeq: next, year },
-        create: { id: 'singleton', lastSeq: next, year },
+        update: { lastSeq: base + n, year },
+        create: { id: 'singleton', lastSeq: base + n, year },
       });
-      return next;
+      return base;
     });
-    return `AGP-${year}-${String(seq).padStart(4, '0')}`;
+    return Array.from({ length: n }, (_, i) => `AGP-${year}-${String(last + i + 1).padStart(4, '0')}`);
+  }
+
+  /** One promotion's number. The same allocator, asked for a block of one. */
+  private async nextPromotionNumber(): Promise<string> {
+    const [one] = await this.reservePromotionNumbers(1);
+    return one;
   }
 
   // ── สถานะอัตโนมัติ ────────────────────────────────────────────────────
@@ -364,6 +400,8 @@ export class AgencyPromotionService {
           subtitle: dto.subtitle?.trim() || 'SPECIAL PROMOTION OFFER',
           promotionType: dto.promotionType,
           customType: dto.customType?.trim() || null,
+          // best-of is the rule; stackable is the exception, so an absent flag means false (A6)
+          stackable: dto.stackable === true,
           startDate: start,
           endDate: end,
           status: dto.submitForApproval ? 'pending_approval' : 'draft',
@@ -408,6 +446,175 @@ export class AgencyPromotionService {
     return this.findOne(created.id);
   }
 
+  /**
+   * Resolve who the promotion goes to (FR15).
+   *
+   * `all` is resolved HERE, from the master list, and never from a list the client assembled. That
+   * is the whole of FR15's first acceptance clause: the picker this screen uses ends with
+   * `take: 50`, so a client-side "select all" would quietly mean "the first fifty".
+   *
+   * The same filter the picker uses - `status: 'active'` - decides who counts, so "all agencies"
+   * means the same set in the preview, in the create, and in the picker a person was looking at.
+   */
+  private async resolveAudience(kind: AudienceKind, agencyIds?: unknown): Promise<AudiencePlan> {
+    const select = { id: true, code: true, name: true } as const;
+    if (kind === 'all') {
+      const rows = await this.prisma.agency.findMany({
+        where: { status: 'active' },
+        orderBy: { name: 'asc' },
+        select,
+      });
+      return planAudience('all', rows);
+    }
+    const asked = normaliseAgencyIds(agencyIds);
+    if (!asked.length) return planAudience('selected', []);
+    const rows = await this.prisma.agency.findMany({
+      where: { id: { in: asked }, status: 'active' },
+      select,
+    });
+    const { resolved, missing } = partitionSelection(asked, rows);
+    return planAudience('selected', resolved, missing);
+  }
+
+  /**
+   * What pressing Save would do, before it is pressed (FR15: "Selected audience is previewed").
+   *
+   * It calls the same resolver the create calls, so the number read here and the number issued
+   * there come from one piece of code.
+   */
+  async previewAudience(dto: { audience: AudienceKind; agencyIds?: string[] }, actor: Actor) {
+    this.assertCanBulkIssue(actor);
+    const plan = await this.resolveAudience(dto.audience, dto.agencyIds);
+    return {
+      audience: plan.kind,
+      count: plan.count,
+      cap: plan.cap,
+      overCap: plan.overCap,
+      missing: plan.missing,
+      summary: describeAudience(plan),
+      // A sample, not the whole list: the point is to recognise the audience, not to scroll it.
+      sample: plan.agencies.slice(0, 20).map((a) => ({ id: a.id, code: a.code, name: a.name })),
+    };
+  }
+
+  /**
+   * Issue one promotion per agency in the audience (FR15).
+   *
+   * Each agency keeps its own promotion record, because that is what the schema says a promotion is
+   * - `AgencyPromotion.agencyId` is a single required column, so there is no such thing as one
+   * promotion with many recipients. The audience is therefore SAVED as the N records themselves,
+   * each with its own document number, contact snapshot and audit trail.
+   *
+   * Over the cap it refuses with the real count instead of issuing part of the audience. A partial
+   * send reported as a success is the exact failure FR15's acceptance warns about.
+   */
+  async createBulk(dto: BulkCreatePromotionDto, actor: Actor) {
+    this.assertCanBulkIssue(actor);
+    this.validateContent(dto as never);
+    const { start, end } = this.validateDates(dto.startDate, dto.endDate);
+
+    const plan = await this.resolveAudience(dto.audience, dto.agencyIds);
+    if (plan.count === 0) throw new BadRequestException(describeAudience(plan));
+    if (plan.overCap) {
+      throw new BadRequestException(
+        `That audience is ${plan.count} agencies, over the ${plan.cap} limit for one request. `
+        + 'Nothing was issued - narrow the selection and send it again.',
+      );
+    }
+
+    const terms = dto.termsMode === 'custom' ? (dto.terms ?? '') : (dto.terms ?? await this.defaultTerms());
+    const numbers = await this.reservePromotionNumbers(plan.count);
+    const offers = dto.offers.map((o, i) => ({
+      offerType: o.offerType,
+      offerValue: o.offerValue == null ? null : new Prisma.Decimal(o.offerValue),
+      offerUnit: o.offerUnit ?? 'THB',
+      currency: o.currency ?? 'THB',
+      description: o.description ?? null,
+      sortOrder: i,
+    }));
+    const projects = this.dedupeProjects(dto.projects).map((p, i) => ({
+      projectId: p.projectId || null,
+      projectName: p.projectName.trim(),
+      sortOrder: i,
+    }));
+
+    // Contact details are a snapshot per agency, so each promotion needs that agency's own row.
+    const full = await this.prisma.agency.findMany({
+      where: { id: { in: plan.agencies.map((a) => a.id) } },
+      select: { id: true, ownerName: true, phone: true, email: true },
+    });
+    const contactById = new Map(full.map((a) => [a.id, a]));
+
+    const created: { id: string; promotionNumber: string; agencyId: string }[] = [];
+    let i = 0;
+    /**
+     * Written in batches rather than one transaction over the whole audience. A single transaction
+     * holding hundreds of inserts on this database (one connection in the pool) blocks every other
+     * request for its duration; this keeps each one short.
+     *
+     * The trade is that a failure halfway leaves the promotions already written in place. That is
+     * the right way round: they are drafts, each one complete and individually cancellable, and the
+     * response says exactly which agencies got one. Rolling back work somebody can already see, to
+     * tidy up after an error, would be the worse outcome.
+     */
+    for (const batch of chunk(plan.agencies, 25)) {
+      const rows = batch.map((a) => {
+        const c = contactById.get(a.id);
+        return {
+          promotionNumber: numbers[i++],
+          agencyId: a.id,
+          title: dto.title.trim(),
+          subtitle: dto.subtitle?.trim() || 'SPECIAL PROMOTION OFFER',
+          promotionType: dto.promotionType,
+          customType: dto.customType?.trim() || null,
+          stackable: dto.stackable === true,
+          startDate: start,
+          endDate: end,
+          status: (dto.submitForApproval ? 'pending_approval' : 'draft') as never,
+          termsMode: dto.termsMode ?? 'standard',
+          terms,
+          internalNote: dto.internalNote ?? null,
+          careNote: dto.careNote ?? null,
+          approvalNote: dto.approvalNote ?? null,
+          contactPerson: dto.contactPerson ?? c?.ownerName ?? null,
+          contactPhone: dto.contactPhone ?? c?.phone ?? null,
+          contactEmail: dto.contactEmail ?? c?.email ?? null,
+          agencySignerName: dto.agencySignerName ?? null,
+          offeredByName: dto.offeredByName ?? actor.name ?? null,
+          agencySignatureUrl: dto.agencySignatureUrl ?? null,
+          companySignatureUrl: dto.companySignatureUrl ?? null,
+          templateId: dto.templateId ?? null,
+          createdById: actor.id,
+        };
+      });
+
+      await this.prisma.$transaction(async (tx) => {
+        for (const data of rows) {
+          const promo = await tx.agencyPromotion.create({
+            data: {
+              ...data,
+              offers: { create: offers },
+              projects: { create: projects },
+            },
+            select: { id: true, promotionNumber: true, agencyId: true },
+          });
+          await this.log(promo.id, actor, 'created', [{ newValue: promo.promotionNumber }], tx);
+          if (dto.submitForApproval) await this.log(promo.id, actor, 'submitted', [{}], tx);
+          created.push(promo);
+        }
+      });
+    }
+
+    return {
+      audience: plan.kind,
+      requested: plan.count,
+      created: created.length,
+      missing: plan.missing,
+      summary: describeAudience(plan),
+      promotions: created,
+    };
+  }
+
   private dedupeProjects(projects: { projectId?: string | null; projectName: string }[]) {
     const seen = new Set<string>();
     return projects.filter((p) => {
@@ -440,6 +647,8 @@ export class AgencyPromotionService {
     track('title', existing.title, dto.title);
     track('subtitle', existing.subtitle, nextSubtitle);
     track('promotionType', existing.promotionType, dto.promotionType);
+    // turning stacking on for a promotion changes what deals are worth, so it is audited by name
+    track('stackable', String(existing.stackable), String(dto.stackable ?? existing.stackable));
     track('startDate', existing.startDate.toISOString().slice(0, 10), start.toISOString().slice(0, 10));
     track('endDate', existing.endDate.toISOString().slice(0, 10), end.toISOString().slice(0, 10));
     track('terms', existing.terms, nextTerms);
@@ -466,6 +675,8 @@ export class AgencyPromotionService {
           subtitle: nextSubtitle,
           promotionType: dto.promotionType,
           customType: dto.customType?.trim() || null,
+          // not sent = keep what it was, matching every other optional field on this update
+          stackable: dto.stackable ?? existing.stackable,
           startDate: start,
           endDate: end,
           termsMode: dto.termsMode ?? existing.termsMode,
@@ -588,6 +799,7 @@ export class AgencyPromotionService {
         subtitle: src.subtitle ?? undefined,
         promotionType: src.promotionType,
         customType: src.customType ?? undefined,
+        stackable: src.stackable, // a copy keeps the original's stacking answer
         startDate: dto.startDate,
         endDate: dto.endDate,
         termsMode: src.termsMode,

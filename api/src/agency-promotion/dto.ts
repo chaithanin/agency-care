@@ -48,6 +48,14 @@ export class CreatePromotionDto {
   @IsOptional() @IsString() @MaxLength(100)
   customType?: string;
 
+  /**
+   * A6 (owner, 2026-10-08) — promotions do not stack: when a deal matches two of the same kind of
+   * benefit, only the best one counts. This is the deliberate exception that lets THIS promotion add
+   * on top of another. Left out of the payload it means false, which is the rule.
+   */
+  @IsOptional() @IsBoolean()
+  stackable?: boolean;
+
   @IsDateString({}, { message: 'Invalid start date' })
   startDate!: string;
 
@@ -109,6 +117,100 @@ export class UpdatePromotionDto extends CreatePromotionDto {}
 export class CancelPromotionDto {
   @IsOptional() @IsString() @MaxLength(500)
   reason?: string;
+}
+
+/**
+ * Who a bulk promotion goes to (FR15).
+ *
+ * `audience` is a WORD, not a list. `all` carries no ids at all, so the server resolves it from the
+ * master list and a client cannot turn "all" into "the page I had loaded" - which, with a picker
+ * that stops at 50 rows, is what would otherwise happen.
+ */
+export class AudienceDto {
+  @IsString() @IsIn(['all', 'selected'], { message: "Audience must be 'all' or 'selected'" })
+  audience!: 'all' | 'selected';
+
+  /** Ignored when audience is 'all'; the server never trusts a client-built list for that. */
+  @IsOptional() @IsArray() @IsString({ each: true })
+  agencyIds?: string[];
+}
+
+/**
+ * The create payload, minus the one agency, plus the audience (FR15).
+ *
+ * It deliberately does NOT extend CreatePromotionDto: that class requires `agencyId`, and a bulk
+ * request has no single agency. Repeating the fields keeps the required ones honest rather than
+ * leaving a required `agencyId` that every caller has to send a dummy value for.
+ */
+export class BulkCreatePromotionDto extends AudienceDto {
+  @IsString() @MinLength(2, { message: 'A promotion title is required' }) @MaxLength(200)
+  title!: string;
+
+  @IsOptional() @IsString() @MaxLength(200)
+  subtitle?: string;
+
+  @IsString() @IsIn([...PROMOTION_TYPES])
+  promotionType!: string;
+
+  @IsOptional() @IsString() @MaxLength(100)
+  customType?: string;
+
+  @IsOptional() @IsBoolean()
+  stackable?: boolean;
+
+  @IsDateString({}, { message: 'Invalid start date' })
+  startDate!: string;
+
+  @IsDateString({}, { message: 'Invalid end date' })
+  endDate!: string;
+
+  @IsArray() @ValidateNested({ each: true }) @Type(() => OfferDto)
+  offers!: OfferDto[];
+
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => PromotionProjectDto)
+  projects!: PromotionProjectDto[];
+
+  @IsOptional() @IsString() @IsIn(['standard', 'custom'])
+  termsMode?: string;
+
+  @IsOptional() @IsString()
+  terms?: string;
+
+  @IsOptional() @IsString() @MaxLength(2000)
+  internalNote?: string;
+
+  @IsOptional() @IsString() @MaxLength(2000)
+  careNote?: string;
+
+  @IsOptional() @IsString() @MaxLength(2000)
+  approvalNote?: string;
+
+  @IsOptional() @IsString() @MaxLength(200)
+  contactPerson?: string;
+
+  @IsOptional() @IsString() @MaxLength(50)
+  contactPhone?: string;
+
+  @IsOptional() @IsEmail({}, { message: 'Invalid contact email' })
+  contactEmail?: string;
+
+  @IsOptional() @IsString() @MaxLength(200)
+  agencySignerName?: string;
+
+  @IsOptional() @IsString() @MaxLength(200)
+  offeredByName?: string;
+
+  @IsOptional() @IsString()
+  agencySignatureUrl?: string;
+
+  @IsOptional() @IsString()
+  companySignatureUrl?: string;
+
+  @IsOptional() @IsString()
+  templateId?: string;
+
+  @IsOptional() @IsBoolean()
+  submitForApproval?: boolean;
 }
 
 export class ApprovePromotionDto {

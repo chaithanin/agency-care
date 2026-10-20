@@ -23,8 +23,10 @@ import {
   exportLetterToPdf, isApprover, offerText, pdfFilename, validityText,
 } from '../utils/promotionDoc';
 import { formatDate, formatDateTime } from '../utils/format';
+import Attachments from '../components/Attachments';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { effectiveRole } from '../auth/roleAccess';
 
 const LONG_DATE: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
 
@@ -39,7 +41,7 @@ export default function AgencyPromotionDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const role = user?.activeRole ?? user?.role ?? 'sales';
+  const role = effectiveRole(user);
 
   const [promo, setPromo] = useState<AgencyPromotion | null>(null);
   const [branding, setBranding] = useState<DocumentBranding | null>(null);
@@ -199,6 +201,15 @@ export default function AgencyPromotionDetailPage() {
               </Stack>
             </Card>
           )}
+
+          {/*
+            Files on the promotion (owner, 2026-10-02 — stage 2). Management asked twice on this
+            screen: a file or a photo, and the photo from the meeting where it was offered. One box
+            answers both. It is management-only on the server, which is who works on these.
+          */}
+          <Card title="Photos and files" subtitle="The meeting photo, and anything else that belongs with this offer">
+            <Attachments entity="agency_promotion" id={promo.id} label="Files" dense />
+          </Card>
 
           <Card title="History" icon={<HistoryIcon fontSize="small" />}>
             <Stack spacing={1.2}>

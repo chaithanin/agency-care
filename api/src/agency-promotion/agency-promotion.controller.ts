@@ -4,9 +4,11 @@ import {
 import { JwtAuthGuard } from '../auth/guards';
 import { AgencyPromotionService, Actor } from './agency-promotion.service';
 import {
-  ApprovePromotionDto, CancelPromotionDto, CreatePromotionDto, DuplicatePromotionDto,
-  ListQueryDto, TemplateDto, TermsTemplateDto, UpdatePromotionDto,
+  ApprovePromotionDto, AudienceDto, BulkCreatePromotionDto, CancelPromotionDto,
+  CreatePromotionDto, DuplicatePromotionDto, ListQueryDto, TemplateDto,
+  TermsTemplateDto, UpdatePromotionDto,
 } from './dto';
+import { effectiveRole } from '../common/role-access';
 
 type ReqUser = {
   user: { id: string; name?: string; activeRole?: string; role?: string };
@@ -17,12 +19,12 @@ type ReqUser = {
 export class AgencyPromotionController {
   constructor(private readonly svc: AgencyPromotionService) {}
 
-  /** สิทธิ์ตัดสินจาก activeRole (role ที่สลับอยู่) ไม่ใช่ role ในโปรไฟล์ */
+  /** The more privileged of the two roles - the switcher is a view, not a way to drop rights. */
   private actor(req: ReqUser): Actor {
     return {
       id: req.user.id,
       name: req.user.name,
-      role: req.user.activeRole ?? req.user.role ?? 'sales',
+      role: effectiveRole(req.user),
     };
   }
 
@@ -103,6 +105,24 @@ export class AgencyPromotionController {
   @Post()
   create(@Req() req: ReqUser, @Body() dto: CreatePromotionDto) {
     return this.svc.create(dto, this.actor(req));
+  }
+
+  /**
+   * FR15 - what a bulk issue would do, before it is done.
+   *
+   * Declared above the `:id` routes. Nest matches in declaration order, and a literal path placed
+   * after a parameterised one is a route that silently never runs - this project has been caught by
+   * that before.
+   */
+  @Post('audience/preview')
+  previewAudience(@Req() req: ReqUser, @Body() dto: AudienceDto) {
+    return this.svc.previewAudience(dto, this.actor(req));
+  }
+
+  /** FR15 - one promotion per agency in the audience, resolved on the server. */
+  @Post('bulk')
+  createBulk(@Req() req: ReqUser, @Body() dto: BulkCreatePromotionDto) {
+    return this.svc.createBulk(dto, this.actor(req));
   }
 
   @Put(':id')

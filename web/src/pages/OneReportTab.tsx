@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Button, Grid, Paper, Stack, TextField, Typography,
+  Alert, Box, Button, Grid, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead,
+  TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Legend,
   ComposedChart, Line, ResponsiveContainer, Cell, LabelList,
 } from 'recharts';
-import { Assessment, Refresh } from '@mui/icons-material';
+import { Assessment, CloudSync, Refresh } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import DateRangeFilter from '../components/DateRangeFilter';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
-import { CardSkeleton } from '../components/Skeletons';
-import { formatDate, formatMoneyShort } from '../utils/format';
+import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
+import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -36,6 +38,71 @@ interface DashData {
     totalAgencies: number; totalDeals: number; totalDealValue: number;
     grandVisits: number; grandOh: number; grandCalls: number;
   };
+}
+
+/** The sales list (owner, 2026-10-16): one row per deal closed in the period. */
+interface SaleRow {
+  id: string;
+  bookingNo: string | null;
+  closedAt: string | null;
+  project: string | null;
+  unit: string | null;
+  roomType: string | null;
+  units: number;
+  customerName: string | null;
+  sellerId: string | null; sellerName: string | null;
+  /** The name an import carried when no account is attributed — mapped in Settings. */
+  importedSellerName: string | null;
+  closerName: string | null;
+  agencyName: string | null;
+  dealType: 'sale' | 'rental';
+  value: number;
+}
+
+interface SellerSubtotal {
+  sellerId: string | null; sellerName: string;
+  deals: number; units: number; salesValue: number; rentalValue: number;
+}
+
+/**
+ * Who may press "Sync now". The same list as the api's `MANGO_SYNC_ROLES` and checked there too:
+ * this only hides a button, it never grants anything.
+ */
+const MANGO_SYNC_ROLES = ['admin', 'super_admin', 'manager'];
+
+/** Mango RE (MG1–MG4): the sales as the ERP has them (owner, 2026-10-17). */
+interface MangoRow {
+  maincode: string; docno: string;
+  projectName: string | null; room: string | null; building: string | null; roomType: string | null;
+  customerName: string | null;
+  saleName: string | null; userName: string | null;
+  bookDate: string | null; contractDate: string | null; transferDate: string | null;
+  netAmount: number;
+}
+
+interface MangoData {
+  basis: 'book' | 'contract' | 'transfer';
+  from: string; to: string;
+  status: { connected: boolean; companies: string[]; rows: number; lastSyncedAt: string | null; note: string };
+  totals: {
+    rooms: number; value: number; sellers: number; projects: number; companies: number;
+    cancelled: number; cancelledValue: number; noDate: number;
+  };
+  note: string;
+  bySeller: { saleName: string; userName: string | null; rooms: number; value: number; projects: string[] }[];
+  byProject: { projectName: string; maincode: string; rooms: number; value: number }[];
+  rows: MangoRow[];
+}
+
+interface SalesListData {
+  from: string; to: string;
+  rows: SaleRow[];
+  bySeller: SellerSubtotal[];
+  totals: {
+    deals: number; units: number; salesValue: number; rentalValue: number;
+    rentalDeals: number; sellers: number; projects: number;
+  };
+  basis: string;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -104,8 +171,19 @@ export default function OneReportTab() {
   const [ohTarget, setOhTarget] = useState('2');
   const [callTarget, setCallTarget] = useState('7');
   const [data, setData] = useState<DashData | null>(null);
+  const [sales, setSales] = useState<SalesListData | null>(null);
+  const [salesError, setSalesError] = useState('');
+  const [mango, setMango] = useState<MangoData | null>(null);
+  const [mangoError, setMangoError] = useState('');
+  const [mangoBasis, setMangoBasis] = useState<'book' | 'contract' | 'transfer'>('book');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // Reading Mango is a cache refresh, so it gets its own busy flag: the rest of the page stays
+  // readable while it runs, and it can take the better part of a minute across four companies.
+  const [syncing, setSyncing] = useState(false);
+  const [syncNote, setSyncNote] = useState('');
+  const { user } = useAuth();
+  const maySync = MANGO_SYNC_ROLES.includes(user?.role ?? '');
 
   const load = useCallback(() => {
     setLoading(true); setError('');
@@ -115,9 +193,42 @@ export default function OneReportTab() {
       .then((r) => setData(r.data))
       .catch((e) => setError(errMsg(e)))
       .finally(() => setLoading(false));
-  }, [from, to, visitTarget, ohTarget, callTarget]);
+    // The sales list is its own request: it answers a different question from the charts, and a
+    // failure on either must not blank the other.
+    setSalesError('');
+    api.get<SalesListData>('/reports/sales-list', { params: { from, to } })
+      .then((r) => setSales(r.data))
+      .catch((e) => { setSales(null); setSalesError(errMsg(e)); });
+    // Mango is its own request for its own reason: it answers "what did the ERP sell" where the
+    // rest of this page answers "what did our own system record". Two sources, never one total.
+    setMangoError('');
+    api.get<MangoData>('/mango-sales', { params: { from, to, basis: mangoBasis } })
+      .then((r) => setMango(r.data))
+      .catch((e) => { setMango(null); setMangoError(errMsg(e)); });
+  }, [from, to, visitTarget, ohTarget, callTarget, mangoBasis]);
 
   useEffect(() => { load(); }, [load]);
+
+  /**
+   * Ask the server to re-read Mango, then reload. The summary is shown as it comes back, per
+   * company, because "sync failed" tells nobody which books are stale.
+   */
+  const syncMango = useCallback(() => {
+    setSyncing(true); setSyncNote(''); setMangoError('');
+    api.post<{ written: number; perCompany: { maincode: string; rows: number; error?: string }[]; seconds: number }>(
+      '/mango-sales/sync',
+    )
+      .then((r) => {
+        const d = r.data;
+        setSyncNote(
+          `Read ${d.written} row${d.written === 1 ? '' : 's'} in ${d.seconds}s · `
+          + d.perCompany.map((c) => `${c.maincode}: ${c.error ? c.error : `${c.rows} rows`}`).join(' · ')
+        );
+        load();
+      })
+      .catch((e) => setMangoError(errMsg(e)))
+      .finally(() => setSyncing(false));
+  }, [load]);
 
   const sellers = data?.sellers ?? [];
   const totals = data?.totals;
@@ -325,6 +436,249 @@ export default function OneReportTab() {
           </Paper>
         </>
       )}
+
+      {/* ── Sales this period (owner, 2026-10-16) ──────────────────────────────
+          Who sold which project, which room, for how much. Inside the export box, so it is in the
+          PDF with the charts: this is the part of the page somebody reads out at a meeting. */}
+      <Paper sx={{ p: 2, borderRadius: 2, mb: 2 }}>
+        <Stack direction="row" alignItems="baseline" spacing={1} mb={1.5} flexWrap="wrap" useFlexGap>
+          <Typography fontWeight={700} fontSize={13}>
+            Sales — deals closed in {monthLabel(from)}
+          </Typography>
+          <Box flexGrow={1} />
+          {sales && (
+            <Typography variant="caption" color="text.secondary">
+              {sales.totals.deals} deals · {sales.totals.units} units · {sales.totals.sellers} sellers
+              {' · '}{formatMoneyShort(sales.totals.salesValue)} sales
+              {sales.totals.rentalDeals > 0 && ` · ${formatMoneyShort(sales.totals.rentalValue)} rent (${sales.totals.rentalDeals})`}
+            </Typography>
+          )}
+        </Stack>
+
+        {salesError ? (
+          <LoadError what="the sales list" error={salesError} onRetry={load} compact />
+        ) : !sales ? (
+          <TableSkeleton rows={4} cols={8} />
+        ) : sales.rows.length === 0 ? (
+          <Typography variant="body2" color="text.secondary">
+            No deal closed in this period.
+          </Typography>
+        ) : (
+          <>
+            <Box sx={{ overflowX: 'auto' }}>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    {['Closed', 'Seller', 'Closer', 'Project', 'Unit', 'Room type', 'Customer', 'Agency', 'Type', 'Value']
+                      .map((h) => <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>)}
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {sales.rows.map((r) => (
+                    <TableRow key={r.id} hover>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.closedAt ? formatDate(r.closedAt) : '—'}</TableCell>
+                      {/* The name when we have one, the id when the seller has left, and the name
+                          the IMPORT carried when nobody is attributed yet — marked, because that is
+                          the row an administrator maps in Settings. A dash would hide the work. */}
+                      <TableCell>
+                        {r.sellerName ?? r.sellerId ?? (r.importedSellerName ? (
+                          <Tooltip title="Imported name, not yet mapped to one of our people — Settings › Imported seller names">
+                            <Box component="span">
+                              {r.importedSellerName}{' '}
+                              <Typography component="span" variant="caption" color="warning.main">(not mapped)</Typography>
+                            </Box>
+                          </Tooltip>
+                        ) : '—')}
+                      </TableCell>
+                      <TableCell>{r.closerName ?? '—'}</TableCell>
+                      <TableCell>{r.project ?? '—'}</TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.unit ?? '—'}</TableCell>
+                      <TableCell>{r.roomType ?? '—'}</TableCell>
+                      <TableCell>{r.customerName ?? '—'}</TableCell>
+                      <TableCell>{r.agencyName ?? '—'}</TableCell>
+                      <TableCell>{r.dealType === 'rental' ? 'Rent' : 'Sale'}</TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 600 }}>
+                        {formatMoney(r.value)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  <TableRow>
+                    <TableCell colSpan={9} sx={{ fontWeight: 800 }}>
+                      Total — {sales.totals.deals} deals, {sales.totals.units} units
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 800, whiteSpace: 'nowrap' }}>
+                      {formatMoney(sales.totals.salesValue)}
+                      {sales.totals.rentalDeals > 0 && (
+                        <Typography variant="caption" display="block" color="text.secondary">
+                          + {formatMoney(sales.totals.rentalValue)} rent
+                        </Typography>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </Box>
+
+            {/* Per seller, biggest first — the summary a manager asks for after reading the list. */}
+            {sales.bySeller.length > 1 && (
+              <Box sx={{ mt: 2, overflowX: 'auto' }}>
+                <Typography fontWeight={700} fontSize={12} mb={0.5}>By seller</Typography>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      {['Seller', 'Deals', 'Units', 'Sales value', 'Rent value']
+                        .map((h) => <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>)}
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {sales.bySeller.map((s) => (
+                      <TableRow key={s.sellerId ?? s.sellerName}>
+                        <TableCell>{s.sellerName}</TableCell>
+                        <TableCell align="right">{s.deals}</TableCell>
+                        <TableCell align="right">{s.units}</TableCell>
+                        <TableCell align="right">{formatMoney(s.salesValue)}</TableCell>
+                        <TableCell align="right">{s.rentalValue ? formatMoney(s.rentalValue) : '—'}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </Box>
+            )}
+
+            {/* Two figures on one page that count different things get a sentence, not a shrug. */}
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+              {sales.basis}
+            </Typography>
+          </>
+        )}
+      </Paper>
+
+      {/* ── Mango RE (MG1–MG4) ─────────────────────────────────────────────────
+          The ERP's own sales. Kept as its own section with its own total, because this answers a
+          different question from the section above it: what Mango sold, not what our own system
+          was told about. Adding the two together would double-count every sale that is in both. */}
+      <Paper sx={{ p: 2, borderRadius: 2, mb: 2 }}>
+        <Stack direction="row" alignItems="center" spacing={1} mb={1.5} flexWrap="wrap" useFlexGap>
+          <Typography fontWeight={700} fontSize={13}>
+            Sales in Mango — {mango?.status.companies.join(', ') ?? 'MG1–MG4'}
+          </Typography>
+          <TextField select size="small" value={mangoBasis} sx={{ minWidth: 190 }}
+            onChange={(e) => setMangoBasis(e.target.value as 'book' | 'contract' | 'transfer')}>
+            <MenuItem value="book">Counted when booked</MenuItem>
+            <MenuItem value="contract">Counted when contracted</MenuItem>
+            <MenuItem value="transfer">Counted when transferred</MenuItem>
+          </TextField>
+          {maySync && (
+            <Button size="small" variant="outlined" startIcon={<CloudSync />} disabled={syncing}
+              onClick={syncMango}>
+              {syncing ? 'Reading Mango…' : 'Sync now'}
+            </Button>
+          )}
+          <Box flexGrow={1} />
+          {mango && (
+            <Typography variant="caption" color="text.secondary">
+              {mango.totals.rooms} rooms · {formatMoneyShort(mango.totals.value)} ·{' '}
+              {mango.totals.sellers} sellers · {mango.totals.projects} projects
+              {mango.totals.cancelled > 0 && ` · ${mango.totals.cancelled} cancelled`}
+            </Typography>
+          )}
+        </Stack>
+
+        {mangoError ? (
+          <LoadError what="Mango sales" error={mangoError} onRetry={load} compact />
+        ) : !mango ? (
+          <TableSkeleton rows={3} cols={6} />
+        ) : !mango.status.connected ? (
+          // The honest state, named: this is exactly why our own number was 10 and theirs was 69.
+          <Alert severity="warning">
+            {mango.status.note}
+          </Alert>
+        ) : (
+          <>
+            {mango.status.lastSyncedAt && (
+              <Typography variant="caption" color="text.secondary" display="block" mb={1}>
+                Read from Mango {formatDate(mango.status.lastSyncedAt)} · {mango.status.rows.toLocaleString()} rows cached
+              </Typography>
+            )}
+            {!mango.status.lastSyncedAt && (
+              <Typography variant="caption" color="text.secondary" display="block" mb={1}>
+                Mango has not been read yet. It is read by itself at 06:00 Bangkok time
+                {maySync ? ', or press Sync now.' : '.'}
+              </Typography>
+            )}
+            {syncNote && <Alert severity="success" sx={{ mb: 1 }}>{syncNote}</Alert>}
+
+            {mango.totals.rooms === 0 ? (
+              <Typography variant="body2" color="text.secondary">
+                Mango has no sale on this basis in this period.
+                {mango.totals.noDate > 0 && ` ${mango.totals.noDate} rows carry no date on this basis, so they fall in no month at all.`}
+              </Typography>
+            ) : (
+              <Grid container spacing={2}>
+                <Grid item xs={12} md={6}>
+                  <Typography fontWeight={700} fontSize={12} mb={0.5}>By seller (Mango name → our person)</Typography>
+                  <Box sx={{ overflowX: 'auto' }}>
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          {['Seller in Mango', 'Our person', 'Rooms', 'Value'].map((h) => (
+                            <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>
+                          ))}
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {mango.bySeller.map((s) => (
+                          <TableRow key={s.saleName} hover>
+                            <TableCell>{s.saleName}</TableCell>
+                            <TableCell>
+                              {s.userName ?? (
+                                <Tooltip title="This Mango name is not mapped to one of our people — Settings › Imported seller names">
+                                  <Typography component="span" variant="caption" color="warning.main">not mapped</Typography>
+                                </Tooltip>
+                              )}
+                            </TableCell>
+                            <TableCell align="right">{s.rooms}</TableCell>
+                            <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatMoney(s.value)}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </Box>
+                </Grid>
+
+                <Grid item xs={12} md={6}>
+                  <Typography fontWeight={700} fontSize={12} mb={0.5}>By project</Typography>
+                  <Box sx={{ overflowX: 'auto' }}>
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          {['Project', 'Company', 'Rooms', 'Value'].map((h) => (
+                            <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>
+                          ))}
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {mango.byProject.map((p) => (
+                          <TableRow key={`${p.maincode}-${p.projectName}`} hover>
+                            <TableCell>{p.projectName}</TableCell>
+                            <TableCell>{p.maincode}</TableCell>
+                            <TableCell align="right">{p.rooms}</TableCell>
+                            <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatMoney(p.value)}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </Box>
+                </Grid>
+              </Grid>
+            )}
+
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+              {mango.note}
+            </Typography>
+          </>
+        )}
+      </Paper>
 
       {!loading && !error && sellers.length === 0 && (
         <Paper sx={{ borderRadius: 2 }}>

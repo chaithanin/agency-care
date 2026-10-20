@@ -47,6 +47,7 @@ import { ApprovalsModule } from './approvals/approvals.module';
 import { TrainingModule } from './training/training.module';
 import { EvaluationsModule } from './evaluations/evaluations.module';
 import { ExpensesModule } from './expenses/expenses.module';
+import { AttachmentsModule } from './attachments/attachments.module';
 import { AgencyScoresModule } from './agency-scores/agency-scores.module';
 import { BroadcastModule } from './broadcast/broadcast.module';
 import { AuditLogsModule } from './audit-logs/audit-logs.module';
@@ -56,6 +57,7 @@ import { AiForecastModule } from './ai-forecast/ai-forecast.module';
 import { AiHealthModule } from './ai-health/ai-health.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { AgencyOnboardingModule } from './agency-onboarding/agency-onboarding.module';
+import { HoldingModule } from './holding/holding.module';
 import { OmnichannelModule } from './omnichannel/omnichannel.module';
 import { NotificationOutboxModule } from './notification-outbox/outbox.module';
 import { LineRichMenuModule } from './line-rich-menu/line-rich-menu.module';
@@ -88,10 +90,13 @@ import { GoFiveModule } from './gofive/gofive.module';
 import { CalendarModule } from './calendar/calendar.module';
 import { WorkflowModule } from './workflow/workflow.module';
 import { PushModule } from './push/push.module';
+import { NotificationGateModule } from './notification-gate/notification-gate.module';
 import { CustomerLeadModule } from './customer-lead/customer-lead.module';
 import { HomeModule } from './home/home.module';
 import { OfficeVisitModule } from './office-visit/office-visit.module';
 import { MangoModule } from './integrations/mango/mango.module';
+import { MangoReModule } from './integrations/mango-re/mango-re.module';
+import { SaleAssessmentModule } from './sale-assessment/sale-assessment.module';
 import { CallingModule } from './calling/calling.module';
 import { SearchModule } from './search/search.module';
 import { SocialModule } from './social/social.module';
@@ -167,6 +172,7 @@ import { ChatModule } from './chat/chat.module';
     TrainingModule,
     EvaluationsModule,
     ExpensesModule,
+    AttachmentsModule,
     AgencyScoresModule,
     BroadcastModule,
     AuditLogsModule,
@@ -176,6 +182,7 @@ import { ChatModule } from './chat/chat.module';
     AiHealthModule,
     OnboardingModule,
     AgencyOnboardingModule,
+    HoldingModule,
     OmnichannelModule,
     NotificationOutboxModule,
     LineRichMenuModule,
@@ -205,10 +212,13 @@ import { ChatModule } from './chat/chat.module';
     CalendarModule,
     WorkflowModule,
     PushModule,
+    NotificationGateModule, // @Global — every sender asks the same on/off switches
     CustomerLeadModule,
     HomeModule,
     OfficeVisitModule,
     MangoModule,
+    MangoReModule,
+    SaleAssessmentModule,
     CallingModule,
     SearchModule,
     SocialModule,

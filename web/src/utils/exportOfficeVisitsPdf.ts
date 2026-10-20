@@ -11,8 +11,14 @@ export interface OfficeVisitPdfRow {
   type: string;
   discussion: string;
   result: string;
+  problemHelp: string;
+  nextPlan: string;
+  nextPlanDate: string;
+  nextPlanStatus: string;
   agency: string;
+  agencyStaff: string;
   sales: string;
+  closer: string;
   photos: string;
   status: string; // 'Completed' | 'Pending' | 'Deleted'
 }
@@ -27,20 +33,38 @@ export function exportOfficeVisitsPdf(rows: OfficeVisitPdfRow[], filename: strin
   doc.text(`${rows.length} record${rows.length === 1 ? '' : 's'} · ${new Date().toLocaleDateString('en-GB')}`, 10, 17.5);
   doc.setTextColor(0, 0, 0);
 
-  const STATUS_IDX = 8;
+  // two more columns since 20 Oct, so the status column moved right - this index colours it
+  const STATUS_IDX = 14;
   autoTable(doc, {
     startY: 21,
-    head: [['Date/Time', 'Customer', 'Type', 'Discussion Topics', 'Result', 'Agency', 'Sales', 'Photos', 'Status']],
-    body: rows.map((r) => [r.date, r.customer, r.type, r.discussion, r.result, r.agency, r.sales, r.photos, r.status]),
+    head: [['Date/Time', 'Customer', 'Type', 'Discussion Topics', 'Result',
+      'Problem / Help', 'Next Plan', 'Next Plan Date', 'Next Plan Status',
+      'Agency', 'Agency Staff', 'Sales', 'Closer', 'Photos', 'Status']],
+    body: rows.map((r) => [r.date, r.customer, r.type, r.discussion, r.result,
+      r.problemHelp, r.nextPlan, r.nextPlanDate, r.nextPlanStatus,
+      r.agency, r.agencyStaff, r.sales, r.closer, r.photos, r.status]),
     margin: { left: 10, right: 10 },
-    // widths sum to ~277 (A4 landscape usable = 297 − 2×10 margin)
+    // widths sum to 277 (A4 landscape usable = 297 − 2×10 margin). Discussion and Result gave up
+    // room for the two new columns rather than letting the table run off the page.
     columnStyles: {
-      0: { cellWidth: 22 }, 1: { cellWidth: 30 }, 2: { cellWidth: 34 }, 3: { cellWidth: 55 },
-      4: { cellWidth: 45 }, 5: { cellWidth: 30 }, 6: { cellWidth: 26 },
-      7: { cellWidth: 13, halign: 'center' }, 8: { cellWidth: 20 },
+      0: { cellWidth: 17 },
+      1: { cellWidth: 20 },
+      2: { cellWidth: 22 },
+      3: { cellWidth: 26 },
+      4: { cellWidth: 24 },
+      5: { cellWidth: 22 },
+      6: { cellWidth: 22 },
+      7: { cellWidth: 15 },
+      8: { cellWidth: 15 },
+      9: { cellWidth: 20 },
+      10: { cellWidth: 18 },
+      11: { cellWidth: 16 },
+      12: { cellWidth: 16 },
+      13: { cellWidth: 9, halign: 'center' },
+      14: { cellWidth: 15 },
     },
-    styles: { fontSize: 7, cellPadding: 1.4, overflow: 'linebreak', valign: 'top', lineColor: [225, 228, 232], lineWidth: 0.1 },
-    headStyles: { fillColor: [30, 58, 95], textColor: 255, fontStyle: 'bold', fontSize: 7 },
+    styles: { fontSize: 6, cellPadding: 1.4, overflow: 'linebreak', valign: 'top', lineColor: [225, 228, 232], lineWidth: 0.1 },
+    headStyles: { fillColor: [30, 58, 95], textColor: 255, fontStyle: 'bold', fontSize: 6 },
     alternateRowStyles: { fillColor: [247, 249, 251] },
     didParseCell: (data) => {
       if (data.section === 'body' && data.column.index === STATUS_IDX) {

@@ -2,7 +2,10 @@ import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/commo
 import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { KANBAN_STAGES, kanbanSortOrder } from '../common/kanban-stages';
+import { conversionBand, isBudgetBand } from '../common/budget-bands';
 import { STANDARD_PROMOTION_TERMS } from '../agency-promotion/promotion.constants';
+import { SCHEDULED_JOB_SEED } from '../notification/scheduled-jobs';
+import { OFF_AT_DEPLOY_2026_09, OFF_AT_DEPLOY_MARKER, seedRows } from '../notification-gate/registry';
 
 function buildUrl() {
   const url = process.env.DATABASE_URL ?? '';
@@ -16,6 +19,13 @@ function buildUrl() {
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
 
+  /**
+   * True once the boot-time migrations have settled (finished or given up). Jobs that query
+   * freshly-added columns (e.g. the every-minute gallery alarm) check this so they don't fail
+   * on a new instance while the migrations are still running.
+   */
+  migrationsDone = false;
+
   constructor() {
     super({ datasources: { db: { url: buildUrl() } } });
   }
@@ -26,19 +36,59 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // health check passes and the old revision's connections are released.
     // This prevents "too many connections" on Neon free tier during rolling deploy.
 
-    // Run migrations with timeout to prevent startup hanging
-    const migrationPromise = this.applyPendingMigrations().catch((err) =>
-      this.logger.warn(`Broadcast migration deferred: ${String(err).slice(0, 200)}`),
-    );
+    // #13.2 (owner, 2026-09-29) — the database changes can run as their own deploy step instead:
+    // `deploy.ps1 -RunMigrationJob` runs dist/migrate.js as a Cloud Run job and deploys the revision
+    // with MIGRATIONS_ON_BOOT=false. Until that switch is used, every instance keeps running them
+    // here exactly as before — so this release changes nothing on its own.
+    if (process.env.MIGRATIONS_ON_BOOT === 'false') {
+      this.logger.log('Migrations skipped at startup (MIGRATIONS_ON_BOOT=false) - the deploy step ran them');
+      this.migrationsDone = true;
+    } else {
+      // Run migrations with timeout to prevent startup hanging
+      const migrationPromise = this.applyPendingMigrations()
+        .catch((err) => this.logger.warn(`Broadcast migration deferred: ${String(err).slice(0, 200)}`))
+        .finally(() => { this.migrationsDone = true; });
 
-    // Add timeout for migrations (migration ยาวขึ้นเรื่อย ๆ — 30s ไม่พอ)
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Migration timeout')), 180000),
-    );
-
-    Promise.race([migrationPromise, timeoutPromise]).catch((err) =>
-      this.logger.error(`Migration error: ${err.message}`),
-    );
+      /**
+       * A watchdog that reports a SLOW start — it is not a failure, and it never was.
+       *
+       * What this used to do: race the migrations against a 180s timer and, on the timer, log
+       * `ERROR: Migration error: Migration timeout`. That message is wrong in both halves. Nothing
+       * is cancelled (a promise cannot be), `migrationsDone` is still set by the real promise's
+       * `finally`, and the migrations go on to finish — so the run that logged it had not errored
+       * and had not timed out in any sense that mattered. It was simply slow.
+       *
+       * Measured over 16 boots in production (2026-10-08): median **15.9s**, and two boots of the
+       * same revision at 216.9s and 275.7s with an identical 71 steps. So the work is not growing
+       * past the limit; the database occasionally is slow (this instance is an f1-micro with a
+       * one-connection pool). Both slow boots logged "Migration error" and both completed.
+       *
+       * That matters because the line is logged at ERROR, which is what an alert and an on-call
+       * dashboard select on. It sent me looking for a broken migration for twenty minutes. A
+       * warning that says what actually happened, and keeps saying it until the run ends, is worth
+       * more than an error that misnames it.
+       */
+      const SLOW_AFTER_MS = 180000;
+      const startedAt = Date.now();
+      const watchdog = setTimeout(() => {
+        if (this.migrationsDone) return; // finished in the gap before this fired
+        this.logger.warn(
+          `Database changes are still running after ${Math.round(SLOW_AFTER_MS / 1000)}s. `
+          + 'They have NOT failed and nothing is cancelled - the instance will serve normally and '
+          + 'scheduled jobs that wait for them resume when they finish. A slow boot usually means '
+          + 'the database is busy, not that there is more work to do.',
+        );
+      }, SLOW_AFTER_MS);
+      // Never let the watchdog hold the process open, and always clear it.
+      if (typeof watchdog.unref === 'function') watchdog.unref();
+      void migrationPromise.then(() => {
+        clearTimeout(watchdog);
+        const secs = (Date.now() - startedAt) / 1000;
+        // Logged every time: without a duration in the log there is no way to tell a slow boot from
+        // a normal one after the fact, which is how the 180s limit came to be guessed at twice.
+        this.logger.log(`Database changes finished in ${secs.toFixed(1)}s`);
+      });
+    }
 
     // กู้คืน/รับประกันบัญชี admin+sales (gate ด้วย env ADMIN_BOOTSTRAP=1)
     if (process.env.ADMIN_BOOTSTRAP === '1') {
@@ -81,6 +131,30 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   async onModuleDestroy() {
     await this.$disconnect();
+  }
+
+  /**
+   * #13.2 — every database change, run once, for the standalone deploy step (src/migrate.ts).
+   *
+   * Each step catches its own failure and only logs a warning (so one bad statement can't stop an
+   * instance from starting). Run on its own, that would report success no matter what — so the
+   * warnings and errors logged while it runs are collected and returned for the step to act on.
+   */
+  async runMigrations(): Promise<{ warnings: string[] }> {
+    const warnings: string[] = [];
+    const log = this.logger as unknown as { warn: (m: unknown, ...r: unknown[]) => void; error: (m: unknown, ...r: unknown[]) => void };
+    const warn = log.warn;
+    const error = log.error;
+    log.warn = (m, ...r) => { warnings.push(String(m)); warn.call(this.logger, m, ...r); };
+    log.error = (m, ...r) => { warnings.push(String(m)); error.call(this.logger, m, ...r); };
+    try {
+      await this.applyPendingMigrations();
+    } finally {
+      log.warn = warn;
+      log.error = error;
+    }
+    this.migrationsDone = true;
+    return { warnings };
   }
 
   private async applyPendingMigrations() {
@@ -1341,6 +1415,19 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }
     // remap deals จาก stage เก่า → 7 stage ใหม่ (idempotent: หลังรันครั้งแรก key เก่าไม่มีแล้ว)
     await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='holding' WHERE "status"='register_only'`).catch(() => {});
+
+    /*
+     * FR22 (owner, 2026-10-17): a check-in with no coordinates is no longer "inside the radius".
+     *
+     * The stored flag is corrected as well as the write path, because the figure is read from the
+     * column: leaving history alone would mean the same number meant two different things either
+     * side of today. `gps_status` identifies exactly which rows this touched, so it is reversible.
+     * The owner was told the historical check-in figure drops and chose this.
+     */
+    await this.$executeRawUnsafe(
+      `UPDATE "visit_checkins" SET "within_radius"=false WHERE "gps_status"='no_gps' AND "within_radius"=true`,
+    ).catch(() => {});
+    this.logger.log('FR22: check-ins with no GPS no longer count as inside the radius');
     await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='open' WHERE "status" IN ('sent_quotation','meet_closer')`).catch(() => {});
     await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='first_follow_up' WHERE "status"='not_meet_closer'`).catch(() => {});
     await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='second_follow_up' WHERE "status"='negotiation'`).catch(() => {});
@@ -1695,6 +1782,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ['notif_summary', 'Evening Summary', '0 18 * * *', true],
       ['notif_tomorrow', "Tomorrow's Plans", '0 19 * * *', true],
       ['notif_underplanned', 'Underplanned Warning (<3)', '30 19 * * *', true],
+      // the six scheduled jobs that ran with no switch until 2026-09-22 (scheduled-jobs.ts)
+      ...SCHEDULED_JOB_SEED,
     ];
     for (const [nt, label, cron, line] of notifSeed) {
       await this.$executeRawUnsafe(
@@ -1704,6 +1793,34 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ).catch(() => {});
     }
     this.logger.log('Scheduled notification settings seeded');
+
+    // Every notification and the four channel masters (notification-gate/registry.ts). A switch that
+    // already exists is never overwritten; a new one starts as the notification runs today.
+    for (const [nt, label, on] of seedRows()) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "notification_settings" ("id","notif_type","label","is_enabled","cron_time","channel_in_app","channel_push","channel_line","channel_email","channel_sms","updated_at")
+         VALUES ($1,$2,$3,$4,'',true,false,true,false,false,CURRENT_TIMESTAMP) ON CONFLICT ("notif_type") DO NOTHING`,
+        nt, nt, label, on,
+      ).catch(() => {});
+    }
+    // Once only: the jobs that never ran (they needed NOTIFY_ENABLED / DAILY_SUMMARY_ENABLED) but
+    // whose cards said "On" are switched off, so removing that requirement starts nothing new.
+    const marker = await this.$queryRawUnsafe<{ n: number }[]>(
+      `SELECT count(*)::int AS n FROM "notification_settings" WHERE "notif_type" = $1`, OFF_AT_DEPLOY_MARKER,
+    ).catch(() => [{ n: 1 }]);
+    if (!marker[0]?.n) {
+      await this.$executeRawUnsafe(
+        `UPDATE "notification_settings" SET "is_enabled" = false, "updated_at" = CURRENT_TIMESTAMP WHERE "notif_type" = ANY($1::text[])`,
+        OFF_AT_DEPLOY_2026_09,
+      ).catch((e) => this.logger.warn(`switch-off at deploy: ${(e as Error).message}`));
+      await this.$executeRawUnsafe(
+        `INSERT INTO "notification_settings" ("id","notif_type","label","is_enabled","cron_time","updated_at")
+         VALUES ($1,$1,'(marker) never-run jobs switched off once, 2026-09',false,'',CURRENT_TIMESTAMP) ON CONFLICT ("notif_type") DO NOTHING`,
+        OFF_AT_DEPLOY_MARKER,
+      ).catch(() => {});
+      this.logger.log(`Notification switches: ${OFF_AT_DEPLOY_2026_09.length} never-run jobs switched off (once)`);
+    }
+    this.logger.log('Notification switches ready');
 
     // ── Management task flow: สถานะใหม่ + ฟิลด์สำหรับ มอบหมาย→ทำ→ส่งตรวจ→อนุมัติ ──
     for (const v of ['waiting', 'submitted']) {
@@ -2070,6 +2187,880 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Phase 4 · Visit — six nullable columns on office_visits ──
     await this.ensureVisitColumns();
+
+    // ── Gallery Appointments · PR 1 — booking columns, optional agency, change history ──
+    await this.ensureGalleryAppointments();
+
+    // ── Gallery Appointments · PR 3 — the office visit an arrival creates ──
+    await this.ensureArrivalColumns();
+
+    // ── Commission · PR 1 — agency type + contract rate, company defaults, rate history ──
+    await this.ensureAgencyCommissionRate();
+
+    // ── Commission · PR 2 — the rate a deal was pre-filled with ──
+    await this.ensureDealRatePrefill();
+
+    // ── Commission · PR 3 — the Cash Bonus line ──
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "deal_commissions" ADD COLUMN IF NOT EXISTS "line_kind" TEXT NOT NULL DEFAULT 'commission'`,
+    ).catch((e) => this.logger.warn(`deal_commissions.line_kind: ${(e as Error).message}`));
+    this.logger.log('Commission line kind ready');
+
+    // ── A6 · Promotions do not stack (owner, 2026-10-08) — the per-promotion opt-out ──
+    // Default false on purpose: best-of is the rule, and `stackable` is the deliberate exception.
+    // Existing rows therefore all become non-stacking, which is the point of the change — a deal
+    // that matched two promotions of one kind was adding both to the commission basis.
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "agency_promotions" ADD COLUMN IF NOT EXISTS "stackable" BOOLEAN NOT NULL DEFAULT false`,
+    ).catch((e) => this.logger.warn(`agency_promotions.stackable: ${(e as Error).message}`));
+    this.logger.log('Promotion stacking flag ready');
+
+    // ── A2 · Rental deals (owner, 2026-10-08) — three additive columns on bookings ──
+    // `deal_type` defaults to 'sale' because every row that predates this change IS a sale; leaving
+    // it null would create a third state each report would have to decide about. Nothing is
+    // backfilled beyond that default, and no existing figure moves: a rental has to be entered as
+    // one before any total changes.
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "deal_type" TEXT NOT NULL DEFAULT 'sale'`,
+    ).catch((e) => this.logger.warn(`bookings.deal_type: ${(e as Error).message}`));
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "rent_monthly" DOUBLE PRECISION`,
+    ).catch((e) => this.logger.warn(`bookings.rent_monthly: ${(e as Error).message}`));
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "rent_months" INTEGER`,
+    ).catch((e) => this.logger.warn(`bookings.rent_months: ${(e as Error).message}`));
+    this.logger.log('Rental deal columns ready');
+
+    // ── Budget ranges — customers' old free-text budgets become ranges, once (owner, 2026-09-29) ──
+    await this.convertBudgetsToBands();
+
+    // -- Stage 2 - one shared attachments table for any record --
+    await this.ensureAttachments();
+    await this.ensureVisitAttendees();
+    await this.ensureNotificationRef();
+    await this.ensureTaskOrigins();
+    await this.clearManagerNotificationPrefs();
+    await this.ensureHoldingUnits();
+  }
+
+  /**
+   * Holding Unit Management, phase 1 (spec 2026-10-14).
+   *
+   * Two additive tables and nothing touched: a holding is its own record, pointing at a unit, a
+   * booking and a lead by plain id. No foreign keys to those three on purpose - a holding is a
+   * historical fact about a period of time, and deleting the deal it came from must not delete the
+   * record that the company held a unit for somebody and took money for it.
+   *
+   * The extension rows DO cascade from their holding: an extension of a holding that no longer
+   * exists is not a fact about anything.
+   */
+  private async ensureHoldingUnits() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "holding_units" (
+        "id" TEXT PRIMARY KEY,
+        "holding_no" TEXT NOT NULL UNIQUE,
+        "unit_id" TEXT,
+        "project" TEXT NOT NULL,
+        "building" TEXT,
+        "room" TEXT NOT NULL,
+        "unit_size" TEXT,
+        "selling_price" DOUBLE PRECISION,
+        "booking_id" TEXT,
+        "customer_lead_id" TEXT,
+        "buyer_name" TEXT NOT NULL,
+        "buyer_phone" TEXT,
+        "buyer_email" TEXT,
+        "buyer_note" TEXT,
+        "quotation_no" TEXT,
+        "quotation_date" DATE,
+        "quotation_amount" DOUBLE PRECISION,
+        "agency_id" TEXT,
+        "agency_contact" TEXT,
+        "agent_name" TEXT,
+        "agent_phone" TEXT,
+        "agent_email" TEXT,
+        "seller_id" TEXT,
+        "closer_id" TEXT,
+        "manager_id" TEXT,
+        "created_by_id" TEXT,
+        "start_date" DATE NOT NULL,
+        "hold_days" INTEGER NOT NULL,
+        "expires_at" TIMESTAMP(3) NOT NULL,
+        "duration_reason" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'active',
+        "final_decision_at" TIMESTAMP(3),
+        "holding_amount" DOUBLE PRECISION,
+        "paid_at" DATE,
+        "payment_method" TEXT,
+        "payment_ref" TEXT,
+        "refundable" BOOLEAN NOT NULL DEFAULT true,
+        "refund_terms" TEXT,
+        "refund_status" TEXT NOT NULL DEFAULT 'not_requested',
+        "refund_amount" DOUBLE PRECISION,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_status_idx" ON "holding_units"("status")`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_expires_at_idx" ON "holding_units"("expires_at")`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_seller_id_idx" ON "holding_units"("seller_id")`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_closer_id_idx" ON "holding_units"("closer_id")`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_agency_id_idx" ON "holding_units"("agency_id")`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_unit_id_idx" ON "holding_units"("unit_id")`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_refund_status_idx" ON "holding_units"("refund_status")`,
+      `CREATE TABLE IF NOT EXISTS "holding_extensions" (
+        "id" TEXT PRIMARY KEY,
+        "holding_id" TEXT NOT NULL REFERENCES "holding_units"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        "from_expiry" TIMESTAMP(3) NOT NULL,
+        "to_expiry" TIMESTAMP(3) NOT NULL,
+        "reason" TEXT NOT NULL,
+        "approved_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "holding_extensions_holding_id_idx" ON "holding_extensions"("holding_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`holding units: ${(e as Error).message}`));
+    }
+    this.logger.log('Holding unit tables ready');
+    await this.ensureHoldingFollowUps();
+  }
+
+  /**
+   * Holding follow-ups (spec sections 4 and 5), phase 3.
+   *
+   * One table for both schedules - the three closing follow-ups and the every-two-days seller
+   * call - because they are the same event to a seller. The unique index on
+   * (holding, kind, due day) is what makes "no duplicate tasks" true even if the scheduler runs
+   * twice: a second insert for the same day is refused by the database, not merely avoided by the
+   * code that happens to check first.
+   */
+  private async ensureHoldingFollowUps() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "holding_follow_ups" (
+        "id" TEXT PRIMARY KEY,
+        "holding_id" TEXT NOT NULL REFERENCES "holding_units"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        "kind" TEXT NOT NULL DEFAULT 'closing',
+        "no" INTEGER,
+        "due_day" DATE NOT NULL,
+        "seller_id" TEXT,
+        "task_id" TEXT,
+        "method" TEXT,
+        "result" TEXT,
+        "customer_feedback" TEXT,
+        "probability" INTEGER,
+        "next_action" TEXT,
+        "next_action_due" DATE,
+        "note" TEXT,
+        "completed_at" TIMESTAMP(3),
+        "completed_by_id" TEXT,
+        "reminder_sent_at" TIMESTAMP(3),
+        "overdue_sent_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "holding_follow_ups_holding_kind_day_key" ON "holding_follow_ups"("holding_id","kind","due_day")`,
+      `CREATE INDEX IF NOT EXISTS "holding_follow_ups_holding_id_idx" ON "holding_follow_ups"("holding_id")`,
+      `CREATE INDEX IF NOT EXISTS "holding_follow_ups_due_day_idx" ON "holding_follow_ups"("due_day")`,
+      `CREATE INDEX IF NOT EXISTS "holding_follow_ups_seller_id_idx" ON "holding_follow_ups"("seller_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`holding follow-ups: ${(e as Error).message}`));
+    }
+    this.logger.log('Holding follow-up tables ready');
+    await this.ensureHoldingRefunds();
+    await this.ensureExpenseFr25();
+  }
+
+  /**
+   * FR25 — agency-related expenses.
+   *
+   * The claim already carried who, when, how much, a receipt and a decision. What it could not say
+   * was WHICH AGENCY the money was spent on, what it was for, which department owns the cost, in
+   * what currency, and who was supposed to decide it. Those five are the requirement.
+   *
+   * `currency` defaults to THB because every existing row is baht - the page prints ฿ - so the
+   * default makes the old rows truthful rather than leaving them blank and guessable.
+   *
+   * `submitted_at` is backfilled from `created_at` for every existing row: they were all submitted
+   * the moment they were created, because until now there was no draft to sit in. Leaving it null
+   * would make the history read as if none of them was ever submitted.
+   *
+   * `expense_decisions` is the approval history. It is a separate table on purpose: the decision
+   * fields on the claim get overwritten by the next decision, and the requirement asks that the
+   * history survive edits.
+   */
+  private async ensureExpenseFr25() {
+    const stmts = [
+      `ALTER TABLE "expense_reports" ADD COLUMN IF NOT EXISTS "agency_id" TEXT`,
+      `ALTER TABLE "expense_reports" ADD COLUMN IF NOT EXISTS "purpose" TEXT`,
+      `ALTER TABLE "expense_reports" ADD COLUMN IF NOT EXISTS "department_id" TEXT`,
+      `ALTER TABLE "expense_reports" ADD COLUMN IF NOT EXISTS "currency" TEXT NOT NULL DEFAULT 'THB'`,
+      `ALTER TABLE "expense_reports" ADD COLUMN IF NOT EXISTS "approver_id" TEXT`,
+      `ALTER TABLE "expense_reports" ADD COLUMN IF NOT EXISTS "submitted_at" TIMESTAMP(3)`,
+      `UPDATE "expense_reports" SET "submitted_at" = "created_at" WHERE "submitted_at" IS NULL AND "status" <> 'draft'`,
+      `CREATE INDEX IF NOT EXISTS "expense_reports_agency_id_idx" ON "expense_reports"("agency_id")`,
+      `CREATE INDEX IF NOT EXISTS "expense_reports_department_id_idx" ON "expense_reports"("department_id")`,
+      `CREATE INDEX IF NOT EXISTS "expense_reports_approver_id_idx" ON "expense_reports"("approver_id")`,
+      `CREATE TABLE IF NOT EXISTS "expense_decisions" (
+        "id" TEXT PRIMARY KEY,
+        "expense_id" TEXT NOT NULL REFERENCES "expense_reports"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        "action" TEXT NOT NULL,
+        "by_id" TEXT,
+        "note" TEXT,
+        "amount_at" DECIMAL(10,2),
+        "status_after" TEXT NOT NULL,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "expense_decisions_expense_id_idx" ON "expense_decisions"("expense_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`expense fr25: ${(e as Error).message}`));
+    }
+    this.logger.log('Expense FR25 columns ready');
+    await this.ensureSellerLinks();
+  }
+
+  /**
+   * Imported seller names → our own people (owner, 2026-10-16).
+   *
+   * The import matched a seller by the first token of their name and dropped whatever did not
+   * match: the deal landed with no seller, and the name survived only inside its note. So the name
+   * now has a column of its own, and an administrator can map the leftovers by hand.
+   *
+   * The backfill is the point of doing it this way. Every booking that came from the Venio
+   * DealSummary import carries `Venio DealSummary — emp: <name>` in its note, so the name can be
+   * recovered for rows imported months ago instead of asking for a re-import. It only fills rows
+   * that have none, so running it twice changes nothing.
+   */
+  private async ensureSellerLinks() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "seller_name_links" (
+        "id" TEXT PRIMARY KEY,
+        "key" TEXT NOT NULL,
+        "source_name" TEXT NOT NULL,
+        "user_id" TEXT,
+        "ignored" BOOLEAN NOT NULL DEFAULT false,
+        "note" TEXT,
+        "linked_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "seller_name_links_key_key" ON "seller_name_links"("key")`,
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "imported_seller_name" TEXT`,
+      `CREATE INDEX IF NOT EXISTS "bookings_imported_seller_name_idx" ON "bookings"("imported_seller_name")`,
+      // The name as the import wrote it into the note: everything after "emp: " up to the next
+      // separator, trimmed. A row whose note never had one is left alone.
+      `UPDATE "bookings"
+         SET "imported_seller_name" = NULLIF(btrim(split_part(substring("note" FROM 'emp: (.*)$'), '·', 1)), '')
+       WHERE "imported_seller_name" IS NULL
+         AND "note" LIKE '%emp: %'`,
+      `UPDATE "bookings" SET "imported_seller_name" = NULL WHERE "imported_seller_name" = '-'`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`seller links: ${(e as Error).message}`));
+    }
+    this.logger.log('Seller name links ready');
+    await this.ensureMangoSales();
+    await this.ensureSaleAssessments();
+    await this.ensureComplaintFields();
+    await this.ensureOfficeVisitProblemHelp();
+  }
+
+  /**
+   * Office visit: what went wrong, and what is planned next (owner, 2026-10-20).
+   *
+   * `next_action` was already on the table and already written by the API - only the form had no
+   * box for it, so nothing was ever in it. `problem_help` is new: there was nowhere to say that a
+   * visit needs somebody's help, and it was going into `result`, which is what happened rather
+   * than what is still wrong.
+   */
+  private async ensureOfficeVisitProblemHelp() {
+    const stmts = [
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "problem_help" TEXT`,
+      // The next plan, followed through: when it is meant to happen and where it has got to.
+      // `next_visit_date` already held the date — it was only ever labelled "Next Appointment"
+      // on the form and shown nowhere, so no data moves.
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "next_plan_status" TEXT`,
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "closer_id" TEXT`,
+      // four words or nothing — a status outside the list is a typo, not a state
+      `ALTER TABLE "office_visits" DROP CONSTRAINT IF EXISTS "office_visits_next_plan_status_check"`,
+      `ALTER TABLE "office_visits" ADD CONSTRAINT "office_visits_next_plan_status_check" CHECK ("next_plan_status" IS NULL OR "next_plan_status" IN ('planned','in_progress','done','cancelled'))`,
+      `CREATE INDEX IF NOT EXISTS "office_visits_closer_idx" ON "office_visits"("closer_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql)
+        .catch((e) => this.logger.warn(`office visit columns: ${(e as Error).message}`));
+    }
+    this.logger.log('Office visit problem/help, next plan status and closer ready');
+  }
+
+  /**
+   * Mango RE sales cache (owner, 2026-10-17).
+   *
+   * Agency Care's own report could only show what somebody typed into it — 10 rooms in September
+   * against the 69 the sales team sold — because the sales live in Mango. This table holds Mango's
+   * own rows, read the way CollectPro reads them, keyed on (maincode, docno) so a re-sync upserts
+   * instead of duplicating.
+   */
+  private async ensureMangoSales() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "mango_sales" (
+        "id" TEXT PRIMARY KEY,
+        "maincode" TEXT NOT NULL,
+        "doc_no" TEXT NOT NULL,
+        "book_number" TEXT,
+        "contract_number" TEXT,
+        "project_code" TEXT,
+        "project_name" TEXT,
+        "unit_code" TEXT,
+        "room" TEXT,
+        "building" TEXT,
+        "room_type" TEXT,
+        "customer_code" TEXT,
+        "customer_name" TEXT,
+        "sale_code" TEXT,
+        "sale_name" TEXT,
+        "book_date" TIMESTAMP(3),
+        "contract_date" TIMESTAMP(3),
+        "transfer_date" TIMESTAMP(3),
+        "cancel_date" TIMESTAMP(3),
+        "cancelled" BOOLEAN NOT NULL DEFAULT false,
+        "amount" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "discount" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "net_amount" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "mango_sales_maincode_doc_no_key" ON "mango_sales"("maincode","doc_no")`,
+      `CREATE INDEX IF NOT EXISTS "mango_sales_book_date_idx" ON "mango_sales"("book_date")`,
+      `CREATE INDEX IF NOT EXISTS "mango_sales_contract_date_idx" ON "mango_sales"("contract_date")`,
+      `CREATE INDEX IF NOT EXISTS "mango_sales_transfer_date_idx" ON "mango_sales"("transfer_date")`,
+      `CREATE INDEX IF NOT EXISTS "mango_sales_sale_name_idx" ON "mango_sales"("sale_name")`,
+      `CREATE INDEX IF NOT EXISTS "mango_sales_project_name_idx" ON "mango_sales"("project_name")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`mango sales: ${(e as Error).message}`));
+    }
+    this.logger.log('Mango sales table ready');
+  }
+
+  /**
+   * Sale Assessment (FRS 2026-10-19, FR-02/FR-03).
+   *
+   * A rating of a Customer or an AGENCY — not of a person at an agency, because the database holds
+   * none: an Agency row has one free-text contact name and a count of agents, so there was no id
+   * for a rating to hang on (the owner chose the agency on 2026-10-19).
+   *
+   * Complaints are NOT created here. They live on `help_requests`, which already carries category,
+   * priority, SLA, assignment and an event trail; a second complaint table would have split one
+   * story across two places.
+   */
+  private async ensureSaleAssessments() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "sale_assessments" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "subject_type" TEXT NOT NULL,
+        "subject_id" TEXT NOT NULL,
+        "subject_name" TEXT,
+        "sale_owner_id" TEXT NOT NULL,
+        "assessed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "category" TEXT NOT NULL,
+        "rating" INTEGER NOT NULL,
+        "comments" TEXT,
+        "project_id" TEXT,
+        "booking_id" TEXT,
+        "lead_id" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'draft',
+        "reviewed_by_id" TEXT,
+        "reviewed_at" TIMESTAMP(3),
+        "review_note" TEXT,
+        "created_by_id" TEXT,
+        "updated_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      // the rating is checked in the rules too; the column refuses it as well, because a figure
+      // people are judged on should not depend on one layer being correct
+      `ALTER TABLE "sale_assessments" DROP CONSTRAINT IF EXISTS "sale_assessments_rating_check"`,
+      `ALTER TABLE "sale_assessments" ADD CONSTRAINT "sale_assessments_rating_check" CHECK ("rating" BETWEEN 1 AND 5)`,
+      `CREATE INDEX IF NOT EXISTS "sale_assessments_subject_idx" ON "sale_assessments"("subject_type","subject_id")`,
+      `CREATE INDEX IF NOT EXISTS "sale_assessments_sale_owner_idx" ON "sale_assessments"("sale_owner_id")`,
+      `CREATE INDEX IF NOT EXISTS "sale_assessments_status_idx" ON "sale_assessments"("status","assessed_at")`,
+
+      `CREATE TABLE IF NOT EXISTS "assessment_categories" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "key" TEXT NOT NULL,
+        "label" TEXT NOT NULL,
+        "applies_to" TEXT NOT NULL DEFAULT 'both',
+        "sort_order" INTEGER NOT NULL DEFAULT 100,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "assessment_categories_key_key" ON "assessment_categories"("key")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`sale assessments: ${(e as Error).message}`));
+    }
+    this.logger.log('Sale assessment tables ready');
+  }
+
+  /**
+   * Complaints, on the help request that already carries them (FRS 2026-10-19, FR-04/FR-07).
+   *
+   * Six columns on `help_requests` and no new table: the request already has the category, the
+   * priority, the SLA, the assignment and the event trail, and the owner chose to MAP the FRS's
+   * five statuses onto the existing seven rather than add statuses, which would have changed the
+   * meaning of tickets open right now.
+   *
+   * `outcome` is the field the FRS cares most about: what a seller reported and what a manager
+   * found are different facts, so the finding is its own column, absent until somebody decides.
+   */
+  private async ensureComplaintFields() {
+    const stmts = [
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "complaint_subject" TEXT`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "incident_date" TIMESTAMP(3)`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "outcome" TEXT`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "outcome_note" TEXT`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "outcome_by_id" TEXT`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "outcome_at" TIMESTAMP(3)`,
+      // the finding is one of three words or nothing at all - never free text, because a report
+      // that reads "probably true" is not a finding
+      `ALTER TABLE "help_requests" DROP CONSTRAINT IF EXISTS "help_requests_outcome_check"`,
+      `ALTER TABLE "help_requests" ADD CONSTRAINT "help_requests_outcome_check" CHECK ("outcome" IS NULL OR "outcome" IN ('substantiated','unsubstantiated','inconclusive'))`,
+      `CREATE INDEX IF NOT EXISTS "help_requests_complaint_idx" ON "help_requests"("category","outcome")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`complaint fields: ${(e as Error).message}`));
+    }
+    this.logger.log('Complaint fields on help requests ready');
+  }
+
+  /**
+   * The refund workflow (spec section 7), phase 4.
+   *
+   * `refundable_at_request` and `terms_at_request` are a SNAPSHOT: section 3.5 asks for the
+   * original payment and refund terms to be preserved, so a holding edited later cannot change what
+   * the customer was promised when they asked for their money back. Nothing reads the holding's
+   * current `refundable` flag once a request exists.
+   */
+  private async ensureHoldingRefunds() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "holding_refunds" (
+        "id" TEXT PRIMARY KEY,
+        "holding_id" TEXT NOT NULL REFERENCES "holding_units"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        "status" TEXT NOT NULL DEFAULT 'requested',
+        "requested_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "requested_by_id" TEXT,
+        "customer_reason" TEXT NOT NULL,
+        "requested_amount" DOUBLE PRECISION,
+        "refundable_at_request" BOOLEAN NOT NULL,
+        "terms_at_request" TEXT,
+        "evidence_note" TEXT,
+        "reviewed_at" TIMESTAMP(3),
+        "reviewed_by_id" TEXT,
+        "review_comment" TEXT,
+        "met_at" TIMESTAMP(3),
+        "met_by_id" TEXT,
+        "alternatives_offered" TEXT,
+        "customer_feedback" TEXT,
+        "exception_by" TEXT,
+        "exception_reason" TEXT,
+        "resolution" TEXT,
+        "resolved_at" TIMESTAMP(3),
+        "decision_reason" TEXT,
+        "approved_amount" DOUBLE PRECISION,
+        "approved_at" TIMESTAMP(3),
+        "approved_by_id" TEXT,
+        "paid_at" DATE,
+        "pay_method" TEXT,
+        "pay_reference" TEXT,
+        "proof_url" TEXT,
+        "review_nudged_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "holding_refunds_holding_id_idx" ON "holding_refunds"("holding_id")`,
+      `CREATE INDEX IF NOT EXISTS "holding_refunds_status_idx" ON "holding_refunds"("status")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`holding refunds: ${(e as Error).message}`));
+    }
+    this.logger.log('Holding refund tables ready');
+  }
+
+  /**
+   * Clear managers' dormant notification opt-outs, ONCE (owner, 2026-10-14).
+   *
+   * Context. Until 2026-09-22 a manager could save per-event notification choices. From that date
+   * only admins and super admins could, and `applicablePref` stopped applying everybody else's -
+   * so a manager's saved rows stayed in the table, ignored. On 2026-10-14 the owner asked for
+   * managers to control the switches again, which revived those rows: a manager who had opted out
+   * of an alert a month ago would silently stop receiving it, with nothing to tell them why. The
+   * owner's decision is to clear them, so every manager starts from the company default and opts
+   * out again deliberately if they want to.
+   *
+   * Only rows belonging to a user whose role is `manager` are touched. A closer's or a
+   * salesperson's rows are left exactly as they are: they were never applied before this change
+   * and are not applied now, so deleting them would be a change nobody asked for.
+   *
+   * Reversible. Every deleted row is copied to `notification_user_pref_clears` first. To undo:
+   *   INSERT INTO "notification_user_prefs" ("id","user_id","event_key","system","line","email")
+   *   SELECT "id","user_id","event_key","system","line","email" FROM "notification_user_pref_clears"
+   *     ON CONFLICT ("user_id","event_key") DO NOTHING;
+   *
+   * Runs once, marked in `data_fixups`. Nothing is marked on failure, so the next start retries.
+   */
+  private async clearManagerNotificationPrefs() {
+    const KEY = 'manager-notification-prefs-cleared-v1';
+    try {
+      await this.$executeRawUnsafe(
+        `CREATE TABLE IF NOT EXISTS "data_fixups" ("key" TEXT PRIMARY KEY, "ran_at" TIMESTAMPTZ NOT NULL DEFAULT now(), "note" TEXT)`,
+      );
+      const done = await this.$queryRawUnsafe<{ key: string }[]>(`SELECT "key" FROM "data_fixups" WHERE "key" = $1`, KEY);
+      if (done.length) { this.logger.log('Manager notification prefs ready (cleared earlier)'); return; }
+
+      await this.$executeRawUnsafe(
+        `CREATE TABLE IF NOT EXISTS "notification_user_pref_clears" (
+           "id" TEXT PRIMARY KEY, "user_id" TEXT NOT NULL, "event_key" TEXT NOT NULL,
+           "system" BOOLEAN NOT NULL, "line" BOOLEAN NOT NULL, "email" BOOLEAN NOT NULL,
+           "cleared_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      );
+      // Copy first, then delete, in one transaction: a crash between the two must not lose a row.
+      await this.$transaction([
+        this.$executeRawUnsafe(
+          `INSERT INTO "notification_user_pref_clears" ("id","user_id","event_key","system","line","email")
+             SELECT p."id", p."user_id", p."event_key", p."system", p."line", p."email"
+               FROM "notification_user_prefs" p
+               JOIN "users" u ON u."id" = p."user_id"
+              WHERE u."role" = 'manager'
+             ON CONFLICT ("id") DO NOTHING`,
+        ),
+        this.$executeRawUnsafe(
+          `DELETE FROM "notification_user_prefs" p
+             USING "users" u
+            WHERE u."id" = p."user_id" AND u."role" = 'manager'`,
+        ),
+      ]);
+      const kept = await this.$queryRawUnsafe<{ n: bigint }[]>(
+        `SELECT count(*) AS n FROM "notification_user_pref_clears"`,
+      );
+      const note = `cleared ${String(kept[0]?.n ?? 0)} manager rows, copies kept in notification_user_pref_clears`;
+      await this.$executeRawUnsafe(
+        `INSERT INTO "data_fixups" ("key", "note") VALUES ($1, $2) ON CONFLICT ("key") DO NOTHING`, KEY, note,
+      );
+      this.logger.log(`Manager notification prefs ready (${note})`);
+    } catch (e) {
+      this.logger.warn(`manager notification prefs: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * Where a follow-up task came from (FR10/FR13, 2026-10-14).
+   *
+   * FR10 asks for "Add task from Leads, Deposits, Onboarding, Activities and Management" with the
+   * originating record preserved. Tasks already remembered an agency, a visit plan, a deal and a
+   * workflow step; a task raised from a lead or a deposit remembered only `customer_name` as free
+   * text, so it could not be listed on that record or opened from it.
+   *
+   * Plain nullable columns with an index each - like `deal_id` - and no foreign key: deleting the
+   * record a task came from must never delete the work it created, and an id that no longer
+   * resolves is shown as "(removed)" rather than taking the task with it.
+   */
+  private async ensureTaskOrigins() {
+    for (const sql of [
+      `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "customer_lead_id" TEXT`,
+      `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "deposit_id" TEXT`,
+      // an onboarding is addressed by AGENCY id everywhere (/agency-onboarding/:agencyId), so
+      // that is what this holds; `originOf` ranks onboarding above agency, so a task raised from
+      // the onboarding screen reads as "Onboarding" rather than as the agency it belongs to.
+      `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "onboarding_id" TEXT`,
+      `CREATE INDEX IF NOT EXISTS "tasks_customer_lead_id_idx" ON "tasks"("customer_lead_id")`,
+      `CREATE INDEX IF NOT EXISTS "tasks_deposit_id_idx" ON "tasks"("deposit_id")`,
+      `CREATE INDEX IF NOT EXISTS "tasks_onboarding_id_idx" ON "tasks"("onboarding_id")`,
+    ]) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`task origins: ${(e as Error).message}`));
+    }
+    this.logger.log('Task origin links ready');
+  }
+
+  /**
+   * Budget ranges (owner, 2026-09-29). Converts each live customer's free-text budget to one of the
+   * ranges in common/budget-bands.ts — ONCE, marked done in `data_fixups`, so a later deploy never
+   * touches budgets again. The owner asked for it on 2026-09-29 after reviewing the list value by
+   * value: clear values follow the rules, the reviewed ones follow REVIEWED_OLD_BUDGETS, and anything
+   * else is left exactly as typed. Legacy (imported) customers are
+   * not touched. Written with raw SQL so the customers' "last updated" dates don't change.
+   *
+   * Every converted value keeps its original in `customer_lead_budget_conversions`. To undo:
+   *   UPDATE "customer_leads" c SET "qual_budget" = b."original"
+   *     FROM "customer_lead_budget_conversions" b
+   *    WHERE c."id" = b."lead_id" AND c."qual_budget" = b."band";
+   */
+  /**
+   * Attachments (owner, 2026-10-02). One table so a new screen that needs "attach a photo or a file"
+   * does not invent a ninth way of doing it. Additive: nothing existing is touched or migrated.
+   *
+   * To undo: DROP TABLE "attachments";
+   */
+  private async ensureAttachments() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "attachments" (
+         "id" TEXT PRIMARY KEY,
+         "entity" TEXT NOT NULL,
+         "entity_id" TEXT NOT NULL,
+         "path" TEXT NOT NULL,
+         "name" TEXT NOT NULL,
+         "content_type" TEXT,
+         "size" INTEGER NOT NULL DEFAULT 0,
+         "uploaded_by_id" TEXT,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`attachments table: ${(e as Error).message}`));
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "attachments_entity_entity_id_idx" ON "attachments"("entity","entity_id")`,
+    ).catch(() => undefined);
+    this.logger.log('Attachments table ready');
+  }
+
+  /**
+   * Who else attended a visit (owner, 2026-10-05).
+   *
+   * Additive only: a new table, nothing touched on `visit_plans`. A visit with no row here behaves
+   * exactly as every visit did before, which is what every visit recorded until today looks like.
+   */
+  /**
+   * What single record an in-app notification is about (#36).
+   *
+   * Two nullable columns, nothing backfilled: notifications already sent do not know which record
+   * they referred to, and a guess would attach the wrong task to someone's reminder. They stay
+   * without the per-record action, which is the honest outcome — the action appears on notifications
+   * sent from now on.
+   */
+  private async ensureNotificationRef() {
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "in_app_notifications" ADD COLUMN IF NOT EXISTS "ref_type" TEXT`,
+    ).catch(() => undefined);
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "in_app_notifications" ADD COLUMN IF NOT EXISTS "ref_id" TEXT`,
+    ).catch(() => undefined);
+    this.logger.log('Notification record reference ready');
+  }
+
+  private async ensureVisitAttendees() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "visit_attendees" (
+         "id" TEXT PRIMARY KEY,
+         "visit_plan_id" TEXT NOT NULL,
+         "employee_id" TEXT NOT NULL,
+         "role" TEXT,
+         "added_by_id" TEXT,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`visit_attendees table: ${(e as Error).message}`));
+    // One row per person per visit — the same person cannot be recorded twice on one visit.
+    await this.$executeRawUnsafe(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "visit_attendees_plan_employee_key" ON "visit_attendees"("visit_plan_id","employee_id")`,
+    ).catch(() => undefined);
+    // Reports ask "what did this person attend", so that is the column they look up by.
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "visit_attendees_employee_id_idx" ON "visit_attendees"("employee_id")`,
+    ).catch(() => undefined);
+    this.logger.log('Visit attendees table ready');
+  }
+
+  private async convertBudgetsToBands() {
+    const KEY = 'budget-bands-v1';
+    try {
+      await this.$executeRawUnsafe(
+        `CREATE TABLE IF NOT EXISTS "data_fixups" ("key" TEXT PRIMARY KEY, "ran_at" TIMESTAMPTZ NOT NULL DEFAULT now(), "note" TEXT)`,
+      );
+      await this.$executeRawUnsafe(
+        `CREATE TABLE IF NOT EXISTS "customer_lead_budget_conversions" (
+           "lead_id" TEXT PRIMARY KEY, "original" TEXT NOT NULL, "band" TEXT NOT NULL,
+           "converted_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      );
+      const done = await this.$queryRawUnsafe<{ key: string }[]>(`SELECT "key" FROM "data_fixups" WHERE "key" = $1`, KEY);
+      if (done.length) { this.logger.log('Budget ranges ready (converted earlier)'); return; }
+
+      const rows = await this.$queryRawUnsafe<{ id: string; qual_budget: string }[]>(
+        `SELECT "id", "qual_budget" FROM "customer_leads"
+          WHERE "qual_budget" IS NOT NULL AND btrim("qual_budget") <> ''
+            AND "data_scope" IS DISTINCT FROM 'legacy'`,
+      );
+      let converted = 0, kept = 0, already = 0;
+      for (const r of rows) {
+        if (isBudgetBand(r.qual_budget.trim())) { already++; continue; }
+        const band = conversionBand(r.qual_budget);
+        if (!band) { kept++; continue; }
+        await this.$transaction([
+          this.$executeRawUnsafe(
+            `INSERT INTO "customer_lead_budget_conversions" ("lead_id", "original", "band") VALUES ($1, $2, $3)
+             ON CONFLICT ("lead_id") DO NOTHING`, r.id, r.qual_budget, band),
+          this.$executeRawUnsafe(
+            `UPDATE "customer_leads" SET "qual_budget" = $2 WHERE "id" = $1 AND "qual_budget" = $3`, r.id, band, r.qual_budget),
+        ]);
+        converted++;
+      }
+      const note = `converted ${converted}, left as typed ${kept}, already a range ${already}`;
+      await this.$executeRawUnsafe(
+        `INSERT INTO "data_fixups" ("key", "note") VALUES ($1, $2) ON CONFLICT ("key") DO NOTHING`, KEY, note,
+      );
+      this.logger.log(`Budget ranges ready (${note})`);
+    } catch (e) {
+      // Nothing is marked done on failure, so the next start simply tries again.
+      this.logger.warn(`budget ranges: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * Commission PR 2: two nullable columns on `bookings` recording the agency rate the system filled in
+   * and its source. Existing deals keep NULL (owner: existing entries are left exactly as they are).
+   *
+   * To undo: roll the container back — or
+   *   ALTER TABLE "bookings" DROP COLUMN "commission_pct_prefill", DROP COLUMN "commission_pct_prefill_source";
+   */
+  private async ensureDealRatePrefill() {
+    const stmts = [
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "commission_pct_prefill" DOUBLE PRECISION`,
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "commission_pct_prefill_source" TEXT`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`deal rate prefill: ${(e as Error).message}`));
+    }
+    this.logger.log('Deal commission prefill columns ready');
+  }
+
+  /**
+   * Commission PR 1 (owner's rule, 2026-09-24): the rate is agreed per agency.
+   *   agencies.agency_type          company | freelance, NULL until someone sets it (no backfill)
+   *   agencies.commission_rate_pct  contract rate; NULL = follows the company default for its type
+   *   commission_settings           one row: Company 8%, Freelance 3% (editable by an administrator)
+   *   commission_rate_changes       append-only history of every change to the above
+   * Additive only: no existing column is changed, nothing is backfilled, no FK to an existing table.
+   *
+   * To undo: roll the container back — nothing reads these. Or:
+   *   ALTER TABLE "agencies" DROP COLUMN "agency_type", DROP COLUMN "commission_rate_pct";
+   *   DROP TABLE "commission_rate_changes"; DROP TABLE "commission_settings";
+   */
+  private async ensureAgencyCommissionRate() {
+    const stmts = [
+      `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "agency_type" TEXT`,
+      `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "commission_rate_pct" DOUBLE PRECISION`,
+      `CREATE TABLE IF NOT EXISTS "commission_settings" (
+        "id" TEXT PRIMARY KEY DEFAULT 'singleton',
+        "company_default_pct" DOUBLE PRECISION NOT NULL DEFAULT 8,
+        "freelance_default_pct" DOUBLE PRECISION NOT NULL DEFAULT 3,
+        "updated_by_id" TEXT,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `INSERT INTO "commission_settings" ("id") VALUES ('singleton') ON CONFLICT ("id") DO NOTHING`,
+      `CREATE TABLE IF NOT EXISTS "commission_rate_changes" (
+        "id" TEXT PRIMARY KEY,
+        "scope" TEXT NOT NULL,
+        "agency_id" TEXT,
+        "field" TEXT NOT NULL,
+        "from_value" TEXT,
+        "to_value" TEXT,
+        "changed_by_id" TEXT,
+        "changed_by_name" TEXT,
+        "changed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "commission_rate_changes_agency_id_changed_at_idx" ON "commission_rate_changes"("agency_id", "changed_at")`,
+      `CREATE INDEX IF NOT EXISTS "commission_rate_changes_scope_changed_at_idx" ON "commission_rate_changes"("scope", "changed_at")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`agency commission rate: ${(e as Error).message}`));
+    }
+    this.logger.log('Agency commission rate ready');
+  }
+
+  /**
+   * Gallery Appointments (PR 3): three nullable columns on `office_visits`, set only on the visit that
+   * "Customer arrived" creates. Nothing existing is touched and nothing is backfilled.
+   *
+   * The appointment link is unique among LIVE visits only (partial index, WHERE deleted_at IS NULL):
+   * an arrival can be undone — its visit is soft-deleted, never removed — and pressed again, and the
+   * soft-deleted row must not block the new one. This is also what makes a double press harmless:
+   * the second insert fails on the index and nothing is written twice.
+   *
+   * To undo: roll the container back — the columns simply stop being read. Or:
+   *   DROP INDEX "office_visits_live_appointment_uq";
+   *   ALTER TABLE "office_visits" DROP COLUMN "appointment_id", DROP COLUMN "meeting_mode",
+   *     DROP COLUMN "visit_project_ids";
+   */
+  private async ensureArrivalColumns() {
+    const stmts = [
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "appointment_id" TEXT`,
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "meeting_mode" TEXT`,
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "visit_project_ids" TEXT[] NOT NULL DEFAULT '{}'`,
+      `CREATE INDEX IF NOT EXISTS "office_visits_appointment_id_idx" ON "office_visits"("appointment_id")`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "office_visits_live_appointment_uq" ON "office_visits"("appointment_id") WHERE "appointment_id" IS NOT NULL AND "deleted_at" IS NULL`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`arrival columns: ${(e as Error).message}`));
+    }
+    this.logger.log('Arrival columns ready');
+  }
+
+  /**
+   * Gallery Appointments (PR 1): the booking columns on `appointments`, the agency made optional, and
+   * the `appointment_events` history table.
+   *
+   * Additive except for one rule: `agency_id` loses NOT NULL, because a Direct Customer booking has
+   * no agency. The CREATE TABLE further up still says NOT NULL (it only runs on an empty database),
+   * so the DROP below has to run after it on every boot — it is a no-op once applied.
+   *
+   * No backfill. `meeting_mode` stays NULL on every existing row, and NULL is exactly what marks an
+   * appointment from the old U/V/C/B form: those keep showing on the Agency Matrix; gallery rows
+   * never do.
+   *
+   * To undo: roll the container back — the columns simply stop being read. The previous revision
+   * does NOT expect agency-less rows, so once Direct Customer appointments exist the rollback target
+   * must be a revision built from this PR or later. Dropping, if it ever has to happen:
+   *   DROP TABLE "appointment_events";
+   *   ALTER TABLE "appointments" DROP COLUMN "meeting_mode", DROP COLUMN "source",
+   *     DROP COLUMN "direct_channel", DROP COLUMN "online_channel", DROP COLUMN "lead_id",
+   *     DROP COLUMN "brings_customer", DROP COLUMN "customer_kind", DROP COLUMN "purposes",
+   *     DROP COLUMN "project_ids", DROP COLUMN "co_sale_ids", DROP COLUMN "original_date",
+   *     DROP COLUMN "original_start_time", DROP COLUMN "postpone_count";
+   */
+  private async ensureGalleryAppointments() {
+    for (const col of [
+      `ADD COLUMN IF NOT EXISTS "meeting_mode" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "source" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "direct_channel" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "online_channel" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "lead_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "brings_customer" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "customer_kind" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "purposes" TEXT[] NOT NULL DEFAULT '{}'`,
+      `ADD COLUMN IF NOT EXISTS "project_ids" TEXT[] NOT NULL DEFAULT '{}'`,
+      `ADD COLUMN IF NOT EXISTS "co_sale_ids" TEXT[] NOT NULL DEFAULT '{}'`,
+      `ADD COLUMN IF NOT EXISTS "original_date" DATE`,
+      `ADD COLUMN IF NOT EXISTS "original_start_time" TIMESTAMP(3)`,
+      `ADD COLUMN IF NOT EXISTS "postpone_count" INTEGER NOT NULL DEFAULT 0`,
+      `ALTER COLUMN "agency_id" DROP NOT NULL`,
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "appointments" ${col}`).catch((e) =>
+        this.logger.warn(`appointments ${col.split('"')[1]}: ${(e as Error).message}`),
+      );
+    }
+    const stmts = [
+      `CREATE INDEX IF NOT EXISTS "appointments_meeting_mode_appt_date_idx" ON "appointments"("meeting_mode","appt_date")`,
+      `CREATE INDEX IF NOT EXISTS "appointments_lead_id_idx" ON "appointments"("lead_id")`,
+      `CREATE TABLE IF NOT EXISTS "appointment_events" (
+        "id" TEXT PRIMARY KEY,
+        "appointment_id" TEXT NOT NULL REFERENCES "appointments"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+        "action" TEXT NOT NULL,
+        "changes" JSONB,
+        "reason" TEXT,
+        "by_user_id" TEXT NOT NULL,
+        "at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "appointment_events_appointment_id_at_idx" ON "appointment_events"("appointment_id","at")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`gallery appointments: ${(e as Error).message}`));
+    }
+    this.logger.log('Gallery appointment tables ready');
   }
 
   /**
@@ -3377,6 +4368,35 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     `).catch(() => {});
     await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "social_oauth_states_state" ON "social_oauth_states"("state")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_oauth_states_expires" ON "social_oauth_states"("expires_at")`).catch(() => {});
+    /**
+     * agency_onboarding_participants (FR13, 2026-10-12) — the other sellers on one onboarding.
+     *
+     * Same shape as visit_attendees, because it is the same rule: an onboarding run by three
+     * people is ONE onboarding with three participants. The primary responsible seller stays on
+     * agency_onboarding_phases.employee_id and is never stored here. Attached to the 7-phase
+     * table behind /agency-onboarding, which is the one the Onboarding menu opens - not the older
+     * agency_onboardings table, which is still in the code but is not routed to any page.
+     *
+     * Additive only: no existing row is touched, and an onboarding with no participants behaves
+     * exactly as it did before.
+     */
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_onboarding_participants" (
+        "id" TEXT NOT NULL,
+        "phase_id" TEXT NOT NULL,
+        "employee_id" TEXT NOT NULL,
+        "role" TEXT,
+        "added_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "agency_onboarding_participants_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "agency_onboarding_participants_unique" ON "agency_onboarding_participants"("phase_id", "employee_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_onboarding_participants_employee" ON "agency_onboarding_participants"("employee_id")`).catch(() => {});
+    // Logged on purpose: boot steps are how a deploy is verified, and a migration that prints
+    // nothing is invisible to that check. This one was proved by probing the endpoint instead,
+    // which should not have been necessary.
+    this.logger.log('Onboarding participants table ready');
     // booking_events table (migration 20260910040000) — webhook จากระบบ Booking (docs/BOOKING_INTEGRATION.md)
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "booking_events" (

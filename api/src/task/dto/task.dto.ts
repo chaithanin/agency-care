@@ -26,6 +26,19 @@ export class CreateTaskDto {
   @IsString()
   assignedToId?: string;
 
+  // FR10 - the record this task was raised from, so it can be listed there and opened from it.
+  @IsOptional()
+  @IsString()
+  customerLeadId?: string;
+
+  @IsOptional()
+  @IsString()
+  depositId?: string;
+
+  @IsOptional()
+  @IsString()
+  onboardingId?: string;
+
   @IsOptional()
   @IsArray()
   @IsString({ each: true })

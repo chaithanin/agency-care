@@ -13,7 +13,8 @@ import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded';
 import {
   ACTIONS, BASIS_LABEL, RECIPIENT_LABEL, REASON_REQUIRED, commissionApi,
   type BasisType, type CommissionAction, type CommissionEntry, type CommissionEvent,
-  type DealCommissions, type RecipientType,
+  type DealCommissions, type RecipientType, type CommissionSuggestion,
+  commissionActionLabel, commissionStatusLabel,
 } from '../api/commission';
 import { errMsg } from '../api/client';
 import { formatDate, formatMoney } from '../utils/format';
@@ -94,6 +95,12 @@ export default function DealCommissionPanel({ dealId, canReview = false, canAppr
 
   useEffect(() => { void load(); }, [load]);
 
+  // PR 3: the server says what each person may do (closers approve the agency's lines only)
+  const canAdd = data?.permissions ? data.permissions.canAdd : canReview;
+  const entryActions = (e: CommissionEntry): CommissionAction[] =>
+    e.actions ?? (NEXT[e.status] ?? []).filter((a) => (APPROVAL_ACTIONS.includes(a) ? canApprove : canReview));
+  const showActions = !!data && (data.entries.some((e) => entryActions(e).length || e.canEdit || e.canAdjust) || (!data.permissions && (canReview || canApprove)));
+
   const run = async (fn: () => Promise<DealCommissions | unknown>, done: string) => {
     setBusy(true);
     try {
@@ -166,7 +173,7 @@ export default function DealCommissionPanel({ dealId, canReview = false, canAppr
         )}
         {basis.promotionStale && (
           <Alert severity="info" sx={{ mt: 1 }}>
-            Cashback or cash bonus has changed since the promotion value was saved. It never follows on its own — review it to re-derive.
+            The cashback has changed since the promotion value was saved. It never follows on its own — review it to re-derive.
           </Alert>
         )}
       </Paper>
@@ -180,7 +187,7 @@ export default function DealCommissionPanel({ dealId, canReview = false, canAppr
 
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
         <Typography variant="subtitle2" fontWeight={700}>Commission entries</Typography>
-        {canReview && (
+        {canAdd && (
           <Stack direction="row" spacing={1}>
             <Button
               size="small" startIcon={<CalculateRoundedIcon />} disabled={busy || !entries.length}
@@ -195,9 +202,15 @@ export default function DealCommissionPanel({ dealId, canReview = false, canAppr
         )}
       </Stack>
 
+      {data.cashBonus?.mismatch && (
+        <Alert severity="warning" sx={{ mb: 1.5 }}>
+          The deal's Cash Bonus is {formatMoney(data.cashBonus.onDeal)} THB but the Cash Bonus line{data.cashBonus.onLines ? 's' : ''} add up
+          to {formatMoney(data.cashBonus.onLines)} THB. A submitted line is locked — issue an adjustment on it to match.
+        </Alert>
+      )}
       {!entries.length ? (
         <Alert severity="info">
-          No commission entries yet.{canReview ? ' Add the recipients this deal pays — the agency, the seller, the closer, the agent.' : ''}
+          No commission entries yet.{canAdd ? " Add what this deal pays the agency — its commission and any Cash Bonus — and the agency's salesperson." : ''}
         </Alert>
       ) : (
         <Paper variant="outlined">
@@ -211,7 +224,7 @@ export default function DealCommissionPanel({ dealId, canReview = false, canAppr
                 <TableCell align="right">Rate</TableCell>
                 <TableCell align="right">Amount</TableCell>
                 <TableCell>Status</TableCell>
-                {(canReview || canApprove) && <TableCell align="right" width={90}>Actions</TableCell>}
+                {showActions && <TableCell align="right" width={90}>Actions</TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -228,7 +241,10 @@ export default function DealCommissionPanel({ dealId, canReview = false, canAppr
                       {e.isAdjustment && <Chip size="small" label="Adjustment" sx={{ mt: 0.25 }} />}
                       {e.note && !e.isAdjustment && <Typography variant="caption" color="text.secondary" display="block">{e.note}</Typography>}
                     </TableCell>
-                    <TableCell>{RECIPIENT_LABEL[e.recipientType as RecipientType] ?? statusLabel(e.recipientType)}</TableCell>
+                    <TableCell>
+                      {RECIPIENT_LABEL[e.recipientType as RecipientType] ?? statusLabel(e.recipientType)}
+                      {e.lineKind === 'cash_bonus' && <Chip size="small" color="secondary" variant="outlined" label="Cash Bonus" sx={{ ml: 0.5 }} />}
+                    </TableCell>
                     <TableCell>
                       <Typography variant="body2">{BASIS_LABEL[e.basisType as BasisType] ?? e.basisType}</Typography>
                       <Typography variant="caption" color="text.secondary">{formatMoney(e.basisAmount)}</Typography>
@@ -237,14 +253,14 @@ export default function DealCommissionPanel({ dealId, canReview = false, canAppr
                     <TableCell align="right" sx={{ fontWeight: 700, color: e.amount < 0 ? 'error.main' : 'inherit' }}>
                       {formatMoney(e.amount)}
                     </TableCell>
-                    <TableCell><Chip size="small" label={statusLabel(e.status)} color={statusColor(e.status)} /></TableCell>
-                    {(canReview || canApprove) && (
+                    <TableCell><Chip size="small" label={commissionStatusLabel(e.status)} color={statusColor(e.status)} /></TableCell>
+                    {showActions && (
                       <TableCell align="right">
                         <Stack direction="row" spacing={0.25} justifyContent="flex-end">
                           <Tooltip title="Edit rate or basis">
                             <span>
                               <IconButton
-                                size="small" disabled={!canReview || !['calculated', 'pending_approval', 'rejected', 'on_hold'].includes(e.status)}
+                                size="small" disabled={e.canEdit === undefined ? !canReview || e.status !== 'calculated' : !e.canEdit}
                                 onClick={() => setEditing(e)}
                               >
                                 <EditRoundedIcon fontSize="small" />
@@ -259,17 +275,17 @@ export default function DealCommissionPanel({ dealId, canReview = false, canAppr
                     )}
                   </TableRow>
                   <TableRow>
-                    <TableCell colSpan={canReview || canApprove ? 8 : 7} sx={{ py: 0, border: 0 }}>
+                    <TableCell colSpan={showActions ? 8 : 7} sx={{ py: 0, border: 0 }}>
                       <Collapse in={openRow === e.id} unmountOnExit>
                         <Box sx={{ py: 1.5, pl: 5 }}>
                           {(history[e.id] ?? []).map((h) => (
                             <Stack key={h.id} direction="row" spacing={1.5} sx={{ py: 0.5, borderBottom: '1px dashed', borderColor: 'divider' }}>
                               <Typography variant="body2" sx={{ minWidth: 150 }} color="text.secondary">{formatDate(h.createdAt)}</Typography>
-                              <Typography variant="body2" fontWeight={600} sx={{ minWidth: 110 }}>{statusLabel(h.action)}</Typography>
+                              <Typography variant="body2" fontWeight={600} sx={{ minWidth: 110 }}>{commissionActionLabel(h.action)}</Typography>
                               <Typography variant="body2" sx={{ flex: 1 }}>
                                 {h.oldAmount != null && h.newAmount != null && h.oldAmount !== h.newAmount
                                   ? `${formatMoney(h.oldAmount)} → ${formatMoney(h.newAmount)}`
-                                  : h.toStatus ? statusLabel(h.toStatus) : ''}
+                                  : h.toStatus ? commissionStatusLabel(h.toStatus) : ''}
                                 {h.reason ? ` · ${h.reason}` : ''}
                               </Typography>
                               <Typography variant="body2" color="text.secondary">{h.actorName}</Typography>
@@ -290,13 +306,12 @@ export default function DealCommissionPanel({ dealId, canReview = false, canAppr
       )}
 
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-        Each entry is rounded on its own, then summed. An approved entry is never edited — it is corrected with an adjustment,
-        and the original stays on the record.
+        Each entry is rounded on its own, then summed. An entry can be edited only while it is a Draft. Once submitted it is
+        locked — a change is an adjustment (amount, reason, who, when) that goes through approval, and the original stays on the record.
       </Typography>
 
       <Menu open={!!menu} anchorEl={menu?.el} onClose={() => setMenu(null)}>
-        {(NEXT[menu?.entry.status ?? ''] ?? [])
-          .filter((a) => (APPROVAL_ACTIONS.includes(a) ? canApprove : canReview))
+        {(menu ? entryActions(menu.entry) : [])
           .map((a) => (
             <MenuItem
               key={a}
@@ -310,12 +325,12 @@ export default function DealCommissionPanel({ dealId, canReview = false, canAppr
               {ACTIONS[a]}
             </MenuItem>
           ))}
-        {canApprove && ['approved', 'ready_for_payment', 'paid'].includes(menu?.entry.status ?? '') && (
+        {(menu?.entry.canAdjust ?? (canApprove && ['approved', 'ready_for_payment', 'paid'].includes(menu?.entry.status ?? ''))) && (
           <MenuItem onClick={() => { const entry = menu!.entry; setMenu(null); setAdjusting(entry); }}>
             Issue an adjustment
           </MenuItem>
         )}
-        {!(NEXT[menu?.entry.status ?? ''] ?? []).length && <MenuItem disabled>Nothing further from here</MenuItem>}
+        {menu && !entryActions(menu.entry).length && !menu.entry.canAdjust && <MenuItem disabled>Nothing you can do from here</MenuItem>}
       </Menu>
 
       <ReasonDialog
@@ -387,19 +402,21 @@ function EntryDialog({ open, dealId, entry, busy, onCancel, onSave }: {
   onCancel: () => void;
   onSave: (body: any) => void;
 }) {
-  const [recipientType, setRecipientType] = useState<RecipientType>('seller');
+  const [recipientType, setRecipientType] = useState<RecipientType>('agency');
+  const [lineKind, setLineKind] = useState<'commission' | 'cash_bonus'>('commission');
   const [recipientId, setRecipientId] = useState<string | null>(null);
   const [recipientName, setRecipientName] = useState('');
   const [basisType, setBasisType] = useState<BasisType>('net_price');
   const [ratePct, setRatePct] = useState('');
   const [fixedAmount, setFixedAmount] = useState('');
   const [note, setNote] = useState('');
-  const [suggestions, setSuggestions] = useState<{ recipientType: RecipientType; recipientId: string; recipientName: string; basisType: BasisType; ratePct: number | null }[]>([]);
+  const [suggestions, setSuggestions] = useState<CommissionSuggestion[]>([]);
 
   useEffect(() => {
     if (!open) return;
     if (entry) {
       setRecipientType(entry.recipientType as RecipientType);
+      setLineKind(entry.lineKind === 'cash_bonus' ? 'cash_bonus' : 'commission');
       setRecipientId(entry.recipientId ?? null);
       setRecipientName(entry.recipientName);
       setBasisType(entry.basisType as BasisType);
@@ -408,20 +425,32 @@ function EntryDialog({ open, dealId, entry, busy, onCancel, onSave }: {
       setNote(entry.note ?? '');
       return;
     }
-    setRecipientType('seller'); setRecipientId(null); setRecipientName('');
+    setRecipientType('agency'); setLineKind('commission'); setRecipientId(null); setRecipientName('');
     setBasisType('net_price'); setRatePct(''); setFixedAmount(''); setNote('');
     commissionApi.suggestions(dealId).then(setSuggestions).catch(() => setSuggestions([]));
   }, [open, entry, dealId]);
 
-  const pick = (s: typeof suggestions[number]) => {
+  const pick = (s: CommissionSuggestion) => {
     setRecipientType(s.recipientType);
+    setLineKind(s.lineKind === 'cash_bonus' ? 'cash_bonus' : 'commission');
     setRecipientId(s.recipientId);
     setRecipientName(s.recipientName);
     setBasisType(s.basisType);
-    if (s.ratePct != null) setRatePct(String(s.ratePct));
+    setRatePct(s.ratePct != null ? String(s.ratePct) : '');
+    setFixedAmount(s.fixedAmount != null ? String(s.fixedAmount) : '');
   };
 
-  const valid = !!recipientName.trim() && (Number(ratePct) > 0 || Number(fixedAmount) > 0);
+  const isBonus = lineKind === 'cash_bonus';
+  const valid = !!recipientName.trim() && (isBonus ? Number(fixedAmount) > 0 : Number(ratePct) > 0 || Number(fixedAmount) > 0);
+  // Staff commission is worked out outside the system (owner, 2026-09-24): new entries are the agency's
+  // lines, the agency's salesperson, or a referral. An existing seller/closer entry still shows its type.
+  const TYPE_OPTIONS: { value: string; label: string }[] = [
+    { value: 'agency', label: RECIPIENT_LABEL.agency },
+    { value: 'agency_cash_bonus', label: `${RECIPIENT_LABEL.agency} — Cash Bonus` },
+    { value: 'agent', label: RECIPIENT_LABEL.agent },
+    { value: 'referral', label: RECIPIENT_LABEL.referral },
+  ];
+  const typeValue = isBonus ? 'agency_cash_bonus' : recipientType;
 
   return (
     <Dialog open={open} onClose={onCancel} maxWidth="sm" fullWidth>
@@ -433,8 +462,8 @@ function EntryDialog({ open, dealId, entry, busy, onCancel, onSave }: {
             <Stack direction="row" spacing={1} sx={{ mt: 0.5, flexWrap: 'wrap', gap: 1 }}>
               {suggestions.map((s) => (
                 <Chip
-                  key={`${s.recipientType}-${s.recipientId}`}
-                  label={`${RECIPIENT_LABEL[s.recipientType]}: ${s.recipientName}`}
+                  key={`${s.recipientType}-${s.recipientId}-${s.lineKind ?? 'commission'}`}
+                  label={`${RECIPIENT_LABEL[s.recipientType]}${s.lineKind === 'cash_bonus' ? ' — Cash Bonus' : ''}: ${s.recipientName}`}
                   onClick={() => pick(s)} variant="outlined" size="small"
                 />
               ))}
@@ -444,14 +473,21 @@ function EntryDialog({ open, dealId, entry, busy, onCancel, onSave }: {
         <Grid container spacing={2}>
           <Grid item xs={12} sm={5}>
             <TextField
-              select fullWidth size="small" label="Type" value={recipientType} disabled={!!entry}
+              select fullWidth size="small" label="Type" value={typeValue} disabled={!!entry}
               onChange={(e) => {
-                const t = e.target.value as RecipientType;
+                const v = e.target.value;
+                const bonus = v === 'agency_cash_bonus';
+                const t = (bonus ? 'agency' : v) as RecipientType;
+                setLineKind(bonus ? 'cash_bonus' : 'commission');
                 setRecipientType(t);
-                setBasisType(t === 'agency' ? 'sale_price' : t === 'agent' ? 'agency_commission' : 'net_price');
+                setBasisType(bonus ? 'custom' : t === 'agent' ? 'agency_commission' : 'net_price');
+                if (bonus) setRatePct('');
               }}
             >
-              {Object.entries(RECIPIENT_LABEL).map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
+              {TYPE_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+              {entry && !TYPE_OPTIONS.some((o) => o.value === typeValue) && (
+                <MenuItem value={typeValue}>{RECIPIENT_LABEL[recipientType] ?? recipientType}</MenuItem>
+              )}
             </TextField>
           </Grid>
           <Grid item xs={12} sm={7}>
@@ -462,7 +498,7 @@ function EntryDialog({ open, dealId, entry, busy, onCancel, onSave }: {
           </Grid>
           <Grid item xs={12} sm={5}>
             <TextField
-              select fullWidth size="small" label="Calculated on" value={basisType}
+              select fullWidth size="small" label="Calculated on" value={basisType} disabled={isBonus}
               onChange={(e) => setBasisType(e.target.value as BasisType)}
             >
               {Object.entries(BASIS_LABEL).map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
@@ -470,14 +506,14 @@ function EntryDialog({ open, dealId, entry, busy, onCancel, onSave }: {
           </Grid>
           <Grid item xs={6} sm={3}>
             <TextField
-              fullWidth size="small" type="number" label="Rate %" value={ratePct}
+              fullWidth size="small" type="number" label="Rate %" value={ratePct} disabled={isBonus}
               onChange={(e) => { setRatePct(e.target.value); if (e.target.value) setFixedAmount(''); }}
               inputProps={{ min: 0, step: '0.01' }}
             />
           </Grid>
           <Grid item xs={6} sm={4}>
             <TextField
-              fullWidth size="small" type="number" label="or Fixed amount" value={fixedAmount}
+              fullWidth size="small" type="number" label={isBonus ? 'Cash Bonus amount' : 'or Fixed amount'} value={fixedAmount}
               onChange={(e) => { setFixedAmount(e.target.value); if (e.target.value) setRatePct(''); }}
               inputProps={{ min: 0, step: '0.01' }}
             />
@@ -487,8 +523,9 @@ function EntryDialog({ open, dealId, entry, busy, onCancel, onSave }: {
           </Grid>
         </Grid>
         <Alert severity="info" sx={{ mt: 2 }}>
-          The amount is worked out from the basis and the rate — it is never typed in. An agent's percentage runs on the
-          agency commission on this deal.
+          {isBonus
+            ? "A Cash Bonus is paid to the agency on top of its commission — a fixed amount, from the deal's Cash Bonus. The agency passes it on to its staff."
+            : "The amount is worked out from the basis and the rate — it is never typed in. An agent's percentage runs on the agency commission on this deal."}
         </Alert>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2 }}>
@@ -496,8 +533,8 @@ function EntryDialog({ open, dealId, entry, busy, onCancel, onSave }: {
         <Button
           variant="contained" disabled={!valid || busy}
           onClick={() => onSave({
-            recipientType, recipientId, recipientName: recipientName.trim(), basisType,
-            ratePct: ratePct ? Number(ratePct) : null,
+            recipientType, recipientId, recipientName: recipientName.trim(), basisType, lineKind,
+            ratePct: !isBonus && ratePct ? Number(ratePct) : null,
             fixedAmount: fixedAmount ? Number(fixedAmount) : null,
             note: note.trim() || null,
           })}
@@ -533,7 +570,8 @@ function AdjustDialog({ open, entry, busy, onCancel, onSave }: {
       <DialogTitle sx={{ fontWeight: 700 }}>Adjust {entry?.recipientName}</DialogTitle>
       <DialogContent dividers>
         <Alert severity="info" sx={{ mb: 2 }}>
-          The approved entry of {formatMoney(entry?.amount ?? 0)} THB stays exactly as it is. A new entry is added for the difference.
+          The entry of {formatMoney(entry?.amount ?? 0)} THB is locked and stays exactly as it is. A new entry is added for the
+          difference — it starts as a Draft and goes through approval with your name and reason on it.
         </Alert>
         <Stack spacing={2}>
           <TextField

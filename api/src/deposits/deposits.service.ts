@@ -1,7 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from '../notification/line.service';
+import { sumMoney } from '../common/money';
+import { CatchCron } from '../common/catch-cron';
 
 // สถานะที่ถือว่า "ยังไม่ปิด" — ต้องติดตาม
 const OPEN_STATUSES = ['pending', 'partial'];
@@ -13,6 +16,7 @@ export class DepositsService {
   constructor(
     private prisma: PrismaService,
     private line: LineService,
+    private gate: NotificationGate,
   ) {}
 
   // รายการเงินจองทั้งหมด (สำหรับหน้า Tracking) — เรียงตามความเสี่ยงมาก→น้อย
@@ -112,9 +116,11 @@ export class DepositsService {
       include: { transactions: true },
     });
 
-    const totalDeposited = deposits
-      .filter(d => d.depositStatus === 'confirmed' || d.depositStatus === 'completed')
-      .reduce((sum, d) => sum + Number(d.depositAmount), 0);
+    const totalDeposited = sumMoney(
+      deposits
+        .filter(d => d.depositStatus === 'confirmed' || d.depositStatus === 'completed')
+        .map((d) => Number(d.depositAmount)),
+    );
 
     const pending = deposits.filter(d => d.depositStatus === 'pending').length;
     const atRisk = deposits.filter(d => (d.aiRiskScore || 0) >= 70).length;
@@ -251,7 +257,9 @@ export class DepositsService {
 
   // ─── งานประจำวัน 08:00 (Asia/Bangkok) — แจ้งเตือนติดตามเงินจองที่ยังไม่ปิด ──
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runDailyDepositFollowup() {
+    if (!(await this.gate.isOn('deposit_followup'))) return;
     const openDeposits = await this.prisma.agencyDeposit.findMany({
       where: { depositStatus: { in: OPEN_STATUSES } },
       select: { id: true },

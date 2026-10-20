@@ -4,7 +4,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { notifEnabled } from '../notification/notif-enabled.util';
 import { LineService } from '../notification/line.service';
 import { PrService } from '../pr/pr.service';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
+import { CatchCron } from '../common/catch-cron';
 
 @Injectable()
 export class ReminderService {
@@ -15,10 +17,22 @@ export class ReminderService {
     private line: LineService,
     private prService: PrService,
     private push: PushService,
+    private gate: NotificationGate,
   ) {}
+
+  /** In-app writes in this file — stopped by the In-app master switch on the Notification Center page. */
+  private async inAppCreate(args: Parameters<PrismaService['inAppNotification']['create']>[0]) {
+    if (!(await this.gate.channelOn('in_app'))) return null;
+    return this.prisma.inAppNotification.create(args);
+  }
+  private async inAppCreateMany(args: Parameters<PrismaService['inAppNotification']['createMany']>[0]) {
+    if (!(await this.gate.channelOn('in_app'))) return { count: 0 };
+    return this.prisma.inAppNotification.createMany(args);
+  }
 
   // ── Agency agreement expiry reminders — notify assigned sellers at 30/15/7 days ──
   @Cron('15 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runAgreementReminders() {
     if (!(await notifEnabled(this.prisma, 'contract_expiry'))) return;
     const MS = 86400000;
@@ -35,7 +49,7 @@ export class ReminderService {
         const body = `${ag.name} หมดสัญญา ${ag.agreementExpiry ? new Date(ag.agreementExpiry).toLocaleDateString('th-TH') : ''} — กรุณาติดตามต่อสัญญา`;
         const userIds = ag.assignments.map((a) => a.employee?.userId).filter(Boolean) as string[];
         for (const uid of userIds) {
-          await this.prisma.inAppNotification.create({ data: { userId: uid, title, body, type: 'task_due', link: '/agencies' } }).catch(() => {});
+          await this.inAppCreate({ data: { userId: uid, title, body, type: 'task_due', link: '/agencies' } }).catch(() => {});
           this.push.sendToUser(uid, { title, body, link: '/agencies', tag: 'agreement', requireInteraction: true }).catch(() => {});
         }
         if (userIds.length) this.logger.log(`Agreement reminder (${daysBefore}d): ${ag.name} → ${userIds.length} seller(s)`);
@@ -45,6 +59,7 @@ export class ReminderService {
 
   // Run daily at 08:00 Bangkok time
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runDailyReminders() {
     if (!(await notifEnabled(this.prisma, 'daily_reminders'))) return;
     this.logger.log('Running daily reminders...');
@@ -90,7 +105,7 @@ export class ReminderService {
           link: `/agencies`,
         }));
         if (notifs.length) {
-          await this.prisma.inAppNotification.createMany({
+          await this.inAppCreateMany({
             data: notifs,
             skipDuplicates: true,
           });
@@ -122,7 +137,7 @@ export class ReminderService {
     for (const ag of agencies) {
       for (const asg of ag.assignments) {
         if (!asg.employee.user?.id) continue;
-        await this.prisma.inAppNotification.create({
+        await this.inAppCreate({
           data: {
             userId: asg.employee.user.id,
             title: '📍 No visit in 30 days',
@@ -165,7 +180,7 @@ export class ReminderService {
     for (const ag of agencies) {
       for (const asg of ag.assignments) {
         if (!asg.employee.user?.id) continue;
-        await this.prisma.inAppNotification.create({
+        await this.inAppCreate({
           data: {
             userId: asg.employee.user.id,
             title: '💰 No sales in 60 days',
@@ -196,7 +211,7 @@ export class ReminderService {
 
     for (const v of visits) {
       if (!v.employee.user?.id) continue;
-      await this.prisma.inAppNotification.create({
+      await this.inAppCreate({
         data: {
           userId: v.employee.user.id,
           title: '📝 No follow-up yet',
@@ -211,6 +226,7 @@ export class ReminderService {
   // ─── PR Tracking morning alert ─────────────────────────────────
   // Run daily at 08:30 Bangkok time (after daily reminders at 08:00)
   @Cron('30 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runPrMorningAlert() {
     if (!(await notifEnabled(this.prisma, 'pr_morning'))) return;
     if (!this.line.enabled) return;
@@ -311,6 +327,7 @@ export class ReminderService {
 
   // 5b. Appointment reminders: 1 day / 2 hours / 30 minutes before
   @Cron('*/15 * * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async appointmentReminders() {
     if (!(await notifEnabled(this.prisma, 'confirm_appointment'))) return;
     const now = new Date();
@@ -341,7 +358,7 @@ export class ReminderService {
       for (const a of appts) {
         const startStr = a.startTime.toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false });
         const dateStr = a.apptDate.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' });
-        const msg = `📅 แจ้งเตือนนัดหมาย (อีก ${w.label})\n${dateStr} ${startStr}\n🏢 ${a.agency.name}\n${a.meetingRoom ? `📍 ${a.meetingRoom}\n` : ''}🔗 ดูรายละเอียด: /appointments`;
+        const msg = `📅 แจ้งเตือนนัดหมาย (อีก ${w.label})\n${dateStr} ${startStr}\n🏢 ${a.agency?.name ?? a.customerName ?? 'Direct customer'}\n${a.meetingRoom ? `📍 ${a.meetingRoom}\n` : ''}🔗 ดูรายละเอียด: /appointments`;
 
         const lineIds: string[] = [];
         if (a.sale?.employee?.lineUserId) lineIds.push(a.sale.employee.lineUserId);
@@ -380,7 +397,7 @@ export class ReminderService {
 
     for (const v of visits) {
       if (!v.employee.user?.id) continue;
-      await this.prisma.inAppNotification.create({
+      await this.inAppCreate({
         data: {
           userId: v.employee.user.id,
           title: '📞 Confirmation call needed for tomorrow',

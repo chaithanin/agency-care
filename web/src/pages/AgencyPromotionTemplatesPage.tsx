@@ -17,10 +17,13 @@ import {
 } from '../utils/promotionDoc';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
+import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import Attachments from '../components/Attachments';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { effectiveRole } from '../auth/roleAccess';
 
 interface Template {
   id: string;
@@ -45,11 +48,19 @@ const blank = (): Omit<Template, 'id' | 'updatedAt' | 'isActive'> => ({
 export default function AgencyPromotionTemplatesPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const role = user?.activeRole ?? user?.role ?? 'sales';
+  const role = effectiveRole(user);
   const admin = isPromotionAdmin(role);
 
   const [rows, setRows] = useState<Template[]>([]);
   const [projects, setProjects] = useState<ProjectOption[]>([]);
+
+  // The offer text is searchable because that is how these are actually remembered - "the one with
+  // the free aircon" rather than by template name.
+  const { query, setQuery, filter, active: searching } = useTextFilter<Template>(
+    (t) => [t.name, t.title, t.subtitle, TYPE_LABEL[t.promotionType] ?? t.promotionType,
+      ...(t.offers ?? []).map((o) => offerText(o))],
+  );
+  const shown = filter(rows);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -143,6 +154,14 @@ export default function AgencyPromotionTemplatesPage() {
         {admin && <Button variant="contained" startIcon={<AddIcon />} onClick={openNew}>New Template</Button>}
       </Stack>
 
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
+        <SearchField value={query} onChange={setQuery}
+          placeholder="Search template, title, type or offer" width={340} />
+        {searching && (
+          <Typography variant="caption" color="text.secondary">{shown.length} of {rows.length}</Typography>
+        )}
+      </Stack>
+
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
       {loadErr ? <LoadError what="promotion templates" error={loadErr} onRetry={load} /> : loading ? (
@@ -168,7 +187,10 @@ export default function AgencyPromotionTemplatesPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((t) => (
+              {shown.length === 0 && (
+                <NoMatchRow query={query} cols={5} what="template" onClear={() => setQuery('')} />
+              )}
+              {shown.map((t) => (
                 <TableRow key={t.id} hover>
                   <TableCell sx={{ fontWeight: 700 }}>{t.name}</TableCell>
                   <TableCell>{t.title}</TableCell>
@@ -290,6 +312,20 @@ export default function AgencyPromotionTemplatesPage() {
               <TextField fullWidth multiline minRows={4} size="small" label="Terms & Conditions"
                 value={form.terms ?? ''} onChange={(e) => setForm({ ...form, terms: e.target.value })}
                 helperText="Leave empty to use the company standard set" />
+            </Grid>
+            {/*
+              Files on the template (owner, 2026-10-02 — stage 2). A template has to exist before a
+              file can hang off it, so this appears once it is saved. Saying so beats an Attach
+              button that fails.
+            */}
+            <Grid item xs={12}>
+              {editing ? (
+                <Attachments entity="promotion_template" id={editing.id} label="Photos and files" dense />
+              ) : (
+                <Typography variant="caption" color="text.disabled">
+                  Save the template first, then reopen it to attach photos and files.
+                </Typography>
+              )}
             </Grid>
           </Grid>
         </DialogContent>

@@ -37,6 +37,8 @@ export interface AgencyPromotion {
   subtitle?: string | null;
   promotionType: string;
   customType?: string | null;
+  /** A6 — promotions do not stack unless this one is the deliberate exception. */
+  stackable?: boolean;
   startDate: string;
   endDate: string;
   status: PromotionStatus;

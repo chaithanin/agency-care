@@ -17,6 +17,7 @@ import { TableSkeleton } from '../Skeletons';
 import { usePagination } from '../../hooks/usePagination';
 import TablePager from '../TablePager';
 import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
+import { businessToday } from '../../utils/today';
 
 interface Agency { id: string; code: string; name: string }
 
@@ -94,7 +95,7 @@ function RecordDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
   const [agencies, setAgencies] = useState<Agency[]>([]);
   const [locations, setLocations] = useState<StockLocation[]>([]);
   const [items, setItems] = useState<OverviewItem[]>([]);
-  const [form, setForm] = useState({ agencyId: '', project: '', itemId: '', locationId: '', qty: '', receivedBy: '', deliveredBy: '', note: '', distributedAt: new Date().toISOString().slice(0, 10) });
+  const [form, setForm] = useState({ agencyId: '', project: '', itemId: '', locationId: '', qty: '', receivedBy: '', deliveredBy: '', note: '', distributedAt: businessToday() });
   const [files, setFiles] = useState<File[]>([]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);

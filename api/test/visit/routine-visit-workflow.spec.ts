@@ -196,12 +196,35 @@ describe('VisitWorkflowService.setNextAction() — due date required + cancellat
     expect(prisma.agencyActivityMark.upsert).not.toHaveBeenCalled();
   });
 
-  it('#visit-agency-redesign — a checked-OUT routine_visit plan completing Next Action finalizes status = done (§7B full completion)', async () => {
-    const prisma = prismaWith(plan({ checkin: { id: 'ci-1', checkOutAt: new Date('2026-08-14T05:00:00.000Z') } }));
+  /**
+   * §7B says the plan becomes Done "only when the ENTIRE 6-stage workflow completes". This test
+   * used to pass with a plan that had no Plan details, no Activity photo and no Report — because
+   * the old code finalised on `checked out && next action set` alone, which is not what §7B says
+   * and is not what the stepper shows. Both halves are asserted now, by OUTCOME rather than by
+   * which update call carried the field: the finishing decision moved out of this handler (see
+   * test/visit/terminal-status.spec.ts).
+   */
+  const fullyExecuted = {
+    checkin: { id: 'ci-1', checkOutAt: new Date('2026-08-14T05:00:00.000Z'), photos: [{ phase: 'activity' }] },
+    purpose: ['relationship_visit'], note: 'planning notes', checklist: { brochure: true },
+    report: { summary: 'what happened', conversation: 'result / next action' },
+    status: 'pending',
+  };
+  const statusWrites = (prisma: any) => prisma.visitPlan.update.mock.calls
+    .map((c: any[]) => c[0].data.status).filter(Boolean);
+
+  it('#visit-agency-redesign — a FULLY executed routine_visit plan is finalized as done (§7B full completion)', async () => {
+    const prisma = prismaWith(plan({ ...fullyExecuted, nextActionType: 'call_again' }));
     const svc = makeWorkflowService(prisma);
     await svc.setNextAction(MANAGER_USER, 'vp-1', 'call_again', '2026-09-01');
-    const data = prisma.visitPlan.update.mock.calls[0][0].data;
-    expect(data.status).toBe('done');
+    expect(statusWrites(prisma)).toContain('done');
+  });
+
+  it('a checked-OUT plan whose Report is still empty is NOT done — the badge would not say Completed either', async () => {
+    const prisma = prismaWith(plan({ ...fullyExecuted, report: null, nextActionType: 'call_again' }));
+    const svc = makeWorkflowService(prisma);
+    await svc.setNextAction(MANAGER_USER, 'vp-1', 'call_again', '2026-09-01');
+    expect(statusWrites(prisma)).not.toContain('done');
   });
 
   it('still uses the existing FollowUpTask mechanism (no duplicate task system introduced)', async () => {
@@ -382,10 +405,53 @@ describe('VisitService.updateStatus() — Complete/status bypass restricted for 
     await expect(svc.updateStatus(MGR, 'vp-1', { status: 'cancelled' } as any)).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('other templates keep the original, unrestricted updateStatus() behavior', async () => {
-    const prisma = prismaFor({ id: 'vp-1', workflowTemplate: 'onboarding', actionType: null, note: null });
+  /**
+   * FR07 (2026-10-13). This used to assert that "other templates keep the original, unrestricted
+   * behaviour" - and unrestricted meant a meeting could be marked `done` with nothing written
+   * about it, which is the plainest breach of "a meeting cannot become Completed until its required
+   * report is submitted". Only `done` is gated; cancelling and postponing are not completions.
+   */
+  function prismaForGate(plan: any, report: any, outcome: string | null = null) {
+    return {
+      visitPlan: {
+        findUnique: jest.fn().mockResolvedValue({ ...plan, outcome, report, checkin: null, workPhotos: [] }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      conversationLog: { count: jest.fn().mockResolvedValue(0) },
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+    } as any;
+  }
+  const onboarding = { id: 'vp-1', workflowTemplate: 'onboarding', actionType: null, note: null, nextActionType: null };
+
+  it('a report-gated template cannot be marked done with an empty report', async () => {
+    const svc = makeVisitService(prismaForGate(onboarding, null));
+    await expect(svc.updateStatus(MGR, 'vp-1', { status: 'done' } as any)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('and the refusal names the fields that are missing', async () => {
+    const svc = makeVisitService(prismaForGate(onboarding, null));
+    await svc.updateStatus(MGR, 'vp-1', { status: 'done' } as any).then(
+      () => { throw new Error('should have been refused'); },
+      (e: any) => {
+        expect(e.response.code).toBe('REPORT_INCOMPLETE');
+        expect(e.response.missing).toEqual(expect.arrayContaining(['Meeting Summary', 'Result (Outcome)', 'Next Action']));
+      },
+    );
+  });
+
+  it('it goes through once the report is complete', async () => {
+    const prisma = prismaForGate(
+      { ...onboarding, nextActionType: 'follow_up' },
+      { summary: 'Met the owner', conversation: 'Agreed next steps' },
+      'success',
+    );
     const svc = makeVisitService(prisma);
     await expect(svc.updateStatus(MGR, 'vp-1', { status: 'done' } as any)).resolves.toBeDefined();
+  });
+
+  it('cancelling is not a completion and is not held for a report', async () => {
+    const svc = makeVisitService(prismaForGate(onboarding, null));
+    await expect(svc.updateStatus(MGR, 'vp-1', { status: 'cancelled' } as any)).resolves.toBeDefined();
   });
 });
 
@@ -414,8 +480,27 @@ describe('VisitService.checkin() — status timing per template', () => {
     expect(prisma.visitPlan.update).not.toHaveBeenCalled();
   });
 
-  it('other templates: check-in still sets status=done (unchanged)', async () => {
-    const prisma = prismaForCheckin('onboarding');
+  /**
+   * FR07 (2026-10-13). This used to assert "check-in still sets status=done (unchanged)" for the
+   * other templates. Arriving is not the end of a meeting, and marking it Completed there meant the
+   * report could never be required of it afterwards. These four now stay live until their report is
+   * in; Call / Text is finalised by its own Next Action action.
+   */
+  it('a report-gated template: check-in does NOT complete the plan', async () => {
+    for (const tpl of ['onboarding', 'bring_customer', 'call_followup', 'training']) {
+      const prisma = prismaForCheckin(tpl);
+      const svc = makeVisitService(prisma);
+      await svc.checkin(SALES, 'vp-1', {} as any);
+      expect(prisma.visitPlan.update).not.toHaveBeenCalled();
+    }
+  });
+
+  it('Call / Text is left exactly as it was - check-in still completes it', async () => {
+    // Deliberately out of scope here. Its template has no Check-in stage, so this path is not part
+    // of the Call / Text flow, and the report is gated in `callTextNextAction`, the one action that
+    // can finish it. Pinned so the omission is a decision on the record rather than an oversight.
+
+    const prisma = prismaForCheckin('call_appointment');
     const svc = makeVisitService(prisma);
     await svc.checkin(SALES, 'vp-1', {} as any);
     expect(prisma.visitPlan.update).toHaveBeenCalledWith(expect.objectContaining({

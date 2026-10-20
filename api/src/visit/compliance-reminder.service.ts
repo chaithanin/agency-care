@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { VisitService } from './visit.service';
 import { notifEnabled } from '../notification/notif-enabled.util';
+import { CatchCron } from '../common/catch-cron';
 
 /**
  * Compliance reminders (เฟส 3) — แจ้งเตือนเรื่อง "ยังไม่สร้างแผนวันนี้" และ "report ค้าง"
@@ -64,6 +65,7 @@ export class ComplianceReminderService {
 
   // ── Rule 1 + Rule 4 (09:00) ──
   @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async morningSalesReminders() {
     if (!this.enabled) return;
     if (!(await notifEnabled(this.prisma, 'visit_no_plan'))) return;
@@ -85,6 +87,7 @@ export class ComplianceReminderService {
 
   // ── Rule 2 + Rule 3 (10:00) ──
   @Cron('0 10 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async escalateNoPlan() {
     if (!this.enabled) return;
     if (!(await notifEnabled(this.prisma, 'visit_escalate'))) return;
@@ -105,6 +108,7 @@ export class ComplianceReminderService {
 
   // ── Rule 5 (14:00) — report ค้างเกิน SLA แจ้ง Manager ──
   @Cron('0 14 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async slaPendingReports() {
     if (!this.enabled) return;
     if (!(await notifEnabled(this.prisma, 'visit_sla'))) return;

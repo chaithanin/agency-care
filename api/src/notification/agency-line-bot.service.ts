@@ -74,14 +74,14 @@ export class AgencyLineBotService {
       const link = `/agencies/${agency.id}`;
       if (sellers.length) {
         for (const s of sellers) {
-          if (s.userId) await this.notif.createInApp(s.userId, title, body, 'agency_contact_request', link).catch(() => {});
+          if (s.userId) await this.notif.createInAppFor('agency_contact_sales', s.userId, title, body, 'agency_contact_request', link).catch(() => {});
           const emp = await this.db.employee.findUnique({ where: { id: s.id }, select: { lineUserId: true } }).catch(() => null);
-          if (emp?.lineUserId) await this.line.pushText(emp.lineUserId, `📞 ${title}\n${body}`).catch(() => false);
+          if (emp?.lineUserId) await this.line.pushTextFor('agency_contact_sales', emp.lineUserId, `📞 ${title}\n${body}`).catch(() => false);
         }
       } else {
         // nobody assigned — tell the managers so the request isn't lost
         const managers = await this.db.user.findMany({ where: { isActive: true, role: { in: ['manager', 'admin', 'super_admin'] } }, select: { id: true } });
-        for (const m of managers) await this.notif.createInApp(m.id, title, `${body} No sales contact is assigned to this agency.`, 'agency_contact_request', link).catch(() => {});
+        for (const m of managers) await this.notif.createInAppFor('agency_contact_sales', m.id, title, `${body} No sales contact is assigned to this agency.`, 'agency_contact_request', link).catch(() => {});
       }
       this.logger.log(`Agency contact request → ${sellers.length || 'managers'} notified`);
     }

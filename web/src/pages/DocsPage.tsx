@@ -117,8 +117,21 @@ export default function DocsPage() {
     <Box p={3}>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
         <Box>
-          <Typography variant="h5" fontWeight={700}>Document Center</Typography>
-          <Typography variant="body2" color="text.secondary">SVA · SVR · MPA — {total} documents</Typography>
+          {/*
+            Renamed from "Document Center" under a menu item called "Documents" (FR24, 2026-10-12).
+            Nothing here is a document library: these are the three signed staff forms - Site Visit
+            Assignment, Site Visit Completion Report, Monthly Performance Acknowledgement. People
+            arriving from a menu item called Documents expected files, found an empty form builder,
+            and reported the page as broken. The subtitle now says what the page is and where files
+            actually live, because the name alone cannot carry that.
+          */}
+          <Typography variant="h5" fontWeight={700}>Signed Forms</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Site visit assignments, completion reports and monthly performance — {total} on file
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            Looking for an agency's or an employee's files? They are on that record's own Documents tab.
+          </Typography>
         </Box>
         <Box display="flex" gap={1}>
           <Button variant="outlined" size="small" color="secondary" onClick={() => navigate('/blueprint')} startIcon={<Hub />}>Company Blueprint</Button>
@@ -169,7 +182,7 @@ export default function DocsPage() {
           <TextField size="small" label="Year" type="number" value={filterYear}
             onChange={(e) => setFilterYear(e.target.value)} sx={{ width: 100 }} />
           <Button size="small" variant="contained" aria-label="Search documents" onClick={fetchList}><Search /></Button>
-          <ExportPdfButton tableId="docs-table" filename="documents" title="Documents" size="small" />
+          <ExportPdfButton tableId="docs-table" filename="signed-forms" title="Signed Forms" size="small" />
           <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh" onClick={() => { fetchList(); fetchDashboard(); }}><Refresh /></IconButton></Tooltip>
         </Box>
       </Paper>

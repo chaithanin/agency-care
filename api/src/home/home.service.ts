@@ -1,7 +1,20 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RequestUser } from '../common/current-user.decorator';
+import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
+import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rules';
+import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
+import { checkinGpsLabel, officeVisitPurposeLabel, photoUrls } from './feed.rules';
 
 const DAY = 86400000;
+
+/**
+ * Statuses that are NOT open work. `done` is finished; `cancelled` is a task somebody decided
+ * would not be done, which is the opposite of being late — counting it as overdue tells a manager
+ * to chase something that was called off.
+ */
+const OPEN_TASK_EXCLUDED: TaskStatus[] = ['done', 'cancelled'];
 
 @Injectable()
 export class HomeService {
@@ -173,21 +186,19 @@ export class HomeService {
       const agMap = new Map(ags.map((a) => [a.id, a.name]));
       const saleMap = new Map(sales.map((s) => [s.id, s.name]));
       const salePhoto = new Map(sales.map((s) => [s.id, s.photoUrl]));
-      const purposeLabel: Record<string, string> = {
-        walk_in: 'Walk-in', appointment: 'Appointment', payment: 'Payment',
-        document: 'Document', inspection: 'Follow-up', other: 'Other',
-      };
       for (const o of ovs as any[]) {
-        const photoCount = Array.isArray(o.photos) ? o.photos.length : 0;
+        const photos = photoUrls(o.photos);
         posts.push({
           id: `ov-${o.id}`, type: 'office_visit', occurredAt: o.visitAt,
           actor: o.saleId ? saleMap.get(o.saleId) : undefined,
           actorPhoto: o.saleId ? salePhoto.get(o.saleId) ?? null : null,
-          title: `Office visit · ${purposeLabel[o.purpose] ?? o.purpose}`,
+          title: `Office visit · ${officeVisitPurposeLabel(o.purpose) || '—'}`,
           customerName: o.customerName ?? (o.agencyId ? agMap.get(o.agencyId) : '') ?? '',
-          description: [o.agencyId ? agMap.get(o.agencyId) : null, o.note, photoCount ? `📷 ${photoCount} photos` : null].filter(Boolean).join(' · '),
+          // the photos themselves go in the feed now, so the description no longer counts them
+          description: [o.agencyId ? agMap.get(o.agencyId) : null, o.note].filter(Boolean).join(' · '),
           status: o.status,
-          photoCount,
+          photos,
+          photoCount: photos.length,
         });
       }
     }
@@ -232,9 +243,11 @@ export class HomeService {
         include: {
           employee: { select: { name: true, user: { select: { photoUrl: true } } } },
           visitPlan: { include: { agency: { select: { name: true } } } },
+          photos: { select: { url: true }, orderBy: { takenAt: 'asc' } },
         },
       }).catch(() => [] as any[]);
       for (const c of checkins as any[]) {
+        const photos = photoUrls(c.photos);
         posts.push({
           id: `ci-${c.id}`, type: 'visit', occurredAt: c.checkinAt,
           actor: c.employee?.name,
@@ -243,6 +256,8 @@ export class HomeService {
           customerName: c.visitPlan?.agency?.name ?? '',
           description: `${c.distanceMeters ?? '?'} m · ${c.gpsStatus ?? ''}`,
           status: 'done',
+          photos,
+          photoCount: photos.length,
         });
       }
     }
@@ -356,7 +371,183 @@ export class HomeService {
   }
 
   /** Team dashboard — per-staff Lead/Prospect/Customer + ongoing activity/task/deal/chat/quotation/salesorder + overdue summary. */
-  async team(params: { teamId?: string; role?: string }) {
+  /**
+   * Per-team metrics for the Teams page (AC-08).
+   *
+   * Everything is attributed through the team's MEMBERS, because that is the only link a team has
+   * to any of this - `Team.members` is the relation, and agencies, visits, tasks and deals all hang
+   * off an employee, not off a team.
+   *
+   * `unitsSold` uses the same definition as everywhere else - won stages only, rentals excluded -
+   * and says so, through the same rules module FR16 reads. Two definitions of "units sold" is how
+   * this page and the agency page end up disagreeing, which is exactly what AC-08's acceptance
+   * measures: "displayed totals match the underlying records for the same filters/date range".
+   *
+   * The range is half-open: `gte: from` and `lt: endOfDayExclusive(to)`. A `lte: midnight` against
+   * a timestamp column drops the last day of the range, and this project has already been bitten by
+   * that - see common/day-range.ts.
+   */
+  async teamsOverview(user: RequestUser, params: { from?: string; to?: string } = {}) {
+    if (!canViewTeamsOverview(user?.role)) {
+      throw new ForbiddenException('Only an Admin can view the Teams overview');
+    }
+    const from = parseDayUTC(params.from);
+    const toExclusive = endOfDayExclusive(params.to);
+    const within = (field: string) =>
+      from || toExclusive
+        ? { [field]: { ...(from ? { gte: from } : {}), ...(toExclusive ? { lt: toExclusive } : {}) } }
+        : {};
+
+    const [teams, members, wonStages] = await Promise.all([
+      this.prisma.team.findMany({
+        where: { isActive: true },
+        select: { id: true, code: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.employee.findMany({
+        where: { isActive: true },
+        select: { id: true, userId: true, teamId: true },
+      }),
+      this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })
+        .then((r) => r.map((x) => x.key))
+        .catch(() => [] as string[]),
+    ]);
+
+    const empIds = members.map((m) => m.id);
+    const userIds = members.map((m) => m.userId).filter(Boolean) as string[];
+    if (!empIds.length) {
+      const rows = rollUpTeams(teams, members, {});
+      return { rows, totals: totalsOf(rows), soldUnitsDefinition: SOLD_UNITS_DEFINITION, period: describePeriod(params.from, params.to) };
+    }
+
+    const [assignments, visits, appts, tasksPending, tasksDone, deals] = await Promise.all([
+      this.prisma.agencyAssignment.findMany({
+        where: { employeeId: { in: empIds }, isActive: true },
+        select: { employeeId: true, agencyId: true },
+      }),
+      this.prisma.visitPlan.groupBy({
+        by: ['employeeId'],
+        where: { employeeId: { in: empIds }, status: 'done', ...within('planDate') },
+        _count: { _all: true },
+      }),
+      this.prisma.appointment.groupBy({
+        by: ['saleId'],
+        where: { saleId: { in: userIds }, deletedAt: null, ...within('apptDate') },
+        _count: { _all: true },
+      }),
+      this.prisma.task.groupBy({
+        by: ['assignedToId'],
+        where: { assignedToId: { in: empIds }, status: { not: 'done' }, ...within('createdAt') },
+        _count: { _all: true },
+      }),
+      this.prisma.task.groupBy({
+        by: ['assignedToId'],
+        where: { assignedToId: { in: empIds }, status: 'done', ...within('createdAt') },
+        _count: { _all: true },
+      }),
+      // Deals are attributed by the agency's assigned seller, because a booking carries an agency,
+      // not an employee. One query, grouped in memory, rather than one per team.
+      this.prisma.booking.findMany({
+        where: { deletedAt: null, agencyId: { not: null }, ...within('createdAt') },
+        select: { agencyId: true, status: true, unitCount: true, dealType: true },
+      }),
+    ]);
+
+    const agenciesByEmployee = new Map<string, Set<string>>();
+    const employeesByAgency = new Map<string, string[]>();
+    for (const a of assignments) {
+      if (!agenciesByEmployee.has(a.employeeId)) agenciesByEmployee.set(a.employeeId, new Set());
+      agenciesByEmployee.get(a.employeeId)!.add(a.agencyId);
+      const list = employeesByAgency.get(a.agencyId) ?? [];
+      list.push(a.employeeId);
+      employeesByAgency.set(a.agencyId, list);
+    }
+
+    const unitsSoldByEmployee = new Map<string, number>();
+    const unitsHoldingByEmployee = new Map<string, number>();
+    for (const d of deals) {
+      if (!d.agencyId) continue;
+      // A2 - a rental is not a sold unit. Same rule as everywhere else.
+      if (d.dealType === 'rental') continue;
+      const owners = employeesByAgency.get(d.agencyId) ?? [];
+      if (!owners.length) continue;
+      const units = d.unitCount ?? 1;
+      const target = wonStages.includes(d.status)
+        ? unitsSoldByEmployee
+        : d.status === 'holding_reservation' ? unitsHoldingByEmployee : null;
+      if (!target) continue;
+      /**
+       * An agency with two assigned sellers would otherwise count its units twice. The deal is
+       * credited to ONE of them - the first assignment - so the team total equals the real number
+       * of units. Attributing it to both would double a figure people compare against Mango.
+       */
+      const owner = owners[0];
+      target.set(owner, (target.get(owner) ?? 0) + units);
+    }
+
+    const num = (rows: { _count: { _all: number } }[], key: string) =>
+      new Map(rows.map((r) => [String((r as unknown as Record<string, unknown>)[key] ?? ''), r._count._all]));
+
+    const rows = rollUpTeams(teams, members, {
+      agenciesByEmployee,
+      agencyVisitsByEmployee: num(visits, 'employeeId'),
+      officeVisitsByUser: num(appts, 'saleId'),
+      tasksPendingByEmployee: num(tasksPending, 'assignedToId'),
+      tasksCompletedByEmployee: num(tasksDone, 'assignedToId'),
+      unitsSoldByEmployee,
+      unitsHoldingByEmployee,
+      planByEmployee: await this.teamPlanTargets(empIds, params),
+    });
+
+    return {
+      rows,
+      totals: totalsOf(rows),
+      soldUnitsDefinition: SOLD_UNITS_DEFINITION,
+      period: describePeriod(params.from, params.to),
+    };
+  }
+
+  /** Monthly plan targets for the months the range touches. No range = the current month. */
+  private async teamPlanTargets(empIds: string[], params: { from?: string; to?: string }) {
+    const start = params.from ? new Date(params.from) : new Date();
+    const end = params.to ? new Date(params.to) : start;
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return new Map();
+    const plans = await this.prisma.monthlyPlan.findMany({
+      where: {
+        employeeId: { in: empIds },
+        OR: [{
+          year: { gte: start.getUTCFullYear(), lte: end.getUTCFullYear() },
+        }],
+      },
+      select: { employeeId: true, year: true, month: true, visitTarget: true, workDayTarget: true, newAgencyTarget: true },
+    }).catch(() => [] as { employeeId: string; year: number; month: number; visitTarget: number; workDayTarget: number; newAgencyTarget: number }[]);
+
+    const inRange = (y: number, m: number) => {
+      const d = Date.UTC(y, m - 1, 1);
+      return d >= Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1)
+        && d <= Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1);
+    };
+    const out = new Map<string, { visitTarget: number; workDayTarget: number; newAgencyTarget: number }>();
+    for (const pl of plans) {
+      if (!inRange(pl.year, pl.month)) continue;
+      const cur = out.get(pl.employeeId) ?? { visitTarget: 0, workDayTarget: 0, newAgencyTarget: 0 };
+      cur.visitTarget += pl.visitTarget;
+      cur.workDayTarget += pl.workDayTarget;
+      cur.newAgencyTarget += pl.newAgencyTarget;
+      out.set(pl.employeeId, cur);
+    }
+    return out;
+  }
+
+  async team(user: RequestUser, params: { teamId?: string; role?: string }) {
+    /**
+     * AC-08 - this had NO role requirement at all, so any signed-in account could read every
+     * employee's lead, task, activity and deal counts by calling it directly. The page gated itself
+     * in the browser only, which the change request says is not enough.
+     */
+    if (!canViewTeamsOverview(user?.role)) {
+      throw new ForbiddenException('Only an Admin can view the Teams page');
+    }
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const employees = await this.prisma.employee.findMany({
       where: { isActive: true, ...(params.teamId ? { teamId: params.teamId } : {}) },
@@ -365,12 +556,33 @@ export class HomeService {
     });
     const empByUser = new Map(employees.filter((e) => e.userId).map((e) => [e.userId as string, e.id]));
 
-    const [leads, tasks, overdueTasks, plans, records] = await Promise.all([
+    const [leads, tasks, overdueTasks, plans, overduePlans, records, openStages] = await Promise.all([
       this.prisma.customerLead.findMany({ select: { ownerIds: true, primaryType: true } }),
-      this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { not: 'done' } }, _count: { _all: true } }),
-      this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { not: 'done' }, dueDate: { lt: today } }, _count: { _all: true } }),
+      this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { notIn: OPEN_TASK_EXCLUDED } }, _count: { _all: true } }),
+      /**
+       * A CANCELLED task is not overdue — somebody decided it would not be done, which is the
+       * opposite of it being late. `not: 'done'` counted them, and 21 of the 593 this answered
+       * on 20 October were cancelled.
+       */
+      this.prisma.task.groupBy({
+        by: ['assignedToId'],
+        where: { status: { notIn: OPEN_TASK_EXCLUDED }, dueDate: { lt: today } },
+        _count: { _all: true },
+      }),
       this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { status: 'pending' }, _count: { _all: true } }),
+      /**
+       * Overdue activity: a visit still marked pending on a day that has passed. The tile for this
+       * had been reading 0 since it was written — `overdueActivity` was initialised and never
+       * added to — while production held 830 of them.
+       */
+      this.prisma.visitPlan.groupBy({
+        by: ['employeeId'],
+        where: { status: 'pending', planDate: { lt: today } },
+        _count: { _all: true },
+      }),
       this.prisma.customerRecord.findMany({ select: { kind: true, createdById: true, status: true } }),
+      // a deal is open while its stage is neither won nor lost - the same test createDeal uses
+      this.prisma.dealStage.findMany({ where: { isWon: false, isLost: false }, select: { key: true } }),
     ]);
 
     const init = () => ({ lead: 0, prospect: 0, customer: 0, activity: 0, task: 0, deal: 0, chat: 0, quotation: 0, salesOrder: 0, overdueTask: 0, overdueActivity: 0, overdueDeal: 0 });
@@ -379,6 +591,25 @@ export class HomeService {
     for (const t of tasks) { const m = map.get(t.assignedToId); if (m) m.task += t._count._all; }
     for (const t of overdueTasks) { const m = map.get(t.assignedToId); if (m) m.overdueTask += t._count._all; }
     for (const p of plans) { const m = map.get(p.employeeId); if (m) m.activity += p._count._all; }
+    for (const p of overduePlans) { const m = map.get(p.employeeId); if (m) m.overdueActivity += p._count._all; }
+
+    const overdueDeals = openStages.length
+      ? await this.prisma.booking.groupBy({
+        by: ['saleId'],
+        where: {
+          deletedAt: null,
+          status: { in: openStages.map((s) => s.key) },
+          nextFollowUpAt: { lt: today },
+        },
+        _count: { _all: true },
+      })
+      : [];
+    // a Booking names its seller by USER id; this page is keyed by employee
+    for (const d of overdueDeals) {
+      const eid = d.saleId ? empByUser.get(d.saleId) : undefined;
+      const m = eid ? map.get(eid) : undefined;
+      if (m) m.overdueDeal += d._count._all;
+    }
     for (const r of records) { const eid = r.createdById ? empByUser.get(r.createdById) : undefined; const m = eid ? map.get(eid) : undefined; if (!m) continue; if (r.kind === 'deal') m.deal++; else if (r.kind === 'conversation') m.chat++; else if (r.kind === 'quotation') m.quotation++; else if (r.kind === 'sales_order') m.salesOrder++; }
 
     let rows = employees.map((e) => ({ id: e.id, name: e.name, code: e.code, position: e.position, photoUrl: e.user?.photoUrl ?? null, ...map.get(e.id)! }));
@@ -388,7 +619,20 @@ export class HomeService {
       prospectPendingDeal: rows.reduce((s, r) => s + r.prospect, 0),
       overdueActivity: rows.reduce((s, r) => s + r.overdueActivity, 0),
       overdueTask: rows.reduce((s, r) => s + r.overdueTask, 0),
+      /**
+       * An open deal whose FOLLOW-UP date has passed (owner, 20 October).
+       *
+       * The question was which date makes a deal overdue. The answer given was "the expected
+       * close date" — and the deals board has no such field: a Booking carries `nextFollowUpAt`
+       * and `expireDate` and nothing else. The only `expectedCloseDate` in the database belongs
+       * to the 1,252 deals imported from Venio, 1,250 of which are already past it, and to
+       * `CustomerRecord`, which holds exactly one deal in the whole system.
+       *
+       * So the owner chose the follow-up date as the stand-in, and the tile says which date it
+       * counted — a figure people act on has to carry its basis, the way the sold-units tiles do.
+       */
       overdueDeal: rows.reduce((s, r) => s + r.overdueDeal, 0),
+      overdueDealBasis: 'follow-up date',
     };
     return { summary, rows };
   }
@@ -524,6 +768,214 @@ export class HomeService {
         });
         return n && { kind: 'announcement', title: n.title, occurredAt: n.createdAt, link: '/news',
           context: { Priority: n.priority ?? '—', ...((n.summary || n.content) ? { Message: (n.summary || n.content) as string } : {}) } };
+      },
+      ov: async () => {
+        const o = await this.prisma.officeVisit.findUnique({
+          where: { id },
+          select: { visitNo: true, visitAt: true, purpose: true, customerName: true, customerPhone: true,
+            location: true, locationDetail: true, note: true, result: true, nextAction: true, nextVisitDate: true,
+            status: true, photos: true, customerKind: true, broughtCustomer: true, meetingMode: true,
+            agencyId: true, saleId: true },
+        });
+        if (!o) return null;
+        // OfficeVisit keeps ids, not relations — resolve the names the same way the feed does
+        const [ovAgency, ovSale] = await Promise.all([
+          o.agencyId ? this.prisma.agency.findUnique({ where: { id: o.agencyId }, select: { name: true, code: true } }).catch(() => null) : null,
+          o.saleId ? this.prisma.user.findUnique({ where: { id: o.saleId }, select: { name: true, photoUrl: true } }).catch(() => null) : null,
+        ]);
+        const ovPhotos = photoUrls(o.photos);
+        return {
+          kind: 'office_visit',
+          photos: ovPhotos,
+          title: `Office visit · ${officeVisitPurposeLabel(o.purpose) || '—'}`,
+          actor: ovSale?.name,
+          actorPhoto: ovSale?.photoUrl ?? null,
+          occurredAt: o.visitAt,
+          link: '/office-visits',
+          context: {
+            ...(o.visitNo ? { 'Visit no.': o.visitNo } : {}),
+            Customer: o.customerName ?? '—',
+            ...(o.customerPhone ? { Phone: o.customerPhone } : {}),
+            Agency: ovAgency?.name ?? '—',
+            ...(ovAgency?.code ? { 'Agency code': ovAgency.code } : {}),
+            Sales: ovSale?.name ?? '—',
+            Status: o.status ?? '—',
+            Where: [o.location, o.locationDetail].filter(Boolean).join(' · ') || '—',
+            ...(o.meetingMode ? { 'Meeting mode': o.meetingMode } : {}),
+            ...(o.customerKind ? { 'Customer kind': o.customerKind } : {}),
+            ...(o.broughtCustomer ? { 'Brought customer': o.broughtCustomer } : {}),
+            ...(o.note ? { Note: o.note } : {}),
+            ...(o.result ? { Result: o.result } : {}),
+            ...(o.nextAction ? { 'Next action': o.nextAction } : {}),
+            ...(o.nextVisitDate ? { 'Next visit': o.nextVisitDate.toISOString().slice(0, 10) } : {}),
+            Photos: ovPhotos.length ? String(ovPhotos.length) : 'None',
+          },
+        };
+      },
+      ci: async () => {
+        const c = await this.prisma.visitCheckin.findUnique({
+          where: { id },
+          select: { checkinAt: true, checkOutAt: true, durationMinutes: true, distanceMeters: true,
+            withinRadius: true, gpsStatus: true, isMockGps: true,
+            contactName: true, contactPosition: true, contactPhone: true,
+            employee: { select: { name: true, user: { select: { photoUrl: true } } } },
+            visitPlan: { select: { planDate: true, status: true, actionType: true,
+              agency: { select: { name: true, code: true } } } },
+            photos: { select: { url: true }, orderBy: { takenAt: 'asc' } } },
+        });
+        if (!c) return null;
+        return {
+          kind: 'checkin',
+          photos: photoUrls(c.photos),
+          title: 'Site Visit check-in',
+          actor: c.employee?.name,
+          actorPhoto: c.employee?.user?.photoUrl ?? null,
+          occurredAt: c.checkinAt,
+          link: '/plans',
+          context: {
+            Agency: c.visitPlan?.agency?.name ?? '—',
+            ...(c.visitPlan?.agency?.code ? { 'Agency code': c.visitPlan.agency.code } : {}),
+            'Checked in by': c.employee?.name ?? '—',
+            GPS: checkinGpsLabel(c.gpsStatus, c.withinRadius),
+            Distance: c.distanceMeters == null ? '—' : `${c.distanceMeters} m`,
+            ...(c.isMockGps ? { Warning: 'Mock GPS was detected on this check-in' } : {}),
+            ...(c.checkOutAt ? { 'Checked out': c.checkOutAt.toISOString() } : {}),
+            ...(c.durationMinutes == null ? {} : { Duration: `${c.durationMinutes} min` }),
+            ...(c.contactName ? { 'Met with': [c.contactName, c.contactPosition].filter(Boolean).join(' · ') } : {}),
+            ...(c.contactPhone ? { 'Contact phone': c.contactPhone } : {}),
+            ...(c.visitPlan?.planDate ? { 'Plan date': c.visitPlan.planDate.toISOString().slice(0, 10) } : {}),
+            ...(c.visitPlan?.status ? { 'Plan status': c.visitPlan.status } : {}),
+            ...(c.visitPlan?.actionType ? { Type: c.visitPlan.actionType } : {}),
+          },
+        };
+      },
+      vr: async () => {
+        const r = await this.prisma.visitReport.findUnique({
+          where: { id },
+          select: { createdAt: true, summary: true, conversation: true, problems: true, actionPlan: true,
+            recipientName: true, interestLevel: true, newLeads: true, nextVisitDate: true,
+            purposes: true, visitType: true,
+            visitPlan: { select: { planDate: true, status: true,
+              agency: { select: { name: true, code: true } },
+              employee: { select: { name: true, user: { select: { photoUrl: true } } } } } } },
+        });
+        if (!r) return null;
+        const purposes = Array.isArray(r.purposes) ? r.purposes.filter(Boolean).join(' · ') : '';
+        return {
+          kind: 'visit_report',
+          title: 'Site Visit report',
+          actor: r.visitPlan?.employee?.name,
+          actorPhoto: r.visitPlan?.employee?.user?.photoUrl ?? null,
+          occurredAt: r.createdAt,
+          link: '/plans',
+          context: {
+            Agency: r.visitPlan?.agency?.name ?? '—',
+            ...(r.visitPlan?.agency?.code ? { 'Agency code': r.visitPlan.agency.code } : {}),
+            Reported: r.visitPlan?.employee?.name ?? '—',
+            ...(r.visitPlan?.planDate ? { 'Plan date': r.visitPlan.planDate.toISOString().slice(0, 10) } : {}),
+            ...(r.visitType ? { Type: r.visitType } : {}),
+            ...(purposes ? { Purposes: purposes } : {}),
+            ...(r.recipientName ? { 'Met with': r.recipientName } : {}),
+            ...(r.interestLevel ? { 'Interest level': r.interestLevel } : {}),
+            ...(r.summary ? { Summary: r.summary } : {}),
+            ...(r.conversation ? { Conversation: r.conversation } : {}),
+            ...(r.problems ? { Problems: r.problems } : {}),
+            ...(r.actionPlan ? { 'Action plan': r.actionPlan } : {}),
+            ...(r.newLeads ? { 'New leads': String(r.newLeads) } : {}),
+            ...(r.nextVisitDate ? { 'Next visit': r.nextVisitDate.toISOString().slice(0, 10) } : {}),
+          },
+        };
+      },
+      bk: async () => {
+        const b = await this.prisma.booking.findUnique({
+          where: { id },
+          select: { bookingNo: true, status: true, funnelStage: true, createdAt: true, bookingDate: true,
+            projectName: true, building: true, floor: true, unit: true, roomType: true,
+            sellingPrice: true, bookingFee: true, deposit: true, paymentMethod: true,
+            customerName: true, customerPhone: true, dealType: true, dealName: true, note: true,
+            lostReason: true, nextFollowUpAt: true, contractNo: true, contractDate: true,
+            agencyId: true, saleId: true, closerId: true },
+        });
+        if (!b) return null;
+        // Booking keeps ids, not relations — same resolve-by-id the feed does
+        const bkUserIds = [b.saleId, b.closerId].filter(Boolean) as string[];
+        const [bkAgency, bkUsers] = await Promise.all([
+          b.agencyId ? this.prisma.agency.findUnique({ where: { id: b.agencyId }, select: { name: true, code: true } }).catch(() => null) : null,
+          bkUserIds.length ? this.prisma.user.findMany({ where: { id: { in: bkUserIds } }, select: { id: true, name: true, photoUrl: true } }).catch(() => []) : [],
+        ]);
+        const bkUserList = bkUsers as { id: string; name: string; photoUrl: string | null }[];
+        const bkName = new Map(bkUserList.map((u) => [u.id, u.name]));
+        const bkSale = b.saleId ? bkUserList.find((u) => u.id === b.saleId) : undefined;
+        const money = (v: unknown) => (v == null ? null : `THB ${Number(v).toLocaleString()}`);
+        return {
+          kind: 'booking',
+          title: `Booking · ${b.status}`,
+          actor: bkSale?.name,
+          actorPhoto: bkSale?.photoUrl ?? null,
+          occurredAt: b.createdAt,
+          link: '/deals',
+          context: {
+            ...(b.bookingNo ? { 'Booking no.': b.bookingNo } : {}),
+            ...(b.dealName ? { Deal: b.dealName } : {}),
+            Status: b.status ?? '—',
+            ...(b.funnelStage ? { Stage: b.funnelStage } : {}),
+            ...(b.dealType ? { 'Deal type': b.dealType } : {}),
+            Agency: bkAgency?.name ?? '—',
+            ...(bkAgency?.code ? { 'Agency code': bkAgency.code } : {}),
+            Sales: (b.saleId ? bkName.get(b.saleId) : null) ?? '—',
+            ...(b.closerId && bkName.get(b.closerId) ? { Closer: bkName.get(b.closerId) as string } : {}),
+            Customer: b.customerName ?? '—',
+            ...(b.customerPhone ? { Phone: b.customerPhone } : {}),
+            Unit: [b.projectName, b.building, b.floor, b.unit, b.roomType].filter(Boolean).join(' · ') || '—',
+            ...(money(b.sellingPrice) ? { 'Selling price': money(b.sellingPrice) as string } : {}),
+            ...(money(b.bookingFee) ? { 'Booking fee': money(b.bookingFee) as string } : {}),
+            ...(money(b.deposit) ? { Deposit: money(b.deposit) as string } : {}),
+            ...(b.paymentMethod ? { 'Payment method': b.paymentMethod } : {}),
+            ...(b.bookingDate ? { 'Booking date': b.bookingDate.toISOString().slice(0, 10) } : {}),
+            ...(b.contractNo ? { 'Contract no.': b.contractNo } : {}),
+            ...(b.contractDate ? { 'Contract date': b.contractDate.toISOString().slice(0, 10) } : {}),
+            ...(b.nextFollowUpAt ? { 'Next follow-up': b.nextFollowUpAt.toISOString().slice(0, 10) } : {}),
+            ...(b.lostReason ? { 'Lost reason': b.lostReason } : {}),
+            ...(b.note ? { Note: b.note } : {}),
+          },
+        };
+      },
+      dep: async () => {
+        const d = await this.prisma.agencyDeposit.findUnique({
+          where: { id },
+          select: { createdAt: true, depositAmount: true, depositCurrency: true, depositDate: true,
+            depositStatus: true, paymentMethod: true, bankAccount: true, transferReference: true,
+            refundAmount: true, refundDate: true, refundReason: true, agreementNo: true, releasedAt: true,
+            lastFollowupDate: true, attachments: true,
+            lead: { select: { agencyName: true, contactPerson: true, phone: true } } },
+        });
+        if (!d) return null;
+        const cur = d.depositCurrency ?? 'THB';
+        const files = Array.isArray(d.attachments) ? d.attachments.length : 0;
+        return {
+          kind: 'deposit',
+          title: `Deposit · ${d.depositStatus}`,
+          occurredAt: d.createdAt,
+          link: '/deposits',
+          context: {
+            Agency: d.lead?.agencyName ?? '—',
+            ...(d.lead?.contactPerson ? { Contact: d.lead.contactPerson } : {}),
+            ...(d.lead?.phone ? { Phone: d.lead.phone } : {}),
+            Status: d.depositStatus ?? '—',
+            Amount: `${cur} ${Number(d.depositAmount).toLocaleString()}`,
+            ...(d.depositDate ? { 'Deposit date': d.depositDate.toISOString().slice(0, 10) } : {}),
+            ...(d.paymentMethod ? { 'Payment method': d.paymentMethod } : {}),
+            ...(d.bankAccount ? { 'Bank account': d.bankAccount } : {}),
+            ...(d.transferReference ? { Reference: d.transferReference } : {}),
+            ...(d.agreementNo ? { 'Agreement no.': d.agreementNo } : {}),
+            ...(d.refundAmount == null ? {} : { Refunded: `${cur} ${Number(d.refundAmount).toLocaleString()}` }),
+            ...(d.refundDate ? { 'Refund date': d.refundDate.toISOString().slice(0, 10) } : {}),
+            ...(d.refundReason ? { 'Refund reason': d.refundReason } : {}),
+            ...(d.releasedAt ? { Released: d.releasedAt.toISOString().slice(0, 10) } : {}),
+            ...(d.lastFollowupDate ? { 'Last follow-up': d.lastFollowupDate.toISOString().slice(0, 10) } : {}),
+            Attachments: String(files),
+          },
+        };
       },
     };
     const found = await loaders[prefix]?.().catch(() => null);

@@ -3,13 +3,12 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { buildCertificatePdf } from './certificate';
 import {
-  QuestionInput, SOURCE_TYPES, checkQuestions, grade, isPassingScore, toClientQuestion,
+  QuestionInput, SOURCE_TYPES, canOwnContent, checkQuestions, grade, isPassingScore, mustBeTrained, toClientQuestion,
 } from './training.rules';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { attemptEvent, recipients, refKey } from '../notification-outbox/emit.rules';
 
 interface Actor { userId: string; role?: string; employeeId?: string }
-const isManager = (a: Actor) => ['super_admin', 'admin', 'manager'].includes(a.role ?? '');
 
 @Injectable()
 export class TrainingTestService {
@@ -17,6 +16,70 @@ export class TrainingTestService {
 
   actorOf(user: { id: string; role?: string; employeeId?: string }): Actor {
     return { userId: user.id, role: user.role, employeeId: user.employeeId };
+  }
+
+  /**
+   * The content belongs to whoever is above Sales and Closer (owner, 2026-10-07).
+   *
+   * Rank lives in two places here and they disagree, so the POSITION is looked up rather than
+   * inferred from the role: a department head can hold role `sales` and would otherwise be refused
+   * their own material. A failed lookup refuses rather than waves through — this gate decides who
+   * may edit an answer key.
+   */
+  private async assertContentOwner(actor: Actor, what: string): Promise<void> {
+    let position: string | null = null;
+    if (actor.employeeId) {
+      const emp = await this.prisma.employee.findUnique({
+        where: { id: actor.employeeId }, select: { position: true },
+      }).catch(() => null);
+      position = emp?.position ?? null;
+    }
+    if (!canOwnContent({ role: actor.role, position })) {
+      throw new ForbiddenException(`Only a manager, or someone above Sales and Closer, can ${what}`);
+    }
+  }
+
+  /**
+   * Who still owes which course — the other half of the owner's answer.
+   *
+   * "Sales and Closer must be trained" is a rule about POSITIONS, so it cannot be answered by the
+   * assignment table alone: an assignment is something a manager remembered to create, and the
+   * people nobody remembered are exactly the ones this report exists to find. It compares the
+   * active courses against everyone currently holding a trained position, and counts a course as
+   * settled only on a PASSING attempt — a failed attempt is not training done.
+   *
+   * Read-only, and open to the same people who own the content.
+   */
+  async outstanding(actor: Actor) {
+    await this.assertContentOwner(actor, 'see who still owes training');
+    const [courses, staff] = await Promise.all([
+      this.prisma.trainingCourse.findMany({
+        where: { isActive: true }, select: { id: true, title: true }, orderBy: { title: 'asc' },
+      }),
+      this.prisma.employee.findMany({
+        where: { isActive: true },
+        select: { id: true, name: true, code: true, position: true },
+        orderBy: { code: 'asc' },
+      }),
+    ]);
+    const mustTrain = staff.filter((e) => mustBeTrained(e.position));
+    if (!courses.length || !mustTrain.length) {
+      return { courses: courses.length, people: mustTrain.length, rows: [], note: 'Nothing outstanding.' };
+    }
+    const passes = await this.prisma.trainingAttempt.findMany({
+      where: { passed: true, employeeId: { in: mustTrain.map((e) => e.id) } },
+      select: { courseId: true, employeeId: true },
+    });
+    const passed = new Set(passes.map((p) => `${p.courseId}|${p.employeeId}`));
+    const rows = mustTrain.map((e) => {
+      const missing = courses.filter((c) => !passed.has(`${c.id}|${e.id}`));
+      return {
+        employeeId: e.id, name: e.name, code: e.code, position: e.position,
+        done: courses.length - missing.length, total: courses.length,
+        missing: missing.map((c) => ({ id: c.id, title: c.title })),
+      };
+    }).filter((r) => r.missing.length > 0);
+    return { courses: courses.length, people: mustTrain.length, rows };
   }
 
   // ── courses ──────────────────────────────────────────────────
@@ -37,7 +100,7 @@ export class TrainingTestService {
 
   /** Full course incl. answer key — managers only, for editing. */
   async courseForEditor(actor: Actor, courseId: string) {
-    if (!isManager(actor)) throw new ForbiddenException('Only an admin or manager can edit courses');
+    await this.assertContentOwner(actor, 'edit courses');
     const course = await this.prisma.trainingCourse.findUnique({ where: { id: courseId } });
     if (!course) throw new NotFoundException('Course not found');
     const questions = await this.prisma.trainingQuestion.findMany({ where: { courseId, version: course.version }, orderBy: { sortOrder: 'asc' } });
@@ -45,7 +108,7 @@ export class TrainingTestService {
   }
 
   async createCourse(actor: Actor, dto: { title: string; sourceType: string; sourceRef?: string; material: string; passingScore?: number; questions: QuestionInput[] }) {
-    if (!isManager(actor)) throw new ForbiddenException('Only an admin or manager can create courses');
+    await this.assertContentOwner(actor, 'create courses');
     if (!dto.title?.trim()) throw new BadRequestException('Title is required');
     if (!SOURCE_TYPES.includes(dto.sourceType as never)) throw new BadRequestException('Unknown source type');
     if (!dto.material?.trim()) throw new BadRequestException('Learning material is required');
@@ -68,7 +131,7 @@ export class TrainingTestService {
    * stay, so past attempts still reference the exact content they were tested on.
    */
   async updateCourse(actor: Actor, courseId: string, dto: { title?: string; sourceRef?: string; material?: string; passingScore?: number; questions?: QuestionInput[] }) {
-    if (!isManager(actor)) throw new ForbiddenException('Only an admin or manager can edit courses');
+    await this.assertContentOwner(actor, 'edit courses');
     const course = await this.prisma.trainingCourse.findUnique({ where: { id: courseId } });
     if (!course) throw new NotFoundException('Course not found');
     if (dto.passingScore !== undefined && !isPassingScore(dto.passingScore)) throw new BadRequestException('Passing score must be 1–100');
@@ -121,7 +184,7 @@ export class TrainingTestService {
   }
 
   async assign(actor: Actor, courseId: string, employeeIds: string[], dueDate?: string) {
-    if (!isManager(actor)) throw new ForbiddenException('Only an admin or manager can assign courses');
+    await this.assertContentOwner(actor, 'assign courses');
     const assigned: string[] = [];
     for (const employeeId of employeeIds) {
       await this.prisma.trainingAssignment.upsert({

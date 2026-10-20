@@ -322,7 +322,34 @@ export class PrService {
         data: { prId, userId, action: 'comment', note: message.slice(0, 100) },
       }),
     ]);
+    // FR08 "notify on ... replies". A comment on a PR used to reach nobody: it was written into
+    // the thread and the activity log, and whoever needed to read it had to happen to open the
+    // PR again. The requester, the responsible person and the approver hear about it; the person
+    // who wrote it does not.
+    await this.notifyComment(prId, userId, message).catch(() => {});
     return comment;
+  }
+
+  private async notifyComment(prId: string, actorUserId: string, message: string) {
+    const pr = await this.prisma.purchaseRequest.findUnique({
+      where: { id: prId },
+      select: { id: true, prNumber: true, title: true, createdById: true, responsibleId: true, approverId: true },
+    });
+    if (!pr) return;
+    const to = recipients(
+      [pr.createdById, pr.approverId, ...(await this.outbox.userIdsForEmployees([pr.responsibleId]))].filter(Boolean) as string[],
+      actorUserId,
+    );
+    if (!to.length) return;
+    await this.outbox.emit('pr_comment', to, {
+      // The comment's own moment, so a second comment is a second notification while a retry of
+      // the same one is not.
+      refId: refKey(pr.id, 'comment', Date.now()),
+      link: `/pr/${pr.id}`,
+      title: `New comment on PR ${pr.prNumber}`,
+      body: `${pr.title}
+${message.slice(0, 200)}`,
+    });
   }
 
   async toggleChecklist(prId: string, checklistId: string, userId: string, isDone: boolean) {

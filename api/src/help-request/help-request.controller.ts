@@ -6,6 +6,7 @@ import { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { HelpRequestService, HELP_CATEGORIES, HELP_PRIORITIES, HELP_STATUSES } from './help-request.service';
+import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { StorageService } from '../storage/storage.service';
 
@@ -53,8 +54,8 @@ export class HelpRequestController {
 
   /** widget: pending / in progress / completed / urgent */
   @Get('dashboard')
-  dashboard(@CurrentUser() user: RequestUser) {
-    return this.svc.dashboard(user);
+  dashboard(@CurrentUser() user: RequestUser, @Query('category') category?: string) {
+    return this.svc.dashboard(user, category);
   }
 
   @Get()
@@ -64,8 +65,9 @@ export class HelpRequestController {
     @Query('mine') mine?: string,
     @Query('agencyId') agencyId?: string,
     @Query('limit') limit?: string,
+    @Query('category') category?: string,
   ) {
-    return this.svc.list(user, { status, mine, agencyId, limit });
+    return this.svc.list(user, { status, mine, agencyId, limit, category });
   }
 
   @Get(':id')
@@ -91,6 +93,20 @@ export class HelpRequestController {
   @Patch(':id/status')
   status(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { status: string }) {
     return this.svc.updateStatus(user, id, body?.status);
+  }
+
+  /**
+   * Record a manager's finding on a complaint (FRS FR-07). Fenced again in the service against the
+   * permanent role, because RolesGuard lets a manager and a super admin through every list.
+   */
+  @Roles('manager', 'admin', 'super_admin')
+  @Patch(':id/outcome')
+  setOutcome(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+    @Body() dto: { outcome: string; outcomeNote?: string },
+  ) {
+    return this.svc.setOutcome(user, id, dto);
   }
 
   @Post(':id/comments')

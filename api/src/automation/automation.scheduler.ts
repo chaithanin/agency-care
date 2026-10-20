@@ -1,8 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { WorkflowService } from './automation.service';
+import { CatchCron } from '../common/catch-cron';
+import { tallyByAssignee } from './task-reminders.rules';
 
 /**
  * Time-based workflows (WF5 reminders + WF6/WF13 escalation).
@@ -17,6 +20,7 @@ export class WorkflowScheduler {
     private prisma: PrismaService,
     private notify: NotificationService,
     private wf: WorkflowService,
+    private gate: NotificationGate,
   ) {}
 
   private day(offset = 0) { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + offset); return d; }
@@ -46,40 +50,54 @@ export class WorkflowScheduler {
 
   // WF5 · 08:00 — today's follow-ups
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async remind0800() {
-    if (!this.enabled) return;
+    if (!this.enabled || !(await this.gate.isOn('followup_reminders'))) return;
     const leads = await this.prisma.customerLead.findMany({ where: { status: 'active', nextFollowUpAt: { gte: this.day(0), lt: this.day(1) } }, select: { ownerIds: true }, take: 3000 });
     await this.notifyByOwner(leads, (n) => ['🌅 Today\'s follow-ups', `${n} customer(s) to follow up today`], '/customers');
   }
 
   // WF5 · 13:00 — pending tasks
   @Cron('0 13 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async remind1300() {
-    if (!this.enabled) return;
-    const g = await this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { in: ['pending', 'in_progress'] as never }, dueDate: { lte: this.day(0) } }, _count: { _all: true } });
-    await this.notifyEmp(g.map((t) => ({ empId: t.assignedToId, n: t._count._all })), (n) => ['📋 Pending tasks', `You have ${n} pending task(s)`], '/management/my-tasks');
+    if (!this.enabled || !(await this.gate.isOn('followup_reminders'))) return;
+    // FR08 — co-assignees are reminded too, not only the primary. groupBy cannot group by an
+    // array column, so the tasks are read and tallied. See task-reminders.rules.ts.
+    const rows = await this.prisma.task.findMany({
+      where: { status: { in: ['pending', 'in_progress'] as never }, dueDate: { lte: this.day(0) } },
+      select: { assignedToId: true, assigneeIds: true }, take: 5000,
+    });
+    await this.notifyEmp(tallyByAssignee(rows), (n) => ['📋 Pending tasks', `You have ${n} pending task(s)`], '/management/my-tasks');
   }
 
   // WF5 · 16:00 — upcoming follow-up (tomorrow)
   @Cron('0 16 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async remind1600() {
-    if (!this.enabled) return;
+    if (!this.enabled || !(await this.gate.isOn('followup_reminders'))) return;
     const leads = await this.prisma.customerLead.findMany({ where: { status: 'active', nextFollowUpAt: { gte: this.day(1), lt: this.day(2) } }, select: { ownerIds: true }, take: 3000 });
     await this.notifyByOwner(leads, (n) => ['📅 Follow-ups tomorrow', `${n} customer(s) scheduled tomorrow`], '/customers');
   }
 
   // WF5 · 18:00 — incomplete tasks today
   @Cron('0 18 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async remind1800() {
-    if (!this.enabled) return;
-    const g = await this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { in: ['pending', 'in_progress'] as never }, dueDate: { gte: this.day(0), lt: this.day(1) } }, _count: { _all: true } });
-    await this.notifyEmp(g.map((t) => ({ empId: t.assignedToId, n: t._count._all })), (n) => ['🌙 Incomplete tasks today', `${n} task(s) still open today`], '/management/my-tasks');
+    if (!this.enabled || !(await this.gate.isOn('followup_reminders'))) return;
+    // FR08 — same as 13:00: everyone responsible, not only the primary assignee.
+    const rows = await this.prisma.task.findMany({
+      where: { status: { in: ['pending', 'in_progress'] as never }, dueDate: { gte: this.day(0), lt: this.day(1) } },
+      select: { assignedToId: true, assigneeIds: true }, take: 5000,
+    });
+    await this.notifyEmp(tallyByAssignee(rows), (n) => ['🌙 Incomplete tasks today', `${n} task(s) still open today`], '/management/my-tasks');
   }
 
   // WF6/WF13 · 09:00 — overdue follow-up escalation (fires once per threshold day: 1/3/5/7)
   @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async escalateOverdue() {
-    if (!this.enabled) return;
+    if (!this.enabled || !(await this.gate.isOn('followup_escalation'))) return;
     const overdue = await this.prisma.customerLead.findMany({
       where: { status: 'active', nextFollowUpAt: { lt: this.day(0) } },
       select: { id: true, name: true, ownerIds: true, nextFollowUpAt: true }, take: 3000,

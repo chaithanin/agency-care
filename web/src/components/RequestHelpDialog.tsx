@@ -41,7 +41,7 @@ const CATEGORY_LABEL: Record<string, string> = {
 };
 const PRIORITY_SLA: Record<string, string> = { low: '24 hours', normal: '8 hours', high: '2 hours', urgent: '30 minutes' };
 
-interface Emp { id: string; name: string; userId?: string; position?: string }
+interface Person { id: string; name: string }
 interface Team { id: string; name: string }
 
 export interface RequestHelpContext {
@@ -60,11 +60,20 @@ export default function RequestHelpDialog({
   const [recipientUserId, setRecipientUserId] = useState('');
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
-  const [employees, setEmployees] = useState<Emp[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [pickerError, setPickerError] = useState('');
   const [teams, setTeams] = useState<Team[]>([]);
   const [categories, setCategories] = useState<string[]>(Object.keys(CATEGORY_LABEL));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  // complaint only (FRS 2026-10-19 FR-04): which party it is about, and when it happened.
+  // The party is chosen through the assessment lookup, which already searches the agencies and
+  // customers this person is allowed to see — rather than a second search of the same tables.
+  const [complaintSubject, setComplaintSubject] = useState<'agency' | 'customer'>('agency');
+  const [incidentDate, setIncidentDate] = useState('');
+  const [partyQ, setPartyQ] = useState('');
+  const [party, setParty] = useState<{ id: string; name: string | null } | null>(null);
+  const [partyFound, setPartyFound] = useState<{ id: string; name: string | null }[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -105,8 +114,13 @@ export default function RequestHelpDialog({
   useEffect(() => {
     if (!open) return;
     api.get<{ categories: string[] }>('/help-requests/options').then((r) => setCategories(r.data.categories ?? [])).catch(() => {});
-    api.get<Emp[]>('/employees').then((r) => setEmployees((r.data ?? []).filter((e) => e.userId))).catch(() => {});
-    api.get<Team[]>('/scheduling/teams').then((r) => setTeams(r.data ?? [])).catch(() => {});
+    // Both pickers used to ask for admin-only lists and swallow the refusal, so a salesperson
+    // saw two empty dropdowns and no reason why. These are the picker endpoints, open to any
+    // signed-in user, and a failure now says so instead of looking like an empty company.
+    api.get<Person[]>('/users/options').then((r) => { setPeople(r.data ?? []); setPickerError(''); })
+      .catch((e) => setPickerError(errMsg(e)));
+    api.get<Team[]>('/scheduling/teams/options').then((r) => { setTeams(r.data ?? []); setPickerError(''); })
+      .catch((e) => setPickerError(errMsg(e)));
   }, [open]);
 
   const reset = () => {
@@ -115,6 +129,7 @@ export default function RequestHelpDialog({
     setSubject(''); setDescription(''); setErr('');
     attachments.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
     setAttachments([]);
+    setComplaintSubject('agency'); setIncidentDate(''); setParty(null); setPartyQ(''); setPartyFound([]);
   };
 
   const uploading = attachments.some((a) => a.uploading);
@@ -132,6 +147,14 @@ export default function RequestHelpDialog({
         subject, description: description || undefined,
         attachments: attachments.filter((a) => a.path).map((a) => ({ path: a.path, name: a.name, type: a.type, size: a.size })),
         ...context,
+        ...(category === 'complaint' ? {
+          complaintSubject,
+          incidentDate: incidentDate || undefined,
+          // the party chosen here is the subject; it overrides whatever context the page passed
+          ...(complaintSubject === 'agency'
+            ? { agencyId: party?.id ?? context.agencyId }
+            : { customerLeadId: party?.id ?? context.customerLeadId }),
+        } : {}),
         agencyName: undefined, // not a server field
       });
       reset(); onCreated?.(); onClose();
@@ -149,19 +172,72 @@ export default function RequestHelpDialog({
       </DialogTitle>
       <DialogContent dividers onPaste={onPaste}>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+        {pickerError && (
+          <Alert severity="warning" sx={{ mb: 1.5 }}>
+            Could not load the people and team lists: {pickerError}. You can still send to a role.
+          </Alert>
+        )}
         <Stack spacing={2} sx={{ mt: 0.5 }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
             <TextField select fullWidth size="small" label="Help Category" value={category} onChange={(e) => setCategory(e.target.value)}>
               {categories.map((c) => <MenuItem key={c} value={c}>{CATEGORY_LABEL[c] ?? c}</MenuItem>)}
             </TextField>
             <TextField select fullWidth size="small" label="Priority" value={priority} onChange={(e) => setPriority(e.target.value)}
-              helperText={`Respond within ${PRIORITY_SLA[priority]}`}>
+              helperText={`Respond within ${PRIORITY_SLA[priority]} of being raised — clock time, not working hours`}>
               <MenuItem value="low">Low</MenuItem>
               <MenuItem value="normal">Normal</MenuItem>
               <MenuItem value="high">High</MenuItem>
               <MenuItem value="urgent">Urgent</MenuItem>
             </TextField>
           </Stack>
+
+          {category === 'complaint' && (
+            <Stack spacing={1} sx={{ p: 1.5, border: '1px dashed', borderColor: 'warning.light', borderRadius: 1 }}>
+              <Typography variant="caption" fontWeight={700}>
+                A complaint needs the party and the date it happened
+              </Typography>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                <TextField
+                  select size="small" label="About" sx={{ minWidth: 140 }} value={complaintSubject}
+                  onChange={(e) => { setComplaintSubject(e.target.value as 'agency' | 'customer'); setParty(null); setPartyFound([]); }}
+                >
+                  <MenuItem value="agency">An agency</MenuItem>
+                  <MenuItem value="customer">A customer</MenuItem>
+                </TextField>
+                <TextField
+                  size="small" fullWidth label={party ? 'Chosen' : 'Find the agency or customer'}
+                  value={party ? (party.name ?? party.id) : partyQ}
+                  onChange={(e) => { setParty(null); setPartyQ(e.target.value); }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' || partyQ.trim().length < 2) return;
+                    api.get<{ id: string; name: string | null }[]>('/sale-assessments/lookup', {
+                      params: { subject: complaintSubject, q: partyQ },
+                    }).then((r) => setPartyFound(r.data ?? [])).catch(() => setPartyFound([]));
+                  }}
+                  helperText={party ? 'Press Enter in this box to search again' : 'Type at least two characters, then press Enter'}
+                />
+                <TextField
+                  size="small" type="date" label="Incident date" value={incidentDate}
+                  onChange={(e) => setIncidentDate(e.target.value)}
+                  InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }}
+                />
+              </Stack>
+              {partyFound.length > 0 && !party && (
+                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                  {partyFound.slice(0, 8).map((f) => (
+                    <Chip
+                      key={f.id} size="small" label={f.name ?? f.id}
+                      onClick={() => { setParty(f); setPartyFound([]); }}
+                    />
+                  ))}
+                </Stack>
+              )}
+              <Typography variant="caption" color="text.secondary">
+                What you write is your report. A manager records separately what they found, so an
+                allegation never becomes a finding on its own.
+              </Typography>
+            </Stack>
+          )}
 
           <div>
             <Typography variant="caption" color="text.secondary">Send to</Typography>
@@ -185,7 +261,7 @@ export default function RequestHelpDialog({
           )}
           {recipientType === 'user' && (
             <TextField select fullWidth size="small" label="Recipient" value={recipientUserId} onChange={(e) => setRecipientUserId(e.target.value)}>
-              {employees.map((e) => <MenuItem key={e.id} value={e.userId!}>{e.name}{e.position ? ` — ${e.position.replace(/_/g, ' ')}` : ''}</MenuItem>)}
+              {people.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
             </TextField>
           )}
 

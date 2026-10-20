@@ -22,12 +22,14 @@ import TodayIcon from '@mui/icons-material/Today';
 import CampaignIcon from '@mui/icons-material/Campaign';
 import { api, errMsg } from '../api/client';
 import FeedDetailDialog from '../components/FeedDetailDialog';
+import PhotoStrip from '../components/PhotoStrip';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
 import { formatDate } from '../utils/format';
 import QuickAccess from '../components/QuickAccess';
 import { useAuth } from '../auth/AuthContext';
+import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 
 function relTime(d?: string) {
   if (!d) return '';
@@ -80,7 +82,7 @@ export default function HomePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   // RBAC: quick actions by role — manager/closer see every module, sales see only their own
-  const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? user?.role ?? '');
+  const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
   const QUICK = isManager ? QUICK_MANAGER : QUICK_SALES;
   const [perf, setPerf] = useState<any>(null);
   const [overdue, setOverdue] = useState<any[]>([]);
@@ -329,6 +331,7 @@ export default function HomePage() {
                               {p.customerName && <Typography variant="caption" color="text.secondary">🏢 {p.customerName}</Typography>}
                               {p.status && <Chip size="small" label={p.status} sx={{ ml: 0.5, height: 16, fontSize: 9 }} />}
                               {p.description && <Typography variant="caption" color="text.secondary" sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{p.description}</Typography>}
+                              <PhotoStrip photos={p.photos} label={p.title} />
                             </Paper>
                           </Box>
                         </Stack>

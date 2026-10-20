@@ -4,8 +4,9 @@ import {
   Box, Typography, Paper, Button, TextField, Select, MenuItem,
   FormControl, InputLabel, Grid, IconButton, Table, TableHead,
   TableRow, TableCell, TableBody, Alert, CircularProgress, FormHelperText, Tooltip,
+  Stack, Chip,
 } from '@mui/material';
-import { Add, Delete, ArrowBack, Save } from '@mui/icons-material';
+import { Add, Delete, ArrowBack, Save, AttachFile } from '@mui/icons-material';
 import { useT } from '../i18n';
 import { api, errMsg } from '../api/client';
 import { inventory, StockLocation } from '../api/inventory';
@@ -47,11 +48,15 @@ export default function PrFormPage() {
   const [form, setForm] = useState({ ...EMPTY_PR_FORM });
 
   const [items, setItems] = useState<PrItem[]>([{ ...EMPTY_ITEM }]);
+  /** Files chosen before the request exists. They are sent the moment it does. */
+  const [pending, setPending] = useState<File[]>([]);
 
   // Unsaved-changes guard: compare against what the form held when it was opened/loaded (UX-017).
   const [initial, setInitial] = useState(() => JSON.stringify({ form: EMPTY_PR_FORM, items: [EMPTY_ITEM] }));
   const dirty = JSON.stringify({ form, items }) !== initial;
-  const guard = useUnsavedGuard(dirty && !saving, { page: true });
+  // Files held on the form count as unsaved work too, even when no field was touched — they cannot
+  // go into the saved draft (a File is not serialisable), so leaving would simply lose them.
+  const guard = useUnsavedGuard((dirty || pending.length > 0) && !saving, { page: true });
   // Draft only for a new PR (not while editing an existing one).
   const draftValue = useMemo(() => ({ form, items }), [form, items]);
   const draft = useDraft<{ form: typeof EMPTY_PR_FORM; items: PrItem[] }>(isEdit ? null : 'new-pr', draftValue, !isEdit && dirty);
@@ -115,6 +120,25 @@ export default function PrFormPage() {
   const addItem = () => setItems((p) => [...p, { ...EMPTY_ITEM }]);
   const removeItem = (i: number) => setItems((p) => p.filter((_, idx) => idx !== i));
 
+  /**
+   * Send the files held on the form to a request that now exists. It reuses the two steps the PR
+   * detail page already uses — store the file, then record it against the request — so files
+   * attached here and files attached there end up in exactly the same place.
+   */
+  const uploadPending = async (prId: string) => {
+    for (const file of pending) {
+      const fd = new FormData();
+      fd.append('file', file);
+      const { data } = await api.post<{ name: string; url: string; type?: string; size?: number }>(
+        '/training/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } },
+      );
+      await api.post(`/pr/${prId}/attachments`, {
+        fileName: data.name, fileUrl: data.url, fileSize: data.size, mimeType: data.type,
+      });
+    }
+    setPending([]);
+  };
+
   const handleSubmit = async () => {
     if (saving) return;
     const fe: FieldErrors = {};
@@ -144,8 +168,13 @@ export default function PrFormPage() {
       };
       if (isEdit && id) {
         await api.patch(`/pr/${id}`, payload);
+        if (pending.length) await uploadPending(id);
       } else {
         const res = await api.post<{ id: string }>('/pr', payload);
+        // The request has to exist before a file can hang off it, so the files chosen on this form
+        // are held until it does and sent straight after. Management's note was that attachments
+        // only worked after saving; this keeps that true of the server and untrue of the person.
+        if (pending.length) await uploadPending(res.data.id);
         draft.clear();
         navigate(`/pr/${res.data.id}`);
         return;
@@ -302,6 +331,40 @@ export default function PrFormPage() {
               Total item budget: <strong>{formatMoney(totalBudget)}</strong>
             </Typography>
           </Box>
+        )}
+      </Paper>
+
+      {/*
+        Files chosen while writing the request (owner, 2026-10-02 — stage 2). They are sent as soon
+        as Save succeeds. Until October 2026 a file could only be added after saving, which meant
+        leaving the form and coming back for the quote you already had open.
+      */}
+      <Paper sx={{ p: 2, mb: 2 }}>
+        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: pending.length ? 1 : 0 }}>
+          <Typography variant="subtitle2" fontWeight={700}>
+            Photos and files{pending.length ? ` (${pending.length})` : ''}
+          </Typography>
+          <Box sx={{ flexGrow: 1 }} />
+          <Button component="label" size="small" variant="outlined" startIcon={<AttachFile />}>
+            Attach
+            <input hidden multiple type="file" onChange={(e) => {
+              const picked = Array.from(e.target.files ?? []);
+              e.target.value = '';
+              setPending((p) => [...p, ...picked]);
+            }} />
+          </Button>
+        </Stack>
+        {pending.length === 0 ? (
+          <Typography variant="caption" color="text.disabled">
+            A quote, a photo of the item, anything that supports the request. They are uploaded when you save.
+          </Typography>
+        ) : (
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {pending.map((f, i) => (
+              <Chip key={`${f.name}-${i}`} size="small" icon={<AttachFile />} label={f.name}
+                onDelete={() => setPending((p) => p.filter((_, idx) => idx !== i))} />
+            ))}
+          </Stack>
         )}
       </Paper>
 

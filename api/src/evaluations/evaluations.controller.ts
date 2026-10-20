@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
+import { CreateEvaluationDto, UpdateEvaluationDto } from './evaluations.dto';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string } }
 
@@ -26,18 +27,14 @@ export class EvaluationsController {
   }
 
   @Post()
-  create(@Req() req: ReqUser, @Body() dto: {
-    employeeId: string; month: number; year: number;
-    kpiScore?: number; behaviorScore?: number; overallScore?: number; grade?: string;
-    strengths?: string; improvements?: string; goals?: string;
-  }) {
+  create(@Req() req: ReqUser, @Body() dto: CreateEvaluationDto) {
     return this.db.employeeEvaluation.create({
       data: { ...dto, evaluatedById: req.user.id },
     });
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: Record<string, unknown>) {
+  update(@Param('id') id: string, @Body() dto: UpdateEvaluationDto) {
     return this.db.employeeEvaluation.update({ where: { id }, data: dto });
   }
 

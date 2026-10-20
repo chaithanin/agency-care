@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { notifEnabled } from './notif-enabled.util';
 import { MessagingService } from './messaging.service';
 import { LineService } from './line.service';
+import { CatchCron } from '../common/catch-cron';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -62,7 +63,27 @@ export class PlanEscalationService {
   }
 
   // ── L1: 17:00 เตือน Sales ─────────────────────────────────────────────
+  /**
+   * The scheduled entry points are separate from the methods themselves, because
+   * `notification.controller` also calls these two by hand (a manual "run it now" endpoint).
+   *
+   * A cron must swallow and log — its next tick will try again, and a throw only reaches
+   * @nestjs/schedule's blank `[Scheduler]` line. An API caller must get the opposite: the real
+   * failure, not a silent 200. So `@CatchCron()` guards the cron's way in and the methods below it
+   * keep throwing for the controller.
+   */
   @Cron('0 17 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
+  async remindersCron() {
+    return this.runReminders();
+  }
+
+  @Cron('30 17 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
+  async escalationsCron() {
+    return this.runEscalations();
+  }
+
   async runReminders() {
     if (!(await notifEnabled(this.prisma, 'plan_reminder'))) return;
     const { start, end } = this.todayRange();
@@ -111,7 +132,6 @@ export class PlanEscalationService {
   }
 
   // ── L2 + L3: 17:30 พ้น grace → แจ้ง Manager แล้วบอก Sales ────────────────
-  @Cron('30 17 * * *', { timeZone: 'Asia/Bangkok' })
   async runEscalations() {
     if (!(await notifEnabled(this.prisma, 'plan_escalation'))) return;
     const { start, end } = this.todayRange();

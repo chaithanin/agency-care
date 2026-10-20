@@ -11,6 +11,7 @@ import {
   Post,
   Query,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -35,11 +36,22 @@ import {
   UpdatePlanStatusDto,
 } from './dto/visit.dto';
 import { Roles } from '../auth/guards';
+import { InternalOnlyGuard, InternalSection } from '../common/internal-only.guard';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { TaskService } from '../task/task.service';
 import { LineService } from '../notification/line.service';
 import { PrismaService } from '../prisma/prisma.service';
 
+/**
+ * Visits are internal. 39 of the 44 routes below carry no `@Roles`, and `RolesGuard` returns true
+ * when a handler requires none, so until this guard an EXTERNAL `agency_user` login could reach any
+ * of them — `GET plans/:id` returns the agency, the employee, the attendees, the check-in photos,
+ * the report and the work photos by id alone. Nothing in the API is built for `agency_user` (no
+ * controller references it, there is no agency portal module), so refusing them here cannot break a
+ * feature; the guard only ever refuses external accounts and grants nothing. See visit-access.ts.
+ */
+@UseGuards(InternalOnlyGuard)
+@InternalSection('Visits')
 @Controller('visits')
 export class VisitController {
   constructor(
@@ -105,10 +117,13 @@ export class VisitController {
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('employeeId') employeeId?: string,
+    /** Several people at once, comma separated (owner, 2026-10-02). Scoping is unchanged. */
+    @Query('employeeIds') employeeIds?: string,
     @Query('actionType') actionType?: string,
     @Query('status') status?: string,
   ) {
-    return this.service.listPlans(user, { date, from, to, employeeId, actionType, status });
+    const ids = (employeeIds ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 20);
+    return this.service.listPlans(user, { date, from, to, employeeId, employeeIds: ids, actionType, status });
   }
 
   @Get('plans/:id')
@@ -217,6 +232,20 @@ export class VisitController {
   @Get('plans/:id/workflow')
   workflow(@Param('id') id: string) {
     return this.workflowSvc.progress(id);
+  }
+
+  /**
+   * Settle Visit Agency plans that finished their workflow but kept the status `pending`.
+   *
+   * Needed once, for plans already in that state: from now on every step settles the plan as it
+   * goes, but a plan that is already finished will never have another step touched, so nothing
+   * would ever come back for it. Manager-triggered rather than run at boot, so the count is seen
+   * by a person. Safe to run twice: it only ever moves a live plan whose steps are all done.
+   */
+  @Post('workflow-settle-stuck')
+  @Roles('admin', 'manager')
+  settleStuck() {
+    return this.workflowSvc.settleStuck();
   }
 
   @Patch('plans/:id/workflow/checklist')

@@ -14,6 +14,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import AddIcon from '@mui/icons-material/Add';
+import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import CustomerFormDialog from '../components/CustomerFormDialog';
 import { useAuth } from '../auth/AuthContext';
 import SearchIcon from '@mui/icons-material/Search';
@@ -24,6 +25,9 @@ import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import PeopleAltIcon from '@mui/icons-material/PeopleAlt';
 import { api, errMsg } from '../api/client';
 import { leadRegistration } from '../utils/leadRegistration';
+import MonthCalendar from '../components/MonthCalendar';
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
+import ViewListIcon from '@mui/icons-material/ViewList';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
@@ -42,6 +46,8 @@ interface Row {
   nextFollowUpAt?: string; lastContactedAt?: string; createdAt: string; updatedAt: string;
   ongoingAppointments: number; ongoingDealsClosed: number; conversationsThisYear: number; appointmentsThisYear: number;
   quotationStatus: string; salesOrderStatus: string; dealValue?: number; agencyName?: string; agencyId?: string;
+  /** Photo Evidence on this customer — shown so Sales can see at a glance whether photos were uploaded */
+  photoCount?: number;
 }
 interface ListResp { total: number; page: number; limit: number; counts: Record<string, number>; items: Row[] }
 
@@ -232,10 +238,10 @@ export default function CustomerManagementPage() {
       const rowsOut = all.filter((l) => !String(l.id).startsWith('ag:'));
       const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
       const d = (s?: string) => (s ? new Date(s).toLocaleDateString('en-GB') : '');
-      const head = ['Name', 'Phone', 'Mobile', 'Email', 'Lead Type', 'Source', 'Owner', 'National ID', 'Type', 'Status', 'Agency', 'Created Date', 'Last Updated'];
+      const head = ['Name', 'Phone', 'Mobile', 'Email', 'Lead Type', 'Source', 'Owner', 'National ID', 'Type', 'Status', 'Agency', 'Photos', 'Created Date', 'Last Updated'];
       const lines = rowsOut.map((l) => [
         l.name, l.phone, l.mobile, l.email, l.leadType, l.source, l.ownerName, l.nationalId,
-        l.primaryType, l.status, l.agencyName, d(l.createdAt), d(l.updatedAt),
+        l.primaryType, l.status, l.agencyName, l.photoCount ?? 0, d(l.createdAt), d(l.updatedAt),
       ].map(esc).join(','));
       const csv = '﻿' + [head.join(','), ...lines].join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
@@ -244,7 +250,9 @@ export default function CustomerManagementPage() {
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [sp, pageSize]);
   useEffect(() => { api.get('/customer-leads/filter-options').then((r) => setOpts(r.data)).catch(() => {}); }, []);
-  useEffect(() => { api.get('/employees').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
+  // `/employees` is @Roles('admin','closer'); this page is open to everyone, so a salesperson
+  // got a 403 and an empty Owner filter. `options` returns the id/name/code this page uses.
+  useEffect(() => { api.get('/employees/options').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
 
   const importVenio = async () => {
     setImporting(true);
@@ -259,6 +267,9 @@ export default function CustomerManagementPage() {
 
   const counts = data?.counts ?? {};
   const [regFilter, setRegFilter] = useState<'all' | 'incomplete'>('all');
+  // Calendar view (owner, stage 2) — follow-ups laid out by day, from the same rows as the list.
+  const [ccView, setCcView] = useState<'list' | 'calendar'>('list');
+  const [ccMonth, setCcMonth] = useState(() => new Date().toLocaleDateString('sv-SE').slice(0, 7));
   const rows = (data?.items ?? []).filter(
     (r) => regFilter === 'all' || (!isAgencyRow(r) && !leadRegistration(r).complete),
   );
@@ -409,6 +420,40 @@ export default function CustomerManagementPage() {
       </Box>
 
 
+      {/*
+        Calendar view (owner, stage 2 — one of the seven "calendar view" asks). What a customer-care
+        calendar is actually for is seeing WHEN the follow-ups fall, so that is what it plots: the
+        next follow-up date. Rows with no follow-up set are counted in the header rather than
+        dropped, because "40 in this month · 118 with no date" is the real state of the list and
+        quietly hiding the 118 would make the calendar disagree with the table below it.
+      */}
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+        <ToggleButtonGroup size="small" exclusive value={ccView} onChange={(_, v) => { if (v) setCcView(v); }}>
+          <ToggleButton value="list" aria-label="List view"><ViewListIcon fontSize="small" /></ToggleButton>
+          <ToggleButton value="calendar" aria-label="Follow-up calendar"><CalendarMonthIcon fontSize="small" /></ToggleButton>
+        </ToggleButtonGroup>
+        <Typography variant="caption" color="text.secondary">
+          {ccView === 'calendar' ? 'Follow-ups due, from the same rows as the list' : `${rows.length} customers`}
+        </Typography>
+      </Stack>
+
+      {ccView === 'calendar' && (
+        <Box sx={{ mb: 2 }}>
+          <MonthCalendar
+            month={ccMonth}
+            onMonthChange={setCcMonth}
+            items={rows.map((r) => ({
+              id: String(r.id),
+              date: r.nextFollowUpAt ?? null,
+              label: r.name || r.phone || 'Customer',
+              sub: r.status ?? null,
+              color: 'primary' as const,
+            }))}
+            emptyHint="No follow-ups fall in this month. The filters above apply here too."
+          />
+        </Box>
+      )}
+
       {/* Table — height-limited scroll box: horizontal/vertical scrollbars always reachable + sticky header */}
       <Paper sx={{ overflow: 'auto', maxHeight: { xs: 'none', md: 'calc(100vh - 300px)' } }}>
         {loading ? (
@@ -502,6 +547,7 @@ export default function CustomerManagementPage() {
                 {show('age') && <TableCell><TableSortLabel active={sort === 'createdAt'} direction={dir as any} onClick={() => toggleSort('createdAt')}>Age</TableSortLabel></TableCell>}
                 {show('created') && <TableCell><TableSortLabel active={sort === 'createdAt'} direction={sort === 'createdAt' ? (dir as any) : 'asc'} onClick={() => toggleSort('createdAt')}>Created Date</TableSortLabel></TableCell>}
                 {show('lastUpdated') && <TableCell><TableSortLabel active={sort === 'updatedAt'} direction={dir as any} onClick={() => toggleSort('updatedAt')}>Last Updated</TableSortLabel></TableCell>}
+                {show('photos') && <TableCell align="center">Photos</TableCell>}
                 {show('status') && <TableCell>Status</TableCell>}
                 {show('registration') && <TableCell>Registration</TableCell>}
               </TableRow>
@@ -571,6 +617,21 @@ export default function CustomerManagementPage() {
                           </Tooltip>
                         )}
                       </Stack>
+                    </TableCell>}
+                    {show('photos') && <TableCell align="center">
+                      {isAgencyRow(r) ? <Typography variant="caption" color="text.disabled">—</Typography> : (r.photoCount ?? 0) > 0 ? (
+                        <Tooltip title={`${r.photoCount} photo${r.photoCount === 1 ? '' : 's'} — open Photo report`}>
+                          <Chip size="small" variant="outlined" icon={<PhotoCameraRoundedIcon sx={{ fontSize: 14 }} />} label={r.photoCount}
+                            aria-label={`${r.photoCount} photo${r.photoCount === 1 ? '' : 's'} for ${r.name}, open Photo report`}
+                            onClick={(e) => { e.stopPropagation(); navigate(`/customers/${r.id}?tab=${encodeURIComponent('Photo report')}`); }}
+                            sx={{ height: 20, fontSize: 11, cursor: 'pointer' }} />
+                        </Tooltip>
+                      ) : (
+                        <Tooltip title="No photos yet — open Photo report to add one">
+                          <Typography variant="caption" color="text.disabled" sx={{ cursor: 'pointer' }}
+                            onClick={(e) => { e.stopPropagation(); navigate(`/customers/${r.id}?tab=${encodeURIComponent('Photo report')}`); }}>—</Typography>
+                        </Tooltip>
+                      )}
                     </TableCell>}
                     {show('registration') && <TableCell>
                       {isAgencyRow(r) ? <Typography variant="caption" color="text.disabled">—</Typography> : (() => {
@@ -757,7 +818,7 @@ const COLUMNS: { k: string; l: string }[] = [
   { k: 'owner', l: 'Owner' }, { k: 'ongoing', l: 'Ongoing' }, { k: 'thisYear', l: 'This Year' },
   { k: 'nextFollowUp', l: 'Next Follow-up' }, { k: 'satisfaction', l: 'Satisfaction' }, { k: 'age', l: 'Age' },
   { k: 'created', l: 'Created Date' },
-  { k: 'lastUpdated', l: 'Last Updated' }, { k: 'status', l: 'Status' },
+  { k: 'lastUpdated', l: 'Last Updated' }, { k: 'photos', l: 'Photos' }, { k: 'status', l: 'Status' },
   { k: 'registration', l: 'Registration' },
 ];
 

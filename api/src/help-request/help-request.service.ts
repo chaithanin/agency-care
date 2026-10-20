@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -7,6 +8,11 @@ import { NotificationService } from '../notification/notification.service';
 import { MessagingService } from '../notification/messaging.service';
 import { LineService } from '../notification/line.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { CatchCron } from '../common/catch-cron';
+import {
+  ComplaintOutcome, ComplaintSubject, OUTCOME_LABEL, complaintCreateError, complaintStage,
+  outcomeError,
+} from './complaint.rules';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -28,15 +34,30 @@ interface CreateDto {
   subject: string; description?: string;
   attachments?: { path: string; name: string; type?: string; size?: number }[];
   agencyId?: string; customerLeadId?: string; appointmentId?: string; visitPlanId?: string; bookingId?: string;
+  // complaint only (FRS 2026-10-19): which of the ids above is the party complained about, and
+  // when the incident happened - which is not when it is being reported.
+  complaintSubject?: string; incidentDate?: string;
 }
 
 // เก็บเฉพาะ field ที่คาดไว้ + จำกัดจำนวน กัน payload ปลอม
-function sanitizeAttachments(list?: { path: string; name: string; type?: string; size?: number }[]) {
+//
+// FRS 2026-10-19 FR-05 asks for the person who attached each file and when. The uploader is taken
+// from the signed-in user, never from the list the page sends, so it cannot be dressed up as
+// somebody else's upload.
+function sanitizeAttachments(
+  list?: { path: string; name: string; type?: string; size?: number }[],
+  uploadedById?: string,
+) {
   if (!Array.isArray(list)) return [] as any;
+  const at = new Date().toISOString();
   return list
     .filter((a) => a && typeof a.path === 'string' && a.path.length < 500)
     .slice(0, 20)
-    .map((a) => ({ path: a.path, name: String(a.name ?? 'file').slice(0, 200), type: a.type ?? null, size: typeof a.size === 'number' ? a.size : null }));
+    .map((a) => ({
+      path: a.path, name: String(a.name ?? 'file').slice(0, 200),
+      type: a.type ?? null, size: typeof a.size === 'number' ? a.size : null,
+      uploadedById: uploadedById ?? null, uploadedAt: at,
+    }));
 }
 
 @Injectable()
@@ -50,6 +71,7 @@ export class HelpRequestService {
     private notif: NotificationService,
     private messaging: MessagingService,
     private line: LineService,
+    private gate: NotificationGate,
   ) {}
 
   private isHandler(user: RequestUser) {
@@ -90,7 +112,9 @@ export class HelpRequestService {
     return [];
   }
 
-  private async notifyUsers(userIds: string[], title: string, body: string, link: string, bubble?: object) {
+  private async notifyUsers(key: 'help_request_updates' | 'help_request_sla', userIds: string[], title: string, body: string, link: string, bubble?: object) {
+    // switched off for everyone on the Notification Center page → nobody is told
+    if (!(await this.gate.isOn(key))) return;
     for (const uid of userIds) {
       // web / in-app (+ browser push)
       await this.notif.createInApp(uid, title, body, 'help_request', link).catch(() => {});
@@ -115,6 +139,10 @@ export class HelpRequestService {
     const priority = HELP_PRIORITIES.includes((dto.priority ?? '') as never) ? dto.priority! : 'normal';
     if (!['role', 'team', 'user'].includes(dto.recipientType)) throw new BadRequestException('Invalid recipientType');
 
+    // A complaint needs a party and a date; nothing here applies to any other category.
+    const complaintProblem = complaintCreateError(dto);
+    if (complaintProblem) throw new BadRequestException(complaintProblem);
+
     const recipients = await this.resolveRecipients(dto);
     if (!recipients.length) throw new BadRequestException('No recipients found for the selection');
 
@@ -131,12 +159,14 @@ export class HelpRequestService {
         recipientUserId: dto.recipientUserId ?? null,
         subject: dto.subject.trim(),
         description: dto.description ?? null,
-        attachments: sanitizeAttachments(dto.attachments),
+        attachments: sanitizeAttachments(dto.attachments, user.id),
         agencyId: dto.agencyId ?? null,
         customerLeadId: dto.customerLeadId ?? null,
         appointmentId: dto.appointmentId ?? null,
         visitPlanId: dto.visitPlanId ?? null,
         bookingId: dto.bookingId ?? null,
+        complaintSubject: dto.category === 'complaint' ? (dto.complaintSubject as ComplaintSubject) : null,
+        incidentDate: dto.category === 'complaint' && dto.incidentDate ? new Date(dto.incidentDate) : null,
         slaDueAt,
       },
     });
@@ -159,7 +189,7 @@ export class HelpRequestService {
       buttonLabel: '👉 Accept / View',
       url: `${APP_URL}/help-requests?id=${req.id}`,
     });
-    await this.notifyUsers(
+    await this.notifyUsers('help_request_updates',
       recipients,
       `🆘 New Help Request — ${priority.toUpperCase()}`,
       `From ${user.name}${agency ? ` · ${agency.name}` : ''}: ${req.subject}`,
@@ -178,10 +208,14 @@ export class HelpRequestService {
   }
 
   // ── list (role scoped) ────────────────────────────────────────────────────
-  async list(user: RequestUser, q: { status?: string; mine?: string; agencyId?: string; limit?: string }) {
+  async list(user: RequestUser, q: { status?: string; mine?: string; agencyId?: string; limit?: string; category?: string }) {
     const where: any = {};
     if (q.status) where.status = { in: q.status.split(',') };
     if (q.agencyId) where.agencyId = q.agencyId;
+    // Complaint Management is this page filtered to one category (FRS 2026-10-19 §2). The page was
+    // already sending it and the list was ignoring it, so the counters said 0 complaints above a
+    // table of every help request — a page disagreeing with itself.
+    if (q.category && HELP_CATEGORIES.includes(q.category as never)) where.category = q.category;
 
     // Sales see only their own; handlers/managers see all
     if (!this.isHandler(user)) where.requesterId = user.id;
@@ -243,7 +277,7 @@ export class HelpRequestService {
 
   /** แจ้ง Sales เจ้าของคำขอเมื่อสถานะเปลี่ยน */
   private async notifyRequester(req: any, title: string, body: string) {
-    await this.notifyUsers([req.requesterId], title, body, `/help-requests?id=${req.id}`);
+    await this.notifyUsers('help_request_updates', [req.requesterId], title, body, `/help-requests?id=${req.id}`);
   }
 
   // ── accept / reject / status / comment ────────────────────────────────────
@@ -297,6 +331,48 @@ export class HelpRequestService {
     return updated;
   }
 
+  /**
+   * Record what a manager FOUND, which is not what the seller reported (FRS FR-07).
+   *
+   * Its own action, deliberately separate from the status: deciding what happened and finishing
+   * the work that follows are two different events, so a complaint can be decided while the action
+   * it calls for is still in progress. The FRS is explicit that an allegation must not quietly
+   * become a fact, and this is the field that keeps them apart.
+   *
+   * The note and the status are never rewritten here beyond the outcome itself, so the original
+   * description — the seller's account — stays as it was written.
+   */
+  async setOutcome(user: RequestUser, id: string, dto: { outcome: string; outcomeNote?: string }) {
+    const req = await this.prisma.helpRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Request not found');
+    const role = user.role ?? user.activeRole ?? '';
+    const problem = outcomeError(role, { category: req.category, status: req.status }, dto.outcome);
+    if (problem) throw new ForbiddenException(problem);
+
+    const updated = await this.prisma.helpRequest.update({
+      where: { id },
+      data: {
+        outcome: dto.outcome as ComplaintOutcome,
+        outcomeNote: dto.outcomeNote?.trim() || null,
+        outcomeById: user.id,
+        outcomeAt: new Date(),
+      },
+    });
+    const label = OUTCOME_LABEL[dto.outcome as ComplaintOutcome];
+    await this.addEvent(id, user.id, 'outcome', `${user.name} recorded the outcome: ${label}`);
+    // both values, so an audit line about a finding can be checked rather than taken on trust
+    void this.audit.log(user.id, 'update', 'help_request', id, {
+      changes: ['outcome'],
+      before: { outcome: req.outcome ?? null },
+      after: { outcome: dto.outcome, outcomeNote: updated.outcomeNote },
+    });
+    if (req.requesterId !== user.id) {
+      await this.notifyRequester(updated, '⚖️ Complaint reviewed', `${req.subject} — ${label}`);
+    }
+    this.realtime.emitChange('help_requests', { id });
+    return { ...updated, stage: complaintStage(updated.status, updated.outcome) };
+  }
+
   async comment(user: RequestUser, id: string, message: string) {
     if (!message?.trim()) throw new BadRequestException('A message is required');
     const req = await this.prisma.helpRequest.findUnique({ where: { id } });
@@ -307,25 +383,44 @@ export class HelpRequestService {
     const targets = req.requesterId === user.id
       ? (req.acceptedById ? [req.acceptedById] : await this.resolveRecipients(req))
       : [req.requesterId];
-    await this.notifyUsers(targets, '💬 Help Request Comment', `${user.name}: ${message.trim()}`, `/help-requests?id=${id}`);
+    await this.notifyUsers('help_request_updates', targets, '💬 Help Request Comment', `${user.name}: ${message.trim()}`, `/help-requests?id=${id}`);
     this.realtime.emitChange('help_requests', { id });
     return { ok: true };
   }
 
   // ── dashboard widget ──────────────────────────────────────────────────────
-  async dashboard(user: RequestUser) {
+  /**
+   * The counters above the list.
+   *
+   * `category` scopes them to one kind, which is how Complaint Management shows figures about
+   * complaints rather than about every request — the owner put the over-SLA count there on
+   * 2026-10-19, deliberately NOT on the rating dashboard, so an overdue complaint is never read
+   * next to a star average.
+   */
+  async dashboard(user: RequestUser, category?: string) {
     const scope: any = this.isHandler(user) ? {} : { requesterId: user.id };
-    const [pending, inProgress, completed, urgent] = await Promise.all([
+    if (category && HELP_CATEGORIES.includes(category as never)) scope.category = category;
+    const OPEN = ['pending', 'accepted', 'in_progress', 'waiting'];
+    const [pending, inProgress, completed, urgent, overdue, undecided] = await Promise.all([
       this.prisma.helpRequest.count({ where: { ...scope, status: 'pending' } }),
       this.prisma.helpRequest.count({ where: { ...scope, status: { in: ['accepted', 'in_progress', 'waiting'] } } }),
       this.prisma.helpRequest.count({ where: { ...scope, status: 'completed' } }),
       this.prisma.helpRequest.count({ where: { ...scope, status: { in: ['pending', 'accepted', 'in_progress'] }, priority: 'urgent' } }),
+      // FRS §5: past its SLA and still open. The deadline is wall-clock, as the owner kept it.
+      this.prisma.helpRequest.count({
+        where: { ...scope, status: { in: OPEN }, slaDueAt: { lt: new Date() } },
+      }),
+      // open complaints with no finding yet - the queue FR-07 is actually about
+      this.prisma.helpRequest.count({
+        where: { ...scope, category: 'complaint', status: { in: OPEN }, outcome: null },
+      }),
     ]);
-    return { pending, inProgress, completed, urgent };
+    return { pending, inProgress, completed, urgent, overdue, undecided };
   }
 
   // ── SLA: re-notify + escalate to team leader ──────────────────────────────
   @Cron('*/15 * * * *')
+  @CatchCron()
   async slaSweep() {
     const now = new Date();
     const overdue = await this.prisma.helpRequest.findMany({
@@ -333,20 +428,22 @@ export class HelpRequestService {
       take: 100,
     });
     if (!overdue.length) return { escalated: 0 };
+    // switched off: still marked escalated (no backlog when switched back on) - only the messages stop
+    const send = await this.gate.isOn('help_request_sla');
 
     for (const req of overdue) {
       const requester = await this.prisma.user.findUnique({ where: { id: req.requesterId }, select: { name: true } }).catch(() => null);
       // 1) re-notify the original recipients
       const recipients = await this.resolveRecipients(req);
-      await this.notifyUsers(recipients, '⏰ Help Request Overdue (SLA)',
+      if (send) await this.notifyUsers('help_request_sla', recipients, '⏰ Help Request Overdue (SLA)',
         `${req.requestNo} "${req.subject}" from ${requester?.name ?? ''} has passed its ${this.slaText(req.priority)} SLA.`,
         `/help-requests?id=${req.id}`);
 
       // 2) escalate to managers + team leader
       const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'admin', 'super_admin'] as never }, isActive: true }, select: { id: true } });
       const mgrIds = mgrs.map((m) => m.id).filter((id) => !recipients.includes(id));
-      if (mgrIds.length) {
-        await this.notifyUsers(mgrIds, '🚨 Help Request Escalation',
+      if (send && mgrIds.length) {
+        await this.notifyUsers('help_request_sla', mgrIds, '🚨 Help Request Escalation',
           `${req.requestNo} "${req.subject}" is unhandled past its SLA (${req.priority.toUpperCase()}).`,
           `/help-requests?id=${req.id}`);
       }

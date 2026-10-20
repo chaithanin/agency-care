@@ -17,12 +17,14 @@ import { ExportPdfButton } from '../components/ExportPdfButton';
 import { statusColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
+import SearchField, { useTextFilter } from '../components/SearchField';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import { toast } from '../components/toast';
+import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 
 interface LeaveRequest {
   id: string;
@@ -53,7 +55,7 @@ export default function LeavePage() {
   const { t } = useT();
   const { user } = useAuth();
   const isMobile = useMediaQuery('(max-width:600px)');
-  const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? '');
+  const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
 
   const LEAVE_TYPES = [
     { value: 'sick', label: t('leave.typeSick') },
@@ -209,11 +211,23 @@ export default function LeavePage() {
     loadLeaves();
   };
 
-  const filtered = tab === 'all' ? rows : rows.filter((r) => r.status === tab);
+  // The tabs narrow by status; this narrows by text, after the tab and before paging.
+  const { query, setQuery, filter, active: searching } = useTextFilter<LeaveRequest>(
+    (r) => [r.employee?.name, r.employee?.code, r.employee?.position, r.leaveType, r.reason,
+      r.status, r.approvedBy?.name],
+  );
+  const byTab = tab === 'all' ? rows : rows.filter((r) => r.status === tab);
+  const filtered = filter(byTab);
   const mobilePg = usePagination(filtered, 'leave.mobile');
   const leaveEmpty = tab === 'all'
     ? <EmptyState title="No leave requests yet" message="Submit a leave request and it will be tracked here." createLabel={t('leave.submit')} onCreate={() => { setOpenAdd(true); setErr(''); }} />
     : <EmptyState title={`No ${tab} leave requests`} message="Nothing in this tab right now. Check the All tab for every request." />;
+  // Said separately from leaveEmpty: "no pending requests" and "none of the pending requests match
+  // what you typed" are different facts, and only one of them is about the tab.
+  const leaveNoMatch = (
+    <EmptyState title={`No leave request matches “${query}”`}
+      message="The search looks at the person, their code and position, the leave type, the reason, the status and who approved it." />
+  );
 
   // Helper: Get seller off days in a month
   const getSellerOffDays = (sellerId: string, dateStr: string) => {
@@ -527,7 +541,14 @@ export default function LeavePage() {
         renderHistoryTab()
       ) : (
         <>
-          <Stack direction="row" spacing={1} mb={2} justifyContent="flex-end">
+          <Stack direction="row" spacing={1} mb={2} alignItems="center" justifyContent="flex-end" flexWrap="wrap" useFlexGap>
+            <SearchField value={query} onChange={setQuery}
+              placeholder="Search person, leave type or reason" width={300} />
+            {searching && (
+              <Typography variant="caption" color="text.secondary">
+                {filtered.length} of {byTab.length}
+              </Typography>
+            )}
             <ExportPdfButton tableId="leave-table" filename="leave-requests" title="Leave" size="small" variant="outlined" />
           </Stack>
           {leavesError ? (
@@ -597,7 +618,7 @@ export default function LeavePage() {
                 </Stack>
               </Paper>
             ))}
-            {!leavesLoading && filtered.length === 0 && leaveEmpty}
+            {!leavesLoading && filtered.length === 0 && (byTab.length > 0 ? leaveNoMatch : leaveEmpty)}
             <TablePager {...mobilePg.pager} />
           </Stack>
           ) : (
@@ -670,7 +691,9 @@ export default function LeavePage() {
                 ))}
                 {!leavesLoading && filtered.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={isManager ? 8 : 7} sx={{ p: 0 }}>{leaveEmpty}</TableCell>
+                    <TableCell colSpan={isManager ? 8 : 7} sx={{ p: 0 }}>
+                      {byTab.length > 0 ? leaveNoMatch : leaveEmpty}
+                    </TableCell>
                   </TableRow>
                 )}
               </TableBody>

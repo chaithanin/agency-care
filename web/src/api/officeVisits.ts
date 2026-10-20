@@ -20,6 +20,13 @@ export interface OfficeVisit {
   note?: string | null;
   result?: string | null;
   nextAction?: string | null;
+  problemHelp?: string | null;
+  nextPlanStatus?: string | null;
+  closerId?: string | null;
+  closerName?: string | null;
+  agencyStaffId?: string | null;
+  agencyStaffName?: string | null;
+  agencyStaffPosition?: string | null;
   nextVisitDate?: string | null;
   status: string;
   discussionTopics?: string[];
@@ -56,11 +63,16 @@ export interface OfficeVisitInput {
   note?: string;
   result?: string;
   nextAction?: string;
+  problemHelp?: string;
+  nextPlanStatus?: string;
+  // null clears the choice; undefined leaves whatever is stored alone
+  closerId?: string | null;
+  agencyStaffId?: string | null;
   nextVisitDate?: string;
   reportStatus?: string;
   status?: string;
   discussionTopics?: string[];
-  customerKind?: string;
+  customerKind?: string | null; // null clears it when the visit type does not ask
   appointmentStatus?: string;
   broughtCustomer?: string;
   onlineChannel?: string | null;
@@ -90,25 +102,8 @@ export const BROUGHT_CUSTOMER = [
 ] as const;
 
 // How the customer arrived / relationship — pick exactly ONE first, then the purposes below unlock.
-// Online contact platforms — same canonical list as Lead Registration. "other" → free-text.
-export const ONLINE_CHANNELS: { value: string; label: string }[] = [
-  { value: 'facebook', label: 'Facebook' },
-  { value: 'instagram', label: 'Instagram' },
-  { value: 'google_ads', label: 'Google Ads (Website)' },
-  { value: 'direct_call', label: 'Direct Call' },
-  { value: 'whatsapp', label: 'WhatsApp' },
-  { value: 'line', label: 'LINE' },
-  { value: 'line_official', label: 'LINE Official' },
-  { value: 'tiktok', label: 'Tiktok' },
-  { value: 'telegram', label: 'Telegram' },
-  { value: 'other', label: 'Other' },
-];
-export const ONLINE_CHANNEL_KEYS = new Set(ONLINE_CHANNELS.map((c) => c.value));
-// Display a stored channel value: canonical key → label; free-text → shown as-is.
-export function channelLabel(v?: string | null): string {
-  if (!v) return '';
-  return ONLINE_CHANNELS.find((c) => c.value === v)?.label ?? v;
-}
+// Online contact platforms — one shared list (constants/channels.ts). "other" → free-text.
+export { ONLINE_CHANNELS, ONLINE_CHANNEL_KEYS, channelLabel, channelOptions } from '../constants/channels';
 
 export const ENTRY_TYPES = [
   { key: 'old_customer', label: 'Walk-in Customer', emoji: '🔁' },          // walk-in customer (matches CRM 360 "Walk-in"); new/old sub-choice below
@@ -116,6 +111,7 @@ export const ENTRY_TYPES = [
   { key: 'agency_no_appointment', label: 'Agency without Appointment', emoji: '🏢' },
   { key: 'new_agency', label: 'New Agency Visit', emoji: '🌱' },                  // prospective agency, not yet in the master list
   { key: 'online', label: 'Online', emoji: '💻' },
+  { key: 'direct_call', label: 'Direct Call', emoji: '📞' },                     // Direct Customer → Call (new/old sub-choice below)
 ] as const;
 
 // New Agency Visit — "How did you hear about us?" (multi-select). Aligned with the Agency
@@ -192,3 +188,19 @@ export const officeVisitsApi = {
       .then((r) => r.data);
   },
 };
+
+/**
+ * Where the next plan has got to. Four words or nothing - the server refuses anything else, and a
+ * status that can be free text stops being a status the first time somebody types a sentence.
+ */
+export const NEXT_PLAN_STATUSES = [
+  { key: 'planned', label: 'Planned' },
+  { key: 'in_progress', label: 'In progress' },
+  { key: 'done', label: 'Done' },
+  { key: 'cancelled', label: 'Cancelled' },
+] as const;
+
+export function nextPlanStatusLabel(k?: string | null): string {
+  if (!k) return '-';
+  return NEXT_PLAN_STATUSES.find((s) => s.key === k)?.label ?? k;
+}

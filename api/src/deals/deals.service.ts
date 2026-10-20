@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import {
   MERGED_STAGE, RS_TO_STAGE, bucketForStage, isSubStatus, needsSubStatus, normaliseStageFilter,
   reportStatusForStage, subStatusForReportStatus,
@@ -13,7 +13,14 @@ import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
 import { CommissionService } from '../commission/commission.service';
+import { CommissionSettingsService } from '../commission/commission-settings.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
+import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
+import { sumMoney } from '../common/money';
+import { contractValueOf, dealTypeOf, splitContractValues, splitValues } from './deal-kind';
+import {
+  CandidateIndex, SellerLink, buildCandidateIndex, resolveSeller,
+} from './seller-link.rules';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
@@ -32,6 +39,8 @@ export class DealsService {
     private realtime: RealtimeGateway,
     private notify: NotificationService,
     private commission: CommissionService,
+    // optional only for bare unit tests; always present in the app
+    @Optional() private rates?: CommissionSettingsService,
   ) {}
 
   private isManager(user: RequestUser) {
@@ -635,10 +644,18 @@ export class DealsService {
     const stage = await this.prisma.dealStage.findUnique({ where: { key: stageKey } });
     if (!stage) throw new BadRequestException(`Unknown stage "${stageKey}"`);
 
+    // Commission PR 2: the agency's rate is filled in (contract rate, or the Company/Freelance default);
+    // a rate typed on the form wins. Legacy imports never come through here, so they are not filled.
+    const typedPct = num(dto.commissionPct);
+    const prefill = (await this.rates?.prefillForAgency(str(dto.agencyId)).catch(() => null)) ?? null;
+
     const bookingNo = await this.genBookingNo();
     const created = await this.prisma.booking.create({
       data: {
         bookingNo,
+        commissionPct: typedPct ?? prefill?.ratePct ?? null,
+        commissionPctPrefill: prefill?.ratePct ?? null,
+        commissionPctPrefillSource: prefill?.source ?? null,
         status: stageKey,
         stageChangedAt: new Date(),
         reportStatus: str(dto.reportStatus),
@@ -654,6 +671,10 @@ export class DealsService {
         agentName: str(dto.agentName),
         sellingPrice: num(dto.sellingPrice),
         discount: num(dto.discount),
+        // A2 — anything not explicitly 'rental' is a sale, which is what every existing row is
+        dealType: dealTypeOf({ dealType: str(dto.dealType) }),
+        rentMonthly: num(dto.rentMonthly),
+        rentMonths: dto.rentMonths == null || dto.rentMonths === '' ? null : Math.max(1, Math.floor(Number(dto.rentMonths) || 0)) || null,
         unitCount: dto.unitCount == null ? 1 : Math.max(1, Number(dto.unitCount) || 1),
         // per-deal customer source / interest / quota + repeat marker (Customer Repeat)
         customerSource: str(dto.customerSource),
@@ -672,19 +693,28 @@ export class DealsService {
     return created;
   }
 
-  // ── resolve ชื่อพนักงาน → User (จับด้วย first-token เช่น "Anna Sale" → "Anna") ──
-  private async userFirstTokenMap(): Promise<Map<string, string>> {
-    const users = await this.prisma.user.findMany({ select: { id: true, name: true } });
-    const m = new Map<string, string>();
-    for (const u of users) {
-      const k = (u.name ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
-      if (k && !m.has(k)) m.set(k, u.id);
-    }
-    return m;
+  /**
+   * resolve ชื่อพนักงาน → User (2026-10-16).
+   *
+   * This was a map of first-name → the FIRST user holding that first name, so two people called
+   * Anna meant one of them silently took the other's imported sales, and any name that matched
+   * nobody was dropped with no record. The rule now lives in `seller-link.rules.ts`: an
+   * administrator's mapping first, then an exact full name, then a UNIQUE first name — and two
+   * candidates for one name is reported, never guessed.
+   */
+  private async sellerResolver() {
+    const [users, links] = await Promise.all([
+      this.prisma.user.findMany({ where: { isActive: true }, select: { id: true, name: true } }),
+      this.prisma.sellerNameLink.findMany().catch(() => []),
+    ]);
+    return {
+      index: buildCandidateIndex(users),
+      links: new Map(links.map((l) => [l.key, { key: l.key, userId: l.userId, ignored: l.ignored }])),
+    };
   }
-  private resolveUserId(map: Map<string, string>, name?: string): string | null {
-    const k = (name ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
-    return k ? map.get(k) ?? null : null;
+
+  private resolveSellerId(r: { index: CandidateIndex; links: Map<string, SellerLink> }, name?: string | null): string | null {
+    return resolveSeller(name, r.index, r.links).userId;
   }
 
   // ── Imported deals from Venio (จาก VenioDeal ที่ sync ไว้แล้ว → Booking) ──────────
@@ -716,7 +746,7 @@ export class DealsService {
     if (!venioDeals.length) {
       throw new BadRequestException('No Venio data yet — sync from the Venio menu first (import-deals)');
     }
-    const userMap = await this.userFirstTokenMap(); // seller = พนักงานเรา → saleId
+    const resolver = await this.sellerResolver(); // seller = พนักงานเรา → saleId (ผ่าน link ของแอดมิน)
 
     // ดีลที่เคย import แล้ว (กันซ้ำ)
     const existing = await this.prisma.booking.findMany({
@@ -753,7 +783,9 @@ export class DealsService {
           where: { id: prev.id },
           data: {
             dealName: v.name, customerName: v.name, sellingPrice: v.value, probability: v.probability,
-            agencyId: v.agencyId ?? undefined, saleId: this.resolveUserId(userMap, v.seller ?? undefined),
+            agencyId: v.agencyId ?? undefined, saleId: this.resolveSellerId(resolver, v.seller),
+            // The name as Venio sent it, so an admin can map it later without a re-import
+            importedSellerName: v.seller ?? null,
             agentName: null, // ล้างชื่อพนักงานที่เคยตั้งผิดใน agentName (สงวนไว้ให้เอเจนต์ค่าคอม)
             status, stageChangedAt: prev.status !== status ? now : undefined,
           },
@@ -764,7 +796,8 @@ export class DealsService {
           bookingNo: `VEN-${v.dealNo}`, venioDealNo: v.dealNo, source: 'venio',
           status, stageChangedAt: now,
           dealName: v.name, customerName: v.name, sellingPrice: v.value, probability: v.probability,
-          agencyId: v.agencyId, saleId: this.resolveUserId(userMap, v.seller ?? undefined),
+          agencyId: v.agencyId, saleId: this.resolveSellerId(resolver, v.seller),
+          importedSellerName: v.seller ?? null,
           note: `Imported from Venio — stage: ${v.stage ?? '-'}, seller: ${v.seller ?? '-'}`,
           createdById: user.id,
           ...legacyTag,
@@ -798,8 +831,8 @@ export class DealsService {
       : [];
     const codeToAgency = new Map(agencies.map((a) => [a.code!, a.id]));
 
-    const userMap = await this.userFirstTokenMap();
-    const resolveUser = (name?: string) => this.resolveUserId(userMap, name);
+    const resolver = await this.sellerResolver();
+    const resolveUser = (name?: string | null) => this.resolveSellerId(resolver, name);
 
     const dealNos = rows.map((r) => (r.dealNo ?? '').trim()).filter(Boolean);
     const existing = await this.prisma.booking.findMany({
@@ -857,6 +890,8 @@ export class DealsService {
         unitCount: r.quantity != null && Number(r.quantity) > 0 ? Number(r.quantity) : 1,
         // saleId = พนักงานของเรา (Venio employee); resolve ไม่ได้ = null (ไม่โยนให้ importer)
         saleId: saleId ?? null,
+        // ชื่อตามไฟล์ เก็บไว้เป็นคอลัมน์ (2026-10-16) — เดิมอยู่ใน note เท่านั้น จึง map ย้อนหลังไม่ได้
+        importedSellerName: clean(r.employeeName),
         closerId: closerId ?? null,
         // agentName = เอเจนต์ของ agency (จ่ายค่าคอม) — ไฟล์นี้ไม่มี จึงไม่ตั้ง; ชื่อพนักงานอยู่ใน note แล้ว
         agentName: null,
@@ -966,7 +1001,9 @@ export class DealsService {
    * leak in (booking row created after the floor from an old lead) — they landed in Open and made
    * the default board/report disagree with an explicit From=<floor> filter.
    */
-  private async startDateWhere(): Promise<Record<string, unknown> | undefined> {
+  // Public so that other pages can ask the board's own question — "would this deal be a card?" —
+  // by running the board's filter rather than re-implementing it. See departed-deals.service.ts.
+  async startDateWhere(): Promise<Record<string, unknown> | undefined> {
     const floor = await this.startDateFilter();
     if (!floor) return undefined;
     const leadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: floor }, select: { id: true } })).map((l) => l.id);
@@ -983,6 +1020,7 @@ export class DealsService {
     owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
     q?: string; label?: string; nextAction?: string;
     probability?: string; stages?: string; dateField?: string; dateFrom?: string; dateTo?: string;
+    missing?: string;
   }) {
     const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
 
@@ -1085,7 +1123,7 @@ export class DealsService {
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
       leadIds.length ? this.prisma.customerLead.findMany({
         where: { id: { in: leadIds } },
-        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true, leadType: true },
+        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true, leadType: true, nationality: true, qualBudget: true },
       }) : [],
     ]);
     const leadMap = new Map(leads.map((l) => [l.id, l]));
@@ -1121,6 +1159,10 @@ export class DealsService {
       customerName: d.customerName, customerPhone: d.customerPhone,
       agencyId: d.agencyId, agencyName: d.agencyId ? aName.get(d.agencyId) ?? null : null,
       agentName: d.agentName ?? null, // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
+      // From the linked customer — the deal dialog writes nationality there; budget is the customer's
+      // qualifying budget as typed. Read from the leads already loaded above, so no extra query.
+      nationality: d.leadId ? leadMap.get(d.leadId)?.nationality ?? null : null,
+      budget: d.leadId ? leadMap.get(d.leadId)?.qualBudget ?? null : null,
       projects: [...new Set([...(d.interestedProjects ?? []), ...(d.projectName ? [d.projectName] : [])])],
       saleId: d.saleId, saleName: d.saleId ? uName.get(d.saleId) ?? null : null,
       closerId: d.closerId, closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
@@ -1136,7 +1178,13 @@ export class DealsService {
         return d.closerId ? [{ id: d.closerId, name: uName.get(d.closerId) ?? '—' }] : [];
       })(),
       unitCount: d.unitCount ?? 1,
-      value: (d.sellingPrice ?? 0) - (d.discount ?? 0),
+      // A2 — the card shows what THIS deal is worth in its own terms: a sale's net price, a
+      // rental's total contract rent. A rental showing a blank value would read as a data problem.
+      // Column and board totals below keep the two apart; this figure is never summed across kinds.
+      dealType: dealTypeOf(d),
+      value: contractValueOf(d),
+      rentMonthly: d.rentMonthly ?? null,
+      rentMonths: d.rentMonths ?? null,
       labels: d.labels ?? [],
       probability: d.probability,
       nextFollowUpAt: d.nextFollowUpAt,
@@ -1155,39 +1203,61 @@ export class DealsService {
         : null,
     });
 
+    // "Missing info" filter (owner, 2026-09-29): only deals whose customer still has no nationality, or
+    // no budget range — blank, or old free text that was never turned into a range. A deal with no
+    // linked customer counts as missing both. Columns and totals below count only what is shown.
+    const lacks = (d: (typeof deals)[number]) => {
+      const l = d.leadId ? leadMap.get(d.leadId) : undefined;
+      return { nationality: !l?.nationality?.trim(), budget: !isBudgetBand(l?.qualBudget?.trim()) };
+    };
+    const kept = !f.missing ? deals : deals.filter((d) => {
+      const m = lacks(d);
+      return f.missing === 'nationality' ? m.nationality : f.missing === 'budget' ? m.budget : m.nationality || m.budget;
+    });
+
     const byStage = new Map<string, ReturnType<typeof card>[]>();
-    for (const d of deals) {
+    for (const d of kept) {
       if (!byStage.has(d.status)) byStage.set(d.status, []);
       byStage.get(d.status)!.push(card(d));
     }
 
     const columns = stages.map((s) => {
       const list = byStage.get(s.key) ?? [];
+      // A2 — `value` stays the SALES total so the board reads the same as it always has, and rental
+      // is its own figure beside it. One mixed number here would quietly misstate the pipeline.
+      const split = splitContractValues(list);
       return {
         ...s,
         deals: list,
         count: list.length,                                        // จำนวน deal
         units: list.reduce((n, d) => n + (d.unitCount || 0), 0),   // จำนวน unit
-        value: list.reduce((n, d) => n + (d.value || 0), 0),       // มูลค่ารวม
+        value: split.salesValue,                                   // มูลค่ารวม (ขาย)
+        rentalValue: split.rentalValue,                             // มูลค่าสัญญาเช่า — แยกจากยอดขาย
+        rentalDeals: split.rentalDeals,
       };
     });
     // ดีลที่ stage ไม่ตรงกับ column ไหนเลย (เช่น stage ถูกปิดใช้งาน) — อย่าให้หายเงียบ
     const known = new Set(stages.map((s) => s.key));
-    const orphans = deals.filter((d) => !known.has(d.status)).map(card);
+    const orphans = kept.filter((d) => !known.has(d.status)).map(card);
+
+    // A2 — `value` remains the sales total; a lease is counted beside it, not inside it
+    const boardSplit = splitValues(kept);
 
     return {
       columns,
       orphans,
       totals: {
-        count: deals.length,
-        units: deals.reduce((n, d) => n + (d.unitCount || 0), 0),
-        value: deals.reduce((n, d) => n + ((d.sellingPrice ?? 0) - (d.discount ?? 0)), 0),
+        count: kept.length,
+        units: kept.reduce((n, d) => n + (d.unitCount || 0), 0),
+        value: boardSplit.salesValue,
+        rentalValue: boardSplit.rentalValue,
+        rentalDeals: boardSplit.rentalDeals,
       },
     };
   }
 
   // #10 — Closed Deals module: ดีลที่ปิดแล้ว (won) แยกออกจาก Kanban + search/filter/stats
-  async closedDeals(user: RequestUser, f: { q?: string; owner?: string; agencyId?: string; from?: string; to?: string; status?: string }) {
+  async closedDeals(user: RequestUser, f: { q?: string; owner?: string; agencyId?: string; from?: string; to?: string; status?: string; project?: string; nationality?: string }) {
     const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((s) => s.key);
     const lostKeys = (await this.prisma.dealStage.findMany({ where: { isLost: true }, select: { key: true } })).map((s) => s.key);
     const statusKeys = f.status === 'lost' ? lostKeys : f.status === 'all' ? [...wonKeys, ...lostKeys] : wonKeys;
@@ -1196,6 +1266,20 @@ export class DealsService {
     if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
     if (f.owner) and.push({ OR: await this.ownerOr(f.owner) });
     if (f.agencyId) where.agencyId = f.agencyId;
+    // Project (owner, 2026-10-02). A deal carries the unit's project and the projects the customer was
+    // interested in; either counts, so a deal shown under a project elsewhere is found here too.
+    if (f.project) and.push({ OR: [{ projectName: f.project }, { interestedProjects: { has: f.project } }] });
+    // Nationality (owner, 2026-10-02). It is the customer's, kept on the linked CustomerLead, and
+    // Booking holds only the scalar leadId with no relation to filter through — so the matching
+    // leads are looked up first. A nationality nobody has yields an empty list rather than
+    // everything, which is why the ids are narrowed even when none come back.
+    if (f.nationality) {
+      const leads = await this.prisma.customerLead.findMany({
+        where: { nationality: { equals: f.nationality, mode: 'insensitive' } },
+        select: { id: true },
+      });
+      and.push({ leadId: { in: leads.map((l) => l.id) } });
+    }
     if (f.q) {
       const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
       and.push({ AND: terms.map((t) => ({ OR: [{ dealName: { contains: t, mode: 'insensitive' } }, { customerName: { contains: t, mode: 'insensitive' } }, { bookingNo: { contains: t, mode: 'insensitive' } }] })) });
@@ -1211,12 +1295,18 @@ export class DealsService {
     const deals = await this.prisma.booking.findMany({ where, orderBy: { stageChangedAt: 'desc' }, take: 3000 });
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
     const agencyIds = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
-    const [users, agencies] = await Promise.all([
-      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+    const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
+    const [users, agencies, leads] = await Promise.all([
+      // photoUrl (owner, 2026-10-02): management asked for the staff face beside the name in every
+      // report, and it was on Seller Performance only.
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, photoUrl: true } }) : [],
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+      leadIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, nationality: true } }) : [],
     ]);
     const uName = new Map(users.map((u) => [u.id, u.name]));
+    const uPhoto = new Map(users.map((u) => [u.id, u.photoUrl]));
     const aName = new Map(agencies.map((a) => [a.id, a.name]));
+    const leadNat = new Map(leads.map((l) => [l.id, l.nationality]));
     const wonSet = new Set(wonKeys);
     const items = deals.map((d) => ({
       id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, stage: d.status,
@@ -1225,25 +1315,59 @@ export class DealsService {
       customerName: d.customerName, customerPhone: d.customerPhone,
       agencyName: d.agencyId ? aName.get(d.agencyId) ?? null : null,
       saleName: d.saleId ? uName.get(d.saleId) ?? null : null,
+      salePhotoUrl: d.saleId ? uPhoto.get(d.saleId) ?? null : null,
       closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
+      closerPhotoUrl: d.closerId ? uPhoto.get(d.closerId) ?? null : null,
+      nationality: d.leadId ? leadNat.get(d.leadId) ?? null : null,
       projectName: d.projectName ?? null,
       units: d.unitCount ?? 1,
-      value: (d.sellingPrice ?? 0) - (d.discount ?? 0),
+      // A2 — this row's own worth: a sale's net price, a rental's total contract rent
+      dealType: dealTypeOf(d),
+      value: contractValueOf(d),
       reason: d.lostReason ?? null,
       closedAt: d.stageChangedAt, createdAt: d.createdAt,
     }));
     const won = items.filter((i) => i.outcome === 'won');
+    // A2 — closed sales and closed leases are two figures. `value` keeps its meaning (sales), so
+    // every saved view and export that reads it still reports what it always reported.
+    const wonSplit = splitContractValues(won);
     const stats = {
       total: items.length,
       won: won.length,
       lost: items.length - won.length,
-      value: won.reduce((n, i) => n + (i.value || 0), 0),
+      value: wonSplit.salesValue,
+      rentalValue: wonSplit.rentalValue,
+      rentalDeals: wonSplit.rentalDeals,
       units: won.reduce((n, i) => n + (i.units || 0), 0),
     };
     return { items, stats };
   }
 
   // #10 / HR-00040 — restore a closed deal back into the pipeline (managers only)
+  /**
+   * The nationalities actually recorded on customers, trimmed and de-duplicated case-insensitively,
+   * keeping the spelling that appears first alphabetically as the label (owner, 2026-10-02).
+   *
+   * Nationality is typed through a country picker, but 390 of 401 customers have none and the few
+   * that do were partly filled in by hand, so "thailand" and "Thailand" both exist. Offering both as
+   * separate choices would be a filter that misses half its own rows. The filter itself matches
+   * case-insensitively for the same reason.
+   */
+  async nationalitiesInUse(): Promise<string[]> {
+    const rows = await this.prisma.customerLead.findMany({
+      where: { nationality: { not: null } },
+      select: { nationality: true },
+    });
+    const byKey = new Map<string, string>();
+    for (const r of rows) {
+      const raw = (r.nationality ?? '').trim();
+      if (!raw) continue;
+      const key = raw.toLowerCase();
+      if (!byKey.has(key)) byKey.set(key, raw);
+    }
+    return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+  }
+
   async restoreDeal(user: RequestUser, id: string) {
     if (!this.isManager(user)) throw new NotFoundException('Only Management can restore deals');
     const deal = await this.prisma.booking.findUnique({ where: { id }, select: { id: true } });
@@ -1520,7 +1644,7 @@ export class DealsService {
       const title = target.isWon ? `🎉 Deal won: ${name}` : `❌ Deal lost: ${name}`;
       const body = `Moved to stage "${target.label}" by ${user.name ?? 'team'}`;
       for (const uid of owners) {
-        void this.notify.createInApp(uid, title, body, 'deal_stage', '/deals').catch(() => {});
+        void this.notify.createInAppFor('deal_won_lost', uid, title, body, 'deal_stage', '/deals').catch(() => {});
       }
     }
     return updated;
@@ -1552,7 +1676,7 @@ export class DealsService {
             where: { id: d.leadId },
             select: { id: true, name: true, firstName: true, lastName: true, phone: true, mobile: true, email: true,
               primaryType: true, status: true, source: true, tags: true, ownerIds: true, closerIds: true,
-              languageTag: true, nationality: true,
+              languageTag: true, nationality: true, qualBudget: true,
               lastContactedAt: true, nextFollowUpAt: true, createdAt: true },
           })
         : null,
@@ -1620,6 +1744,12 @@ export class DealsService {
     // so a co-sale could OPEN a deal (detail() uses the full rule) and then be refused on save.
     await this.assertDealAccess(user, before);
 
+    // Budget is a range now (owner, 2026-09-29). The dialog only offers the ranges; the API holds to the
+    // same list, so nothing else can put free text back. Blank clears it.
+    if (dto.budget != null && String(dto.budget).trim() !== '' && !isBudgetBand(String(dto.budget).trim())) {
+      throw new BadRequestException(`Budget must be one of: ${BUDGET_BANDS.join(', ')}`);
+    }
+
     const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
     const str = (v: unknown) => (v == null ? null : String(v).trim() || null);
     const data: Record<string, unknown> = {};
@@ -1653,6 +1783,13 @@ export class DealsService {
     set('commissionPct', num(dto.commissionPct));
     set('cashback', num(dto.cashback));
     set('cashBonus', num(dto.cashBonus));
+    // A2 — switching a deal between sale and rental changes which total it lands in, so it goes
+    // through `set` like every other field and is therefore named in the audit log.
+    if (dto.dealType !== undefined) set('dealType', dealTypeOf({ dealType: str(dto.dealType) }));
+    set('rentMonthly', num(dto.rentMonthly));
+    set('rentMonths', dto.rentMonths === undefined ? undefined
+      : dto.rentMonths == null || dto.rentMonths === '' ? null
+        : Math.max(1, Math.floor(Number(dto.rentMonths) || 0)) || null);
     set('unitCount', dto.unitCount === undefined ? undefined : Math.max(1, Number(dto.unitCount) || 1));
     if (dto.labels !== undefined) set('labels', Array.isArray(dto.labels) ? dto.labels.map(String) : []);
     if (dto.interestedProjects !== undefined) set('interestedProjects', Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : []);
@@ -1662,14 +1799,27 @@ export class DealsService {
       set('saleId', str(dto.saleId));
       set('agencyId', str(dto.agencyId));
     }
+    // Commission PR 2: moving the deal to another agency re-fills the rate from the new agency — but only
+    // while the rate is still the one the system filled in (or empty). A rate typed by hand is kept.
+    if (changes.includes('agencyId') && this.rates) {
+      const p = await this.rates.prefillForAgency(data.agencyId as string | null).catch(() => null);
+      data.commissionPctPrefill = p?.ratePct ?? null;
+      data.commissionPctPrefillSource = p?.source ?? null;
+      const stillFilledIn = before.commissionPct == null || before.commissionPct === before.commissionPctPrefill;
+      if (stillFilledIn && !changes.includes('commissionPct') && (before.commissionPct ?? null) !== (p?.ratePct ?? null)) {
+        data.commissionPct = p?.ratePct ?? null;
+        changes.push('commissionPct');
+      }
+    }
 
     // Nationality + Language live on the linked customer (edited here in the deal dialog). Write them
     // straight to the CustomerLead — independently of the deal-column changes above, so a nationality/
     // language-only edit still persists (and shows on the customer's Overview).
-    if (before.leadId && (dto.nationality !== undefined || dto.languageTag !== undefined)) {
+    if (before.leadId && (dto.nationality !== undefined || dto.languageTag !== undefined || dto.budget !== undefined)) {
       const leadData: Record<string, unknown> = {};
       if (dto.nationality !== undefined) leadData.nationality = str(dto.nationality);
       if (dto.languageTag !== undefined) leadData.languageTag = str(dto.languageTag);
+      if (dto.budget !== undefined) leadData.qualBudget = str(dto.budget);
       if (Object.keys(leadData).length) {
         await this.prisma.customerLead.update({ where: { id: before.leadId }, data: leadData }).catch(() => {});
       }
@@ -1683,6 +1833,13 @@ export class DealsService {
     // in sync. A blank does NOT wipe the customer's saved number (last non-empty edit wins).
     if (changes.includes('customerPhone') && updated.leadId && updated.customerPhone) {
       await this.prisma.customerLead.update({ where: { id: updated.leadId }, data: { phone: updated.customerPhone } }).catch(() => {});
+    }
+
+    // Commission PR 3: the Cash Bonus is its own line to the agency — a Draft line follows the deal
+    if (changes.includes('cashBonus')) {
+      await this.commission.syncCashBonus(id, user).catch((e) =>
+        this.logger.warn(`cash bonus sync failed for ${id}: ${(e as Error).message}`),
+      );
     }
 
     // Next Follow-up → สร้าง/อัปเดต Task อัตโนมัติ (สเปกข้อ 8)
@@ -1706,7 +1863,10 @@ export class DealsService {
    * - เจ้าของงาน = Employee ของ sale (ถ้าไม่มี ใช้ของผู้แก้ไข) — ถ้าไม่มี Employee เลย ข้าม
    * - ล้างวันนัด → cancel Task ที่ค้าง
    */
-  private async syncFollowUpTask(user: RequestUser, deal: { id: string; nextFollowUpAt: Date | null; saleId: string | null; agencyId: string | null; customerName: string | null; bookingNo: string | null }) {
+  // Public so that handing a deal to another seller can move its reminder too — see
+  // departed-deals.service.ts. Changing the seller without this leaves the follow-up task on the
+  // person who left.
+  async syncFollowUpTask(user: RequestUser, deal: { id: string; nextFollowUpAt: Date | null; saleId: string | null; agencyId: string | null; customerName: string | null; bookingNo: string | null }) {
     const existing = await this.prisma.task.findFirst({
       where: { dealId: deal.id, type: 'auto', status: { notIn: ['done', 'cancelled'] } },
       orderBy: { createdAt: 'desc' },

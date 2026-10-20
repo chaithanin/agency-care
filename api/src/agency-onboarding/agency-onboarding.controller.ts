@@ -34,8 +34,10 @@ export class AgencyOnboardingController {
     @Query('sellerId') sellerId?: string,
     @Query('phase') phase?: string,
     @Query('q') q?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
-    return this.svc.list(await this.svc.actorOf(user), { status, sellerId, phase, q });
+    return this.svc.list(await this.svc.actorOf(user), { status, sellerId, phase, q, from, to });
   }
 
   /** agency ที่ยังไม่มี onboarding — สำหรับกล่อง Start Onboarding */
@@ -75,6 +77,16 @@ export class AgencyOnboardingController {
     @Body() body: { employeeId: string | null },
   ) {
     return this.svc.assignSeller(await this.svc.actorOf(user), agencyId, body?.employeeId ?? null);
+  }
+
+  /** FR13 - the other sellers who took part. Replaces the whole list. */
+  @Patch(':agencyId/participants')
+  async participants(
+    @CurrentUser() user: RequestUser,
+    @Param('agencyId') agencyId: string,
+    @Body() body: { participants?: { employeeId: string; role?: string | null }[] },
+  ) {
+    return this.svc.setParticipants(await this.svc.actorOf(user), agencyId, body?.participants);
   }
 
   @Patch(':agencyId/checklist')

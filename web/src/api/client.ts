@@ -1,4 +1,6 @@
 import axios from 'axios';
+import { nextForFailure } from './sessionExpiry';
+import { endSession } from './sessionState';
 
 const baseURL = import.meta.env.VITE_API_BASE_URL ?? '/api';
 
@@ -40,8 +42,20 @@ let refreshing: Promise<string> | null = null;
 const PUBLIC_PATHS = ['/login', '/line-link', '/line'];
 let sessionExpiredRedirected = false;
 function exitToLogin() {
-  if (sessionExpiredRedirected) return;
+  // The public-path check comes FIRST: on the login page there is no session to end and no poller
+  // to stop, and ending one there would be a lie.
   if (PUBLIC_PATHS.includes(window.location.pathname)) return;
+  /**
+   * Stop the pollers before attempting the redirect, and unconditionally (2026-10-08).
+   *
+   * The redirect below used to be the only thing that stopped them, by unloading the page — and a
+   * `beforeunload` guard (`useUnsavedGuard`, the promotion form) can hold that navigation. When it
+   * did, the tokens were already cleared, so every later 401 read as "never signed in" and was
+   * ignored, `sessionExpiredRedirected` had latched, and the two 60-second intervals ran for as
+   * long as the tab stayed open: 422 refused calls from one client in 7 hours, in the logs.
+   */
+  endSession();
+  if (sessionExpiredRedirected) return;
   sessionExpiredRedirected = true;
   tokenStore.clear();
   window.location.href = '/login';
@@ -56,7 +70,23 @@ api.interceptors.response.use(
     // /auth/login and /auth/refresh legitimately 401 on bad credentials — never treat as session expiry.
     const isAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/refresh');
 
-    if (status === 401 && !original._retry && tokenStore.refresh) {
+    /**
+     * One decision, made in `./sessionExpiry` so every combination can be tested (2026-10-07).
+     *
+     * The case that was missing: a request refreshed, retried, and refused AGAIN fell past both
+     * branches and out of the bottom, leaving the UI signed in and the pollers 401ing on their
+     * 60-second rhythm — 330 of them in one day, for a bell that silently never updated.
+     */
+    const next = nextForFailure({
+      status,
+      isAuthEndpoint,
+      retried: !!original?._retry,
+      hasAccessToken: !!tokenStore.access,
+      hasRefreshToken: !!tokenStore.refresh,
+    });
+    if (next === 'exit') exitToLogin();
+
+    if (next === 'refresh') {
       // Existing silent-refresh path — unchanged: refresh once, retry the original request once.
       original._retry = true;
       try {
@@ -78,10 +108,6 @@ api.interceptors.response.use(
         // Refresh failed → session is over. (Same behavior as before, now once-guarded.)
         exitToLogin();
       }
-    } else if (status === 401 && !isAuthEndpoint && tokenStore.access && !tokenStore.refresh) {
-      // No usable refresh token (e.g. an expired impersonation token, which stores refresh = '').
-      // Previously this fell through silently → zombie authenticated state with endless 401 polling.
-      exitToLogin();
     }
     return Promise.reject(error);
   },
@@ -94,3 +120,7 @@ export function errMsg(e: unknown): string {
   if (Array.isArray(m)) return m.join(', ');
   return m ?? 'An error occurred';
 }
+
+// Re-exported so callers keep importing error helpers from one place. It lives in its own file
+// because this one cannot be imported by a test (it reads import.meta.env at module load).
+export { refusalMsg } from './refusal';

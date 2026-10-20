@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
 import { stripSystemFields } from '../common/sanitize';
 
@@ -15,7 +16,7 @@ export interface WorkflowStep {
 @Injectable()
 export class WorkflowService {
   private readonly logger = new Logger(WorkflowService.name);
-  constructor(private prisma: PrismaService, private push: PushService) {}
+  constructor(private prisma: PrismaService, private push: PushService, private gate: NotificationGate) {}
 
   // ── Templates ────────────────────────────────────────────────────────
   listTemplates(category?: string) {
@@ -222,17 +223,25 @@ export class WorkflowService {
     });
     // แจ้งผู้ร่วมทำทุกคน ไม่ใช่แค่เจ้าของหลัก
     for (const empId of assigneeIds) {
-      await this.notifyAssignee(empId, `งานใหม่: ${step.title}`, `จาก workflow "${ctx.instanceName}" (ขั้นที่ ${stepIdx + 1})`);
+      // The task id travels with the notification so the person can reschedule it from the bell
+      // without hunting for it in the list (#36).
+      await this.notifyAssignee(empId, `งานใหม่: ${step.title}`, `จาก workflow "${ctx.instanceName}" (ขั้นที่ ${stepIdx + 1})`, task.id);
     }
     return task;
   }
 
-  private async notifyAssignee(employeeId: string, title: string, body: string) {
+  private async notifyAssignee(employeeId: string, title: string, body: string, taskId?: string) {
     try {
       const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { userId: true } });
-      if (emp?.userId) {
+      // "Task Assigned to Me" + the In-app master switch (Notification Center)
+      if (emp?.userId && (await this.gate.isOn('task_assigned')) && (await this.gate.channelOn('in_app'))) {
         await this.prisma.inAppNotification.create({
-          data: { userId: emp.userId, title, body, type: 'task_due', link: '/task' },
+          data: {
+            userId: emp.userId, title, body, type: 'task_due', link: '/task',
+            // Only set when this notification really is about ONE task. A notification with no
+            // refId offers no per-record action, which is right for a digest of several.
+            ...(taskId ? { refType: 'task', refId: taskId } : {}),
+          },
         });
         this.push.sendToUser(emp.userId, { title, body, link: '/task', tag: 'task_due', requireInteraction: true }).catch(() => {});
       }

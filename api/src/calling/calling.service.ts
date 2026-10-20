@@ -16,7 +16,19 @@ export class CallingService {
 
   /** SureMDM connection status (no secrets). */
   sureStatus() {
-    return { connected: this.sure.connected, baseUrl: this.sure.baseUrl || null, apiKeySet: !!this.sure.apiKey };
+    return {
+      connected: this.sure.connected,
+      baseUrl: this.sure.baseUrl || null,
+      apiKeySet: !!this.sure.apiKey,
+      /**
+       * Whether SureMDM refused this instance's credentials, so "connected but not syncing" can be
+       * told apart from "never configured" (2026-10-08). The hourly job stops after the first
+       * refusal, so without this the only sign would be syncing silently never happening.
+       */
+      credentialsRejected: this.sure.credentialsRejected,
+      credentialsRejectedSince: this.sure.credentialsRejectedSince?.toISOString() ?? null,
+      credentialsRejectedMessage: this.sure.credentialsRejectedMessage || null,
+    };
   }
 
   /** List SureMDM devices (POST /api/device, ID=AllDevices). Returns [{ id, name, phone }]. */

@@ -12,7 +12,8 @@ import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
-import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, ONLINE_CHANNELS, ONLINE_CHANNEL_KEYS, HEARD_CHANNELS } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, channelOptions, ONLINE_CHANNEL_KEYS, HEARD_CHANNELS } from '../api/officeVisits'
+import { NEXT_PLAN_STATUSES } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 import { formatDateTime } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -22,6 +23,7 @@ import { PROJECTS } from '../api/projects';
 
 interface AgencyOpt { id: string; name: string; code?: string }
 interface UserOpt { id: string; name: string }
+interface StaffOpt { id: string; name: string; position?: string | null }
 
 const MAX_PHOTOS = 10;
 
@@ -49,6 +51,11 @@ export default function OfficeVisitDialog({
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
   const [agency, setAgency] = useState<AgencyOpt | null>(null);
   const [sales, setSales] = useState<UserOpt[]>([]); // multi-assignee Sales owners
+  const [closer, setCloser] = useState<UserOpt | null>(null);
+  // the agent at the agency who was actually met - the column has always been there
+  const [agencyStaff, setAgencyStaff] = useState<StaffOpt | null>(null);
+  const [staffOpts, setStaffOpts] = useState<StaffOpt[]>([]);
+  const [nextPlanStatus, setNextPlanStatus] = useState('');
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -58,7 +65,9 @@ export default function OfficeVisitDialog({
   const [locationDetail, setLocationDetail] = useState(''); // when location = project → the selected project
   const [note, setNote] = useState(''); // "Discussion Topics" free-text (stored in OfficeVisit.note)
   const [result, setResult] = useState('');
-  const [nextVisitDate, setNextVisitDate] = useState(''); // "Next Appointment" — date (yyyy-mm-dd)
+  const [problemHelp, setProblemHelp] = useState('');
+  const [nextAction, setNextAction] = useState('');
+  const [nextVisitDate, setNextVisitDate] = useState(''); // Next Plan Date — yyyy-mm-dd (column: next_visit_date)
   const [customerKind, setCustomerKind] = useState(''); // Customer visit → new | existing
   const [broughtCustomer, setBroughtCustomer] = useState(''); // Agency visit → yes | no
   const [onlineChannel, setOnlineChannel] = useState('');       // Online visit → contact platform (canonical key or 'other')
@@ -79,9 +88,11 @@ export default function OfficeVisitDialog({
 
   // Unsaved-changes guard: snapshot of every input, compared with the values the form opened with.
   const formValue = {
-    customerName, customerPhone, entryType, purposes, location, locationDetail, note, result, nextVisitDate,
+    customerName, customerPhone, entryType, purposes, location, locationDetail, note, result,
+    problemHelp, nextAction, nextVisitDate,
     customerKind, broughtCustomer, onlineChannel, onlineChannelOther, newAgencyName, heardChannels,
     interestedProjects, interestedQuota, photos, agency, sales,
+    closer, agencyStaff, nextPlanStatus,
   };
   const formSnap = JSON.stringify(formValue);
   const [resetTick, setResetTick] = useState(0);
@@ -101,11 +112,14 @@ export default function OfficeVisitDialog({
     setCustomerName(d.customerName ?? ''); setCustomerPhone(d.customerPhone ?? ''); setEntryType(d.entryType ?? '');
     setPurposes(d.purposes ?? []); setLocation(d.location ?? 'office'); setLocationDetail(d.locationDetail ?? '');
     setNote(d.note ?? ''); setResult(d.result ?? ''); setNextVisitDate(d.nextVisitDate ?? '');
+    setProblemHelp(d.problemHelp ?? ''); setNextAction(d.nextAction ?? '');
     setCustomerKind(d.customerKind ?? ''); setBroughtCustomer(d.broughtCustomer ?? '');
     setOnlineChannel(d.onlineChannel ?? ''); setOnlineChannelOther(d.onlineChannelOther ?? '');
     setNewAgencyName(d.newAgencyName ?? ''); setHeardChannels(d.heardChannels ?? []);
     setInterestedProjects(d.interestedProjects ?? []); setInterestedQuota(d.interestedQuota ?? '');
     setPhotos(d.photos ?? []); setAgency(d.agency ?? null); setSales(d.sales ?? []);
+    setCloser(d.closer ?? null); setAgencyStaff(d.agencyStaff ?? null);
+    setNextPlanStatus(d.nextPlanStatus ?? '');
   };
 
   const searchAgencies = useCallback(async (q: string) => {
@@ -119,10 +133,23 @@ export default function OfficeVisitDialog({
   useEffect(() => {
     if (!open) return;
     searchAgencies('');
-    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true')
-      .then((r) => { const d = r.data as any; setUserOpts(Array.isArray(d) ? d : d?.users ?? []); })
+    // names-only picker list, callable by every signed-in user (`/users` is admin-only).
+    // This dialog opens from My Day, which is where the refusals were loudest: 37 in one day.
+    api.get<UserOpt[]>('/users/options')
+      .then((r) => setUserOpts(r.data ?? []))
       .catch(() => {});
   }, [open, searchAgencies]);
+
+  // The agency's own people. Reloaded when the agency changes, and the choice is cleared with
+  // it - keeping a name from the previous agency would attribute the visit to the wrong person.
+  useEffect(() => {
+    if (!agency?.id) { setStaffOpts([]); setAgencyStaff(null); return; }
+    let alive = true;
+    api.get<StaffOpt[]>(`/agencies/${agency.id}/staff`)
+      .then((r) => { if (alive) setStaffOpts(Array.isArray(r.data) ? r.data : []); })
+      .catch(() => { if (alive) setStaffOpts([]); });
+    return () => { alive = false; };
+  }, [agency?.id]);
 
   // reset + preset on open (แก้ไข → เติมค่าจาก editFor)
   useEffect(() => {
@@ -135,6 +162,12 @@ export default function OfficeVisitDialog({
       setPurposes(parts.filter((p) => !ENTRY_KEYS.includes(p))); setLocation(editFor.location ?? 'office');
       setLocationDetail(editFor.locationDetail ?? '');
       setNote(editFor.note ?? ''); setResult(editFor.result ?? '');
+      setProblemHelp(editFor.problemHelp ?? ''); setNextAction(editFor.nextAction ?? '');
+      setNextPlanStatus(editFor.nextPlanStatus ?? '');
+      setCloser(editFor.closerId ? { id: editFor.closerId, name: editFor.closerName ?? '' } : null);
+      setAgencyStaff(editFor.agencyStaffId
+        ? { id: editFor.agencyStaffId, name: editFor.agencyStaffName ?? '', position: editFor.agencyStaffPosition ?? null }
+        : null);
       setNextVisitDate(editFor.nextVisitDate ? String(editFor.nextVisitDate).slice(0, 10) : '');
       setCustomerKind(editFor.customerKind ?? ''); setBroughtCustomer(editFor.broughtCustomer ?? '');
       // Online channel: known key → dropdown; any other stored value → free-text "Other"
@@ -214,13 +247,19 @@ export default function OfficeVisitDialog({
   ].filter(Boolean)) as string[];
   const reportDone = reportMissing.length === 0;
 
+  // New / existing customer: required for a Walk-in and a Direct Call (their CRM 360 lanes split on it);
+  // asked, not required, for an Online visit and for the customer an agency brings.
+  const kindRequired = entryType === 'old_customer' || entryType === 'direct_call';
+  const asksKind = kindRequired || entryType === 'online'
+    || ((entryType === 'agency_appointment' || entryType === 'agency_no_appointment') && broughtCustomer === 'yes');
+
   const save = async () => {
-    if (!entryType) { setError('Please choose the Visit Type first (Walk-in Customer / Agency with Appointment / Agency without Appointment / New Agency Visit / Online)'); return; }
+    if (!entryType) { setError('Please choose the Visit Type first (Walk-in Customer / Agency with Appointment / Agency without Appointment / New Agency Visit / Online / Direct Call)'); return; }
     if (!customerName.trim()) { setError('Please enter the visitor name'); return; }
     if (entryType === 'new_agency' && !newAgencyName.trim()) { setError('Please enter the new agency name'); return; }
     // Visit-Type sub-choice is mandatory (feeds the CRM 360 breakdowns): Walk-in → New/Old,
     // Agency with/without appointment → Bring/Not-bring customer.
-    if (entryType === 'old_customer' && !customerKind) { setError('Please select New Customer or Old Customer'); return; }
+    if (kindRequired && !customerKind) { setError('Please select New Customer or Old Customer'); return; }
     if ((entryType === 'agency_appointment' || entryType === 'agency_no_appointment') && !broughtCustomer) {
       setError('Please select whether the agency brought a customer'); return;
     }
@@ -241,9 +280,15 @@ export default function OfficeVisitDialog({
         leadId: leadId || undefined,
         note: note.trim() || undefined,
         result: result.trim() || undefined,
+        problemHelp: problemHelp.trim() || undefined,
+        nextPlanStatus: nextPlanStatus || undefined,
+        closerId: closer?.id ?? null,
+        agencyStaffId: agencyStaff?.id ?? null,
+        nextAction: nextAction.trim() || undefined,
         nextVisitDate: nextVisitDate || undefined,
         // sub-choice belongs to the chosen Visit Type: new/old for a Customer visit, bring/not-bring for an Agency visit
-        customerKind: entryType === 'old_customer' ? (customerKind || undefined) : undefined,
+        // asked → sent (or left as stored when blank); not asked for this type → cleared
+        customerKind: asksKind ? (customerKind || undefined) : null,
         broughtCustomer: (entryType === 'agency_appointment' || entryType === 'agency_no_appointment') ? (broughtCustomer || undefined) : undefined,
         onlineChannel: entryType === 'online'
           ? (onlineChannel === 'other' ? (onlineChannelOther.trim() || undefined) : (onlineChannel || undefined))
@@ -307,19 +352,22 @@ export default function OfficeVisitDialog({
               })}
             </Box>
             {/* Visit-Type sub-choice: Customer → new/old · Agency (with/without appt) → bring/not-bring · Online → none */}
-            {entryType === 'old_customer' && (
-              <Box sx={{ mt: 1.5 }}>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>New or old customer?</Typography>
-                <ToggleButtonGroup size="small" exclusive value={customerKind} onChange={(_, v) => setCustomerKind(v ?? '')}>
-                  {CUSTOMER_KINDS.map((c) => <ToggleButton key={c.key} value={c.key}>{c.label}</ToggleButton>)}
-                </ToggleButtonGroup>
-              </Box>
-            )}
             {(entryType === 'agency_appointment' || entryType === 'agency_no_appointment') && (
               <Box sx={{ mt: 1.5 }}>
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>Did the agency bring a customer?</Typography>
-                <ToggleButtonGroup size="small" exclusive value={broughtCustomer} onChange={(_, v) => setBroughtCustomer(v ?? '')}>
+                <ToggleButtonGroup size="small" exclusive value={broughtCustomer} onChange={(_, v) => { setBroughtCustomer(v ?? ''); if (v !== 'yes') setCustomerKind(''); }}>
                   {BROUGHT_CUSTOMER.map((b) => <ToggleButton key={b.key} value={b.key}>{b.label}</ToggleButton>)}
+                </ToggleButtonGroup>
+              </Box>
+            )}
+            {/* New or existing customer — Walk-in and Direct Call must say; Online and an agency's customer may */}
+            {asksKind && (
+              <Box sx={{ mt: 1.5 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+                  New or old customer?{kindRequired ? '' : ' (optional)'}
+                </Typography>
+                <ToggleButtonGroup size="small" exclusive value={customerKind} onChange={(_, v) => setCustomerKind(v ?? '')}>
+                  {CUSTOMER_KINDS.map((c) => <ToggleButton key={c.key} value={c.key}>{c.label}</ToggleButton>)}
                 </ToggleButtonGroup>
               </Box>
             )}
@@ -330,7 +378,7 @@ export default function OfficeVisitDialog({
                 <TextField select size="small" fullWidth value={onlineChannel}
                   onChange={(e) => { const v = e.target.value; setOnlineChannel(v); if (v !== 'other') setOnlineChannelOther(''); }}>
                   <MenuItem value=""><em>— Select platform —</em></MenuItem>
-                  {ONLINE_CHANNELS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+                  {channelOptions(onlineChannel).map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
                 </TextField>
                 {onlineChannel === 'other' && (
                   <TextField size="small" fullWidth sx={{ mt: 1 }} label="Specify platform *" value={onlineChannelOther}
@@ -377,6 +425,27 @@ export default function OfficeVisitDialog({
             getOptionLabel={(o) => o.name}
             isOptionEqualToValue={(o, v) => o.id === v.id}
             renderInput={(p) => <TextField {...p} label="Sales (owner) — assign one or more" size="small" />}
+          />
+
+          <Autocomplete
+            options={userOpts}
+            value={closer}
+            onChange={(_, v) => setCloser(v)}
+            getOptionLabel={(o) => o.name}
+            isOptionEqualToValue={(o, v) => o.id === v.id}
+            renderInput={(p) => <TextField {...p} label="Closer" size="small" />}
+          />
+
+          {/* Who at the agency was met. Empty, and disabled, until an agency is chosen. */}
+          <Autocomplete
+            options={staffOpts}
+            value={agencyStaff}
+            disabled={!agency}
+            onChange={(_, v) => setAgencyStaff(v)}
+            getOptionLabel={(o) => (o.position ? `${o.name} · ${o.position}` : o.name)}
+            isOptionEqualToValue={(o, v) => o.id === v.id}
+            noOptionsText={agency ? 'Nobody recorded at this agency yet' : 'Choose an agency first'}
+            renderInput={(p) => <TextField {...p} label="Agency staff met" size="small" />}
           />
 
           {/* Location — Branch retired; choosing Project requires picking one project */}
@@ -463,7 +532,28 @@ export default function OfficeVisitDialog({
 
           <TextField label="Discussion Topics" value={note} onChange={(e) => setNote(e.target.value)} fullWidth size="small" multiline minRows={2} />
           <TextField label="Result" value={result} onChange={(e) => setResult(e.target.value)} fullWidth size="small" />
-          <TextField label="Next Appointment" type="date" value={nextVisitDate} onChange={(e) => setNextVisitDate(e.target.value)} fullWidth size="small" InputLabelProps={{ shrink: true }} />
+          {/*
+            Two facts the Result box was being asked to hold at once. Result is what happened
+            today; Problem / help is what is still wrong and who needs to do something about it;
+            Next plan is what the salesperson intends to do next. `nextAction` already existed on
+            the table and the API already wrote it — only the form had no box, so it was empty on
+            every record.
+          */}
+          <TextField label="Problem / help needed" placeholder="What went wrong, or what you need help with"
+            value={problemHelp} onChange={(e) => setProblemHelp(e.target.value)}
+            fullWidth size="small" multiline minRows={2} />
+          <TextField label="Next plan" placeholder="What you plan to do next"
+            value={nextAction} onChange={(e) => setNextAction(e.target.value)}
+            fullWidth size="small" multiline minRows={2} />
+          {/* Was labelled "Next Appointment" and shown nowhere. Same column, named for what it is. */}
+          <TextField label="Next Plan Date" type="date" value={nextVisitDate}
+            onChange={(e) => setNextVisitDate(e.target.value)}
+            fullWidth size="small" InputLabelProps={{ shrink: true }} />
+          <TextField label="Next Plan Status" select value={nextPlanStatus}
+            onChange={(e) => setNextPlanStatus(e.target.value)} fullWidth size="small">
+            <MenuItem value="">—</MenuItem>
+            {NEXT_PLAN_STATUSES.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
+          </TextField>
 
           {/* Live report-status hint — the report auto-completes once these are filled */}
           <Alert severity={reportDone ? 'success' : 'info'} sx={{ py: 0.5 }}>

@@ -2,11 +2,14 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { projectsShownEmptyText, projectsShownTo } from './projects-shown.rules';
 import { VenioService } from '../venio/venio.service';
 import { AuditService } from '../audit/audit.service';
 import { DealsService } from '../deals/deals.service';
 import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { WorkflowService } from '../automation/automation.service';
+import { describeError } from '../common/swallow';
+import { CatchCron } from '../common/catch-cron';
 
 const DAY = 86400000;
 
@@ -76,12 +79,13 @@ export class CustomerLeadService {
 
   // Auto-sync from Venio daily at 03:00 Bangkok (deals → CustomerLead, idempotent upsert)
   @Cron('0 3 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async autoSyncVenio() {
     try {
       const r = await this.importFromVenio();
       this.logger.log(`Venio auto-sync: imported/updated ${r.imported ?? 0} customers`);
     } catch (e) {
-      this.logger.warn(`Venio auto-sync failed: ${(e as Error).message}`);
+      this.logger.warn(`Venio auto-sync failed: ${describeError(e)}`);
     }
   }
 
@@ -273,7 +277,22 @@ export class CustomerLeadService {
     const total = filtered.length;
     const items = filtered.slice((page - 1) * limit, page * limit);
 
-    return { total, page, limit, counts, items };
+    // Photo Evidence count for the rows on this page only (owner, 2026-09-28): the list shows whether
+    // photos were uploaded, so Sales can see it without opening each customer. Counted per page, so a
+    // bigger list costs nothing extra. Virtual agency rows ("ag:...") simply have none.
+    const leadIds = items.map((r: { id: string }) => r.id).filter((id) => !id.startsWith('ag:'));
+    const photoCounts = new Map<string, number>();
+    if (leadIds.length) {
+      const grouped = await this.prisma.customerRecord.groupBy({
+        by: ['customerLeadId'],
+        where: { customerLeadId: { in: leadIds }, kind: 'photo' },
+        _count: { _all: true },
+      }).catch(() => [] as { customerLeadId: string; _count: { _all: number } }[]);
+      for (const g of grouped) photoCounts.set(g.customerLeadId, g._count._all);
+    }
+    const withPhotos = items.map((r: { id: string }) => ({ ...r, photoCount: photoCounts.get(r.id) ?? 0 }));
+
+    return { total, page, limit, counts, items: withPhotos };
   }
 
   async get(id: string, user?: EditUser) {
@@ -395,8 +414,15 @@ export class CustomerLeadService {
       }).catch(() => [] as any[]),
     ]);
 
-    // ชื่อ agency ของ walk-in/booking ที่เก็บแค่ id
-    const agIds = [...new Set([...walkIns, ...bookings, ...unitReqs].map((x: any) => x.agencyId).filter(Boolean))] as string[];
+    /**
+     * FR02 — the agency's CURRENT name, resolved from its id.
+     *
+     * `leads` was missing from this set, so a CustomerLead could only ever fall back to the
+     * `agency_name` copied onto it when it was created. Renaming an agency left every one of those
+     * rows showing the old name, which is exactly what "updating an agency name changes every
+     * related page" is about.
+     */
+    const agIds = [...new Set([...leads, ...walkIns, ...bookings, ...unitReqs].map((x: any) => x.agencyId).filter(Boolean))] as string[];
     const ags = agIds.length ? await this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true } }) : [];
     const agName = new Map(ags.map((a) => [a.id, a.name]));
 
@@ -421,8 +447,13 @@ export class CustomerLeadService {
       const expiresAt = claimExpiry(o.claimedAt);
       return {
         source: o.source, id: o.id, displayName: o.displayName,
-        // ไม่มี agency = ลูกค้า walk-in ของเราเอง
-        owner: o.agencyName || (o.agencyId ? agName.get(o.agencyId) ?? 'Agency' : 'Walk-in (ของเราเอง)'),
+        // No agency at all means a walk-in customer of our own.
+        // FR02 — the LIVE name wins; the stored copy is only a fallback for a row whose agency is
+        // not linked (a name typed before the agency existed). It used to be the other way round,
+        // so a stale copy beat the real name every time.
+        owner: (o.agencyId ? agName.get(o.agencyId) : null)
+          || o.agencyName
+          || (o.agencyId ? 'Agency' : 'Walk-in (ours)'),
         isWalkIn: !o.agencyId && !o.agencyName,
         agencyId: o.agencyId ?? null,
         owners: o.owners.filter(Boolean),
@@ -967,6 +998,36 @@ export class CustomerLeadService {
       by: ['kind'], where: { customerLeadId }, _count: { _all: true },
     });
     return Object.fromEntries(grouped.map((g) => [g.kind, g._count._all]));
+  }
+
+  /**
+   * FR09: "show report history and which projects were presented or visited".
+   *
+   * Derived from the customer's own appointments rather than stored on the lead: the appointments
+   * already record the projects, and a second copy would disagree with them the first time one was
+   * edited. Project names come from the master, and an id with no name still appears - a renamed
+   * or removed project should be visible, not silently dropped.
+   */
+  async projectsShown(customerLeadId: string, user?: EditUser) {
+    await this.assertLeadAccess(customerLeadId, user);
+    const appts = await this.prisma.appointment.findMany({
+      where: { leadId: customerLeadId, deletedAt: null },
+      select: {
+        id: true, apptDate: true, status: true, purposes: true,
+        projectId: true, projectIds: true, projectName: true,
+      },
+      orderBy: { apptDate: 'desc' },
+    });
+    const ids = [...new Set(appts.flatMap((a) => [a.projectId, ...(a.projectIds ?? [])]).filter(Boolean) as string[])];
+    const projects = ids.length
+      ? await this.prisma.project.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }).catch(() => [])
+      : [];
+    const names = Object.fromEntries(projects.map((p) => [p.id, p.name]));
+    return {
+      appointments: appts.length,
+      projects: projectsShownTo(appts, names),
+      emptyText: projectsShownEmptyText(appts.length),
+    };
   }
 
   // quick "log contact" — bumps lastContactedAt and optionally sets next follow-up

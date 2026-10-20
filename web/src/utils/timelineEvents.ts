@@ -5,6 +5,11 @@ const VISIT_STATUS_EN: Record<string, string> = {
   done: 'Completed', cancelled: 'Cancelled', pending: 'Pending',
   on_route: 'On route', waiting_confirmation: 'Awaiting confirmation', postponed: 'Postponed',
 };
+const PROMO_TYPE_EN: Record<string, string> = {
+  cash_bonus: 'Cash bonus', additional_commission: 'Extra commission',
+  fixed_commission: 'Fixed commission', cash_back: 'Cash back',
+  special_unit: 'Special unit', marketing_support: 'Marketing support', custom: 'Custom',
+};
 const OV_PURPOSE_EN: Record<string, string> = {
   walk_in: 'Walk-in', appointment: 'Appointment', payment: 'Payment',
   document: 'Document signing', inspection: 'Follow-up', other: 'Other',
@@ -41,11 +46,80 @@ export function eventLabel(e: TimelineEvent): { title: string; detail: string; c
       return { title: `Booking [${m.status ?? ''}]`, detail: [m.project, m.unit && `Unit ${m.unit}`, m.customer && `Customer ${m.customer}`].filter(Boolean).join(' · '), color: '#ed6c02' };
     case 'deposit':
       return { title: `Deposit [${m.status ?? ''}]`, detail: [`THB ${Number(m.amount || 0).toLocaleString()}`, m.method].filter(Boolean).join(' · '), color: '#2e7d32' };
+    case 'promotion': {
+      // FR15 - what it is, where it stands, and whether anything is attached, in one line.
+      const bits = [
+        PROMO_TYPE_EN[m.promotionType] ?? m.promotionType,
+        Array.isArray(m.offers) && m.offers.length ? m.offers.join(' + ') : null,
+        m.published ? null : 'not published yet',
+        m.attachmentCount ? `${m.attachmentCount} file(s)` : null,
+      ].filter(Boolean);
+      return {
+        title: `Promotion ${m.promotionNumber ?? ''}`.trim(),
+        detail: [m.title, bits.join(' · ')].filter(Boolean).join(' - '),
+        color: '#d81b60',
+      };
+    }
     case 'office_visit':
       return { title: 'Office visit', detail: [OV_PURPOSE_EN[m.purpose] ?? m.purpose, m.customerName, m.photoCount ? `${m.photoCount} photo(s)` : ''].filter(Boolean).join(' · '), color: '#00897b' };
     default:
       return { title: e.type, detail: e.description ?? '', color: '#616161' };
   }
+}
+
+/**
+ * Where a timeline entry opens, or null when it has nowhere to go (FR14).
+ *
+ * The acceptance is "opening the same visit from calendar, feed or agency history displays the
+ * same record", and agency history was the one of the three that could not open anything at all -
+ * every entry was inert. The ids were already in the payload (`metadata.planId`,
+ * `metadata.visitId`); nothing used them.
+ *
+ * It returns a route, not a handler, so every caller reaches the SAME record by the same path:
+ * `/visits/:id` is the shared detail view the calendar, My Day, Plans, Matrix and the report list
+ * all already use.
+ *
+ * Only the two visit kinds resolve today. The rest return null on purpose and render as they
+ * always have - a link that goes nowhere is worse than no link, because it reads as a broken page
+ * rather than as an entry with no detail view.
+ */
+export function eventHref(e: TimelineEvent): string | null {
+  const m = e.metadata ?? {};
+  const id = (v: unknown) => {
+    const s = String(v ?? '').trim();
+    return s.length ? s : null;
+  };
+  switch (e.type) {
+    case 'visit': {
+      const planId = id(m.planId);
+      return planId ? `/visits/${encodeURIComponent(planId)}` : null;
+    }
+    case 'office_visit': {
+      // Office visits have no route of their own; the list page opens one from `?open=`.
+      const visitId = id(m.visitId);
+      return visitId ? `/office-visits?open=${encodeURIComponent(visitId)}` : null;
+    }
+    case 'promotion': {
+      // FR15 - the issued promotion, where its own attachments already work.
+      const promotionId = id(m.promotionId);
+      return promotionId ? `/agency-care/promotions/${encodeURIComponent(promotionId)}` : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * What the seller SAID they were going for, versus what they reported doing (FR14).
+ *
+ * `plannedPurpose` is set at the Plan stage before leaving; `purposes` comes from the report
+ * afterwards. A visit with no report yet has the first and not the second, which is exactly the
+ * case the timeline used to render as a visit with no purpose at all.
+ */
+export function plannedVsActual(e: TimelineEvent): { planned: string[]; actual: string[] } {
+  const m = e.metadata ?? {};
+  const list = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x ?? '').trim()).filter(Boolean) : []);
+  return { planned: list(m.plannedPurpose), actual: list(m.purposes) };
 }
 
 // Filter options for the Agency History view
@@ -62,4 +136,5 @@ export const TIMELINE_TYPES: { key: string; label: string }[] = [
   { key: 'booking', label: 'Booking' },
   { key: 'deposit', label: 'Deposit' },
   { key: 'office_visit', label: 'Office visit' },
+  { key: 'promotion', label: 'Promotion' },
 ];

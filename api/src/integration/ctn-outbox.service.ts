@@ -20,6 +20,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { IntegrationConfig } from './integration.config';
 import { signBody, SIGNATURE_HEADER, TIMESTAMP_HEADER, EVENT_ID_HEADER } from './webhook-signature';
 import type { CtnAgencyData, CtnAgencyEventType } from './ctn-mapping';
+import { describeError } from '../common/swallow';
+import { CatchCron } from '../common/catch-cron';
 
 const MAX_ATTEMPTS = 8;
 const BATCH = 20;
@@ -56,6 +58,7 @@ export class CtnOutboxService {
 
   /** Drains due events toward CTN. Scheduled; also callable for a test. */
   @Cron(CronExpression.EVERY_30_SECONDS)
+  @CatchCron()
   async sweep(): Promise<{ attempted: number; delivered: number; failed: number }> {
     const summary = { attempted: 0, delivered: 0, failed: 0 };
     if (!this.config.outboundConfigured || this.sweeping) return summary;
@@ -134,7 +137,7 @@ export class CtnOutboxService {
       await this.fail(event, `HTTP ${response.status}`, permanent);
       return false;
     } catch (err) {
-      await this.fail(event, String((err as Error).message).slice(0, 500), false);
+      await this.fail(event, describeError(err, 500), false);
       return false;
     }
   }

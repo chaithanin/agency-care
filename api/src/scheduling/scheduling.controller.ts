@@ -124,6 +124,24 @@ export class SchedulingController {
     return this.service.unmetAgencies(toInt(y), toInt(m));
   }
 
+  /**
+   * The narrow teams picker: id and name only.
+   *
+   * `GET teams` below returns every team WITH its member roster, so it stays admin/closer.
+   * But a salesperson sending a help request has to choose which team to send it to, and
+   * `RequestHelpDialog` was fetching that admin-only list and swallowing the 403 - the Team
+   * dropdown was simply empty, with no message, for everybody who is not admin or closer.
+   *
+   * `@Roles()` (empty) overrides the class-level restriction, the same way `/employees/options`
+   * and `/users/options` do, and it is the narrowest thing that answers "which team": no members,
+   * no leader, no zone.
+   */
+  @Get('teams/options')
+  @Roles()
+  teamOptions() {
+    return this.service.teamOptions();
+  }
+
   @Roles('admin', 'closer')
   @Get('teams')
   teams() {
@@ -154,8 +172,16 @@ export class SchedulingController {
     @Query('employeeId') employeeId?: string,
     @Query('year') y?: string,
     @Query('month') m?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    /**
+     * Several sellers to compare, comma separated (owner, 2026-10-02). `employeeId` still chooses
+     * the one whose own figures and week strip are shown, so an existing caller is unaffected.
+     */
+    @Query('employeeIds') employeeIds?: string,
   ) {
-    return this.service.sellerPerformance(employeeId, toInt(y), toInt(m));
+    const ids = (employeeIds ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 12);
+    return this.service.sellerPerformance(employeeId, toInt(y), toInt(m), from, to, ids);
   }
 
   @Roles('admin', 'closer')

@@ -5,6 +5,7 @@ import { StorageService } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
+import { bangkokToday } from '../common/day-range';
 
 export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -26,9 +27,8 @@ function ymd(d: Date): string {
 }
 
 // "วันนี้" ตามเวลาไทย (GMT+7) — ใช้ตัดวันของล็อกแก้ไข ไม่ใช้ UTC ไม่งั้นจะล็อกตอน 7 โมงเช้าแทนเที่ยงคืน
-function bkkToday(): string {
-  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
-}
+// The same value as everywhere else, from one place.
+const bkkToday = bangkokToday;
 
 // Appointment.apptType → ช่องใน Matrix (ตรงกับตัวเลือกในฟอร์มสร้างนัด)
 function apptTypeToMatrix(apptType?: string | null): 'visit' | 'visit_us' | 'call' | 'bring_customer' {
@@ -300,10 +300,14 @@ export class AgencyMatrixService {
           apptDate: { gte: from, lte: to },
           status: { not: 'cancelled' },
           deletedAt: null,
+          // gallery appointments (meetingMode set) are not agency planning — never on the Matrix
+          meetingMode: null,
+          agencyId: { not: null },
         },
         select: { id: true, agencyId: true, apptDate: true, apptType: true, status: true, meetingRoom: true, customerName: true, createdAt: true },
       });
       for (const ap of appts) {
+        if (!ap.agencyId) continue;
         const type = apptTypeToMatrix(ap.apptType);
         const dstr = ymd(ap.apptDate);
         const key = `${ap.agencyId}|${dstr}|${type}`;
@@ -608,31 +612,33 @@ export class AgencyMatrixService {
    */
   async syncFromAppointment(
     userId: string,
-    appt: { id: string; agencyId: string; apptDate: Date; apptType: string; status: string; saleId?: string | null; createdById?: string | null },
+    appt: { id: string; agencyId: string | null; apptDate: Date; apptType: string; status: string; saleId?: string | null; createdById?: string | null; meetingMode?: string | null },
     action: 'create' | 'edit' | 'status',
   ) {
     const ownerUserId = appt.saleId || appt.createdById;
-    if (!ownerUserId || !appt.agencyId) return;
+    // a gallery appointment never writes to the Matrix (and a Direct Customer one has no agency to tick)
+    if (!ownerUserId || !appt.agencyId || appt.meetingMode) return;
+    const agencyId = appt.agencyId;
     const emp = await this.prisma.employee.findFirst({ where: { userId: ownerUserId }, select: { id: true } });
     if (!emp) return;                       // นัดของคนที่ไม่ใช่พนักงานในระบบ → ไม่มีแถวใน matrix
     const employeeId = emp.id;
     const date = new Date(ymd(appt.apptDate) + 'T00:00:00.000Z');
 
     const before = await this.prisma.agencyActivityMark.findMany({
-      where: { agencyId: appt.agencyId, employeeId, date, activityType: { in: ['plan', 'call', 'visit', 'visit_us'] } },
+      where: { agencyId: agencyId, employeeId, date, activityType: { in: ['plan', 'call', 'visit', 'visit_us'] } },
       select: { activityType: true, status: true },
     });
     const snapshot = (rows: { activityType: string; status: string }[]) =>
       ['plan', 'call', 'visit', 'visit_us'].map((t) => `${ACTIVITY_META[t as ActivityType].code}=${rows.find((r) => r.activityType === t)?.status === 'done' ? '✓' : '-'}`).join(' ');
 
     const setMark = (activityType: string) => this.prisma.agencyActivityMark.upsert({
-      where: { agencyId_employeeId_date_activityType: { agencyId: appt.agencyId, employeeId, date, activityType } },
-      create: { agencyId: appt.agencyId, employeeId, date, activityType, status: 'done', note: '[appointment]', createdById: userId },
+      where: { agencyId_employeeId_date_activityType: { agencyId: agencyId, employeeId, date, activityType } },
+      create: { agencyId: agencyId, employeeId, date, activityType, status: 'done', note: '[appointment]', createdById: userId },
       update: { status: 'done' },
     });
     // ล้างต้อง clear ทั้ง mark + VisitPlan ไม่งั้น matrix synth กลับมาโชว์ใหม่
     const clearCells = (types: ('call' | 'visit' | 'visit_us')[]) =>
-      Promise.all(types.map((t) => this.clearMatrixCell(appt.agencyId, employeeId, date, t)));
+      Promise.all(types.map((t) => this.clearMatrixCell(agencyId, employeeId, date, t)));
 
     if (action === 'create') {
       await setMark('plan');                                   // Rule 1
@@ -653,13 +659,13 @@ export class AgencyMatrixService {
     }
 
     const after = await this.prisma.agencyActivityMark.findMany({
-      where: { agencyId: appt.agencyId, employeeId, date, activityType: { in: ['plan', 'call', 'visit', 'visit_us'] } },
+      where: { agencyId: agencyId, employeeId, date, activityType: { in: ['plan', 'call', 'visit', 'visit_us'] } },
       select: { activityType: true, status: true },
     });
     // Audit — ใคร/เมื่อไหร่/จากอะไรเป็นอะไร/นัดไหน เพื่อตรวจย้อนหลังได้
     await this.prisma.auditLog.create({
       data: {
-        userId, action: 'update', entity: 'agency_matrix', entityId: appt.agencyId,
+        userId, action: 'update', entity: 'agency_matrix', entityId: agencyId,
         metadata: {
           via: `appointment_${action}`, appointmentId: appt.id, date: ymd(appt.apptDate),
           before: snapshot(before), after: snapshot(after),
@@ -667,7 +673,7 @@ export class AgencyMatrixService {
         } as never,
       },
     }).catch(() => {});
-    this.realtime.emitChange('matrix', { agencyId: appt.agencyId, employeeId, date: ymd(appt.apptDate) });
+    this.realtime.emitChange('matrix', { agencyId: agencyId, employeeId, date: ymd(appt.apptDate) });
   }
 
   /**

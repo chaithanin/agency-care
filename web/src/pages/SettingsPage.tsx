@@ -13,12 +13,16 @@ import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import ManageAccountsRoundedIcon from '@mui/icons-material/ManageAccountsRounded';
 import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
+import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
+import PersonOffRoundedIcon from '@mui/icons-material/PersonOffRounded';
+import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
 import DevicesOtherRoundedIcon from '@mui/icons-material/DevicesOtherRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
 import LeaderboardRoundedIcon from '@mui/icons-material/LeaderboardRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import RouteRoundedIcon from '@mui/icons-material/RouteRounded';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 interface SettingsCard {
   icon: React.ReactNode;
@@ -78,8 +82,8 @@ function SettingCard({ icon, iconBg, title, desc, href }: SettingsCard) {
 
 export default function SettingsPage() {
   const { user } = useAuth();
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
-  const isCloser = user?.activeRole === 'closer';
+  const isAdmin = can(user, ADMIN_ROLES);
+  const isCloser = can(user, ['closer']);
 
   return (
     <Box>
@@ -109,7 +113,7 @@ export default function SettingsPage() {
                 href="/employees"
               />
             </Grid>
-            {(['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '')) && (
+            {can(user, ADMIN_ROLES) && (
               <Grid item xs={12} sm={6} md={4}>
                 <SettingCard
                   icon={<ManageAccountsRoundedIcon />}
@@ -138,6 +142,39 @@ export default function SettingsPage() {
                 title="Social Media Connections"
                 desc="Connect Facebook, Instagram, TikTok & X accounts for publishing"
                 href="/settings/integrations/social"
+              />
+            </Grid>
+            {/* Imported sales carry the seller as text. When the name matches nobody, the money
+                sits in the sales report under nobody until an administrator maps it here. */}
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<SwapHorizRoundedIcon />}
+                iconBg="#00897b"
+                title="Imported seller names"
+                desc="Map seller names from Venio or a spreadsheet to our own people"
+                href="/settings/seller-mapping"
+              />
+            </Grid>
+            {/* A seller who leaves takes their open deals out of sight: the Team page lists active
+                staff, so those deals are in nobody's figures and no overdue count. */}
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<PersonOffRoundedIcon />}
+                iconBg="#b26a00"
+                title="Deals of people who have left"
+                desc="Hand open deals from a seller who has gone to somebody who is still here"
+                href="/deals/departed"
+              />
+            </Grid>
+            {/* The board hides imported history, switched-off stages and anything before its start
+                date — so a real open deal can exist with nobody able to see it anywhere. */}
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<VisibilityOffRoundedIcon />}
+                iconBg="#5e35b1"
+                title="Deals the board does not show"
+                desc="Open deals drawn nowhere, and the one case you can put back on the board"
+                href="/deals/hidden"
               />
             </Grid>
           </Grid>

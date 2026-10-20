@@ -8,6 +8,7 @@ import NotificationsRoundedIcon from '@mui/icons-material/NotificationsRounded';
 import NotificationsNoneRoundedIcon from '@mui/icons-material/NotificationsNoneRounded';
 import DoneAllRoundedIcon from '@mui/icons-material/DoneAllRounded';
 import { api, errMsg } from '../api/client';
+import { isSessionOver, onSessionOver } from '../api/sessionState';
 import { subscribeRealtime } from '../realtime/realtime';
 import { formatDate } from '../utils/format';
 import LoadError from './LoadError';
@@ -42,6 +43,8 @@ export default function NotificationCenter() {
   const [error, setError] = useState<string | null>(null);
 
   const loadCount = useCallback(() => {
+    // Once the session is over this can only ever be refused, so do not ask (2026-10-08).
+    if (isSessionOver()) return;
     api.get('/notifications/my/unread-count').then((r) => setUnread(r.data?.count ?? 0)).catch(() => {});
   }, []);
 
@@ -57,7 +60,15 @@ export default function NotificationCenter() {
     loadCount();
     const unsub = subscribeRealtime('@notify', () => loadCount()); // bump badge on live push
     const iv = setInterval(loadCount, 60000);
-    return () => { unsub(); clearInterval(iv); };
+    /**
+     * Stop when the session ends, rather than waiting to be unmounted (2026-10-08).
+     *
+     * Unmounting used to be the only way out, and it only happened if `exitToLogin`'s navigation
+     * went through — a `beforeunload` guard could hold it, and then this interval kept its
+     * 60-second rhythm for hours against a session that was already gone.
+     */
+    const unsubSession = onSessionOver(() => clearInterval(iv));
+    return () => { unsub(); unsubSession(); clearInterval(iv); };
   }, [loadCount]);
 
   const onOpen = (e: React.MouseEvent<HTMLElement>) => { setAnchor(e.currentTarget); loadItems(); };

@@ -1,0 +1,84 @@
+import {
+  BadRequestException, Controller, Delete, Get, Param, Post, Req, Res,
+  UploadedFile, UseGuards, UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import type { Response } from 'express';
+import { JwtAuthGuard } from '../auth/guards';
+import { AttachmentsService } from './attachments.service';
+import { ATTACH_MAX_MB, type AttachActor, isAttachable, isAttachManager } from './attachments.rules';
+
+interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
+
+/**
+ * The role an attachment decision is made on.
+ *
+ * The role switcher is a view, not a grant: switchRole() refuses any role outside the user's own
+ * role plus additionalRoles, so a switched role can never exceed what they were given. That makes
+ * it safe to let EITHER role count as management — and necessary, because the opposite reading
+ * locks the wrong people out. An admin looking at the system as sales usually has no employeeId at
+ * all, so deciding from the switched role alone would refuse them their own management records,
+ * which on these screens is almost everyone who uses the feature.
+ */
+export const actorOf = (req: ReqUser): AttachActor => {
+  const permanent = req.user.role ?? 'sales';
+  const active = req.user.activeRole ?? permanent;
+  return {
+    userId: req.user.id,
+    role: isAttachManager(permanent) ? permanent : active,
+    employeeId: req.user.employeeId,
+  };
+};
+
+const entityOf = (v: string) => {
+  if (!isAttachable(v)) throw new BadRequestException(`Files cannot be attached to "${v}"`);
+  return v;
+};
+
+@Controller('attachments')
+@UseGuards(JwtAuthGuard)
+export class AttachmentsController {
+  constructor(private readonly svc: AttachmentsService) {}
+
+  /**
+   * Customer documents past the two-year retention period (A11). Reports only — deleting one is
+   * still `DELETE file/:id`, done by a person, with the same checks and audit trail as any other
+   * removal. Declared ABOVE `:entity/:id` so "retention" is never read as an entity name.
+   */
+  @Get('retention/overdue')
+  retentionOverdue(@Req() req: ReqUser) {
+    return this.svc.retentionOverdue(actorOf(req));
+  }
+
+  @Get(':entity/:id')
+  list(@Req() req: ReqUser, @Param('entity') entity: string, @Param('id') id: string) {
+    return this.svc.list(actorOf(req), entityOf(entity), id);
+  }
+
+  @Post(':entity/:id')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: ATTACH_MAX_MB * 1024 * 1024 } }))
+  upload(
+    @Req() req: ReqUser,
+    @Param('entity') entity: string,
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) throw new BadRequestException('Please choose a file');
+    return this.svc.add(actorOf(req), entityOf(entity), id, file);
+  }
+
+  /** Auth-gated proxy — the stored path is never handed out, so a file cannot be guessed at. */
+  @Get('file/:id')
+  async download(@Req() req: ReqUser, @Param('id') id: string, @Res() res: Response) {
+    const { buffer, contentType, name } = await this.svc.download(actorOf(req), id);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(name)}"`);
+    res.send(buffer);
+  }
+
+  @Delete('file/:id')
+  remove(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.remove(actorOf(req), id);
+  }
+}
