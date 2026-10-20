@@ -1,0 +1,219 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert, Avatar, Badge, Box, Button, Chip, CircularProgress, Divider, IconButton,
+  InputAdornment, List, ListItemAvatar, ListItemButton, ListItemText, Paper,
+  Stack, TextField, Typography, Tooltip,
+} from '@mui/material';
+import SendRoundedIcon from '@mui/icons-material/SendRounded';
+import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import AddCommentRoundedIcon from '@mui/icons-material/AddCommentRounded';
+import AttachFileRoundedIcon from '@mui/icons-material/AttachFileRounded';
+import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
+import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
+import { api, errMsg } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+import { useRealtime } from '../realtime/realtime';
+import { useNavigate, useParams } from 'react-router-dom';
+
+type Person = { id: string; name: string; email: string; photoUrl?: string | null };
+type Attachment = { id: string; originalName: string; mimeType: string; sizeBytes: number };
+type Message = {
+  id: string; body?: string | null; senderId: string; sender: Person;
+  createdAt: string; deletedAt?: string | null; attachments?: Attachment[];
+  replyTo?: { id: string; body?: string | null; sender: Person } | null;
+};
+type Conversation = {
+  id: string; type: string; title?: string | null; members: Person[];
+  lastMessage?: Message | null; lastMessageAt?: string | null;
+  notificationEnabled?: boolean;
+};
+
+const initials = (name = '') => name.split(/\s+/).slice(0, 2).map((x) => x[0] ?? '').join('').toUpperCase();
+const formatTime = (value?: string | null) => value ? new Date(value).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '';
+
+export default function ChatPage() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const params = useParams();
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(params.conversationId ?? null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [query, setQuery] = useState('');
+  const [messageSearch, setMessageSearch] = useState('');
+  const [compose, setCompose] = useState('');
+  const [peopleQuery, setPeopleQuery] = useState('');
+  const [people, setPeople] = useState<Person[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [groupMode, setGroupMode] = useState(false);
+  const [groupTitle, setGroupTitle] = useState('');
+  const [groupMembers, setGroupMembers] = useState<string[]>([]);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const active = useMemo(() => conversations.find((c) => c.id === selectedId) ?? null, [conversations, selectedId]);
+
+  const loadConversations = useCallback(async () => {
+    try {
+      const { data } = await api.get('/chat/conversations');
+      setConversations(data);
+      if (!selectedId && data.length) setSelectedId(data[0].id);
+    } catch (e) { setError(errMsg(e)); }
+    finally { setLoading(false); }
+  }, [selectedId]);
+
+  const loadMessages = useCallback(async () => {
+    if (!selectedId) { setMessages([]); return; }
+    try {
+      const { data } = await api.get(`/chat/conversations/${selectedId}/messages`, {
+        params: { limit: 50, ...(messageSearch.trim() ? { search: messageSearch.trim() } : {}) },
+      });
+      setMessages(data.messages ?? []);
+      const last = data.messages?.[data.messages.length - 1];
+      await api.post(`/chat/conversations/${selectedId}/read`, { lastReadMessageId: last?.id });
+    } catch (e) { setError(errMsg(e)); }
+  }, [selectedId, messageSearch]);
+
+  useEffect(() => { void loadConversations(); }, [loadConversations]);
+  useEffect(() => { void loadMessages(); }, [loadMessages]);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages.length, selectedId]);
+
+  useRealtime('chat', () => { void loadConversations(); void loadMessages(); });
+
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      if (peopleQuery.trim().length < 2) { setPeople([]); return; }
+      try {
+        const { data } = await api.get('/chat/users', { params: { search: peopleQuery.trim() } });
+        if (!cancelled) setPeople(data);
+      } catch (e) { if (!cancelled) setError(errMsg(e)); }
+    };
+    const id = window.setTimeout(run, 250);
+    return () => { cancelled = true; window.clearTimeout(id); };
+  }, [peopleQuery]);
+
+  const startDirect = async (person: Person) => {
+    setBusy(true);
+    try {
+      const { data } = await api.post('/chat/conversations/direct', { targetUserId: person.id });
+      setSelectedId(data.id); setPeopleQuery(''); setPeople([]); setGroupMode(false);
+      await loadConversations();
+      navigate(`/chat/${data.id}`);
+    } catch (e) { setError(errMsg(e)); }
+    finally { setBusy(false); }
+  };
+
+  const createGroup = async () => {
+    if (!groupTitle.trim() || groupMembers.length < 2) return;
+    setBusy(true);
+    try {
+      const { data } = await api.post('/chat/conversations/group', { title: groupTitle.trim(), memberIds: groupMembers });
+      setSelectedId(data.id); setGroupMode(false); setGroupTitle(''); setGroupMembers([]); setPeopleQuery('');
+      await loadConversations(); navigate(`/chat/${data.id}`);
+    } catch (e) { setError(errMsg(e)); }
+    finally { setBusy(false); }
+  };
+
+  const send = async () => {
+    if ((!compose.trim() && !file) || !selectedId || busy) return;
+    setBusy(true); setError('');
+    try {
+      const form = new FormData();
+      if (compose.trim()) form.append('body', compose.trim());
+      if (file) form.append('file', file);
+      form.append('clientRequestId', crypto.randomUUID());
+      await api.post(`/chat/conversations/${selectedId}/messages`, form, { headers: { 'Content-Type': 'multipart/form-data' } });
+      setCompose(''); setFile(null);
+      await loadMessages(); await loadConversations();
+    } catch (e) { setError(errMsg(e)); }
+    finally { setBusy(false); }
+  };
+
+  const openAttachment = async (attachment: Attachment) => {
+    try {
+      const response = await api.get(`/chat/attachments/${attachment.id}`, { responseType: 'blob' });
+      const url = URL.createObjectURL(response.data);
+      const a = document.createElement('a'); a.href = url; a.download = attachment.originalName; a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) { setError(errMsg(e)); }
+  };
+
+  const titleFor = (c: Conversation) => c.type === 'GROUP'
+    ? (c.title || 'Group chat')
+    : (c.members.find((m) => m.id !== user?.id)?.name ?? 'Direct message');
+
+  return (
+    <Box sx={{ height: { xs: 'calc(100dvh - 120px)', md: 'calc(100dvh - 145px)' }, minHeight: 520, display: 'flex', gap: 2, overflow: 'hidden' }}>
+      <Paper variant="outlined" sx={{ width: { xs: selectedId ? 0 : '100%', md: 330 }, flexShrink: 0, display: { xs: selectedId ? 'none' : 'flex', md: 'flex' }, flexDirection: 'column', overflow: 'hidden', borderRadius: 3 }}>
+        <Box sx={{ p: 2 }}>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
+            <Box><Typography variant="h5" fontWeight={800}>Employee Chat</Typography><Typography variant="body2" color="text.secondary">Private conversations and teams</Typography></Box>
+            <Tooltip title="Start a group"><IconButton onClick={() => { setGroupMode((v) => !v); setPeopleQuery(''); }}><AddCommentRoundedIcon /></IconButton></Tooltip>
+          </Stack>
+          <TextField fullWidth size="small" placeholder="Search conversations or employees" value={query} onChange={(e) => setQuery(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
+        </Box>
+        {groupMode && <Box sx={{ px: 2, pb: 2 }}>
+          <TextField size="small" fullWidth label="Group name" value={groupTitle} onChange={(e) => setGroupTitle(e.target.value)} sx={{ mb: 1 }} />
+          <TextField size="small" fullWidth label="Find group members" value={peopleQuery} onChange={(e) => setPeopleQuery(e.target.value)} />
+          {people.map((p) => <ListItemButton key={p.id} dense selected={groupMembers.includes(p.id)} onClick={() => setGroupMembers((old) => old.includes(p.id) ? old.filter((id) => id !== p.id) : [...old, p.id])}><ListItemAvatar><Avatar>{initials(p.name)}</Avatar></ListItemAvatar><ListItemText primary={p.name} secondary={p.email} /></ListItemButton>)}
+          <Typography variant="caption" color="text.secondary">{groupMembers.length} member(s) selected, plus you</Typography>
+          <Button fullWidth sx={{ mt: 1 }} variant="contained" disabled={busy || groupMembers.length < 2 || !groupTitle.trim()} onClick={createGroup}>Create group</Button>
+        </Box>}
+        {!groupMode && peopleQuery.length > 1 && people.length > 0 && <List dense sx={{ px: 1 }}>{people.map((p) => <ListItemButton key={p.id} onClick={() => void startDirect(p)}><ListItemAvatar><Avatar src={p.photoUrl ?? undefined}>{initials(p.name)}</Avatar></ListItemAvatar><ListItemText primary={p.name} secondary={p.email} /></ListItemButton>)}</List>}
+        <Divider />
+        <Box sx={{ px: 2, pt: 1 }}><Typography variant="overline" color="text.secondary">Recent conversations</Typography></Box>
+        <List sx={{ overflowY: 'auto', flex: 1, px: 1 }}>
+          {loading && <Box sx={{ display: 'grid', placeItems: 'center', p: 3 }}><CircularProgress size={24} /></Box>}
+          {conversations.filter((c) => `${titleFor(c)} ${c.lastMessage?.body ?? ''}`.toLowerCase().includes(query.toLowerCase())).map((c) => (
+            <ListItemButton key={c.id} selected={selectedId === c.id} onClick={() => { setSelectedId(c.id); navigate(`/chat/${c.id}`); }} sx={{ borderRadius: 2, my: .3, py: 1 }}>
+              <ListItemAvatar><Badge color="primary" variant="dot" invisible={!c.lastMessageAt}><Avatar>{c.type === 'GROUP' ? <GroupsRoundedIcon /> : initials(titleFor(c))}</Avatar></Badge></ListItemAvatar>
+              <ListItemText primary={<Typography fontWeight={700} noWrap>{titleFor(c)}</Typography>} secondary={<Typography variant="body2" color="text.secondary" noWrap>{c.lastMessage?.body || c.lastMessage?.attachments?.[0]?.originalName || 'Start the conversation'}</Typography>} />
+              {c.type === 'GROUP' && <Chip size="small" label={c.members.length} />}
+            </ListItemButton>
+          ))}
+          {!loading && conversations.length === 0 && <Box sx={{ p: 3, textAlign: 'center' }}><Typography color="text.secondary">No chats yet. Search for an employee to start.</Typography></Box>}
+        </List>
+      </Paper>
+
+      <Paper variant="outlined" sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', borderRadius: 3, overflow: 'hidden' }}>
+        {active ? <>
+          <Stack direction="row" alignItems="center" spacing={1.5} sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
+            <IconButton sx={{ display: { xs: 'inline-flex', md: 'none' } }} onClick={() => { setSelectedId(null); navigate('/chat'); }}><ArrowBackRoundedIcon /></IconButton>
+            <Avatar>{active.type === 'GROUP' ? <GroupsRoundedIcon /> : initials(titleFor(active))}</Avatar>
+            <Box sx={{ minWidth: 0, flex: 1 }}><Typography fontWeight={800} noWrap>{titleFor(active)}</Typography><Typography variant="caption" color="text.secondary">{active.members.length} participant(s)</Typography></Box>
+            <TextField size="small" placeholder="Search messages" value={messageSearch} onChange={(e) => setMessageSearch(e.target.value)} sx={{ width: { xs: 125, sm: 220 } }} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
+          </Stack>
+          <Box sx={{ flex: 1, overflowY: 'auto', p: { xs: 1.5, sm: 3 }, display: 'flex', flexDirection: 'column', gap: 1.5, bgcolor: 'action.hover' }}>
+            {messages.map((m) => {
+              const mine = m.senderId === user?.id;
+              return <Box key={m.id} sx={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: { xs: '92%', sm: '78%' } }}>
+                {!mine && <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>{m.sender.name}</Typography>}
+                <Paper elevation={0} sx={{ p: 1.5, borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px', bgcolor: mine ? 'primary.main' : 'background.paper', color: mine ? 'primary.contrastText' : 'text.primary', border: mine ? 0 : 1, borderColor: 'divider', overflowWrap: 'anywhere' }}>
+                  {m.replyTo && <Box sx={{ mb: 1, pl: 1, borderLeft: 2, borderColor: 'divider', opacity: .8 }}><Typography variant="caption">Reply to {m.replyTo.sender.name}</Typography><Typography variant="body2" noWrap>{m.replyTo.body}</Typography></Box>}
+                  {m.deletedAt ? <Typography variant="body2" fontStyle="italic">Message deleted</Typography> : m.body && <Typography sx={{ whiteSpace: 'pre-wrap' }}>{m.body}</Typography>}
+                  {m.attachments?.map((a) => <Button key={a.id} size="small" color={mine ? 'inherit' : 'primary'} startIcon={<AttachFileRoundedIcon />} onClick={() => void openAttachment(a)} sx={{ mt: .5, display: 'flex', maxWidth: '100%', justifyContent: 'flex-start', textTransform: 'none' }}>{a.originalName} · {(a.sizeBytes / 1024).toFixed(0)} KB</Button>)}
+                  <Typography variant="caption" sx={{ display: 'block', opacity: .7, textAlign: 'right', mt: .5 }}>{formatTime(m.createdAt)}</Typography>
+                </Paper>
+              </Box>;
+            })}
+            {messages.length === 0 && <Box sx={{ m: 'auto', textAlign: 'center', maxWidth: 300 }}><Avatar sx={{ mx: 'auto', mb: 2, width: 56, height: 56 }}><AddCommentRoundedIcon /></Avatar><Typography variant="h6">Your conversation starts here</Typography><Typography color="text.secondary" variant="body2">Send a message or share a document with your team.</Typography></Box>}
+            <div ref={bottomRef} />
+          </Box>
+          <Box sx={{ p: 2, borderTop: 1, borderColor: 'divider' }}>
+            {file && <Chip sx={{ mb: 1, maxWidth: '100%' }} icon={<AttachFileRoundedIcon />} label={file.name} onDelete={() => setFile(null)} />}
+            <Stack direction="row" spacing={1} alignItems="flex-end">
+              <input ref={fileRef} type="file" hidden onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              <Tooltip title="Attach a file (max 10 MB)"><IconButton onClick={() => fileRef.current?.click()} disabled={busy}><AttachFileRoundedIcon /></IconButton></Tooltip>
+              <TextField fullWidth multiline maxRows={5} placeholder="Write a message…" value={compose} onChange={(e) => setCompose(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} />
+              <Button variant="contained" onClick={() => void send()} disabled={busy || (!compose.trim() && !file)} sx={{ minWidth: 48, height: 48 }} aria-label="Send message">{busy ? <CircularProgress size={20} color="inherit" /> : <SendRoundedIcon />}</Button>
+            </Stack>
+            <Typography variant="caption" color="text.secondary">Enter to send · Shift+Enter for a new line · Attachments up to 10 MB</Typography>
+          </Box>
+        </> : <Box sx={{ m: 'auto', textAlign: 'center', p: 4 }}><Avatar sx={{ width: 64, height: 64, mx: 'auto', mb: 2 }}><AddCommentRoundedIcon /></Avatar><Typography variant="h5" fontWeight={800}>Keep work moving</Typography><Typography color="text.secondary" sx={{ mt: 1 }}>Choose a conversation or search for a colleague.</Typography></Box>}
+      </Paper>
+      {error && <Alert severity="error" onClose={() => setError('')} sx={{ position: 'fixed', bottom: 24, right: 24, zIndex: 1500 }}>{error}</Alert>}
+    </Box>
+  );
+}
