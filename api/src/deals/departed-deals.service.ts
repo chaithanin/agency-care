@@ -6,8 +6,9 @@ import { RequestUser } from '../common/current-user.decorator';
 import { DealsService } from './deals.service';
 import { contractValueOf } from './deal-kind';
 import {
-  BOARD_HIDDEN_LABEL, DEPARTED_DEAL_ROLES, DealRow, EmployeeRow, NOT_SHOWABLE_ADVICE, SHOWABLE_REASON,
-  departedUserIds, groupByFormerSeller, hiddenReason, openStageKeys, planReassign, planShowOnBoard,
+  BOARD_HIDDEN_LABEL, DEPARTED_DEAL_ROLES, DealRow, EmployeeRow, NOT_SHOWABLE_ADVICE,
+  canShowOnBoard, departedUserIds, groupByFormerSeller, hiddenReason, openStageKeys,
+  planReassign, planShowOnBoard,
 } from './departed-deals.rules';
 
 /**
@@ -203,8 +204,8 @@ export class DepartedDealsService {
         saleName: d.saleId ? userName.get(d.saleId) ?? null : null,
         agencyName: d.agencyId ? agencyName.get(d.agencyId) ?? null : null,
         why, whyLabel: BOARD_HIDDEN_LABEL[why],
-        canShow: why === SHOWABLE_REASON,
-        advice: why === SHOWABLE_REASON ? null : NOT_SHOWABLE_ADVICE[why as Exclude<typeof why, typeof SHOWABLE_REASON>],
+        canShow: canShowOnBoard(why),
+        advice: canShowOnBoard(why) ? null : NOT_SHOWABLE_ADVICE['stage-off'],
       };
     });
 
@@ -232,6 +233,10 @@ export class DepartedDealsService {
    * codebase currently reads it, so it protects nothing on its own. An activated deal therefore
    * starts counting in those figures as well — which is the point of putting it back in play, but
    * it is not only a board change.
+   *
+   * `activatedAt` carries the second half: `startDateWhere` treats a deal a person activated as in
+   * play whatever its date. Without that, pressing this on a deal older than the board's start
+   * date did nothing visible — which is what happened to four of the first five.
    */
   async showOnBoard(user: RequestUser, body: { dealIds?: unknown }) {
     this.assertMayMove(user);

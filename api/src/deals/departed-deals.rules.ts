@@ -125,19 +125,34 @@ export function hiddenReason(
 }
 
 /**
- * Of the three reasons, only one is a property of the deal that a person can change here.
+ * Two of the three reasons are about THIS deal, and the button settles both by recording that a
+ * person put it back into play (`activatedAt`, the same stamp activating a legacy customer uses):
  *
- *   legacy            the row is marked imported history — this is the one "Show on the board" fixes
+ *   legacy            the row is marked imported history
+ *   before-start-date it is older than the board's start date. The floor is a default about a
+ *                     whole era of imported history, not a judgement about one deal, so one deal
+ *                     can be lifted out of it without moving the date for every other old deal
+ *
+ * The third is not about the deal at all:
+ *
  *   stage-off         its stage has been switched off; the fix is to re-enable the stage or move
  *                     the deal to one that is on, neither of which belongs on a bulk button
- *   before-start-date the board's start date is a setting; changing it moves every old deal at
- *                     once, which is a decision about the whole board, not about this deal
+ *
+ * This was found the hard way. The button first shipped fixing `legacy` only, and four of the five
+ * deals it was used on were ALSO older than the floor — so they were "shown on the board" and
+ * stayed invisible, which is the one thing a button like this must never do.
  */
+export const SHOWABLE_REASONS: BoardHiddenReason[] = ['legacy', 'before-start-date'];
+
+/** Kept for readers of the older wording: the reason the button was first written for. */
 export const SHOWABLE_REASON: BoardHiddenReason = 'legacy';
 
-export const NOT_SHOWABLE_ADVICE: Record<Exclude<BoardHiddenReason, 'legacy'>, string> = {
+export function canShowOnBoard(why: BoardHiddenReason): boolean {
+  return SHOWABLE_REASONS.includes(why);
+}
+
+export const NOT_SHOWABLE_ADVICE: Record<'stage-off', string> = {
   'stage-off': 'Re-enable that stage, or move the deal to a stage that is switched on',
-  'before-start-date': 'Change the board’s start date in Settings — it applies to every old deal, not just this one',
 };
 
 export function planShowOnBoard(
@@ -152,7 +167,7 @@ export function planShowOnBoard(
     return {
       ok: false,
       error: strays.length === dealIds.length
-        ? 'None of those deals are hidden because they are imported history — reload the page and read the reason beside each one'
+        ? 'None of those deals are hidden for a reason this button can fix — reload the page and read the reason beside each one'
         : `${strays.length} of those deals are hidden for a reason this button cannot fix — reload the page and read the reason beside each one`,
     };
   }
