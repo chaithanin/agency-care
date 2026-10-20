@@ -210,6 +210,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     // to Visits, and each original page is still reachable with `?legacy=1`.
     { key: 'overview', label: 'Overview', items: [
       { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
+    { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
       { to: '/dashboard', label: 'Dashboard', icon: <DashboardRoundedIcon /> },
       // Management อยู่ใต้ Dashboard และเห็นเฉพาะ Businessman
       ...(isBusinessman
@@ -249,6 +250,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'work', label: 'Requests & Documents', items: [
       { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
+      { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
       { to: '/advertising', label: 'Advertising Requests', icon: <CampaignRoundedIcon /> },
       { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
       { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
