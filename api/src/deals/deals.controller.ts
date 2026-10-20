@@ -54,6 +54,22 @@ export class DealsController {
     return this.departed.board(user);
   }
 
+  /**
+   * Open deals the Kanban board does not draw as a card, whoever holds them, and the action that
+   * brings an imported one back into operation. See the service for what that flag really governs.
+   */
+  @Roles('admin', 'super_admin', 'manager')
+  @Get('hidden-from-board')
+  hiddenFromBoard(@CurrentUser() user: RequestUser) {
+    return this.departed.hiddenFromBoard(user);
+  }
+
+  @Roles('admin', 'super_admin', 'manager')
+  @Post('hidden-from-board/show')
+  showOnBoard(@CurrentUser() user: RequestUser, @Body() body: { dealIds?: string[] }) {
+    return this.departed.showOnBoard(user, body);
+  }
+
   @Roles('admin', 'super_admin', 'manager')
   @Post('departed-sellers/reassign')
   reassignDeparted(

@@ -116,6 +116,7 @@ const BookingPage = lazy(() => import('./pages/BookingPage'));
 const DealsPage = lazy(() => import('./pages/DealsPage'));
 const ClosedDealsPage = lazy(() => import('./pages/ClosedDealsPage'));
 const DepartedDealsPage = lazy(() => import('./pages/DepartedDealsPage'));
+const HiddenDealsPage = lazy(() => import('./pages/HiddenDealsPage'));
 const CallsPage = lazy(() => import('./pages/CallsPage'));
 const LineHealthPage = lazy(() => import('./pages/LineHealthPage'));
 const LineRichMenuPage = lazy(() => import('./pages/LineRichMenuPage'));
@@ -347,6 +348,8 @@ export default function App() {
         <Route path="/closed-deals" element={<ClosedDealsPage />} />
         {/* Open deals whose seller has left — they are in nobody's figures until somebody takes them on */}
         <Route path="/deals/departed" element={<DepartedDealsPage />} />
+        {/* Open deals the board draws nowhere — imported history, a switched-off stage, or too old */}
+        <Route path="/deals/hidden" element={<HiddenDealsPage />} />
         <Route path="/payments" element={<PaymentsPage />} />
         <Route path="/payment-plans" element={<PaymentPlansPage />} />
         <Route path="/commissions" element={<CommissionsPage />} />

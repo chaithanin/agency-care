@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Chip, MenuItem, Paper, Stack, Table, TableBody, TableCell,
+  Alert, Box, Button, Checkbox, Chip, Link, MenuItem, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
 import PersonOffIcon from '@mui/icons-material/PersonOff';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { api, errMsg } from '../api/client';
@@ -153,7 +154,8 @@ export default function DepartedDealsPage() {
           <b>{board.totals.notOnBoard}</b> of them ({formatMoney(board.totals.notOnBoardValue)}) will
           still not appear on the Deals board after you hand them over — they are marked{' '}
           <b>Not on the board</b> below, with the reason. Handing one over gives it an owner who is
-          here; it does not make it a card.
+          here; it does not make it a card —{' '}
+          <Link component={RouterLink} to="/deals/hidden" underline="hover">see every deal the board hides</Link>.
         </Alert>
       )}
 

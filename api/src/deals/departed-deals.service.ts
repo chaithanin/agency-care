@@ -6,8 +6,8 @@ import { RequestUser } from '../common/current-user.decorator';
 import { DealsService } from './deals.service';
 import { contractValueOf } from './deal-kind';
 import {
-  BOARD_HIDDEN_LABEL, DEPARTED_DEAL_ROLES, DealRow, EmployeeRow,
-  departedUserIds, groupByFormerSeller, hiddenReason, openStageKeys, planReassign,
+  BOARD_HIDDEN_LABEL, DEPARTED_DEAL_ROLES, DealRow, EmployeeRow, NOT_SHOWABLE_ADVICE, SHOWABLE_REASON,
+  departedUserIds, groupByFormerSeller, hiddenReason, openStageKeys, planReassign, planShowOnBoard,
 } from './departed-deals.rules';
 
 /**
@@ -157,6 +157,116 @@ export class DepartedDealsService {
         notOnBoardValue: deals.filter((d) => !d.onBoard).reduce((s, d) => s + d.value, 0),
       },
     };
+  }
+
+  /**
+   * Every OPEN deal the Kanban board does not draw as a card, whoever holds it.
+   *
+   * The handover page only sees the ones left by somebody who has left; the moment those are taken
+   * on they vanish from it, and if the board still hides them they become invisible everywhere —
+   * which is what happened to five deals worth about 20 million baht on the day this was written.
+   */
+  async hiddenFromBoard(user: RequestUser) {
+    this.assertMayMove(user);
+
+    const stages = await this.db.dealStage.findMany({ select: { key: true, isWon: true, isLost: true, isActive: true } });
+    const open = openStageKeys(stages);
+    if (!open.length) return { deals: [], totals: { deals: 0, value: 0, showable: 0, showableValue: 0 } };
+
+    const raw = await this.db.booking.findMany({
+      where: { deletedAt: null, status: { in: open } },
+      select: {
+        id: true, bookingNo: true, dealName: true, customerName: true, status: true,
+        saleId: true, agencyId: true, nextFollowUpAt: true, updatedAt: true, dataScope: true,
+        dealType: true, sellingPrice: true, discount: true, rentMonthly: true, rentMonths: true,
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+    const onBoard = await this.onBoardIds(raw.map((d) => d.id));
+    const hidden = raw.filter((d) => !onBoard.has(d.id));
+
+    const activeStageKeys = new Set(stages.filter((s) => s.isActive).map((s) => s.key));
+    const userIds = [...new Set(hidden.map((d) => d.saleId).filter(Boolean) as string[])];
+    const agencyIds = [...new Set(hidden.map((d) => d.agencyId).filter(Boolean) as string[])];
+    const [users, agencies] = await Promise.all([
+      userIds.length ? this.db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+      agencyIds.length ? this.db.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const userName = new Map(users.map((u) => [u.id, u.name]));
+    const agencyName = new Map(agencies.map((a) => [a.id, a.name]));
+
+    const deals = hidden.map((d) => {
+      const why = hiddenReason(d, activeStageKeys);
+      return {
+        id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, customerName: d.customerName,
+        status: d.status, value: contractValueOf(d), nextFollowUpAt: d.nextFollowUpAt,
+        saleName: d.saleId ? userName.get(d.saleId) ?? null : null,
+        agencyName: d.agencyId ? agencyName.get(d.agencyId) ?? null : null,
+        why, whyLabel: BOARD_HIDDEN_LABEL[why],
+        canShow: why === SHOWABLE_REASON,
+        advice: why === SHOWABLE_REASON ? null : NOT_SHOWABLE_ADVICE[why as Exclude<typeof why, typeof SHOWABLE_REASON>],
+      };
+    });
+
+    return {
+      deals,
+      totals: {
+        deals: deals.length,
+        value: deals.reduce((s, d) => s + d.value, 0),
+        showable: deals.filter((d) => d.canShow).length,
+        showableValue: deals.filter((d) => d.canShow).reduce((s, d) => s + d.value, 0),
+      },
+    };
+  }
+
+  /**
+   * Bring an imported deal back into operation, so the board draws it.
+   *
+   * Written the same way `legacy.service.activateCustomer` already does it — `dataScope`
+   * 'operational', stamped with who did it and when, `reportEligible` left false — so there is one
+   * shape for "a legacy row is in use again" rather than two that drift.
+   *
+   * Say plainly what this does, because the field is normally un-settable on purpose (see the
+   * denylist in `booking.service.update`): `dataScope` is the gate EVERY report, dashboard, CRM 360
+   * and commission query uses, not just the board. `reportEligible` is recorded but nothing in the
+   * codebase currently reads it, so it protects nothing on its own. An activated deal therefore
+   * starts counting in those figures as well — which is the point of putting it back in play, but
+   * it is not only a board change.
+   */
+  async showOnBoard(user: RequestUser, body: { dealIds?: unknown }) {
+    this.assertMayMove(user);
+
+    const list = await this.hiddenFromBoard(user);
+    const showable = new Set(list.deals.filter((d) => d.canShow).map((d) => d.id));
+    const planned = planShowOnBoard({ dealIds: body?.dealIds }, showable);
+    if (!planned.ok) throw new BadRequestException(planned.error);
+
+    const before = await this.db.booking.findMany({
+      where: { id: { in: planned.dealIds } },
+      select: { id: true, bookingNo: true, customerName: true, dataScope: true, dataSource: true },
+    });
+
+    await this.db.booking.updateMany({
+      where: { id: { in: planned.dealIds } },
+      data: {
+        dataScope: 'operational',
+        activatedAt: new Date(),
+        activatedByUserId: user.id,
+        reportEligible: false,
+      },
+    });
+
+    for (const d of before) {
+      void this.audit.log(user.id, 'update', 'legacy_activate_deal', d.id, {
+        name: d.customerName ?? d.bookingNo,
+        before: { dataScope: d.dataScope },
+        after: { dataScope: 'operational' },
+        note: 'Imported deal brought back into operation so the board draws it. It now counts in reports too.',
+      });
+    }
+    this.realtime.emitChange('deals', { id: planned.dealIds[0] });
+
+    return { shown: planned.dealIds.length };
   }
 
   /** Hand the chosen deals to somebody who is still here. */
