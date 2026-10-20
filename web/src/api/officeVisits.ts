@@ -20,6 +20,7 @@ export interface OfficeVisit {
   note?: string | null;
   result?: string | null;
   nextAction?: string | null;
+  problemHelp?: string | null;
   nextVisitDate?: string | null;
   status: string;
   discussionTopics?: string[];
@@ -56,6 +57,7 @@ export interface OfficeVisitInput {
   note?: string;
   result?: string;
   nextAction?: string;
+  problemHelp?: string;
   nextVisitDate?: string;
   reportStatus?: string;
   status?: string;

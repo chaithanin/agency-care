@@ -124,6 +124,8 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
           .filter(Boolean).join(' · ') || '-',
         discussion: r.note || '-',
         result: r.result || '-',
+        problemHelp: r.problemHelp || '-',
+        nextPlan: r.nextAction || '-',
         agency: r.agencyName ?? '-',
         sales: r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-'),
         photos: String(r.photoCount ?? r.photos?.length ?? 0),
@@ -232,6 +234,8 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 <TableCell>Type</TableCell>
                 <TableCell>Discussion Topics</TableCell>
                 <TableCell>Result</TableCell>
+                <TableCell>Problem / Help</TableCell>
+                <TableCell>Next Plan</TableCell>
                 <TableCell>Agency</TableCell>
                 <TableCell>Sales</TableCell>
                 <TableCell align="center">Photos</TableCell>
@@ -249,6 +253,8 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                   <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.note || '-'}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.result || '-'}</TableCell>
+                  <TableCell sx={{ maxWidth: 220, whiteSpace: 'pre-wrap' }}>{r.problemHelp || '-'}</TableCell>
+                  <TableCell sx={{ maxWidth: 220, whiteSpace: 'pre-wrap' }}>{r.nextAction || '-'}</TableCell>
                   <TableCell>
                     {r.agencyName && (r as any).agencyId ? (
                       <Typography variant="body2" onClick={(e) => { e.stopPropagation(); setCardFor((r as any).agencyId); }}
@@ -337,7 +343,8 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 {detail.customerPhone && <Typography variant="body2">📞 {detail.customerPhone}</Typography>}
                 {detail.note && <Typography variant="body2">📝 {detail.note}</Typography>}
                 {detail.result && <Typography variant="body2">✅ Result: {detail.result}</Typography>}
-                {detail.nextAction && <Typography variant="body2">➡️ Next appointment: {detail.nextAction}</Typography>}
+                {detail.problemHelp && <Typography variant="body2">⚠️ Problem / help needed: {detail.problemHelp}</Typography>}
+                {detail.nextAction && <Typography variant="body2">➡️ Next plan: {detail.nextAction}</Typography>}
                 <Typography variant="body2" color="text.secondary">Recorded by: {detail.createdByName ?? '-'}</Typography>
                 {detail.photos?.length > 0 && (
                   <>

@@ -2721,7 +2721,8 @@ model OfficeVisit {
   locationDetail String?   @map("location_detail")
   note           String? // มาทำอะไร
   result         String? // ผลลัพธ์
-  nextAction     String?   @map("next_action") // นัดครั้งต่อไป
+  nextAction     String?   @map("next_action") // แผนครั้งถัดไป — สิ่งที่ตั้งใจจะทำต่อ (ไม่ใช่ผลของวันนี้)
+  problemHelp    String?   @map("problem_help") // ปัญหาที่พบ / เรื่องที่ต้องการให้ช่วย
   nextVisitDate  DateTime? @map("next_visit_date") @db.Date
   status         String    @default("checked_in") // checked_in|completed
   discussionTopics String[] @default([]) @map("discussion_topics") // CRM 360 Discussion insight — Price|Promotion|Payment plan|Unit selection|Investment|Site visit|Booking|Competitor|...

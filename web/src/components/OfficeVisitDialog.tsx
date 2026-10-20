@@ -58,6 +58,8 @@ export default function OfficeVisitDialog({
   const [locationDetail, setLocationDetail] = useState(''); // when location = project → the selected project
   const [note, setNote] = useState(''); // "Discussion Topics" free-text (stored in OfficeVisit.note)
   const [result, setResult] = useState('');
+  const [problemHelp, setProblemHelp] = useState('');
+  const [nextAction, setNextAction] = useState('');
   const [nextVisitDate, setNextVisitDate] = useState(''); // "Next Appointment" — date (yyyy-mm-dd)
   const [customerKind, setCustomerKind] = useState(''); // Customer visit → new | existing
   const [broughtCustomer, setBroughtCustomer] = useState(''); // Agency visit → yes | no
@@ -79,7 +81,8 @@ export default function OfficeVisitDialog({
 
   // Unsaved-changes guard: snapshot of every input, compared with the values the form opened with.
   const formValue = {
-    customerName, customerPhone, entryType, purposes, location, locationDetail, note, result, nextVisitDate,
+    customerName, customerPhone, entryType, purposes, location, locationDetail, note, result,
+    problemHelp, nextAction, nextVisitDate,
     customerKind, broughtCustomer, onlineChannel, onlineChannelOther, newAgencyName, heardChannels,
     interestedProjects, interestedQuota, photos, agency, sales,
   };
@@ -101,6 +104,7 @@ export default function OfficeVisitDialog({
     setCustomerName(d.customerName ?? ''); setCustomerPhone(d.customerPhone ?? ''); setEntryType(d.entryType ?? '');
     setPurposes(d.purposes ?? []); setLocation(d.location ?? 'office'); setLocationDetail(d.locationDetail ?? '');
     setNote(d.note ?? ''); setResult(d.result ?? ''); setNextVisitDate(d.nextVisitDate ?? '');
+    setProblemHelp(d.problemHelp ?? ''); setNextAction(d.nextAction ?? '');
     setCustomerKind(d.customerKind ?? ''); setBroughtCustomer(d.broughtCustomer ?? '');
     setOnlineChannel(d.onlineChannel ?? ''); setOnlineChannelOther(d.onlineChannelOther ?? '');
     setNewAgencyName(d.newAgencyName ?? ''); setHeardChannels(d.heardChannels ?? []);
@@ -137,6 +141,7 @@ export default function OfficeVisitDialog({
       setPurposes(parts.filter((p) => !ENTRY_KEYS.includes(p))); setLocation(editFor.location ?? 'office');
       setLocationDetail(editFor.locationDetail ?? '');
       setNote(editFor.note ?? ''); setResult(editFor.result ?? '');
+      setProblemHelp(editFor.problemHelp ?? ''); setNextAction(editFor.nextAction ?? '');
       setNextVisitDate(editFor.nextVisitDate ? String(editFor.nextVisitDate).slice(0, 10) : '');
       setCustomerKind(editFor.customerKind ?? ''); setBroughtCustomer(editFor.broughtCustomer ?? '');
       // Online channel: known key → dropdown; any other stored value → free-text "Other"
@@ -249,6 +254,8 @@ export default function OfficeVisitDialog({
         leadId: leadId || undefined,
         note: note.trim() || undefined,
         result: result.trim() || undefined,
+        problemHelp: problemHelp.trim() || undefined,
+        nextAction: nextAction.trim() || undefined,
         nextVisitDate: nextVisitDate || undefined,
         // sub-choice belongs to the chosen Visit Type: new/old for a Customer visit, bring/not-bring for an Agency visit
         // asked → sent (or left as stored when blank); not asked for this type → cleared
@@ -475,6 +482,19 @@ export default function OfficeVisitDialog({
 
           <TextField label="Discussion Topics" value={note} onChange={(e) => setNote(e.target.value)} fullWidth size="small" multiline minRows={2} />
           <TextField label="Result" value={result} onChange={(e) => setResult(e.target.value)} fullWidth size="small" />
+          {/*
+            Two facts the Result box was being asked to hold at once. Result is what happened
+            today; Problem / help is what is still wrong and who needs to do something about it;
+            Next plan is what the salesperson intends to do next. `nextAction` already existed on
+            the table and the API already wrote it — only the form had no box, so it was empty on
+            every record.
+          */}
+          <TextField label="Problem / help needed" placeholder="What went wrong, or what you need help with"
+            value={problemHelp} onChange={(e) => setProblemHelp(e.target.value)}
+            fullWidth size="small" multiline minRows={2} />
+          <TextField label="Next plan" placeholder="What you plan to do next"
+            value={nextAction} onChange={(e) => setNextAction(e.target.value)}
+            fullWidth size="small" multiline minRows={2} />
           <TextField label="Next Appointment" type="date" value={nextVisitDate} onChange={(e) => setNextVisitDate(e.target.value)} fullWidth size="small" InputLabelProps={{ shrink: true }} />
 
           {/* Live report-status hint — the report auto-completes once these are filled */}
