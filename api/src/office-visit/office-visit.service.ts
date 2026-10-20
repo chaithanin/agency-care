@@ -7,6 +7,7 @@ import { WorkflowService } from '../automation/automation.service';
 import { NotificationService } from '../notification/notification.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
+import { normaliseNextPlanStatus } from './next-plan.rules';
 
 const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
 
@@ -89,13 +90,18 @@ export class OfficeVisitService {
       ...rows.flatMap((r) => (Array.isArray(r.saleIds) ? r.saleIds : [])).filter(Boolean),
       ...rows.map((r) => r.createdById).filter(Boolean),
       ...rows.map((r) => r.deletedById).filter(Boolean),
+      ...rows.map((r) => r.closerId).filter(Boolean),
     ] as string[])];
-    const [ags, users] = await Promise.all([
+    // the agent who was met - the column and the API have always held it, nothing showed it
+    const staffIds = [...new Set(rows.map((r) => r.agencyStaffId).filter(Boolean) as string[])];
+    const [ags, users, staff] = await Promise.all([
       agIds.length ? this.db.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true, code: true } }) : [],
       saleIds.length ? this.db.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }) : [],
+      staffIds.length ? this.db.agencyStaff.findMany({ where: { id: { in: staffIds } }, select: { id: true, name: true, position: true } }) : [],
     ]);
     const agMap = new Map(ags.map((a) => [a.id, a]));
     const uMap = new Map(users.map((u) => [u.id, u.name]));
+    const stMap = new Map(staff.map((x) => [x.id, x]));
     return rows.map((r) => ({
       ...r,
       photos: Array.isArray(r.photos) ? r.photos : [],
@@ -105,6 +111,9 @@ export class OfficeVisitService {
       saleName: r.saleId ? uMap.get(r.saleId) ?? null : null,
       saleNames: (Array.isArray(r.saleIds) && r.saleIds.length ? r.saleIds : (r.saleId ? [r.saleId] : []))
         .map((id: string) => uMap.get(id)).filter(Boolean),
+      closerName: r.closerId ? uMap.get(r.closerId) ?? null : null,
+      agencyStaffName: r.agencyStaffId ? stMap.get(r.agencyStaffId)?.name ?? null : null,
+      agencyStaffPosition: r.agencyStaffId ? stMap.get(r.agencyStaffId)?.position ?? null : null,
       createdByName: r.createdById ? uMap.get(r.createdById) ?? null : null,
       deletedByName: r.deletedById ? uMap.get(r.deletedById) ?? null : null,
     }));
@@ -169,6 +178,8 @@ export class OfficeVisitService {
         result: dto.result || null,
         nextAction: dto.nextAction || null,
         problemHelp: dto.problemHelp || null,
+        nextPlanStatus: normaliseNextPlanStatus(dto.nextPlanStatus),
+        closerId: dto.closerId ? String(dto.closerId) : null,
         nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : null,
         status: this.reportComplete(dto.purpose, dto.note, dto.result) ? 'completed' : 'checked_in',
         discussionTopics: Array.isArray(dto.discussionTopics) ? dto.discussionTopics.map(String) : [],
@@ -342,6 +353,7 @@ export class OfficeVisitService {
     const {
       id: _id, visitNo: _vn, createdById: _cb, createdAt: _ca, updatedAt: _ua,
       agencyName: _an, saleName: _sn, createdByName: _cbn, photoCount: _pc,
+      closerName: _cn, agencyStaffName: _asn, agencyStaffPosition: _asp,
       reportStatus, // ไม่ใช่คอลัมน์ของ visit — เขียนลงที่ lead แทน
       // the link to the appointment an arrival created is set once, never by the edit form
       appointmentId: _appt, meetingMode: _mm, visitProjectIds: _vp, deletedAt: _da, deletedById: _dbi, deleteReason: _dr,
@@ -355,6 +367,8 @@ export class OfficeVisitService {
     const effPurpose = data.purpose !== undefined ? data.purpose : row.purpose;
     const effNote = data.note !== undefined ? data.note : row.note;
     const effResult = data.result !== undefined ? data.result : row.result;
+    // the same validation create uses, so an edit cannot store a status create would refuse
+    if (data.nextPlanStatus !== undefined) data.nextPlanStatus = normaliseNextPlanStatus(data.nextPlanStatus);
     const derivedStatus = this.reportComplete(effPurpose, effNote, effResult) ? 'completed' : 'checked_in';
 
     // Phase 4 — switching the type must CLEAR the fields the new type hides, even though the form

@@ -25,6 +25,7 @@ import { useAuth } from '../auth/AuthContext';
 import { exportOfficeVisitsPdf } from '../utils/exportOfficeVisitsPdf';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
 import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, channelLabel } from '../api/officeVisits';
+import { nextPlanStatusLabel } from '../api/officeVisits';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
@@ -126,8 +127,12 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
         result: r.result || '-',
         problemHelp: r.problemHelp || '-',
         nextPlan: r.nextAction || '-',
+        nextPlanDate: r.nextVisitDate ? formatDate(r.nextVisitDate) : '-',
+        nextPlanStatus: nextPlanStatusLabel(r.nextPlanStatus),
         agency: r.agencyName ?? '-',
+        agencyStaff: r.agencyStaffName ?? '-',
         sales: r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-'),
+        closer: r.closerName ?? '-',
         photos: String(r.photoCount ?? r.photos?.length ?? 0),
         status: r.deletedAt ? 'Deleted' : (r.status === 'completed' ? 'Completed' : 'Pending'),
       })),
@@ -236,8 +241,12 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 <TableCell>Result</TableCell>
                 <TableCell>Problem / Help</TableCell>
                 <TableCell>Next Plan</TableCell>
+                <TableCell>Next Plan Date</TableCell>
+                <TableCell>Next Plan Status</TableCell>
                 <TableCell>Agency</TableCell>
+                <TableCell>Agency Staff</TableCell>
                 <TableCell>Sales</TableCell>
+                <TableCell>Closer</TableCell>
                 <TableCell align="center">Photos</TableCell>
                 <TableCell>Status</TableCell>
                 {!summary && <TableCell align="right" className="pdf-hide" />}
@@ -255,6 +264,8 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.result || '-'}</TableCell>
                   <TableCell sx={{ maxWidth: 220, whiteSpace: 'pre-wrap' }}>{r.problemHelp || '-'}</TableCell>
                   <TableCell sx={{ maxWidth: 220, whiteSpace: 'pre-wrap' }}>{r.nextAction || '-'}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.nextVisitDate ? formatDate(r.nextVisitDate) : '-'}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{nextPlanStatusLabel(r.nextPlanStatus)}</TableCell>
                   <TableCell>
                     {r.agencyName && (r as any).agencyId ? (
                       <Typography variant="body2" onClick={(e) => { e.stopPropagation(); setCardFor((r as any).agencyId); }}
@@ -263,7 +274,9 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                       </Typography>
                     ) : (r.agencyName ?? '-')}
                   </TableCell>
+                  <TableCell>{r.agencyStaffName ? (r.agencyStaffPosition ? `${r.agencyStaffName} · ${r.agencyStaffPosition}` : r.agencyStaffName) : '-'}</TableCell>
                   <TableCell>{r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-')}</TableCell>
+                  <TableCell>{r.closerName ?? '-'}</TableCell>
                   <TableCell align="center">{(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</TableCell>
                   <TableCell>
                     {/* On screen: the coloured Chip. In the PDF export: the `.pdf-only` word (html2canvas
