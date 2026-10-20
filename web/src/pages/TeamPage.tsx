@@ -3,7 +3,7 @@ import {
   Box, Paper, Stack, Typography, Avatar, Table, TableHead, TableRow, TableCell, TableBody,
   Grid, Chip, TextField, InputAdornment,
   Select, MenuItem, FormControl, InputLabel, Button, Divider, useMediaQuery,
-  Alert,
+  Alert, Tooltip,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import GroupsIcon from '@mui/icons-material/Groups';
@@ -87,7 +87,14 @@ interface Row {
   lead: number; prospect: number; customer: number;
   activity: number; task: number; deal: number; chat: number; quotation: number; salesOrder: number;
 }
-interface Resp { summary: { prospectPendingDeal: number; overdueActivity: number; overdueTask: number; overdueDeal: number }; rows: Row[] }
+interface Resp {
+  summary: {
+    prospectPendingDeal: number; overdueActivity: number; overdueTask: number;
+    /** null until the business settles what makes a deal overdue — the tile shows a dash. */
+    overdueDeal: number | null;
+  };
+  rows: Row[];
+}
 
 /** AC-08 - what `GET /home/teams-overview` answers. */
 interface TeamMetricsRow {
@@ -164,7 +171,15 @@ export default function TeamPage() {
     { l: 'Prospect Pending Deal', v: data.summary.prospectPendingDeal, c: '#6366f1' },
     { l: 'Overdue Activity', v: data.summary.overdueActivity, c: '#f59e0b' },
     { l: 'Overdue Task', v: data.summary.overdueTask, c: '#ef4444' },
-    { l: 'Overdue Deal', v: data.summary.overdueDeal, c: '#ec4899' },
+    // A dash, not a 0: nothing computes this yet, and 0 would be a claim that there are none.
+    {
+      l: 'Overdue Deal',
+      v: data.summary.overdueDeal ?? '—',
+      c: '#ec4899',
+      hint: data.summary.overdueDeal == null
+        ? 'Not measured yet — what makes a deal overdue has not been agreed'
+        : undefined,
+    },
   ] : [];
 
   return (
@@ -176,10 +191,12 @@ export default function TeamPage() {
         <Grid container spacing={1} sx={{ maxWidth: 520 }}>
           {cards.map((c) => (
             <Grid item xs={6} sm={3} key={c.l}>
-              <Paper sx={{ p: 1, textAlign: 'center', borderTop: `3px solid ${c.c}` }}>
-                <Typography variant="h6" fontWeight={800}>{c.v}</Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ fontSize: 10 }}>{c.l}</Typography>
-              </Paper>
+              <Tooltip title={(c as { hint?: string }).hint ?? ''}>
+                <Paper sx={{ p: 1, textAlign: 'center', borderTop: `3px solid ${c.c}` }}>
+                  <Typography variant="h6" fontWeight={800}>{c.v}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ fontSize: 10 }}>{c.l}</Typography>
+                </Paper>
+              </Tooltip>
             </Grid>
           ))}
         </Grid>

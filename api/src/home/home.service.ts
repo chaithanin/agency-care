@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
@@ -7,6 +8,13 @@ import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.ru
 import { checkinGpsLabel, officeVisitPurposeLabel, photoUrls } from './feed.rules';
 
 const DAY = 86400000;
+
+/**
+ * Statuses that are NOT open work. `done` is finished; `cancelled` is a task somebody decided
+ * would not be done, which is the opposite of being late — counting it as overdue tells a manager
+ * to chase something that was called off.
+ */
+const OPEN_TASK_EXCLUDED: TaskStatus[] = ['done', 'cancelled'];
 
 @Injectable()
 export class HomeService {
@@ -548,20 +556,40 @@ export class HomeService {
     });
     const empByUser = new Map(employees.filter((e) => e.userId).map((e) => [e.userId as string, e.id]));
 
-    const [leads, tasks, overdueTasks, plans, records] = await Promise.all([
+    const [leads, tasks, overdueTasks, plans, overduePlans, records] = await Promise.all([
       this.prisma.customerLead.findMany({ select: { ownerIds: true, primaryType: true } }),
-      this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { not: 'done' } }, _count: { _all: true } }),
-      this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { not: 'done' }, dueDate: { lt: today } }, _count: { _all: true } }),
+      this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { notIn: OPEN_TASK_EXCLUDED } }, _count: { _all: true } }),
+      /**
+       * A CANCELLED task is not overdue — somebody decided it would not be done, which is the
+       * opposite of it being late. `not: 'done'` counted them, and 21 of the 593 this answered
+       * on 20 October were cancelled.
+       */
+      this.prisma.task.groupBy({
+        by: ['assignedToId'],
+        where: { status: { notIn: OPEN_TASK_EXCLUDED }, dueDate: { lt: today } },
+        _count: { _all: true },
+      }),
       this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { status: 'pending' }, _count: { _all: true } }),
+      /**
+       * Overdue activity: a visit still marked pending on a day that has passed. The tile for this
+       * had been reading 0 since it was written — `overdueActivity` was initialised and never
+       * added to — while production held 830 of them.
+       */
+      this.prisma.visitPlan.groupBy({
+        by: ['employeeId'],
+        where: { status: 'pending', planDate: { lt: today } },
+        _count: { _all: true },
+      }),
       this.prisma.customerRecord.findMany({ select: { kind: true, createdById: true, status: true } }),
     ]);
 
-    const init = () => ({ lead: 0, prospect: 0, customer: 0, activity: 0, task: 0, deal: 0, chat: 0, quotation: 0, salesOrder: 0, overdueTask: 0, overdueActivity: 0, overdueDeal: 0 });
+    const init = () => ({ lead: 0, prospect: 0, customer: 0, activity: 0, task: 0, deal: 0, chat: 0, quotation: 0, salesOrder: 0, overdueTask: 0, overdueActivity: 0 });
     const map = new Map(employees.map((e) => [e.id, init()]));
     for (const l of leads) for (const oid of l.ownerIds) { const m = map.get(oid); if (m) { if (l.primaryType === 'lead') m.lead++; else if (l.primaryType === 'prospect') m.prospect++; else if (l.primaryType === 'customer') m.customer++; } }
     for (const t of tasks) { const m = map.get(t.assignedToId); if (m) m.task += t._count._all; }
     for (const t of overdueTasks) { const m = map.get(t.assignedToId); if (m) m.overdueTask += t._count._all; }
     for (const p of plans) { const m = map.get(p.employeeId); if (m) m.activity += p._count._all; }
+    for (const p of overduePlans) { const m = map.get(p.employeeId); if (m) m.overdueActivity += p._count._all; }
     for (const r of records) { const eid = r.createdById ? empByUser.get(r.createdById) : undefined; const m = eid ? map.get(eid) : undefined; if (!m) continue; if (r.kind === 'deal') m.deal++; else if (r.kind === 'conversation') m.chat++; else if (r.kind === 'quotation') m.quotation++; else if (r.kind === 'sales_order') m.salesOrder++; }
 
     let rows = employees.map((e) => ({ id: e.id, name: e.name, code: e.code, position: e.position, photoUrl: e.user?.photoUrl ?? null, ...map.get(e.id)! }));
@@ -571,7 +599,14 @@ export class HomeService {
       prospectPendingDeal: rows.reduce((s, r) => s + r.prospect, 0),
       overdueActivity: rows.reduce((s, r) => s + r.overdueActivity, 0),
       overdueTask: rows.reduce((s, r) => s + r.overdueTask, 0),
-      overdueDeal: rows.reduce((s, r) => s + r.overdueDeal, 0),
+      /**
+       * Not computed, and not pretended. Nothing has ever added to `overdueDeal`, so this tile
+       * has shown 0 since it was written — and 0 is a claim, not a blank. What makes a deal
+       * overdue has never been settled: a missed expected-close date, a follow-up date that has
+       * passed, or time since the stage last moved all give different answers. `null` until the
+       * business says which, and the tile renders a dash.
+       */
+      overdueDeal: null as number | null,
     };
     return { summary, rows };
   }
