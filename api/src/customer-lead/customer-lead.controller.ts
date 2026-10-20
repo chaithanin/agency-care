@@ -9,6 +9,7 @@ import { JwtAuthGuard } from '../auth/guards';
 import { CustomerLeadService, Segment } from './customer-lead.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
+import { can, ADMIN_OR_CLOSER_ROLES } from '../common/role-access';
 
 interface ReqUser { user: { id: string; role?: string; activeRole?: string } }
 
@@ -96,13 +97,13 @@ export class CustomerLeadController {
 
   @Get('duplicate-override/list')
   listOverrides(@Req() req: ReqUser, @Query('status') status?: string, @Query('scope') scope?: string) {
-    const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(req.user.activeRole ?? req.user.role ?? '');
+    const isManager = can(req.user, ADMIN_OR_CLOSER_ROLES);
     return this.svc.listOverrides({ status, requestedById: !isManager || scope === 'mine' ? req.user.id : undefined });
   }
 
   @Patch('duplicate-override/:id')
   decideOverride(@Req() req: ReqUser, @Param('id') id: string, @Body() body: { approve: boolean; note?: string }) {
-    const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(req.user.activeRole ?? req.user.role ?? '');
+    const isManager = can(req.user, ADMIN_OR_CLOSER_ROLES);
     if (!isManager) throw new ForbiddenException('Only managers can approve');
     return this.svc.decideOverride(req.user.id, id, !!body?.approve, body?.note);
   }

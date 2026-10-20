@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { isSalesOnly } from '../common/role-access';
 
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371000;
@@ -29,7 +30,7 @@ export class RouteService {
 
   async planRoute(user: RequestUser, params: { date: string; employeeId?: string }) {
     let employeeId = params.employeeId;
-    if (user.activeRole === 'sales') {
+    if (isSalesOnly(user)) {
       const emp = await this.prisma.employee.findUnique({ where: { userId: user.id } });
       if (!emp) throw new ForbiddenException('This account is not linked to a sales rep');
       employeeId = emp.id;

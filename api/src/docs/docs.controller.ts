@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { DocsService } from './docs.service';
+import { effectiveRole } from '../common/role-access';
 
 @Controller('docs')
 @UseGuards(JwtAuthGuard)
@@ -8,7 +9,7 @@ export class DocsController {
   constructor(private readonly svc: DocsService) {}
 
   private role(req: { user: { activeRole?: string; role?: string } }) {
-    return req.user.activeRole ?? req.user.role ?? 'sales';
+    return effectiveRole(req.user);
   }
 
   @Get('dashboard')
