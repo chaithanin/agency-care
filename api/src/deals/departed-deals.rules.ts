@@ -95,6 +95,35 @@ export function groupByFormerSeller(
   return [...rows.values()].sort((a, b) => b.value - a.value || b.deals - a.deals);
 }
 
+/**
+ * Why a deal would not be a card on the Kanban board even after somebody takes it on.
+ *
+ * The board is not the whole table. It hides rows marked as imported history, rows older than the
+ * configured start date, and rows whose stage has been switched off — the last of these appear in
+ * the board's "orphans" warning rather than as a card. Five of the deals on this page on the day it
+ * was written were in that position, worth about 20 million baht between them, which is far too
+ * much money to hand over while quietly implying it will show up on the board tomorrow.
+ *
+ * The flag itself is decided by running the BOARD'S OWN filter over these ids (see the service), so
+ * the two cannot drift apart. This function only puts the reason into words.
+ */
+export type BoardHiddenReason = 'legacy' | 'stage-off' | 'before-start-date';
+
+export const BOARD_HIDDEN_LABEL: Record<BoardHiddenReason, string> = {
+  legacy: 'Imported history — the board hides these',
+  'stage-off': 'Its stage is switched off — the board shows it as an orphan, not a card',
+  'before-start-date': 'Older than the board’s start date',
+};
+
+export function hiddenReason(
+  deal: { dataScope?: string | null; status: string },
+  activeStageKeys: Set<string>,
+): BoardHiddenReason {
+  if (deal.dataScope === 'legacy') return 'legacy';
+  if (!activeStageKeys.has(deal.status)) return 'stage-off';
+  return 'before-start-date';
+}
+
 export interface ReassignRequest {
   dealIds: unknown;
   toUserId: unknown;
