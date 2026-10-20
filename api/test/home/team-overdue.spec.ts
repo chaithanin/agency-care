@@ -64,23 +64,42 @@ describe('overdue activity is measured now', () => {
   });
 });
 
-describe('overdue deal says it is not measured, instead of saying zero', () => {
-  it('the server sends null, not 0', () => {
-    expect(teamMethod).toMatch(/overdueDeal:\s*null as number \| null/);
+describe('overdue deal counts open deals past their follow-up date', () => {
+  it('reads the stage table for what counts as open, rather than hard-coding stage names', () => {
+    // stages are configurable; a list written here would drift the first time one is renamed
+    expect(teamMethod).toMatch(/dealStage\.findMany\(\{ where: \{ isWon: false, isLost: false \}/);
   });
 
-  it('it is no longer initialised as a counter nobody increments', () => {
-    const init = teamMethod.match(/const init = \(\) => \([^)]+\)/)?.[0] ?? '';
-    expect(init).toContain('overdueActivity');
-    expect(init).not.toContain('overdueDeal');
+  it('counts bookings whose follow-up date has passed', () => {
+    expect(teamMethod).toMatch(/nextFollowUpAt:\s*\{\s*lt:\s*today\s*\}/);
   });
 
-  it('the tile renders a dash and explains itself', () => {
+  it('leaves out deleted deals', () => {
+    const start = teamMethod.indexOf('booking.groupBy');
+    const q = teamMethod.slice(start, start + 400);
+    expect(q).toContain('deletedAt: null');
+  });
+
+  it('maps the seller from a user id back to the employee this page is keyed by', () => {
+    // a Booking names its seller by User id; the rows are keyed by Employee id
+    expect(teamMethod).toMatch(/empByUser\.get\(d\.saleId\)/);
+  });
+
+  it('counts nothing rather than everything when no stage is configured', () => {
+    // an empty `in: []` would match no rows anyway, but the guard makes that explicit
+    expect(teamMethod).toMatch(/openStages\.length\s*\?/);
+  });
+
+  it('the figure carries the date it counted', () => {
+    // the deals board has no expected-close date; a reader who does not know that would take
+    // this number for something else
+    expect(teamMethod).toContain("overdueDealBasis: 'follow-up date'");
+    expect(page).toContain('overdueDealBasis');
+    expect(page).toMatch(/Overdue Deal \(\$\{data\.summary\.overdueDealBasis\}\)/);
+  });
+
+  it('still shows a dash if the server ever sends null again', () => {
     expect(page).toContain("data.summary.overdueDeal ?? '—'");
-    expect(page).toMatch(/Not measured yet/);
-  });
-
-  it('the page type admits it can be null, so a 0 cannot creep back silently', () => {
     expect(page).toMatch(/overdueDeal: number \| null/);
   });
 });

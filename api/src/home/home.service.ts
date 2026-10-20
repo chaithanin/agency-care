@@ -556,7 +556,7 @@ export class HomeService {
     });
     const empByUser = new Map(employees.filter((e) => e.userId).map((e) => [e.userId as string, e.id]));
 
-    const [leads, tasks, overdueTasks, plans, overduePlans, records] = await Promise.all([
+    const [leads, tasks, overdueTasks, plans, overduePlans, records, openStages] = await Promise.all([
       this.prisma.customerLead.findMany({ select: { ownerIds: true, primaryType: true } }),
       this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { notIn: OPEN_TASK_EXCLUDED } }, _count: { _all: true } }),
       /**
@@ -581,15 +581,35 @@ export class HomeService {
         _count: { _all: true },
       }),
       this.prisma.customerRecord.findMany({ select: { kind: true, createdById: true, status: true } }),
+      // a deal is open while its stage is neither won nor lost - the same test createDeal uses
+      this.prisma.dealStage.findMany({ where: { isWon: false, isLost: false }, select: { key: true } }),
     ]);
 
-    const init = () => ({ lead: 0, prospect: 0, customer: 0, activity: 0, task: 0, deal: 0, chat: 0, quotation: 0, salesOrder: 0, overdueTask: 0, overdueActivity: 0 });
+    const init = () => ({ lead: 0, prospect: 0, customer: 0, activity: 0, task: 0, deal: 0, chat: 0, quotation: 0, salesOrder: 0, overdueTask: 0, overdueActivity: 0, overdueDeal: 0 });
     const map = new Map(employees.map((e) => [e.id, init()]));
     for (const l of leads) for (const oid of l.ownerIds) { const m = map.get(oid); if (m) { if (l.primaryType === 'lead') m.lead++; else if (l.primaryType === 'prospect') m.prospect++; else if (l.primaryType === 'customer') m.customer++; } }
     for (const t of tasks) { const m = map.get(t.assignedToId); if (m) m.task += t._count._all; }
     for (const t of overdueTasks) { const m = map.get(t.assignedToId); if (m) m.overdueTask += t._count._all; }
     for (const p of plans) { const m = map.get(p.employeeId); if (m) m.activity += p._count._all; }
     for (const p of overduePlans) { const m = map.get(p.employeeId); if (m) m.overdueActivity += p._count._all; }
+
+    const overdueDeals = openStages.length
+      ? await this.prisma.booking.groupBy({
+        by: ['saleId'],
+        where: {
+          deletedAt: null,
+          status: { in: openStages.map((s) => s.key) },
+          nextFollowUpAt: { lt: today },
+        },
+        _count: { _all: true },
+      })
+      : [];
+    // a Booking names its seller by USER id; this page is keyed by employee
+    for (const d of overdueDeals) {
+      const eid = d.saleId ? empByUser.get(d.saleId) : undefined;
+      const m = eid ? map.get(eid) : undefined;
+      if (m) m.overdueDeal += d._count._all;
+    }
     for (const r of records) { const eid = r.createdById ? empByUser.get(r.createdById) : undefined; const m = eid ? map.get(eid) : undefined; if (!m) continue; if (r.kind === 'deal') m.deal++; else if (r.kind === 'conversation') m.chat++; else if (r.kind === 'quotation') m.quotation++; else if (r.kind === 'sales_order') m.salesOrder++; }
 
     let rows = employees.map((e) => ({ id: e.id, name: e.name, code: e.code, position: e.position, photoUrl: e.user?.photoUrl ?? null, ...map.get(e.id)! }));
@@ -600,13 +620,19 @@ export class HomeService {
       overdueActivity: rows.reduce((s, r) => s + r.overdueActivity, 0),
       overdueTask: rows.reduce((s, r) => s + r.overdueTask, 0),
       /**
-       * Not computed, and not pretended. Nothing has ever added to `overdueDeal`, so this tile
-       * has shown 0 since it was written — and 0 is a claim, not a blank. What makes a deal
-       * overdue has never been settled: a missed expected-close date, a follow-up date that has
-       * passed, or time since the stage last moved all give different answers. `null` until the
-       * business says which, and the tile renders a dash.
+       * An open deal whose FOLLOW-UP date has passed (owner, 20 October).
+       *
+       * The question was which date makes a deal overdue. The answer given was "the expected
+       * close date" — and the deals board has no such field: a Booking carries `nextFollowUpAt`
+       * and `expireDate` and nothing else. The only `expectedCloseDate` in the database belongs
+       * to the 1,252 deals imported from Venio, 1,250 of which are already past it, and to
+       * `CustomerRecord`, which holds exactly one deal in the whole system.
+       *
+       * So the owner chose the follow-up date as the stand-in, and the tile says which date it
+       * counted — a figure people act on has to carry its basis, the way the sold-units tiles do.
        */
-      overdueDeal: null as number | null,
+      overdueDeal: rows.reduce((s, r) => s + r.overdueDeal, 0),
+      overdueDealBasis: 'follow-up date',
     };
     return { summary, rows };
   }
