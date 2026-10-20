@@ -1,8 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  BOARD_HIDDEN_LABEL, DEPARTED_DEAL_ROLES, DealRow, EmployeeRow,
-  departedUserIds, groupByFormerSeller, hiddenReason, openStageKeys, planReassign,
+  BOARD_HIDDEN_LABEL, DEPARTED_DEAL_ROLES, DealRow, EmployeeRow, NOT_SHOWABLE_ADVICE, SHOWABLE_REASON,
+  departedUserIds, groupByFormerSeller, hiddenReason, openStageKeys, planReassign, planShowOnBoard,
 } from '../../src/deals/departed-deals.rules';
 
 /**
@@ -113,6 +113,70 @@ describe('a deal the board would not show as a card', () => {
     for (const r of ['legacy', 'stage-off', 'before-start-date'] as const) {
       expect(BOARD_HIDDEN_LABEL[r].length).toBeGreaterThan(20);
     }
+  });
+});
+
+describe('putting a hidden deal back on the board', () => {
+  const showable = new Set(['legacy-1', 'legacy-2']);
+
+  it('only imported history can be fixed from here', () => {
+    expect(SHOWABLE_REASON).toBe('legacy');
+    expect(planShowOnBoard({ dealIds: ['legacy-1'] }, showable)).toEqual({ ok: true, dealIds: ['legacy-1'] });
+  });
+
+  it('refuses the two reasons a button cannot fix, and says to read the reason', () => {
+    const r = planShowOnBoard({ dealIds: ['stage-off-deal'] }, showable);
+    expect(r.ok).toBe(false);
+    expect((r as { error: string }).error).toMatch(/read the reason/);
+  });
+
+  it('gives advice for each of those instead of a control that would do the wrong thing', () => {
+    expect(NOT_SHOWABLE_ADVICE['stage-off']).toMatch(/stage/i);
+    // the start date is a decision about the whole board, not about one deal
+    expect(NOT_SHOWABLE_ADVICE['before-start-date']).toMatch(/every old deal/);
+  });
+
+  it('refuses an empty selection and rubbish in the body', () => {
+    expect(planShowOnBoard({ dealIds: [] }, showable).ok).toBe(false);
+    expect(planShowOnBoard({ dealIds: 'legacy-1' } as never, showable).ok).toBe(false);
+  });
+
+  it('does not act on the same deal twice', () => {
+    const r = planShowOnBoard({ dealIds: ['legacy-1', 'legacy-1'] }, showable);
+    expect((r as { dealIds: string[] }).dealIds).toEqual(['legacy-1']);
+  });
+});
+
+describe('what activating a deal really changes', () => {
+  const SRC = path.join(__dirname, '..', '..', 'src');
+  const service = fs.readFileSync(path.join(SRC, 'deals', 'departed-deals.service.ts'), 'utf8');
+  const legacy = fs.readFileSync(path.join(SRC, 'legacy', 'legacy.service.ts'), 'utf8');
+  const page = fs.readFileSync(
+    path.join(SRC, '..', '..', 'web', 'src', 'pages', 'HiddenDealsPage.tsx'), 'utf8');
+
+  it('writes the same shape the legacy module already uses, so there are not two', () => {
+    for (const field of ['dataScope', 'activatedAt', 'activatedByUserId', 'reportEligible']) {
+      expect(legacy).toContain(field);
+      expect(service).toContain(field);
+    }
+    expect(service).toContain("dataScope: 'operational'");
+  });
+
+  it('the screen says the flag reaches reports, not only the board', () => {
+    // `dataScope` is what every report, dashboard, CRM 360 and commission query filters on;
+    // `reportEligible` is written but nothing reads it, so it guards nothing by itself
+    expect(page).toMatch(/counting in reports/);
+    expect(page).toMatch(/same flag/);
+  });
+
+  it('records what it changed, per deal', () => {
+    expect(service).toContain("'legacy_activate_deal'");
+    expect(service).toMatch(/before: \{ dataScope: d\.dataScope \}/);
+  });
+
+  it('reads the list again as it writes, so the reason cannot be stale', () => {
+    const body = service.slice(service.indexOf('async showOnBoard('));
+    expect(body.indexOf('hiddenFromBoard')).toBeLessThan(body.indexOf('planShowOnBoard'));
   });
 });
 

@@ -15,6 +15,7 @@ import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
 import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import PersonOffRoundedIcon from '@mui/icons-material/PersonOffRounded';
+import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
 import DevicesOtherRoundedIcon from '@mui/icons-material/DevicesOtherRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
@@ -163,6 +164,17 @@ export default function SettingsPage() {
                 title="Deals of people who have left"
                 desc="Hand open deals from a seller who has gone to somebody who is still here"
                 href="/deals/departed"
+              />
+            </Grid>
+            {/* The board hides imported history, switched-off stages and anything before its start
+                date — so a real open deal can exist with nobody able to see it anywhere. */}
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<VisibilityOffRoundedIcon />}
+                iconBg="#5e35b1"
+                title="Deals the board does not show"
+                desc="Open deals drawn nowhere, and the one case you can put back on the board"
+                href="/deals/hidden"
               />
             </Grid>
           </Grid>

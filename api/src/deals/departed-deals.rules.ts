@@ -124,6 +124,41 @@ export function hiddenReason(
   return 'before-start-date';
 }
 
+/**
+ * Of the three reasons, only one is a property of the deal that a person can change here.
+ *
+ *   legacy            the row is marked imported history — this is the one "Show on the board" fixes
+ *   stage-off         its stage has been switched off; the fix is to re-enable the stage or move
+ *                     the deal to one that is on, neither of which belongs on a bulk button
+ *   before-start-date the board's start date is a setting; changing it moves every old deal at
+ *                     once, which is a decision about the whole board, not about this deal
+ */
+export const SHOWABLE_REASON: BoardHiddenReason = 'legacy';
+
+export const NOT_SHOWABLE_ADVICE: Record<Exclude<BoardHiddenReason, 'legacy'>, string> = {
+  'stage-off': 'Re-enable that stage, or move the deal to a stage that is switched on',
+  'before-start-date': 'Change the board’s start date in Settings — it applies to every old deal, not just this one',
+};
+
+export function planShowOnBoard(
+  req: { dealIds: unknown },
+  showable: Set<string>,
+): { ok: true; dealIds: string[] } | { ok: false; error: string } {
+  const raw = Array.isArray(req.dealIds) ? req.dealIds : [];
+  const dealIds = [...new Set(raw.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.trim()))];
+  if (!dealIds.length) return { ok: false, error: 'Choose at least one deal' };
+  const strays = dealIds.filter((id) => !showable.has(id));
+  if (strays.length) {
+    return {
+      ok: false,
+      error: strays.length === dealIds.length
+        ? 'None of those deals are hidden because they are imported history — reload the page and read the reason beside each one'
+        : `${strays.length} of those deals are hidden for a reason this button cannot fix — reload the page and read the reason beside each one`,
+    };
+  }
+  return { ok: true, dealIds };
+}
+
 export interface ReassignRequest {
   dealIds: unknown;
   toUserId: unknown;
