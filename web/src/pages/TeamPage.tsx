@@ -90,8 +90,9 @@ interface Row {
 interface Resp {
   summary: {
     prospectPendingDeal: number; overdueActivity: number; overdueTask: number;
-    /** null until the business settles what makes a deal overdue — the tile shows a dash. */
     overdueDeal: number | null;
+    /** Which date the figure counted, printed under the tile. */
+    overdueDealBasis?: string;
   };
   rows: Row[];
 }
@@ -171,14 +172,18 @@ export default function TeamPage() {
     { l: 'Prospect Pending Deal', v: data.summary.prospectPendingDeal, c: '#6366f1' },
     { l: 'Overdue Activity', v: data.summary.overdueActivity, c: '#f59e0b' },
     { l: 'Overdue Task', v: data.summary.overdueTask, c: '#ef4444' },
-    // A dash, not a 0: nothing computes this yet, and 0 would be a claim that there are none.
+    // The basis travels with the number. The deals board has no expected-close date, so the
+    // owner chose the follow-up date as the stand-in - a reader who does not know that would
+    // take this for something else.
     {
-      l: 'Overdue Deal',
+      l: data.summary.overdueDealBasis
+        ? `Overdue Deal (${data.summary.overdueDealBasis})`
+        : 'Overdue Deal',
       v: data.summary.overdueDeal ?? '—',
       c: '#ec4899',
       hint: data.summary.overdueDeal == null
         ? 'Not measured yet — what makes a deal overdue has not been agreed'
-        : undefined,
+        : 'An open deal whose follow-up date has passed. The board has no expected-close date.',
     },
   ] : [];
 
