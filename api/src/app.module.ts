@@ -102,6 +102,7 @@ import { DailyComplianceModule } from './daily-compliance/daily-compliance.modul
 import { ManagementModule } from './management/management.module';
 import { LegacyModule } from './legacy/legacy.module';
 import { BookingIntegrationModule } from './integrations/booking/booking-integration.module';
+import { ChatModule } from './chat/chat.module';
 
 @Module({
   imports: [
@@ -215,6 +216,7 @@ import { BookingIntegrationModule } from './integrations/booking/booking-integra
     InsightsModule,
     UnitRequestModule,
     BookingIntegrationModule,
+    ChatModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
