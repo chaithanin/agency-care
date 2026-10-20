@@ -13,6 +13,7 @@ import LineLinkPage from './pages/LineLinkPage';
 // Route-level code-splitting (#20): every page below loads on demand, so the initial
 // bundle no longer ships all ~85 pages. Each becomes its own async chunk.
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const ChatPage = lazy(() => import('./pages/ChatPage'));
 const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
 const ActivityPlanPage = lazy(() => import('./pages/ActivityPlanPage'));
 const AdvertisingRequestsPage = lazy(() => import('./pages/AdvertisingRequestsPage'));
@@ -342,6 +343,8 @@ export default function App() {
         <Route path="/social" element={<SocialHub />} />
         <Route path="/settings/integrations/social" element={<SocialSettingsPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
+        <Route path="/chat" element={<ChatPage />} />
+        <Route path="/chat/:conversationId" element={<ChatPage />} />
         <Route path="/visits" element={<VisitsPage />} />
         <Route path="/visits/:id" element={<VisitDetailPage />} />
         <Route path="/profile" element={<ProfilePage />} />
