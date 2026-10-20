@@ -133,7 +133,7 @@ export class ChatService implements OnModuleInit {
       ] } },
       include: { members: { include: { user: { select: userSummary } } } },
     });
-    for (const id of [userId, targetUserId]) this.realtime.emitToUser(id, 'chat:conversation:updated', { conversationId: conversation.id });
+    for (const id of [userId, targetUserId]) this.realtime.emitToUser(id, 'data:changed', { resource: 'chat', meta: { conversationId: conversation.id } });
     return conversation;
   }
 
@@ -151,7 +151,7 @@ export class ChatService implements OnModuleInit {
         members: { create: ids.map((id) => ({ userId: id, role: id === userId ? 'GROUP_ADMIN' : 'MEMBER' })) } },
       include: { members: { include: { user: { select: userSummary } } } },
     });
-    for (const id of ids) this.realtime.emitToUser(id, 'chat:conversation:updated', { conversationId: conversation.id });
+    for (const id of ids) this.realtime.emitToUser(id, 'data:changed', { resource: 'chat', meta: { conversationId: conversation.id } });
     return conversation;
   }
 
@@ -214,8 +214,8 @@ export class ChatService implements OnModuleInit {
     });
     const members = await this.prisma.chatMember.findMany({ where: { conversationId, leftAt: null }, select: { userId: true, notificationEnabled: true, mutedUntil: true } });
     for (const member of members) {
-      this.realtime.emitToUser(member.userId, 'chat:message:new', { conversationId, message });
-      this.realtime.emitToUser(member.userId, 'chat:conversation:updated', { conversationId });
+      this.realtime.emitToUser(member.userId, 'data:changed', { resource: 'chat', meta: { conversationId, message } });
+      this.realtime.emitToUser(member.userId, 'data:changed', { resource: 'chat', meta: { conversationId } });
       if (member.userId !== userId && member.notificationEnabled && (!member.mutedUntil || member.mutedUntil < new Date())) {
         await this.prisma.inAppNotification.create({
           data: { userId: member.userId, title: 'New employee chat message',
@@ -238,7 +238,7 @@ export class ChatService implements OnModuleInit {
       lastReadAt = message.createdAt;
     }
     await this.prisma.chatMember.updateMany({ where: { userId, conversationId, leftAt: null }, data: { lastReadMessageId: lastReadMessageId ?? null, lastReadAt } });
-    this.realtime.emitToUser(userId, 'chat:unread:updated', { conversationId });
+    this.realtime.emitToUser(userId, 'data:changed', { resource: 'chat', meta: { conversationId } });
     return { success: true, lastReadAt };
   }
 
@@ -256,7 +256,7 @@ export class ChatService implements OnModuleInit {
         create: { conversationId, userId: id, role: 'MEMBER' },
         update: { leftAt: null, joinedAt: new Date() },
       });
-      this.realtime.emitToUser(id, 'chat:conversation:updated', { conversationId });
+      this.realtime.emitToUser(id, 'data:changed', { resource: 'chat', meta: { conversationId } });
     }
     return { success: true };
   }
@@ -270,7 +270,7 @@ export class ChatService implements OnModuleInit {
     const target = await this.prisma.chatMember.findFirst({ where: { conversationId, userId: memberId, leftAt: null } });
     if (!target) throw new NotFoundException('Member not found');
     await this.prisma.chatMember.update({ where: { id: target.id }, data: { leftAt: new Date() } });
-    this.realtime.emitToUser(memberId, 'chat:conversation:updated', { conversationId });
+    this.realtime.emitToUser(memberId, 'data:changed', { resource: 'chat', meta: { conversationId } });
     return { success: true };
   }
 
@@ -282,7 +282,7 @@ export class ChatService implements OnModuleInit {
     if (Date.now() - message.createdAt.getTime() > 15 * 60 * 1000) throw new BadRequestException('Messages can only be deleted within 15 minutes');
     await this.prisma.chatMessage.update({ where: { id: messageId }, data: { deletedAt: new Date(), body: null } });
     const members = await this.prisma.chatMember.findMany({ where: { conversationId: message.conversationId, leftAt: null }, select: { userId: true } });
-    for (const m of members) this.realtime.emitToUser(m.userId, 'chat:message:deleted', { conversationId: message.conversationId, messageId });
+    for (const m of members) this.realtime.emitToUser(m.userId, 'data:changed', { resource: 'chat', meta: { conversationId: message.conversationId, messageId } });
     return { success: true };
   }
 
