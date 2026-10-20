@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Typography,
@@ -104,6 +104,7 @@ import { useExport } from '../context/ExportContext';
 import { useAuth, type Role } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { api } from '../api/client';
+import { useRealtime } from '../realtime/realtime';
 
 const DRAWER_WIDTH = 252;
 
@@ -167,6 +168,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const isStaff = can(user, ['hr', 'marketing']);
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  /** Unread employee-chat messages, for the badge beside the Chat entry. */
+  const [chatUnread, setChatUnread] = useState(0);
   const [menuQuery, setMenuQuery] = useState('');
   const [roleMenuAnchor, setRoleMenuAnchor] = useState<null | HTMLElement>(null);
   const [switchingRole, setSwitchingRole] = useState(false);
@@ -191,6 +194,19 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   // Notify about tasks when a sale/closer logs in (once per session)
   const [loginMsg, setLoginMsg] = useState('');
+  /**
+   * The chat badge. One small count, refreshed when the socket says chat changed — not by polling,
+   * and not by loading the conversation list the sidebar has no other use for.
+   */
+  const loadChatUnread = useCallback(() => {
+    if (!user) return;
+    api.get('/chat/unread')
+      .then((r) => setChatUnread(Number(r.data?.unread) || 0))
+      .catch(() => {});
+  }, [user]);
+  useEffect(loadChatUnread, [loadChatUnread]);
+  useRealtime('chat', loadChatUnread);
+
   useEffect(() => {
     if (!user || isManager) return;
     if (sessionStorage.getItem('loginNotified')) return;
@@ -219,6 +235,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     // to Visits, and each original page is still reachable with `?legacy=1`.
     { key: 'overview', label: 'Overview', items: [
       { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
+    { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
       { to: '/dashboard', label: 'Dashboard', icon: <DashboardRoundedIcon /> },
       // Management อยู่ใต้ Dashboard และเห็นเฉพาะ Businessman
       ...(isBusinessman
@@ -265,6 +282,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'work', label: 'Requests & Documents', items: [
       { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
+      { to: '/chat', label: 'Employee Chat', icon: <ForumRoundedIcon /> },
       { to: '/advertising', label: 'Advertising Requests', icon: <CampaignRoundedIcon /> },
       { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
       { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
@@ -458,6 +476,11 @@ export default function Layout({ children }: { children: ReactNode }) {
           primary={n.label}
           primaryTypographyProps={{ fontSize: 16, fontWeight: active ? 700 : 500, noWrap: true }}
         />
+        {/* Unread chat messages. The count belongs beside the entry people are not looking at —
+            inside the page they can already see it. */}
+        {n.to === '/chat' && chatUnread > 0 && (
+          <Chip size="small" color="primary" label={chatUnread > 99 ? '99+' : chatUnread} sx={{ height: 20, fontWeight: 700 }} />
+        )}
       </ListItemButton>
     );
   };
