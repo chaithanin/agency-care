@@ -1001,7 +1001,9 @@ export class DealsService {
    * leak in (booking row created after the floor from an old lead) — they landed in Open and made
    * the default board/report disagree with an explicit From=<floor> filter.
    */
-  private async startDateWhere(): Promise<Record<string, unknown> | undefined> {
+  // Public so that other pages can ask the board's own question — "would this deal be a card?" —
+  // by running the board's filter rather than re-implementing it. See departed-deals.service.ts.
+  async startDateWhere(): Promise<Record<string, unknown> | undefined> {
     const floor = await this.startDateFilter();
     if (!floor) return undefined;
     const leadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: floor }, select: { id: true } })).map((l) => l.id);

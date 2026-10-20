@@ -6,8 +6,8 @@ import { RequestUser } from '../common/current-user.decorator';
 import { DealsService } from './deals.service';
 import { contractValueOf } from './deal-kind';
 import {
-  DEPARTED_DEAL_ROLES, DealRow, EmployeeRow,
-  departedUserIds, groupByFormerSeller, openStageKeys, planReassign,
+  BOARD_HIDDEN_LABEL, DEPARTED_DEAL_ROLES, DealRow, EmployeeRow,
+  departedUserIds, groupByFormerSeller, hiddenReason, openStageKeys, planReassign,
 } from './departed-deals.rules';
 
 /**
@@ -64,11 +64,34 @@ export class DepartedDealsService {
       where: { deletedAt: null, status: { in: open }, saleId: { in: userIds } },
       select: {
         id: true, bookingNo: true, dealName: true, customerName: true, status: true,
-        saleId: true, agencyId: true, nextFollowUpAt: true, updatedAt: true,
+        saleId: true, agencyId: true, nextFollowUpAt: true, updatedAt: true, dataScope: true,
         dealType: true, sellingPrice: true, discount: true, rentMonthly: true, rentMonths: true,
       },
       orderBy: [{ nextFollowUpAt: 'asc' }, { updatedAt: 'desc' }],
     });
+  }
+
+  /**
+   * Which of these deals would actually be a CARD on the Kanban board.
+   *
+   * Asked by running the board's own filter over these ids rather than by re-stating it here, so
+   * the answer cannot drift from the board itself when one of those filters changes.
+   */
+  private async onBoardIds(ids: string[]): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const activeStages = await this.db.dealStage.findMany({
+      where: { isActive: true }, select: { key: true },
+    });
+    const where: Record<string, unknown> = {
+      id: { in: ids },
+      deletedAt: null,
+      dataScope: { not: 'legacy' },
+      status: { in: activeStages.map((s) => s.key) },
+    };
+    const floor = await this.deals.startDateWhere();
+    if (floor) where.AND = [floor];
+    const rows = await this.db.booking.findMany({ where, select: { id: true } });
+    return new Set(rows.map((r) => r.id));
   }
 
   /** The page: who has left, what they are still holding, and who can take it. */
@@ -80,12 +103,20 @@ export class DepartedDealsService {
     const raw = await this.openDealsOfDeparted(employees);
     const nameByUser = new Map(employees.filter((e) => e.userId).map((e) => [e.userId as string, e.name]));
 
-    const deals: (DealRow & { formerSellerName: string; agencyName: string | null })[] = [];
+    const deals: (DealRow & {
+      formerSellerName: string; agencyName: string | null;
+      onBoard: boolean; hiddenWhy: string | null;
+    })[] = [];
     const agencyIds = [...new Set(raw.map((d) => d.agencyId).filter(Boolean) as string[])];
-    const agencies = agencyIds.length
-      ? await this.db.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } })
-      : [];
+    const [agencies, onBoard, activeStages] = await Promise.all([
+      agencyIds.length
+        ? this.db.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } })
+        : Promise.resolve([] as { id: string; name: string }[]),
+      this.onBoardIds(raw.map((d) => d.id)),
+      this.db.dealStage.findMany({ where: { isActive: true }, select: { key: true } }),
+    ]);
     const agencyName = new Map(agencies.map((a) => [a.id, a.name]));
+    const activeStageKeys = new Set(activeStages.map((s) => s.key));
 
     for (const d of raw) {
       deals.push({
@@ -100,6 +131,10 @@ export class DepartedDealsService {
         updatedAt: d.updatedAt,
         formerSellerName: (d.saleId && nameByUser.get(d.saleId)) || 'Unknown',
         agencyName: d.agencyId ? agencyName.get(d.agencyId) ?? null : null,
+        // Handing over a deal the board hides does not put it on the board — say so on the row
+        // rather than let somebody believe it will appear there tomorrow.
+        onBoard: onBoard.has(d.id),
+        hiddenWhy: onBoard.has(d.id) ? null : BOARD_HIDDEN_LABEL[hiddenReason(d, activeStageKeys)],
       });
     }
 
@@ -118,6 +153,8 @@ export class DepartedDealsService {
         deals: deals.length,
         value: sellers.reduce((s, r) => s + r.value, 0),
         overdue: sellers.reduce((s, r) => s + r.overdue, 0),
+        notOnBoard: deals.filter((d) => !d.onBoard).length,
+        notOnBoardValue: deals.filter((d) => !d.onBoard).reduce((s, d) => s + d.value, 0),
       },
     };
   }

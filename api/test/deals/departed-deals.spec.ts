@@ -1,8 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  DEPARTED_DEAL_ROLES, DealRow, EmployeeRow,
-  departedUserIds, groupByFormerSeller, openStageKeys, planReassign,
+  BOARD_HIDDEN_LABEL, DEPARTED_DEAL_ROLES, DealRow, EmployeeRow,
+  departedUserIds, groupByFormerSeller, hiddenReason, openStageKeys, planReassign,
 } from '../../src/deals/departed-deals.rules';
 
 /**
@@ -89,6 +89,33 @@ describe('one row per person who left', () => {
   });
 });
 
+describe('a deal the board would not show as a card', () => {
+  const active = new Set(['open', 'missed']);
+
+  it('says imported history is imported history', () => {
+    expect(BOARD_HIDDEN_LABEL[hiddenReason({ dataScope: 'legacy', status: 'open' }, active)])
+      .toMatch(/Imported history/);
+  });
+
+  it('names a switched-off stage, which the board shows as an orphan rather than a card', () => {
+    expect(hiddenReason({ dataScope: null, status: 'negotiation' }, active)).toBe('stage-off');
+  });
+
+  it('falls back to the start date, which is the only reason left', () => {
+    expect(hiddenReason({ dataScope: null, status: 'open' }, active)).toBe('before-start-date');
+  });
+
+  it('legacy wins over a switched-off stage, so the label names the first thing to fix', () => {
+    expect(hiddenReason({ dataScope: 'legacy', status: 'negotiation' }, active)).toBe('legacy');
+  });
+
+  it('every reason has wording — a bare flag teaches nobody what to do', () => {
+    for (const r of ['legacy', 'stage-off', 'before-start-date'] as const) {
+      expect(BOARD_HIDDEN_LABEL[r].length).toBeGreaterThan(20);
+    }
+  });
+});
+
 describe('what a reassignment is allowed to be', () => {
   const movable = new Set(['a', 'b']);
   const active = new Set(['u-anna']);
@@ -158,6 +185,16 @@ describe('the service', () => {
   it('writes an audit entry per deal saying why it moved', () => {
     expect(service).toMatch(/'assign', 'deal'/);
     expect(service).toContain("reason: 'seller had left'");
+  });
+
+  it('asks the board its own question instead of re-stating the board filter', () => {
+    // the three filters live in deals.service; copying them here would drift the first time one
+    // changes, and the copy would be wrong silently
+    const fn = service.slice(service.indexOf('private async onBoardIds'));
+    expect(fn).toContain("dataScope: { not: 'legacy' }");
+    expect(fn).toContain('isActive: true');
+    expect(fn).toMatch(/this\.deals\.startDateWhere\(\)/);
+    expect(deals).toMatch(/\n  async startDateWhere\(/); // public, for exactly that call
   });
 
   it('re-reads what is movable at the moment of the write, not what the page was shown', () => {

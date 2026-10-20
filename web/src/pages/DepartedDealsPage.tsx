@@ -40,6 +40,8 @@ interface Deal {
   id: string; bookingNo: string | null; dealName: string | null; customerName: string | null;
   status: string; value: number; nextFollowUpAt: string | null; updatedAt: string | null;
   saleId: string | null; formerSellerName: string; agencyName: string | null;
+  /** Whether this deal would be a card on the Kanban board — see the note on the page. */
+  onBoard: boolean; hiddenWhy: string | null;
 }
 
 interface Candidate { userId: string; name: string }
@@ -48,7 +50,10 @@ interface Board {
   sellers: Seller[];
   deals: Deal[];
   candidates: Candidate[];
-  totals: { sellers: number; deals: number; value: number; overdue: number };
+  totals: {
+    sellers: number; deals: number; value: number; overdue: number;
+    notOnBoard: number; notOnBoardValue: number;
+  };
 }
 
 export default function DepartedDealsPage() {
@@ -135,6 +140,20 @@ export default function DepartedDealsPage() {
           <b>{formatMoney(board.totals.value)}</b> ·{' '}
           <b>{board.totals.overdue}</b> already past the follow-up date ·{' '}
           held by <b>{board.totals.sellers}</b> {board.totals.sellers === 1 ? 'person who has' : 'people who have'} left.
+        </Alert>
+      )}
+
+      {/*
+        The board is not the whole table: it hides imported history, rows older than its start date,
+        and rows whose stage is switched off. Handing one of those over does NOT put it on the
+        board, so the page says so instead of letting somebody assume it will appear tomorrow.
+      */}
+      {board && board.totals.notOnBoard > 0 && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          <b>{board.totals.notOnBoard}</b> of them ({formatMoney(board.totals.notOnBoardValue)}) will
+          still not appear on the Deals board after you hand them over — they are marked{' '}
+          <b>Not on the board</b> below, with the reason. Handing one over gives it an owner who is
+          here; it does not make it a card.
         </Alert>
       )}
 
@@ -226,8 +245,13 @@ export default function DepartedDealsPage() {
                           : picked.filter((id) => id !== d.id))}
                       />
                     </TableCell>
-                    <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
-                      {d.dealName || d.bookingNo || '—'}
+                    <TableCell sx={{ fontWeight: 700 }}>
+                      <Box sx={{ whiteSpace: 'nowrap' }}>{d.dealName || d.bookingNo || '—'}</Box>
+                      {!d.onBoard && (
+                        <Tooltip title={d.hiddenWhy ?? ''}>
+                          <Chip size="small" label="Not on the board" color="info" variant="outlined" sx={{ mt: 0.5 }} />
+                        </Tooltip>
+                      )}
                     </TableCell>
                     <TableCell>{d.customerName || '—'}</TableCell>
                     <TableCell>{d.agencyName || '—'}</TableCell>
