@@ -1,0 +1,107 @@
+import {
+  BadRequestException, Controller, Delete, Get, Param, Post, Query, Req,
+  UploadedFile, UseInterceptors, Body, Res,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { Request, Response } from 'express';
+import { memoryStorage } from 'multer';
+import { ChatService } from './chat.service';
+import { CurrentUser } from '../auth/guards';
+
+const uploadInterceptor = FileInterceptor('file', {
+  storage: memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    const allowed = new Set([
+      'image/jpeg', 'image/png', 'image/webp', 'image/gif',
+      'application/pdf', 'text/plain',
+      'application/msword',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/vnd.ms-powerpoint',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    ]);
+    if (!allowed.has(file.mimetype)) return callback(new BadRequestException('File type is not allowed'), false);
+    callback(null, true);
+  },
+});
+
+@Controller('chat')
+export class ChatController {
+  constructor(private readonly chat: ChatService) {}
+
+  @Get('users')
+  users(@CurrentUser() user: any, @Query('search') search = '') {
+    return this.chat.searchUsers(user.id, search);
+  }
+
+  @Get('conversations')
+  conversations(@CurrentUser() user: any) {
+    return this.chat.listConversations(user.id);
+  }
+
+  @Post('conversations/direct')
+  direct(@CurrentUser() user: any, @Body() body: { targetUserId?: string }) {
+    if (!body?.targetUserId) throw new BadRequestException('targetUserId is required');
+    return this.chat.createDirect(user.id, body.targetUserId);
+  }
+
+  @Post('conversations/group')
+  group(@CurrentUser() user: any, @Body() body: { title?: string; memberIds?: string[] }) {
+    return this.chat.createGroup(user.id, body?.title ?? '', body?.memberIds ?? []);
+  }
+
+  @Get('conversations/:id/messages')
+  messages(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.chat.getMessages(user.id, id, { cursor, limit: Number(limit) || 50, search });
+  }
+
+  @Post('conversations/:id/messages')
+  @UseInterceptors(uploadInterceptor)
+  send(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body() body: { body?: string; replyToMessageId?: string; clientRequestId?: string },
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    if (!(body?.body?.trim()) && !file) throw new BadRequestException('Enter a message or attach a file');
+    return this.chat.sendMessage(user.id, id, body ?? {}, file);
+  }
+
+  @Post('conversations/:id/read')
+  markRead(@CurrentUser() user: any, @Param('id') id: string, @Body() body: { lastReadMessageId?: string }) {
+    return this.chat.markRead(user.id, id, body?.lastReadMessageId);
+  }
+
+  @Post('conversations/:id/members')
+  addMembers(@CurrentUser() user: any, @Param('id') id: string, @Body() body: { memberIds?: string[] }) {
+    return this.chat.addMembers(user.id, id, body?.memberIds ?? []);
+  }
+
+  @Delete('conversations/:id/members/:memberId')
+  removeMember(@CurrentUser() user: any, @Param('id') id: string, @Param('memberId') memberId: string) {
+    return this.chat.removeMember(user.id, id, memberId);
+  }
+
+  @Delete('messages/:id')
+  deleteMessage(@CurrentUser() user: any, @Param('id') id: string) {
+    return this.chat.deleteMessage(user.id, id);
+  }
+
+  @Get('attachments/:id')
+  async attachment(@CurrentUser() user: any, @Param('id') id: string, @Res() res: Response) {
+    const result = await this.chat.getAttachment(user.id, id);
+    res.setHeader('Content-Type', result.mimeType);
+    res.setHeader('Content-Length', String(result.sizeBytes));
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(result.originalName)}`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(result.buffer);
+  }
+}
