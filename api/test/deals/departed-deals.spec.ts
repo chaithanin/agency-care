@@ -1,8 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  BOARD_HIDDEN_LABEL, DEPARTED_DEAL_ROLES, DealRow, EmployeeRow, NOT_SHOWABLE_ADVICE, SHOWABLE_REASON,
-  departedUserIds, groupByFormerSeller, hiddenReason, openStageKeys, planReassign, planShowOnBoard,
+  BOARD_HIDDEN_LABEL, DEPARTED_DEAL_ROLES, DealRow, EmployeeRow, NOT_SHOWABLE_ADVICE,
+  canShowOnBoard, departedUserIds, groupByFormerSeller, hiddenReason, openStageKeys,
+  planReassign, planShowOnBoard,
 } from '../../src/deals/departed-deals.rules';
 
 /**
@@ -119,21 +120,34 @@ describe('a deal the board would not show as a card', () => {
 describe('putting a hidden deal back on the board', () => {
   const showable = new Set(['legacy-1', 'legacy-2']);
 
-  it('only imported history can be fixed from here', () => {
-    expect(SHOWABLE_REASON).toBe('legacy');
+  it('settles both of the reasons that are about the deal itself', () => {
+    // the button first shipped fixing `legacy` only — and four of the first five deals it was
+    // used on were ALSO older than the floor, so they were "shown" and stayed invisible
+    expect(canShowOnBoard('legacy')).toBe(true);
+    expect(canShowOnBoard('before-start-date')).toBe(true);
     expect(planShowOnBoard({ dealIds: ['legacy-1'] }, showable)).toEqual({ ok: true, dealIds: ['legacy-1'] });
   });
 
-  it('refuses the two reasons a button cannot fix, and says to read the reason', () => {
+  it('leaves the one reason that is not about the deal', () => {
+    // a switched-off stage is a decision about the stage; re-enabling it from here would be
+    // a bulk button changing something nobody asked it to
+    expect(canShowOnBoard('stage-off')).toBe(false);
     const r = planShowOnBoard({ dealIds: ['stage-off-deal'] }, showable);
     expect(r.ok).toBe(false);
     expect((r as { error: string }).error).toMatch(/read the reason/);
   });
 
-  it('gives advice for each of those instead of a control that would do the wrong thing', () => {
+  it('gives advice for that one instead of a control that would do the wrong thing', () => {
     expect(NOT_SHOWABLE_ADVICE['stage-off']).toMatch(/stage/i);
-    // the start date is a decision about the whole board, not about one deal
-    expect(NOT_SHOWABLE_ADVICE['before-start-date']).toMatch(/every old deal/);
+  });
+
+  it('a deal a person put back in play is in play whatever its date', () => {
+    // the start-date floor is a default about a whole era of imported history, not a judgement
+    // about one deal — so one deal can be lifted out of it without moving the date for all of them
+    const deals = fs.readFileSync(
+      path.join(__dirname, '..', '..', 'src', 'deals', 'deals.service.ts'), 'utf8');
+    const fn = deals.slice(deals.indexOf('async startDateWhere()'));
+    expect(fn.slice(0, fn.indexOf('\n  //'))).toMatch(/\{ activatedAt: \{ not: null \} \}/);
   });
 
   it('refuses an empty selection and rubbish in the body', () => {

@@ -23,8 +23,10 @@ import { formatDate, formatMoney } from '../utils/format';
  * customer and a value, and nobody can see it anywhere — five of them, worth about 20 million baht,
  * were found only because they happened to belong to somebody who had left.
  *
- * Only one of the three reasons is a property of the deal, so only that one has a button. The other
- * two print the advice instead of a control that would quietly do the wrong thing.
+ * Two of the three reasons are about this deal — imported history, and being older than the board's
+ * start date — and the button settles both by recording that a person put it back into play. The
+ * third, a switched-off stage, is not about the deal at all, so it prints the advice instead of a
+ * control that would quietly do the wrong thing.
  *
  * The button is honest about its reach: "operational" is the gate every report, dashboard, CRM 360
  * and commission query uses, not only the board.
@@ -65,9 +67,9 @@ export default function HiddenDealsPage() {
   const show = async () => {
     const ok = await confirmAction({
       title: `Put ${picked.length} deal${picked.length === 1 ? '' : 's'} back into operation?`,
-      message: 'They will appear on the Deals board — and they will also start counting in reports, '
-        + 'dashboards, CRM 360 and commission, because that is the same flag. Each change is '
-        + 'recorded against your name.',
+      message: 'They will appear on the Deals board whatever their date — and they will also start '
+        + 'counting in reports, dashboards, CRM 360 and commission, because that is the same flag. '
+        + 'Each change is recorded against your name.',
       confirmLabel: 'Show on the board',
     });
     if (!ok) return;

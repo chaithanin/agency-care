@@ -1011,6 +1011,19 @@ export class DealsService {
       OR: [
         ...(leadIds.length ? [{ leadId: { in: leadIds } }] : []),
         { AND: [{ leadId: null }, { createdAt: floor }] },
+        /**
+         * A deal somebody deliberately put back into play is in play, whatever its date.
+         *
+         * The floor exists to keep the history that was imported at go-live out of the working
+         * board. It is a default about a whole era, not a judgement about one deal — so when a
+         * person goes to "Deals the board does not show" and presses the button, the deal appears,
+         * which is the one thing that button claims to do. Without this it did not: four of the
+         * first five it was used on were older than the floor and stayed invisible.
+         *
+         * `activatedAt` is only ever set by that action and by activating a legacy customer, so
+         * nothing arrives here by accident.
+         */
+        { activatedAt: { not: null } },
       ],
     };
   }
