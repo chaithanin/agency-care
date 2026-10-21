@@ -474,6 +474,34 @@ describe('starting a one-to-one chat is possible from the screen', () => {
     expect(page).toMatch(/Who you can talk to/);
     expect(page).not.toMatch(/Choose a conversation or search for a colleague/);
   });
+
+  /**
+   * And it has to be reachable on a phone, which is where it was not.
+   *
+   * The two panes sit in one flex row. The left one takes the whole width while no conversation is
+   * open; the right one had no `xs` rule at all, so on a phone it was handed `flex: 1` of nothing
+   * and rendered into zero pixels — taking the entire contact list with it. On the device most
+   * people carry, the chat opened on an empty list with nowhere to go.
+   */
+  it('the contact list is written once and used in both panes', () => {
+    expect(page).toMatch(/const contactList = \(/);
+    expect([...page.matchAll(/\{contactList\}/g)].length).toBe(2);
+  });
+
+  it('on a phone it lives in the pane that has the width', () => {
+    expect(page).toMatch(/display: \{ xs: 'flex', md: 'none' \}[\s\S]{0,200}\{contactList\}/);
+  });
+
+  it('the empty right-hand pane is not shown on a phone at all', () => {
+    // it has no room there, and an invisible pane that takes the width is how this happened
+    expect(page).toMatch(/display: \{ xs: selectedId \? 'flex' : 'none', md: 'flex' \}/);
+  });
+
+  it('the search box says what it searches', () => {
+    // the old one named conversations and employees, and searched neither
+    expect(page).toMatch(/placeholder="Search people or messages"/);
+    expect(page).not.toMatch(/placeholder="Search conversations or employees"/);
+  });
 });
 
 describe('nothing reaches a conversation without membership', () => {
