@@ -173,7 +173,10 @@ export class ChatService implements OnModuleInit {
 
     return rows.map((m) => ({
       id: m.conversation.id, type: m.conversation.type, title: m.conversation.title,
-      members: m.conversation.members.map((x) => x.user),
+      // who is in it AND what they are in it: a screen cannot show who runs a group, or decide
+      // which controls to offer, from a list of names with the roles dropped on the way out
+      members: m.conversation.members.map((x) => ({ ...x.user, role: x.role })),
+      myRole: m.role,
       unreadCount: unread.get(m.conversationId) ?? 0,
       lastMessage: m.conversation.messages[0] ?? null,
       lastMessageAt: m.conversation.lastMessageAt,
