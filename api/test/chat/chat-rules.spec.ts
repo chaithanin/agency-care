@@ -514,6 +514,30 @@ describe('starting a one-to-one chat is possible from the screen', () => {
     expect(page).toMatch(/useEffect\(\(\) => \{ setSelectedId\(params\.conversationId \?\? null\); \}, \[params\.conversationId\]\)/);
   });
 
+  /**
+   * Faces. The contact list had them from the start; the chat itself did not — the conversation
+   * row, the conversation header and every message bubble drew initials, and a message said who
+   * sent it in small grey text above the box. In a group that is unreadable at a glance.
+   */
+  it('a direct conversation shows the other person, not a letter', () => {
+    expect(page).toMatch(/const peerOf = \(c: Conversation\)/);
+    expect([...page.matchAll(/peerOf\((c|active)\)\?\.photoUrl/g)].length).toBe(2); // the row and the header
+  });
+
+  it('a message carries its sender’s face', () => {
+    expect(page).toMatch(/src=\{m\.sender\.photoUrl \?\? undefined\}/);
+  });
+
+  it('only on the other person’s messages — yours are the ones on the right', () => {
+    const start = page.indexOf('const mine = m.senderId === user?.id');
+    const bubble = page.slice(start, start + 1400);
+    expect(bubble).toMatch(/\{!mine && \([\s\S]{0,160}m\.sender\.photoUrl/);
+  });
+
+  it('a search hit shows who said it', () => {
+    expect(page).toMatch(/src=\{h\.sender\?\.photoUrl \?\? undefined\}/);
+  });
+
   it('the search box says what it searches', () => {
     // the old one named conversations and employees, and searched neither
     expect(page).toMatch(/placeholder="Search people or messages"/);
