@@ -11,6 +11,8 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { TableSkeleton } from '../components/Skeletons';
+import TablePager from '../components/TablePager';
+import { usePagination } from '../hooks/usePagination';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
 import { formatDate, formatMoney } from '../utils/format';
@@ -62,15 +64,35 @@ export default function HiddenDealsPage() {
   useEffect(load, [load]);
 
   const showable = useMemo(() => (board?.deals ?? []).filter((d) => d.canShow), [board]);
-  const allPicked = showable.length > 0 && showable.every((d) => picked.includes(d.id));
+  const pg = usePagination(board?.deals ?? [], 'deals.hidden');
+  /**
+   * "Select all" means all of THIS PAGE.
+   *
+   * There are 314 of these on production, worth about 1.1 billion baht, and the box in the header
+   * used to tick every one of them — one click and a confirm away from putting the whole imported
+   * history into every report in the system. A page at a time is a decision somebody can look at.
+   */
+  const pageShowable = useMemo(() => pg.pageRows.filter((d) => d.canShow), [pg.pageRows]);
+  const allPicked = pageShowable.length > 0 && pageShowable.every((d) => picked.includes(d.id));
+  const pickedValue = useMemo(
+    () => showable.filter((d) => picked.includes(d.id)).reduce((s, d) => s + d.value, 0),
+    [showable, picked],
+  );
+  /** Past this many, the dialog stops being a formality and says so. */
+  const BULK = 20;
 
   const show = async () => {
     const ok = await confirmAction({
       title: `Put ${picked.length} deal${picked.length === 1 ? '' : 's'} back into operation?`,
-      message: 'They will appear on the Deals board whatever their date — and they will also start '
+      message: `${formatMoney(pickedValue)} of deals. `
+        + 'They will appear on the Deals board whatever their date — and they will also start '
         + 'counting in reports, dashboards, CRM 360 and commission, because that is the same flag. '
-        + 'Each change is recorded against your name.',
-      confirmLabel: 'Show on the board',
+        + 'Each change is recorded against your name.'
+        + (picked.length > BULK
+          ? ` That is ${picked.length} at once: these are imported history, and the figures for every past month move with them. Undoing it means editing each deal back.`
+          : ''),
+      confirmLabel: picked.length > BULK ? `Yes, show all ${picked.length}` : 'Show on the board',
+      destructive: picked.length > BULK,
     });
     if (!ok) return;
     setBusy(true);
@@ -119,8 +141,13 @@ export default function HiddenDealsPage() {
       {board && board.totals.showable > 0 && (
         <Paper sx={{ p: 1.5, mb: 2, borderRadius: 3 }}>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography variant="body2" sx={{ fontWeight: 700 }}>{picked.length} selected</Typography>
-            <Button variant="contained" disabled={!picked.length || busy} onClick={show}>
+            {/* The money is on the toolbar, not only in the dialog: a count alone does not tell
+                anybody whether they are about to move four deals or four hundred million baht. */}
+            <Typography variant="body2" sx={{ fontWeight: 700 }}>
+              {picked.length} selected{picked.length > 0 && ` · ${formatMoney(pickedValue)}`}
+            </Typography>
+            <Button variant="contained" color={picked.length > BULK ? 'warning' : 'primary'}
+              disabled={!picked.length || busy} onClick={show}>
               Show on the board
             </Button>
             <Box flexGrow={1} />
@@ -148,12 +175,16 @@ export default function HiddenDealsPage() {
             <TableHead>
               <TableRow>
                 <TableCell padding="checkbox">
-                  <Checkbox
-                    size="small"
-                    checked={allPicked}
-                    indeterminate={!allPicked && showable.some((d) => picked.includes(d.id))}
-                    onChange={(e) => setPicked(e.target.checked ? showable.map((d) => d.id) : [])}
-                  />
+                  <Tooltip title="Select the rows on this page">
+                    <Checkbox
+                      size="small"
+                      checked={allPicked}
+                      indeterminate={!allPicked && pageShowable.some((d) => picked.includes(d.id))}
+                      onChange={(e) => setPicked(e.target.checked
+                        ? [...new Set([...picked, ...pageShowable.map((d) => d.id)])]
+                        : picked.filter((id) => !pageShowable.some((d) => d.id === id)))}
+                    />
+                  </Tooltip>
                 </TableCell>
                 {['Deal', 'Customer', 'Agency', 'Sales', 'Stage', 'Value', 'Next follow-up', 'Why it is not shown'].map((h) => (
                   <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>
@@ -161,7 +192,7 @@ export default function HiddenDealsPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {board.deals.map((d) => (
+              {pg.pageRows.map((d) => (
                 <TableRow key={d.id} hover selected={picked.includes(d.id)}>
                   <TableCell padding="checkbox">
                     <Tooltip title={d.canShow ? '' : d.advice ?? ''}>
@@ -200,6 +231,7 @@ export default function HiddenDealsPage() {
               ))}
             </TableBody>
           </Table>
+          <TablePager {...pg.pager} />
         </Paper>
       )}
     </Box>
