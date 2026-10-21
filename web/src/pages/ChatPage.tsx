@@ -11,6 +11,7 @@ import AttachFileRoundedIcon from '@mui/icons-material/AttachFileRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
 import EditRoundedIcon from '@mui/icons-material/EditRounded';
+import GroupAddRoundedIcon from '@mui/icons-material/GroupAddRounded';
 import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import NotificationsOffRoundedIcon from '@mui/icons-material/NotificationsOffRounded';
 import { api, errMsg } from '../api/client';
@@ -281,15 +282,70 @@ export default function ChatPage() {
     ? (c.title || 'Group chat')
     : (c.members.find((m) => m.id !== user?.id)?.name ?? 'Direct message');
 
+  /**
+   * The contact list. It is the chat's first screen on a computer, and on a phone it is the
+   * only place it can go: the right-hand pane has no room there, so it was rendered into zero
+   * pixels and the whole directory was unreachable on the device most people carry.
+   */
+  const contactList = (
+    <Box sx={{ flex: 1, overflowY: 'auto', p: { xs: 2, sm: 3 } }}>
+      <Stack direction="row" alignItems="center" spacing={1} mb={1}>
+        <Typography variant="h6" fontWeight={800}>Who you can talk to</Typography>
+        <Box flexGrow={1} />
+        <TextField size="small" placeholder="Find a colleague" value={peopleQuery}
+          onChange={(e) => setPeopleQuery(e.target.value)} sx={{ width: { xs: 160, sm: 240 } }}
+          InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
+      </Stack>
+      {contactsErr && <Alert severity="warning" sx={{ mb: 2 }}>{contactsErr}</Alert>}
+      {([['Online', contacts.online], ['Offline', contacts.offline]] as const).map(([label, list]) => {
+        const shown = list.filter((p) => !peopleQuery.trim()
+          || `${p.name} ${p.nickname ?? ''} ${p.email}`.toLowerCase().includes(peopleQuery.trim().toLowerCase()));
+        if (!shown.length) return null;
+        return (
+          <Box key={label} sx={{ mb: 2 }}>
+            <Typography variant="overline" color="text.secondary">
+              {label} ({shown.length})
+            </Typography>
+            <List dense disablePadding>
+              {shown.map((p) => (
+                <ListItemButton key={p.id} onClick={() => void startDirect(p)} sx={{ borderRadius: 2 }}>
+                  <ListItemAvatar>
+                    <Badge color={label === 'Online' ? 'success' : 'default'} variant="dot" overlap="circular"
+                      anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} invisible={label !== 'Online'}>
+                      <Avatar src={p.photoUrl ?? undefined} sx={{ opacity: label === 'Online' ? 1 : .55 }}>{initials(p.name)}</Avatar>
+                    </Badge>
+                  </ListItemAvatar>
+                  <ListItemText
+                    primary={<Typography fontWeight={label === 'Online' ? 700 : 500}>{p.name}{p.nickname ? ` (${p.nickname})` : ''}</Typography>}
+                    secondary={<Typography variant="caption" color="text.secondary">{p.position || p.email}</Typography>}
+                  />
+                </ListItemButton>
+              ))}
+            </List>
+          </Box>
+        );
+      })}
+      {!contactsErr && contacts.online.length + contacts.offline.length === 0 && (
+        <Box sx={{ textAlign: 'center', p: 4 }}>
+          <Avatar sx={{ width: 64, height: 64, mx: 'auto', mb: 2 }}><AddCommentRoundedIcon /></Avatar>
+          <Typography variant="h6">Nobody else yet</Typography>
+          <Typography color="text.secondary" variant="body2">You are the only active account on the staff list.</Typography>
+        </Box>
+      )}
+    </Box>
+  );
+
   return (
     <Box sx={{ height: { xs: 'calc(100dvh - 120px)', md: 'calc(100dvh - 145px)' }, minHeight: 520, display: 'flex', gap: 2, overflow: 'hidden' }}>
       <Paper variant="outlined" sx={{ width: { xs: selectedId ? 0 : '100%', md: 330 }, flexShrink: 0, display: { xs: selectedId ? 'none' : 'flex', md: 'flex' }, flexDirection: 'column', overflow: 'hidden', borderRadius: 3 }}>
         <Box sx={{ p: 2 }}>
           <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
             <Box><Typography variant="h5" fontWeight={800}>Employee Chat</Typography><Typography variant="body2" color="text.secondary">Private conversations and teams</Typography></Box>
-            <Tooltip title="Start a group"><IconButton onClick={() => { setGroupMode((v) => !v); setPeopleQuery(''); }}><AddCommentRoundedIcon /></IconButton></Tooltip>
+            <Tooltip title="Start a group"><IconButton onClick={() => { setGroupMode((v) => !v); setPeopleQuery(''); }}><GroupAddRoundedIcon /></IconButton></Tooltip>
           </Stack>
-          <TextField fullWidth size="small" placeholder="Search conversations or employees" value={query} onChange={(e) => setQuery(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
+          {/* One box, three kinds of answer: a conversation, a colleague, something that was said.
+              The old placeholder named two of them and the box searched neither. */}
+          <TextField fullWidth size="small" placeholder="Search people or messages" value={query} onChange={(e) => setQuery(e.target.value)} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
         </Box>
         {groupMode && <Box sx={{ px: 2, pb: 2 }}>
           <TextField size="small" fullWidth label="Group name" value={groupTitle} onChange={(e) => setGroupTitle(e.target.value)} sx={{ mb: 1 }} />
@@ -363,11 +419,27 @@ export default function ChatPage() {
               {c.type === 'GROUP' && <Chip size="small" label={c.members.length} />}
             </ListItemButton>
           ))}
-          {!loading && conversations.length === 0 && <Box sx={{ p: 3, textAlign: 'center' }}><Typography color="text.secondary">No chats yet. Search for an employee to start.</Typography></Box>}
+          {!loading && conversations.length === 0 && (
+            <Box sx={{ px: 2, py: 1 }}>
+              <Typography variant="body2" color="text.secondary">No chats yet — pick somebody below.</Typography>
+            </Box>
+          )}
         </List>
+        {/*
+          On a phone this pane IS the screen, so the contact list has to live here: the right-hand
+          pane is squeezed to nothing while no conversation is open, which is where the whole
+          directory used to disappear to. On a computer it stays on the right, where there is room.
+        */}
+        {!selectedId && (
+          <Box sx={{ display: { xs: 'flex', md: 'none' }, flexDirection: 'column', flex: 1, minHeight: 0, borderTop: 1, borderColor: 'divider' }}>
+            {contactList}
+          </Box>
+        )}
       </Paper>
 
-      <Paper variant="outlined" sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', borderRadius: 3, overflow: 'hidden' }}>
+      {/* On a phone this pane only exists once a conversation is open — otherwise it took the
+          width and showed nothing, which is how the contact list vanished on mobile. */}
+      <Paper variant="outlined" sx={{ flex: 1, minWidth: 0, display: { xs: selectedId ? 'flex' : 'none', md: 'flex' }, flexDirection: 'column', borderRadius: 3, overflow: 'hidden' }}>
         {active ? <>
           <Stack direction="row" alignItems="center" spacing={1.5} sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
             <IconButton sx={{ display: { xs: 'inline-flex', md: 'none' } }} onClick={() => { setSelectedId(null); navigate('/chat'); }}><ArrowBackRoundedIcon /></IconButton>
@@ -450,51 +522,7 @@ export default function ChatPage() {
            * with no box to search in that did it (the only one belonged to the group builder). The
            * directory is small enough to read, so finding somebody should not need searching at all.
            */
-          <Box sx={{ flex: 1, overflowY: 'auto', p: { xs: 2, sm: 3 } }}>
-            <Stack direction="row" alignItems="center" spacing={1} mb={1}>
-              <Typography variant="h6" fontWeight={800}>Who you can talk to</Typography>
-              <Box flexGrow={1} />
-              <TextField size="small" placeholder="Find a colleague" value={peopleQuery}
-                onChange={(e) => setPeopleQuery(e.target.value)} sx={{ width: { xs: 160, sm: 240 } }}
-                InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
-            </Stack>
-            {contactsErr && <Alert severity="warning" sx={{ mb: 2 }}>{contactsErr}</Alert>}
-            {([['Online', contacts.online], ['Offline', contacts.offline]] as const).map(([label, list]) => {
-              const shown = list.filter((p) => !peopleQuery.trim()
-                || `${p.name} ${p.nickname ?? ''} ${p.email}`.toLowerCase().includes(peopleQuery.trim().toLowerCase()));
-              if (!shown.length) return null;
-              return (
-                <Box key={label} sx={{ mb: 2 }}>
-                  <Typography variant="overline" color="text.secondary">
-                    {label} ({shown.length})
-                  </Typography>
-                  <List dense disablePadding>
-                    {shown.map((p) => (
-                      <ListItemButton key={p.id} onClick={() => void startDirect(p)} sx={{ borderRadius: 2 }}>
-                        <ListItemAvatar>
-                          <Badge color={label === 'Online' ? 'success' : 'default'} variant="dot" overlap="circular"
-                            anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} invisible={label !== 'Online'}>
-                            <Avatar src={p.photoUrl ?? undefined} sx={{ opacity: label === 'Online' ? 1 : .55 }}>{initials(p.name)}</Avatar>
-                          </Badge>
-                        </ListItemAvatar>
-                        <ListItemText
-                          primary={<Typography fontWeight={label === 'Online' ? 700 : 500}>{p.name}{p.nickname ? ` (${p.nickname})` : ''}</Typography>}
-                          secondary={<Typography variant="caption" color="text.secondary">{p.position || p.email}</Typography>}
-                        />
-                      </ListItemButton>
-                    ))}
-                  </List>
-                </Box>
-              );
-            })}
-            {!contactsErr && contacts.online.length + contacts.offline.length === 0 && (
-              <Box sx={{ textAlign: 'center', p: 4 }}>
-                <Avatar sx={{ width: 64, height: 64, mx: 'auto', mb: 2 }}><AddCommentRoundedIcon /></Avatar>
-                <Typography variant="h6">Nobody else yet</Typography>
-                <Typography color="text.secondary" variant="body2">You are the only active account on the staff list.</Typography>
-              </Box>
-            )}
-          </Box>
+          <Box sx={{ display: { xs: 'none', md: 'flex' }, flex: 1, minWidth: 0 }}>{contactList}</Box>
         )}
       </Paper>
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ position: 'fixed', bottom: 24, right: 24, zIndex: 1500 }}>{error}</Alert>}
