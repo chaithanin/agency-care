@@ -86,14 +86,27 @@ export default function ChatPage() {
   const canStillChange = (m: Message) => Date.now() - new Date(m.createdAt).getTime() <= 15 * 60 * 1000;
   const edited = (m: Message) => !!m.updatedAt && new Date(m.updatedAt).getTime() - new Date(m.createdAt).getTime() > 1000;
 
+  // The URL is the one that says which conversation is open, so Back and Forward work and a link
+  // to /chat/:id opens that conversation wherever it is pasted.
+  useEffect(() => { setSelectedId(params.conversationId ?? null); }, [params.conversationId]);
+
+  /**
+   * Loading the list does NOT open a conversation.
+   *
+   * It used to open the first one the moment there was one — so from the day somebody had a single
+   * chat, /chat jumped straight into it and the contact list, which is the only place to start a
+   * new conversation, could never be seen again. It also made Back on a phone useless: it cleared
+   * the selection and the next load put it straight back.
+   *
+   * A conversation opens when a person picks one, or when the URL names one. That is the whole rule.
+   */
   const loadConversations = useCallback(async () => {
     try {
       const { data } = await api.get('/chat/conversations');
       setConversations(data);
-      if (!selectedId && data.length) setSelectedId(data[0].id);
     } catch (e) { setError(errMsg(e)); }
     finally { setLoading(false); }
-  }, [selectedId]);
+  }, []);
 
   const loadMessages = useCallback(async () => {
     if (!selectedId) { setMessages([]); return; }

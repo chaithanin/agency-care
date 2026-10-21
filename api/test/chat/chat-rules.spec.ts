@@ -497,6 +497,23 @@ describe('starting a one-to-one chat is possible from the screen', () => {
     expect(page).toMatch(/display: \{ xs: selectedId \? 'flex' : 'none', md: 'flex' \}/);
   });
 
+  /**
+   * And the contact list has to still be there when you get there.
+   *
+   * Loading the list used to open the first conversation in it, so from the day somebody had one
+   * chat, /chat jumped straight into that chat and the contact list — the only place to start a
+   * NEW conversation — could never be seen again. The owner reported "no way to search for
+   * people" the day after starting their first conversation, which is exactly when it began.
+   */
+  it('loading the list does not open a conversation', () => {
+    expect(page).not.toMatch(/if \(!selectedId && data\.length\) setSelectedId/);
+  });
+
+  it('the URL is what says which conversation is open', () => {
+    // so Back on a phone works - it cleared the selection and the next load put it straight back
+    expect(page).toMatch(/useEffect\(\(\) => \{ setSelectedId\(params\.conversationId \?\? null\); \}, \[params\.conversationId\]\)/);
+  });
+
   it('the search box says what it searches', () => {
     // the old one named conversations and employees, and searched neither
     expect(page).toMatch(/placeholder="Search people or messages"/);
