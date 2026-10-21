@@ -291,9 +291,11 @@ export default function ChatPage() {
     } catch (e) { setError(errMsg(e)); }
   };
 
+  /** The other person in a direct conversation — whose name and face it carries. */
+  const peerOf = (c: Conversation) => (c.type === 'GROUP' ? null : c.members.find((m) => m.id !== user?.id) ?? null);
   const titleFor = (c: Conversation) => c.type === 'GROUP'
     ? (c.title || 'Group chat')
-    : (c.members.find((m) => m.id !== user?.id)?.name ?? 'Direct message');
+    : (peerOf(c)?.name ?? 'Direct message');
 
   /**
    * The contact list. It is the chat's first screen on a computer, and on a phone it is the
@@ -399,6 +401,9 @@ export default function ChatPage() {
           <List dense sx={{ px: 1, maxHeight: 220, overflowY: 'auto' }}>
             {hits.map((h) => (
               <ListItemButton key={h.id} onClick={() => { setSelectedId(h.conversationId); navigate(`/chat/${h.conversationId}`); }} sx={{ borderRadius: 2 }}>
+                <ListItemAvatar sx={{ minWidth: 40 }}>
+                  <Avatar src={h.sender?.photoUrl ?? undefined} sx={{ width: 28, height: 28, fontSize: 12 }}>{initials(h.sender?.name ?? '')}</Avatar>
+                </ListItemAvatar>
                 <ListItemText
                   primary={<Typography variant="body2" noWrap>{h.body}</Typography>}
                   secondary={<Typography variant="caption" color="text.secondary" noWrap>{h.sender?.name} · {h.conversation?.title || (h.conversation?.members ?? []).map((m) => m.user.name).filter((n) => n !== user?.name).join(', ')} · {formatTime(h.createdAt)}</Typography>}
@@ -421,7 +426,11 @@ export default function ChatPage() {
                       anybody was, which is a decision for the business, not a field */}
                   <Badge color="success" variant="dot" overlap="circular" anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
                     invisible={c.type === 'GROUP' || !c.members.some((m) => m.id !== user?.id && online.includes(m.id))}>
-                    <Avatar>{c.type === 'GROUP' ? <GroupsRoundedIcon /> : initials(titleFor(c))}</Avatar>
+                    {/* the person's own face, the same one the contact list shows — a row of
+                        initials is how you lose track of who you were talking to */}
+                    <Avatar src={peerOf(c)?.photoUrl ?? undefined}>
+                      {c.type === 'GROUP' ? <GroupsRoundedIcon /> : initials(titleFor(c))}
+                    </Avatar>
                   </Badge>
                 </Badge>
               </ListItemAvatar>
@@ -456,7 +465,12 @@ export default function ChatPage() {
         {active ? <>
           <Stack direction="row" alignItems="center" spacing={1.5} sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
             <IconButton sx={{ display: { xs: 'inline-flex', md: 'none' } }} onClick={() => { setSelectedId(null); navigate('/chat'); }}><ArrowBackRoundedIcon /></IconButton>
-            <Avatar>{active.type === 'GROUP' ? <GroupsRoundedIcon /> : initials(titleFor(active))}</Avatar>
+            <Badge color="success" variant="dot" overlap="circular" anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+              invisible={active.type === 'GROUP' || !peerOf(active) || !online.includes(peerOf(active)!.id)}>
+              <Avatar src={peerOf(active)?.photoUrl ?? undefined}>
+                {active.type === 'GROUP' ? <GroupsRoundedIcon /> : initials(titleFor(active))}
+              </Avatar>
+            </Badge>
             <Box sx={{ minWidth: 0, flex: 1 }}>
               <Typography fontWeight={800} noWrap>{titleFor(active)}</Typography>
               <Typography variant="caption" color="text.secondary">
@@ -476,7 +490,22 @@ export default function ChatPage() {
           <Box sx={{ flex: 1, overflowY: 'auto', p: { xs: 1.5, sm: 3 }, display: 'flex', flexDirection: 'column', gap: 1.5, bgcolor: 'action.hover' }}>
             {messages.map((m) => {
               const mine = m.senderId === user?.id;
-              return <Box key={m.id} sx={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: { xs: '92%', sm: '78%' } }}>
+              /*
+               * A message carries its sender's face. Without it a conversation is two columns of
+               * coloured boxes, and in a group it is impossible to follow at a glance who said
+               * what — the name alone was printed in small grey text above the bubble.
+               *
+               * Only on the other person's messages: yours are the ones on the right, and nobody
+               * needs reminding what they look like.
+               */
+              return <Stack key={m.id} direction="row" spacing={1} alignItems="flex-end"
+                sx={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: { xs: '92%', sm: '78%' } }}>
+                {!mine && (
+                  <Avatar src={m.sender.photoUrl ?? undefined} sx={{ width: 28, height: 28, fontSize: 12, mb: .5 }}>
+                    {initials(m.sender.name)}
+                  </Avatar>
+                )}
+                <Box sx={{ minWidth: 0 }}>
                 {!mine && <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>{m.sender.name}</Typography>}
                 <Paper elevation={0} sx={{ p: 1.5, borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px', bgcolor: mine ? 'primary.main' : 'background.paper', color: mine ? 'primary.contrastText' : 'text.primary', border: mine ? 0 : 1, borderColor: 'divider', overflowWrap: 'anywhere' }}>
                   {m.replyTo && <Box sx={{ mb: 1, pl: 1, borderLeft: 2, borderColor: 'divider', opacity: .8 }}><Typography variant="caption">Reply to {m.replyTo.sender.name}</Typography><Typography variant="body2" noWrap>{m.replyTo.body}</Typography></Box>}
@@ -506,7 +535,8 @@ export default function ChatPage() {
                     )}
                   </Stack>
                 </Paper>
-              </Box>;
+                </Box>
+              </Stack>;
             })}
             {typingNames.length > 0 && (
               <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'flex-start', fontStyle: 'italic', px: 1 }}>
