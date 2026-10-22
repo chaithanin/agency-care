@@ -2464,6 +2464,36 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureSaleAssessments();
     await this.ensureComplaintFields();
     await this.ensureOfficeVisitProblemHelp();
+    await this.ensureActiveRoleIsHeld();
+  }
+
+  /**
+   * `active_role` has to be a role the account actually holds (owner, 2026-10-22: "k.win should
+   * see all staff and sees only his own").
+   *
+   * The whole permission layer reasons from this. `common/role-access.ts` says so in its header:
+   * switchRole only accepts `[role, ...additionalRoles]`, "so activeRole can never be a role the
+   * person was not given". Several gates lean on that — `approvals/queue` reads `activeRole` FIRST
+   * and hands back an empty queue to anybody it does not recognise.
+   *
+   * The column defaults to `sales`, and setting it from the account's real role at creation came
+   * LATER than the first accounts. So an admin made before that line exists today with
+   * `role = admin` and `active_role = sales` — a combination the switcher can never produce and
+   * nothing on any screen shows. The account is an admin that parts of the system read as a
+   * salesperson, which is exactly "sees only his own data".
+   *
+   * This repairs that state and nothing else: where `active_role` IS one of the held roles — an
+   * admin deliberately viewing as sales via a held additional role, say — it is left alone.
+   */
+  private async ensureActiveRoleIsHeld() {
+    const fixed = await this.$executeRawUnsafe(`
+      UPDATE "users"
+         SET "active_role" = "role"
+       WHERE "active_role" <> "role"
+         AND NOT ("active_role"::text = ANY("additional_roles"))
+    `).catch((e) => { this.logger.warn(`active_role repair skipped: ${(e as Error).message}`); return 0; });
+    if (fixed) this.logger.warn(`active_role repaired on ${fixed} account(s) — they held a role they were never given`);
+    this.logger.log('Active role matches a held role ready');
   }
 
   /**
