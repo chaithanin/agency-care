@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { can, effectiveRole } from '../../src/common/role-access';
-import { APPROVER_ROLES } from '../../src/approvals/approvals.controller';
+import { APPROVER_ROLES } from '../../src/approvals/approvals.rules';
 
 /**
  * "k.win should see all staff and sees only his own data" (owner, 2026-10-22).

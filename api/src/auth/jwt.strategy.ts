@@ -57,12 +57,40 @@ export interface JwtPayload {
  * that is slow or down therefore degrades to the current behaviour instead of refusing to
  * authenticate anyone, which would turn a wrong branch into an outage.
  */
+/**
+ * ── The role is read the same way, and for the same reason (owner, 2026-10-22) ────────────────
+ *
+ * "k.win should see all staff and sees only his own data." His account is `admin` in the database,
+ * and was already `admin` before anything in this session changed — the repair that looks for an
+ * impossible `active_role` found nothing to fix.
+ *
+ * What `validate()` did with the role is what it used to do with `employeeId`: take it from the
+ * token. A token carries the role the account had WHEN IT WAS ISSUED. Change somebody's role and
+ * nothing happens to them until their token is replaced — they keep the old one for as long as the
+ * session lives, while every screen and every list goes on deciding from it. The database says
+ * admin; the request says whatever they were when they signed in.
+ *
+ * `refresh()` does re-read from the database, so this corrects itself eventually. "Eventually" is
+ * not an answer to somebody who was promoted and cannot see their team, and nothing on any screen
+ * says that signing out would fix it.
+ *
+ * So the role is now read like the employee id: one lookup per user per minute, falling back to
+ * the token when the database cannot answer — which leaves that case exactly as it is today.
+ */
 const EMPLOYEE_TTL_MS = 60_000;
+
+interface CachedIdentity {
+  employeeId: string | null;
+  role: UserRole | null;
+  activeRole: UserRole | null;
+  additionalRoles: string[] | null;
+  at: number;
+}
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  /** userId -> the employee id (or null for "looked, found none"), with the time it was read. */
-  private readonly employeeCache = new Map<string, { id: string | null; at: number }>();
+  /** userId -> who they currently are, with the time it was read. */
+  private readonly employeeCache = new Map<string, CachedIdentity>();
 
   constructor(config: ConfigService, private readonly prisma: PrismaService) {
     super({
@@ -72,34 +100,65 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  /** Never throws: a failure is reported as "no employee", which is what callers already handle. */
-  private async employeeIdFor(userId: string, now = Date.now()): Promise<string | undefined> {
+  /**
+   * Never throws. A failure returns nulls, and every caller below falls back to the token — which
+   * is exactly what this request would have used before, so a slow or unreachable database
+   * degrades to today's behaviour instead of refusing to authenticate anybody.
+   */
+  private async identityFor(userId: string, now = Date.now()): Promise<CachedIdentity> {
     const hit = this.employeeCache.get(userId);
-    if (hit && now - hit.at < EMPLOYEE_TTL_MS) return hit.id ?? undefined;
-    try {
-      const emp = await this.prisma.employee.findFirst({
-        where: { userId }, select: { id: true },
-      });
-      this.employeeCache.set(userId, { id: emp?.id ?? null, at: now });
-      return emp?.id ?? undefined;
-    } catch {
-      // Do not cache a failure: the next request should try again rather than be told "none"
-      // for a whole minute because one query timed out.
-      return undefined;
-    }
+    if (hit && now - hit.at < EMPLOYEE_TTL_MS) return hit;
+    const miss: CachedIdentity = { employeeId: null, role: null, activeRole: null, additionalRoles: null, at: now };
+
+    /**
+     * Each lookup is sealed separately. Running them in one `try` meant that when the first threw,
+     * the second was already an un-awaited promise — an unhandled rejection, which on this runtime
+     * takes the whole worker down rather than falling back to the token.
+     */
+    let failed = false;
+    const seal = async <T>(run: () => Promise<T | null>): Promise<T | null> => {
+      try { return await run(); } catch { failed = true; return null; }
+    };
+
+    const [emp, user] = await Promise.all([
+      seal(() => this.prisma.employee.findFirst({ where: { userId }, select: { id: true } })),
+      seal(() => this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { role: true, activeRole: true, additionalRoles: true },
+      })),
+    ]);
+
+    const fresh: CachedIdentity = {
+      employeeId: emp?.id ?? null,
+      role: user?.role ?? null,
+      activeRole: user?.activeRole ?? null,
+      additionalRoles: user?.additionalRoles ?? null,
+      at: now,
+    };
+    // Do not cache a failure: the next request should try again rather than be told "none"
+    // for a whole minute because one query timed out.
+    if (failed) return { ...fresh, at: miss.at };
+    this.employeeCache.set(userId, fresh);
+    return fresh;
   }
 
   async validate(payload: JwtPayload) {
+    const now = await this.identityFor(payload.sub);
+    /**
+     * An impersonation token says who the administrator chose to be seen as; that belongs to the
+     * token and must not be overwritten by the impersonated account's own current role.
+     */
+    const live = !payload.isImpersonated;
     return {
       id: payload.sub,
       email: payload.email,
       name: payload.name,
-      role: payload.role,
-      activeRole: payload.activeRole ?? payload.role,
-      additionalRoles: payload.additionalRoles ?? [],
+      role: (live && now.role) || payload.role,
+      activeRole: (live && now.activeRole) || payload.activeRole || payload.role,
+      additionalRoles: (live && now.additionalRoles) || payload.additionalRoles || [],
       deptCode: payload.deptCode,
       // The field twenty callers already read, finally populated.
-      employeeId: await this.employeeIdFor(payload.sub),
+      employeeId: now.employeeId ?? undefined,
       isImpersonated: payload.isImpersonated ?? false,
       impersonatorId: payload.impersonatorId,
       impersonatorName: payload.impersonatorName,
