@@ -49,10 +49,13 @@ export const UNKNOWN_TAG_COLOR = '#9CA3AF';
 /**
  * Looks a tag's colour up by name, ignoring capitalisation and extra spaces — the same fold the
  * server keys on, so a record saved before the registry existed still gets its colour.
+ *
+ * Answers `undefined` for a name with no definition rather than grey, so the chip can say as much
+ * on hover instead of quietly looking like a tag whose colour nobody got round to choosing.
  */
-export function tagColorMap(tags: Tag[]): (name: string) => string {
+export function tagColorMap(tags: Tag[]): (name: string) => string | undefined {
   const byKey = new Map(tags.map((t) => [t.key, t.color]));
-  return (name: string) => byKey.get(String(name ?? '').replace(/\s+/g, ' ').trim().toLowerCase()) ?? UNKNOWN_TAG_COLOR;
+  return (name: string) => byKey.get(String(name ?? '').replace(/\s+/g, ' ').trim().toLowerCase());
 }
 
 /** Readable text on a given chip colour — dark chips take white, light chips take near-black. */

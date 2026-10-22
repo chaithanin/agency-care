@@ -22,6 +22,8 @@ import { AuthPhoto } from './LeadPhotosTab';
 import { confirmAction } from './confirm';
 import { channelOptions, ONLINE_CHANNEL_KEYS } from '../constants/channels';
 import { effectiveRole } from '../auth/roleAccess';
+import TagChip from './TagChip';
+import { useTagVocabulary } from '../hooks/useTags';
 
 interface Emp { id: string; name: string; code: string }
 interface DupMatch {
@@ -102,6 +104,8 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   const [draftHandled, setDraftHandled] = useState(false);
   const showRestore = !id && !draftHandled && !!draft.saved;
   const [employees, setEmployees] = useState<Emp[]>([]);
+  // The shared tag vocabulary, so the Tags field suggests the real list instead of nothing
+  const { tags: tagOptions, tagColor } = useTagVocabulary('lead');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // Photo Evidence — files staged on the form, uploaded to private storage on save
@@ -616,9 +620,26 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
             <TextField label="Language" value={form.classification} onChange={(e) => upd('classification', e.target.value)} size="small" fullWidth />
             <TextField label="Group" value={form.group} onChange={(e) => upd('group', e.target.value)} size="small" fullWidth />
           </Stack>
-          <Autocomplete multiple freeSolo options={[]} value={form.tags} onChange={(_, v) => upd('tags', v)}
-            renderTags={(val, getTagProps) => val.map((o, i) => <Chip {...getTagProps({ index: i })} key={o} label={o} size="small" />)}
-            renderInput={(p) => <TextField {...p} label="Tags" size="small" placeholder="Type and press Enter" />} />
+          {/* Tags. This used to be `options={[]}` — a free-text field that suggested nothing, which
+              is how the same tag came to exist as "Walk-in", "walk in" and "WALK IN". It now offers
+              the shared vocabulary (Settings → Tags) in each tag's own colour, while still letting
+              somebody type a new one: the server folds whatever arrives to one canonical spelling. */}
+          <Autocomplete
+            multiple freeSolo
+            options={tagOptions.map((t) => t.label)}
+            value={form.tags}
+            onChange={(_, v) => upd('tags', [...new Set(v.map((s) => String(s).replace(/\s+/g, ' ').trim()).filter(Boolean))])}
+            renderOption={(props, option) => (
+              <li {...props} key={option}><TagChip label={option} color={tagColor(option)} /></li>
+            )}
+            renderTags={(val, getTagProps) => val.map((o, i) => {
+              const { key, ...rest } = getTagProps({ index: i });
+              return <TagChip key={key} label={o} color={tagColor(o)} chipProps={rest} />;
+            })}
+            renderInput={(p) => (
+              <TextField {...p} label="Tags" size="small" placeholder="Choose or type a tag" />
+            )}
+          />
           </>)}
           <Divider textAlign="left"><Typography variant="caption">Assignment</Typography></Divider>
           <FormControl size="small" fullWidth>

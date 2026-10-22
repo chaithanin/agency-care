@@ -10,6 +10,7 @@ import { CustomerLeadService, Segment } from './customer-lead.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { can, ADMIN_OR_CLOSER_ROLES } from '../common/role-access';
+import { TagService } from '../tag/tag.service';
 
 interface ReqUser { user: { id: string; role?: string; activeRole?: string } }
 
@@ -20,6 +21,7 @@ export class CustomerLeadController {
     private readonly svc: CustomerLeadService,
     private prisma: PrismaService,
     private storage: StorageService,
+    private readonly tags: TagService,
   ) {}
 
   @Get()
@@ -63,12 +65,17 @@ export class CustomerLeadController {
       take: 5000,
     });
     const uniq = (arr: (string | null | undefined)[]) => [...new Set(arr.filter(Boolean) as string[])].sort();
+    // The tag filter offers the whole vocabulary, not only what some lead already carries: a tag an
+    // administrator just added is filterable before anybody has used it, and one still on old rows
+    // but no longer offered stays filterable so those rows can be found and cleaned up.
+    const defined = await this.tags.list({ scope: 'lead' }).catch(() => []);
     return {
       types: uniq(rows.map((r) => r.companyType)),
       sources: uniq(rows.map((r) => r.source)),
       groups: uniq(rows.map((r) => r.group)),
       classifications: uniq(rows.map((r) => r.languageTag)), // Classification = language
-      tags: uniq(rows.flatMap((r) => r.tags)),
+      tags: uniq([...defined.map((t) => t.label), ...rows.flatMap((r) => r.tags)]),
+      tagColors: Object.fromEntries(defined.map((t) => [t.label, t.color])),
       interestedIn: uniq(rows.map((r) => r.interestedIn)),
     };
   }

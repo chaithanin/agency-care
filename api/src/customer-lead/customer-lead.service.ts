@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -10,6 +10,7 @@ import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-s
 import { WorkflowService } from '../automation/automation.service';
 import { describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
+import { TagService } from '../tag/tag.service';
 
 const DAY = 86400000;
 
@@ -75,6 +76,9 @@ export class CustomerLeadService {
     private readonly audit: AuditService,
     private readonly deals: DealsService,
     private readonly wf: WorkflowService,
+    // The shared tag vocabulary: canonicalises the tags a lead is saved with, and resolves a search
+    // term to tag names. Optional only so a bare unit test can build the service without it.
+    @Optional() private readonly tags?: TagService,
   ) {}
 
   // Auto-sync from Venio daily at 03:00 Bangkok (deals → CustomerLead, idempotent upsert)
@@ -128,6 +132,12 @@ export class CustomerLeadService {
     else if (ints && ints.length > 1) where.interestedIn = { in: ints };
     if (params.search) {
       const q = params.search;
+      // A search term also matches a TAG: typing "Online" finds the leads tagged Online as well as
+      // any whose name contains it. The term is resolved against the shared vocabulary first, since
+      // the rows store tag names — an exact `hasSome` on the matching names is what finds them, and
+      // the GIN index on `tags` keeps it cheap. All of this is in the `where`, so a match on page
+      // nine is found just as well as one on page one.
+      const tagHits = this.tags ? await this.tags.searchLabels(q, 'lead').catch(() => []) : [];
       where.OR = [
         { name: { contains: q, mode: 'insensitive' } },
         { email: { contains: q, mode: 'insensitive' } },
@@ -135,6 +145,7 @@ export class CustomerLeadService {
         { mobile: { contains: q } },
         { agencyName: { contains: q, mode: 'insensitive' } },
         { interestedIn: { contains: q, mode: 'insensitive' } },
+        ...(tagHits.length ? [{ tags: { hasSome: tagHits } }] : []),
       ];
     }
 
@@ -649,6 +660,10 @@ export class CustomerLeadService {
       }).catch(() => {});
     }
 
+    // Tags go through the shared vocabulary on the way in, so the same tag cannot be stored under
+    // two spellings — which is exactly what a free-text field with no suggestions produced.
+    if (d.tags !== undefined && this.tags) d.tags = await this.tags.canonicaliseFor('lead', d.tags);
+
     // ถ้าไม่ได้เลือก Owner → ผูกให้คนที่สร้าง (sales) อัตโนมัติ ลูกค้าจะ "วิ่งเข้าไปที่ sale" ทันที
     if ((!Array.isArray(d.ownerIds) || !d.ownerIds.length) && userId) {
       const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
@@ -761,6 +776,8 @@ export class CustomerLeadService {
       if (!dto.lostReason && !prev?.lostReason) throw new BadRequestException('Please provide a Closed Reason');
       if (!dto.closedAt) dto.closedAt = new Date();
     }
+    // Same fold as on create, so editing a lead cannot reintroduce a second spelling of one tag.
+    if (dto.tags !== undefined && this.tags) dto.tags = await this.tags.canonicaliseFor('lead', dto.tags);
     const updated = await this.prisma.customerLead.update({ where: { id }, data: this.clean(dto) });
 
     // Follow-up / Report Status → Kanban: when the lead's reportStatus changes, move its linked

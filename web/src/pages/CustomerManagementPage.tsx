@@ -16,6 +16,8 @@ import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import AddIcon from '@mui/icons-material/Add';
 import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import CustomerFormDialog from '../components/CustomerFormDialog';
+import TagChip from '../components/TagChip';
+import { useTagVocabulary } from '../hooks/useTags';
 import { useAuth } from '../auth/AuthContext';
 import SearchIcon from '@mui/icons-material/Search';
 import PhoneIcon from '@mui/icons-material/Phone';
@@ -147,6 +149,8 @@ export default function CustomerManagementPage() {
     finally { setClosing(false); }
   };
   const [opts, setOpts] = useState<{ types: string[]; sources: string[]; tags: string[]; groups: string[]; classifications: string[]; interestedIn: string[] }>({ types: [], sources: [], tags: [], groups: [], classifications: [], interestedIn: [] });
+  // Tag colours, so the chips in the list read the same as everywhere else
+  const { tagColor } = useTagVocabulary('lead');
   const [cols, setColsState] = useState<Record<string, boolean>>(() => {
     try { return JSON.parse(localStorage.getItem('cust_cols') || '{}'); } catch { return {}; }
   });
@@ -311,7 +315,7 @@ export default function CustomerManagementPage() {
       {/* Search + scope */}
       <Paper sx={{ p: 1.5, mb: 2 }}>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems="center">
-          <TextField size="small" placeholder="Search Customer — name/company/email/phone/agency" value={search}
+          <TextField size="small" placeholder="Search name / company / email / phone / agency / tag" value={search}
             onChange={(e) => setParam('search', e.target.value)} sx={{ flexGrow: 1, minWidth: 260 }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
           <ToggleButtonGroup size="small" exclusive value={scope} onChange={(_, v) => v && setParam('scope', v)}>
@@ -559,7 +563,18 @@ export default function CustomerManagementPage() {
                   <Fragment key={r.id}>
                   <TableRow hover sx={{ cursor: 'pointer', '& td': { borderBottom: expanded === r.id ? 'none' : undefined } }} onClick={() => openRow(r)}>
                     <TableCell>
-                      {r.tags.length > 0 && <Box sx={{ display: 'flex', gap: 0.3, mb: 0.3 }}>{r.tags.slice(0, 3).map((tg) => <Box key={tg} sx={{ height: 3, width: 16, borderRadius: 2, bgcolor: 'primary.main' }} />)}</Box>}
+                      {/* The tags used to be three anonymous 3px bars: a reader could tell a lead
+                          had tags but never which ones. Named chips in each tag's own colour. */}
+                      {r.tags.length > 0 && (
+                        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.3, mb: 0.4 }}>
+                          {r.tags.slice(0, 3).map((tg) => <TagChip key={tg} label={tg} color={tagColor(tg)} />)}
+                          {r.tags.length > 3 && (
+                            <Tooltip title={r.tags.slice(3).join(', ')}>
+                              <Typography variant="caption" color="text.secondary">+{r.tags.length - 3}</Typography>
+                            </Tooltip>
+                          )}
+                        </Box>
+                      )}
                       <Stack direction="row" spacing={0.5} alignItems="center">
                         {!isAgencyRow(r) && (
                           <IconButton size="small" aria-label={expanded === r.id ? 'Hide company contacts' : 'Show company contacts'} aria-expanded={expanded === r.id} sx={{ p: 0 }} onClick={(e) => { e.stopPropagation(); setExpanded(expanded === r.id ? null : r.id); }}>
