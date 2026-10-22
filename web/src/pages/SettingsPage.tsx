@@ -17,6 +17,7 @@ import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import PersonOffRoundedIcon from '@mui/icons-material/PersonOffRounded';
 import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
 import SyncProblemRoundedIcon from '@mui/icons-material/SyncProblemRounded';
+import PriceCheckRoundedIcon from '@mui/icons-material/PriceCheckRounded';
 import DevicesOtherRoundedIcon from '@mui/icons-material/DevicesOtherRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
@@ -189,6 +190,20 @@ export default function SettingsPage() {
                 title="CTN Delivery"
                 desc="Agency changes that gave up reaching CTN Booking, and the button to send them again"
                 href="/ctn-delivery"
+              />
+            </Grid>
+
+            {/* Booking posts every unit sale, and the selling agency's units and score follow from
+                it. When the agency name matches nobody here the event was parked and the sale was
+                credited to no agency at all - with a full repair path on the server that no screen
+                ever called. */}
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<PriceCheckRoundedIcon />}
+                iconBg="#00695c"
+                title="Booking Events"
+                desc="Unit sales from Booking that reached no agency, and the button to match them again"
+                href="/booking-events"
               />
             </Grid>
           </Grid>
