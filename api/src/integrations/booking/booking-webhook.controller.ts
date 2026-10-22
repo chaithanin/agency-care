@@ -86,13 +86,20 @@ export class BookingWebhookController {
   @Roles('admin', 'closer')
   @Get('status')
   status() {
-    return this.service.stats().then((s) => ({ configured: !!(this.config.get<string>('BOOKING_WEBHOOK_SECRET') ?? '').trim(), ...s }));
+    return this.service.summary();
   }
 
   @Roles('admin', 'closer')
   @Get('events')
   list(@Query('agencyId') agencyId?: string, @Query('status') status?: string, @Query('limit') limit?: string) {
     return this.service.list({ agencyId, status, limit: limit ? Number(limit) : undefined });
+  }
+
+  /** The events still waiting on a person — a sale credited to no agency. */
+  @Roles('admin', 'closer')
+  @Get('events/attention')
+  attention(@Query('limit') limit?: string) {
+    return this.service.listAttention(limit ? Number(limit) : undefined);
   }
 
   /** ประมวลผลซ้ำ event เดียว (เช่น หลังแก้รหัส/ชื่อเอเจนซี่ให้ตรงกับ Booking) */
@@ -102,10 +109,11 @@ export class BookingWebhookController {
     return this.service.process(id);
   }
 
-  /** ประมวลผลซ้ำทุก event ที่ยังจับคู่ไม่ได้ */
+  /** ประมวลผลซ้ำทุก event ที่ยังจับคู่ไม่ได้ (หรือเฉพาะ ids ที่ส่งมา) */
   @Roles('admin')
   @Post('reprocess-unmatched')
-  reprocessUnmatched(@Body() _body: unknown) {
-    return this.service.reprocessUnmatched();
+  @HttpCode(200)
+  reprocessUnmatched(@Body() body: { ids?: string[] }) {
+    return this.service.reprocessUnmatched(Array.isArray(body?.ids) ? body.ids : undefined);
   }
 }

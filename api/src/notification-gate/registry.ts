@@ -206,6 +206,7 @@ export const NOTIFICATIONS: NotificationDef[] = [
   auto({ key: 'agency_contact_sales', section: 'To Agencies', label: 'Agency Tapped "Contact My Sales"', when: 'When an agency taps it in LINE (at most once an hour)', to: 'Assigned sellers (or managers)', channels: ['In-app', 'LINE'], description: 'An agency wants to talk to their salesperson' }),
 
   // -- Integrations ------------------------------------------------------------
+  auto({ key: 'booking_event_unmatched', section: 'Integrations', label: 'Booking Sale Credited To Nobody', when: '08:40 daily, while any event is unmatched', to: 'Admin · Super admin', channels: ['In-app'], description: 'Booking reported a unit sold under an agency name that matches nobody here, so the sale is in no agency figures or score until somebody corrects the name on the Booking Events page.', sample: '⚠️ Booking sales credited to nobody\n2 booking events from Booking have not reached an agency - 2 matched no agency.' }),
   auto({ key: 'ctn_delivery_stuck', section: 'Integrations', label: 'CTN Delivery Gave Up', when: 'When an agency change runs out of attempts', to: 'Admin · Super admin', channels: ['In-app'], description: 'An agency change could not be delivered to CTN Booking and stopped retrying. It stays queued until someone retries it on the CTN Delivery page.', sample: '⚠️ CTN delivery gave up\n3 agency changes have stopped trying to reach CTN Booking - last error: HTTP 404.' }),
 ];
 

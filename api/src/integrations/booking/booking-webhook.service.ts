@@ -1,8 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { ConfigService } from '@nestjs/config';
+import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AgencyScoreService } from '../../agency/agency-score.service';
 import { calcAgencyScore } from '../../agency/agency.service';
+import { NotificationService } from '../../notification/notification.service';
+import { CatchCron } from '../../common/catch-cron';
+import {
+  summariseEvents, reprocessPlan, unmatchedNotice, shortNote,
+  NEEDS_ATTENTION, type BookingQueue,
+} from './booking-events.rules';
+
+export const BOOKING_EVENT_UNMATCHED = 'booking_event_unmatched';
 
 /** payload ที่ระบบ Booking (booking.chaithanin.com) ส่งมา — เวอร์ชัน 1 */
 export interface BookingEventPayload {
@@ -44,12 +54,21 @@ export class BookingWebhookService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly agencyScore: AgencyScoreService,
+    private readonly config: ConfigService,
+    private readonly notify: NotificationService,
   ) {}
 
   /** รับ event: เก็บ (idempotent ตาม id) แล้วอัปเดตยอดขายของเอเจนซี่ */
   async handle(payload: BookingEventPayload): Promise<HandleResult> {
     const existing = await this.prisma.bookingEvent.findUnique({ where: { id: payload.id } });
     if (existing) {
+      // `received` means the row was written and processing never finished — the first attempt died
+      // halfway. Reporting that as a duplicate is how an event used to be orphaned for good:
+      // Booking's retry saw "already have it" and stopped, and nothing ever processed the row.
+      if (existing.status === 'received') {
+        const result = await this.process(existing.id);
+        return { ok: true, eventId: payload.id, duplicate: true, ...result };
+      }
       return { ok: true, eventId: payload.id, duplicate: true, status: existing.status as BookingEventStatus, agencyId: existing.agencyId };
     }
     const occurredAt = new Date(payload.occurredAt);
@@ -122,8 +141,16 @@ export class BookingWebhookService {
         mainProjects: [...projects],
         ...(isSale ? { sellsOurProjects: true, lastSaleDate: event.occurredAt } : {}),
       };
+      const note = isSale ? `+1 unit → ${total}` : `-1 unit → ${total}`;
+      // The event is marked processed in the same transaction as the agency's figures. Written
+      // afterwards, a failure in between left the row `received` with the unit already counted,
+      // so processing it again would count the same sale twice.
       await this.prisma.$transaction([
         this.prisma.agency.update({ where: { id: agency.id }, data }),
+        this.prisma.bookingEvent.update({
+          where: { id: eventId },
+          data: { status: 'processed', agencyId: agency.id, note, processedAt: new Date() },
+        }),
         this.prisma.auditLog.create({
           data: {
             action: 'update',
@@ -141,10 +168,9 @@ export class BookingWebhookService {
           },
         }),
       ]);
-      const done = await finish('processed', agency.id, isSale ? `+1 unit → ${total}` : `-1 unit → ${total}`);
       // คะแนน 0-100 (ใช้ยอดขายใหม่) — ไม่ให้ล้มถ้าคำนวณไม่ได้
       this.agencyScore.calcScore(agency.id).catch((e) => this.logger.warn(`score recalc failed for ${agency.id}: ${e?.message ?? e}`));
-      return done;
+      return { status: 'processed' as BookingEventStatus, agencyId: agency.id, note };
     } catch (e) {
       this.logger.error(`booking event ${eventId} failed: ${(e as Error).message}`);
       return finish('failed', agency.id, (e as Error).message.slice(0, 500));
@@ -192,22 +218,88 @@ export class BookingWebhookService {
     });
   }
 
-  async stats() {
+  /** Counts by status, plus how many events are still waiting on a person. */
+  async summary(): Promise<BookingQueue> {
     const groups = await this.prisma.bookingEvent.groupBy({ by: ['status'], _count: { _all: true } });
     const counts: Record<string, number> = {};
     for (const g of groups) counts[g.status] = g._count._all;
-    const last = await this.prisma.bookingEvent.findFirst({ orderBy: { receivedAt: 'desc' }, select: { receivedAt: true, type: true } });
-    return { counts, lastReceivedAt: last?.receivedAt ?? null };
+    const last = await this.prisma.bookingEvent.findFirst({ orderBy: { receivedAt: 'desc' }, select: { receivedAt: true } });
+    return summariseEvents(counts, {
+      lastReceivedAt: last?.receivedAt ?? null,
+      configured: !!(this.config.get<string>('BOOKING_WEBHOOK_SECRET') ?? '').trim(),
+    });
+  }
+
+  /**
+   * The events still waiting on a person, newest first.
+   *
+   * The payload is deliberately left out: what an operator needs is which unit
+   * and which agency name Booking sent, so they can correct the register — not
+   * the body of the message.
+   */
+  async listAttention(limit = 100): Promise<{
+    id: string; status: string; project: string; roomCode: string; quota: string | null;
+    price: string | null; agencyRef: string | null; saleName: string | null;
+    bookingRef: string | null; fromStatus: string; toStatus: string;
+    note: string; occurredAt: string;
+  }[]> {
+    const rows = await this.prisma.bookingEvent.findMany({
+      where: { status: { in: NEEDS_ATTENTION } },
+      orderBy: { occurredAt: 'desc' },
+      take: Math.min(Math.max(limit, 1), 500),
+      select: {
+        id: true, status: true, project: true, roomCode: true, quota: true, price: true,
+        agencyRef: true, saleName: true, bookingRef: true, fromStatus: true, toStatus: true,
+        note: true, occurredAt: true,
+      },
+    });
+    return rows.map((r) => ({
+      ...r,
+      price: r.price != null ? String(r.price) : null,
+      note: shortNote(r.note),
+      occurredAt: r.occurredAt.toISOString(),
+    }));
   }
 
   /** ประมวลผลซ้ำทุก event ที่ยังจับคู่ไม่ได้ (หลังเพิ่ม/แก้ชื่อเอเจนซี่) */
-  async reprocessUnmatched(): Promise<{ scanned: number; processed: number }> {
-    const rows = await this.prisma.bookingEvent.findMany({ where: { status: { in: ['unmatched', 'failed'] } }, orderBy: { occurredAt: 'asc' }, select: { id: true } });
+  async reprocessUnmatched(ids?: string[]): Promise<{ scanned: number; processed: number; skipped: number }> {
+    const rows = await this.prisma.bookingEvent.findMany({
+      where: ids?.length ? { id: { in: ids } } : { status: { in: NEEDS_ATTENTION } },
+      orderBy: { occurredAt: 'asc' },
+      select: { id: true, status: true },
+    });
+    const { reprocess, skipped } = reprocessPlan(rows);
     let processed = 0;
-    for (const r of rows) {
-      const res = await this.process(r.id);
+    for (const id of reprocess) {
+      const res = await this.process(id);
       if (res.status === 'processed') processed++;
     }
-    return { scanned: rows.length, processed };
+    return { scanned: reprocess.length, processed, skipped: skipped.length };
+  }
+
+  /**
+   * Tells the people who can act, once a day.
+   *
+   * An unmatched event is a unit sold that no agency has been credited for, and
+   * the fix is outside this queue: correct the agency's code or name so the
+   * register matches what Booking sends. Until somebody does, nothing here
+   * changes on its own, so the reminder repeats rather than firing once.
+   */
+  @Cron('40 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
+  async announceUnmatched(): Promise<number> {
+    const q = await this.summary();
+    const notice = unmatchedNotice(q);
+    if (!notice) return 0;
+    const admins = await this.prisma.user.findMany({
+      where: { role: { in: ['admin', 'super_admin'] as never }, isActive: true },
+      select: { id: true },
+    });
+    for (const a of admins) {
+      await this.notify
+        .createInAppFor(BOOKING_EVENT_UNMATCHED, a.id, notice.title, notice.body, 'booking_event', '/booking-events')
+        .catch(() => {});
+    }
+    return admins.length;
   }
 }
