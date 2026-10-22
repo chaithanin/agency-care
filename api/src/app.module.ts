@@ -107,6 +107,7 @@ import { DailyComplianceModule } from './daily-compliance/daily-compliance.modul
 import { ManagementModule } from './management/management.module';
 import { LegacyModule } from './legacy/legacy.module';
 import { BookingIntegrationModule } from './integrations/booking/booking-integration.module';
+import { TagModule } from './tag/tag.module';
 import { ChatModule } from './chat/chat.module';
 
 @Module({
@@ -226,6 +227,7 @@ import { ChatModule } from './chat/chat.module';
     InsightsModule,
     UnitRequestModule,
     BookingIntegrationModule,
+    TagModule,
     ChatModule,
   ],
   controllers: [AppController],

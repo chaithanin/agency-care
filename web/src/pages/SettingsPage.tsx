@@ -18,6 +18,7 @@ import PersonOffRoundedIcon from '@mui/icons-material/PersonOffRounded';
 import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
 import SyncProblemRoundedIcon from '@mui/icons-material/SyncProblemRounded';
 import PriceCheckRoundedIcon from '@mui/icons-material/PriceCheckRounded';
+import LabelRoundedIcon from '@mui/icons-material/LabelRounded';
 import DevicesOtherRoundedIcon from '@mui/icons-material/DevicesOtherRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
@@ -204,6 +205,29 @@ export default function SettingsPage() {
                 title="Booking Events"
                 desc="Unit sales from Booking that reached no agency, and the button to match them again"
                 href="/booking-events"
+              />
+            </Grid>
+          </Grid>
+        </Box>
+      )}
+
+      {/* GROUP: Shared vocabulary */}
+      {isAdmin && (
+        <Box mb={4}>
+          <Typography variant="overline" color="text.secondary" mb={1.5} display="block">
+            Shared Lists
+          </Typography>
+          <Grid container spacing={2}>
+            {/* Leads and deals each carried their own untracked tag array, so the same tag existed
+                under several spellings, nobody could pick a colour and the lead form suggested
+                nothing. This is the one list both read. */}
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<LabelRoundedIcon />}
+                iconBg="#3949ab"
+                title="Tags"
+                desc="The one tag list leads and deals share, with colours and what each is used on"
+                href="/settings/tags"
               />
             </Grid>
           </Grid>

@@ -4461,5 +4461,69 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(sql).catch(() => {});
     }
     this.logger.log('Booking integration tables ready');
+
+    /**
+     * The tag registry — one vocabulary for the tags on leads and deals.
+     *
+     * `customer_leads.tags` and `bookings.labels` already held tags, as two unrelated text arrays
+     * with no shared list, no suggestions and five hard-coded colours in the web app. This table is
+     * the definition; the arrays keep storing the label, so nothing existing changes meaning and
+     * every current filter and export keeps working.
+     *
+     * `key` is the folded spelling (trimmed, whitespace collapsed, lower-cased) and is unique —
+     * that constraint is what stops "Walk-in" and "walk in" both becoming tags.
+     */
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "tags" (
+        "id" TEXT NOT NULL,
+        "key" TEXT NOT NULL,
+        "label" TEXT NOT NULL,
+        "color" TEXT NOT NULL DEFAULT '#9CA3AF',
+        "scope" TEXT NOT NULL DEFAULT 'both',
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "tags_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    for (const sql of [
+      `CREATE UNIQUE INDEX IF NOT EXISTS "tags_key_key" ON "tags"("key")`,
+      `CREATE INDEX IF NOT EXISTS "tags_active_sort_idx" ON "tags"("is_active", "sort_order")`,
+      // Filtering and searching by tag is `tags && ARRAY[...]` / `tags @> ARRAY[...]` under the
+      // hood. Without these the planner reads every row, which is the whole of requirement 9.
+      `CREATE INDEX IF NOT EXISTS "customer_leads_tags_gin" ON "customer_leads" USING GIN ("tags")`,
+      `CREATE INDEX IF NOT EXISTS "bookings_labels_gin" ON "bookings" USING GIN ("labels")`,
+    ]) {
+      await this.$executeRawUnsafe(sql).catch(() => {});
+    }
+    /**
+     * The tags every installation starts with: the eight the owner asked for, plus the five deal
+     * labels that already existed (FQ/TC/TQ/FO/TO, written by the Venio import) kept at the exact
+     * colours DealsPage.tsx drew them in, so the board looks the same the day this ships.
+     *
+     * ON CONFLICT DO NOTHING, so a colour an administrator changes is never put back on the next
+     * boot — this seeds, it does not enforce.
+     */
+    await this.$executeRawUnsafe(`
+      INSERT INTO "tags" ("id", "key", "label", "color", "scope", "sort_order")
+      VALUES
+        ('tag_seed_online',   'online',   'Online',   '#1E88E5', 'both',  1),
+        ('tag_seed_agency',   'agency',   'Agency',   '#00897B', 'both',  2),
+        ('tag_seed_facebook', 'facebook', 'Facebook', '#1877F2', 'both',  3),
+        ('tag_seed_line',     'line',     'LINE',     '#06C755', 'both',  4),
+        ('tag_seed_walkin',   'walk-in',  'Walk-in',  '#F9A825', 'both',  5),
+        ('tag_seed_referral', 'referral', 'Referral', '#8E24AA', 'both',  6),
+        ('tag_seed_vip',      'vip',      'VIP',      '#D81B60', 'both',  7),
+        ('tag_seed_investor', 'investor', 'Investor', '#5E35B1', 'both',  8),
+        ('tag_seed_fq',       'fq',       'FQ',       '#7C3AED', 'deal', 20),
+        ('tag_seed_tc',       'tc',       'TC',       '#14B8A6', 'deal', 21),
+        ('tag_seed_tq',       'tq',       'TQ',       '#EC4899', 'deal', 22),
+        ('tag_seed_fo',       'fo',       'FO',       '#F59E0B', 'deal', 23),
+        ('tag_seed_to',       'to',       'TO',       '#3B82F6', 'deal', 24)
+      ON CONFLICT ("key") DO NOTHING
+    `).catch(() => {});
+    this.logger.log('Tag registry ready');
   }
 }
