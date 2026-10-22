@@ -127,7 +127,7 @@ export default function ClosedDealsPage() {
       </Grid>
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 2 }} alignItems={{ sm: 'center' }}>
-        <TextField size="small" placeholder="Search deal / customer / agency…" value={q} onChange={(e) => setQ(e.target.value)}
+        <TextField size="small" placeholder="Search deal / customer / phone / email / unit / tag…" value={q} onChange={(e) => setQ(e.target.value)}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} sx={{ minWidth: 240 }} />
         <TextField size="small" select label="Outcome" value={status} onChange={(e) => setStatus(e.target.value as any)} sx={{ minWidth: 140 }}>
           <MenuItem value="won">Won</MenuItem>

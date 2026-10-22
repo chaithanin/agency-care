@@ -399,6 +399,67 @@ export class DealsService {
     return { ok, status, response: responseText, bookingNo: d.bookingNo };
   }
 
+  /**
+   * One search word, as the OR-clause a deal has to satisfy.
+   *
+   * Every word in the box must match something (`AND` of these), and each word may match any of
+   * these places — which is the only definition of "search a deal" in the app, used by both the
+   * board and Closed Deals so the two cannot drift apart and leave somebody finding a deal on one
+   * screen and not the other.
+   *
+   * Two of these are not columns on `bookings`:
+   *
+   * · A TAG. The records store tag names, so the word is resolved against the vocabulary first and
+   *   matched with `hasSome` on the matching names; the GIN index on `labels` keeps that cheap.
+   * · The customer's EMAIL. `bookings` has no email column — it is on the linked CustomerLead, and
+   *   Booking holds only the scalar `leadId` with no relation to filter through, so the matching
+   *   leads are looked up first. The nationality filter in `closedDeals` does the same.
+   *
+   * All of it lands in the `WHERE`, so a match on page nine is found; a filter applied in the
+   * browser would only ever cover the page already loaded.
+   */
+  private async searchTerms(q: string): Promise<{ OR: Record<string, unknown>[] }[]> {
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return Promise.all(terms.map(async (t) => {
+      const [tagHits, leadIds] = await Promise.all([
+        this.tags ? this.tags.searchLabels(t, 'deal').catch(() => [] as string[]) : Promise.resolve([] as string[]),
+        this.leadIdsByEmail(t),
+      ]);
+      return {
+        OR: [
+          { customerName: { contains: t, mode: 'insensitive' } },
+          { dealName: { contains: t, mode: 'insensitive' } },
+          { bookingNo: { contains: t, mode: 'insensitive' } },
+          { customerPhone: { contains: t } },
+          { projectName: { contains: t, mode: 'insensitive' } },
+          // The unit, as people refer to it: "A-1201" is the room, "A" the building, "12" the floor.
+          { unit: { contains: t, mode: 'insensitive' } },
+          { building: { contains: t, mode: 'insensitive' } },
+          { roomType: { contains: t, mode: 'insensitive' } },
+          ...(tagHits.length ? [{ labels: { hasSome: tagHits } }] : []),
+          ...(leadIds.length ? [{ leadId: { in: leadIds } }] : []),
+        ] as Record<string, unknown>[],
+      };
+    }));
+  }
+
+  /**
+   * Lead ids whose email contains this word — the deal's own table has no email column.
+   *
+   * Only for a word of three characters or more. A one- or two-letter word matches most addresses
+   * in the table, and every other field is searched for it anyway, so the lookup would cost a scan
+   * to add nothing. There is deliberately no row cap: a cap would silently drop email matches past
+   * it, and `customer_leads` is small enough here that completeness is the better trade. If that
+   * table ever grows to the millions this wants a trigram index on `email` instead.
+   */
+  private async leadIdsByEmail(term: string): Promise<string[]> {
+    if (term.length < 3) return [];
+    const rows = await this.prisma.customerLead
+      .findMany({ where: { email: { contains: term, mode: 'insensitive' } }, select: { id: true } })
+      .catch(() => [] as { id: string }[]);
+    return rows.map((r) => r.id);
+  }
+
   // ── ตัวเลือกฟิลเตอร์ (เฉพาะที่มีจริงบนบอร์ด) ──────────────────────────────
   async meta(user: RequestUser) {
     const where: any = { deletedAt: null };
@@ -1065,29 +1126,8 @@ export class DealsService {
       where.AND = [...(where.AND ?? []), { OR: [{ projectName: { contains: f.project, mode: 'insensitive' } }, { interestedProjects: { has: f.project } }] }];
     }
     if (f.q) {
-      // ค้นได้ทั้งชื่อลูกค้า / ชื่อดีล / เลขดีล / เบอร์ (สเปกข้อ 13)
-      // A term also matches a TAG: typing "Online" finds the deals tagged Online, as well as any
-      // whose name happens to contain it. The term is resolved against the tag vocabulary first —
-      // the records store tag names, so an exact `hasSome` on the matching names is what finds them,
-      // and it is the GIN index on `labels` that keeps that cheap. Done server-side on purpose:
-      // searching only the page already in the browser is the bug this replaces.
-      const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
-      const tagHits = await Promise.all(
-        terms.map((t) => (this.tags ? this.tags.searchLabels(t, 'deal') : Promise.resolve([] as string[]))),
-      );
-      where.AND = [
-        ...(where.AND ?? []),
-        ...terms.map((t, i) => ({
-          OR: [
-            { customerName: { contains: t, mode: 'insensitive' } },
-            { dealName: { contains: t, mode: 'insensitive' } },
-            { bookingNo: { contains: t, mode: 'insensitive' } },
-            { customerPhone: { contains: t } },
-            { projectName: { contains: t, mode: 'insensitive' } },
-            ...(tagHits[i].length ? [{ labels: { hasSome: tagHits[i] } }] : []),
-          ],
-        })),
-      ];
+      // ค้นได้ทั้งชื่อลูกค้า / ชื่อดีล / เลขดีล / เบอร์ / ห้อง / tag / อีเมล (สเปกข้อ 13)
+      where.AND = [...(where.AND ?? []), ...(await this.searchTerms(f.q))];
     }
     const now = new Date();
     if (f.nextAction === 'overdue') where.nextFollowUpAt = { lt: now };
@@ -1317,8 +1357,9 @@ export class DealsService {
       and.push({ leadId: { in: leads.map((l) => l.id) } });
     }
     if (f.q) {
-      const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
-      and.push({ AND: terms.map((t) => ({ OR: [{ dealName: { contains: t, mode: 'insensitive' } }, { customerName: { contains: t, mode: 'insensitive' } }, { bookingNo: { contains: t, mode: 'insensitive' } }] })) });
+      // The same definition of "search a deal" the board uses — this list was narrower (deal name,
+      // customer name, booking number only), so a deal findable on the board was not findable here.
+      and.push({ AND: await this.searchTerms(f.q) });
     }
     if (f.from || f.to) {
       const range: any = {};

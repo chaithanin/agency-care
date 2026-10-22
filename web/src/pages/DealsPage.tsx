@@ -481,7 +481,7 @@ export default function DealsPage() {
         <Box sx={{ flex: 1, minWidth: 0, width: { xs: '100%', md: 'auto' } }}>
           {/* Top filter chips */}
           <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
-            <TextField size="small" placeholder="Search name / deal no. / phone" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 200 }} />
+            <TextField size="small" placeholder="Search name / deal no. / phone / email / unit / tag" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 200 }} />
             <Autocomplete
               size="small" sx={{ minWidth: 180 }} options={meta.agencies} getOptionLabel={(o) => o.name}
               value={meta.agencies.find((o) => o.id === agencyId) ?? null}
