@@ -3,7 +3,10 @@
  *
  *   POST /api/integration/ctn/sso        authenticated — mint an SSO hand-off
  *   POST /api/integration/ctn/webhooks   public, signature-verified — inbound
- *   GET  /api/integration/ctn/status     authenticated — what is wired
+ *   GET  /api/integration/ctn/status       authenticated — what is wired, and
+ *                                          whether anything has given up
+ *   GET  /api/integration/ctn/outbox/stuck admin — the events that gave up
+ *   POST /api/integration/ctn/outbox/retry admin — queue them again
  *
  * The webhook route is `@Public` because CTN authenticates with a signature, not
  * a session; the signature is verified here before anything is applied.
@@ -16,14 +19,16 @@ import {
   Get,
   HttpCode,
   Post,
+  Query,
   Req,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { Public, CurrentUser } from '../auth/guards';
+import { Public, CurrentUser, Roles } from '../auth/guards';
 import { IntegrationConfig } from './integration.config';
 import { CtnSsoService, type CtnSsoUser } from './ctn-sso.service';
 import { CtnInboundService } from './ctn-inbound.service';
+import { CtnOutboxService } from './ctn-outbox.service';
 import { verifyBody, SIGNATURE_HEADER, TIMESTAMP_HEADER } from './webhook-signature';
 
 interface RawBodyRequest extends Request {
@@ -36,17 +41,44 @@ export class IntegrationController {
     private readonly config: IntegrationConfig,
     private readonly sso: CtnSsoService,
     private readonly inbound: CtnInboundService,
+    private readonly outbox: CtnOutboxService,
   ) {}
 
-  /** What is actually wired, for an operator checking the connection. */
+  /**
+   * What is actually wired, for an operator checking the connection — and now
+   * whether anything has given up trying to reach it. Being configured and
+   * being delivered are different questions, and only the first was answered.
+   */
   @Get('status')
-  status() {
+  async status() {
     return {
       outbound: this.config.outboundConfigured,
       inbound: this.config.inboundConfigured,
       sso: this.config.ssoConfigured,
       ctnAppUrl: this.config.ctnAppUrl,
+      queue: await this.outbox.queueSummary(),
     };
+  }
+
+  /** The events that gave up. Admin-only: these carry agency ids and raw errors. */
+  @Roles('admin', 'super_admin')
+  @Get('outbox/stuck')
+  stuck(@Query('limit') limit?: string) {
+    return this.outbox.listStuck(Number(limit) || 100);
+  }
+
+  /**
+   * Puts stuck events back in the queue.
+   *
+   * With no ids, all of them. This only moves the queue — the scheduled sweep
+   * does the sending, so this cannot deliver anything the configuration would
+   * not otherwise allow.
+   */
+  @Roles('admin', 'super_admin')
+  @Post('outbox/retry')
+  @HttpCode(200)
+  retry(@Body() body: { ids?: string[] }) {
+    return this.outbox.retry(Array.isArray(body?.ids) ? body.ids : undefined);
   }
 
   /**
