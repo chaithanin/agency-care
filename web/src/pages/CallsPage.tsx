@@ -69,6 +69,22 @@ export default function CallsPage() {
   }, [from, to]);
   useEffect(() => { load(); }, [load]);
 
+  /**
+   * Whether SureMDM is refusing the credentials this instance holds.
+   *
+   * The server has answered this at `/calls/suremdm/status` since it was built, and this page has
+   * never asked. The hourly sync stops after the first refusal, so the only sign on screen was
+   * that call history quietly stopped growing — and pressing Sync produced a generic failure with
+   * a hint ("check that SUREMDM_* env vars are set") that is wrong in exactly this case: the
+   * variables ARE set, the password behind one of them is expired. On 21 October that is what
+   * happened, and the only place it said so was the Cloud Run log.
+   */
+  const [sure, setSure] = useState<{ credentialsRejected?: boolean; credentialsRejectedSince?: string | null; credentialsRejectedMessage?: string | null } | null>(null);
+  const loadSureStatus = useCallback(() => {
+    api.get('/calls/suremdm/status').then((r) => setSure(r.data)).catch(() => setSure(null));
+  }, []);
+  useEffect(() => { loadSureStatus(); }, [loadSureStatus]);
+
   const otherNum = (c: Call) => (c.direction === 'inbound' ? c.fromNumber : c.toNumber) || '';
   const whoLabel = (c: Call) => c.matchedName || c.contactName || '';
 
@@ -101,8 +117,12 @@ export default function CallsPage() {
       const d = r.data;
       setMsg(`SureMDM sync: ${d.created} new, ${d.updated} updated from ${d.devices} device(s) (${d.total} logs scanned).`);
       load();
+      loadSureStatus();
     } catch (e) {
-      setErr(errMsg(e) || 'SureMDM sync failed — check that SUREMDM_* env vars are set.');
+      // The server's own message names the remedy when the credentials are the problem; the old
+      // fallback guessed at unset variables, which is the one thing it is not.
+      setErr(errMsg(e) || 'SureMDM sync failed.');
+      loadSureStatus();
     } finally {
       setSyncing(false);
     }
@@ -153,6 +173,18 @@ export default function CallsPage() {
       </Stack>
 
       {msg && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setMsg('')}>{msg}</Alert>}
+
+      {/* Not dismissible on purpose: it is true until somebody deploys, and a banner people can
+          wave away is how a stopped sync goes unnoticed for another week. */}
+      {sure?.credentialsRejected && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          <b>Call history has stopped syncing.</b>{' '}
+          {sure.credentialsRejectedMessage}
+          {sure.credentialsRejectedSince && (
+            <> — refused since {new Date(sure.credentialsRejectedSince).toLocaleString()}.</>
+          )}
+        </Alert>
+      )}
 
       {/* Filters */}
       <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
