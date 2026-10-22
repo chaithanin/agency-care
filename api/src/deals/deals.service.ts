@@ -18,6 +18,7 @@ import { TagService } from '../tag/tag.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 import { sumMoney } from '../common/money';
+import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { contractValueOf, dealTypeOf, splitContractValues, splitValues } from './deal-kind';
 import {
   CandidateIndex, SellerLink, buildCandidateIndex, resolveSeller,
@@ -65,7 +66,6 @@ export class DealsService {
       where: { OR: [{ ownerIds: { hasSome: ids } }, { closerIds: { hasSome: ids } }] },
       select: { id: true },
     }).catch(() => []);
-    this.logger.warn(`[HR59] myAssignedLeadIds user=${userId} emp=${emp?.id ?? 'NO-EMP-LINK'} matchedLeads=${leads.length}`);
     return leads.map((l) => l.id);
   }
 
@@ -86,7 +86,6 @@ export class DealsService {
     const or: any[] = [{ saleId: ownerId }, { closerId: ownerId }];
     const leadIds = await this.myAssignedLeadIds(ownerId);
     if (leadIds.length) or.push({ leadId: { in: leadIds } });
-    this.logger.warn(`[HR59] ownerOr owner=${ownerId} extraLeadDeals=${leadIds.length}`);
     return or;
   }
 
@@ -254,7 +253,11 @@ export class DealsService {
     (where as any).dataScope = { not: 'legacy' };
     const reportFloor = await this.startDateWhere();
     if (reportFloor) (where.AND = where.AND ?? []).push(reportFloor);
-    const allDeals = await this.prisma.booking.findMany({ where, take: 5000 });
+    const reportRead = applyCap(
+      await this.prisma.booking.findMany({ where, take: cappedTake(LIST_CAP.dealReport) }),
+      LIST_CAP.dealReport,
+    );
+    const allDeals = reportRead.rows;
     // Count only deals shown as CARDS on the Kanban board — i.e. deals in an ACTIVE stage. The board
     // renders one column per active DealStage and pushes deals in a DISABLED stage into an "orphans"
     // warning (not a card); its headline total still includes them. Counting orphans here would make
@@ -351,7 +354,7 @@ export class DealsService {
       COLS.map((c) => [c, salesRows.reduce((n, r) => n + (r[c] as number), 0)]),
     ) as Record<(typeof COLS)[number], number>;
 
-    return { salesRows, totals, dealCount: deals.length };
+    return { salesRows, totals, dealCount: deals.length, truncated: reportRead.truncated, cap: LIST_CAP.dealReport };
   }
 
   /**
@@ -1187,7 +1190,13 @@ export class DealsService {
     // ตัดข้อมูลเก่าออกตามวันเริ่มต้นที่ตั้งไว้ (ใช้ AND กันชนกับตัวกรองวันที่ของผู้ใช้)
     const startFloor = await this.startDateWhere();
     if (startFloor) (where.AND = where.AND ?? []).push(startFloor);
-    const deals = await this.prisma.booking.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 2000 });
+    // Capped, and it says so: the totals below are summed from these rows, so a silent cut
+    // would understate the pipeline on screen with nothing to hint at it.
+    const read = applyCap(
+      await this.prisma.booking.findMany({ where, orderBy: { updatedAt: 'desc' }, take: cappedTake(LIST_CAP.board) }),
+      LIST_CAP.board,
+    );
+    const deals = read.rows;
 
     // ชื่อ sale/closer/agency
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
@@ -1322,6 +1331,10 @@ export class DealsService {
     return {
       columns,
       orphans,
+      // `truncated` means there is at least one more deal than these rows — never a count of how
+      // many more. A figure presented as a total when it is not is the thing this guards against.
+      truncated: read.truncated,
+      cap: LIST_CAP.board,
       totals: {
         count: kept.length,
         units: kept.reduce((n, d) => n + (d.unitCount || 0), 0),
@@ -1369,7 +1382,11 @@ export class DealsService {
     }
     if (and.length) where.AND = and;
 
-    const deals = await this.prisma.booking.findMany({ where, orderBy: { stageChangedAt: 'desc' }, take: 3000 });
+    const read = applyCap(
+      await this.prisma.booking.findMany({ where, orderBy: { stageChangedAt: 'desc' }, take: cappedTake(LIST_CAP.closedDeals) }),
+      LIST_CAP.closedDeals,
+    );
+    const deals = read.rows;
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
     const agencyIds = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
     const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
@@ -1417,7 +1434,7 @@ export class DealsService {
       rentalDeals: wonSplit.rentalDeals,
       units: won.reduce((n, i) => n + (i.units || 0), 0),
     };
-    return { items, stats };
+    return { items, stats, truncated: read.truncated, cap: LIST_CAP.closedDeals };
   }
 
   // #10 / HR-00040 — restore a closed deal back into the pipeline (managers only)

@@ -5,6 +5,7 @@ import {
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import { api, errMsg } from '../api/client';
+import TruncatedNotice from '../components/TruncatedNotice';
 import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -41,6 +42,8 @@ export default function ClosedDealsPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  // The list reads at most `cap` deals and the stats above are summed from THOSE
+  const [capped, setCapped] = useState<{ truncated: boolean; cap: number }>({ truncated: false, cap: 3000 });
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<'won' | 'lost' | 'all'>('won');
   const [project, setProject] = useState('');
@@ -65,8 +68,11 @@ export default function ClosedDealsPage() {
     if (nationality) params.nationality = nationality;
     if (from) params.from = from;
     if (to) params.to = to;
-    api.get<{ items: ClosedDeal[]; stats: Stats }>('/deals/closed', { params })
-      .then((r) => { setItems(r.data.items ?? []); setStats(r.data.stats); })
+    api.get<{ items: ClosedDeal[]; stats: Stats; truncated?: boolean; cap?: number }>('/deals/closed', { params })
+      .then((r) => {
+        setItems(r.data.items ?? []); setStats(r.data.stats);
+        setCapped({ truncated: !!r.data.truncated, cap: r.data.cap ?? 3000 });
+      })
       .catch((e) => setLoadErr(errMsg(e)))
       .finally(() => setLoading(false));
   };
@@ -114,6 +120,8 @@ export default function ClosedDealsPage() {
   return (
     <Box sx={{ p: { xs: 1.5, md: 3 } }}>
       <Typography variant="h5" fontWeight={800} sx={{ mb: 2 }}>🏆 Sold Deals</Typography>
+
+      {capped.truncated && <TruncatedNotice cap={capped.cap} what="closed deals" />}
 
       <Grid container spacing={1.5} sx={{ mb: 2 }}>
         <Stat label="Won deals" value={String(stats.won)} color="#22C55E" />
