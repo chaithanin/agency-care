@@ -12,13 +12,15 @@ import { tagTextColor, UNKNOWN_TAG_COLOR } from '../api/tags';
  * still what somebody typed on that record.
  */
 export default function TagChip({
-  label, color, size = 'small', onDelete, title,
+  label, color, size = 'small', onDelete, title, chipProps,
 }: {
   label: string;
   color?: string;
   size?: 'small' | 'medium';
   onDelete?: () => void;
   title?: string;
+  /** For an Autocomplete's `renderTags`, which hands out its own props (including onDelete). */
+  chipProps?: Record<string, unknown>;
 }) {
   const bg = color || UNKNOWN_TAG_COLOR;
   const fg = tagTextColor(bg);
@@ -37,6 +39,7 @@ export default function TagChip({
         '& .MuiChip-label': { px: 0.75 },
         '& .MuiChip-deleteIcon': { color: fg, opacity: 0.7, '&:hover': { color: fg, opacity: 1 } },
       }}
+      {...chipProps}
     />
   );
   const tip = title ?? (unknown ? `"${label}" is not in the tag list yet` : '');

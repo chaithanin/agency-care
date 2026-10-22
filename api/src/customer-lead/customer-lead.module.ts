@@ -5,9 +5,10 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { VenioModule } from '../venio/venio.module';
 import { DealsModule } from '../deals/deals.module';
 import { AutomationModule } from '../automation/automation.module';
+import { TagModule } from '../tag/tag.module';
 
 @Module({
-  imports: [PrismaModule, VenioModule, DealsModule, AutomationModule],
+  imports: [PrismaModule, VenioModule, DealsModule, AutomationModule, TagModule],
   controllers: [CustomerLeadController],
   providers: [CustomerLeadService],
 })

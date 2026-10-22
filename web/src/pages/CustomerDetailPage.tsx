@@ -16,6 +16,8 @@ import EmailIcon from '@mui/icons-material/Email';
 import StorefrontIcon from '@mui/icons-material/Storefront';
 import HandshakeIcon from '@mui/icons-material/Handshake';
 import { api, errMsg } from '../api/client';
+import TagChip from '../components/TagChip';
+import { useTagVocabulary } from '../hooks/useTags';
 import CustomerFormDialog from '../components/CustomerFormDialog';
 import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
 import AddTaskDialog from '../components/AddTaskDialog';
@@ -63,6 +65,8 @@ export default function CustomerDetailPage() {
   const [followUpOpen, setFollowUpOpen] = useState(false);
   const navigate = useNavigate();
   const [c, setC] = useState<any>(null);
+  // Tag colours, so the chips here read the same as the ones in the list
+  const { tagColor } = useTagVocabulary('lead');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchParams] = useSearchParams();
@@ -319,7 +323,7 @@ export default function CustomerDetailPage() {
             <Box sx={{ mt: 1 }}>
               <Typography variant="caption" color="text.secondary">Tags</Typography>
               <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap mt={0.5}>
-                {(c.tags ?? []).length ? c.tags.map((t: string) => <Chip key={t} size="small" label={t} />) : <Typography variant="caption" color="text.disabled">—</Typography>}
+                {(c.tags ?? []).length ? c.tags.map((t: string) => <TagChip key={t} label={t} color={tagColor(t)} />) : <Typography variant="caption" color="text.disabled">—</Typography>}
               </Stack>
             </Box>
           </Paper>

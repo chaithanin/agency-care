@@ -36,6 +36,8 @@ import LinearProgress from '@mui/material/LinearProgress';
 import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel, Paper } from '@mui/material';
 import { sortReportRows, nextSort, REPORT_COLUMN_ORDER, type ReportSort, type ReportSortKey, type ReportColumnKey } from '../utils/reportSort';
 import { useSearchParams, useNavigate } from 'react-router-dom';
+import TagChip from '../components/TagChip';
+import { useTagVocabulary } from '../hooks/useTags';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { api, errMsg, refusalMsg } from '../api/client';
 import { exportTableToPdf } from '../utils/exportPdf';
@@ -110,6 +112,8 @@ type DealsMeta = {
   agencies: { id: string; name: string }[];
   projects: string[];
   labels: string[];
+  /** The vocabulary: which tags may be offered on a deal, and in which colour. */
+  tags: { label: string; color: string }[];
 };
 type AgencyOpt = { id: string; name: string; code?: string | null };
 
@@ -188,14 +192,17 @@ export default function DealsPage() {
   const [ownerId, setOwnerId] = useState('');       // sale หรือ closer
   const [agencyId, setAgencyId] = useState('');
   const [project, setProject] = useState('');
-  const [label, setLabel] = useState('');
+  // Tags filter. Several selected mean OR — "anything tagged Online or Facebook" — which is the
+  // question people actually ask; AND within one tag group returns nothing almost every time.
+  const [labelSel, setLabelSel] = useState<string[]>([]);
+  const { tagColor } = useTagVocabulary('deal');
   const [probability, setProbability] = useState('');
   const [stageSel, setStageSel] = useState<string[]>([]); // Empty = ทุก stage
   const [dateField, setDateField] = useState(''); // '' = Any (inert until a From/To range is set)
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [view, setView] = useState<'kanban' | 'list'>(() => (localStorage.getItem('deals_view') as any) || 'kanban');
-  const [meta, setMeta] = useState<DealsMeta>({ owners: [], agencies: [], projects: [], labels: [] });
+  const [meta, setMeta] = useState<DealsMeta>({ owners: [], agencies: [], projects: [], labels: [], tags: [] });
   const [stagesOpen, setStagesOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [venioOpen, setVenioOpen] = useState(false);
@@ -234,7 +241,7 @@ export default function DealsPage() {
       if (ownerId) params.owner = ownerId;
       if (agencyId) params.agencyId = agencyId;
       if (project) params.project = project;
-      if (label) params.label = label;
+      if (labelSel.length) params.labels = labelSel.join(',');
       if (probability) params.probability = probability;
       if (missing) params.missing = missing;
       if (stageSel.length) params.stages = stageSel.join(',');
@@ -246,7 +253,7 @@ export default function DealsPage() {
     } finally {
       setLoading(false);
     }
-  }, [q, nextAction, ownerId, agencyId, project, label, probability, missing, stageSel, dateField, dateFrom, dateTo]);
+  }, [q, nextAction, ownerId, agencyId, project, labelSel, probability, missing, stageSel, dateField, dateFrom, dateTo]);
 
   useEffect(() => {
     api.get<DealsMeta>('/deals/meta').then((r) => setMeta(r.data)).catch(() => {});
@@ -310,9 +317,9 @@ export default function DealsPage() {
     api.get<{ startDate: string | null }>('/deals/settings')
       .then((r) => setDealsStart(r.data.startDate ?? '')).catch(() => {});
   }, [board]);
-  const activeFilters = [ownerId, agencyId, project, label, nextAction, q, probability, missing, dateFrom, dateTo].filter(Boolean).length + stageSel.length;
+  const activeFilters = [ownerId, agencyId, project, nextAction, q, probability, missing, dateFrom, dateTo].filter(Boolean).length + stageSel.length + labelSel.length;
   const clearFilters = () => {
-    setOwnerId(''); setAgencyId(''); setProject(''); setLabel(''); setNextAction(''); setQ('');
+    setOwnerId(''); setAgencyId(''); setProject(''); setLabelSel([]); setNextAction(''); setQ('');
     setProbability(''); setMissing(''); setStageSel([]); setDateFrom(''); setDateTo('');
   };
   const stageOpts = board?.columns ?? [];
@@ -340,7 +347,14 @@ export default function DealsPage() {
   if (ownerId) activeChips.push({ key: 'owner', label: `Salesperson: ${meta.owners.find((o) => o.id === ownerId)?.name ?? ownerId}`, onClear: () => setOwnerId('') });
   if (nextAction) activeChips.push({ key: 'na', label: `Follow-up: ${NA_LABEL[nextAction] ?? nextAction}`, onClear: () => setNextAction('') });
   if (project) activeChips.push({ key: 'proj', label: `Project: ${project}`, onClear: () => setProject('') });
-  if (label) activeChips.push({ key: 'label', label: `Label: ${label}`, onClear: () => setLabel('') });
+  // What the Tags filter offers: the vocabulary an administrator maintains, plus any name still
+  // on a card that is no longer offered — otherwise those cards become unfindable.
+  const tagOptions = [...new Set([...meta.tags.map((t) => t.label), ...meta.labels])].sort();
+  labelSel.forEach((l) => activeChips.push({
+    key: `label-${l}`,
+    label: `Tag: ${l === '__none__' ? 'No tags' : l}`,
+    onClear: () => setLabelSel(labelSel.filter((x) => x !== l)),
+  }));
   if (probability) activeChips.push({ key: 'prob', label: `Probability: ${PROB_LABEL[probability] ?? probability}`, onClear: () => setProbability('') });
   if (missing) activeChips.push({ key: 'missing', label: `Missing: ${MISSING_LABEL[missing] ?? missing}`, onClear: () => setMissing('') });
   if (agencyId) activeChips.push({ key: 'agency', label: 'Agency filter', onClear: () => setAgencyId('') });
@@ -434,13 +448,24 @@ export default function DealsPage() {
             </FilterSection>
           )}
 
-          {meta.labels.length > 0 && (
-            <FilterSection title="Labels">
-              <SidebarRow active={label === ''} onClick={() => setLabel('')} text="All" />
-              {meta.labels.map((l) => (
-                <SidebarRow key={l} active={label === l} onClick={() => setLabel(l)} dot={labelColor(l)} text={l} />
+          {tagOptions.length > 0 && (
+            <FilterSection title="Tags">
+              <SidebarRow active={labelSel.length === 0} onClick={() => setLabelSel([])} text="All" />
+              {tagOptions.map((l) => (
+                <SidebarRow
+                  key={l}
+                  active={labelSel.includes(l)}
+                  onClick={() => setLabelSel(labelSel.includes(l) ? labelSel.filter((x) => x !== l) : [...labelSel.filter((x) => x !== '__none__'), l])}
+                  dot={tagColor(l) ?? '#9CA3AF'}
+                  text={l}
+                />
               ))}
-              <SidebarRow active={label === '__none__'} onClick={() => setLabel('__none__')} dot="#9CA3AF" text="No Labels" />
+              <SidebarRow
+                active={labelSel.includes('__none__')}
+                onClick={() => setLabelSel(labelSel.includes('__none__') ? [] : ['__none__'])}
+                dot="#9CA3AF"
+                text="No tags"
+              />
             </FilterSection>
           )}
 
@@ -620,7 +645,7 @@ export default function DealsPage() {
                                         />
                                       )}
                                       {d.labels.slice(0, 2).map((l) => (
-                                        <Chip key={l} size="small" color="secondary" variant="outlined" label={l} sx={{ height: 18, fontSize: 10 }} />
+                                        <TagChip key={l} label={l} color={tagColor(l)} />
                                       ))}
                                     </Box>
                                     <Chip size="small" label={sourceMeta(d.source).label} color={sourceMeta(d.source).color}
@@ -854,6 +879,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
   }, [board]);
   const pg = usePagination(rows, 'deals-list');
   const names = useMemo(() => buildShortNames(boardPeople(rows)), [rows]);
+  const { tagColor: colorOf } = useTagVocabulary('deal');
 
   const navigate = useNavigate();
   const { visibleColumns, orderedColumns, isVisible, toggle, move, reset } = useTablePrefs('deals-list', DEAL_COLS);
@@ -892,7 +918,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
             <Typography fontSize={13} fontWeight={600} noWrap>{d.lead?.name || d.customerName || d.dealName || d.bookingNo || '(no name)'}</Typography>
             {d.labels.length > 0 && (
               <Stack direction="row" spacing={0.5} sx={{ mt: 0.25 }}>
-                {d.labels.slice(0, 3).map((l) => <Chip key={l} size="small" label={l} sx={{ height: 16, fontSize: 9 }} />)}
+                {d.labels.slice(0, 3).map((l) => <TagChip key={l} label={l} color={colorOf(l)} />)}
               </Stack>
             )}
           </TableCell>
@@ -1211,6 +1237,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
   const [form, setForm] = useState<Record<string, any>>({});
   const [baseForm, setBaseForm] = useState<Record<string, any>>({});
   const guard = useUnsavedGuard(!!data && JSON.stringify(form) !== JSON.stringify(baseForm));
+  // The tag list shared with leads, for the Tags field below
+  const { tags: dealTags, tagColor: dealTagColor } = useTagVocabulary('deal');
   const [leadOpts, setLeadOpts] = useState<LeadOpt[]>([]);
   const [leadSug, setLeadSug] = useState<{ id: string; name: string; phone: string | null; primaryType: string; agencyName: string | null; score: number; reasons: string[] }[]>([]);
   const [linking, setLinking] = useState(false);
@@ -1256,6 +1284,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         agencyStaffId: (d as any).agencyStaffId ?? '', agentName: (d as any).agentName ?? '',
         agentPhone: (d as any).agentPhone ?? '',
         interestedProjects: d.interestedProjects ?? [],
+        labels: d.labels ?? [],
         // Nationality + Language live on the linked customer
         nationality: (data.lead as any)?.nationality ?? '',
         languageTag: (data.lead as any)?.languageTag ?? '',
@@ -1391,6 +1420,10 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         // move the stage back, so we omit it.
         quotaCategory: form.quotaCategory || null,
         interestedProjects: form.interestedProjects ?? [],
+        // Tags. The server has accepted `labels` on a deal since the field was added and no
+        // screen ever sent them: they arrived only from the Venio import. This is the first
+        // place a person can set one.
+        labels: form.labels ?? [],
         nextFollowUpAt: fromLocalInput(form.nextFollowUp),
         commissionPct: form.commissionPct, cashBonus: form.cashBonus,
         // A2 — rent is sent only for a rental, so switching back to a sale does not leave a stale
@@ -1614,6 +1647,26 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                 </TextField>
               </Stack>
               <ProjectMultiSelect value={form.interestedProjects ?? []} onChange={(v) => setForm((s) => ({ ...s, interestedProjects: v }))} />
+
+              {/* Tags, from the list shared with leads (Settings -> Tags). Typing a new one is
+                  allowed; the server folds whatever arrives to one canonical spelling. */}
+              <Autocomplete
+                multiple freeSolo size="small"
+                options={dealTags.map((t) => t.label)}
+                value={form.labels ?? []}
+                onChange={(_, v) => setForm((s) => ({
+                  ...s,
+                  labels: [...new Set((v as string[]).map((x) => String(x).replace(/\s+/g, ' ').trim()).filter(Boolean))],
+                }))}
+                renderOption={(props, option) => (
+                  <li {...props} key={option}><TagChip label={option} color={dealTagColor(option)} /></li>
+                )}
+                renderTags={(val, getTagProps) => val.map((o, i) => {
+                  const { key, ...rest } = getTagProps({ index: i });
+                  return <TagChip key={key} label={o} color={dealTagColor(o)} chipProps={rest} />;
+                })}
+                renderInput={(pp) => <TextField {...pp} label="Tags" placeholder="Choose or type a tag" />}
+              />
 
               {/* Sales Assigned + Closer (assigned on the linked customer) */}
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
@@ -2237,8 +2290,6 @@ function VenioImportDialog({ onClose, onDone }: { onClose: () => void; onDone: (
 }
 
 // ── ตัวช่วย filter sidebar แบบ Venio ────────────────────────────────────
-const LABEL_COLOR: Record<string, string> = { FQ: '#7C3AED', TC: '#14B8A6', TQ: '#EC4899', FO: '#F59E0B', TO: '#3B82F6' };
-function labelColor(l: string) { return LABEL_COLOR[l] ?? '#9CA3AF'; }
 
 function FilterSection({ title, children }: { title: string; children: ReactNode }) {
   return (

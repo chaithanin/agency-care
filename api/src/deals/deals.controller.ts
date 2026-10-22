@@ -88,6 +88,7 @@ export class DealsController {
     @Query('agencyId') agencyId?: string,
     @Query('project') project?: string,
     @Query('label') label?: string,
+    @Query('labels') labels?: string,
     @Query('nextAction') nextAction?: string,
     @Query('q') q?: string,
     @Query('probability') probability?: string,
@@ -97,7 +98,7 @@ export class DealsController {
     @Query('dateTo') dateTo?: string,
     @Query('missing') missing?: string,
   ) {
-    return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, nextAction, q, probability, stages, dateField, dateFrom, dateTo, missing });
+    return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, labels, nextAction, q, probability, stages, dateField, dateFrom, dateTo, missing });
   }
 
   // #10 — Closed Deals module
