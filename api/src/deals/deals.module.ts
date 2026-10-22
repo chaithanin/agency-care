@@ -7,11 +7,12 @@ import { DepartedDealsService } from './departed-deals.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { NotificationModule } from '../notification/notification.module';
 import { CommissionModule } from '../commission/commission.module';
+import { TagModule } from '../tag/tag.module';
 
 // AuditModule + RealtimeModule เป็น @Global → ไม่ต้อง import ที่นี่
 // NotificationModule ไม่ใช่ global → import เพื่อใช้ createInApp (แจ้งเตือน won/lost + digest)
 @Module({
-  imports: [PrismaModule, NotificationModule, CommissionModule],
+  imports: [PrismaModule, NotificationModule, CommissionModule, TagModule],
   controllers: [DealsController],
   providers: [DealsService, DealsScheduler, SellerLinkService, DepartedDealsService],
   exports: [DealsService, SellerLinkService], // ให้ customer-lead สร้าง deal อัตโนมัติตอนสร้าง lead

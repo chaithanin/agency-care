@@ -14,6 +14,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
 import { CommissionService } from '../commission/commission.service';
 import { CommissionSettingsService } from '../commission/commission-settings.service';
+import { TagService } from '../tag/tag.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 import { sumMoney } from '../common/money';
@@ -41,6 +42,9 @@ export class DealsService {
     private commission: CommissionService,
     // optional only for bare unit tests; always present in the app
     @Optional() private rates?: CommissionSettingsService,
+    // The shared tag vocabulary: canonicalises the labels a deal is saved with, and resolves a
+    // search term to tag names. Optional for the same reason as `rates`.
+    @Optional() private tags?: TagService,
   ) {}
 
   private isManager(user: RequestUser) {
@@ -414,15 +418,19 @@ export class DealsService {
       for (const p of d.interestedProjects ?? []) projects.add(p);
       for (const l of d.labels ?? []) labels.add(l);
     }
-    const [users, agencies] = await Promise.all([
+    const [users, agencies, tags] = await Promise.all([
       userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, role: true } }) : [],
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+      this.tags ? this.tags.list({ scope: 'deal' }).catch(() => []) : Promise.resolve([]),
     ]);
     return {
       owners: users.sort((a, b) => a.name.localeCompare(b.name)),
       agencies: agencies.sort((a, b) => a.name.localeCompare(b.name)),
       projects: [...projects].sort(),
+      // `labels` stays what it has always been — the names actually on the board — so existing
+      // callers keep working. `tags` is the vocabulary: what may be offered, and in which colour.
       labels: [...labels].sort(),
+      tags: tags.map((t) => ({ label: t.label, color: t.color })),
     };
   }
 
@@ -1031,7 +1039,7 @@ export class DealsService {
   // ── Kanban board ───────────────────────────────────────────────────────
   async board(user: RequestUser, f: {
     owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
-    q?: string; label?: string; nextAction?: string;
+    q?: string; label?: string; labels?: string; nextAction?: string;
     probability?: string; stages?: string; dateField?: string; dateFrom?: string; dateTo?: string;
     missing?: string;
   }) {
@@ -1046,22 +1054,37 @@ export class DealsService {
     if (f.closerId) where.closerId = f.closerId;
     if (f.agencyId) where.agencyId = f.agencyId;
     if (and.length) where.AND = and; // RBAC + owner filter (ประกอบกับ project/q ด้านล่าง)
-    if (f.label) where.labels = { has: f.label };
+    // Tag filter. `labels` is the multi-select: several tags selected mean OR — "show me anything
+    // tagged Online or Facebook" — because AND within one group of tags of the same kind answers a
+    // question almost nobody asks and silently returns nothing. `label` is the older single-value
+    // parameter and still works, so saved links and agency-mobile keep finding data.
+    const picked = (f.labels ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (picked.length) where.labels = { hasSome: picked };
+    else if (f.label && f.label !== '__none__') where.labels = { has: f.label };
     if (f.project) {
       where.AND = [...(where.AND ?? []), { OR: [{ projectName: { contains: f.project, mode: 'insensitive' } }, { interestedProjects: { has: f.project } }] }];
     }
     if (f.q) {
       // ค้นได้ทั้งชื่อลูกค้า / ชื่อดีล / เลขดีล / เบอร์ (สเปกข้อ 13)
+      // A term also matches a TAG: typing "Online" finds the deals tagged Online, as well as any
+      // whose name happens to contain it. The term is resolved against the tag vocabulary first —
+      // the records store tag names, so an exact `hasSome` on the matching names is what finds them,
+      // and it is the GIN index on `labels` that keeps that cheap. Done server-side on purpose:
+      // searching only the page already in the browser is the bug this replaces.
       const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+      const tagHits = await Promise.all(
+        terms.map((t) => (this.tags ? this.tags.searchLabels(t, 'deal') : Promise.resolve([] as string[]))),
+      );
       where.AND = [
         ...(where.AND ?? []),
-        ...terms.map((t) => ({
+        ...terms.map((t, i) => ({
           OR: [
             { customerName: { contains: t, mode: 'insensitive' } },
             { dealName: { contains: t, mode: 'insensitive' } },
             { bookingNo: { contains: t, mode: 'insensitive' } },
             { customerPhone: { contains: t } },
             { projectName: { contains: t, mode: 'insensitive' } },
+            ...(tagHits[i].length ? [{ labels: { hasSome: tagHits[i] } }] : []),
           ],
         })),
       ];
@@ -1071,8 +1094,8 @@ export class DealsService {
     else if (f.nextAction === 'upcoming') where.nextFollowUpAt = { gte: now };
     else if (f.nextAction === 'none') where.nextFollowUpAt = null;
 
-    // label = 'none' → ดีลที่ไม่มี label เลย
-    if (f.label === '__none__') where.labels = { isEmpty: true };
+    // label = 'none' → ดีลที่ไม่มี label เลย (ยังรองรับทั้งพารามิเตอร์เดิมและชุดใหม่)
+    if (f.label === '__none__' || picked.includes('__none__')) where.labels = { isEmpty: true };
 
     // probability bucket (Very Low … Very High)
     const PROB: Record<string, [number, number]> = { vlow: [0, 20], low: [21, 40], med: [41, 60], high: [61, 80], vhigh: [81, 100] };
@@ -1770,7 +1793,14 @@ export class DealsService {
     const set = (k: string, v: unknown) => {
       if (dto[k] === undefined) return;
       data[k] = v;
-      if ((before as any)[k] !== v) changes.push(k);
+      // Arrays compare by value, not by reference: `labels` and `interestedProjects` used to count
+      // as changed on every save because two arrays are never `!==`-equal, which put a field nobody
+      // touched into the audit log and the realtime event.
+      const prev = (before as any)[k];
+      const same = Array.isArray(prev) && Array.isArray(v)
+        ? prev.length === v.length && prev.every((x, i) => x === (v as unknown[])[i])
+        : prev === v;
+      if (!same) changes.push(k);
     };
     set('dealName', str(dto.dealName));
     set('quotaCategory', str(dto.quotaCategory)); // CRM 360 Demand — Thai Quota / Thai Company / Sap-Ing-Sith / Lease-hold / Foreign Quota
@@ -1804,7 +1834,13 @@ export class DealsService {
       : dto.rentMonths == null || dto.rentMonths === '' ? null
         : Math.max(1, Math.floor(Number(dto.rentMonths) || 0)) || null);
     set('unitCount', dto.unitCount === undefined ? undefined : Math.max(1, Number(dto.unitCount) || 1));
-    if (dto.labels !== undefined) set('labels', Array.isArray(dto.labels) ? dto.labels.map(String) : []);
+    // Tags go through the shared vocabulary on the way in, so "Walk-in" typed as "walk in " is
+    // stored as the one canonical spelling and the same tag cannot land twice in two cases.
+    if (dto.labels !== undefined) {
+      set('labels', this.tags
+        ? await this.tags.canonicaliseFor('deal', dto.labels)
+        : (Array.isArray(dto.labels) ? dto.labels.map(String) : []));
+    }
     if (dto.interestedProjects !== undefined) set('interestedProjects', Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : []);
     if (dto.nextFollowUpAt !== undefined) set('nextFollowUpAt', dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt as string) : null);
     // โอน/เปลี่ยนผู้รับผิดชอบ (เซลส์) และย้าย agency — เฉพาะ manager+ (เป็นการโอนกรรมสิทธิ์ดีล)
