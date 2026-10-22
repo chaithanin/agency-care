@@ -29,6 +29,11 @@ function make(employee: { id: string } | null, onFind?: () => never) {
     employee: {
       findFirst: async () => { calls.n += 1; if (onFind) onFind(); return employee; },
     },
+    // The strategy reads the current role here too (2026-10-22) — a token carries the role the
+    // account had when it was issued, so a promotion reached nobody already signed in.
+    user: {
+      findUnique: async () => ({ role: 'sales', activeRole: 'sales', additionalRoles: [] }),
+    },
   } as never;
   return { strategy: new JwtStrategy(cfg, prisma), calls };
 }
@@ -104,11 +109,12 @@ describe('the cache keeps it off the hot path', () => {
 
   it('it is re-read after the TTL, so a newly linked employee appears', async () => {
     const { strategy, calls } = make({ id: 'e1' });
-    const inner = strategy as unknown as { employeeIdFor: (u: string, now?: number) => Promise<string | undefined> };
-    await inner.employeeIdFor('u-taisa', 0);
-    await inner.employeeIdFor('u-taisa', 59_000);
+    // renamed when the current ROLE started being read through the same lookup (2026-10-22)
+    const inner = strategy as unknown as { identityFor: (u: string, now?: number) => Promise<unknown> };
+    await inner.identityFor('u-taisa', 0);
+    await inner.identityFor('u-taisa', 59_000);
     expect(calls.n).toBe(1);
-    await inner.employeeIdFor('u-taisa', 61_000);
+    await inner.identityFor('u-taisa', 61_000);
     expect(calls.n).toBe(2);
   });
 });
@@ -148,7 +154,9 @@ describe('the two sides can no longer disagree about the actor', () => {
   it('validate() actually carries the field — this is the regression guard', () => {
     const src = SRC('auth', 'jwt.strategy.ts');
     const validate = /async validate\(payload: JwtPayload\)[\s\S]*?\n  }/.exec(src)?.[0] ?? '';
-    expect(validate).toContain('employeeId: await this.employeeIdFor(payload.sub)');
+    // the field is taken from the one cached lookup, which now also carries the current role
+    expect(validate).toContain('employeeId: now.employeeId');
+    expect(validate).toContain('await this.identityFor(payload.sub)');
   });
 
   it('the attachments actor reads the field, which is now populated for every request', () => {

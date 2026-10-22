@@ -5,12 +5,7 @@ import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
 import { ExpensesService } from '../expenses/expenses.service';
 import { can, effectiveRole } from '../common/role-access';
-
-/**
- * Who may act on the unified approvals queue — unchanged from what this controller already said.
- * Only WHICH of the person's two roles is consulted changes here, not the list.
- */
-export const APPROVER_ROLES = ['admin', 'super_admin', 'closer'];
+import { APPROVER_ROLES } from './approvals.rules';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
 
