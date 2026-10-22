@@ -4,6 +4,13 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
 import { ExpensesService } from '../expenses/expenses.service';
+import { can, effectiveRole } from '../common/role-access';
+
+/**
+ * Who may act on the unified approvals queue — unchanged from what this controller already said.
+ * Only WHICH of the person's two roles is consulted changes here, not the list.
+ */
+export const APPROVER_ROLES = ['admin', 'super_admin', 'closer'];
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
 
@@ -20,9 +27,12 @@ export class ApprovalsController {
   /** Unified queue — returns all pending items across all modules */
   @Get('queue')
   async queue(@Req() req: ReqUser, @Query('module') module?: string) {
-    const role = req.user.activeRole ?? req.user.role ?? 'sales';
-    const isApprover = ['admin', 'super_admin', 'closer'].includes(role);
-    if (!isApprover) return { items: [], total: 0 };
+    /**
+     * Either role approves. This read the SWITCHED role first, so an administrator whose
+     * `activeRole` said sales — which is every account made before creation started setting it —
+     * was handed an empty queue with nothing on screen to explain why (owner, 2026-10-22).
+     */
+    if (!can(req.user, APPROVER_ROLES)) return { items: [], total: 0 };
 
     const results: unknown[] = [];
 
@@ -142,7 +152,8 @@ export class ApprovalsController {
       // Through the expenses service, so a decision made here notifies the person who raised it and
       // follows the same rules as the Expenses page (owner, 2026-10-02).
       return this.expenses.decide(
-        { userId, role: req.user.activeRole ?? req.user.role, employeeId: req.user.employeeId },
+        // the more privileged of the two, for the same reason as the queue above
+        { userId, role: effectiveRole(req.user), employeeId: req.user.employeeId },
         id, action, note,
       );
     }

@@ -94,6 +94,10 @@ export class UserService {
         name: true,
         photoUrl: true,
         role: true,
+        // What the account is CURRENTLY being read as. Parts of the system consult this before
+        // the permanent role, so an account can be an admin that behaves like a salesperson —
+        // and until now there was no screen anywhere that showed it.
+        activeRole: true,
         additionalRoles: true,
         isActive: true,
         createdAt: true,

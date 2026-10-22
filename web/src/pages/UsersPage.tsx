@@ -29,6 +29,8 @@ interface User {
   email: string;
   name: string;
   role: string;
+  /** What the account is currently being read as — see the warning chip in the Role column. */
+  activeRole?: string | null;
   additionalRoles: string[];
   isActive: boolean;
   employee?: { id: string; code: string; name: string } | null;
@@ -294,6 +296,15 @@ export default function UsersPage() {
                 <TableCell>
                   <Stack direction="row" spacing={0.5} alignItems="center">
                     <Chip size="small" color={roleColor(u.role) as any} label={roleLabel[u.role] ?? u.role} />
+                    {/* An account can be one role and be READ as another: parts of the system
+                        consult the switched role first. Until this chip there was no screen
+                        anywhere that showed it, so "I only see my own data" had no explanation. */}
+                    {u.activeRole && u.activeRole !== u.role && (
+                      <Tooltip title={`Currently being viewed as ${roleLabel[u.activeRole] ?? u.activeRole}. Parts of the system read this before the permanent role, so this account behaves as ${roleLabel[u.activeRole] ?? u.activeRole} in places.`}>
+                        <Chip size="small" color="warning" variant="outlined"
+                          label={`viewing as ${roleLabel[u.activeRole] ?? u.activeRole}`} />
+                      </Tooltip>
+                    )}
                     {u.hasLimitedAccess && (
                       <Tooltip title="Seller has limited access to assigned agencies only">
                         <LockIcon fontSize="small" color="warning" titleAccess="Limited access" sx={{ display: 'flex' }} />
