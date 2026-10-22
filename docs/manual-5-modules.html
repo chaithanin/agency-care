@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agency Care — Module Reference</title>
+<style>
+:root{--ink:#1f2733;--ink-soft:#4b5563;--paper:#f7f5f1;--card:#fff;--line:#e4e0d7;--accent:#1f7a8c;--accent-soft:#e4f1f3;--manager:#7c4dff;--closer:#e08a00;--sales:#1f7a8c;--superadmin:#c0392b;--admin:#0b7285;--danger:#c0392b;--danger-soft:#fbeae8;--ok:#2e7d52;--warn:#b7791f;--warn-soft:#fbf3e2;--code-bg:#f0ece3;--shadow:0 1px 2px rgba(31,39,51,.06),0 6px 20px rgba(31,39,51,.05)}
+@media(prefers-color-scheme:dark){:root{--ink:#e7e9ee;--ink-soft:#a4adba;--paper:#12151a;--card:#1a1f27;--line:#2a313c;--accent:#5bc0d4;--accent-soft:#16323a;--manager:#b39dff;--closer:#f0b048;--sales:#5bc0d4;--superadmin:#ef7a6c;--admin:#5bc0d4;--danger:#ef7a6c;--danger-soft:#3a201d;--ok:#66bb8a;--warn:#e0b062;--warn-soft:#332a17;--code-bg:#222833;--shadow:0 1px 2px rgba(0,0,0,.4),0 6px 22px rgba(0,0,0,.35)}}
+:root[data-theme="dark"]{--ink:#e7e9ee;--ink-soft:#a4adba;--paper:#12151a;--card:#1a1f27;--line:#2a313c;--accent:#5bc0d4;--accent-soft:#16323a;--manager:#b39dff;--closer:#f0b048;--sales:#5bc0d4;--superadmin:#ef7a6c;--admin:#5bc0d4;--danger:#ef7a6c;--danger-soft:#3a201d;--ok:#66bb8a;--warn:#e0b062;--warn-soft:#332a17;--code-bg:#222833}
+:root[data-theme="light"]{--ink:#1f2733;--ink-soft:#4b5563;--paper:#f7f5f1;--card:#fff;--line:#e4e0d7;--accent:#1f7a8c;--accent-soft:#e4f1f3;--manager:#7c4dff;--closer:#e08a00;--sales:#1f7a8c;--superadmin:#c0392b;--admin:#0b7285;--danger:#c0392b;--danger-soft:#fbeae8;--ok:#2e7d52;--warn:#b7791f;--warn-soft:#fbf3e2;--code-bg:#f0ece3}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:"Segoe UI","Sukhumvit Set","Noto Sans Thai",Tahoma,system-ui,sans-serif;font-size:16px;line-height:1.65}
+.wrap{max-width:940px;margin:0 auto;padding:0 22px}a{color:var(--accent)}
+code{background:var(--code-bg);padding:.12em .42em;border-radius:5px;font-family:Consolas,monospace;font-size:.86em;white-space:nowrap}
+header.top{background:linear-gradient(180deg,var(--accent-soft),transparent);border-bottom:1px solid var(--line);padding:44px 0 28px}
+.eyebrow{font-size:12.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin:0 0 10px}
+h1{font-size:clamp(26px,4.4vw,38px);line-height:1.18;margin:0 0 12px;text-wrap:balance;font-weight:800}
+.lede{font-size:17px;color:var(--ink-soft);max-width:66ch;margin:0}
+.meta-row{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:18px;font-size:13px;color:var(--ink-soft)}.meta-row b{color:var(--ink)}
+nav.toc{position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1px solid var(--line);padding:11px 0}
+nav.toc .wrap{display:flex;flex-wrap:wrap;gap:6px}
+nav.toc a{font-size:13px;text-decoration:none;color:var(--ink-soft);padding:4px 11px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}
+nav.toc a:hover{border-color:var(--accent);color:var(--accent)}
+section{padding:36px 0 6px;border-bottom:1px solid var(--line)}
+h2{font-size:23px;font-weight:800;margin:0 0 6px;scroll-margin-top:64px;display:flex;align-items:baseline;gap:12px}
+h2 .num{font-size:14px;color:var(--accent);font-weight:800}
+h3{font-size:17px;font-weight:700;margin:24px 0 8px}
+p{margin:10px 0}.section-sub{color:var(--ink-soft);margin:0 0 8px;max-width:68ch}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;box-shadow:var(--shadow);margin:16px 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:680px){.grid2{grid-template-columns:1fr}}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;padding:2px 10px;border-radius:999px;border:1px solid;white-space:nowrap;line-height:1.7}
+.chip::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.c-manager{color:var(--manager);border-color:var(--manager);background:color-mix(in srgb,var(--manager) 12%,transparent)}
+.c-super{color:var(--superadmin);border-color:var(--superadmin);background:color-mix(in srgb,var(--superadmin) 12%,transparent)}
+.c-admin{color:var(--admin);border-color:var(--admin);background:color-mix(in srgb,var(--admin) 12%,transparent)}
+.c-closer{color:var(--closer);border-color:var(--closer);background:color-mix(in srgb,var(--closer) 12%,transparent)}
+.c-sales{color:var(--sales);border-color:var(--sales);background:color-mix(in srgb,var(--sales) 12%,transparent)}
+.tbl-scroll{overflow-x:auto;margin:14px 0;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:14px;min-width:520px}
+th,td{text-align:left;padding:10px 13px;border-bottom:1px solid var(--line);vertical-align:top}
+thead th{background:var(--code-bg);font-weight:700;font-size:12.5px;position:sticky;top:0}
+tbody tr:last-child td{border-bottom:none}td.center,th.center{text-align:center}
+.note{border-left:3px solid var(--accent);background:var(--accent-soft);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.warnbox{border-left:3px solid var(--warn);background:var(--warn-soft);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.danger{border-left:3px solid var(--danger);background:var(--danger-soft);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.note b,.warnbox b,.danger b{font-weight:800}
+ol.steps{counter-reset:s;list-style:none;padding:0;margin:12px 0}
+ol.steps>li{counter-increment:s;position:relative;padding:6px 0 6px 40px}
+ol.steps>li::before{content:counter(s);position:absolute;left:0;top:5px;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-size:13px;font-weight:800;display:grid;place-items:center}
+ul.tick{list-style:none;padding:0;margin:10px 0}ul.tick li{padding:3px 0 3px 26px;position:relative}
+ul.tick li::before{content:"›";position:absolute;left:6px;top:2px;color:var(--accent);font-weight:800}
+.badge{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:5px;background:var(--code-bg);color:var(--ink-soft)}
+footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
+@media print{nav.toc{display:none}header.top{background:none}body{font-size:12px}.card,section{break-inside:avoid}.tbl-scroll{overflow:visible}a{color:var(--ink)}}
+.partbar{background:linear-gradient(180deg,var(--accent-soft),transparent);border:1px solid var(--line);border-radius:16px;padding:26px 24px;margin:30px 0 4px}
+.partbar .eyebrow{margin-bottom:6px}
+.partbar h2{border:none;font-size:26px;margin:0}
+.swatch{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:middle;margin-right:6px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <p class="eyebrow">Agency Care · User Manual</p>
+    <h1>Agency Care — Module Reference</h1>
+    <p class="lede">Every destination in the application menu, in the order the menu puts them: what each one is for, the path it lives at, and who can reach it. This book is the map; the four role manuals are the walkthroughs.</p>
+    <div class="meta-row">
+      <span><b>Product:</b> Agency Care</span>
+      <span><b>Audience:</b> All roles</span>
+      <span><b>Destinations:</b> 91</span>
+      <span><b>Groups:</b> 11</span>
+      <span><b>Version:</b> 1.0 EN</span>
+    </div>
+  </div>
+</header>
+
+<nav class="toc"><div class="wrap">
+<a href="#g-overview">Overview</a>
+<a href="#g-sales">Sales</a>
+<a href="#g-agencies">Agency</a>
+<a href="#g-activity">Activity</a>
+<a href="#g-work">Requests &amp; Documents</a>
+<a href="#g-reports">Reports</a>
+<a href="#g-master">Master Data</a>
+<a href="#g-team">Team</a>
+<a href="#g-venio">Venio (previous data)</a>
+<a href="#g-comms">Communication</a>
+<a href="#g-system">System</a>
+<a href="#g-other">Sales &amp; Staff menus</a>
+</div></nav>
+
+<section>
+  <div class="wrap">
+    <h2><span class="num">00</span>How to read this book</h2>
+    <p class="section-sub">The menu is the application’s own structure, so this reference follows it exactly rather than inventing a second one.</p>
+    <div class="card">
+      <ul class="tick">
+        <li><b>Groups</b> match the collapsible sections of the manager menu. Sales and staff accounts see a flat menu instead — its own destinations are in the last section.</li>
+        <li><b>Access</b> names a restriction tighter than the group’s own rule. A group rule such as <i>Support Manager and above</i> applies to every row in it.</li>
+        <li><b>What it is for</b> is taken from what the page itself states on screen. Where a row reads <span class="badge">see the role manual</span>, that page is already covered in the Administrator, Manager or Sales manual and is not re-described here.</li>
+        <li>Several destinations are <b>the same page reached from two places</b> — Commission under both Sales and Reports, for instance. The table says so where that is the case.</li>
+      </ul>
+    </div>
+    <div class="note">Paths are the real routes. A path that carries a query string, such as <code>/people/master?tab=zones</code>, opens one page on a particular tab.</div>
+  </div>
+</section>
+
+<section id="g-overview">
+  <div class="wrap">
+    <h2><span class="num">01</span>Overview</h2>
+    <p class="section-sub">Everyone sees this group.</p>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th><th>Access</th></tr></thead>
+      <tbody>
+        <tr><td><b>Home</b></td><td><code>/home</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Employee Chat</b></td><td><code>/chat</code></td><td>Internal staff messaging — direct and group conversations, search across both people and messages, and an in-app notification for each new message. The people list shows every active internal account; agency accounts are excluded.</td><td>—</td></tr>
+        <tr><td><b>Dashboard</b></td><td><code>/dashboard</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Management</b></td><td><code>/management</code></td><td><span class="badge">see the role manual</span></td><td><span class="chip c-admin">Managers only</span></td></tr>
+        <tr><td><b>Company News</b></td><td><code>/news</code></td><td>Company announcements, with comments.</td><td>—</td></tr>
+        <tr><td><b>Rules &amp; Regulations</b></td><td><code>/regulations</code></td><td>The company rule book.</td><td>—</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+<section id="g-sales">
+  <div class="wrap">
+    <h2><span class="num">02</span>Sales</h2>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th><th>Access</th></tr></thead>
+      <tbody>
+        <tr><td><b>Lead Registration</b></td><td><code>/customers</code></td><td>Register and maintain customer leads. A GPS reference point is required.</td><td>—</td></tr>
+        <tr><td><b>Activity Calendar</b></td><td><code>/appointments</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Leads</b></td><td><code>/deals</code></td><td>The deal pipeline as a Kanban board, one column per stage.</td><td>—</td></tr>
+        <tr><td><b>Sold Deals</b></td><td><code>/closed-deals</code></td><td>Deals that have closed.</td><td>—</td></tr>
+        <tr><td><b>Holding Unit Information</b></td><td><code>/holdings</code></td><td>Units held for a customer — what was paid, and how long is left.</td><td>—</td></tr>
+        <tr><td><b>Booking</b></td><td><code>/bookings</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Payments</b></td><td><code>/payments</code></td><td>Customer payment schedules. Agency deposits stay on Deposit Tracking.</td><td>—</td></tr>
+        <tr><td><b>Commission</b></td><td><code>/commissions</code></td><td>Commission per deal and per recipient, with the basis it was calculated on and its status.</td><td><span class="chip c-admin">Admin only</span></td></tr>
+        <tr><td><b>Deposit Tracking</b></td><td><code>/deposits</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Sale Assessment</b></td><td><code>/sale-assessments</code></td><td>Rate a customer or an agency you have worked with, with their history alongside — looking at that history first is what the page is for.</td><td>—</td></tr>
+        <tr><td><b>Complaint Management</b></td><td><code>/help-requests?category=complaint</code></td><td>The complaint queue. <b>Over SLA</b> counts open complaints past their deadline in clock time, not working hours.</td><td>—</td></tr>
+        <tr><td><b>Assessment Dashboard</b></td><td><code>/assessment-dashboard</code></td><td>Every average is shown with the number of ratings behind it, because a 5.00 from a single rating says far less than a 4.2 from forty.</td><td>—</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+<section id="g-agencies">
+  <div class="wrap">
+    <h2><span class="num">03</span>Agency</h2>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th><th>Access</th></tr></thead>
+      <tbody>
+        <tr><td><b>Agencies</b></td><td><code>/agencies</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Agency Matrix</b></td><td><code>/agency-matrix</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Agency Transfers</b></td><td><code>/agency-transfers</code></td><td>Requests to move or share an agency between sellers. A manager approves; on approval the agency is reassigned automatically.</td><td>—</td></tr>
+        <tr><td><b>Location Verification</b></td><td><code>/agency-location-verification</code></td><td>Agency coordinates on a map, with a duplicate-coordinate check.</td><td>—</td></tr>
+        <tr><td><b>Onboarding</b></td><td><code>/onboarding</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Agency Promotions</b></td><td><code>/agency-care/promotions</code></td><td>Agency-specific promotions, incentives and validity periods.</td><td>—</td></tr>
+        <tr><td><b>Promotion Templates</b></td><td><code>/agency-care/promotion-templates</code></td><td>Reusable sets of offers — pick one while creating a promotion, then add the agency and the date range.</td><td>—</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+<section id="g-activity">
+  <div class="wrap">
+    <h2><span class="num">04</span>Activity</h2>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th><th>Access</th></tr></thead>
+      <tbody>
+        <tr><td><b>Visits</b></td><td><code>/visits</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>My Day</b></td><td><code>/my-day</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Activity Plan</b></td><td><code>/plans</code></td><td>Two tabs: <b>Routine Visits, Calls &amp; Text</b> and <b>Office Visits</b>.</td><td>—</td></tr>
+        <tr><td><b>Calendar</b></td><td><code>/appointments</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Assignments</b></td><td><code>/assignments</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Tasks &amp; Reminders</b></td><td><code>/tasks</code></td><td>A task can be shared: everyone selected sees one task, and anyone can complete it.</td><td>—</td></tr>
+        <tr><td><b>Approvals</b></td><td><code>/approvals</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+<section id="g-work">
+  <div class="wrap">
+    <h2><span class="num">05</span>Requests &amp; Documents</h2>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th><th>Access</th></tr></thead>
+      <tbody>
+        <tr><td><b>Help Requests</b></td><td><code>/help-requests</code></td><td>The help-request queue, which Complaint Management filters by category.</td><td>—</td></tr>
+        <tr><td><b>Advertising Requests</b></td><td><code>/advertising</code></td><td>Advertising support requests, each with an assigned seller.</td><td>—</td></tr>
+        <tr><td><b>Workflow</b></td><td><code>/workflows</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Leave</b></td><td><code>/leave</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>PR Tracking</b></td><td><code>/pr</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Signed Forms</b></td><td><code>/docs</code></td><td>Site visit assignments, completion reports and monthly performance.</td><td>—</td></tr>
+        <tr><td><b>Expenses</b></td><td><code>/expenses</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+<section id="g-reports">
+  <div class="wrap">
+    <h2><span class="num">06</span>Reports</h2>
+    <p class="section-sub">Support Manager and above.</p>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th><th>Access</th></tr></thead>
+      <tbody>
+        <tr><td><b>Sales</b></td><td><code>/reports</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Payment</b></td><td><code>/payments</code></td><td>The same page as Payments under Sales.</td><td>—</td></tr>
+        <tr><td><b>Commission</b></td><td><code>/commissions</code></td><td>The same page as Commission under Sales.</td><td><span class="chip c-admin">Admin only</span></td></tr>
+        <tr><td><b>Agency</b></td><td><code>/agency-matrix</code></td><td>The same page as Agency Matrix.</td><td>—</td></tr>
+        <tr><td><b>Visit</b></td><td><code>/visits</code></td><td>The same page as Visits.</td><td>—</td></tr>
+        <tr><td><b>Seller Insights</b></td><td><code>/seller-performance</code></td><td>Per-seller performance, including how their deals are distributed across stages.</td><td>—</td></tr>
+        <tr><td><b>Evaluation</b></td><td><code>/evaluations</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>AI Center</b></td><td><code>/ai-center</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+<section id="g-master">
+  <div class="wrap">
+    <h2><span class="num">07</span>Master Data</h2>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th><th>Access</th></tr></thead>
+      <tbody>
+        <tr><td><b>Projects</b></td><td><code>/projects</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Price List</b></td><td><code>/price-list</code></td><td>Unit availability and pricing (FQ / TQ / TC) per project.</td><td>—</td></tr>
+        <tr><td><b>Payment Plans</b></td><td><code>/payment-plans</code></td><td>The milestone plans a project sells on. A deal takes a copy, so editing a plan here never changes a live schedule.</td><td>—</td></tr>
+        <tr><td><b>Promotions</b></td><td><code>/promotions</code></td><td>Promotions and the projects they apply to.</td><td>—</td></tr>
+        <tr><td><b>Promotion Messages</b></td><td><code>/promotion-messages</code></td><td>The message recipients receive, with a preview of exactly what they get.</td><td>—</td></tr>
+        <tr><td><b>Marketing Materials</b></td><td><code>/inventory</code></td><td>Leaflets, gifts and other marketing stock — not property units.</td><td>—</td></tr>
+        <tr><td><b>Selling Quota</b></td><td><code>/selling-quota</code></td><td>Campaign quotas. Reserved and Sold units are locked to their campaign because the customer already agreed to its terms; only Available units can move.</td><td>—</td></tr>
+        <tr><td><b>Construction</b></td><td><code>/construction</code></td><td>The construction schedule, recorded by round.</td><td>—</td></tr>
+        <tr><td><b>Master Data</b></td><td><code>/master-data</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+<section id="g-team">
+  <div class="wrap">
+    <h2><span class="num">08</span>Team</h2>
+    <p class="section-sub">Support Manager and above.</p>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th><th>Access</th></tr></thead>
+      <tbody>
+        <tr><td><b>Employees</b></td><td><code>/employees</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Staff Calendar</b></td><td><code>/staff-calendar</code></td><td>Schedule entries for staff.</td><td>—</td></tr>
+        <tr><td><b>Teams</b></td><td><code>/team</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Departments</b></td><td><code>/people/master?tab=departments</code></td><td>Department is where someone belongs, Position is their job title, and System Role is what they may do in the app.</td><td>—</td></tr>
+        <tr><td><b>Positions</b></td><td><code>/people/master?tab=positions</code></td><td>A tab of the same People master-data page.</td><td>—</td></tr>
+        <tr><td><b>Zones</b></td><td><code>/people/master?tab=zones</code></td><td>A tab of the same People master-data page.</td><td>—</td></tr>
+        <tr><td><b>User Permissions</b></td><td><code>/users</code></td><td>Accounts and their roles, including restricting a seller so their dashboard, reports and data show only a named scope.</td><td><span class="chip c-admin">Admin only</span></td></tr>
+        <tr><td><b>Roles</b></td><td><code>/people/roles</code></td><td><span class="badge">see the role manual</span></td><td><span class="chip c-admin">Admin only</span></td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+<section id="g-venio">
+  <div class="wrap">
+    <h2><span class="num">09</span>Venio (previous data)</h2>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th><th>Access</th></tr></thead>
+      <tbody>
+        <tr><td><b>Venio (Deals · Expense · Insights)</b></td><td><code>/venio</code></td><td>The previous system’s data: Legacy Data, Deals, Expense, Insights and Conversation Sync.</td><td>—</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+<section id="g-comms">
+  <div class="wrap">
+    <h2><span class="num">10</span>Communication</h2>
+    <p class="section-sub">Support Manager and above.</p>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th><th>Access</th></tr></thead>
+      <tbody>
+        <tr><td><b>Conversations</b></td><td><code>/conversations</code></td><td>Customer conversations synced from respond.io, read-only.</td><td>—</td></tr>
+        <tr><td><b>Social Media</b></td><td><code>/social</code></td><td>The company’s social accounts across five tabs: Dashboard, Accounts, Create Post, Posts and Analytics.</td><td>—</td></tr>
+        <tr><td><b>Notification Center</b></td><td><code>/notification-center</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>LINE Broadcast</b></td><td><code>/broadcast</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Call Log</b></td><td><code>/calls</code></td><td>Call history synced from the device fleet, with recordings and AI results where they exist. A banner on the page says so when the sync has stopped.</td><td>—</td></tr>
+        <tr><td><b>LINE Checker</b></td><td><code>/line-checker</code></td><td>Every condition a LINE report must pass before it can be delivered. Anything marked ⚠️ or ❌ has to be fixed first.</td><td>—</td></tr>
+        <tr><td><b>LINE Rich Menu</b></td><td><code>/line-rich-menu</code></td><td>The menu under the chat in the LINE Official Account. Each group sees its own menu, and people switch automatically.</td><td><span class="chip c-admin">Admin only</span></td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+<section id="g-system">
+  <div class="wrap">
+    <h2><span class="num">11</span>System</h2>
+    <p class="section-sub">Support Manager and above.</p>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th><th>Access</th></tr></thead>
+      <tbody>
+        <tr><td><b>Company Blueprint</b></td><td><code>/blueprint</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Training</b></td><td><code>/training</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Training &amp; Test</b></td><td><code>/training-test</code></td><td>Sales and Closer must pass every active course.</td><td>—</td></tr>
+        <tr><td><b>Audit</b></td><td><code>/audit</code></td><td><span class="badge">see the role manual</span></td><td><span class="chip c-admin">Admin only</span></td></tr>
+        <tr><td><b>Notifications</b></td><td><code>/notification-settings</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+        <tr><td><b>Settings</b></td><td><code>/settings</code></td><td><span class="badge">see the role manual</span></td><td>—</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+<section id="g-other">
+  <div class="wrap">
+    <h2><span class="num">12</span>Sales &amp; Staff menus</h2>
+    <p class="section-sub">Sales and staff accounts get a flat menu rather than the grouped one above. These are the destinations that appear only there; everything else on those menus is listed in the groups above and is the same page.</p>
+    <h3>Sales menu</h3>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th></tr></thead>
+      <tbody>
+        <tr><td><b>Office Visits Summary</b></td><td><code>/my-visits</code></td><td>A seller’s own office visits, summarised.</td></tr>
+        <tr><td><b>My Tasks</b></td><td><code>/management/my-tasks</code></td><td>The seller’s own task list, each row offering the one action its status calls for — Start working, Open and continue, or See the task.</td></tr>
+        <tr><td><b>Agency List</b></td><td><code>/agencies</code></td><td>The agency list as a seller sees it.</td></tr>
+        <tr><td><b>Holding Units</b></td><td><code>/holdings</code></td><td>Same page as Sales › Holding Unit Information, under the shorter name the sales menu uses.</td></tr>
+        <tr><td><b>Price List</b></td><td><code>/price-list</code></td><td>Same page as Master Data › Price List.</td></tr>
+        <tr><td><b>Promotion</b></td><td><code>/promotions</code></td><td>Same page as Master Data › Promotions.</td></tr>
+        <tr><td><b>Request Help</b></td><td><code>/help-requests</code></td><td>Same page as Help Requests.</td></tr>
+        <tr><td><b>Task</b></td><td><code>/tasks</code></td><td>Same page as Tasks &amp; Reminders.</td></tr>
+      </tbody>
+    </table></div>
+    <h3>Staff menu</h3>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Menu item</th><th>Path</th><th>What it is for</th></tr></thead>
+      <tbody>
+        <tr><td><b>Marketing Materials</b></td><td><code>/inventory</code></td><td>Same page as Master Data › Marketing Materials.</td></tr>
+        <tr><td><b>Signed Forms</b></td><td><code>/docs</code></td><td>Same page as Requests &amp; Documents › Signed Forms.</td></tr>
+        <tr><td><b>Venio (previous data)</b></td><td><code>/venio</code></td><td>Same page as the Venio group.</td></tr>
+        <tr><td><b>Social Media</b></td><td><code>/social</code></td><td>Same page as Communication › Social Media.</td></tr>
+        <tr><td><b>Notification Center</b></td><td><code>/notification-center</code></td><td>Same page as Communication › Notification Center.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<footer><div class="wrap">
+  Agency Care — Module Reference · 91 destinations across 11 menu groups · generated from the application menu.
+</div></footer>
+</body>
+</html>
