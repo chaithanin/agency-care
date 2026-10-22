@@ -24,6 +24,7 @@ const FORM = fs.readFileSync(web('components', 'CustomerFormDialog.tsx'), 'utf8'
 const LEADS = fs.readFileSync(web('pages', 'CustomerManagementPage.tsx'), 'utf8');
 const DEALS = fs.readFileSync(web('pages', 'DealsPage.tsx'), 'utf8');
 const HOOK = fs.readFileSync(web('hooks', 'useTags.ts'), 'utf8');
+const LEAD_DETAIL = fs.readFileSync(web('pages', 'CustomerDetailPage.tsx'), 'utf8');
 
 describe('a person can put tags on a lead', () => {
   it('the form offers the shared vocabulary instead of nothing', () => {
@@ -81,6 +82,10 @@ describe('a tag is readable wherever it is drawn', () => {
 
   it('the five hard-coded deal colours are gone, because they are in the registry now', () => {
     expect(DEALS).not.toMatch(/LABEL_COLOR/);
+  });
+
+  it('and so does the lead detail view, rather than plain grey chips', () => {
+    expect(LEAD_DETAIL).toMatch(/<TagChip key=\{t\} label=\{t\} color=\{tagColor\(t\)\}/);
   });
 
   it('the vocabulary is fetched once and shared, not per chip', () => {
