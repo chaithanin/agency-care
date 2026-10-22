@@ -3,7 +3,7 @@ import { useTheme } from '@mui/material';
 import {
   Box, Menu, MenuItem, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent,
   IconButton, List, ListItemButton, ListItemText, LinearProgress, Tooltip,
-  ToggleButton, ToggleButtonGroup,
+  ToggleButton, ToggleButtonGroup, Alert, Button,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
@@ -469,6 +469,14 @@ function DateFilter({ preset, from, to, onChange }: { preset: string; from: stri
 type Row5 = { agency: string; customer: string; project: string; room: string; value: number };
 type Crm360Data = {
   range: { from: string; to: string; all?: boolean };
+  /**
+   * At least one source read failed, so every figure derived from it is short. The reads are
+   * allowed to fail — one bad query should not blank a dashboard somebody is reading — but they
+   * used to fail into an empty list, which became a zero here and in both exports.
+   */
+  incomplete?: boolean;
+  /** Which parts went missing, named the way this page names them. */
+  missing?: string[];
   kpis: { totalVisitors: number; agencyVisitors: number; topAgency: string | null; topAgencyCount: number; topSalesOwner: string | null; topTeam: string | null; topTeamCount: number; topPurpose: string | null; topPurposePct: number; reservations: number; opportunities: number; pipelineValue: number; rentalPipelineValue?: number; rentalOpportunities?: number };
   visitorSplit: { agency: number; customer: number; total: number };
   agencyVisits: { name: string; withCustomer: number; withoutCustomer: number }[];
@@ -733,6 +741,12 @@ export default function Crm360FlowPage() {
       const detail = p.bars.map((n, i) => `${cats[i] ?? `#${i + 1}`} ${n}`).join(' · ');
       rows.push(['Demand (project × quota)', p.name, `${p.total} interested · ${detail}`]);
     });
+    // A spreadsheet outlives the banner, so the warning travels with it — at the top, where a
+    // reader sees it before the numbers.
+    if (data?.incomplete) {
+      rows.unshift(['INCOMPLETE', `Could not load: ${(data.missing ?? []).join(', ')}`,
+        'Figures below are short. Reload the page and export again.']);
+    }
     exportCsv(['Section', 'Item', 'Value'], rows, `crm360-report-${rangeLabel}`);
   };
 
@@ -772,6 +786,19 @@ export default function Crm360FlowPage() {
         </Stack>
       </Box>
 
+      {/* A failed source read is swallowed so the rest of the dashboard still draws — but it is
+          never presented as a zero. This page's own header says every figure on it is live. */}
+      {data?.incomplete && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={<Button size="small" onClick={() => setReloadKey((k) => k + 1)}>Reload</Button>}
+        >
+          <b>Some figures could not be loaded, so the numbers below are short.</b>{' '}
+          Missing: {(data.missing ?? []).join(', ') || 'one or more sources'}. Reload before you
+          read these as the period's totals or export them.
+        </Alert>
+      )}
       {error && <LoadError what="the CRM 360° report" error={error} onRetry={() => setReloadKey((k) => k + 1)} />}
       {loading && !data && !error && <CardSkeleton count={6} height={160} />}
 
