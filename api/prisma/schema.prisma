@@ -5543,3 +5543,31 @@ model ChatAttachment {
   @@index([messageId])
   @@map("chat_attachments")
 }
+
+/// One vocabulary for the tags on leads and deals.
+///
+/// Both carried tags before this: `customer_leads.tags` and `bookings.labels` are text arrays, with
+/// no shared list, no suggestions (the lead form's Autocomplete had `options={[]}`) and five
+/// hard-coded colours in DealsPage.tsx. This table is the definition — one row per tag concept, with
+/// the display spelling, a colour and which kinds of record may carry it.
+///
+/// The records keep storing the LABEL, not a foreign key: every existing filter and export reads
+/// those arrays as names, so a rename rewrites the arrays too (see TagService.rename) rather than
+/// risking a silent emptying of filters that were never migrated. `key` is the folded spelling
+/// (trimmed, whitespace collapsed, lower-cased) and is unique, which is what prevents "Walk-in" and
+/// "walk in" both existing.
+model Tag {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  label       String
+  color       String   @default("#9CA3AF")
+  scope       String   @default("both") // lead | deal | both
+  isActive    Boolean  @default(true) @map("is_active")
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([isActive, sortOrder])
+  @@map("tags")
+}
