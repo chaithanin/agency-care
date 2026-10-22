@@ -37,12 +37,12 @@ export const CHANNEL_SWITCH_KEY: Record<Channel, string> = {
 export type Section =
   | 'Appointments' | 'Planning & Visits' | 'Sales & Leads' | 'Deals & Payments' | 'Tasks & Approvals'
   | 'Inventory & PR' | 'Construction' | 'Promotions & Marketing' | 'Training' | 'Announcements & Broadcasts'
-  | 'Help Requests' | 'Regulations' | 'To Agencies' | 'Internal Chat';
+  | 'Help Requests' | 'Regulations' | 'To Agencies' | 'Internal Chat' | 'Integrations';
 
 export const SECTIONS: Section[] = [
   'Appointments', 'Planning & Visits', 'Sales & Leads', 'Deals & Payments', 'Tasks & Approvals', 'Inventory & PR',
   'Construction', 'Promotions & Marketing', 'Training', 'Announcements & Broadcasts', 'Help Requests', 'Regulations',
-  'To Agencies', 'Internal Chat',
+  'To Agencies', 'Internal Chat', 'Integrations',
 ];
 
 export interface NotificationDef {
@@ -204,6 +204,9 @@ export const NOTIFICATIONS: NotificationDef[] = [
   auto({ key: 'agency_welcome_email', section: 'To Agencies', label: 'Agency Welcome Email', when: 'When an agency is approved', to: 'The agency', channels: ['Email'], description: 'Welcome to the Chaithanin Agency Network' }),
   auto({ key: 'agency_onboarding_greeting', section: 'To Agencies', label: 'New Agency — Greeting to the Salesperson', when: 'When an agency is approved', to: 'Assigned salesperson', channels: ['LINE'], description: 'Asks the salesperson to greet the new agency' }),
   auto({ key: 'agency_contact_sales', section: 'To Agencies', label: 'Agency Tapped "Contact My Sales"', when: 'When an agency taps it in LINE (at most once an hour)', to: 'Assigned sellers (or managers)', channels: ['In-app', 'LINE'], description: 'An agency wants to talk to their salesperson' }),
+
+  // -- Integrations ------------------------------------------------------------
+  auto({ key: 'ctn_delivery_stuck', section: 'Integrations', label: 'CTN Delivery Gave Up', when: 'When an agency change runs out of attempts', to: 'Admin · Super admin', channels: ['In-app'], description: 'An agency change could not be delivered to CTN Booking and stopped retrying. It stays queued until someone retries it on the CTN Delivery page.', sample: '⚠️ CTN delivery gave up\n3 agency changes have stopped trying to reach CTN Booking - last error: HTTP 404.' }),
 ];
 
 export const NOTIFICATION_KEYS = new Set(NOTIFICATIONS.map((n) => n.key));

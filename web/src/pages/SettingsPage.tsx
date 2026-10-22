@@ -16,6 +16,7 @@ import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
 import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import PersonOffRoundedIcon from '@mui/icons-material/PersonOffRounded';
 import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
+import SyncProblemRoundedIcon from '@mui/icons-material/SyncProblemRounded';
 import DevicesOtherRoundedIcon from '@mui/icons-material/DevicesOtherRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
@@ -175,6 +176,19 @@ export default function SettingsPage() {
                 title="Deals the board does not show"
                 desc="Open deals drawn nowhere, and the one case you can put back on the board"
                 href="/deals/hidden"
+              />
+            </Grid>
+
+            {/* An agency change that runs out of attempts is parked rather than dropped. That was
+                written to the table and read nowhere - no endpoint, no screen, no way to send it
+                again - so a change that never reached CTN sat there silently. This is the view. */}
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<SyncProblemRoundedIcon />}
+                iconBg="#d84315"
+                title="CTN Delivery"
+                desc="Agency changes that gave up reaching CTN Booking, and the button to send them again"
+                href="/ctn-delivery"
               />
             </Grid>
           </Grid>
