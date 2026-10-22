@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  Alert, Autocomplete, Avatar, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent,
+  Alert, Autocomplete, Avatar, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, FormControlLabel, Grid, MenuItem, Radio, RadioGroup, Stack,
   TextField, Typography,
 } from '@mui/material';
@@ -29,14 +29,6 @@ const SYSTEM_ROLES: { value: string; label: string; hint: string }[] = [
   { value: 'agency_user', label: 'Agency User', hint: 'Outside the company (agency side)' },
 ];
 
-const PERM_LABEL: Record<string, string> = {
-  canLogin: 'Can Login', canUseMobileApp: 'Mobile App', canApprove: 'Can Approve',
-  canCreateBooking: 'Can Create Booking', canEditPrice: 'Can Edit Price', canDelete: 'Can Delete',
-  canExport: 'Can Export', canManageUsers: 'Can Manage Users', canViewDashboard: 'Can View Dashboard',
-  canAssignLead: 'Can Assign Lead', canReceiveLead: 'Can Receive Lead',
-  canReceiveNotification: 'Can Receive Notification',
-};
-
 const EMPTY = {
   existingUserId: '',
   email: '', password: '', systemRole: 'staff',
@@ -47,12 +39,12 @@ const EMPTY = {
 
 /**
  * Add Employee — จอเดียวจบ
- * บันทึกครั้งเดียวระบบสร้างให้ทั้ง User (บัญชี login) · Staff profile · Permissions · Employee
+ * บันทึกครั้งเดียวระบบสร้างให้ทั้ง User (บัญชี login) · Staff profile · Employee
+ * (สิทธิ์มาจาก role ไม่ใช่ช่องติ๊กรายคน — ดูคอมเมนต์ตรงที่เคยมีช่องติ๊ก)
  */
 export default function AddEmployeeDialog({ open, onClose, onSaved }:
   { open: boolean; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState({ ...EMPTY });
-  const [perms, setPerms] = useState<Record<string, boolean>>({});
   const [opts, setOpts] = useState<FormOptions | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -67,7 +59,6 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
     setF({ ...EMPTY }); setErr(''); setMissing([]);
     api.get<FormOptions>('/people/form-options').then((r) => {
       setOpts(r.data);
-      setPerms({ ...r.data.defaultPermissions });
     }).catch((e) => setErr(errMsg(e)));
     api.get<any>('/users').then((r) => setUsers(Array.isArray(r.data) ? r.data : (r.data?.users ?? []))).catch(() => {});
   }, [open]);
@@ -108,7 +99,9 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
     if (busy) return;
     setBusy(true); setErr(''); setMissing([]);
     try {
-      await api.post('/people/employees', { ...f, permissions: perms });
+      // `permissions` is not sent: the server fills the column with its defaults, which is what
+      // this form was passing back to it anyway, and nothing reads the column.
+      await api.post('/people/employees', f);
       onSaved(); onClose();
     } catch (e: any) {
       const d = e?.response?.data;
@@ -233,18 +226,22 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
             ))}
           </TextField>
 
-          {/* สิทธิ์เฉพาะทาง */}
-          <Divider><Typography variant="caption" color="text.secondary">Permissions</Typography></Divider>
-          <Grid container>
-            {(opts?.permissionKeys ?? []).map((k) => (
-              <Grid item xs={12} sm={6} key={k}>
-                <FormControlLabel
-                  control={<Checkbox size="small" checked={!!perms[k]}
-                    onChange={(e) => setPerms((p) => ({ ...p, [k]: e.target.checked }))} />}
-                  label={<Typography variant="body2">{PERM_LABEL[k] ?? k}</Typography>} />
-              </Grid>
-            ))}
-          </Grid>
+          {/*
+            There were twelve permission checkboxes here — Can Approve, Can Export, Can Manage
+            Users and the rest. NOTHING IN THE SYSTEM EVER READ THEM. `Employee.permissions` is
+            written by this form and by the seed, and no query, guard or page has ever consulted
+            it. Ticking them restricted nobody; clearing them stopped nothing.
+
+            They were removed rather than made real (owner, 2026-10-22), because the values on
+            production are not a policy anybody chose: of 28 staff, 18 had no permissions recorded
+            at all and 7 carried this form's own defaults — including an administrator whose
+            Can Approve, Can Manage Users and Can Export were all false. Enforcing them would have
+            taken access away from real people on the strength of a default.
+
+            The column and its data are untouched. What governs access is the role, in one place.
+            If a genuine per-person exception is ever needed, it belongs here one switch at a time,
+            enforced where it is read and tested — not as twelve boxes nobody can account for.
+          */}
 
           {/* สถานะ */}
           <Divider><Typography variant="caption" color="text.secondary">Status</Typography></Divider>
@@ -255,8 +252,8 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
           </RadioGroup>
 
           <Alert severity="info" icon={false}>
-            Saving creates the <b>user account</b>, <b>staff profile</b>, <b>permissions</b> and
-            {' '}<b>employee record</b> together — no second form to fill in.
+            Saving creates the <b>user account</b>, <b>staff profile</b> and <b>employee record</b>
+            together — no second form to fill in. What they can do comes from their <b>role</b>.
           </Alert>
         </Stack>
       </DialogContent>
@@ -274,4 +271,4 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
   );
 }
 
-export { SYSTEM_ROLES, PERM_LABEL };
+export { SYSTEM_ROLES };
