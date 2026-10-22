@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Avatar, Badge, Box, Button, Chip, CircularProgress, Divider, IconButton,
-  InputAdornment, List, ListItemAvatar, ListItemButton, ListItemText, Paper,
+  Alert, Avatar, Badge, Box, Button, Chip, CircularProgress, Divider, Drawer, IconButton,
+  InputAdornment, List, ListItem, ListItemAvatar, ListItemButton, ListItemText, Paper,
   Stack, TextField, Typography, Tooltip,
 } from '@mui/material';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import StarRoundedIcon from '@mui/icons-material/StarRounded';
+import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded';
+import PersonRemoveRoundedIcon from '@mui/icons-material/PersonRemoveRounded';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import AddCommentRoundedIcon from '@mui/icons-material/AddCommentRounded';
@@ -15,11 +19,13 @@ import GroupAddRoundedIcon from '@mui/icons-material/GroupAddRounded';
 import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import NotificationsOffRoundedIcon from '@mui/icons-material/NotificationsOffRounded';
 import { api, errMsg } from '../api/client';
+import { confirmAction } from '../components/confirm';
+import { toast } from '../components/toast';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 import { useNavigate, useParams } from 'react-router-dom';
 
-type Person = { id: string; name: string; email: string; photoUrl?: string | null };
+type Person = { id: string; name: string; email: string; photoUrl?: string | null; role?: string | null };
 /** A colleague on the contact list: the same person, plus what the directory knows about them. */
 type Contact = Person & { online?: boolean; position?: string | null; nickname?: string | null };
 type Attachment = { id: string; originalName: string; mimeType: string; sizeBytes: number };
@@ -32,6 +38,8 @@ type Conversation = {
   id: string; type: string; title?: string | null; members: Person[];
   lastMessage?: Message | null; lastMessageAt?: string | null;
   notificationEnabled?: boolean; mutedUntil?: string | null;
+  /** What you are in this conversation — MEMBER or GROUP_ADMIN. */
+  myRole?: string | null;
   /** Messages somebody else sent since you last read this conversation. */
   unreadCount?: number;
 };
@@ -62,6 +70,8 @@ export default function ChatPage() {
   const [online, setOnline] = useState<string[]>([]);
   const [contacts, setContacts] = useState<{ online: Contact[]; offline: Contact[] }>({ online: [], offline: [] });
   const [contactsErr, setContactsErr] = useState('');
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [addQuery, setAddQuery] = useState('');
   const lastTypingSent = useRef(0);
   const [peopleQuery, setPeopleQuery] = useState('');
   const [people, setPeople] = useState<Person[]>([]);
@@ -178,6 +188,19 @@ export default function ChatPage() {
       .slice(0, 8);
   }, [query, contacts, conversations]);
 
+  /** Whether you run this group — the controls that change it are yours only if you do. */
+  const iAmGroupAdmin = !!active && active.type === 'GROUP' && active.myRole === 'GROUP_ADMIN';
+  /** Colleagues who are not in this group yet, matching what is typed in the drawer. */
+  const addable = useMemo(() => {
+    const q = addQuery.trim().toLowerCase();
+    if (q.length < 2 || !active) return [] as Contact[];
+    const inside = new Set(active.members.map((m) => m.id));
+    return [...contacts.online, ...contacts.offline]
+      .filter((p) => !inside.has(p.id))
+      .filter((p) => `${p.name} ${p.nickname ?? ''} ${p.email}`.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [addQuery, contacts, active]);
+
   const typingNames = useMemo(
     () => Object.values(typing).filter((t) => t.until > Date.now()).map((t) => t.name).filter(Boolean),
     [typing],
@@ -245,6 +268,50 @@ export default function ChatPage() {
       await loadMessages(); await loadConversations();
     } catch (e) { setError(errMsg(e)); }
     finally { setBusy(false); }
+  };
+
+  /**
+   * Managing a group from the screen.
+   *
+   * The API could add a member, remove one, hand over admin and let somebody leave since the day
+   * it was written. None of it had a control: a group could be created and then never changed,
+   * and the rule that the last admin may not leave had no way out on screen — the way out is
+   * making somebody else an admin, which nothing offered.
+   */
+  const groupAction = async (fn: () => Promise<unknown>, done: string) => {
+    if (busy) return;
+    setBusy(true); setError('');
+    try { await fn(); toast.success(done); await loadConversations(); }
+    catch (e) { toast.error(errMsg(e)); }
+    finally { setBusy(false); }
+  };
+
+  const addToGroup = (ids: string[]) => groupAction(
+    () => api.post(`/chat/conversations/${selectedId}/members`, { memberIds: ids }),
+    ids.length === 1 ? 'Added to the group' : `${ids.length} people added`,
+  );
+
+  const setRole = (memberId: string, role: string) => groupAction(
+    () => api.patch(`/chat/conversations/${selectedId}/members/${memberId}/role`, { role }),
+    role === 'GROUP_ADMIN' ? 'They can run the group now' : 'They are an ordinary member now',
+  );
+
+  const removeFromGroup = async (member: Person) => {
+    const leaving = member.id === user?.id;
+    const ok = await confirmAction({
+      title: leaving ? 'Leave this group?' : `Remove ${member.name}?`,
+      message: leaving
+        ? 'You will stop receiving its messages. Somebody in the group can add you back.'
+        : 'They stop receiving its messages. You can add them back later.',
+      confirmLabel: leaving ? 'Leave' : 'Remove',
+      destructive: true,
+    });
+    if (!ok) return;
+    await groupAction(
+      () => api.delete(`/chat/conversations/${selectedId}/members/${member.id}`),
+      leaving ? 'You have left the group' : `${member.name} was removed`,
+    );
+    if (leaving) { setMembersOpen(false); setSelectedId(null); navigate('/chat'); }
   };
 
   /** Correct your own message, for as long as you could have deleted it. */
@@ -480,6 +547,11 @@ export default function ChatPage() {
             </Box>
             {/* The member's own switch, separate from the administrator's. Silencing one
                 conversation is not the same decision as silencing chat for the company. */}
+            {active.type === 'GROUP' && (
+              <Tooltip title="Members of this group">
+                <IconButton onClick={() => { setMembersOpen(true); setAddQuery(''); }}><GroupsRoundedIcon /></IconButton>
+              </Tooltip>
+            )}
             <Tooltip title={muted ? 'Notifications are off for this conversation' : 'Mute this conversation'}>
               <IconButton onClick={() => void toggleMute()} disabled={busy} color={muted ? 'default' : 'primary'}>
                 {muted ? <NotificationsOffRoundedIcon /> : <NotificationsActiveRoundedIcon />}
@@ -569,6 +641,81 @@ export default function ChatPage() {
         )}
       </Paper>
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ position: 'fixed', bottom: 24, right: 24, zIndex: 1500 }}>{error}</Alert>}
+
+      {/*
+        Who is in this group, and the controls that go with it. Everything here already existed in
+        the API and had no way to be reached: a group could be created and then never changed.
+      */}
+      <Drawer anchor="right" open={membersOpen && !!active} onClose={() => setMembersOpen(false)}
+        PaperProps={{ sx: { width: { xs: '100%', sm: 380 }, p: 2 } }}>
+        <Stack direction="row" alignItems="center" spacing={1} mb={1}>
+          <Typography variant="h6" fontWeight={800} sx={{ flex: 1 }}>{active ? titleFor(active) : ''}</Typography>
+          <IconButton onClick={() => setMembersOpen(false)}><CloseRoundedIcon /></IconButton>
+        </Stack>
+        <Typography variant="caption" color="text.secondary">
+          {active?.members.length} member(s){iAmGroupAdmin ? ' · you run this group' : ''}
+        </Typography>
+
+        <List dense sx={{ mt: 1 }}>
+          {(active?.members ?? []).map((m) => {
+            const isMe = m.id === user?.id;
+            const isAdmin = m.role === 'GROUP_ADMIN';
+            return (
+              <ListItem key={m.id} disableGutters
+                secondaryAction={(iAmGroupAdmin || isMe) && (
+                  <Stack direction="row" spacing={.5}>
+                    {iAmGroupAdmin && !isMe && (
+                      <Tooltip title={isAdmin ? 'Make an ordinary member' : 'Make an admin'}>
+                        <IconButton size="small" disabled={busy}
+                          onClick={() => void setRole(m.id, isAdmin ? 'MEMBER' : 'GROUP_ADMIN')}>
+                          {isAdmin ? <StarRoundedIcon fontSize="small" color="warning" /> : <StarBorderRoundedIcon fontSize="small" />}
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                    <Tooltip title={isMe ? 'Leave this group' : 'Remove from the group'}>
+                      <IconButton size="small" disabled={busy} onClick={() => void removeFromGroup(m)}>
+                        <PersonRemoveRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  </Stack>
+                )}
+              >
+                <ListItemAvatar>
+                  <Badge color="success" variant="dot" overlap="circular" anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                    invisible={isMe || !online.includes(m.id)}>
+                    <Avatar src={m.photoUrl ?? undefined}>{initials(m.name)}</Avatar>
+                  </Badge>
+                </ListItemAvatar>
+                <ListItemText
+                  primary={<Typography fontWeight={600}>{m.name}{isMe ? ' (you)' : ''}</Typography>}
+                  secondary={isAdmin
+                    ? <Typography variant="caption" color="warning.main" fontWeight={700}>Group admin</Typography>
+                    : <Typography variant="caption" color="text.secondary">{m.email}</Typography>}
+                />
+              </ListItem>
+            );
+          })}
+        </List>
+
+        {iAmGroupAdmin && <>
+          <Divider sx={{ my: 1 }} />
+          <Typography variant="overline" color="text.secondary">Add somebody</Typography>
+          <TextField size="small" fullWidth placeholder="Find a colleague" value={addQuery}
+            onChange={(e) => setAddQuery(e.target.value)} sx={{ mt: .5 }}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
+          <List dense>
+            {addable.map((p) => (
+              <ListItemButton key={p.id} disabled={busy} onClick={() => void addToGroup([p.id])} sx={{ borderRadius: 2 }}>
+                <ListItemAvatar><Avatar src={p.photoUrl ?? undefined}>{initials(p.name)}</Avatar></ListItemAvatar>
+                <ListItemText primary={p.name} secondary={p.position || p.email} />
+              </ListItemButton>
+            ))}
+            {addQuery.trim().length >= 2 && addable.length === 0 && (
+              <Typography variant="caption" color="text.secondary" sx={{ px: 2 }}>Nobody left to add by that name.</Typography>
+            )}
+          </List>
+        </>}
+      </Drawer>
     </Box>
   );
 }

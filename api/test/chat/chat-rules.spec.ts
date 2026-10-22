@@ -538,6 +538,49 @@ describe('starting a one-to-one chat is possible from the screen', () => {
     expect(page).toMatch(/src=\{h\.sender\?\.photoUrl \?\? undefined\}/);
   });
 
+  /**
+   * Managing a group, from the screen.
+   *
+   * Adding a member, removing one, handing over admin and leaving all worked in the API from the
+   * day they were written and none of them had a control. A group could be created and then never
+   * changed — and the rule that the last admin may not leave had no way out on screen, because the
+   * way out is making somebody else an admin and nothing offered it.
+   */
+  it('the group members drawer exists and is reachable from the conversation', () => {
+    expect(page).toMatch(/setMembersOpen\(true\)/);
+    expect(page).toMatch(/<Drawer anchor="right" open=\{membersOpen/);
+  });
+
+  it('every endpoint that manages a group has a control', () => {
+    expect(page).toMatch(/api\.post\(`\/chat\/conversations\/\$\{selectedId\}\/members`/);
+    expect(page).toMatch(/api\.delete\(`\/chat\/conversations\/\$\{selectedId\}\/members\/\$\{member\.id\}`/);
+    expect(page).toMatch(/api\.patch\(`\/chat\/conversations\/\$\{selectedId\}\/members\/\$\{memberId\}\/role`/);
+  });
+
+  it('only a group admin is offered the controls that change the group', () => {
+    expect(page).toMatch(/const iAmGroupAdmin = .*active\.myRole === 'GROUP_ADMIN'/);
+    expect(page).toMatch(/\{iAmGroupAdmin && !isMe &&/);      // hand over admin
+    expect(page).toMatch(/\{iAmGroupAdmin && <>/);            // add somebody
+  });
+
+  it('anybody may leave, which is not the same control as removing somebody', () => {
+    expect(page).toMatch(/\(iAmGroupAdmin \|\| isMe\) &&/);
+    expect(page).toMatch(/leaving \? 'Leave this group\?'/);
+  });
+
+  it('leaving closes the conversation instead of leaving you looking at one you are not in', () => {
+    expect(page).toMatch(/if \(leaving\) \{ setMembersOpen\(false\); setSelectedId\(null\); navigate\('\/chat'\); \}/);
+  });
+
+  it('the roles come with the members, or the screen cannot tell who runs the group', () => {
+    expect(service).toMatch(/members: m\.conversation\.members\.map\(\(x\) => \(\{ \.\.\.x\.user, role: x\.role \}\)\)/);
+    expect(service).toMatch(/myRole: m\.role/);
+  });
+
+  it('somebody already in the group is not offered to be added again', () => {
+    expect(page).toMatch(/const inside = new Set\(active\.members\.map/);
+  });
+
   it('the search box says what it searches', () => {
     // the old one named conversations and employees, and searched neither
     expect(page).toMatch(/placeholder="Search people or messages"/);
