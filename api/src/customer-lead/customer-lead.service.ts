@@ -10,6 +10,7 @@ import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-s
 import { WorkflowService } from '../automation/automation.service';
 import { describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
+import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { TagService } from '../tag/tag.service';
 
 const DAY = 86400000;
@@ -172,7 +173,13 @@ export class CustomerLeadService {
 
     // แสดงเฉพาะข้อมูลใช้งานจริง — ข้อมูล import (legacy) อยู่ที่หน้า /venio
     (where as any).dataScope = { not: 'legacy' };
-    let rows: any[] = await this.prisma.customerLead.findMany({ where, take: 3000 });
+    // Capped, and it says so. `total` below is counted from these rows after the segment filter,
+    // so a silent cut showed a wrong total and a wrong number of pages with nothing to hint at it.
+    const read = applyCap(
+      await this.prisma.customerLead.findMany({ where, take: cappedTake(LIST_CAP.leads) }),
+      LIST_CAP.leads,
+    );
+    let rows: any[] = read.rows;
 
     // resolve owner name จาก ownerIds → ชื่อพนักงาน (lead ที่ assign ผ่าน ownerIds จะได้โชว์ owner)
     const leadOwnerIds = [...new Set(rows.flatMap((r) => (r.ownerIds ?? []) as string[]))];
@@ -303,7 +310,8 @@ export class CustomerLeadService {
     }
     const withPhotos = items.map((r: { id: string }) => ({ ...r, photoCount: photoCounts.get(r.id) ?? 0 }));
 
-    return { total, page, limit, counts, items: withPhotos };
+    // `truncated` means there is at least one more lead than `total` counts — never how many.
+    return { total, page, limit, counts, items: withPhotos, truncated: read.truncated, cap: LIST_CAP.leads };
   }
 
   async get(id: string, user?: EditUser) {

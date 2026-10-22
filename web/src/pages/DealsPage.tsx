@@ -37,6 +37,7 @@ import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableC
 import { sortReportRows, nextSort, REPORT_COLUMN_ORDER, type ReportSort, type ReportSortKey, type ReportColumnKey } from '../utils/reportSort';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import TagChip from '../components/TagChip';
+import TruncatedNotice from '../components/TruncatedNotice';
 import { useTagVocabulary } from '../hooks/useTags';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { api, errMsg, refusalMsg } from '../api/client';
@@ -106,6 +107,9 @@ type Column = {
 type Board = {
   columns: Column[]; orphans: Deal[];
   totals: { count: number; units: number; value: number; rentalValue: number; rentalDeals: number };
+  /** The board reads at most `cap` deals. True = there are more, so `totals` is not the whole pipeline. */
+  truncated?: boolean;
+  cap?: number;
 };
 type DealsMeta = {
   owners: { id: string; name: string; role?: string }[];
@@ -398,6 +402,10 @@ export default function DealsPage() {
         {isManager && <Tooltip title="Stage settings"><IconButton aria-label="Stage settings" onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>}
         {isManager && <Tooltip title="Import Deals from Venio"><IconButton aria-label="Import Deals from Venio" onClick={() => setVenioOpen(true)}><CloudSyncIcon /></IconButton></Tooltip>}
       </Stack>
+
+      {/* The board reads at most `cap` deals and sums THOSE into the chip above, so a cut list
+          would understate the pipeline with nothing on screen to say so. */}
+      {board?.truncated && <TruncatedNotice cap={board.cap ?? 2000} what="deals" />}
 
       {/* Smart filter chips (#4): one-tap presets + removable active filters. Works on mobile,
           where the filter sidebar below is hidden. */}
@@ -2025,6 +2033,9 @@ type ReportResp = {
   salesRows: SalesRow[];
   totals: { customers: number; holding: number; reservation: number; open: number; followUp1: number; followUp2: number; followUp3: number; followUp4: number; missed: number; closedDeals: number; cancelled: number };
   dealCount: number;
+  /** The report sums at most `cap` deals. True = there are more, so the totals are not the whole set. */
+  truncated?: boolean;
+  cap?: number;
 };
 
 const REPORT_COL_LABELS: Record<ReportColumnKey, string> = {
@@ -2135,6 +2146,8 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
         </Stack>
       </DialogTitle>
       <DialogContent dividers sx={{ overflowX: 'auto' }}>
+        {/* The report sums at most `cap` deals, so a cut read understated every column */}
+        {data?.truncated && <TruncatedNotice cap={data.cap ?? 5000} what="deals" />}
         {err && data && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
         {err && !data && <LoadError what="the report" error={err} onRetry={load} />}
         {!data && !err && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}

@@ -17,6 +17,7 @@ import AddIcon from '@mui/icons-material/Add';
 import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import CustomerFormDialog from '../components/CustomerFormDialog';
 import TagChip from '../components/TagChip';
+import TruncatedNotice from '../components/TruncatedNotice';
 import { useTagVocabulary } from '../hooks/useTags';
 import { useAuth } from '../auth/AuthContext';
 import SearchIcon from '@mui/icons-material/Search';
@@ -51,7 +52,11 @@ interface Row {
   /** Photo Evidence on this customer — shown so Sales can see at a glance whether photos were uploaded */
   photoCount?: number;
 }
-interface ListResp { total: number; page: number; limit: number; counts: Record<string, number>; items: Row[] }
+interface ListResp {
+  total: number; page: number; limit: number; counts: Record<string, number>; items: Row[];
+  /** The list reads at most `cap` leads. True = there are more, so `total` is not the whole set. */
+  truncated?: boolean; cap?: number;
+}
 
 const PRIMARY = [{ k: 'all', l: 'All' }, { k: 'lead', l: 'Lead' }, { k: 'prospect', l: 'Prospect' }, { k: 'customer', l: 'Customer' }, { k: 'agency', l: 'Agency' }];
 const SEGMENTS = [
@@ -417,11 +422,17 @@ export default function CustomerManagementPage() {
             </Select>
           </FormControl>
           <ColumnChooser cols={cols} setCols={setCols} />
-          <Typography variant="caption" color="text.secondary">{data?.total ?? 0} records</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {data?.total ?? 0}{data?.truncated ? '+' : ''} records
+          </Typography>
         </Stack>
       </Paper>
       </ResponsiveFilters>
       </Box>
+
+      {/* The list reads at most `cap` leads, and `total` plus the page count are worked out from
+          those rows — so a cut list reported a wrong total with nothing on screen to say so. */}
+      {data?.truncated && <TruncatedNotice cap={data.cap ?? 3000} what="leads" />}
 
 
       {/*
