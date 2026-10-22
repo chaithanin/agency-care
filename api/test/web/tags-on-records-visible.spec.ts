@@ -102,16 +102,22 @@ describe('searching by tag reaches every page', () => {
   });
 
   it('the deal search does the same, per word', () => {
-    // `board()`, not the other search further down the file — hence the offset
-    const board = DEALS_SVC.indexOf('async board(');
-    const block = DEALS_SVC.slice(DEALS_SVC.indexOf('if (f.q) {', board), DEALS_SVC.indexOf('const now = new Date();', board));
+    // one definition of "search a deal", shared by the board and Closed Deals
+    const block = DEALS_SVC.slice(DEALS_SVC.indexOf('private async searchTerms('), DEALS_SVC.indexOf('private async leadIdsByEmail('));
     expect(block).toMatch(/searchLabels\(t, 'deal'\)/);
-    expect(block).toMatch(/labels: \{ hasSome: tagHits\[i\] \}/);
+    expect(block).toMatch(/labels: \{ hasSome: tagHits \}/);
+  });
+
+  it('and both searches use it, so a deal findable on one screen is findable on the other', () => {
+    const board = DEALS_SVC.indexOf('async board(');
+    expect(DEALS_SVC.slice(board, DEALS_SVC.indexOf('const now = new Date();', board))).toMatch(/await this\.searchTerms\(f\.q\)/);
+    const closed = DEALS_SVC.indexOf('async closedDeals(');
+    expect(DEALS_SVC.slice(closed)).toMatch(/AND: await this\.searchTerms\(f\.q\)/);
   });
 
   it('neither adds an empty tag clause for a term that names no tag', () => {
     expect(LEAD_SVC).toMatch(/tagHits\.length \? \[\{ tags: \{ hasSome: tagHits \} \}\] : \[\]/);
-    expect(DEALS_SVC).toMatch(/tagHits\[i\]\.length \? \[\{ labels: \{ hasSome: tagHits\[i\] \} \}\] : \[\]/);
+    expect(DEALS_SVC).toMatch(/tagHits\.length \? \[\{ labels: \{ hasSome: tagHits \} \}\] : \[\]/);
   });
 
   it('the search box says a tag is one of the things it searches', () => {
