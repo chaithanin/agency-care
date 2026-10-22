@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { ReadTally } from '../common/partial-read';
 import { bucketForStage, RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { KANBAN_STAGES } from '../common/kanban-stages';
 import {
@@ -73,6 +74,7 @@ export type Crm360Filters = {
  */
 @Injectable()
 export class Crm360Service {
+  private readonly logger = new Logger(Crm360Service.name);
   constructor(private prisma: PrismaService) {}
 
   private topN<T>(entries: [string, number][], n: number): [string, number][] {
@@ -80,6 +82,11 @@ export class Crm360Service {
   }
 
   async daily(user: RequestUser, f: Crm360Filters) {
+    // Every read below is allowed to fail without blanking a dashboard somebody is reading —
+    // but it is recorded, so the response can say the figures are short. They used to fail
+    // into an empty list, which became a zero on screen and in the PDF and CSV exports, under
+    // a page header that says every figure on it is live.
+    const reads = new ReadTally(this.logger, 'CRM 360');
     void user; // manager-level dashboard; RBAC scoping can be added with the report endpoints later
     const iso = (d: Date) => d.toISOString().slice(0, 10);
     // "All time" (explicit preset) → unbounded window over all history. Otherwise default to today.
@@ -93,7 +100,7 @@ export class Crm360Service {
     // team filter → resolve the set of User ids in that team (bookings/visits store User ids in saleId)
     let teamUserIds: Set<string> | null = null;
     if (f.teamId) {
-      const emps = await this.prisma.employee.findMany({ where: { teamId: f.teamId }, select: { userId: true } }).catch(() => [] as { userId: string | null }[]);
+      const emps = await this.prisma.employee.findMany({ where: { teamId: f.teamId }, select: { userId: true } }).catch(reads.emptyOn("the team's members"));
       teamUserIds = new Set(emps.map((e) => e.userId).filter(Boolean) as string[]);
     }
 
@@ -105,7 +112,7 @@ export class Crm360Service {
       where: ovWhere,
       select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true, appointmentId: true, meetingMode: true, location: true },
       take: 5000,
-    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null; newAgencyName: string | null; visitAt: Date; status: string; interestedProjects: string[]; interestedQuota: string | null; appointmentId: string | null; meetingMode: string | null; location: string }[]);
+    }).catch(reads.emptyOn('office visits'));
 
     // resolve names for every assignee (primary saleId + all multi-assignee saleIds) so the Agency Branch
     // PIC column can list co-sales, not just the primary handler.
@@ -208,15 +215,10 @@ export class Crm360Service {
         dealType: true, rentMonthly: true, rentMonths: true,
       },
       take: 5000,
-    }).catch(() => [] as {
-      id: string; status: string; agencyId: string | null; agentName: string | null; customerName: string | null;
-      projectName: string | null; interestedProjects: string[]; unit: string | null; sellingPrice: number | null; discount: number | null;
-      saleId: string | null; unitCount: number | null; quotaCategory: string | null; leadId: string | null; customerSource: string | null;
-      dealType: string; rentMonthly: number | null; rentMonths: number | null;
-    }[]);
+    }).catch(reads.emptyOn('deals'));
     void bookings; // (typed above; reassigned only if further narrowing is added)
 
-    const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } }).catch(() => [] as { key: string; isWon: boolean; isLost: boolean }[]);
+    const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } }).catch(reads.emptyOn('the deal stages'));
     const openKeys = openStageKeys(stages);
 
     // pipeline $ stays booking-based (it's a value metric); holding/reservation/online-lead-stage below
@@ -244,11 +246,11 @@ export class Crm360Service {
     if (f.agencyId) leadWhere.agencyId = f.agencyId;
     const scopeEmpIds: string[] = [];
     if (f.ownerId) {
-      const oe = await this.prisma.employee.findFirst({ where: { userId: f.ownerId }, select: { id: true } }).catch(() => null);
+      const oe = await this.prisma.employee.findFirst({ where: { userId: f.ownerId }, select: { id: true } }).catch(reads.nullOn("the salesperson's record"));
       scopeEmpIds.push(...(oe ? [oe.id, f.ownerId] : [f.ownerId]));
     }
     if (f.teamId) {
-      const te = await this.prisma.employee.findMany({ where: { teamId: f.teamId }, select: { id: true } }).catch(() => [] as { id: string }[]);
+      const te = await this.prisma.employee.findMany({ where: { teamId: f.teamId }, select: { id: true } }).catch(reads.emptyOn("the team's members"));
       scopeEmpIds.push(...te.map((e) => e.id));
     }
     if (scopeEmpIds.length) leadWhere.ownerIds = { hasSome: scopeEmpIds };
@@ -257,13 +259,13 @@ export class Crm360Service {
       where: leadWhere,
       select: { id: true, name: true, agencyId: true, agencyName: true, leadType: true, reportStatus: true, dealStages: true, dealValue: true },
       take: 20000,
-    }).catch(() => [] as { id: string; name: string; agencyId: string | null; agencyName: string | null; leadType: string | null; reportStatus: string | null; dealStages: string[]; dealValue: number | null }[]);
+    }).catch(reads.emptyOn('customers'));
     const snapLeadIds = snapLeads.map((l) => l.id);
     const snapBk = snapLeadIds.length ? await this.prisma.booking.findMany({
       where: { leadId: { in: snapLeadIds }, deletedAt: null },
       select: { leadId: true, status: true, subStatus: true, projectName: true, interestedProjects: true, unit: true, sellingPrice: true, discount: true, customerName: true, agentName: true },
       orderBy: { stageChangedAt: 'desc' },
-    }).catch(() => [] as { leadId: string | null; status: string; subStatus: string | null; projectName: string | null; interestedProjects: string[]; unit: string | null; sellingPrice: number | null; discount: number | null; customerName: string | null; agentName: string | null }[]) : [];
+    }).catch(reads.emptyOn('the deals of those customers')) : [];
     const bkByLead = new Map<string, (typeof snapBk)[number]>();
     for (const b of snapBk) { if (b.leadId && !bkByLead.has(b.leadId)) bkByLead.set(b.leadId, b); } // latest deal per lead (orderBy desc)
     const wonKeys = new Set(stages.filter((s) => s.isWon).map((s) => s.key));
@@ -528,6 +530,9 @@ export class Crm360Service {
 
     return {
       range: { from: fromStr, to: toStr, all: allTime },
+      // `incomplete` means at least one source read failed, so every figure derived from it is
+      // short. `missing` names those parts the way the page names them.
+      ...reads.status,
       kpis: {
         totalVisitors,
         agencyVisitors,
