@@ -154,9 +154,11 @@ describe('FR09 · the wiring', () => {
   });
 
   it('checks the caller may see the lead before answering', () => {
+    // Still gated — through the customer-record rule since 2026-10-26, which is the same check plus
+    // the people working one of that customer's deals. They can already read this in the deal.
     const svc = SRC('customer-lead', 'customer-lead.service.ts');
     const i = svc.indexOf('async projectsShown(');
-    expect(svc.slice(i, i + 200)).toContain('assertLeadAccess');
+    expect(svc.slice(i, i + 200)).toContain('assertCustomerRecordAccess');
   });
 
   it('is reachable, and under the lead it belongs to', () => {
