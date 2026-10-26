@@ -108,6 +108,20 @@ export class ReportController {
    * Open to `sales` as well, unlike the dashboards above — a salesperson sees these same three
    * figures on their own pages, and the endpoint carries no per-person breakdown to leak.
    */
+  /**
+   * Who brings customers and who sells, per agency — the two columns the agencies list gained.
+   *
+   * Same roles as the strip: a salesperson works this list every day, and the response carries no
+   * per-person figures, only per-agency ones they can already see on each agency's own page.
+   */
+  @Roles('admin', 'closer', 'manager', 'sales')
+  @Get('agency-contribution')
+  agencyContribution(@Query('from') from?: string, @Query('to') to?: string) {
+    const today = bangkokToday();
+    const firstOfMonth = today.slice(0, 8) + '01';
+    return this.service.agencyContribution(dayStringOr(from, firstOfMonth), dayStringOr(to, today));
+  }
+
   @Roles('admin', 'closer', 'manager', 'sales')
   @Get('period-snapshot')
   periodSnapshot(@Query('from') from?: string, @Query('to') to?: string) {

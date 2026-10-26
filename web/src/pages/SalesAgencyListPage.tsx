@@ -17,6 +17,7 @@ import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import TablePager from '../components/TablePager';
 import { usePagination } from '../hooks/usePagination';
 import { statusColor, statusLabel } from '../utils/status';
+import { formatMoneyShort } from '../utils/format';
 import { exportAgencyListPdf } from '../utils/exportAgencyPdf';
 import AddAgencyDialog from '../components/AddAgencyDialog';
 
@@ -47,7 +48,41 @@ interface Agency {
   tags?: string;
 }
 
-type SortKey = 'code' | 'name';
+/**
+ * Who brings customers and who sells, per agency, over a period (owner, 2026-10-26).
+ *
+ * This list was master data only — name, code, zone, grade — so the two questions a manager
+ * actually opens it with could not be asked of it at all. The figures come from
+ * `/reports/agency-activity`, which reads the CRM 360 rule for a customer brought and the Closed
+ * Deals rule for a sale, so this page cannot disagree with either.
+ */
+interface Activity {
+  agencyId: string;
+  customersBrought: number;
+  visits: number;
+  dealsClosed: number;
+  closedValue: number;
+  closedUnits: number;
+  lastVisitAt: string | null;
+}
+
+const EMPTY_ACTIVITY: Omit<Activity, 'agencyId'> = {
+  customersBrought: 0, visits: 0, dealsClosed: 0, closedValue: 0, closedUnits: 0, lastVisitAt: null,
+};
+
+/** What a reader is looking for when they open this list to find somebody. */
+const ACTIVITY_FILTERS: { value: string; label: string }[] = [
+  { value: 'brings', label: 'Brings customers' },
+  { value: 'sells', label: 'Sells' },
+  { value: 'both', label: 'Brings AND sells' },
+  { value: 'quiet', label: 'Neither this period' },
+];
+
+type SortKey = 'code' | 'name' | 'customersBrought' | 'dealsClosed' | 'closedValue';
+
+/** This month to today, the same default window the reports use. */
+const todayStr = () => new Date().toLocaleDateString('sv-SE');
+const firstOfMonthStr = () => `${todayStr().slice(0, 7)}-01`;
 
 // Office presence categorisation (from Agency.officeType). null = not yet set.
 const OFFICE_FILTERS: { value: string; label: string }[] = [
@@ -80,6 +115,12 @@ export default function SalesAgencyListPage() {
 
   const [editFor, setEditFor] = useState<Agency | null>(null);
 
+  // Activity — "who brings customers, who sells", over the chosen period.
+  const [actFrom, setActFrom] = useState(firstOfMonthStr());
+  const [actTo, setActTo] = useState(todayStr());
+  const [activity, setActivity] = useState<Record<string, Activity>>({});
+  const [activityFilter, setActivityFilter] = useState('');
+
   const load = () => {
     setLoading(true); setErr('');
     api.get<Agency[]>('/agencies')
@@ -89,13 +130,35 @@ export default function SalesAgencyListPage() {
   };
   useEffect(() => { load(); }, []);
 
+  /**
+   * Loaded separately from the list on purpose: the list is this page's job and must draw even if
+   * the activity read fails. A failure leaves the columns empty rather than blanking the page, and
+   * an empty column is honest here — an agency with no row simply did nothing in the period.
+   */
+  useEffect(() => {
+    let alive = true;
+    api.get<{ rows: Activity[] }>('/reports/agency-contribution', { params: { from: actFrom, to: actTo } })
+      .then((r) => {
+        if (!alive) return;
+        const byId: Record<string, Activity> = {};
+        for (const row of r.data?.rows ?? []) byId[row.agencyId] = row;
+        setActivity(byId);
+      })
+      .catch(() => { if (alive) setActivity({}); });
+    return () => { alive = false; };
+  }, [actFrom, actTo]);
+
+  const act = (id: string) => activity[id] ?? EMPTY_ACTIVITY;
+
   // Filter dropdown options — derived from the salesperson's own (already-scoped) agencies.
   const statusOpts = useMemo(() => [...new Set(rows.map((r) => r.status).filter(Boolean))].sort() as string[], [rows]);
   const gradeOpts = useMemo(() => [...new Set(rows.map((r) => r.gradeRelationship).filter(Boolean))].sort() as string[], [rows]);
   const classOpts = useMemo(() => [...new Set(rows.map((r) => r.classification).filter(Boolean))].sort() as string[], [rows]);
 
-  const hasFilter = !!(q || status || office || grade || classification);
-  const clearFilters = () => { setQ(''); setStatus(''); setOffice(''); setGrade(''); setClassification(''); };
+  const hasFilter = !!(q || status || office || grade || classification || activityFilter);
+  const clearFilters = () => {
+    setQ(''); setStatus(''); setOffice(''); setGrade(''); setClassification(''); setActivityFilter('');
+  };
 
   const filtered = useMemo(() => {
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -104,22 +167,45 @@ export default function SalesAgencyListPage() {
       if (office) { if (office === '__none__') { if (a.officeType) return false; } else if (a.officeType !== office) return false; }
       if (grade && a.gradeRelationship !== grade) return false;
       if (classification && a.classification !== classification) return false;
+      if (activityFilter) {
+        const r = act(a.id);
+        const brings = r.customersBrought > 0;
+        const sells = r.dealsClosed > 0;
+        if (activityFilter === 'brings' && !brings) return false;
+        if (activityFilter === 'sells' && !sells) return false;
+        if (activityFilter === 'both' && !(brings && sells)) return false;
+        if (activityFilter === 'quiet' && (brings || sells)) return false;
+      }
       if (terms.length) {
+        const r = act(a.id);
+        // The words a reader actually types when looking for one of these: typing "brings" or
+        // "sells" finds them without reaching for the dropdown, and the counts are searchable so
+        // "0 deals" is findable too.
         const hay = [
           a.name, a.code, a.zone, a.province, a.address, a.phone, a.email,
           a.ownerName, a.managerName, a.gradeRelationship, a.gradeQuality, a.classification, a.tags,
+          r.customersBrought > 0 ? 'brings customers' : '',
+          r.dealsClosed > 0 ? 'sells closes deals' : '',
         ].filter(Boolean).join(' ').toLowerCase();
         if (!terms.every((t) => hay.includes(t))) return false;
       }
       return true;
     });
-  }, [rows, q, status, office, grade, classification]);
+  }, [rows, q, status, office, grade, classification, activityFilter, activity]);
 
   const sorted = useMemo(() => {
     const dir = sortDir === 'asc' ? 1 : -1;
+    // The activity columns are numbers and must sort as numbers — running them through
+    // localeCompare would order 10 before 9 unless `numeric` happened to catch it, and they are
+    // not on the Agency row at all, so they are read from the activity map.
+    const NUMERIC: SortKey[] = ['customersBrought', 'dealsClosed', 'closedValue'];
+    if (NUMERIC.includes(sortKey)) {
+      const n = (a: Agency) => act(a.id)[sortKey as 'customersBrought' | 'dealsClosed' | 'closedValue'];
+      return [...filtered].sort((x, y) => (n(x) - n(y)) * dir);
+    }
     return [...filtered].sort((x, y) =>
-      (x[sortKey] ?? '').localeCompare(y[sortKey] ?? '', undefined, { numeric: true, sensitivity: 'base' }) * dir);
-  }, [filtered, sortKey, sortDir]);
+      ((x[sortKey as 'code' | 'name'] ?? '')).localeCompare(y[sortKey as 'code' | 'name'] ?? '', undefined, { numeric: true, sensitivity: 'base' }) * dir);
+  }, [filtered, sortKey, sortDir, activity]);
 
   const pg = usePagination(sorted, 'sales-agency-list');
 
@@ -174,8 +260,20 @@ export default function SalesAgencyListPage() {
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }}
           />
           {/* UX-012 — on small screens these selects move into a Filters bottom sheet */}
-          <ResponsiveFilters activeCount={[status, office, grade, classification].filter(Boolean).length}
-            onClear={() => { setStatus(''); setOffice(''); setGrade(''); setClassification(''); }}>
+          <ResponsiveFilters activeCount={[status, office, grade, classification, activityFilter].filter(Boolean).length}
+            onClear={() => { setStatus(''); setOffice(''); setGrade(''); setClassification(''); setActivityFilter(''); }}>
+          <Stack direction="row" gap={1} flexWrap="wrap" sx={{ display: { xs: 'flex', md: 'contents' } }}>
+          {/* who brings customers / who sells, and over what period */}
+          <TextField select size="small" label="Activity" value={activityFilter}
+            onChange={(e) => setActivityFilter(e.target.value)} sx={{ minWidth: 165 }}>
+            <MenuItem value="">All</MenuItem>
+            {ACTIVITY_FILTERS.map((f) => <MenuItem key={f.value} value={f.value}>{f.label}</MenuItem>)}
+          </TextField>
+          <TextField size="small" type="date" label="Activity from" value={actFrom}
+            onChange={(e) => setActFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 150 }} />
+          <TextField size="small" type="date" label="to" value={actTo}
+            onChange={(e) => setActTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 140 }} />
+          </Stack>
           <Stack direction="row" gap={1} flexWrap="wrap" sx={{ display: { xs: 'flex', md: 'contents' } }}>
           {statusOpts.length > 0 && (
             <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 130 }}>
@@ -241,6 +339,8 @@ export default function SalesAgencyListPage() {
                 {a.gradeRelationship && <Chip size="small" variant="outlined" label={`Grade ${a.gradeRelationship}`} />}
                 {a.classification && <Chip size="small" variant="outlined" label={a.classification} />}
                 {a.phone && <Chip size="small" variant="outlined" label={`📞 ${a.phone}`} />}
+                {act(a.id).customersBrought > 0 && <Chip size="small" color="primary" label={`${act(a.id).customersBrought} customers`} />}
+                {act(a.id).dealsClosed > 0 && <Chip size="small" color="success" label={`${act(a.id).dealsClosed} deals · ${formatMoneyShort(act(a.id).closedValue)}`} />}
               </Stack>
             </Paper>
           ))}
@@ -273,6 +373,19 @@ export default function SalesAgencyListPage() {
                 <TableCell>Email</TableCell>
                 <TableCell>Contact Person</TableCell>
                 <TableCell>Office</TableCell>
+                {/* the two questions this list is actually opened with */}
+                <TableCell align="center" sortDirection={sortKey === 'customersBrought' ? sortDir : false}>
+                  <TableSortLabel active={sortKey === 'customersBrought'} direction={sortKey === 'customersBrought' ? sortDir : 'desc'}
+                    onClick={() => toggleSort('customersBrought')}>Customers</TableSortLabel>
+                </TableCell>
+                <TableCell align="center" sortDirection={sortKey === 'dealsClosed' ? sortDir : false}>
+                  <TableSortLabel active={sortKey === 'dealsClosed'} direction={sortKey === 'dealsClosed' ? sortDir : 'desc'}
+                    onClick={() => toggleSort('dealsClosed')}>Deals</TableSortLabel>
+                </TableCell>
+                <TableCell align="right" sortDirection={sortKey === 'closedValue' ? sortDir : false}>
+                  <TableSortLabel active={sortKey === 'closedValue'} direction={sortKey === 'closedValue' ? sortDir : 'desc'}
+                    onClick={() => toggleSort('closedValue')}>Sold</TableSortLabel>
+                </TableCell>
                 <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }} />
               </TableRow>
             </TableHead>
@@ -294,6 +407,21 @@ export default function SalesAgencyListPage() {
                     {a.officeType
                       ? <Chip size="small" color={officeChipColor(a.officeType)} label={OFFICE_LABEL[a.officeType] ?? a.officeType} />
                       : '—'}
+                  </TableCell>
+                  {/* A dash, not a 0: an agency with no activity row did nothing in the period, and
+                      a zero reads as a measured result rather than an absence. */}
+                  <TableCell align="center">
+                    {act(a.id).customersBrought > 0
+                      ? <Chip size="small" color="primary" label={act(a.id).customersBrought} />
+                      : '—'}
+                  </TableCell>
+                  <TableCell align="center">
+                    {act(a.id).dealsClosed > 0
+                      ? <Chip size="small" color="success" label={act(a.id).dealsClosed} />
+                      : '—'}
+                  </TableCell>
+                  <TableCell align="right">
+                    {act(a.id).closedValue > 0 ? formatMoneyShort(act(a.id).closedValue) : '—'}
                   </TableCell>
                   {/*
                     Added rather than put on the name: the name opens the edit dialog, which is
