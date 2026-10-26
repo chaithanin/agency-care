@@ -29,8 +29,18 @@ function makeDb(opts: { appts?: any[]; apptCount?: number } = {}) {
   } as any;
 }
 const make = (db: any) => new AppointmentController(db, {} as any, {} as any, {} as any);
+/**
+ * Positional, so it drifts silently when a parameter is inserted — and it did. `saleIds` was added
+ * between `saleId` and `category` on 2026-10-02, so every `category` case in this file had been
+ * passing its category into `saleIds` and leaving `category` undefined ever since. Nothing failed,
+ * because #ACAL1 had replaced the two flags that read `category` with the constants `true` and
+ * `false`: the constant hid the broken helper. Restoring the flags on 2026-10-26 surfaced it.
+ */
 const list = (ctrl: AppointmentController, userId: string, role: string, q: any = {}) =>
-  (ctrl as any).list(userId, role, q.limit, q.offset, q.search, q.status, q.from, q.to, q.agencyId, q.saleId, q.category);
+  (ctrl as any).list(
+    userId, role, q.limit, q.offset, q.search, q.status, q.from, q.to, q.agencyId,
+    q.saleId, q.saleIds, q.category,
+  );
 
 const SELF = 'user-self';
 const OTHER = 'user-other';
@@ -65,22 +75,32 @@ describe('#all-appointments — list() (appointments only)', () => {
   });
 
   // ── Plans are not part of this list any more (#ACAL1) ────────────────────────
+  // #ACAL1 (12 Sep) narrowed this list to appointments and these tests pinned that. The owner
+  // reversed it on 26 Oct: the Activity Calendar was empty on every tab, because the work this
+  // company records lives in visit plans and office visits, not in the Appointment table. The
+  // assertions now pin the restored behaviour — and the two flags that drive it, which #ACAL1 had
+  // replaced with the constants `true` and `false`.
   it.each([
     ['no category', {}],
     ['Visit Agency', { category: 'routine_visit' }],
     ['Call/Text', { category: 'call_appointment' }],
-    ['a plan status', { status: 'done' }],
-  ])('plans are never queried — %s', async (_label, q) => {
+  ])('plans ARE queried — %s', async (_label, q) => {
     const db = makeDb(); await list(make(db), SELF, 'manager', q);
-    expect(db.visitPlan.findMany).not.toHaveBeenCalled();
-    expect(db.visitPlan.count).not.toHaveBeenCalled();
+    expect(db.visitPlan.findMany).toHaveBeenCalled();
+    expect(db.visitPlan.count).toHaveBeenCalled();
   });
 
-  it('a Category no longer hides appointments (the list is appointments-only)', async () => {
+  it('an appointment-only status queries NO plan — no VisitPlan status can match it', async () => {
+    // `planStatusValid` is false here, which is the whole reason that flag exists
+    const db = makeDb(); await list(make(db), SELF, 'manager', { status: 'no_show' });
+    expect(db.visitPlan.findMany).not.toHaveBeenCalled();
+  });
+
+  it('a guided Category queries NO appointment — that Category means workflow rows only', async () => {
     const db = makeDb({ appts: [appt()] });
     const res: any = await list(make(db), SELF, 'manager', { category: 'routine_visit' });
-    expect(db.appointment.findMany).toHaveBeenCalled();
-    expect(res.items).toHaveLength(1);
+    expect(db.appointment.findMany).not.toHaveBeenCalled();
+    expect(res.items).toHaveLength(0);
   });
 
   it('rows are marked as appointments, with no workflow template', async () => {
