@@ -39,9 +39,17 @@ jobs:
         with:
           version: 11.7.0
 
+      # Node 22, for two independent reasons that happen to agree:
+      #   1. pnpm 11.7.0 requires Node >= 22.13. On Node 20 the pnpm binary dies inside
+      #      setup-node's cache step with "No such built-in module: node:sqlite" — which is how
+      #      this workflow failed on its first real run, before it reached a single check.
+      #   2. The Dockerfile builds and runs on node:22, so this is what production actually uses.
+      #      CI on a different major than production can pass on code that then fails to build.
+      # `engines` in package.json still says >=20 and is deliberately left alone: with a Dockerfile
+      # present, `gcloud run deploy --source .` builds from it, so that field selects nothing.
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
 
       - name: Install
