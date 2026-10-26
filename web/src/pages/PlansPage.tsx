@@ -1023,7 +1023,11 @@ export default function PlansPage() {
             {(pendingBlock?.pending ?? []).map((p) => (
               <Stack key={p.planId} direction="row" alignItems="center" spacing={1}
                 sx={{ p: 0.75, borderRadius: 1, bgcolor: 'action.hover', cursor: 'pointer', '&:hover': { bgcolor: 'action.selected' } }}
-                onClick={() => { window.location.href = `/visits/${p.planId}`; }}>
+                // Router navigation, not a full page load: `window.location.href` threw the whole
+                // app away and rebuilt it, which lost the history behind it as well as every bit
+                // of state on the page. Every other link to a visit on this page already used the
+                // router; this one did not.
+                onClick={() => navigate(`/visits/${p.planId}`)}>
                 <Typography fontSize={13} sx={{ flex: 1 }} fontWeight={600}>{p.agency}</Typography>
                 <Typography fontSize={11} color="warning.main">Missing: {p.missing.join(', ')}</Typography>
               </Stack>
