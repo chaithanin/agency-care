@@ -18,6 +18,7 @@ import HistoryIcon from '@mui/icons-material/History';
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded';
 import PercentRoundedIcon from '@mui/icons-material/PercentRounded';
 import DescriptionRoundedIcon from '@mui/icons-material/DescriptionRounded';
+import PrintRoundedIcon from '@mui/icons-material/PrintRounded';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -65,6 +66,7 @@ import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoneyShort } from '../utils/format';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import DealPrintSheet, { DEAL_PRINT_STYLE } from '../components/DealPrintSheet';
 import SubStatusDialog from '../components/SubStatusDialog';
 import DealPaymentsPanel from '../components/DealPaymentsPanel';
 import DealCommissionPanel from '../components/DealCommissionPanel';
@@ -1286,7 +1288,10 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<Record<string, any>>({});
   const [baseForm, setBaseForm] = useState<Record<string, any>>({});
-  const guard = useUnsavedGuard(!!data && JSON.stringify(form) !== JSON.stringify(baseForm));
+  // One expression, read twice: the close guard and the Print button both need to know whether the
+  // form holds edits the server has not seen.
+  const dirty = !!data && JSON.stringify(form) !== JSON.stringify(baseForm);
+  const guard = useUnsavedGuard(dirty);
   // The tag list shared with leads, for the Tags field below
   const { tags: dealTags, tagColor: dealTagColor } = useTagVocabulary('deal');
   const [leadOpts, setLeadOpts] = useState<LeadOpt[]>([]);
@@ -2080,10 +2085,55 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
               : 'Send to Booking'}
           </Button>
         )}
+        {/* Print this deal on one A4 (owner, 2026-10-26). Disabled while there are unsaved edits:
+            printing the saved deal while the form shows something else hands somebody a page that
+            disagrees with the screen, and paper outlives the tab it came from. */}
+        {d && (
+          <Tooltip title={dirty ? 'Save first — printing would show the saved deal, not your edits' : 'Print this deal on one A4 page'}>
+            <span>
+              <Button variant="outlined" startIcon={<PrintRoundedIcon fontSize="small" />}
+                onClick={() => window.print()} disabled={dirty}>
+                Print
+              </Button>
+            </span>
+          </Tooltip>
+        )}
         <Button onClick={guard(onClose)}>Close</Button>
         {d && <Button variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>}
       </DialogActions>
     </Dialog>
+    {/* The printable sheet and the stylesheet that reveals it. Rendered OUTSIDE the Dialog on
+        purpose: MUI puts a dialog in a portal with its own stacking and transforms, and a
+        `position: absolute` print layout inside one lands in the wrong place or gets clipped. */}
+    {d && (
+      <>
+        <style>{DEAL_PRINT_STYLE}</style>
+        <DealPrintSheet
+          deal={{
+            bookingNo: d.bookingNo, dealName: d.dealName, stageLabel: d.stageLabel,
+            subStatus: d.subStatus ? SUB_STATUS_LABEL[d.subStatus] : null,
+            customerName: d.customerName, customerPhone: d.customerPhone, value: d.value,
+            dealType: (d as any).dealType, saleName: d.saleName, closerName: d.closerName,
+            agency: d.agency ? { name: d.agency.name, code: d.agency.code } : null,
+            agentName: (d as any).agentName, agentPhone: (d as any).agentPhone,
+            objection: d.objection, nextFollowUpAt: d.nextFollowUpAt,
+            commissionPct: d.commissionPct, cashBonus: d.cashBonus, unitCount: d.unitCount,
+            interestedProjects: d.interestedProjects ?? [], quotaCategory: d.quotaCategory,
+            labels: d.labels ?? [], reportStatus: d.reportStatus, soldAt: d.soldAt,
+          }}
+          lead={data?.lead ? {
+            nationality: data.lead.nationality, languageTag: data.lead.languageTag,
+            qualBudget: data.lead.qualBudget, email: data.lead.email,
+          } : null}
+          report={data?.lastReport ? {
+            visitAt: data.lastReport.visitAt, byName: data.lastReport.byName,
+            result: data.lastReport.result, note: data.lastReport.note,
+            nextAction: data.lastReport.nextAction,
+          } : null}
+          printedBy={user?.name ?? '—'}
+        />
+      </>
+    )}
     {stageLost && (
       <LostReasonDialog
         stageLabel={stageLost.label}
