@@ -10,6 +10,7 @@ import {
   SALES_LIST_BASIS, bySeller, salesListRow, salesListTotals, sortSalesList,
 } from './sales-list.rules';
 import { broughtACustomer } from '../common/agency-brought';
+import { reportsFor } from '../visit/visit-attendees.rules';
 import { AGENCY_ACTIVITY_BASIS, agencyActivityRows } from './agency-activity.rules';
 import {
   PERIOD_SNAPSHOT_BASIS, PeriodSnapshot, closedTally, customerTally, holdingTally,
@@ -792,6 +793,13 @@ export class ReportService {
         employee: {
           select: { id: true, name: true, code: true, position: true, team: { select: { name: true } } },
         },
+        // the owner's 5 October rule: a visit two people attended appears in both their rows
+        attendees: {
+          select: {
+            employeeId: true,
+            employee: { select: { id: true, name: true, code: true, team: { select: { name: true } } } },
+          },
+        },
       },
     });
 
@@ -802,14 +810,25 @@ export class ReportService {
     const empMap = new Map<string, EmpRow>();
 
     for (const p of plans) {
-      const e = p.employee;
-      if (!empMap.has(e.id)) {
-        empMap.set(e.id, { id: e.id, name: e.name, code: e.code, team: (e as any).team?.name ?? null, daily: {}, total: 0, target: periodTarget });
-      }
-      const row = empMap.get(e.id)!;
       const ds = p.planDate.toISOString().slice(0, 10);
-      row.daily[ds] = (row.daily[ds] ?? 0) + 1;
-      row.total++;
+      // The plan's salesperson and everyone else who attended. This grid is a per-person record of
+      // who was out on which day, so somebody who spent the day on a colleague's visit belongs in
+      // it — they showed as having done nothing before. The daily target is per person and this is
+      // not summed into a company figure anywhere, so there is nothing here to double-count.
+      const people = [
+        { id: p.employee.id, name: p.employee.name, code: p.employee.code, team: (p.employee as any).team?.name ?? null },
+        ...(p.attendees ?? [])
+          .filter((a) => a.employee && a.employeeId !== p.employeeId)
+          .map((a) => ({ id: a.employee!.id, name: a.employee!.name, code: a.employee!.code, team: (a.employee as any).team?.name ?? null })),
+      ];
+      for (const e of people) {
+        if (!empMap.has(e.id)) {
+          empMap.set(e.id, { id: e.id, name: e.name, code: e.code, team: e.team, daily: {}, total: 0, target: periodTarget });
+        }
+        const row = empMap.get(e.id)!;
+        row.daily[ds] = (row.daily[ds] ?? 0) + 1;
+        row.total++;
+      }
     }
 
     // Include all active sales employees (even zero visits)
@@ -1046,13 +1065,20 @@ export class ReportService {
     );
     const nameByEmpId = new Map(salesEmployees.map((e) => [e.id, e.name]));
 
-    // All visit plans in period
+    // All visit plans in period.
+    //
+    // `attendees` matters: the owner decided on 5 October that a visit attended by two people stays
+    // ONE visit appearing in TWO people's reports. The rule and its helpers have existed in
+    // visit-attendees.rules.ts since then and nothing outside that file ever called them, so every
+    // per-person figure here credited only the plan's own salesperson and a manager who joined a
+    // visit showed as having done nothing.
     const plans = await this.prisma.visitPlan.findMany({
       where: { planDate: { gte, lte } },
       include: {
         employee: { select: { id: true } },
         agency: { select: { id: true, name: true } },
         report: { select: { visitType: true, newLeads: true } },
+        attendees: { select: { employeeId: true } },
       },
     });
 
@@ -1154,19 +1180,44 @@ export class ReportService {
       }])
     );
 
+    // The company's own figures are counted from DISTINCT PLANS, collected here while the
+    // per-person columns are filled. Summing the per-person columns instead would double-count
+    // every visit somebody else attended — which is the half of the owner's 5 October rule that is
+    // easy to miss: "per-person figures include what you attended; company totals count the plan
+    // once, however many people were there."
+    const companyPlans = { visits: new Set<string>(), callText: new Set<string>(), oh: new Set<string>() };
+
     for (const p of plans) {
-      const s = sellerMap.get(p.employeeId);
-      if (!s) continue;
+      // the plan's salesperson plus everyone else recorded as having attended, owner first, never
+      // listed twice — `reportsFor` is the rule, not a copy of it
+      const people = reportsFor(p.employeeId, p.attendees ?? []);
+      const credited = people.map((id) => sellerMap.get(id)).filter(Boolean);
+      if (!credited.length) continue;
+
       // #reporting-R2 — "Total Visits" / visit achievement / perf score count PHYSICAL visits only
       // (Call/Text carved out, legacy null preserved). Call/Text gets its own separate count and does
       // NOT touch the visit target/score. The Task.tag-based `calls` stream below is left untouched.
-      if (isPhysicalVisitDone(p)) s.visits++;
-      if (isCallTextDone(p)) s.callText++;
-      if (p.report?.visitType === 'agency_brings_client') {
-        s.ohCount++;
-        if (!s.agenciesBrought.includes(p.agency.name)) s.agenciesBrought.push(p.agency.name);
+      const physical = isPhysicalVisitDone(p);
+      const callText = isCallTextDone(p);
+      const brought = p.report?.visitType === 'agency_brings_client';
+      if (physical) companyPlans.visits.add(p.id);
+      if (callText) companyPlans.callText.add(p.id);
+      if (brought) companyPlans.oh.add(p.id);
+
+      for (const s of credited) {
+        if (physical) s!.visits++;
+        if (callText) s!.callText++;
+        if (brought) {
+          s!.ohCount++;
+          if (!s!.agenciesBrought.includes(p.agency.name)) s!.agenciesBrought.push(p.agency.name);
+        }
       }
-      s.leads += p.report?.newLeads ?? 0;
+
+      // New leads stay with the salesperson who recorded them, NOT with everyone who was in the
+      // room. A lead is a thing one person entered; crediting it to two people would make the
+      // company's lead count depend on how many colleagues came along.
+      const owner = sellerMap.get(p.employeeId);
+      if (owner) owner.leads += p.report?.newLeads ?? 0;
     }
 
     for (const tk of tasks) {
@@ -1240,10 +1291,14 @@ export class ReportService {
       return { ...s, visitTarget, ohTarget, callTarget, visitAch, ohAch, status, perfScore };
     });
 
-    const grandVisits = sellers.reduce((s, r) => s + r.visits, 0);
-    const grandOh = sellers.reduce((s, r) => s + r.ohCount, 0);
+    // DISTINCT PLANS, not the sum of the columns. These used to be `sellers.reduce(...)`, which was
+    // right only while a visit could belong to exactly one person; now that a visit appears in every
+    // attendee's figures, summing would report two visits where one happened. `calls` comes from
+    // Task rows, which are genuinely one per person, so it still sums.
+    const grandVisits = companyPlans.visits.size;
+    const grandOh = companyPlans.oh.size;
     const grandCalls = sellers.reduce((s, r) => s + r.calls, 0);
-    const grandCallText = sellers.reduce((s, r) => s + r.callText, 0); // #reporting-R2
+    const grandCallText = companyPlans.callText.size; // #reporting-R2
 
     return {
       from, to,
