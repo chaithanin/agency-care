@@ -315,7 +315,7 @@ export class CustomerLeadService {
   }
 
   async get(id: string, user?: EditUser) {
-    await this.assertLeadAccess(id, user);
+    await this.assertCustomerRecordAccess(id, user);
     const lead = await this.prisma.customerLead.findUnique({ where: { id } });
     if (!lead) throw new NotFoundException('Lead not found');
     // resolve ชื่อ Sales (ownerIds) / Closer (closerIds) + agency เพื่อให้หน้า detail โชว์ชื่อ + ลิงก์ได้
@@ -726,32 +726,80 @@ export class CustomerLeadService {
   }
 
   /**
-   * สิทธิ์เข้าถึง lead (อ่าน/แก้/ลบ + sub-records): เจ้าของ + คนในทีมเดียวกัน + manager ขึ้นไป
-   * ใช้ทั้งตอนดูรายละเอียดและแก้ไข เพื่อกันการเข้าถึงข้ามทีมด้วยการเดา ID
+   * สิทธิ์แก้ไข lead เอง (แก้ฟิลด์/ลบ): เจ้าของ + closer ที่ถูก assign + คนในทีมเดียวกัน + manager ขึ้นไป
+   *
+   * `closerIds` used to be left out, although the lead carries one and the app assigns closers to
+   * leads: an assigned closer could open the deal — `DealsService.assertDealAccess` reads both
+   * lists — and then be refused on everything belonging to the customer. The two rules disagreed
+   * about the same person.
    */
-  private async assertLeadAccess(id: string, user?: EditUser) {
-    if (!user) return; // internal callers (import ฯลฯ) ไม่ผูก user
+  private async canEditLead(id: string, user?: EditUser): Promise<boolean> {
+    if (!user) return true; // internal callers (import ฯลฯ) ไม่ผูก user
     const role = user.role ?? user.activeRole ?? '';
-    if (['manager', 'super_admin', 'admin'].includes(role)) return;
+    if (['manager', 'super_admin', 'admin'].includes(role)) return true;
     const lead = await this.prisma.customerLead.findUnique({
-      where: { id }, select: { ownerIds: true, teamId: true },
+      where: { id }, select: { ownerIds: true, closerIds: true, teamId: true },
     });
     if (!lead) throw new NotFoundException('Lead not found');
     const emp = await this.prisma.employee.findFirst({
       where: { userId: user.id }, select: { id: true, teamId: true },
     }).catch(() => null);
     const ownerIds = (lead.ownerIds ?? []) as string[];
-    // เจ้าของโดยตรง
-    if (emp?.id && ownerIds.includes(emp.id)) return;
-    // ทีมเดียวกัน — เทียบทั้ง team ของ lead และ team ของเจ้าของ
+    const assigned = [...ownerIds, ...((lead.closerIds ?? []) as string[])];
+    // ผู้รับผิดชอบโดยตรง (sales หรือ closer)
+    if (emp?.id && assigned.includes(emp.id)) return true;
+    // ทีมเดียวกัน — เทียบทั้ง team ของ lead และ team ของผู้รับผิดชอบ
     if (emp?.teamId) {
-      if (lead.teamId && lead.teamId === emp.teamId) return;
-      const ownerTeams = ownerIds.length
-        ? await this.prisma.employee.findMany({ where: { id: { in: ownerIds } }, select: { teamId: true } })
+      if (lead.teamId && lead.teamId === emp.teamId) return true;
+      const ownerTeams = assigned.length
+        ? await this.prisma.employee.findMany({ where: { id: { in: assigned } }, select: { teamId: true } })
         : [];
-      if (ownerTeams.some((o) => o.teamId && o.teamId === emp.teamId)) return;
+      if (ownerTeams.some((o) => o.teamId && o.teamId === emp.teamId)) return true;
     }
+    return false;
+  }
+
+  /** As above, but throws. Used where the lead itself is being changed. */
+  private async assertLeadAccess(id: string, user?: EditUser) {
+    if (await this.canEditLead(id, user)) return;
     throw new ForbiddenException('You can only edit leads owned by you or your team');
+  }
+
+  /**
+   * Is this person working one of the customer's deals?
+   *
+   * A deal names its own people — sale, closer, whoever created it — and `assertDealAccess` lets
+   * every one of them open it, read the customer's notes and photos, and work the deal. The
+   * customer's own record knew nothing about any of that: it asked only about the lead's owners and
+   * their team. So somebody who assisted on a deal could open it, read every note on it, type a new
+   * one, press Add — and be told the customer was not theirs, losing what they had typed.
+   */
+  private async worksOnLeadDeal(leadId: string, user?: EditUser): Promise<boolean> {
+    if (!user?.id) return false;
+    const deal = await this.prisma.booking.findFirst({
+      where: {
+        leadId,
+        deletedAt: null,
+        OR: [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }],
+      },
+      select: { id: true },
+    }).catch(() => null);
+    return !!deal;
+  }
+
+  /**
+   * Who may read the customer's record and add to it.
+   *
+   * Wider than editing the lead on purpose: adding a note is append-only collaboration, and anyone
+   * on one of the customer's deals can already read every note on it through the deal. Changing the
+   * lead's own fields, or deleting it, still takes `assertLeadAccess`.
+   */
+  private async assertCustomerRecordAccess(leadId: string, user?: EditUser) {
+    if (await this.canEditLead(leadId, user)) return;
+    if (await this.worksOnLeadDeal(leadId, user)) return;
+    throw new ForbiddenException(
+      'You can only open customers assigned to you or your team, or whose deal you are working on',
+    );
   }
 
   async update(id: string, dto: any, user?: EditUser) {
@@ -876,7 +924,7 @@ export class CustomerLeadService {
 
   // ── per-customer sub-records (contact/address/task/conversation/deal/...) ──
   async listRecords(customerLeadId: string, kind?: string, user?: EditUser) {
-    await this.assertLeadAccess(customerLeadId, user);
+    await this.assertCustomerRecordAccess(customerLeadId, user);
     const rows = await this.prisma.customerRecord.findMany({
       where: { customerLeadId, ...(kind ? { kind } : {}) },
       orderBy: { createdAt: 'desc' },
@@ -896,9 +944,14 @@ export class CustomerLeadService {
 
   // หา lead แม่ของ record เพื่อเช็คสิทธิ์ (record มีแต่ recordId)
   private async assertRecordAccess(recordId: string, user?: EditUser) {
-    const rec = await this.prisma.customerRecord.findUnique({ where: { id: recordId }, select: { customerLeadId: true } });
+    const rec = await this.prisma.customerRecord.findUnique({
+      where: { id: recordId }, select: { customerLeadId: true, createdById: true },
+    });
     if (!rec) throw new NotFoundException('Record not found');
-    await this.assertLeadAccess(rec.customerLeadId, user);
+    // Whoever wrote it can always correct or withdraw it. Without this, somebody allowed to add a
+    // note could not fix their own typo a second later.
+    if (user?.id && rec.createdById === user.id) return;
+    await this.assertCustomerRecordAccess(rec.customerLeadId, user);
   }
 
   /** Access-checked fetch of a photo-evidence record → returns its stored { path, type }. */
@@ -912,7 +965,7 @@ export class CustomerLeadService {
   }
 
   async createRecord(customerLeadId: string, userId: string, dto: { kind: string; data?: any; status?: string; dueDate?: string }, user?: EditUser) {
-    await this.assertLeadAccess(customerLeadId, user);
+    await this.assertCustomerRecordAccess(customerLeadId, user);
     if (dto.kind === 'conversation') await this.assertCanModifyRecord(user);
     // Follow-up date is optional for conversation minutes (free-text). If present, it feeds the lead.
     const followUp = dto.data?.followUpDate || dto.dueDate;
@@ -1018,7 +1071,7 @@ export class CustomerLeadService {
 
   // counts per kind (for tab badges on the detail page)
   async recordCounts(customerLeadId: string, user?: EditUser) {
-    await this.assertLeadAccess(customerLeadId, user);
+    await this.assertCustomerRecordAccess(customerLeadId, user);
     const grouped = await this.prisma.customerRecord.groupBy({
       by: ['kind'], where: { customerLeadId }, _count: { _all: true },
     });
@@ -1034,7 +1087,7 @@ export class CustomerLeadService {
    * or removed project should be visible, not silently dropped.
    */
   async projectsShown(customerLeadId: string, user?: EditUser) {
-    await this.assertLeadAccess(customerLeadId, user);
+    await this.assertCustomerRecordAccess(customerLeadId, user);
     const appts = await this.prisma.appointment.findMany({
       where: { leadId: customerLeadId, deletedAt: null },
       select: {
