@@ -1,0 +1,134 @@
+import {
+  NUDGE_FIRST_HOUR, NUDGE_LAST_HOUR, matchesMissingFilter, missingDealFields, nudgeBody,
+  withinNudgeHours,
+} from './deal-completeness';
+
+/**
+ * "Force seller to fill all information in the deals … every 1 hour a notification" (owner,
+ * 2026-10-26).
+ *
+ * Before this, "Missing info" on the board checked TWO fields on the customer while the label said
+ * missing info. One definition now, shared by the filter, the card badge and the hourly nudge.
+ */
+
+const complete = {
+  dealType: 'sale', customerPhone: '0812345678', leadId: 'l1', saleId: 'u1',
+  interestedProjects: ['Marina'], quotaCategory: 'Foreign Quota', unitCount: 1,
+  sellingPrice: 5_000_000, nextFollowUpAt: new Date('2026-11-01'),
+};
+const lead = { nationality: 'Russia', qualBudget: '5–8 MB' };
+const keys = (d: Parameters<typeof missingDealFields>[0], l: Parameters<typeof missingDealFields>[1]) =>
+  missingDealFields(d, l).map((m) => m.key);
+
+describe('a complete deal', () => {
+  it('is missing nothing', () => {
+    expect(missingDealFields(complete, lead)).toEqual([]);
+  });
+});
+
+describe('what is required', () => {
+  it.each([
+    ['customerPhone', { customerPhone: null }],
+    ['customerPhone', { customerPhone: '   ' }],
+    ['saleId', { saleId: null }],
+    ['interestedProjects', { interestedProjects: [] }],
+    ['quotaCategory', { quotaCategory: '' }],
+    ['unitCount', { unitCount: 0 }],
+    ['sellingPrice', { sellingPrice: null }],
+    ['nextFollowUp', { nextFollowUpAt: null }],
+  ])('%s', (key, patch) => {
+    expect(keys({ ...complete, ...patch }, lead)).toContain(key);
+  });
+
+  it('the customer fields, which live on the lead', () => {
+    expect(keys(complete, { nationality: null, qualBudget: '5–8 MB' })).toContain('nationality');
+    expect(keys(complete, { nationality: 'Russia', qualBudget: null })).toContain('budget');
+  });
+
+  it('a budget typed before the ranges existed still counts as missing', () => {
+    expect(keys(complete, { nationality: 'Russia', qualBudget: '5 MB' })).toContain('budget');
+  });
+
+  it('a deal with NO customer is missing the customer fields too, not excused from them', () => {
+    // the loophole a `lead ? check : skip` leaves open
+    const k = keys({ ...complete, leadId: null }, null);
+    expect(k).toContain('customer');
+    expect(k).toContain('nationality');
+    expect(k).toContain('budget');
+  });
+});
+
+describe('what is deliberately NOT required', () => {
+  it('an agency — a walk-in has none, and demanding one invents data', () => {
+    expect(keys(complete, lead)).not.toContain('agencyId');
+  });
+
+  it('a closer', () => {
+    expect(keys(complete, lead)).not.toContain('closerId');
+  });
+});
+
+describe('the money field follows the kind of deal', () => {
+  it('a sale needs a selling price and is not asked for rent', () => {
+    const k = keys({ ...complete, sellingPrice: null }, lead);
+    expect(k).toContain('sellingPrice');
+    expect(k).not.toContain('rentMonthly');
+  });
+
+  it('a rental needs rent and a term, and is NOT asked for a selling price', () => {
+    // otherwise a complete rental sits on the incomplete list forever
+    const rental = { ...complete, dealType: 'rental', sellingPrice: null, rentMonthly: 40_000, rentMonths: 12 };
+    expect(missingDealFields(rental, lead)).toEqual([]);
+    expect(keys({ ...rental, rentMonths: 0 }, lead)).toEqual(['rentMonths']);
+  });
+});
+
+describe('the filter', () => {
+  const missing = missingDealFields({ ...complete, customerPhone: null }, { nationality: null, qualBudget: null });
+
+  it('any matches anything blank', () => {
+    expect(matchesMissingFilter(missing, 'any')).toBe(true);
+  });
+
+  it('deal and customer separate the two sides', () => {
+    expect(matchesMissingFilter(missing, 'deal')).toBe(true);
+    expect(matchesMissingFilter(missing, 'customer')).toBe(true);
+    const onlyCustomer = missingDealFields(complete, { nationality: null, qualBudget: '5–8 MB' });
+    expect(matchesMissingFilter(onlyCustomer, 'deal')).toBe(false);
+    expect(matchesMissingFilter(onlyCustomer, 'customer')).toBe(true);
+  });
+
+  it('the two original values still work on their own', () => {
+    expect(matchesMissingFilter(missing, 'nationality')).toBe(true);
+    expect(matchesMissingFilter(missingDealFields(complete, { nationality: 'Russia', qualBudget: null }), 'nationality')).toBe(false);
+  });
+
+  it('a complete deal matches no filter at all', () => {
+    for (const f of ['any', 'deal', 'customer', 'nationality', 'budget']) {
+      expect(matchesMissingFilter([], f)).toBe(false);
+    }
+  });
+});
+
+describe('the hourly nudge keeps business hours', () => {
+  it('fires through the working day', () => {
+    for (let h = NUDGE_FIRST_HOUR; h <= NUDGE_LAST_HOUR; h++) expect(withinNudgeHours(h)).toBe(true);
+  });
+
+  it('never at night — an hourly notification at 03:00 is an alarm clock', () => {
+    for (const h of [0, 3, 6, 8, 19, 22, 23]) expect(withinNudgeHours(h)).toBe(false);
+  });
+
+  it('the message names what is blank and caps the list', () => {
+    const m = missingDealFields({ dealType: 'sale' }, null);
+    const body = nudgeBody('Sukhumvit 2BR', m);
+    expect(body).toMatch(/^Sukhumvit 2BR — still missing: /);
+    expect(body.split(',').length).toBeLessThanOrEqual(4); // three names, then "and N more"
+    expect(body).toMatch(/and \d+ more/);
+  });
+
+  it('a short list is named in full, with no "more"', () => {
+    expect(nudgeBody('D', [{ key: 'saleId', label: 'Salesperson', on: 'deal' }]))
+      .toBe('D — still missing: Salesperson');
+  });
+});

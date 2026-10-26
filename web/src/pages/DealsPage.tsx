@@ -18,6 +18,7 @@ import HistoryIcon from '@mui/icons-material/History';
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded';
 import PercentRoundedIcon from '@mui/icons-material/PercentRounded';
 import DescriptionRoundedIcon from '@mui/icons-material/DescriptionRounded';
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
@@ -97,6 +98,12 @@ type Deal = {
   // ลูกค้า (Lead) ที่ผูกกับดีลนี้
   leadId?: string | null;
   lead?: { id: string; name: string; status: string; stages: string[]; quotationStatus: string } | null;
+  /**
+   * Every field still blank on this deal, from the one definition in deal-completeness.ts — the
+   * same list the hourly reminder sends and the Missing info filter matches on. Named fields, not
+   * a count, so the card can say WHAT to fill in rather than only that something is missing.
+   */
+  missingFields?: { key: string; label: string; on: 'deal' | 'customer' }[];
 };
 type StaffOpt = { id: string; name: string; position?: string | null; phone?: string | null };
 type Column = {
@@ -124,8 +131,15 @@ type AgencyOpt = { id: string; name: string; code?: string | null };
 
 const money = (n: number) => formatMoneyShort(n);
 
+/**
+ * "Missing info" used to mean two fields on the customer while the label said "missing info".
+ * It is now every field a deal needs (owner, 2026-10-26); the old question is still here as
+ * "Customer details", because narrowing to those two is a real thing to want.
+ */
 const MISSING_LABEL: Record<string, string> = {
-  any: 'Nationality or budget',
+  any: 'Anything blank',
+  deal: 'Deal fields',
+  customer: 'Customer details',
   nationality: 'Nationality',
   budget: 'Budget range',
 };
@@ -675,6 +689,19 @@ export default function DealsPage() {
                                         {d.overdue ? 'Overdue ' : 'Next follow-up '}{fmtDate(d.nextFollowUpAt)}
                                       </Typography>
                                     </Stack>
+                                  )}
+                                  {/* What is still blank, named. A count alone ("3 missing") sends
+                                      somebody hunting; the names are what gets them filled in. */}
+                                  {(d.missingFields?.length ?? 0) > 0 && (
+                                    <Tooltip title={`Still to fill in: ${d.missingFields!.map((m) => m.label).join(', ')}`}>
+                                      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.5 }}>
+                                        <ErrorOutlineIcon sx={{ fontSize: 13, color: 'warning.main' }} />
+                                        <Typography fontSize={10.5} color="warning.main" noWrap>
+                                          {d.missingFields!.slice(0, 2).map((m) => m.label).join(', ')}
+                                          {d.missingFields!.length > 2 ? ` +${d.missingFields!.length - 2}` : ''}
+                                        </Typography>
+                                      </Stack>
+                                    </Tooltip>
                                   )}
                                 </CardContent>
                               </Card>

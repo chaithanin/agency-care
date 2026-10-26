@@ -76,8 +76,34 @@ describe('Missing info filter', () => {
     expect(ids(await make(boardDb()).board(MANAGER, { missing: 'budget' }))).toEqual(['typed', 'empty', 'nolead']);
   });
 
-  it('either: anything that still needs one or the other', async () => {
-    expect(ids(await make(boardDb()).board(MANAGER, { missing: 'any' }))).toEqual(['nonat', 'typed', 'empty', 'nolead']);
+  it('customer: anything whose CUSTOMER still needs a nationality or a budget range', async () => {
+    // this was `missing: 'any'` until 2026-10-26, when "all information" stopped meaning two
+    // fields on the customer. The question it was asking is now its own filter value.
+    expect(ids(await make(boardDb()).board(MANAGER, { missing: 'customer' }))).toEqual(['nonat', 'typed', 'empty', 'nolead']);
+  });
+
+  it('any: anything with ANY blank field, including a deal whose customer is complete', async () => {
+    // `full` has both customer fields, and is still missing a phone, a salesperson, a project, a
+    // quota and a next follow-up — which is exactly what the owner asked to be chased for.
+    expect(ids(await make(boardDb()).board(MANAGER, { missing: 'any' })))
+      .toEqual(['full', 'nonat', 'typed', 'empty', 'nolead']);
+  });
+
+  it('deal: the fields on the deal itself, not on the customer', async () => {
+    expect(ids(await make(boardDb()).board(MANAGER, { missing: 'deal' })))
+      .toEqual(['full', 'nonat', 'typed', 'empty', 'nolead']);
+  });
+
+  it('each card says WHICH fields are blank, not only that something is', async () => {
+    const b: any = await make(boardDb()).board(MANAGER, {});
+    const full = b.columns[0].deals.find((d: any) => d.id === 'full');
+    const keys = full.missingFields.map((m: any) => m.key);
+    expect(keys).toContain('customerPhone');
+    expect(keys).toContain('saleId');
+    expect(keys).toContain('nextFollowUp');
+    // its customer IS complete, so neither customer field is listed
+    expect(keys).not.toContain('nationality');
+    expect(keys).not.toContain('budget');
   });
 
   it('column and board totals count only what is shown', async () => {

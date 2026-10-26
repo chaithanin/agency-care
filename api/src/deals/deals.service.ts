@@ -19,6 +19,7 @@ import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 import { sumMoney } from '../common/money';
 import { LAST_REPORT_BASIS, pickLastReport } from './last-report';
+import { matchesMissingFilter, missingDealFields } from './deal-completeness';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { contractValueOf, dealTypeOf, splitContractValues, splitValues } from './deal-kind';
 import {
@@ -1287,19 +1288,20 @@ export class DealsService {
             quotationStatus: leadMap.get(d.leadId)!.quotationStatus,
           }
         : null,
+      // What is still blank on this deal, so the card can say WHICH fields rather than only that
+      // something is missing — the same list the hourly nudge sends and the filter matches on.
+      missingFields: missingDealFields(d as never, d.leadId ? leadMap.get(d.leadId) : null),
     });
 
     // "Missing info" filter (owner, 2026-09-29): only deals whose customer still has no nationality, or
     // no budget range — blank, or old free text that was never turned into a range. A deal with no
     // linked customer counts as missing both. Columns and totals below count only what is shown.
-    const lacks = (d: (typeof deals)[number]) => {
-      const l = d.leadId ? leadMap.get(d.leadId) : undefined;
-      return { nationality: !l?.nationality?.trim(), budget: !isBudgetBand(l?.qualBudget?.trim()) };
-    };
-    const kept = !f.missing ? deals : deals.filter((d) => {
-      const m = lacks(d);
-      return f.missing === 'nationality' ? m.nationality : f.missing === 'budget' ? m.budget : m.nationality || m.budget;
-    });
+    // ONE definition of complete, in deal-completeness.ts, shared with the card badge and the
+    // hourly nudge. This filter used to check two customer fields and nothing else while the label
+    // on screen said "Missing info" (owner, 2026-10-26).
+    const lacks = (d: (typeof deals)[number]) =>
+      missingDealFields(d as never, d.leadId ? leadMap.get(d.leadId) : null);
+    const kept = !f.missing ? deals : deals.filter((d) => matchesMissingFilter(lacks(d), f.missing!));
 
     const byStage = new Map<string, ReturnType<typeof card>[]>();
     for (const d of kept) {
