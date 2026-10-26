@@ -4525,5 +4525,17 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ON CONFLICT ("key") DO NOTHING
     `).catch(() => {});
     this.logger.log('Tag registry ready');
+
+    // When a deal first became incomplete (owner, 2026-10-26), so the hourly reminder can leave it
+    // alone for a grace period instead of buzzing the moment a field is blank.
+    //
+    // It is NOT derived from `created_at`: every legacy deal was created long ago, so a grace
+    // measured from creation would put the whole backlog past its deadline on the first run — the
+    // opposite of the point. The hourly job stamps this column itself, which means its first run
+    // writes "now" to every deal that is already incomplete and the backlog gets its three days
+    // starting from then.
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "incomplete_since" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "bookings_incomplete_since" ON "bookings"("incomplete_since")`).catch(() => {});
+    this.logger.log('Deal incomplete-since column ready');
   }
 }

@@ -1,6 +1,6 @@
 import {
-  NUDGE_FIRST_HOUR, NUDGE_LAST_HOUR, matchesMissingFilter, missingDealFields, nudgeBody,
-  withinNudgeHours,
+  INCOMPLETE_GRACE_DAYS, NUDGE_FIRST_HOUR, NUDGE_LAST_HOUR, incompleteDays, matchesMissingFilter,
+  missingDealFields, nudgeBody, nudgeDue, withinNudgeHours,
 } from './deal-completeness';
 
 /**
@@ -130,5 +130,49 @@ describe('the hourly nudge keeps business hours', () => {
   it('a short list is named in full, with no "more"', () => {
     expect(nudgeBody('D', [{ key: 'saleId', label: 'Salesperson', on: 'deal' }]))
       .toBe('D — still missing: Salesperson');
+  });
+});
+
+describe('the three-day grace, measured from when it started being incomplete', () => {
+  const now = new Date('2026-10-26T08:00:00.000Z');
+  const daysAgo = (n: number) => new Date(now.getTime() - n * 86_400_000);
+
+  it('a deal the job has not stamped yet is never chased on that same run', () => {
+    // it is incomplete because nobody has finished typing; reminding them now is how this gets muted
+    expect(nudgeDue(null, now)).toBe(false);
+    expect(nudgeDue(undefined, now)).toBe(false);
+  });
+
+  it('not due before three days', () => {
+    expect(nudgeDue(daysAgo(0), now)).toBe(false);
+    expect(nudgeDue(daysAgo(1), now)).toBe(false);
+    expect(nudgeDue(daysAgo(2.9), now)).toBe(false);
+  });
+
+  it('due at exactly three days, and after', () => {
+    expect(nudgeDue(daysAgo(3), now)).toBe(true);
+    expect(nudgeDue(daysAgo(30), now)).toBe(true);
+  });
+
+  it('a stamp in the future is not due — a clock skew must not chase anybody', () => {
+    expect(nudgeDue(new Date(now.getTime() + 86_400_000), now)).toBe(false);
+  });
+
+  it('an unparseable stamp is not due, rather than NaN turning into "chase everyone"', () => {
+    expect(nudgeDue('not a date', now)).toBe(false);
+  });
+
+  it('reads an ISO string as well as a Date, because Prisma hands back either', () => {
+    expect(nudgeDue(daysAgo(4).toISOString(), now)).toBe(true);
+  });
+
+  it('counts whole days for the message', () => {
+    expect(incompleteDays(daysAgo(3), now)).toBe(3);
+    expect(incompleteDays(daysAgo(3.9), now)).toBe(3);
+    expect(incompleteDays(daysAgo(0.5), now)).toBe(0);
+  });
+
+  it('the grace is three days, as asked', () => {
+    expect(INCOMPLETE_GRACE_DAYS).toBe(3);
   });
 });
