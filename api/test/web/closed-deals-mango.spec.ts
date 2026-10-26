@@ -24,8 +24,22 @@ const closedDeals = (() => {
 
 describe('the server side', () => {
   it('reconciles through the shared rule rather than matching inline', () => {
-    expect(closedDeals).toMatch(/reconcile\(items, mango\.rows, mango\.health\)/);
     expect(SERVICE).toMatch(/from '\.\.\/integrations\/mango-re\/deal-match\.rules'/);
+  });
+
+  it('passes a comparison window derived from the deals actually shown', () => {
+    // Without it the orphan list compares every Mango sale ever made against one page of deals, and
+    // Mango holds EVERY sale the company made — hundreds of ordinary direct sales under a heading
+    // that reads as an accusation. The first version of this guard asserted the three-argument call
+    // and therefore PASSED when the window was removed; it names the fourth argument now.
+    expect(closedDeals).toMatch(
+      /reconcile\(items, mango\.rows, mango\.health, windowOf\(items\.map\(\(i\) => i\.closedAt\)\)\)/,
+    );
+    expect(closedDeals).not.toMatch(/reconcile\(items, mango\.rows, mango\.health\)/);
+  });
+
+  it('sends the caption that says what Mango is, not only the matching basis', () => {
+    expect(closedDeals).toMatch(/onlyBasis: MANGO_ONLY_BASIS/);
   });
 
   it('reads the CACHED Mango table, never calls Mango from a page request', () => {
@@ -89,9 +103,12 @@ describe('the page', () => {
     expect(PAGE).toMatch(/matched on unit alone/);
   });
 
-  it('lists what Mango has that nothing here claims', () => {
+  it('lists what Mango has that nothing here claims, captioned honestly', () => {
     expect(PAGE).toMatch(/In Mango, with no deal here/);
-    expect(PAGE).toMatch(/nobody here is credited with them/);
+    // the caption comes from the server's own wording, which explains that Mango holds every sale
+    expect(PAGE).toMatch(/\{mango\.onlyBasis \?\?/);
+    // and no longer asserts a missed credit on every line
+    expect(PAGE).not.toMatch(/nobody here is credited with them/);
   });
 
   it('exports the Mango columns too', () => {

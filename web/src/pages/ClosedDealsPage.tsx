@@ -56,6 +56,7 @@ interface MangoSide {
   }[];
   onlyTruncated: boolean;
   basis: string;
+  onlyBasis?: string;
 }
 
 /**
@@ -336,8 +337,10 @@ export default function ClosedDealsPage() {
         <Paper variant="outlined" sx={{ mt: 2, overflowX: 'auto' }}>
           <Box sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography fontWeight={700}>In Mango, with no deal here ({mango.summary.mangoOnly})</Typography>
+            {/* The caption has to say what Mango IS, or this list reads as an accusation: most of
+                these are ordinary direct sales Agency Care was never asked to track. */}
             <Typography variant="caption" color="text.secondary">
-              Mango has these sales and nothing on this page claims them — nobody here is credited with them.
+              {mango.onlyBasis ?? 'Mango sales from around this period that nothing on this page matches.'}
               {mango.onlyTruncated ? ' Showing the first 200.' : ''}
             </Typography>
           </Box>

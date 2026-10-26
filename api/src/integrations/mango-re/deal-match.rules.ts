@@ -204,6 +204,47 @@ export function matchDeal(deal: DealToMatch, index: Index, health: MangoHealth):
   return base;
 }
 
+/**
+ * The window the two sides are compared over.
+ *
+ * Without one, "in Mango with no deal here" compares every Mango sale ever made against the deals
+ * on one page — and Mango holds EVERY sale the company made, while Agency Care holds the ones it
+ * was asked to track. Most of that difference is ordinary direct business, so an unbounded list
+ * reads as hundreds of findings and is almost entirely noise. The window is derived from the deals
+ * actually shown, so both sides always cover the same period.
+ */
+export interface Window { from: Date; to: Date }
+
+/** Mango's own date for a sale, most definite first. A row with no date cannot be placed at all. */
+export function mangoDateOf(r: MangoRowToMatch): Date | null {
+  for (const d of [r.transferDate, r.contractDate, r.bookDate]) {
+    if (d) {
+      const t = new Date(d);
+      if (!Number.isNaN(t.getTime())) return t;
+    }
+  }
+  return null;
+}
+
+/**
+ * The span of what is on the page, padded by a month at each end.
+ *
+ * The padding is the point: a deal closed here on 1 October whose Mango contract is dated 28
+ * September is the same sale, and an exact span would report it as an orphan. A month is wider than
+ * any paperwork lag seen in this data and still narrow enough that the list stays about this period.
+ */
+export function windowOf(closedAt: (Date | string | null | undefined)[]): Window | null {
+  const times = closedAt
+    .map((d) => (d ? new Date(d).getTime() : NaN))
+    .filter((t) => !Number.isNaN(t));
+  if (!times.length) return null;
+  const MONTH = 31 * 86_400_000;
+  return {
+    from: new Date(Math.min(...times) - MONTH),
+    to: new Date(Math.max(...times) + MONTH),
+  };
+}
+
 export interface Reconciliation<T extends DealToMatch> {
   items: (T & { mango: DealMatch })[];
   /** Mango sales that no deal on this page claims — sold, with nobody credited here. */
@@ -222,16 +263,26 @@ export function reconcile<T extends DealToMatch>(
   deals: T[],
   rows: MangoRowToMatch[],
   health: MangoHealth,
+  window?: Window | null,
 ): Reconciliation<T> {
+  // Matching uses EVERY Mango row: a deal should find its sale whatever the date on it, and a
+  // paperwork lag is not a reason to call a matched deal unmatched.
   const index = indexMango(rows);
   const items = deals.map((d) => ({ ...d, mango: matchDeal(d, index, health) }));
 
   const claimed = new Set(
     items.map((i) => (i.mango.docno ? `${i.mango.maincode}/${i.mango.docno}` : '')).filter(Boolean),
   );
+  // The orphan list is the half that NEEDS a window, for the reason on `Window` above. With no
+  // window there is nothing honest to report, so it reports nothing rather than everything.
+  const inWindow = (r: MangoRowToMatch) => {
+    if (!window) return false;
+    const d = mangoDateOf(r);
+    return !!d && d >= window.from && d <= window.to;
+  };
   const mangoOnly = mangoUnusable(health)
     ? []
-    : rows.filter((r) => !r.cancelled && !claimed.has(`${r.maincode}/${r.docno}`));
+    : rows.filter((r) => !r.cancelled && !claimed.has(`${r.maincode}/${r.docno}`) && inWindow(r));
 
   const summary = {
     matched: 0, cancelled_in_mango: 0, amount_differs: 0, not_in_mango: 0, mango_unavailable: 0,
@@ -248,3 +299,16 @@ export const MANGO_MATCH_BASIS =
   + 'a unit alone only when exactly one Mango row carries it. A row Mango has cancelled is shown as '
   + 'cancelled rather than as a figure. When Mango has no rows at all, every line says so instead of '
   + 'claiming the deal is missing from it.';
+
+/**
+ * The caption on the orphan list.
+ *
+ * It has to say what Mango IS, or the list reads as an accusation. Mango holds every sale the
+ * company made; Agency Care holds the ones it was asked to track. Most of the difference is
+ * ordinary direct business, not a missed credit — the list is worth scanning, not worth alarm.
+ */
+export const MANGO_ONLY_BASIS =
+  'Mango records every sale the company made, including ones Agency Care was never asked to track — '
+  + 'a direct sale with no agency involved has no deal here and never should. These are the Mango '
+  + 'sales from around this period that nothing on this page matches: worth scanning for one that '
+  + 'should have been credited to an agency, not a list of errors.';
