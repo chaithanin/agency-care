@@ -60,6 +60,7 @@ import SalesDashboardTab from './SalesDashboardTab';
 import OneReportTab from './OneReportTab';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import IncompleteNotice from '../components/IncompleteNotice';
 import { CardSkeleton, ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import PersonChip from '../components/PersonChip';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
@@ -124,6 +125,9 @@ interface WeeklyData {
   grand: Omit<WeeklyRow, 'id' | 'code' | 'name' | 'planned' | 'completionPct' | 'missed' | 'rescheduled' | 'cancelled' | 'agencyClosed' | 'visitedSuccessfully'>;
   breakdown?: BreakdownRow[];
   kpi?: WeeklyKpi;
+  /** A source read failed, so every figure derived from it is short. Never a count of how much. */
+  incomplete?: boolean;
+  missing?: string[];
 }
 
 interface MonthlyEmpRow {
@@ -240,6 +244,9 @@ function WeeklyTab() {
       </Paper>
 
       {loading && <ReportLoading hasData={!!data} />}
+      {/* A source read that failed is swallowed so the rest of the report still draws - but the
+          figures it fed are short, and they are never presented as a zero. */}
+      {data?.incomplete && <IncompleteNotice missing={data.missing} onReload={load} />}
       {error && !loading && <LoadError what="the weekly activity report" error={error} onRetry={load} />}
 
       {/* Summary KPIs — Agency Closed แยกออกจาก Completed และ Missed เพื่อไม่ให้ KPI บิดเบือน */}
