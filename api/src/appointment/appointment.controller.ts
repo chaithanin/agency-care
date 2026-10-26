@@ -99,8 +99,18 @@ export class AppointmentController {
           closer: { select: { id: true, name: true } },
         },
       }),
-      // #acal1 — Activity Calendar is now appointments-only; site-visit plans live in Activity Plan.
-      Promise.resolve([] as any[]),
+      // Site-visit plans for today ("+ Add Plan") — reflected on this dashboard too.
+      //
+      // #acal1 (12 Sep 2026) replaced this query with `Promise.resolve([])`, which left the page
+      // reading one table. Restored on the owner's instruction, 2026-10-26: the team records its
+      // work as visit plans and office visits, so an appointments-only calendar is an empty one.
+      this.db.visitPlan.findMany({
+        where: { planDate: { gte: todayStart, lte: todayEnd } },
+        include: {
+          agency: { select: { id: true, name: true, code: true } },
+          employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
+        },
+      }).catch(() => [] as any[]),
     ]);
 
     const planItems = (plansToday as any[]).map((p) => ({
@@ -139,16 +149,28 @@ export class AppointmentController {
     @Query('to') to?: string,
     @Query('search') search?: string,
     @Query('saleId') saleId?: string,
+    @Query('saleIds') saleIds?: string,
     @Query('meetingType') meetingType?: string,
   ) {
     try {
+      // The page sends `saleIds` as a comma list and this route only ever read `saleId`, so
+      // picking sellers on the Calendar tab changed nothing at all - a filter that fails
+      // silently. Both are accepted; an empty set means no seller filter.
+      const saleIdSet = new Set(
+        [...(saleIds ? saleIds.split(',') : []), saleId].map((x) => x?.trim()).filter(Boolean) as string[],
+      );
+      const sellerMismatch = (id: string | null | undefined) => saleIdSet.size > 0 && !(id && saleIdSet.has(id));
       const fromDate = from ? new Date(from) : new Date(new Date().getFullYear(), new Date().getMonth(), 1);
       const toDate = to ? new Date(to) : new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0);
       const toDateEnd = new Date(toDate);
       toDateEnd.setHours(23, 59, 59);
 
-      // #acal1 — Activity Calendar is now appointments-only. Site visits / office visits / tasks live in
-      // Activity Plan; feeding them empty keeps the calendar's merge logic intact but appointment-only.
+      // Restored on the owner's instruction, 2026-10-26.
+      //
+      // #acal1 (12 Sep 2026) fed visits, office visits and tasks in as `Promise.resolve([])` — the
+      // merge logic below stayed, so the code reads as though four sources arrive and three of them
+      // were always empty. The calendar therefore showed nothing unless an Appointment row existed,
+      // while the work this company actually records lives in visit plans and office visits.
       const [appts, visits, officeVisits, tasks] = await Promise.all([
         this.db.appointment.findMany({
           where: { apptDate: { gte: fromDate, lte: toDateEnd }, status: { not: 'cancelled' }, deletedAt: null },
@@ -159,9 +181,29 @@ export class AppointmentController {
           },
           orderBy: { startTime: 'asc' },
         }),
-        Promise.resolve([] as any[]),
-        Promise.resolve([] as any[]),
-        Promise.resolve([] as any[]),
+        this.db.visitPlan.findMany({
+          where: { planDate: { gte: fromDate, lte: toDateEnd } },
+          include: {
+            agency: { select: { id: true, name: true } },
+            employee: { include: { user: { select: { id: true, name: true } } } },
+          },
+          // No `.catch` here, unlike the two below and unlike the original: visit plans are the
+          // calendar's main source now, and swallowing their failure would reproduce the very
+          // symptom this change fixes. It reaches the client as an error because the handler's
+          // outer catch now rethrows — it used to `return []`, which made this distinction
+          // meaningless, so both halves had to change together.
+          orderBy: { planDate: 'asc' },
+        }),
+        this.db.officeVisit.findMany({
+          where: { deletedAt: null, visitAt: { gte: fromDate, lte: toDateEnd } },
+          orderBy: { visitAt: 'asc' },
+        }).catch(() => [] as any[]),
+        // Tasks due in the range — they have to be clickable on the calendar
+        this.db.task.findMany({
+          where: { dueDate: { gte: fromDate, lte: toDateEnd }, status: { notIn: ['cancelled'] as never } },
+          include: { agency: { select: { id: true, name: true } }, assignedTo: { select: { userId: true, name: true } } },
+          orderBy: { dueDate: 'asc' },
+        }).catch(() => [] as any[]),
       ]);
 
       // resolve ชื่อ agency + sale ของ office visit (ไม่มี FK)
@@ -176,7 +218,7 @@ export class AppointmentController {
 
       // Filter in code (more reliable than complex Prisma filters)
       const filteredAppts = appts.filter(a => {
-        if (saleId && a.saleId !== saleId) return false;
+        if (sellerMismatch(a.saleId)) return false;
         if (meetingType && a.meetingType !== meetingType) return false;
         if (search) {
           // a Direct Customer appointment has no agency — match the customer as well
@@ -188,13 +230,13 @@ export class AppointmentController {
 
       const filteredVisits = visits.filter(v => {
         // frontend ส่ง saleId เป็น User id — visit ผูกกับ employee.userId (ไม่ใช่ employeeId)
-        if (saleId && v.employee?.userId !== saleId) return false;
+        if (sellerMismatch(v.employee?.userId)) return false;
         if (search && !v.agency.name.toLowerCase().includes(search.toLowerCase())) return false;
         return true;
       });
 
       const filteredOffice = officeVisits.filter((o) => {
-        if (saleId && o.saleId !== saleId) return false;
+        if (sellerMismatch(o.saleId)) return false;
         if (search) {
           const hay = `${o.customerName ?? ''} ${o.agencyId ? ovAgMap.get(o.agencyId) ?? '' : ''}`.toLowerCase();
           if (!hay.includes(search.toLowerCase())) return false;
@@ -301,8 +343,13 @@ export class AppointmentController {
           })),
       ];
     } catch (error) {
+      // This used to `return []`, which turned ANY failure in here into an empty calendar — the
+      // exact shape of the complaint that started this change ("no data on any tab"), with the
+      // cause only in the server log where nobody looks. The page already has an error state
+      // (`setEventsError` → LoadError), so the honest answer is to let it have one: an empty
+      // calendar must mean an empty period and nothing else.
       console.error('Calendar endpoint error:', error);
-      return [];
+      throw error;
     }
   }
 
@@ -368,14 +415,16 @@ export class AppointmentController {
     // ── VisitPlan rows (site-visit + call/text) ──────────────────────────────────
     // #all-appointments — shared secure filter builder (also used by the Phase 2 report export). A
     // guided Category restricts to that workflowTemplate; "All" imposes no template restriction here.
-    const { where: planWhere } = this.buildGuidedPlanWhere(userId, isAdmin, {
+    const { where: planWhere, planStatusValid } = this.buildGuidedPlanWhere(userId, isAdmin, {
       saleId, saleIds: saleIdList, search, status, agencyId, fromBound, toBound,
       workflowTemplate: guidedCategory ? category : undefined,
     });
 
-    // #acal1 — Activity Calendar is appointments-only; site-visit / call-text plans live in Activity Plan.
-    const includeAppts = true;
-    const includePlans = false;
+    // Restored on the owner's instruction, 2026-10-26. #acal1 replaced both of these with the
+    // constants `true` and `false`, which left `planWhere` and the visitPlan query below computed
+    // and then never used — a dead branch that reads like working code.
+    const includeAppts = !guidedCategory;   // a guided Category means workflow rows only
+    const includePlans = planStatusValid;   // an Appointment-only status can match no plan
 
     const [apptTotal, planTotal, appts, plans] = await Promise.all([
       includeAppts ? this.db.appointment.count({ where: apptWhere }) : Promise.resolve(0),
