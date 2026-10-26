@@ -30,7 +30,18 @@ export class ReminderService {
     return this.prisma.inAppNotification.createMany(args);
   }
 
-  // ── Agency agreement expiry reminders — notify assigned sellers at 30/15/7 days ──
+  /**
+   * Agency agreement expiry — the SELLER's reminder, at 30/15/7 days.
+   *
+   * The manager's side of the same event is `contractExpiryAlerts()` below, at 90/60/30/7, and it
+   * does not care whether anybody is assigned. This one goes to the person who would actually
+   * arrange the renewal, which is why it is scoped to the active assignees.
+   *
+   * An agency with nobody assigned therefore gets no seller reminder — correct, since there is no
+   * seller — but it used to pass in complete silence, without even a log line. The skip is now
+   * counted and reported: "no reminder was sent" and "no agency was due" are different answers,
+   * and the log was the only place anybody could tell them apart.
+   */
   @Cron('15 8 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async runAgreementReminders() {
@@ -44,15 +55,26 @@ export class ReminderService {
         where: { agreementActive: true, agreementExpiry: { gte: from, lt: to } },
         include: { assignments: { where: { isActive: true }, include: { employee: { select: { id: true, name: true, userId: true } } } } },
       });
+      let unassigned = 0;
       for (const ag of agencies) {
-        const title = `สัญญา Agency ใกล้หมด — เหลือ ${daysBefore} วัน`;
-        const body = `${ag.name} หมดสัญญา ${ag.agreementExpiry ? new Date(ag.agreementExpiry).toLocaleDateString('th-TH') : ''} — กรุณาติดตามต่อสัญญา`;
+        // English, like every other message this API sends. These two lines were the last Thai
+        // strings left in one, and the app's own rule is that Google Translate works from English.
+        // The wording matches the manager's alert below, so the same event reads the same way.
+        const title = daysBefore <= 7 ? '⚠️ Agency agreement expires soon' : '📋 Agency agreement reminder';
+        const on = ag.agreementExpiry ? new Date(ag.agreementExpiry).toISOString().slice(0, 10) : 'an unrecorded date';
+        const body = `${ag.name} — the agreement ends in ${daysBefore} day${daysBefore === 1 ? '' : 's'}, on ${on}. Please arrange the renewal.`;
         const userIds = ag.assignments.map((a) => a.employee?.userId).filter(Boolean) as string[];
+        if (!userIds.length) { unassigned += 1; continue; }
         for (const uid of userIds) {
           await this.inAppCreate({ data: { userId: uid, title, body, type: 'task_due', link: '/agencies' } }).catch(() => {});
           this.push.sendToUser(uid, { title, body, link: '/agencies', tag: 'agreement', requireInteraction: true }).catch(() => {});
         }
-        if (userIds.length) this.logger.log(`Agreement reminder (${daysBefore}d): ${ag.name} → ${userIds.length} seller(s)`);
+        this.logger.log(`Agreement reminder (${daysBefore}d): ${ag.name} → ${userIds.length} seller(s)`);
+      }
+      // Managers still hear about these through contractExpiryAlerts(). This line is about the
+      // seller's channel staying quiet, which otherwise looks exactly like "nothing was due".
+      if (unassigned) {
+        this.logger.warn(`Agreement reminder (${daysBefore}d): ${unassigned} agency(ies) have no active seller — no seller reminder sent`);
       }
     }
   }
