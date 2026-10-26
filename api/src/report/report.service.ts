@@ -9,6 +9,14 @@ import {
 import {
   SALES_LIST_BASIS, bySeller, salesListRow, salesListTotals, sortSalesList,
 } from './sales-list.rules';
+import { broughtACustomer } from '../common/agency-brought';
+import {
+  PERIOD_SNAPSHOT_BASIS, PeriodSnapshot, closedTally, customerTally, holdingTally,
+} from './period-snapshot.rules';
+import {
+  SELLER_DASHBOARD_BASIS, agencyCustomerRows, agentsBroughtRows, callPerformanceRows,
+  planVsActualRows, projectSalesRows, sellerIdsOf,
+} from './seller-dashboard.rules';
 
 /**
  * The exclusive end of a yyyy-mm-dd, so the last day of a range counts in full (2026-10-06).
@@ -1019,12 +1027,23 @@ export class ReportService {
     // `periodDate` are date-only columns stored at midnight and `lte` includes their whole day.
     const ltExcl = dayAfter(to);
 
-    // All sales employees
+    // All sales employees.
+    //
+    // `userId` matters: this map is keyed by EMPLOYEE id, but a deal records `Booking.saleId`, which
+    // is a USER id. Crediting a closed deal without that bridge keys every lookup on the wrong side
+    // and shows 0 for everyone — the silent-zero shape this codebase keeps producing.
     const salesEmployees = await this.prisma.employee.findMany({
       where: { position: 'sales', isActive: true },
-      select: { id: true, code: true, name: true },
+      select: { id: true, code: true, name: true, userId: true },
       orderBy: { name: 'asc' },
     });
+    const empIdByUserId = new Map(
+      salesEmployees.filter((e) => e.userId).map((e) => [e.userId!, e.id]),
+    );
+    const nameByUserId = new Map(
+      salesEmployees.filter((e) => e.userId).map((e) => [e.userId!, e.name]),
+    );
+    const nameByEmpId = new Map(salesEmployees.map((e) => [e.id, e.name]));
 
     // All visit plans in period
     const plans = await this.prisma.visitPlan.findMany({
@@ -1055,17 +1074,82 @@ export class ReportService {
     // Total agencies count
     const totalAgencies = await this.prisma.agency.count({ where: { status: 'active' } });
 
+    // ── the six blocks the page has always asked for and never received ────────────────────────
+    //
+    // `visitAt`, `stageChangedAt` and `startedAt` are real timestamps, so each range ends at the
+    // exclusive next midnight. Ending them at `lte: midnight` drops everything that happened during
+    // the last day of the range — the boundary bug already swept out of this file once.
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }))
+      .map((s) => s.key);
+
+    const [officeVisits, wonBookings, calls] = await Promise.all([
+      this.prisma.officeVisit.findMany({
+        where: { visitAt: { gte, lt: ltExcl }, deletedAt: null },
+        select: { agencyId: true, broughtCustomer: true, saleId: true, saleIds: true },
+      }),
+      this.prisma.booking.findMany({
+        where: {
+          deletedAt: null,
+          status: { in: wonKeys.length ? wonKeys : ['completed'] },
+          stageChangedAt: { gte, lt: ltExcl },
+        },
+        take: 3000,
+      }),
+      // rows with no `startedAt` carry no time, so they cannot be placed in a period at all
+      this.prisma.callHistory.findMany({
+        where: { startedAt: { gte, lt: ltExcl } },
+        select: { employeeId: true, direction: true, status: true, toNumber: true, fromNumber: true, startedAt: true },
+      }),
+    ]);
+
+    const agencyIds = [...new Set(officeVisits.map((v) => v.agencyId).filter(Boolean))] as string[];
+    const agencyNames = agencyIds.length
+      ? await this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } })
+      : [];
+    const agencyNameById = new Map(agencyNames.map((a) => [a.id, a.name]));
+
+    const agenciesWithCustomers = agencyCustomerRows(
+      officeVisits,
+      (id) => agencyNameById.get(id),
+      (uid) => nameByUserId.get(uid),
+    );
+    const totalAgencyCustomers = agenciesWithCustomers.reduce((n, a) => n + a.customerCount, 0);
+
+    // Closed deals are read through the sales-list row so this screen, Closed Deals and the sales
+    // list all answer "what was sold" from one definition and one valuation.
+    const dealUserIds = [...new Set(wonBookings.flatMap((b) => [b.saleId, b.closerId]).filter(Boolean))] as string[];
+    const dealAgencyIds = [...new Set(wonBookings.map((b) => b.agencyId).filter(Boolean))] as string[];
+    const [dealUsers, dealAgencies] = await Promise.all([
+      dealUserIds.length
+        ? this.prisma.user.findMany({ where: { id: { in: dealUserIds } }, select: { id: true, name: true } })
+        : Promise.resolve([] as { id: string; name: string }[]),
+      dealAgencyIds.length
+        ? this.prisma.agency.findMany({ where: { id: { in: dealAgencyIds } }, select: { id: true, name: true } })
+        : Promise.resolve([] as { id: string; name: string }[]),
+    ]);
+    const dealNames = {
+      user: new Map(dealUsers.map((u) => [u.id, u.name])),
+      agency: new Map(dealAgencies.map((a) => [a.id, a.name])),
+    };
+    const dealRows = wonBookings.map((b) => salesListRow(b as never, dealNames));
+    const projectSales = projectSalesRows(dealRows);
+
     // Build per-seller maps
     const sellerMap = new Map<string, {
       id: string; code: string; name: string;
       visits: number; callText: number; ohCount: number; calls: number; orientation: number; customer: number; holding: number;
       deals: number; dealValue: number; leads: number;
+      closedDeals: number; closedValue: number; closedUnits: number;
+      agencyCustomers: number;
       agenciesBrought: string[];
     }>(
       salesEmployees.map((e) => [e.id, {
         id: e.id, code: e.code, name: e.name,
         visits: 0, callText: 0, ohCount: 0, calls: 0, orientation: 0, customer: 0, holding: 0,
-        deals: 0, dealValue: 0, leads: 0, agenciesBrought: [],
+        deals: 0, dealValue: 0, leads: 0,
+        closedDeals: 0, closedValue: 0, closedUnits: 0,
+        agencyCustomers: 0,
+        agenciesBrought: [],
       }])
     );
 
@@ -1093,16 +1177,55 @@ export class ReportService {
       else if (tk.tag === 'followup_hold') s.holding++;
     }
 
+    // Office visits the agency brought a customer to, credited to everyone the visit was assigned
+    // to — `saleIds`, not `saleId` alone, or the second person on a visit is erased.
+    for (const v of officeVisits) {
+      if (!broughtACustomer(v)) continue;
+      for (const uid of sellerIdsOf(v)) {
+        const s = sellerMap.get(empIdByUserId.get(uid) ?? '');
+        if (s) s.agencyCustomers++;
+      }
+    }
+
+    // What each seller actually CLOSED, from the closed-won rows.
+    //
+    // This is the figure the seller table was missing. The `deals`/`dealValue` pair below is
+    // commission POSTED in the period, recorded by hand against an agency — a seller who closed
+    // three deals this month shows nothing there unless somebody entered a commission row for their
+    // agency AND that agency still lists them as its active assignment. Three conditions, none of
+    // them "did they close a deal". Both figures are now returned, each under its own name.
+    let unassignedClosedDeals = 0;
+    let unassignedClosedValue = 0;
+    for (const r of dealRows) {
+      const empId = r.sellerId ? empIdByUserId.get(r.sellerId) : undefined;
+      const s = empId ? sellerMap.get(empId) : undefined;
+      if (s) {
+        s.closedDeals++;
+        s.closedValue += r.value || 0;
+        s.closedUnits += r.units || 0;
+      } else {
+        // a sale with nobody on the payroll credited: shown, never dropped
+        unassignedClosedDeals++;
+        unassignedClosedValue += r.value || 0;
+      }
+    }
+
     let totalDealValue = 0;
     let totalDeals = 0;
+    let unpostedCommissionValue = 0;
+    let unpostedCommissionRows = 0;
     for (const c of commissions) {
       const assignedEmpId = c.agency.assignments.find((a) => a.isActive)?.employeeId;
-      if (assignedEmpId) {
-        const s = sellerMap.get(assignedEmpId);
-        if (s) {
-          s.dealValue += Number(c.amount);
-          if (c.type === 'commission') s.deals++;
-        }
+      const s = assignedEmpId ? sellerMap.get(assignedEmpId) : undefined;
+      if (s) {
+        s.dealValue += Number(c.amount);
+        if (c.type === 'commission') s.deals++;
+      } else {
+        // The agency has no active assignment, or holds someone who is not an active salesperson.
+        // This used to vanish: the amount still landed in `totalDealValue`, so the headline card
+        // was larger than the sum of the column beneath it with nothing to say why.
+        unpostedCommissionValue += Number(c.amount);
+        if (c.type === 'commission') unpostedCommissionRows++;
       }
       totalDealValue += Number(c.amount);
       if (c.type === 'commission') totalDeals++;
@@ -1124,7 +1247,82 @@ export class ReportService {
     return {
       from, to,
       sellers: sellers.sort((a, b) => b.perfScore - a.perfScore),
-      totals: { totalAgencies, totalDeals, totalDealValue, grandVisits, grandOh, grandCalls, grandCallText },
+      totals: {
+        totalAgencies, totalDeals, totalDealValue, grandVisits, grandOh, grandCalls, grandCallText,
+        totalAgencyCustomers,
+        // deals CLOSED in the period — a different question from commission posted, see the basis
+        totalClosedDeals: dealRows.length,
+        totalClosedValue: dealRows.reduce((n, r) => n + (r.value || 0), 0),
+        totalClosedUnits: dealRows.reduce((n, r) => n + (r.units || 0), 0),
+        // the parts that belong to nobody on the list, so the columns can be reconciled with the cards
+        unassignedClosedDeals, unassignedClosedValue,
+        unpostedCommissionRows, unpostedCommissionValue,
+      },
+      agenciesWithCustomers,
+      projectSales,
+      agentsBrought: agentsBroughtRows([...sellerMap.values()]),
+      callPerformance: callPerformanceRows(calls, (id) => nameByEmpId.get(id)),
+      planVsActual: planVsActualRows(plans, (id) => nameByEmpId.get(id)),
+      basis: SELLER_DASHBOARD_BASIS,
+    };
+  }
+
+  /**
+   * The three figures every report carries (owner, 2026-10-26): how many customers this period, how
+   * many deals closed, how much is on hold.
+   *
+   * One endpoint, one set of definitions, drawn by one component on every report page. Each page
+   * counting for itself is how a manager ends up with two answers to one question, and the rules
+   * for all three already existed — this method only reads them.
+   */
+  async periodSnapshot(from: string, to: string): Promise<PeriodSnapshot> {
+    const gte = new Date(from);
+    const ltExcl = dayAfter(to);
+    const now = new Date();
+
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }))
+      .map((s) => s.key);
+
+    const [visits, wonBookings, holdings] = await Promise.all([
+      this.prisma.officeVisit.findMany({
+        where: { visitAt: { gte, lt: ltExcl }, deletedAt: null },
+        select: {
+          leadId: true, customerName: true, customerPhone: true, customerKind: true,
+          agencyId: true, broughtCustomer: true,
+        },
+      }),
+      this.prisma.booking.findMany({
+        where: {
+          deletedAt: null,
+          status: { in: wonKeys.length ? wonKeys : ['completed'] },
+          stageChangedAt: { gte, lt: ltExcl },
+        },
+        take: 5000,
+      }),
+      // Every holding, not only the ones in range: "live now" is a question about this moment and
+      // filtering by the date range would answer a different one and call it the same.
+      this.prisma.holdingUnit.findMany({
+        select: { status: true, expiresAt: true, holdingAmount: true, startDate: true },
+      }),
+    ]);
+
+    const names = { user: new Map<string, string>(), agency: new Map<string, string>() };
+    const closed = closedTally(wonBookings.map((b) => salesListRow(b as never, names)));
+
+    return {
+      from, to,
+      customers: customerTally(visits),
+      closed,
+      holding: holdingTally(
+        holdings.map((h) => ({
+          status: h.status,
+          expiresAt: h.expiresAt,
+          holdingAmount: h.holdingAmount,
+          startedInPeriod: h.startDate >= gte && h.startDate < ltExcl,
+        })),
+        now,
+      ),
+      basis: PERIOD_SNAPSHOT_BASIS,
     };
   }
 

@@ -198,8 +198,13 @@ describe('the endpoint and the section', () => {
   it('an empty or impossible date falls back to this month', () => {
     const i = CONTROLLER.indexOf("@Get('sales-list')");
     const body = CONTROLLER.slice(i, i + 700);
-    expect(body).toContain('/^\\d{4}-\\d{2}-\\d{2}$/');
+    // The round-trip day check now comes from `common/day-range` instead of being written out
+    // here — it was the third hand-written copy in this one file. The rule is unchanged and the
+    // helper's own tests pin it; what this asserts is that the route still goes through it and
+    // still falls back to the month rather than handing Prisma an Invalid Date.
+    expect(body).toContain('dayStringOr(');
     expect(body).toContain('firstOfMonth');
+    expect(CONTROLLER).toMatch(/import \{[^}]*dayStringOr[^}]*\} from '\.\.\/common\/day-range'/);
   });
 
   it('the section is inside the export box, so it is in the PDF', () => {
