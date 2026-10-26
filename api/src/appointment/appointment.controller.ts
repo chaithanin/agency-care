@@ -8,7 +8,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
 import { AgencyMatrixService } from '../agency-matrix/agency-matrix.service';
-import { bangkokToday } from '../common/day-range';
+import { bangkokToday, dayStringOr } from '../common/day-range';
 
 // สี event ของ task ตาม priority (ตรงกับ PRIORITY_OPTIONS ฝั่ง web)
 function taskPriorityColor(priority?: string): string {
@@ -74,24 +74,38 @@ export class AppointmentController {
     return `${prefix}${String(count + 1).padStart(3, '0')}`;
   }
 
+  /**
+   * Overview counts (owner, 2026-10-26: "extend it to the same range as the calendar").
+   *
+   * It counted TODAY only, while the Calendar tab beside it showed a month - so the two halves of
+   * one page described different periods and the cards were labelled for a day. It now counts
+   * whatever range it is given and REPORTS that range back, so the page can label the cards with
+   * the period they actually cover instead of saying "today" over a month's figures.
+   *
+   * With no range it still means today, which is what every existing caller gets.
+   */
   @Get('dashboard')
-  async dashboard() {
+  async dashboard(@Query('from') from?: string, @Query('to') to?: string) {
     // apptDate / planDate เป็น @db.Date (เก็บเที่ยงคืน UTC) — Postgres จะ cast ขอบเวลาเป็น DATE ก่อนเทียบ
     // ขอบแบบ +07:00 จึงกลายเป็น 2026-07-15 ถึง 2026-07-16 = คร่อม 2 วัน ทำให้งานเมื่อวานปนเข้ามา
     // ต้องใช้ขอบ UTC ของวันเดียวกัน และคิด "วันนี้" ตามเวลาไทย ไม่ใช่ UTC (ก่อน 07:00 ไทย วันที่ UTC ยังเป็นเมื่อวาน)
     const bkkToday = bangkokToday();
-    const todayStart = new Date(`${bkkToday}T00:00:00.000Z`);
-    const todayEnd = new Date(`${bkkToday}T23:59:59.999Z`);
+    // Named for what they are, not for "today": this file already carries the lesson that a
+    // variable called `today` holding a month is how nobody notices the page changed meaning.
+    const fromDay = dayStringOr(from, bkkToday);
+    const toDay = dayStringOr(to, bkkToday);
+    const rangeStart = new Date(`${fromDay}T00:00:00.000Z`);
+    const rangeEnd = new Date(`${toDay}T23:59:59.999Z`);
 
-    const [total, confirmed, pending, cancelled, completed, noShow, apptToday, plansToday] = await Promise.all([
-      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, deletedAt: null } }),
-      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'confirmed', deletedAt: null } }),
-      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'pending', deletedAt: null } }),
-      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'cancelled', deletedAt: null } }),
-      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'completed', deletedAt: null } }),
-      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'no_show', deletedAt: null } }),
+    const [total, confirmed, pending, cancelled, completed, noShow, apptInRange, plansInRange] = await Promise.all([
+      this.db.appointment.count({ where: { apptDate: { gte: rangeStart, lte: rangeEnd }, deletedAt: null } }),
+      this.db.appointment.count({ where: { apptDate: { gte: rangeStart, lte: rangeEnd }, status: 'confirmed', deletedAt: null } }),
+      this.db.appointment.count({ where: { apptDate: { gte: rangeStart, lte: rangeEnd }, status: 'pending', deletedAt: null } }),
+      this.db.appointment.count({ where: { apptDate: { gte: rangeStart, lte: rangeEnd }, status: 'cancelled', deletedAt: null } }),
+      this.db.appointment.count({ where: { apptDate: { gte: rangeStart, lte: rangeEnd }, status: 'completed', deletedAt: null } }),
+      this.db.appointment.count({ where: { apptDate: { gte: rangeStart, lte: rangeEnd }, status: 'no_show', deletedAt: null } }),
       this.db.appointment.findMany({
-        where: { apptDate: { gte: todayStart, lte: todayEnd }, deletedAt: null },
+        where: { apptDate: { gte: rangeStart, lte: rangeEnd }, deletedAt: null },
         orderBy: { startTime: 'asc' },
         include: {
           agency: { select: { id: true, name: true, code: true } },
@@ -105,7 +119,7 @@ export class AppointmentController {
       // reading one table. Restored on the owner's instruction, 2026-10-26: the team records its
       // work as visit plans and office visits, so an appointments-only calendar is an empty one.
       this.db.visitPlan.findMany({
-        where: { planDate: { gte: todayStart, lte: todayEnd } },
+        where: { planDate: { gte: rangeStart, lte: rangeEnd } },
         include: {
           agency: { select: { id: true, name: true, code: true } },
           employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
@@ -113,7 +127,7 @@ export class AppointmentController {
       }).catch(() => [] as any[]),
     ]);
 
-    const planItems = (plansToday as any[]).map((p) => ({
+    const planItems = (plansInRange as any[]).map((p) => ({
       id: p.id,
       sourceType: 'site_visit' as const,
       apptNo: `PLAN-${String(p.id).slice(-6).toUpperCase()}`,
@@ -139,7 +153,9 @@ export class AppointmentController {
       cancelled: cancelled + planCancelled,
       completed: completed + planDone,
       noShow,
-      todayItems: [...apptToday.map((a) => ({ ...a, sourceType: 'appointment' as const })), ...planItems],
+      // `todayItems` keeps its name so no caller breaks; `range` is what says what it covers.
+      todayItems: [...apptInRange.map((a) => ({ ...a, sourceType: 'appointment' as const })), ...planItems],
+      range: { from: fromDay, to: toDay, isToday: fromDay === bkkToday && toDay === bkkToday },
     };
   }
 

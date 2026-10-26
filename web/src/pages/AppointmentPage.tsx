@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState, useEffect, useCallback } from 'react';
 import { toast } from '../components/toast';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Tabs, Tab, Button, IconButton,
@@ -202,6 +202,8 @@ interface Appointment {
 interface DashboardData {
   total: number; confirmed: number; pending: number; cancelled: number;
   completed: number; noShow: number; todayItems: Appointment[];
+  /** The period the server actually counted, so the cards can be labelled with it. */
+  range?: { from: string; to: string; isToday: boolean };
 }
 interface AgencyOpt { id: string; name: string; code: string; phone?: string; managerName?: string; assignments?: { employee?: { name?: string } | null }[]; }
 const agencySeller = (o?: AgencyOpt | string | null) => {
@@ -357,18 +359,31 @@ export default function AppointmentPage() {
   const [listError, setListError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
 
-  const fetchDashboard = useCallback(async () => {
-    setDashError(null);
-    try { const r = await api.get<DashboardData>('/appointments/dashboard'); setDashboard(r.data); } catch (e) { setDashError(errMsg(e)); }
-  }, []);
-
-  const fetchEvents = useCallback(async () => {
+  /**
+   * The window the Calendar tab is showing, in ONE place.
+   *
+   * The Overview counts the same window now (owner, 2026-10-26), and two copies of this
+   * arithmetic would be two answers to one question the first time somebody edits one of them.
+   */
+  const calRange = useMemo(() => {
     let from: Date, to: Date;
     if (calMode === 'month') { from = new Date(curDate.getFullYear(), curDate.getMonth(), 1); to = new Date(curDate.getFullYear(), curDate.getMonth() + 1, 0); }
     else if (calMode === 'week') { const w = getWeekDays(curDate); from = w[0]; to = w[6]; }
     else { from = to = curDate; }
+    return { from: toBKKDate(from), to: toBKKDate(to) };
+  }, [calMode, curDate]);
+
+  const fetchDashboard = useCallback(async () => {
+    setDashError(null);
+    // The same window the Calendar tab is showing (owner, 2026-10-26). The two tabs described
+    // different periods before: a month of appointments beside counts for one day.
+    const p = new URLSearchParams({ from: calRange.from, to: calRange.to });
+    try { const r = await api.get<DashboardData>(`/appointments/dashboard?${p}`); setDashboard(r.data); } catch (e) { setDashError(errMsg(e)); }
+  }, [calRange]);
+
+  const fetchEvents = useCallback(async () => {
     try {
-      const p = new URLSearchParams({ from: toBKKDate(from), to: toBKKDate(to) });
+      const p = new URLSearchParams({ from: calRange.from, to: calRange.to });
       if (filterSearch) p.set('search', filterSearch);
       if (filterSellers.length) p.set('saleIds', filterSellers.join(','));
       // #all-appointments — Category now means workflow family (list-only); the calendar does not filter by it.
@@ -376,7 +391,7 @@ export default function AppointmentPage() {
       setEvents(r.data);
       setEventsError(null);
     } catch (e) { setEventsError(errMsg(e)); }
-  }, [calMode, curDate, filterSearch, filterSellers]);
+  }, [calRange, filterSearch, filterSellers]);
 
   const fetchList = useCallback(async () => {
     setLoading(true);
@@ -767,7 +782,10 @@ export default function AppointmentPage() {
             <>
               <Grid container spacing={2} mb={3}>
                 {[
-                  { label: "Today's Appointments", value: dashboard.total,     color: '#4F46E5' },
+                  // The label follows the period the SERVER counted, not a word left over from
+                  // when this was a today-only view. A card saying "Today" over a month's
+                  // figures is the kind of wrong a reader has no way to notice.
+                  { label: dashboard.range?.isToday === false ? 'Appointments in view' : "Today's Appointments", value: dashboard.total, color: '#4F46E5' },
                   { label: 'Confirmed',             value: dashboard.confirmed, color: '#2563EB' },
                   { label: 'Pending',               value: dashboard.pending,   color: '#D97706' },
                   { label: 'Completed',             value: dashboard.completed, color: '#16A34A' },
@@ -787,7 +805,11 @@ export default function AppointmentPage() {
 
               <Paper variant="outlined" sx={{ p: 2 }}>
                 <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-                  <Typography variant="subtitle1" fontWeight={700}>📅 Today — {formatDate(new Date())}</Typography>
+                  <Typography variant="subtitle1" fontWeight={700}>
+                    {dashboard.range && !dashboard.range.isToday
+                      ? `📅 ${formatDate(dashboard.range.from)} — ${formatDate(dashboard.range.to)}`
+                      : `📅 Today — ${formatDate(new Date())}`}
+                  </Typography>
                   <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh today's appointments" onClick={fetchDashboard}><Refresh /></IconButton></Tooltip>
                 </Box>
                 {dashboard.todayItems.length === 0 ? (
