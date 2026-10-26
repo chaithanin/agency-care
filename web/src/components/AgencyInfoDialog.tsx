@@ -56,6 +56,8 @@ export default function AgencyInfoDialog({
     );
 
   const yn = (v?: boolean | null) => (v === true ? 'Yes' : v === false ? 'No' : undefined);
+  // `tags` is one comma-separated string on the agency, which is how AgenciesPage reads it too
+  const tagList: string[] = String(data?.tags ?? '').split(',').map((x: string) => x.trim()).filter(Boolean);
   const seller = data?.assignments?.find((a: any) => a.isActive)?.employee?.name
     ?? data?.assignments?.[0]?.employee?.name ?? data?.ownerName;
 
@@ -103,6 +105,28 @@ export default function AgencyInfoDialog({
               <Row label="Agency score" value={data.agencyScoreNum} />
 
               <Divider sx={{ my: 1.2 }} />
+              {/* What the agency is worth to us and how warm the relationship is — asked for
+                  2026-10-26, because the popup said everything except the three things somebody
+                  opening it from the Matrix actually wants to know. */}
+              <Typography variant="caption" color="text.secondary" fontWeight={700}>Activity</Typography>
+              <Row label="Total units sold" value={data.totalUnitsSold ?? 0} />
+              <Row label="Last units sold" value={data.lastUnitsSold} />
+              <Row
+                label="Visits this month"
+                value={typeof data.visitsThisMonth === 'number' ? data.visitsThisMonth : undefined}
+              />
+              {!!tagList.length && (
+                <Stack direction="row" spacing={1} sx={{ py: 0.4 }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ minWidth: 118, flexShrink: 0 }}>Tags</Typography>
+                  <Stack direction="row" gap={0.5} flexWrap="wrap">
+                    {tagList.map((t: string) => (
+                      <Chip key={t} size="small" variant="outlined" label={t} sx={{ height: 20, fontSize: 11 }} />
+                    ))}
+                  </Stack>
+                </Stack>
+              )}
+              <Divider sx={{ my: 1 }} />
+
               <Typography variant="caption" color="text.secondary" fontWeight={700}>Profile</Typography>
               <Row label="Physical office" value={yn(data.physicalOffice)} />
               <Row label="Sells our projects" value={yn(data.sellsOurProjects)} />

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { leadAssignedTitle, leadCreatedTitle, leadLink, leadNoticeBody, taskAssignedBody, taskLink } from '../notification/notify-templates';
+import { SETTLED_PLAN_STATUS } from '../common/overdue-plan';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 
@@ -200,13 +201,19 @@ export class WorkflowService {
     const bookingScope: Record<string, unknown> = empId
       ? { ...bookingBase, OR: [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }] }
       : { ...bookingBase };
-    const [todayVisits, completedToday, todayFollowUp, overdueFollowUp, tomorrowFollowUp,
+    const [todayVisits, completedToday, todayFollowUp, overdueFollowUp, tomorrowFollowUp, overduePlans,
       fLeads, fActive, fContacted, fDeals, fWon, fLost] = await Promise.all([
       this.prisma.visitPlan.count({ where: planWhere({ planDate: { gte: today, lt: tmr } }) as never }),
       this.prisma.visitPlan.count({ where: planWhere({ planDate: { gte: today, lt: tmr }, status: 'done' }) as never }),
       this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { gte: today, lt: tmr } }) as never }),
       this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { lt: today } }) as never }),
       this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { gte: tmr, lt: new Date(tmr.getTime() + 86400000) } }) as never }),
+      // PLANS past their date and not finished with. `overdueFollowUp` above counts customer LEADS
+      // whose next follow-up has passed — a different thing, which is why it read 1,272 over a
+      // table of 28 plans. Same rule as the per-row age in visit.service.listPlans.
+      this.prisma.visitPlan.count({
+        where: planWhere({ planDate: { lt: today }, status: { notIn: SETTLED_PLAN_STATUS as never } }) as never,
+      }),
       this.prisma.customerLead.count({ where: leadScope as never }),
       this.prisma.customerLead.count({ where: { ...leadScope, status: 'active' } as never }),
       this.prisma.customerLead.count({ where: { ...leadScope, status: 'active', lastContactedAt: { not: null } } as never }),
@@ -215,7 +222,7 @@ export class WorkflowService {
       this.prisma.customerLead.count({ where: { ...leadScope, status: 'lost' } as never }),
     ]);
     const funnel = { leads: fLeads, active: fActive, contacted: fContacted, deals: fDeals, won: fWon, lost: fLost };
-    return { todayVisits, completedToday, todayFollowUp, overdueFollowUp, tomorrowFollowUp, funnel };
+    return { todayVisits, completedToday, todayFollowUp, overdueFollowUp, tomorrowFollowUp, overduePlans, funnel };
   }
 
   // ── read APIs ──

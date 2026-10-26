@@ -10,6 +10,7 @@ import { PhotoPhase, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { isPlanExemptPosition, isSupportManagerPosition } from '../common/positions';
+import { overdueDays } from '../common/overdue-plan';
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
@@ -308,7 +309,7 @@ export class VisitService {
     if (params.actionType) where.actionType = params.actionType;
     if (params.status) where.status = params.status as any;
 
-    return this.prisma.visitPlan.findMany({
+    const rows = await this.prisma.visitPlan.findMany({
       where,
       orderBy: [{ planDate: 'asc' }, { createdAt: 'asc' }],
       include: {
@@ -320,6 +321,10 @@ export class VisitService {
         report: { select: { id: true, summary: true } },
       },
     });
+    // How late each one is, worked out here rather than in the browser so the rows and the tile
+    // above them cannot drift apart. 0 = not late, or settled.
+    const now = new Date();
+    return rows.map((r) => ({ ...r, overdueDays: overdueDays(r, now) }));
   }
 
   async getPlan(user: RequestUser, id: string) {
