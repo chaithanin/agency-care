@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { activityLabel, activityReportTitle } from '../common/activity-label';
 import { RequestUser } from '../common/current-user.decorator';
 import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rules';
@@ -121,7 +122,8 @@ export class HomeService {
           occurredAt: r.createdAt,
           actor: r.visitPlan?.employee?.name,
           actorPhoto: r.visitPlan?.employee?.user?.photoUrl ?? null,
-          title: 'Site Visit',
+          // The plan knows what this was — a Call / Text report is not a visit to the office
+          title: activityLabel(r.visitPlan),
           customerName: r.visitPlan?.agency?.name ?? '',
           description: r.summary ?? '',
         });
@@ -855,7 +857,7 @@ export class HomeService {
           select: { createdAt: true, summary: true, conversation: true, problems: true, actionPlan: true,
             recipientName: true, interestLevel: true, newLeads: true, nextVisitDate: true,
             purposes: true, visitType: true,
-            visitPlan: { select: { planDate: true, status: true,
+            visitPlan: { select: { planDate: true, status: true, workflowTemplate: true, actionType: true,
               agency: { select: { name: true, code: true } },
               employee: { select: { name: true, user: { select: { photoUrl: true } } } } } } },
         });
@@ -863,7 +865,7 @@ export class HomeService {
         const purposes = Array.isArray(r.purposes) ? r.purposes.filter(Boolean).join(' · ') : '';
         return {
           kind: 'visit_report',
-          title: 'Site Visit report',
+          title: activityReportTitle(r.visitPlan),
           actor: r.visitPlan?.employee?.name,
           actorPhoto: r.visitPlan?.employee?.user?.photoUrl ?? null,
           occurredAt: r.createdAt,

@@ -712,8 +712,21 @@ function CellDialog({
     api.get<{ key: string; label: string }[]>('/visits/workflow-templates').then((r) => setTemplates(r.data)).catch((e) => setTemplatesError(errMsg(e)));
   }, [isNewPlan]);
   useEffect(() => { loadTemplates(); }, [loadTemplates]);
-  // #5 — ทุกกิจกรรม (Plan/Call/LINE/Visit) ต้องมีข้อมูล agency ครบก่อน ไม่ใช่แค่ plan
-  const needsProfile = !existing && !locked;
+  /**
+   * Recording a completed activity needs the agency's details; PLANNING one does not.
+   *
+   * #5 widened this gate from plan-only to every activity type. Planning is how somebody arranges
+   * to go and collect those very details - "Agency Photos", "Number of Sales Agents", "Existing
+   * Project / Relationship" are things you learn by visiting - so gating the plan on them is a
+   * loop with no way out, and it stopped Sales scheduling anything for an agency whose record was
+   * thin (reported 2026-10-26, two agencies, 7 and 8 fields missing).
+   *
+   * The same argument was already accepted once here: coordinates were dropped from the required
+   * list on 2026-09-28 because requiring them blocked planning for ~250 agencies.
+   *
+   * So: a plan goes through. Every other type still states the agency must be complete first.
+   */
+  const needsProfile = !existing && !locked && cell.type !== 'plan';
   const [step, setStep] = useState<'precheck' | 'form'>(needsPreCheck ? 'precheck' : 'form');
   const [pre, setPre] = useState<PreState>(EMPTY_PRE);
 
