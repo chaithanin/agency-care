@@ -12,6 +12,8 @@ import { api, errMsg } from '../api/client';
 import { statusColor, statusLabel } from '../utils/status';
 import AddAgencyDialog from './AddAgencyDialog';
 import LoadError from './LoadError';
+import { agencyApproval } from '../api/agencyApproval';
+import { confirmAction } from './confirm';
 import ReasonDialog from './ReasonDialog';
 
 /**
@@ -26,6 +28,25 @@ export default function AgencyInfoDialog({
   const [editOpen, setEditOpen] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [askReason, setAskReason] = useState(false);
+  // Submitting for management sign-off. The server has had this since it was written and no
+  // screen ever called it, so no agency was ever in the queue.
+  const [submitting, setSubmitting] = useState(false);
+  const submitForApproval = async () => {
+    if (!agencyId) return;
+    const ok = await confirmAction({
+      title: `Send ${data?.name ?? 'this agency'} for approval?`,
+      message: 'It goes to Agency -> Approvals for an administrator to approve or send back. '
+        + 'Nothing is emailed to the agency until somebody approves it.',
+      confirmLabel: 'Send for approval',
+    });
+    if (!ok) return;
+    setSubmitting(true);
+    try {
+      await agencyApproval.submit(agencyId);
+      toast.success('Sent for approval');
+      load();
+    } catch (e) { toast.error(errMsg(e)); } finally { setSubmitting(false); }
+  };
   const requestAgency = async (value: string) => {
     if (!agencyId) return;
     setAskReason(false);
@@ -156,6 +177,16 @@ export default function AgencyInfoDialog({
             onClick={() => setEditOpen(true)} sx={{ mr: 'auto' }}>
             Edit / add details
           </Button>
+          {/* Management sign-off. Only offered while it is still a draft or already waiting —
+              an approved or plain active agency has nothing to submit. */}
+          {['draft', 'pending_approval'].includes(String(data?.approvalStatus ?? '')) && (
+            <Button
+              disabled={!data || submitting || data?.approvalStatus === 'pending_approval'}
+              onClick={submitForApproval}
+            >
+              {data?.approvalStatus === 'pending_approval' ? 'Waiting for approval' : 'Send for approval'}
+            </Button>
+          )}
           {/* ขอโอน/ดึง agency นี้มาดูแล (Pull Agency) */}
           <Button disabled={!data || requesting} onClick={() => setAskReason(true)}>Request agency</Button>
           <Button onClick={onClose}>Close</Button>

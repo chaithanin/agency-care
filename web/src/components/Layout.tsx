@@ -60,6 +60,7 @@ import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import SummarizeRoundedIcon from '@mui/icons-material/SummarizeRounded';
 import PlaceRoundedIcon from '@mui/icons-material/PlaceRounded';
 import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
+import HowToRegRoundedIcon from '@mui/icons-material/HowToRegRounded';
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
@@ -264,6 +265,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'agencies', label: 'Agency', items: [
       { to: '/agencies', label: 'Agencies', icon: <StorefrontRoundedIcon /> },
       { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
+      { to: '/agency-approvals', label: 'Agency Approvals', icon: <HowToRegRoundedIcon /> },
       { to: '/agency-transfers', label: 'Agency Transfers', icon: <SwapHorizRoundedIcon /> },
       { to: '/agency-location-verification', label: 'Location Verification', icon: <MyLocationRoundedIcon /> },
       { to: '/onboarding', label: 'Onboarding', icon: <RocketLaunchRoundedIcon /> },
