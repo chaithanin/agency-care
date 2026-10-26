@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { ReadTally } from '../common/partial-read';
+import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { bucketForStage, RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { KANBAN_STAGES } from '../common/kanban-stages';
 import {
@@ -93,9 +94,22 @@ export class Crm360Service {
     const allTime = f.all === '1' || f.all === 'true';
     const fromStr = allTime ? '' : (f.dateFrom || iso(new Date()));
     const toStr = allTime ? '' : (f.dateTo || fromStr);
+    /**
+     * One definition of a day range, the same one `/reports/*` uses: midnight UTC, half-open.
+     *
+     * This was `new Date(`${toStr}T23:59:59`)`. Two things were wrong with it. Without a `Z` the
+     * string is parsed in the server's local time, so the window would move the day anybody set a
+     * timezone on the container — and `common/day-range.ts` says in as many words that these
+     * boundaries are midnight UTC "deliberately and consistently". And `23:59:59` is a second short
+     * of the day, so an office visit or a stage change recorded in that last second fell out of the
+     * report, while the same range in `/reports/*` kept it. Half-open has no last second to miss.
+     */
+    const todayStr = iso(new Date());
+    const rangeFrom = parseDayUTC(fromStr) ?? parseDayUTC(todayStr)!;
+    const rangeToExcl = endOfDayExclusive(toStr) ?? endOfDayExclusive(todayStr)!;
     const range = allTime
-      ? { gte: new Date('2000-01-01T00:00:00'), lte: new Date(`${iso(new Date())}T23:59:59`) }
-      : { gte: new Date(`${fromStr}T00:00:00`), lte: new Date(`${toStr}T23:59:59`) };
+      ? { gte: new Date('2000-01-01T00:00:00.000Z'), lt: endOfDayExclusive(todayStr)! }
+      : { gte: rangeFrom, lt: rangeToExcl };
 
     // team filter → resolve the set of User ids in that team (bookings/visits store User ids in saleId)
     let teamUserIds: Set<string> | null = null;
