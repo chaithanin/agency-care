@@ -1,10 +1,16 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { RespondIoService } from './respondio.service';
 import { LinkContactDto } from './dto';
 import { Roles } from '../auth/guards';
+import { RespondIoHiddenGuard } from '../common/feature-hidden.guard';
 
 // Manager-only feature (view + actions), server-enforced via @Roles at the class level. @Roles decides
 // on user.role — the app's real role, not the UI role switcher.
+//
+// And every route 404s while RESPONDIO_HIDDEN=true (owner, 2026-10-26). Hiding the menu entry is not
+// hiding the data: an open tab from before the switch, a bookmark or a cached bundle still reaches
+// these URLs, and each one answers with respond.io's contents.
+@UseGuards(RespondIoHiddenGuard)
 @Roles('admin', 'manager', 'super_admin')
 @Controller('respondio')
 export class RespondIoController {

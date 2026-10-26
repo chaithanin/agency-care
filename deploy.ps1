@@ -142,6 +142,13 @@ $SECRETS = ($pairs -join ",")
 
 # ===== Environment (this flag REPLACES the whole set - see note 1 at the top) =====
 $ENV_VARS = "GCS_BUCKET=$BUCKET,GCS_PRIVATE_BUCKET=$PRIVATE_BUCKET,ANALYTICS_PROVIDER=gemini,CORS_ORIGIN=*,JWT_ACCESS_TTL=15m,JWT_REFRESH_TTL=7d,CTN_WEBHOOK_URL=https://ctn-booking-mzapico4uq-as.a.run.app/api/v1/webhooks/agency-care,CTN_SSO_ISSUER=https://agency-care.chaithanin.com,CTN_SSO_AUDIENCE=ctn-bookingnow,CTN_APP_URL=https://booking.chaithanin.com,SUREMDM_BASE_URL=https://chaithanin.in.suremdm.io"
+# respond.io is hidden on the owner's instruction (2026-10-26). It belongs in THIS list and not in
+# a one-off `gcloud run services update`, because --set-env-vars replaces the whole set: a var set
+# by hand is silently dropped by the next deploy, which is how GCS_PRIVATE_BUCKET went missing once.
+# To show respond.io again, delete this line and deploy. Nothing is deleted meanwhile - the nightly
+# mirror keeps running, so coming back shows a full history rather than a gap.
+$ENV_VARS += ",RESPONDIO_HIDDEN=true"
+
 if ($RunMigrationJob) {
   $ENV_VARS += ",MIGRATIONS_ON_BOOT=false"
   Write-Host ""
