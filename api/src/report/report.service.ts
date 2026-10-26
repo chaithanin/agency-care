@@ -11,6 +11,11 @@ import {
 } from './sales-list.rules';
 import { broughtACustomer } from '../common/agency-brought';
 import { reportsFor } from '../visit/visit-attendees.rules';
+import { indexMango, matchDeal } from '../integrations/mango-re/deal-match.rules';
+import { mangoConnected } from '../integrations/mango-re/mango-re.client';
+import {
+  SALE_AGENCY_BASIS, buildRows, roomsByAgency, summaryOf,
+} from './sale-agency-status.rules';
 import { AGENCY_ACTIVITY_BASIS, agencyActivityRows } from './agency-activity.rules';
 import {
   PERIOD_SNAPSHOT_BASIS, PeriodSnapshot, closedTally, customerTally, holdingTally,
@@ -1320,6 +1325,119 @@ export class ReportService {
       callPerformance: callPerformanceRows(calls, (id) => nameByEmpId.get(id)),
       planVsActual: planVsActualRows(plans, (id) => nameByEmpId.get(id)),
       basis: SELLER_DASHBOARD_BASIS,
+    };
+  }
+
+  /**
+   * Sale Status (owner, 2026-10-26): how many agencies each salesperson looks after, and what each
+   * of those agencies has actually booked — answered from all three sources at once, because the
+   * owner asked to see them side by side rather than pick one.
+   *
+   * Every counting rule lives in sale-agency-status.rules.ts, where it is written down. This method
+   * only reads the rows and hands them over.
+   */
+  async saleAgencyStatus(user: RequestUser, q: { saleId?: string; from?: string; to?: string } = {}) {
+    // Every read that can fail goes through the tally, so a short figure says it is short rather
+    // than showing a zero. This file's own guard enforces that — it caught the bare swallow I first
+    // wrote here, which is exactly the silent zero this report must not produce. (The guard is a
+    // text search over this file, so naming the forbidden form in a comment trips it too, which it
+    // also did. Hence the words rather than the code.)
+    const reads = new ReadTally(this.logger, 'Sale status');
+    const isManager = ['admin', 'super_admin', 'manager'].includes(user.role);
+    // A salesperson sees their own book and nobody else's. The scope is decided HERE, from the
+    // token, never from a `saleId` the page sent — that is the whole of this endpoint's security.
+    const ownScope = !isManager ? (user.employeeId ?? '__none__') : null;
+
+    const gte = q.from ? new Date(q.from) : undefined;
+    const ltExcl = q.to ? dayAfter(q.to) : undefined;
+    const inRange = gte && ltExcl ? { gte, lt: ltExcl } : undefined;
+
+    const [sellers, assignments, agencies, stages] = await Promise.all([
+      this.prisma.employee.findMany({
+        where: {
+          isActive: true,
+          position: { in: ['sales', 'closer'] },
+          ...(ownScope ? { id: ownScope } : {}),
+          ...(isManager && q.saleId ? { id: q.saleId } : {}),
+        },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.agencyAssignment.findMany({ select: { agencyId: true, employeeId: true, isActive: true } }),
+      this.prisma.agency.findMany({ select: { id: true, code: true, name: true, status: true } }),
+      this.prisma.dealStage.findMany({ select: { key: true, label: true, isWon: true, isLost: true } }),
+    ]);
+
+    const stage = new Map(stages.map((s) => [s.key, s]));
+    const agencyIds = new Set(
+      assignments.filter((a) => a.isActive && sellers.some((s) => s.id === a.employeeId)).map((a) => a.agencyId),
+    );
+    if (!agencyIds.size) {
+      return { rows: [], summary: summaryOf([]), basis: SALE_AGENCY_BASIS, mangoAvailable: false, ...reads.status };
+    }
+    const ids = [...agencyIds];
+
+    const [events, deals, mangoRows] = await Promise.all([
+      this.prisma.bookingEvent.findMany({
+        where: { agencyId: { in: ids }, ...(inRange ? { occurredAt: inRange } : {}) },
+        select: { agencyId: true, project: true, roomCode: true, toStatus: true, occurredAt: true },
+        take: 20000,
+      }).catch(reads.emptyOn('the CTN booking events')),
+      this.prisma.booking.findMany({
+        where: { agencyId: { in: ids }, deletedAt: null, ...(inRange ? { stageChangedAt: inRange } : {}) },
+        take: 10000,
+      }),
+      // Mango has no agency of its own — a sale is linked through the DEAL that matches it, which
+      // is why this reads the deals' own rows rather than trying to join Mango to an agency.
+      this.prisma.mangoSale.findMany({ take: 20000 }).catch(reads.emptyOn('the Mango sales')),
+    ]);
+
+    const names = { user: new Map<string, string>(), agency: new Map<string, string>() };
+    const dealRows = deals.map((d) => salesListRow(d as never, names));
+    const index = indexMango(mangoRows as never);
+    const mango = deals.map((d, i) => {
+      const m = matchDeal(
+        { id: d.id, bookingNo: d.bookingNo, projectName: d.projectName, unit: d.unit, value: dealRows[i].value },
+        index,
+        { connected: mangoConnected(), rows: (mangoRows as unknown[]).length },
+      );
+      return m.docno && d.agencyId
+        ? {
+            agencyId: d.agencyId,
+            units: dealRows[i].units,
+            value: m.mangoNetAmount ?? 0,
+            at: m.contractDate ? new Date(m.contractDate).toISOString() : null,
+            cancelled: m.status === 'cancelled_in_mango',
+          }
+        : null;
+    }).filter(Boolean) as Parameters<typeof buildRows>[0]['mango'];
+
+    const rows = buildRows({
+      sellers,
+      agencies: agencies.filter((a) => agencyIds.has(a.id)),
+      assignments,
+      rooms: roomsByAgency(events as never),
+      deals: deals.map((d, i) => ({
+        agencyId: d.agencyId,
+        status: d.status,
+        isWon: !!stage.get(d.status)?.isWon,
+        isLost: !!stage.get(d.status)?.isLost,
+        value: dealRows[i].value,
+        units: dealRows[i].units,
+        at: d.stageChangedAt ? new Date(d.stageChangedAt).toISOString() : null,
+        stageLabel: stage.get(d.status)?.label ?? d.status,
+      })),
+      mango,
+    });
+
+    return {
+      rows,
+      summary: summaryOf(rows),
+      basis: SALE_AGENCY_BASIS,
+      // Said out loud: with no Mango rows the Mango column is empty for a reason that has nothing
+      // to do with these agencies, exactly as on Closed Deals.
+      mangoAvailable: mangoConnected() && (mangoRows as unknown[]).length > 0,
+      ...reads.status,
     };
   }
 

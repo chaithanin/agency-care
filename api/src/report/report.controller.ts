@@ -114,6 +114,25 @@ export class ReportController {
    * Same roles as the strip: a salesperson works this list every day, and the response carries no
    * per-person figures, only per-agency ones they can already see on each agency's own page.
    */
+  /**
+   * Sale Status (owner, 2026-10-26) — agencies per salesperson with what each has booked, from all
+   * three sources.
+   *
+   * `sales` is included because a salesperson is meant to see their own book. The SCOPE is decided
+   * in the service from the token's own employee id, never from a `saleId` the page sends — a
+   * salesperson passing somebody else's id gets their own rows regardless.
+   */
+  @Roles('admin', 'super_admin', 'manager', 'closer', 'sales')
+  @Get('sale-agency-status')
+  saleAgencyStatus(
+    @CurrentUser() user: RequestUser,
+    @Query('saleId') saleId?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.service.saleAgencyStatus(user, { saleId, from, to });
+  }
+
   @Roles('admin', 'closer', 'manager', 'sales')
   @Get('agency-contribution')
   agencyContribution(@Query('from') from?: string, @Query('to') to?: string) {
