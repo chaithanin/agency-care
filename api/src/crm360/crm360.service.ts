@@ -5,6 +5,7 @@ import { ReadTally } from '../common/partial-read';
 import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { bucketForStage, RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { KANBAN_STAGES } from '../common/kanban-stages';
+import { broughtACustomer, broughtNoCustomer } from '../common/agency-brought';
 import {
   DirectLane, KindTally, MEETING_MODES, ModeTally, countKind, directLaneOf, emptyKind, emptyModes,
   meetingModeOf, withAppointment,
@@ -198,13 +199,16 @@ export class Crm360Service {
     // agency visits by name (brought-customer vs not) — strictly the explicit "Did the agency bring a
     // customer?" field. Blanks are NOT inferred (the visitor name is mandatory, so it can't be a proxy);
     // an unanswered visit is counted in neither column. Keeps this table reconciled with the branch donuts.
+    //
+    // The predicate now lives in `common/agency-brought` because the Sales Dashboard asks the same
+    // question, and the two screens answering it differently is the bug this repo keeps repeating.
     const avMap = new Map<string, { withCustomer: number; withoutCustomer: number }>();
     for (const v of visits) {
       if (!v.agencyId) continue;
       const name = aName.get(v.agencyId) ?? '—';
       const row = avMap.get(name) ?? { withCustomer: 0, withoutCustomer: 0 };
-      if (v.broughtCustomer === 'yes') row.withCustomer++;
-      else if (v.broughtCustomer === 'no') row.withoutCustomer++;
+      if (broughtACustomer(v)) row.withCustomer++;
+      else if (broughtNoCustomer(v)) row.withoutCustomer++;
       avMap.set(name, row);
     }
     const agencyVisits = [...avMap.entries()]
@@ -382,8 +386,8 @@ export class Crm360Service {
       if (v.agencyId) {
         if (withAppointment(v)) vf.appt.withAppt++;
         else vf.appt.withoutAppt++;
-        if (v.broughtCustomer === 'yes') vf.agencyBrought.yes++;
-        else if (v.broughtCustomer === 'no') vf.agencyBrought.no++;
+        if (broughtACustomer(v)) vf.agencyBrought.yes++;
+        else if (broughtNoCustomer(v)) vf.agencyBrought.no++;
       } else {
         const lane = directLaneOf(v);
         if (lane !== 'walkin') vf.customers[lane]++;
@@ -417,7 +421,7 @@ export class Crm360Service {
       if (!v.agencyId) continue;
       const lane: 'with' | 'without' = withAppointment(v) ? 'with' : 'without';
       abAppt[lane]++;
-      const customer: 'yes' | 'no' | null = v.broughtCustomer === 'yes' ? 'yes' : v.broughtCustomer === 'no' ? 'no' : null;
+      const customer: 'yes' | 'no' | null = broughtACustomer(v) ? 'yes' : broughtNoCustomer(v) ? 'no' : null;
       if (customer === 'yes') countKind(abBroughtKind[lane], v.customerKind);
       if (customer === 'yes') abBrought[lane].yes++;
       else if (customer === 'no') abBrought[lane].no++;

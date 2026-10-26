@@ -27,7 +27,12 @@ interface SellerRow {
   id: string; code: string; name: string;
   visits: number; callText?: number; ohCount: number; calls: number;
   orientation: number; customer: number; holding: number;
+  // `deals`/`dealValue` are commission POSTED in the period, recorded by hand against an agency.
+  // `closed*` are deals actually CLOSED, from the same rows as Closed Deals. Two questions, two
+  // names — the table used to print the first pair under the heading "Deals Closed".
   deals: number; dealValue: number; leads: number;
+  closedDeals?: number; closedValue?: number; closedUnits?: number;
+  agencyCustomers?: number;
   agenciesBrought: string[];
   visitTarget: number; ohTarget: number; callTarget: number;
   visitAch: number; ohAch: number;
@@ -61,6 +66,13 @@ interface DashData {
     grandVisits: number; grandOh: number; grandCalls: number;
     grandCallText?: number; // #reporting-R2
     totalAgencyCustomers?: number;
+    totalClosedDeals?: number; totalClosedValue?: number; totalClosedUnits?: number;
+    // the parts credited to nobody, so the cards can be reconciled with the columns beneath them
+    unassignedClosedDeals?: number; unassignedClosedValue?: number;
+    unpostedCommissionRows?: number; unpostedCommissionValue?: number;
+  };
+  basis?: {
+    closedDeals: string; commission: string; agencyCustomers: string; callOutcomes: string;
   };
   agenciesWithCustomers?: AgencyWithCustomer[];
   projectSales?: ProjectSale[];
@@ -142,8 +154,9 @@ export default function SalesDashboardTab() {
 
   const exportSalesCsv = () => {
     if (!data) return;
-    const headers = ['Code', 'Seller', 'Visits', 'Visit Target', 'Visit %', 'Office Hours', 'OH Target', 'Calls', 'Call Target', 'Orientation', 'Customer', 'Holding', 'Deals', 'Deal Value', 'Leads', 'Agencies Brought', 'Perf Score', 'Status'];
-    const csvRows = sellers.map((s) => [s.code, s.name, s.visits, s.visitTarget, s.visitAch, s.ohCount, s.ohTarget, s.calls, s.callTarget, s.orientation, s.customer, s.holding, s.deals, s.dealValue, s.leads, s.agenciesBrought.join('; '), s.perfScore, s.status]);
+    // the two money questions are exported under their own names, same as on screen
+    const headers = ['Code', 'Seller', 'Visits', 'Visit Target', 'Visit %', 'Office Hours', 'OH Target', 'Calls', 'Call Target', 'Orientation', 'Customer', 'Agency Customers', 'Holding', 'Deals Closed', 'Units', 'Closed Value', 'Commission Posted', 'Leads', 'Agencies Brought', 'Perf Score', 'Status'];
+    const csvRows = sellers.map((s) => [s.code, s.name, s.visits, s.visitTarget, s.visitAch, s.ohCount, s.ohTarget, s.calls, s.callTarget, s.orientation, s.customer, s.agencyCustomers ?? 0, s.holding, s.closedDeals ?? 0, s.closedUnits ?? 0, s.closedValue ?? 0, s.dealValue, s.leads, s.agenciesBrought.join('; '), s.perfScore, s.status]);
     exportCsv(headers, csvRows, `sales-dashboard-${data.from}-to-${data.to}.csv`);
   };
 
@@ -173,10 +186,16 @@ export default function SalesDashboardTab() {
     'Call Target': s.callTarget,
   }));
 
+  // "Customers Assisted" must mean the same thing here as in the table below, where it is the
+  // customer column alone — this chart used to add orientation into it under the same label, so the
+  // bar and the cell disagreed by however many orientations the seller had done. Orientation has its
+  // own column and its own bar; it is not folded into anything.
+  // "Deals Closed" is now deals actually closed, not commission rows posted (see the table).
   const customerChartData = sellers.map((s) => ({
     name: s.name.replace(' GTG', '').replace(/\s+/g, ' '),
-    'Customers Assisted': s.customer + s.orientation,
-    'Deals Closed': s.deals,
+    'Customers Assisted': s.customer,
+    'Orientation': s.orientation,
+    'Deals Closed': s.closedDeals ?? 0,
   }));
 
   const perfChartData = sellers.map((s) => ({
@@ -195,13 +214,33 @@ export default function SalesDashboardTab() {
   // Calculate statistics
   // with a filter on, the headline numbers are recomputed from what is actually shown
   const agencyRows = (data?.agenciesWithCustomers ?? []).filter((a) => !filterAgency || a.agencyName === filterAgency);
-  const totalAgencyCustomers = filtered
-    ? agencyRows.reduce((n, a) => n + (a.customerCount ?? 0), 0)
-    : data?.totals?.totalAgencyCustomers ?? 0;
-  const totalDealAmount = filtered
+  // With a SELLER filter on, the agency rows are the wrong basis — they are grouped by agency and
+  // know nothing about who the filter picked, so summing them showed every agency's customers under
+  // one seller's name. Each seller carries their own count; use it when the filter is a person.
+  const totalAgencyCustomers = filterSeller
+    ? sellers.reduce((n, s) => n + (s.agencyCustomers ?? 0), 0)
+    : filtered
+      ? agencyRows.reduce((n, a) => n + (a.customerCount ?? 0), 0)
+      : data?.totals?.totalAgencyCustomers ?? 0;
+  // Deals actually closed, filter-aware like the rest. With no filter the server's total is used,
+  // because it includes the sales credited to nobody — summing the visible rows would quietly leave
+  // those out and make the card smaller than the truth.
+  const closedDeals = filtered
+    ? sellers.reduce((n, s) => n + (s.closedDeals ?? 0), 0)
+    : data?.totals?.totalClosedDeals ?? 0;
+  const closedValue = filtered
+    ? sellers.reduce((n, s) => n + (s.closedValue ?? 0), 0)
+    : data?.totals?.totalClosedValue ?? 0;
+  const closedUnits = filtered
+    ? sellers.reduce((n, s) => n + (s.closedUnits ?? 0), 0)
+    : data?.totals?.totalClosedUnits ?? 0;
+  const commissionValue = filtered
     ? sellers.reduce((n, s) => n + (s.dealValue ?? 0), 0)
     : data?.totals?.totalDealValue ?? 0;
-  const sellersSorted = [...sellers].sort((a, b) => (b.dealValue ?? 0) - (a.dealValue ?? 0));
+  // "Seller Sales Amount" means what each seller sold, so it is ranked and drawn on closed value.
+  // It used to be ranked on commission posted, which put a seller whose paperwork was filed first
+  // above a seller who had sold twice as much.
+  const sellersSorted = [...sellers].sort((a, b) => (b.closedValue ?? 0) - (a.closedValue ?? 0));
 
   return (
     <Box>
@@ -254,7 +293,10 @@ export default function SalesDashboardTab() {
             <KpiCard label="Total Agencies" value={fmt(totals.totalAgencies)} />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
-            <KpiCard label="Total Deals" value={fmt(totals.totalDeals)} sub={`Value: ${formatMoneyShort(totals.totalDealValue)}`} />
+            {/* This card counts commission ROWS posted in the period, which is not the number of
+                deals closed — it never was. Both figures are on this page now, each named for the
+                question it answers, the same distinction the sales list already prints. */}
+            <KpiCard label="Commission Posted" value={fmt(totals.totalDeals)} sub={`Value: ${formatMoneyShort(commissionValue)}`} />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
             {/* #reporting-R2 — physical visits only (Call/Text excluded, legacy preserved). */}
@@ -272,7 +314,11 @@ export default function SalesDashboardTab() {
             <KpiCard label="Agency Bring Customers" value={fmt(totalAgencyCustomers)} sub="Total customers" />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
-            <KpiCard label="Total Deals Amount" value={formatMoneyShort(totalDealAmount)} sub="Sales value" />
+            <KpiCard
+              label="Deals Closed"
+              value={fmt(closedDeals)}
+              sub={`${formatMoneyShort(closedValue)} · ${fmt(closedUnits)} unit${closedUnits === 1 ? '' : 's'}`}
+            />
           </Grid>
         </Grid>
       )}
@@ -441,6 +487,7 @@ export default function SalesDashboardTab() {
                   <Tooltip content={<CustomTooltip />} />
                   <Legend />
                   <Bar dataKey="Customers Assisted" fill="#1565c0" radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="Orientation" fill="#90caf9" radius={[3, 3, 0, 0]} />
                   <Bar dataKey="Deals Closed" fill="#e65100" radius={[3, 3, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
@@ -519,7 +566,9 @@ export default function SalesDashboardTab() {
                   <TableCell align="center" sx={{ fontWeight: 700 }}>Orientation</TableCell>
                   <TableCell align="center" sx={{ fontWeight: 700 }}>Holding</TableCell>
                   <TableCell align="center" sx={{ fontWeight: 700 }}>Deals Closed</TableCell>
-                  <TableCell align="center" sx={{ fontWeight: 700 }}>Deal Value</TableCell>
+                  <TableCell align="center" sx={{ fontWeight: 700 }}>Units</TableCell>
+                  <TableCell align="center" sx={{ fontWeight: 700 }}>Closed Value</TableCell>
+                  <TableCell align="center" sx={{ fontWeight: 700 }}>Commission Posted</TableCell>
                   <TableCell align="center" sx={{ fontWeight: 700 }}>Leads</TableCell>
                 </TableRow>
               </TableHead>
@@ -532,14 +581,42 @@ export default function SalesDashboardTab() {
                     <TableCell align="center">{s.customer}</TableCell>
                     <TableCell align="center">{s.orientation}</TableCell>
                     <TableCell align="center">{s.holding}</TableCell>
-                    <TableCell align="center" sx={{ fontWeight: 700, color: s.deals > 0 ? 'success.main' : undefined }}>{s.deals}</TableCell>
+                    <TableCell align="center" sx={{ fontWeight: 700, color: (s.closedDeals ?? 0) > 0 ? 'success.main' : undefined }}>{s.closedDeals ?? 0}</TableCell>
+                    <TableCell align="center">{s.closedUnits ?? 0}</TableCell>
+                    <TableCell align="center">{(s.closedValue ?? 0) > 0 ? formatMoneyShort(s.closedValue!) : '-'}</TableCell>
                     <TableCell align="center">{s.dealValue > 0 ? formatMoneyShort(s.dealValue) : '-'}</TableCell>
                     <TableCell align="center">{s.leads}</TableCell>
                   </TableRow>
                 ))}
+                {/* Money that belongs to nobody on the list. It used to be counted in the cards
+                    above and in no column here, so the two could not be reconciled and nothing on
+                    screen said why. A sale with no seller recorded is the row a manager most needs. */}
+                {!filtered && ((totals?.unassignedClosedDeals ?? 0) > 0 || (totals?.unpostedCommissionValue ?? 0) > 0) && (
+                  <TableRow sx={{ bgcolor: '#fff8e1' }}>
+                    <TableCell sx={{ fontStyle: 'italic' }}>Not credited to anyone</TableCell>
+                    <TableCell align="center">-</TableCell>
+                    <TableCell align="center">-</TableCell>
+                    <TableCell align="center">-</TableCell>
+                    <TableCell align="center">{totals?.unassignedClosedDeals ?? 0}</TableCell>
+                    <TableCell align="center">-</TableCell>
+                    <TableCell align="center">{(totals?.unassignedClosedValue ?? 0) > 0 ? formatMoneyShort(totals!.unassignedClosedValue!) : '-'}</TableCell>
+                    <TableCell align="center">{(totals?.unpostedCommissionValue ?? 0) > 0 ? formatMoneyShort(totals!.unpostedCommissionValue!) : '-'}</TableCell>
+                    <TableCell align="center">-</TableCell>
+                  </TableRow>
+                )}
               </TableBody>
             </Table>
           </Box>
+          {data?.basis && (
+            <Box sx={{ px: 2, py: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
+              <Typography variant="caption" color="text.secondary" display="block">
+                <b>Deals Closed / Closed Value</b> — {data.basis.closedDeals}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
+                <b>Commission Posted</b> — {data.basis.commission}
+              </Typography>
+            </Box>
+          )}
         </Paper>
       )}
 
@@ -575,7 +652,7 @@ export default function SalesDashboardTab() {
                     <XAxis dataKey="name" angle={-45} textAnchor="end" height={80} tick={{ fontSize: 10 }} />
                     <YAxis />
                     <Tooltip content={<CustomTooltip />} formatter={(v) => fmtBaht(v as number)} />
-                    <Bar dataKey="dealValue" fill="#2e7d32" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="closedValue" name="Closed value" fill="#2e7d32" radius={[3, 3, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </Paper>

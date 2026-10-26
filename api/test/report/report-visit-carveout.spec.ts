@@ -71,7 +71,14 @@ describe('#reporting-R2 report.service — Sales Dashboard', () => {
       visitPlan: { findMany: jest.fn().mockResolvedValue(plans()) },
       task: { findMany: jest.fn().mockResolvedValue([{ assignedToId: 's1', tag: 'call' }]) },
       agencyCommission: { findMany: jest.fn().mockResolvedValue([]) },
-      agency: { count: jest.fn().mockResolvedValue(0) },
+      agency: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) },
+      // the blocks the page always asked for and never received (2026-10-26) — empty here, because
+      // this test is about the Call/Text carve-out and nothing else
+      dealStage: { findMany: jest.fn().mockResolvedValue([]) },
+      officeVisit: { findMany: jest.fn().mockResolvedValue([]) },
+      booking: { findMany: jest.fn().mockResolvedValue([]) },
+      callHistory: { findMany: jest.fn().mockResolvedValue([]) },
+      user: { findMany: jest.fn().mockResolvedValue([]) },
     } as any;
 
     const res: any = await makeReportService(prisma).sellerPerformanceDashboard('2026-08-01', '2026-08-31');
