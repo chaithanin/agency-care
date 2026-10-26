@@ -1,6 +1,6 @@
 import {
-  MANGO_MATCH_BASIS, indexMango, mangoUnusable, matchDeal, moneyAgrees, normaliseKey, projectKey,
-  reconcile,
+  MANGO_MATCH_BASIS, MANGO_ONLY_BASIS, indexMango, mangoDateOf, mangoUnusable, matchDeal,
+  moneyAgrees, normaliseKey, projectKey, reconcile, windowOf,
 } from './deal-match.rules';
 
 /**
@@ -146,20 +146,48 @@ describe('what the match then says', () => {
   });
 });
 
-describe('the other direction — sold in Mango, nobody credited here', () => {
-  it('lists a Mango sale no deal claims', () => {
-    const r = reconcile([deal()], [mango({ docno: 'CLAIMED' }), mango({ docno: 'ORPHAN', room: '2002' })], HEALTHY);
+describe('the other direction — a Mango sale this page does not match', () => {
+  const WIN = { from: new Date('2026-08-01'), to: new Date('2026-11-30') };
+
+  it('lists a Mango sale no deal claims, inside the window', () => {
+    const r = reconcile([deal()], [mango({ docno: 'CLAIMED' }), mango({ docno: 'ORPHAN', room: '2002' })], HEALTHY, WIN);
     expect(r.mangoOnly.map((x) => x.docno)).toEqual(['ORPHAN']);
     expect(r.summary.mangoOnly).toBe(1);
   });
 
+  it('reports NOTHING without a window, instead of every Mango sale ever made', () => {
+    // Mango holds every sale the company made; this app holds the ones it was asked to track. An
+    // unbounded list is hundreds of ordinary direct sales under a heading that reads as an accusation.
+    const r = reconcile([deal()], [mango({ docno: 'ORPHAN', room: '2002' })], HEALTHY);
+    expect(r.mangoOnly).toEqual([]);
+    expect(reconcile([deal()], [mango({ docno: 'O', room: '2002' })], HEALTHY, null).mangoOnly).toEqual([]);
+  });
+
+  it('leaves out a Mango sale from outside the window', () => {
+    const old = mango({ docno: 'OLD', room: '2002', contractDate: new Date('2024-01-01'), transferDate: null, bookDate: null });
+    expect(reconcile([deal()], [old], HEALTHY, WIN).mangoOnly).toEqual([]);
+  });
+
+  it('a Mango row with no date at all cannot be placed, so it is left out', () => {
+    const undated = mango({ docno: 'NODATE', room: '2002', bookDate: null, contractDate: null, transferDate: null });
+    expect(mangoDateOf(undated)).toBeNull();
+    expect(reconcile([deal()], [undated], HEALTHY, WIN).mangoOnly).toEqual([]);
+  });
+
+  it('but matching still uses EVERY row — a paperwork lag must not unmatch a deal', () => {
+    const lagging = mango({ docno: 'LAG', contractDate: new Date('2020-01-01'), transferDate: null, bookDate: null });
+    const r = reconcile([deal()], [lagging], HEALTHY, WIN);
+    expect(r.items[0].mango.status).toBe('matched');
+    expect(r.items[0].mango.docno).toBe('LAG');
+  });
+
   it('excludes a CANCELLED Mango row — that is not a missed sale', () => {
-    const r = reconcile([], [mango({ docno: 'DEAD', cancelled: true })], HEALTHY);
+    const r = reconcile([], [mango({ docno: 'DEAD', cancelled: true })], HEALTHY, WIN);
     expect(r.mangoOnly).toEqual([]);
   });
 
   it('a row claimed by one deal is not also reported as orphaned', () => {
-    const r = reconcile([deal(), deal({ id: 'b2', unit: '2002' })], [mango(), mango({ docno: 'D2', room: '2002' })], HEALTHY);
+    const r = reconcile([deal(), deal({ id: 'b2', unit: '2002' })], [mango(), mango({ docno: 'D2', room: '2002' })], HEALTHY, WIN);
     expect(r.mangoOnly).toEqual([]);
     expect(r.summary.matched).toBe(2);
   });
@@ -189,5 +217,37 @@ describe('text coming out of Mango', () => {
   it('the basis explains both sides and the unavailable case', () => {
     expect(MANGO_MATCH_BASIS).toMatch(/Mango holds the sale itself/);
     expect(MANGO_MATCH_BASIS).toMatch(/no rows at all/);
+  });
+
+  it('the orphan caption says what Mango is, so the list is not read as an accusation', () => {
+    expect(MANGO_ONLY_BASIS).toMatch(/every sale the company made/);
+    expect(MANGO_ONLY_BASIS).toMatch(/never should/);
+    expect(MANGO_ONLY_BASIS).toMatch(/not a list of errors/);
+  });
+});
+
+describe('the comparison window', () => {
+  it('spans what is on the page, padded a month each side', () => {
+    const w = windowOf(['2026-10-10T00:00:00Z', '2026-10-20T00:00:00Z'])!;
+    // the padding is the point: a deal closed 1 Oct whose Mango contract is dated 28 Sep is the
+    // same sale, and an exact span would call it an orphan
+    expect(w.from.getTime()).toBeLessThan(new Date('2026-09-10T00:00:00Z').getTime());
+    expect(w.to.getTime()).toBeGreaterThan(new Date('2026-11-19T00:00:00Z').getTime());
+  });
+
+  it('is null when nothing on the page has a date to span', () => {
+    expect(windowOf([])).toBeNull();
+    expect(windowOf([null, undefined])).toBeNull();
+  });
+
+  it('ignores an unparseable date rather than producing an Invalid Date window', () => {
+    const w = windowOf(['nonsense', '2026-10-10T00:00:00Z'])!;
+    expect(Number.isNaN(w.from.getTime())).toBe(false);
+    expect(Number.isNaN(w.to.getTime())).toBe(false);
+  });
+
+  it('a single deal still makes a usable two-month window', () => {
+    const w = windowOf(['2026-10-15T00:00:00Z'])!;
+    expect(w.to.getTime() - w.from.getTime()).toBe(2 * 31 * 86_400_000);
   });
 });

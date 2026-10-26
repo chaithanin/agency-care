@@ -20,7 +20,9 @@ import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 import { sumMoney } from '../common/money';
 import { LAST_REPORT_BASIS, pickLastReport } from './last-report';
 import { matchesMissingFilter, missingDealFields } from './deal-completeness';
-import { MANGO_MATCH_BASIS, reconcile } from '../integrations/mango-re/deal-match.rules';
+import {
+  MANGO_MATCH_BASIS, MANGO_ONLY_BASIS, reconcile, windowOf,
+} from '../integrations/mango-re/deal-match.rules';
 import { mangoConnected } from '../integrations/mango-re/mango-re.client';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { contractValueOf, dealTypeOf, splitContractValues, splitValues } from './deal-kind';
@@ -1452,7 +1454,12 @@ export class DealsService {
     // integration. The read is wrapped because a failure here must not take the page down: Closed
     // Deals is useful without the Mango column, and `connected: false` makes the page say why.
     const mango = await this.mangoForClosedDeals();
-    const rec = reconcile(items, mango.rows, mango.health);
+    // The comparison window comes from the deals actually shown, not from the filter: this page
+    // defaults to no date range, and without a window "in Mango with no deal here" would compare
+    // every Mango sale ever made against one page of deals. Mango holds EVERY sale the company
+    // made while this app holds the ones it was asked to track, so that list would be hundreds of
+    // ordinary direct sales under a heading that reads as an accusation.
+    const rec = reconcile(items, mango.rows, mango.health, windowOf(items.map((i) => i.closedAt)));
 
     return {
       items: rec.items,
@@ -1472,6 +1479,7 @@ export class DealsService {
         })),
         onlyTruncated: rec.mangoOnly.length > 200,
         basis: MANGO_MATCH_BASIS,
+        onlyBasis: MANGO_ONLY_BASIS,
       },
       truncated: read.truncated,
       cap: LIST_CAP.closedDeals,
