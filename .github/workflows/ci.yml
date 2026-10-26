@@ -1,0 +1,70 @@
+# Continuous integration (owner, 2026-10-26).
+#
+# Until now nothing ran these tests except a person remembering to. There are 4,382 of them and a
+# good number exist specifically to stop a past bug coming back — a guard nobody runs is a comment.
+# This runs the whole suite and both typechecks on every pull request into the production branch,
+# so a red suite blocks the merge instead of being discovered after a deploy.
+#
+# Deliberately NOT here: deploying, migrations, or anything touching the real project. This
+# workflow has no secrets and no cloud credentials, and it must stay that way — it runs code from
+# pull requests.
+name: CI
+
+on:
+  pull_request:
+    branches: [feat/all-appointments-clean-on-118a2e2]
+  push:
+    branches: [feat/all-appointments-clean-on-118a2e2]
+  workflow_dispatch:
+
+# A new push to a PR makes the previous run pointless; stop it rather than pay for both.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # The exact pnpm this repo pins. pnpm 11 stopped reading `pnpm.overrides` from package.json,
+      # so a different major here would resolve a different dependency tree than anybody's laptop.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # tsc cannot typecheck the api without the generated Prisma client, and there is no
+      # postinstall hook that makes one. Without this step the next step fails with several hundred
+      # errors that have nothing to do with the change under review.
+      - name: Generate Prisma client
+        run: pnpm --filter ./api prisma:generate
+
+      - name: Typecheck api
+        run: pnpm --filter ./api exec tsc --noEmit
+
+      - name: Typecheck web
+        run: pnpm --filter ./web exec tsc --noEmit
+
+      # The suite is pure: fakes everywhere, no database, no network. If that ever stops being true
+      # this step is where it will show, and it should fail rather than be given a database.
+      - name: Test
+        run: pnpm --filter ./api test -- --ci --runInBand
+
+      # The web bundle is what actually ships, and a build can fail where a typecheck passes —
+      # a missing asset, a bad dynamic import, a Vite config problem.
+      - name: Build web
+        run: pnpm --filter ./web build
