@@ -39,9 +39,17 @@ jobs:
         with:
           version: 11.7.0
 
+      # Node 22, for two independent reasons that happen to agree:
+      #   1. pnpm 11.7.0 requires Node >= 22.13. On Node 20 the pnpm binary dies inside
+      #      setup-node's cache step with "No such built-in module: node:sqlite" — which is how
+      #      this workflow failed on its first real run, before it reached a single check.
+      #   2. The Dockerfile builds and runs on node:22, so this is what production actually uses.
+      #      CI on a different major than production can pass on code that then fails to build.
+      # `engines` in package.json still says >=20 and is deliberately left alone: with a Dockerfile
+      # present, `gcloud run deploy --source .` builds from it, so that field selects nothing.
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
 
       - name: Install
@@ -61,8 +69,15 @@ jobs:
 
       # The suite is pure: fakes everywhere, no database, no network. If that ever stops being true
       # this step is where it will show, and it should fail rather than be given a database.
+      #
+      # No `--` before the flags. pnpm 11 forwards the separator itself to the script, so
+      # `test -- --ci` reaches jest as the literal argument `--`, which it reads as a test-name
+      # pattern, matches nothing, and exits 1 with "No tests found". That is how this workflow
+      # shipped on 2026-10-26: every run would have failed the Test step for a reason that had
+      # nothing to do with the change under review. A guard that always fails gets ignored as
+      # surely as one that never runs.
       - name: Test
-        run: pnpm --filter ./api test -- --ci --runInBand
+        run: pnpm --filter ./api test --ci --runInBand
 
       # The web bundle is what actually ships, and a build can fail where a typecheck passes —
       # a missing asset, a bad dynamic import, a Vite config problem.

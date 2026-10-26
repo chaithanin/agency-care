@@ -36,6 +36,25 @@ describe('the workflow exists and runs the real checks', () => {
     }
   });
 
+  it('passes jest its flags WITHOUT a `--` separator', () => {
+    // How this workflow shipped on 2026-10-26, and the bug this assertion exists for: pnpm 11
+    // forwards the separator itself, so `pnpm --filter ./api test -- --ci` reaches jest as the
+    // literal argument `--`. Jest reads it as a test-name pattern, matches none of the 270 suites,
+    // and exits 1 with "No tests found". Verified on pnpm 11.7.0, the version this workflow pins.
+    expect(wf).toContain('pnpm --filter ./api test --ci --runInBand');
+    expect(wf).not.toMatch(/pnpm --filter \.\/api test\s+--\s/);
+  });
+
+  it('runs on the same Node major the Dockerfile builds production with', () => {
+    // Two separate failures this pins. pnpm 11.7.0 requires Node >= 22.13 and dies on Node 20
+    // inside setup-node's cache step ("No such built-in module: node:sqlite") — that is how this
+    // workflow failed on its first real run, before reaching any check. And CI on a different
+    // major than production can pass code that then fails to build in the image that ships.
+    const major = /FROM node:(\d+)/.exec(fs.readFileSync(repo('Dockerfile'), 'utf8'))?.[1];
+    expect(major).toBeTruthy();
+    expect(wf).toMatch(new RegExp(`node-version: ${major}\\b`));
+  });
+
   it('installs with a frozen lockfile and the pnpm this repo pins', () => {
     // pnpm 11 stopped reading pnpm.overrides from package.json, so a different major resolves a
     // different tree than anybody's laptop
