@@ -47,6 +47,7 @@ import DeltaChip from '../components/DeltaChip';
 import { shiftPeriod, type CompareMode } from '../utils/comparePeriod';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
+import PeriodSnapshot from '../components/PeriodSnapshot';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoney } from '../utils/format';
 import { toast } from '../components/toast';
@@ -63,6 +64,18 @@ const buildPeriods = () =>
     d.setMonth(d.getMonth() - i);
     return d.toISOString().slice(0, 7); // YYYY-MM
   });
+
+/**
+ * The last day of a yyyy-mm, as yyyy-mm-dd.
+ *
+ * Day 0 of the NEXT month in UTC is the last day of this one, which is how February and the 30-day
+ * months come out right without a table of lengths or a leap-year rule. Built in UTC because the
+ * rest of the date handling is, and a local-time Date can land on the previous day east of UTC.
+ */
+const lastDayOf = (period: string) => {
+  const [y, m] = period.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+};
 
 // ─── API response shapes ──────────────────────────────────────────────────────
 
@@ -684,6 +697,11 @@ export default function KpiPage() {
           <PdfExportButton targetRef={pdfRef} filename={`kpi-${period}.pdf`} />
         </Stack>
       </Stack>
+
+      {/* The three figures every report carries. This report is addressed by a yyyy-mm period, so
+          the strip is given that whole month — the first to the last day, computed rather than
+          assumed to be 30, or February would lose two days of customers. */}
+      <PeriodSnapshot from={`${period}-01`} to={lastDayOf(period)} />
 
       {/* Loading */}
       {loading && <CardSkeleton count={3} height={130} />}

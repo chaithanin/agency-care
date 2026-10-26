@@ -20,6 +20,7 @@ import ViewListIcon from '@mui/icons-material/ViewList';
 import { exportCsv } from '../utils/csvExport';
 import { exportTableToPdf } from '../utils/exportPdf';
 import LoadError from '../components/LoadError';
+import PeriodSnapshot from '../components/PeriodSnapshot';
 import { CardSkeleton } from '../components/Skeletons';
 import { statusLabel } from '../utils/status';
 import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
@@ -792,6 +793,14 @@ export default function Crm360FlowPage() {
       {data?.incomplete && (
         <IncompleteNotice missing={data.missing} onReload={() => setReloadKey((k) => k + 1)} />
       )}
+      {/* The three figures every report carries. The range comes from what the backend RESOLVED
+          (`data.range`), not from the filter state — the presets here are resolved server-side, so
+          `dateFrom`/`dateTo` are empty on "today" and the strip would quietly show a different
+          period from the page around it. "All time" has no range to give it, so it is left off. */}
+      {data && !data.range.all && datePreset !== 'all' && (
+        <PeriodSnapshot from={data.range.from} to={data.range.to} />
+      )}
+
       {error && <LoadError what="the CRM 360° report" error={error} onRetry={() => setReloadKey((k) => k + 1)} />}
       {loading && !data && !error && <CardSkeleton count={6} height={160} />}
 

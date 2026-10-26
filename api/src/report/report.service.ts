@@ -11,6 +11,9 @@ import {
 } from './sales-list.rules';
 import { broughtACustomer } from '../common/agency-brought';
 import {
+  PERIOD_SNAPSHOT_BASIS, PeriodSnapshot, closedTally, customerTally, holdingTally,
+} from './period-snapshot.rules';
+import {
   SELLER_DASHBOARD_BASIS, agencyCustomerRows, agentsBroughtRows, callPerformanceRows,
   planVsActualRows, projectSalesRows, sellerIdsOf,
 } from './seller-dashboard.rules';
@@ -1261,6 +1264,65 @@ export class ReportService {
       callPerformance: callPerformanceRows(calls, (id) => nameByEmpId.get(id)),
       planVsActual: planVsActualRows(plans, (id) => nameByEmpId.get(id)),
       basis: SELLER_DASHBOARD_BASIS,
+    };
+  }
+
+  /**
+   * The three figures every report carries (owner, 2026-10-26): how many customers this period, how
+   * many deals closed, how much is on hold.
+   *
+   * One endpoint, one set of definitions, drawn by one component on every report page. Each page
+   * counting for itself is how a manager ends up with two answers to one question, and the rules
+   * for all three already existed — this method only reads them.
+   */
+  async periodSnapshot(from: string, to: string): Promise<PeriodSnapshot> {
+    const gte = new Date(from);
+    const ltExcl = dayAfter(to);
+    const now = new Date();
+
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }))
+      .map((s) => s.key);
+
+    const [visits, wonBookings, holdings] = await Promise.all([
+      this.prisma.officeVisit.findMany({
+        where: { visitAt: { gte, lt: ltExcl }, deletedAt: null },
+        select: {
+          leadId: true, customerName: true, customerPhone: true, customerKind: true,
+          agencyId: true, broughtCustomer: true,
+        },
+      }),
+      this.prisma.booking.findMany({
+        where: {
+          deletedAt: null,
+          status: { in: wonKeys.length ? wonKeys : ['completed'] },
+          stageChangedAt: { gte, lt: ltExcl },
+        },
+        take: 5000,
+      }),
+      // Every holding, not only the ones in range: "live now" is a question about this moment and
+      // filtering by the date range would answer a different one and call it the same.
+      this.prisma.holdingUnit.findMany({
+        select: { status: true, expiresAt: true, holdingAmount: true, startDate: true },
+      }),
+    ]);
+
+    const names = { user: new Map<string, string>(), agency: new Map<string, string>() };
+    const closed = closedTally(wonBookings.map((b) => salesListRow(b as never, names)));
+
+    return {
+      from, to,
+      customers: customerTally(visits),
+      closed,
+      holding: holdingTally(
+        holdings.map((h) => ({
+          status: h.status,
+          expiresAt: h.expiresAt,
+          holdingAmount: h.holdingAmount,
+          startedInPeriod: h.startDate >= gte && h.startDate < ltExcl,
+        })),
+        now,
+      ),
+      basis: PERIOD_SNAPSHOT_BASIS,
     };
   }
 

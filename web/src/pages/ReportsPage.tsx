@@ -60,6 +60,7 @@ import SalesDashboardTab from './SalesDashboardTab';
 import OneReportTab from './OneReportTab';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import PeriodSnapshot from '../components/PeriodSnapshot';
 import IncompleteNotice from '../components/IncompleteNotice';
 import { CardSkeleton, ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import PersonChip from '../components/PersonChip';
@@ -242,6 +243,9 @@ function WeeklyTab() {
           </Typography>
         </Stack>
       </Paper>
+
+      {/* The three figures every report carries, from the one endpoint that defines them */}
+      <PeriodSnapshot from={from} to={to} />
 
       {loading && <ReportLoading hasData={!!data} />}
       {/* A source read that failed is swallowed so the rest of the report still draws - but the

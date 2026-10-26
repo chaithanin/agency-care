@@ -21,13 +21,20 @@ const repo = (...p: string[]) => path.join(__dirname, '..', '..', '..', ...p);
 const SERVICE = fs.readFileSync(repo('api', 'src', 'report', 'report.service.ts'), 'utf8');
 const PAGE = fs.readFileSync(repo('web', 'src', 'pages', 'SalesDashboardTab.tsx'), 'utf8');
 
-/** Just the dashboard method, so a field returned by some other report does not count. */
+/**
+ * Just the dashboard method, so a field returned by some other report does not count.
+ *
+ * The end is the NEXT method declaration, found by pattern — naming a particular neighbour is how
+ * this broke once already: a new method inserted between the two swallowed it into the slice, and
+ * `lastIndexOf('return {')` then found the newcomer's return instead of this one's.
+ */
 const method = (() => {
   const start = SERVICE.indexOf('async sellerPerformanceDashboard(');
-  const end = SERVICE.indexOf('async salesList(', start);
   expect(start).toBeGreaterThan(-1);
-  expect(end).toBeGreaterThan(start);
-  return SERVICE.slice(start, end);
+  const rest = SERVICE.slice(start + 1);
+  const next = /\n {2}(?:async |private |public )?\w+\(/.exec(rest);
+  expect(next).not.toBeNull();
+  return rest.slice(0, next!.index);
 })();
 
 const uniq = (ms: RegExpMatchArray[] | IterableIterator<RegExpMatchArray>) =>

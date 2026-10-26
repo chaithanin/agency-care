@@ -15,6 +15,7 @@ import { ExportPdfButton } from '../components/ExportPdfButton';
 import PersonChip from '../components/PersonChip';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import DateRangeFilter from '../components/DateRangeFilter';
+import PeriodSnapshot from '../components/PeriodSnapshot';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
@@ -284,6 +285,8 @@ export default function SalesDashboardTab() {
       {error && <LoadError what="the sales dashboard" error={error} onRetry={load} />}
 
       <Box id="sales-dashboard-report">
+        {/* The three figures every report carries, from the one endpoint that defines them */}
+        <PeriodSnapshot from={from} to={to} />
       {/* ── Page 1 (KPIs + main table + visit charts) ── */}
       <Box data-report-page>
       {/* ── Enhanced KPI Cards (6 + 2 new metrics) ── */}

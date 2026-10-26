@@ -12,6 +12,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { Link as RouterLink } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
+import PeriodSnapshot from '../components/PeriodSnapshot';
 import DeltaChip from '../components/DeltaChip';
 import { comparedRange, delta, lengthInDays, type CompareMode, type GoodDirection } from '../utils/comparePeriod';
 import { CardSkeleton } from '../components/Skeletons';
@@ -291,6 +292,10 @@ export default function OmnichannelOverviewPage() {
           <Button size="small" onClick={() => { setDay(null); setChannel(''); }}>Clear</Button>
         </Stack>
       )}
+
+      {/* The three figures every report carries, over the same window this page is showing —
+          derived exactly as `load()` derives it, so the strip and the page cannot differ. */}
+      <PeriodSnapshot from={day ?? isoDaysAgo(Number(preset) - 1)} to={day ?? isoToday()} />
 
       {error && <LoadError what="the latest figures — showing the previous result" error={error} onRetry={load} compact />}
 
