@@ -3,7 +3,7 @@ import { useTheme } from '@mui/material';
 import {
   Box, Menu, MenuItem, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent,
   IconButton, List, ListItemButton, ListItemText, LinearProgress, Tooltip,
-  ToggleButton, ToggleButtonGroup, Alert, Button,
+  ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
@@ -12,6 +12,7 @@ import CloseRoundedIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
 import { officeVisitsApi, OfficeVisit, purposeLabel, channelLabel } from '../api/officeVisits';
 import MonthCalendar from '../components/MonthCalendar';
+import IncompleteNotice from '../components/IncompleteNotice';
 import PersonChip from '../components/PersonChip';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
@@ -789,15 +790,7 @@ export default function Crm360FlowPage() {
       {/* A failed source read is swallowed so the rest of the dashboard still draws — but it is
           never presented as a zero. This page's own header says every figure on it is live. */}
       {data?.incomplete && (
-        <Alert
-          severity="warning"
-          sx={{ mb: 2 }}
-          action={<Button size="small" onClick={() => setReloadKey((k) => k + 1)}>Reload</Button>}
-        >
-          <b>Some figures could not be loaded, so the numbers below are short.</b>{' '}
-          Missing: {(data.missing ?? []).join(', ') || 'one or more sources'}. Reload before you
-          read these as the period's totals or export them.
-        </Alert>
+        <IncompleteNotice missing={data.missing} onReload={() => setReloadKey((k) => k + 1)} />
       )}
       {error && <LoadError what="the CRM 360° report" error={error} onRetry={() => setReloadKey((k) => k + 1)} />}
       {loading && !data && !error && <CardSkeleton count={6} height={160} />}

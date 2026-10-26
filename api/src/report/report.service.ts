@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { ReadTally } from '../common/partial-read';
 import { RequestUser } from '../common/current-user.decorator';
 import { endOfDayExclusive } from '../common/day-range';
 import {
@@ -34,6 +35,7 @@ const ACT_LABEL: Record<string, string> = {
 
 @Injectable()
 export class ReportService {
+  private readonly logger = new Logger(ReportService.name);
   constructor(private prisma: PrismaService) {}
 
   /**
@@ -76,6 +78,9 @@ export class ReportService {
 
   // ── Report 1: Weekly Activity Summary ──────────────────────────────────────
   async weeklyActivity(user: RequestUser, from: string, to: string) {
+    // Each read below may fail without blanking the report, but it is recorded: these rows are
+    // summed into the figures people read, and a failed query used to become a zero in them.
+    const reads = new ReadTally(this.logger, 'Weekly activity');
     const rf = await this.roleFilter(user);
     const plans = await this.prisma.visitPlan.findMany({
       where: {
@@ -206,7 +211,7 @@ export class ReportService {
     const ovis = await this.prisma.officeVisit.findMany({
       where: { deletedAt: null, visitAt: { gte: new Date(from), lt: dayAfter(to) } },
       select: { saleId: true },
-    }).catch(() => [] as any[]);
+    }).catch(reads.emptyOn('office visits'));
     const ovSaleIds = [...new Set((ovis as any[]).map((o) => o.saleId).filter(Boolean) as string[])];
     if (ovSaleIds.length) {
       const emps = await this.prisma.employee.findMany({
@@ -340,11 +345,12 @@ export class ReportService {
       completedActivities: rowsWithPct.reduce((s, r) => s + r.completedActivities, 0),
     };
 
-    return { from, to, rows: rowsWithPct, grand, actLabels: ACT_LABEL, breakdown, kpi };
+    return { from, to, rows: rowsWithPct, grand, actLabels: ACT_LABEL, breakdown, kpi, ...reads.status };
   }
 
   // ── Sale Activity Report: รายละเอียดกิจกรรมแบบ log (visit + showroom) ────────
   async activityDetail(user: RequestUser, from: string, to: string, employeeId?: string) {
+    const reads = new ReadTally(this.logger, 'Activity detail');
     const rf = await this.roleFilter(user);
     const fromD = new Date(from);
     const toD = new Date(to);
@@ -379,7 +385,7 @@ export class ReportService {
           where: { visitPlanId: { in: planIds } },
           orderBy: { createdAt: 'desc' },
           select: { visitPlanId: true, topic: true, details: true, result: true, nextAction: true, customerNeeds: true },
-        }).catch(() => [] as any[])
+        }).catch(reads.emptyOn('the conversation logs'))
       : [];
     const convByPlan = new Map<string, any>();
     for (const c of convLogs as any[]) if (c.visitPlanId && !convByPlan.has(c.visitPlanId)) convByPlan.set(c.visitPlanId, c);
@@ -412,7 +418,7 @@ export class ReportService {
     const markRows = await this.prisma.agencyActivityMark.findMany({
       where: { date: { gte: fromD, lte: toD }, ...(employeeId ? { employeeId } : rf) },
       select: { agencyId: true, employeeId: true, date: true, tags: true },
-    }).catch(() => [] as any[]);
+    }).catch(reads.emptyOn('the follow-up flags'));
     const tagMap = new Map<string, string[]>();
     for (const m of markRows as any[]) {
       if (!m.tags?.length) continue;
@@ -496,7 +502,7 @@ export class ReportService {
         ...(rf.employeeId && user.activeRole === 'sales' ? { saleId: user.id } : {}),
       },
       orderBy: { visitAt: 'asc' },
-    }).catch(() => [] as any[]);
+    }).catch(reads.emptyOn('office visits'));
     const ovSaleIds = [...new Set(officeVisits.map((o) => o.saleId).filter(Boolean) as string[])];
     const ovSales = ovSaleIds.length
       ? await this.prisma.user.findMany({ where: { id: { in: ovSaleIds } }, select: { id: true, name: true } })
@@ -538,7 +544,7 @@ export class ReportService {
         ...(rf.employeeId && user.activeRole === 'sales' ? { saleId: user.id } : {}),
       },
       orderBy: { createdAt: 'asc' },
-    }).catch(() => [] as any[]);
+    }).catch(reads.emptyOn('deals'));
     const bSaleIds = [...new Set((bookings as any[]).map((b) => b.saleId).filter(Boolean) as string[])];
     const bSales = bSaleIds.length ? await this.prisma.user.findMany({ where: { id: { in: bSaleIds } }, select: { id: true, name: true } }) : [];
     const bSaleMap = new Map(bSales.map((u) => [u.id, u.name]));
@@ -570,7 +576,7 @@ export class ReportService {
       },
       include: { lead: { select: { agencyName: true } } },
       orderBy: { createdAt: 'asc' },
-    }).catch(() => [] as any[]);
+    }).catch(reads.emptyOn('deposits'));
     // Attribute a deposit to the seller who manages that agency (best effort, by agency name)
     const depAgencyNames = [...new Set((deposits as any[]).map((d) => d.lead?.agencyName).filter(Boolean) as string[])];
     const depAgencies = depAgencyNames.length
@@ -601,7 +607,7 @@ export class ReportService {
     }
 
     const rows = [...visitRows, ...apptRows, ...officeRows, ...bookingRows, ...depositRows].sort((x, y) => (x.activityDate < y.activityDate ? -1 : x.activityDate > y.activityDate ? 1 : 0));
-    return { from, to, rows };
+    return { from, to, rows, ...reads.status };
   }
 
   // ── Report 2: Monthly Submission Log ───────────────────────────────────────

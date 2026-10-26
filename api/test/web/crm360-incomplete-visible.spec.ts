@@ -59,13 +59,18 @@ describe('the response says it', () => {
 
 describe('and the screen says it', () => {
   it('with a warning the reader cannot miss, and a way to try again', () => {
+    // The wording moved into components/IncompleteNotice.tsx when the weekly activity report
+    // needed the same banner — one copy, shared, rather than a second that drifts.
+    const NOTICE = fs.readFileSync(web('components', 'IncompleteNotice.tsx'), 'utf8');
     expect(PAGE).toMatch(/\{data\?\.incomplete && \(/);
-    expect(PAGE).toMatch(/Some figures could not be loaded/);
+    expect(PAGE).toMatch(/<IncompleteNotice missing=\{data\.missing\}/);
+    expect(NOTICE).toMatch(/Some figures could not be loaded/);
     expect(PAGE).toMatch(/setReloadKey\(\(k\) => k \+ 1\)/);
   });
 
   it('naming what went missing', () => {
-    expect(PAGE).toMatch(/\(data\.missing \?\? \[\]\)\.join\(', '\)/);
+    const NOTICE = fs.readFileSync(web('components', 'IncompleteNotice.tsx'), 'utf8');
+    expect(NOTICE).toMatch(/\(missing \?\? \[\]\)\.join\(', '\)/);
   });
 
   // `doExportCsv` is one function in a file of several components, so the slice runs forward from

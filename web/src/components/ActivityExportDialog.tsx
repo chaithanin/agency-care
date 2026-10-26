@@ -87,19 +87,28 @@ export function ActivityExportDialog({
       const emp = employees.find(e => e.id === selectedEmployee);
       const who = exportType === 'individual' && emp ? emp.name : 'All';
       const subtitle = `Period: ${label} | Sale: ${who}`;
+      let detailSubtitle = subtitle;
 
       let ok = true;
       if (reportFormat === 'detailed') {
         // Fetch detailed data from the backend for the selected range (day/week/month)
-        const { data } = await api.get<{ rows: ActivityDetailRow[] }>('/reports/activity-detail', {
-          params: { from: range.from, to: range.to },
-        });
+        const { data } = await api.get<{ rows: ActivityDetailRow[]; incomplete?: boolean; missing?: string[] }>(
+          '/reports/activity-detail', { params: { from: range.from, to: range.to } },
+        );
         let rows = data.rows ?? [];
+        // A source read that failed came back as an empty list, so the export would have been short
+        // with nothing on the page to say so. The warning goes INTO the document, because the file
+        // outlives this dialog and gets passed around.
+        if (data.incomplete) {
+          const gone = (data.missing ?? []).join(', ') || 'one or more sources';
+          detailSubtitle = `${subtitle} | INCOMPLETE - could not load: ${gone}`;
+          toast.warning(`Some activity could not be loaded (${gone}). The report is short, and says so.`);
+        }
         if (exportType === 'individual' && emp) {
           rows = rows.filter(r => (r.employeeName ?? '') === emp.name);
         }
         // "Export All" → one page per person
-        ok = openSaleActivityReport(rows, { subtitle, groupByEmployee: exportType === 'all' });
+        ok = openSaleActivityReport(rows, { subtitle: detailSubtitle, groupByEmployee: exportType === 'all' });
       } else {
         let rows = activities;
         if (exportType === 'individual' && selectedEmployee) {
