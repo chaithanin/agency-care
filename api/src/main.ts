@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { json, urlencoded } from 'express';
+import compression from 'compression';
 import { join } from 'path';
 import { AppModule } from './app.module';
 import { securityHeaders } from './common/security-headers';
@@ -9,6 +10,19 @@ import { securityHeaders } from './common/security-headers';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
+
+  // Compress text responses. Nothing on the path did: the frontend build is ~2MB of JS and CSS and
+  // every cold load paid the full size over the wire, because Cloud Run passes the body through
+  // untouched and no middleware here had ever asked for gzip. Registered first so it wraps both the
+  // API and the static web build (ServeStaticModule installs its own middleware later, at app.init).
+  // socket.io is excluded on purpose — its long-polling transport streams frames, and a compression
+  // buffer in front of them delays delivery. Everything already compressed (images, fonts, zips) is
+  // skipped by compression's own filter, which consults the mime type.
+  app.use(
+    compression({
+      filter: (req, res) => (req.path.startsWith('/socket.io/') ? false : compression.filter(req, res)),
+    }),
+  );
 
   // เพิ่ม body limit + เก็บ rawBody ไว้ verify LINE webhook signature
   app.use(json({ limit: '10mb', verify: (req: any, _res, buf) => { req.rawBody = buf; } }));
