@@ -18,6 +18,7 @@ import { TagService } from '../tag/tag.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 import { sumMoney } from '../common/money';
+import { LAST_REPORT_BASIS, pickLastReport } from './last-report';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { contractValueOf, dealTypeOf, splitContractValues, splitValues } from './deal-kind';
 import {
@@ -1786,6 +1787,33 @@ export class DealsService {
         }).catch(() => [] as any[])
       : [];
     const leadRecords = d.leadId ? await this.leadRecordsGrouped(d.leadId) : null;
+
+    // The last report (owner, 2026-10-26) — what was said the last time somebody saw this customer,
+    // without leaving the card to hunt for it. Visits on THIS deal, plus visits on its customer;
+    // `pickLastReport` prefers the former and refuses to call an empty arrival a report.
+    const reportVisits = await this.prisma.officeVisit.findMany({
+      where: {
+        deletedAt: null,
+        OR: [{ bookingId: id }, ...(d.leadId ? [{ leadId: d.leadId }] : [])],
+      },
+      orderBy: { visitAt: 'desc' },
+      take: 50,
+      select: {
+        id: true, visitNo: true, visitAt: true, bookingId: true, leadId: true, visitType: true,
+        purpose: true, note: true, result: true, feedback: true, problemHelp: true,
+        nextAction: true, nextVisitDate: true, nextPlanStatus: true, discussionTopics: true,
+        photos: true, createdById: true, saleId: true, saleIds: true, status: true,
+      },
+    }).catch(() => [] as never[]);
+    const picked = pickLastReport(reportVisits, id);
+    const reporterIds = picked.report
+      ? ([picked.report.createdById, picked.report.saleId].filter(Boolean) as string[])
+      : [];
+    const reporters = reporterIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: reporterIds } }, select: { id: true, name: true } })
+      : [];
+    const rName = new Map(reporters.map((u) => [u.id, u.name]));
+
     const uName = new Map(users.map((u) => [u.id, u.name]));
 
     return {
@@ -1798,6 +1826,19 @@ export class DealsService {
         agency,
       },
       lead, // ลูกค้าที่ผูกไว้ (null ถ้ายังไม่ผูก)
+      // The last thing anybody wrote after seeing this customer, plus how many visits nobody wrote
+      // up at all — the second number is why a deal can look quiet when it was not.
+      lastReport: picked.report
+        ? {
+            ...picked.report,
+            onThisDeal: picked.report.bookingId === id,
+            byName: (picked.report.createdById ? rName.get(picked.report.createdById) : null)
+              ?? (picked.report.saleId ? rName.get(picked.report.saleId) : null)
+              ?? null,
+          }
+        : null,
+      unreportedVisits: picked.unreportedVisits,
+      lastReportBasis: LAST_REPORT_BASIS,
       tasks,
       timeline: [
         ...logs.map((l) => ({
