@@ -27,7 +27,7 @@ import DealTimeline from '../components/DealTimeline';
 import LeadPhotosTab from '../components/LeadPhotosTab';
 import OfficeVisitReportsTab from '../components/OfficeVisitReportsTab';
 import LeadConversationsTab from '../components/LeadConversationsTab';
-import { useAuth } from '../auth/AuthContext';
+import { useAuth, featureOn } from '../auth/AuthContext';
 import { channelLabel } from '../api/officeVisits';
 import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
@@ -73,7 +73,8 @@ export default function CustomerDetailPage() {
   const { user } = useAuth();
   // respond.io Conversations tab is manager-only (matches the Communication menu + server @Roles).
   const isManager = ['admin', 'manager', 'super_admin'].includes(user?.role ?? '');
-  const visibleTabs = isManager ? [...TABS, 'Conversations'] : TABS;
+  // The Conversations tab is respond.io, hidden on the owner's instruction (2026-10-26).
+  const visibleTabs = isManager && featureOn(user, 'respondIo') ? [...TABS, 'Conversations'] : TABS;
   /**
    * `?tab=` carries the tab's own label, so renaming one would break every link already sent
    * (FR26, 2026-10-12: "Photo Evidence" became "Photo report"). Old names are mapped rather

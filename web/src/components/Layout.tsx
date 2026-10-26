@@ -102,7 +102,7 @@ import PictureAsPdfRoundedIcon from '@mui/icons-material/PictureAsPdfRounded';
 import GridOnRoundedIcon from '@mui/icons-material/GridOnRounded';
 import { exportPageTableToReport, openDataReport, exportDataCsv, exportPageTableToCsv } from '../utils/pageExport';
 import { useExport } from '../context/ExportContext';
-import { useAuth, type Role } from '../auth/AuthContext';
+import { useAuth, featureOn, type Role } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { api } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
@@ -332,7 +332,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/venio', label: 'Venio (Deals · Expense · Insights)', icon: <HandshakeRoundedIcon /> },
     ] },
     { key: 'comms', label: 'Communication', visible: isSupportManagerUp, items: [
-      { to: '/conversations', label: 'Conversations', icon: <ForumRoundedIcon /> },
+      // respond.io, hidden on the owner's instruction (2026-10-26). `hidden` rather than removing
+      // the line, so turning it back on is one flag and not an archaeology exercise.
+      { to: '/conversations', label: 'Conversations', icon: <ForumRoundedIcon />, hidden: !featureOn(user, 'respondIo') },
       { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
       { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
       { to: '/broadcast', label: 'LINE Broadcast', icon: <CampaignRoundedIcon sx={{ color: '#06C755' }} /> },
@@ -448,7 +450,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       .map((g) => ({
         ...g,
         // the same adminOnly rule the groups below use, so search cannot reveal a hidden page
-        items: g.items.filter((it) => !(it as { adminOnly?: boolean }).adminOnly || isAdmin),
+        // the same adminOnly rule, plus `hidden` for a feature switched off on the server
+        items: g.items.filter((it) => (!(it as { adminOnly?: boolean }).adminOnly || isAdmin)
+          && !(it as { hidden?: boolean }).hidden),
       }));
     return searchMenu(visible, menuQuery);
   }, [menuQuery, isManager, isAdmin, managerGroups, navItems]);
@@ -559,7 +563,8 @@ export default function Layout({ children }: { children: ReactNode }) {
           ? managerGroups.filter((g) => (g as { visible?: boolean }).visible !== false).map((g) => {
               const open = openGroups.has(g.key);
               // Hide adminOnly menus (e.g. Audit) from closer — visible only to admin/manager/super_admin
-              const items = g.items.filter((it) => !(it as { adminOnly?: boolean }).adminOnly || isAdmin);
+              const items = g.items.filter((it) => (!(it as { adminOnly?: boolean }).adminOnly || isAdmin)
+                && !(it as { hidden?: boolean }).hidden);
               const hasActive = items.some((it) => it.to === loc.pathname);
               return (
                 <Box key={g.key}>

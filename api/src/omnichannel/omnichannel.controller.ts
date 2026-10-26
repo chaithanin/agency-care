@@ -4,6 +4,7 @@ import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { OmnichannelService } from './omnichannel.service';
 import { OmnichannelRollupService } from './omnichannel-rollup.service';
 import { bangkokToday } from '../common/day-range';
+import { RespondIoHiddenGuard } from '../common/feature-hidden.guard';
 
 const today = () => bangkokToday();
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
@@ -12,7 +13,11 @@ const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString
  * Omnichannel Overview — อ่านจากตารางสรุปรายวันอย่างเดียว
  * ไม่มี endpoint ไหนเรียก respond.io สดตอนผู้ใช้เปิดหน้า
  */
-@UseGuards(JwtAuthGuard)
+// Hidden with respond.io (owner, 2026-10-26). This tab's message volumes come from respond.io's
+// mirror tables, so it cannot stay up while respond.io is hidden. It also reads our OWN
+// `line_contacts`, `broadcasts` and `bookings`, and those go dark with it — the deliberate cost of
+// the quick hide, recorded in feature-flags.ts rather than left for somebody to discover.
+@UseGuards(JwtAuthGuard, RespondIoHiddenGuard)
 @Controller('omnichannel')
 export class OmnichannelController {
   constructor(

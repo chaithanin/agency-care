@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { CircularProgress, Box } from '@mui/material';
-import { useAuth } from './auth/AuthContext';
+import { useAuth, featureOn } from './auth/AuthContext';
 import { isAboveSales } from './auth/roleAccess';
 import { AppThemeProvider } from './theme/ThemeContext';
 import { ExportProvider } from './context/ExportContext';
@@ -256,8 +256,15 @@ export default function App() {
             <Route path="/leave" element={<LeavePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/notification-settings" element={<NotificationSettingsPage />} />
-            <Route path="/conversations" element={<ConversationsPage />} />
-            <Route path="/settings/respondio" element={<RespondIoSettingsPage />} />
+            {/* respond.io, hidden on the owner's instruction (2026-10-26). The routes are
+                dropped so a bookmark lands on the app's own not-found rather than a page that
+                renders and then shows a 404 from every request it makes. */}
+            {featureOn(user, 'respondIo') && (
+              <Route path="/conversations" element={<ConversationsPage />} />
+            )}
+            {featureOn(user, 'respondIo') && (
+              <Route path="/settings/respondio" element={<RespondIoSettingsPage />} />
+            )}
             <Route path="/settings/seller-mapping" element={<SellerMappingPage />} />
             <Route path="/sale-assessments" element={<SaleAssessmentPage />} />
             <Route path="/assessment-dashboard" element={<AssessmentDashboardPage />} />

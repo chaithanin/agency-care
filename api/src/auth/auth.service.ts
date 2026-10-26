@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { decideIdentity, verifyLineIdToken } from './line-identity';
 import { ttlSecondsOr } from '../common/token-ttl';
+import { featureFlags } from '../common/feature-flags';
 import * as argon2 from 'argon2';
 import { UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -102,7 +103,11 @@ export class AuthService {
       },
     });
     if (!user) throw new UnauthorizedException();
-    return user;
+    // What is switched off, so the web hides it instead of guessing or discovering it by 404
+    // (owner, 2026-10-26). `/auth/me` is where this belongs: AuthContext already reads it on boot
+    // and after every login, so a flag flipped in a deploy reaches the next page load with no new
+    // request and nothing to poll.
+    return { ...user, features: featureFlags() };
   }
 
   async switchRole(userId: string, newRole: string) {
