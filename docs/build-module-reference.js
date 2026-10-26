@@ -47,6 +47,7 @@ const GROUPS = [
   ['Agency', 'agencies', '', [
     ['Agencies', '/agencies', '', ''],
     ['Agency Matrix', '/agency-matrix', '', ''],
+    ['Agency Approvals', '/agency-approvals', 'Agencies a seller has put forward for management sign-off. Approving one starts onboarding: the stage moves on, four onboarding tasks are created for its seller, the agency is emailed and the seller is told on LINE. Sending one back returns it to the seller with a reason.', 'Admin and super admin decide; closers can watch the queue'],
     ['Agency Transfers', '/agency-transfers', 'Requests to move or share an agency between sellers. A manager approves; on approval the agency is reassigned automatically.', ''],
     ['Location Verification', '/agency-location-verification', 'Agency coordinates on a map, with a duplicate-coordinate check.', ''],
     ['Onboarding', '/onboarding', '', ''],

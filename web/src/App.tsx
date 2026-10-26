@@ -121,6 +121,7 @@ const HiddenDealsPage = lazy(() => import('./pages/HiddenDealsPage'));
 const CtnDeliveryPage = lazy(() => import('./pages/CtnDeliveryPage'));
 const BookingEventsPage = lazy(() => import('./pages/BookingEventsPage'));
 const TagsPage = lazy(() => import('./pages/TagsPage'));
+const AgencyApprovalsPage = lazy(() => import('./pages/AgencyApprovalsPage'));
 const CallsPage = lazy(() => import('./pages/CallsPage'));
 const LineHealthPage = lazy(() => import('./pages/LineHealthPage'));
 const LineRichMenuPage = lazy(() => import('./pages/LineRichMenuPage'));
@@ -359,6 +360,8 @@ export default function App() {
         <Route path="/booking-events" element={<BookingEventsPage />} />
         {/* The one tag vocabulary leads and deals share */}
         <Route path="/settings/tags" element={<TagsPage />} />
+        {/* Agencies a seller put forward for management sign-off */}
+        <Route path="/agency-approvals" element={<AgencyApprovalsPage />} />
         <Route path="/payments" element={<PaymentsPage />} />
         <Route path="/payment-plans" element={<PaymentPlansPage />} />
         <Route path="/commissions" element={<CommissionsPage />} />

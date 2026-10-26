@@ -1,0 +1,97 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
+/**
+ * A workflow with four endpoints, real consequences and no way in.
+ *
+ * `submit-approval` → `approval-queue` → `approve` | `reject-approval` have existed on the server
+ * since they were written, each one audited. Approving does substantial work: the agency moves to
+ * the onboarding stage, four onboarding tasks are created for its seller, a welcome email goes to
+ * the agency, and the seller gets a LINE greeting.
+ *
+ * Not one of the four had a caller anywhere in `web/src`. And `Agency.approvalStatus` defaults to
+ * `active`, so nothing could ever be `pending_approval` — the queue was empty by construction and
+ * those four onboarding tasks were never created for anybody, ever.
+ *
+ * Note what this does NOT do: the default is left at `active`. Putting every new agency behind a
+ * manager is a policy change and the owner's call, not a side effect of building the screen.
+ */
+const api = (...p: string[]) => path.join(__dirname, '..', '..', 'src', ...p);
+const web = (...p: string[]) => path.join(__dirname, '..', '..', '..', 'web', 'src', ...p);
+
+const CONTROLLER = fs.readFileSync(api('agency', 'agency.controller.ts'), 'utf8');
+const SCHEMA = fs.readFileSync(path.join(__dirname, '..', '..', 'prisma', 'schema.prisma'), 'utf8');
+const CLIENT = fs.readFileSync(web('api', 'agencyApproval.ts'), 'utf8');
+const PAGE = fs.readFileSync(web('pages', 'AgencyApprovalsPage.tsx'), 'utf8');
+const DIALOG = fs.readFileSync(web('components', 'AgencyInfoDialog.tsx'), 'utf8');
+const APP = fs.readFileSync(web('App.tsx'), 'utf8');
+const LAYOUT = fs.readFileSync(web('components', 'Layout.tsx'), 'utf8');
+const MANUAL = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'docs', 'manual-5-modules.html'), 'utf8');
+
+describe('every endpoint of the workflow now has a caller', () => {
+  it('a seller can put an agency forward', () => {
+    expect(CONTROLLER).toMatch(/@Patch\(':id\/submit-approval'\)/);
+    expect(CLIENT).toMatch(/submit-approval/);
+    expect(DIALOG).toMatch(/agencyApproval\.submit\(agencyId\)/);
+  });
+
+  it('the queue can be read', () => {
+    expect(CLIENT).toMatch(/'\/agencies\/approval-queue'/);
+    expect(PAGE).toMatch(/agencyApproval\.queue\(tab\)/);
+  });
+
+  it('and a decision can be made either way', () => {
+    expect(PAGE).toMatch(/agencyApproval\.approve\(row\.id\)/);
+    expect(PAGE).toMatch(/agencyApproval\.reject\(row\.id, reason \|\| undefined\)/);
+  });
+});
+
+describe('it is reachable without knowing the URL', () => {
+  it('routed', () => {
+    expect(APP).toMatch(/path="\/agency-approvals"/);
+  });
+
+  it('in the Agency menu, at the same path the route uses', () => {
+    expect(LAYOUT).toMatch(/\{ to: '\/agency-approvals', label: 'Agency Approvals'/);
+  });
+
+  it('and documented, because the menu is the index of what must be', () => {
+    expect(MANUAL).toContain('<code>/agency-approvals</code>');
+  });
+});
+
+describe('what approving actually does is said before it is done', () => {
+  it('the confirmation names every consequence, including the email to the agency', () => {
+    const block = PAGE.slice(PAGE.indexOf('const approve ='), PAGE.indexOf('const sendBack ='));
+    for (const effect of ['onboarding stage', 'four', 'welcome email', 'LINE greeting']) {
+      expect(block).toContain(effect);
+    }
+  });
+
+  it('sending back asks for a reason the seller will read', () => {
+    expect(PAGE).toMatch(/required/);
+    expect(PAGE).toMatch(/The seller sees this reason/);
+  });
+
+  it('deciding is limited to the roles the server allows', () => {
+    const approve = CONTROLLER.slice(CONTROLLER.indexOf("@Patch(':id/approve')") - 120);
+    expect(approve).toMatch(/@Roles\('admin', 'super_admin'\)/);
+    expect(PAGE).toMatch(/const canDecide = can\(user, \['admin', 'super_admin'\]\)/);
+  });
+
+  it('and somebody who may only watch is told so, not shown dead buttons', () => {
+    expect(PAGE).toMatch(/You can see this queue, but approving and sending back are for an administrator/);
+    expect(PAGE).toMatch(/\{canDecide && tab !== 'approved' &&/);
+  });
+});
+
+describe('what this deliberately leaves alone', () => {
+  it('new agencies are still active by default, not held for approval', () => {
+    // flipping this puts every new agency behind a manager — a policy change, not a wiring fix
+    expect(SCHEMA).toMatch(/approvalStatus\s+String\s+@default\("active"\)/);
+  });
+
+  it('the submit button is only offered where there is something to submit', () => {
+    expect(DIALOG).toMatch(/\['draft', 'pending_approval'\]\.includes\(String\(data\?\.approvalStatus \?\? ''\)\)/);
+  });
+});
