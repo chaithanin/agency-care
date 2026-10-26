@@ -3,6 +3,7 @@ import ReportsPage from './ReportsPage';
 import KpiPage from './KpiPage';
 import Crm360FlowPage from './Crm360FlowPage';
 import OmnichannelOverviewPage from './OmnichannelOverviewPage';
+import SaleStatusPage from './SaleStatusPage';
 import { featureOn, useAuth } from '../auth/AuthContext';
 
 // Combines Reports + KPI + CRM 360° into one page
@@ -12,6 +13,9 @@ export default function ReportsHub() {
     { key: 'crm360', label: 'CRM 360°', render: () => <Crm360FlowPage /> },
     { key: 'reports', label: 'Reports', render: () => <ReportsPage /> },
     { key: 'kpi', label: 'KPI', render: () => <KpiPage /> },
+    // Sale Status (owner, 2026-10-26): agencies per salesperson, and what each has booked —
+    // CTN, Deal and Mango side by side, with the disagreements flagged.
+    { key: 'sale-status', label: 'Sale Status', render: () => <SaleStatusPage /> },
   ];
   // Omnichannel Overview goes dark with respond.io (owner, 2026-10-26): its message volumes come
   // from respond.io's mirror tables. It also carries our OWN LINE and broadcast figures, which are
