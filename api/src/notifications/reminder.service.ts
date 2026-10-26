@@ -7,6 +7,7 @@ import { PrService } from '../pr/pr.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
 import { CatchCron } from '../common/catch-cron';
+import { missingDealFields, nudgeBody, withinNudgeHours } from '../deals/deal-completeness';
 
 @Injectable()
 export class ReminderService {
@@ -42,6 +43,77 @@ export class ReminderService {
    * counted and reported: "no reminder was sent" and "no agency was due" are different answers,
    * and the log was the only place anybody could tell them apart.
    */
+  /**
+   * "Force seller to fill all information in the deals … every 1 hour a notification, vibrate and
+   * reminder" (owner, 2026-10-26).
+   *
+   * Hourly, but during WORKING HOURS only. Every hour of the night is not a reminder, it is an
+   * alarm clock, and a notification somebody silences at 03:00 is a notification they silence for
+   * good — which would cost the feature the thing it was asked for. 09:00–18:00 Bangkok, the hours
+   * the rest of this app schedules in.
+   *
+   * Phones vibrate because they do: the service worker already carries a vibrate pattern on every
+   * push, so sending one is all this needs.
+   *
+   * One notification per SELLER, not per deal. A seller with nine incomplete deals gets one message
+   * naming the first few — nine separate buzzes an hour is how a person turns notifications off.
+   */
+  @Cron('0 * * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
+  async runDealInfoNudge() {
+    if (!(await notifEnabled(this.prisma, 'deal_info_incomplete'))) return;
+    const hour = Number(new Date().toLocaleString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', hour12: false }));
+    if (!withinNudgeHours(hour)) return;
+
+    const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } });
+    const openKeys = stages.filter((s) => !s.isWon && !s.isLost).map((s) => s.key);
+    if (!openKeys.length) return;
+
+    // Only OPEN deals: chasing somebody to complete a deal that is already won or lost is asking
+    // for paperwork on something finished, and it is the fastest way to make this ignorable.
+    const deals = await this.prisma.booking.findMany({
+      where: { deletedAt: null, status: { in: openKeys }, saleId: { not: null } },
+      take: 2000,
+    });
+    if (!deals.length) return;
+
+    const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
+    const leads = leadIds.length
+      ? await this.prisma.customerLead.findMany({
+          where: { id: { in: leadIds } },
+          select: { id: true, nationality: true, qualBudget: true },
+        })
+      : [];
+    const leadMap = new Map(leads.map((l) => [l.id, l]));
+
+    // group by seller, carrying what each deal is missing
+    const bySeller = new Map<string, { dealName: string; missing: ReturnType<typeof missingDealFields> }[]>();
+    for (const d of deals) {
+      const missing = missingDealFields(d as never, d.leadId ? leadMap.get(d.leadId) : null);
+      if (!missing.length) continue;
+      const list = bySeller.get(d.saleId!) ?? [];
+      list.push({ dealName: d.dealName || d.bookingNo || 'Untitled deal', missing });
+      bySeller.set(d.saleId!, list);
+    }
+    if (!bySeller.size) {
+      this.logger.log('Deal info nudge: every open deal is complete — nothing sent');
+      return;
+    }
+
+    for (const [userId, items] of bySeller) {
+      const title = `📝 ${items.length} deal${items.length === 1 ? '' : 's'} still incomplete`;
+      const body = items.slice(0, 3).map((i) => nudgeBody(i.dealName, i.missing)).join('\n')
+        + (items.length > 3 ? `\n… and ${items.length - 3} more` : '');
+      await this.inAppCreate({
+        data: { userId, title, body, type: 'task_due', link: '/deals?missing=any' },
+      }).catch(() => {});
+      this.push.sendToUser(userId, {
+        title, body, link: '/deals?missing=any', tag: 'deal-info', requireInteraction: true,
+      }).catch(() => {});
+    }
+    this.logger.log(`Deal info nudge: ${bySeller.size} seller(s) reminded at ${hour}:00`);
+  }
+
   @Cron('15 8 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async runAgreementReminders() {

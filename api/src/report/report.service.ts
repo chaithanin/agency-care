@@ -10,6 +10,7 @@ import {
   SALES_LIST_BASIS, bySeller, salesListRow, salesListTotals, sortSalesList,
 } from './sales-list.rules';
 import { broughtACustomer } from '../common/agency-brought';
+import { AGENCY_ACTIVITY_BASIS, agencyActivityRows } from './agency-activity.rules';
 import {
   PERIOD_SNAPSHOT_BASIS, PeriodSnapshot, closedTally, customerTally, holdingTally,
 } from './period-snapshot.rules';
@@ -1264,6 +1265,44 @@ export class ReportService {
       callPerformance: callPerformanceRows(calls, (id) => nameByEmpId.get(id)),
       planVsActual: planVsActualRows(plans, (id) => nameByEmpId.get(id)),
       basis: SELLER_DASHBOARD_BASIS,
+    };
+  }
+
+  /**
+   * Per-agency activity for the agencies list (owner, 2026-10-26): who brings customers, who sells.
+   *
+   * The list was master data only, so neither question could be asked of it. Both answers are read
+   * from the existing rules — `broughtACustomer` for a customer, a closed-won `SalesListRow` for a
+   * sale — so this page cannot disagree with CRM 360 or Closed Deals.
+   */
+  async agencyContribution(from: string, to: string) {
+    const gte = new Date(from);
+    const ltExcl = dayAfter(to);
+
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }))
+      .map((s) => s.key);
+
+    const [visits, wonBookings] = await Promise.all([
+      this.prisma.officeVisit.findMany({
+        where: { visitAt: { gte, lt: ltExcl }, deletedAt: null, agencyId: { not: null } },
+        select: { agencyId: true, broughtCustomer: true, visitAt: true },
+      }),
+      this.prisma.booking.findMany({
+        where: {
+          deletedAt: null,
+          agencyId: { not: null },
+          status: { in: wonKeys.length ? wonKeys : ['completed'] },
+          stageChangedAt: { gte, lt: ltExcl },
+        },
+        take: 5000,
+      }),
+    ]);
+
+    const names = { user: new Map<string, string>(), agency: new Map<string, string>() };
+    return {
+      from, to,
+      rows: agencyActivityRows(visits, wonBookings.map((b) => salesListRow(b as never, names))),
+      basis: AGENCY_ACTIVITY_BASIS,
     };
   }
 

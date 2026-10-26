@@ -18,6 +18,8 @@ import { TagService } from '../tag/tag.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 import { sumMoney } from '../common/money';
+import { LAST_REPORT_BASIS, pickLastReport } from './last-report';
+import { matchesMissingFilter, missingDealFields } from './deal-completeness';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { contractValueOf, dealTypeOf, splitContractValues, splitValues } from './deal-kind';
 import {
@@ -1286,19 +1288,20 @@ export class DealsService {
             quotationStatus: leadMap.get(d.leadId)!.quotationStatus,
           }
         : null,
+      // What is still blank on this deal, so the card can say WHICH fields rather than only that
+      // something is missing — the same list the hourly nudge sends and the filter matches on.
+      missingFields: missingDealFields(d as never, d.leadId ? leadMap.get(d.leadId) : null),
     });
 
     // "Missing info" filter (owner, 2026-09-29): only deals whose customer still has no nationality, or
     // no budget range — blank, or old free text that was never turned into a range. A deal with no
     // linked customer counts as missing both. Columns and totals below count only what is shown.
-    const lacks = (d: (typeof deals)[number]) => {
-      const l = d.leadId ? leadMap.get(d.leadId) : undefined;
-      return { nationality: !l?.nationality?.trim(), budget: !isBudgetBand(l?.qualBudget?.trim()) };
-    };
-    const kept = !f.missing ? deals : deals.filter((d) => {
-      const m = lacks(d);
-      return f.missing === 'nationality' ? m.nationality : f.missing === 'budget' ? m.budget : m.nationality || m.budget;
-    });
+    // ONE definition of complete, in deal-completeness.ts, shared with the card badge and the
+    // hourly nudge. This filter used to check two customer fields and nothing else while the label
+    // on screen said "Missing info" (owner, 2026-10-26).
+    const lacks = (d: (typeof deals)[number]) =>
+      missingDealFields(d as never, d.leadId ? leadMap.get(d.leadId) : null);
+    const kept = !f.missing ? deals : deals.filter((d) => matchesMissingFilter(lacks(d), f.missing!));
 
     const byStage = new Map<string, ReturnType<typeof card>[]>();
     for (const d of kept) {
@@ -1786,6 +1789,33 @@ export class DealsService {
         }).catch(() => [] as any[])
       : [];
     const leadRecords = d.leadId ? await this.leadRecordsGrouped(d.leadId) : null;
+
+    // The last report (owner, 2026-10-26) — what was said the last time somebody saw this customer,
+    // without leaving the card to hunt for it. Visits on THIS deal, plus visits on its customer;
+    // `pickLastReport` prefers the former and refuses to call an empty arrival a report.
+    const reportVisits = await this.prisma.officeVisit.findMany({
+      where: {
+        deletedAt: null,
+        OR: [{ bookingId: id }, ...(d.leadId ? [{ leadId: d.leadId }] : [])],
+      },
+      orderBy: { visitAt: 'desc' },
+      take: 50,
+      select: {
+        id: true, visitNo: true, visitAt: true, bookingId: true, leadId: true, visitType: true,
+        purpose: true, note: true, result: true, feedback: true, problemHelp: true,
+        nextAction: true, nextVisitDate: true, nextPlanStatus: true, discussionTopics: true,
+        photos: true, createdById: true, saleId: true, saleIds: true, status: true,
+      },
+    }).catch(() => [] as never[]);
+    const picked = pickLastReport(reportVisits, id);
+    const reporterIds = picked.report
+      ? ([picked.report.createdById, picked.report.saleId].filter(Boolean) as string[])
+      : [];
+    const reporters = reporterIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: reporterIds } }, select: { id: true, name: true } })
+      : [];
+    const rName = new Map(reporters.map((u) => [u.id, u.name]));
+
     const uName = new Map(users.map((u) => [u.id, u.name]));
 
     return {
@@ -1798,6 +1828,19 @@ export class DealsService {
         agency,
       },
       lead, // ลูกค้าที่ผูกไว้ (null ถ้ายังไม่ผูก)
+      // The last thing anybody wrote after seeing this customer, plus how many visits nobody wrote
+      // up at all — the second number is why a deal can look quiet when it was not.
+      lastReport: picked.report
+        ? {
+            ...picked.report,
+            onThisDeal: picked.report.bookingId === id,
+            byName: (picked.report.createdById ? rName.get(picked.report.createdById) : null)
+              ?? (picked.report.saleId ? rName.get(picked.report.saleId) : null)
+              ?? null,
+          }
+        : null,
+      unreportedVisits: picked.unreportedVisits,
+      lastReportBasis: LAST_REPORT_BASIS,
       tasks,
       timeline: [
         ...logs.map((l) => ({

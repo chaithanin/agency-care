@@ -8,6 +8,7 @@ import { NotificationService } from '../notification/notification.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
 import { normaliseNextPlanStatus } from './next-plan.rules';
+import { ambiguityMessage, dealToSync, syncAuditNote } from './deal-sync.rules';
 
 const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
 
@@ -26,18 +27,64 @@ export class OfficeVisitService {
     private readonly notify: NotificationService,
   ) {}
 
-  /** When a visit sets the lead's Follow-up/Report Status, move its Kanban card to the matching bucket. */
-  private async moveLinkedDealByReportStatus(leadId: string | null, reportStatus: unknown) {
-    if (!leadId || !reportStatus) return;
+  /**
+   * When a visit sets the lead's Follow-up/Report Status, move ITS Kanban card to the matching
+   * bucket — the one deal the visit was about, not every deal the customer has.
+   *
+   * This used to be one `updateMany` keyed on the lead, so a visit about one unit dragged the
+   * other unit's deal to the same stage, and nothing on either card said why. A customer buying two
+   * units is ordinary here. `dealToSync` decides, and an ambiguous case is reported rather than
+   * guessed; the move is written to the deal's audit log so a card that moved on its own says what
+   * moved it.
+   *
+   * Returns the message to put on the visit when it could not tell, or null.
+   */
+  private async moveLinkedDealByReportStatus(
+    leadId: string | null,
+    reportStatus: unknown,
+    visit?: { id: string; visitNo?: string | null; bookingId?: string | null },
+    userId?: string,
+  ): Promise<string | null> {
+    if (!leadId || !reportStatus) return null;
     const stage = RS_TO_STAGE[String(reportStatus)];
-    if (!stage) return;
+    if (!stage) return null;
     // the merged stage carries its sub status, so the board pill and every report stay right
     const sub = subStatusForReportStatus(String(reportStatus));
-    const res = await this.db.booking.updateMany({
+
+    const leadDeals = await this.db.booking.findMany({
       where: { leadId, deletedAt: null },
+      select: { id: true, status: true },
+    }).catch(() => [] as { id: string; status: string }[]);
+
+    const target = dealToSync(visit?.bookingId, leadDeals.map((d) => d.id));
+    if (target.kind === 'none') return null;
+    if (target.kind === 'ambiguous') {
+      this.logger.warn(
+        `Office visit ${visit?.visitNo ?? visit?.id ?? '(unknown)'}: lead ${leadId} has `
+        + `${target.dealIds.length} deals and the visit names none — no card moved`,
+      );
+      return ambiguityMessage(target.dealIds.length);
+    }
+
+    const before = leadDeals.find((d) => d.id === target.dealId);
+    const res = await this.db.booking.updateMany({
+      where: { id: target.dealId, deletedAt: null },
       data: { status: stage, funnelStage: stage, subStatus: sub, stageChangedAt: new Date() },
     }).catch(() => null);
-    if (res && res.count > 0) this.realtime.emitChange('deals');
+    if (!res || res.count === 0) return null;
+
+    this.realtime.emitChange('deals');
+    if (before?.status !== stage) {
+      // `update`, not a new action type: the audit action list is a closed union of seven and the
+      // deal timeline already renders `update`. The note carries what actually happened.
+      await this.audit.log(userId, 'update', 'deal', target.dealId, {
+        from: before?.status ?? null,
+        to: stage,
+        note: syncAuditNote(visit?.visitNo, String(reportStatus)),
+        officeVisitId: visit?.id ?? null,
+      }).catch(() => undefined);
+    }
+    return null;
   }
 
   private async genVisitNo(): Promise<string> {
@@ -237,6 +284,9 @@ export class OfficeVisitService {
         await this.wf.addTimeline('lead', leadId, 'visit', `Old customer office visit: ${created.customerName}`, { actorId: userId }).catch(() => {});
       }
     }
+    // Set when the visit could not tell which of the customer's deals it was about, so the caller
+    // can say so instead of leaving the board silently unmoved.
+    let dealSyncNote: string | null = null;
     // Sales รายงานสถานะลูกค้า (Follow-up/Report Status) ตอนบันทึก visit → เขียนลงที่ lead
     // ใช้ leadId ที่ผูกไว้ ถ้าไม่มีก็จับคู่จากเบอร์ (8 ตัวท้าย) — feed Deal Activity Report
     if (dto.reportStatus) {
@@ -254,7 +304,7 @@ export class OfficeVisitService {
       }
       if (leadId) {
         await this.db.customerLead.update({ where: { id: leadId }, data: { reportStatus: String(dto.reportStatus) } }).catch(() => {});
-        await this.moveLinkedDealByReportStatus(leadId, dto.reportStatus);
+        dealSyncNote = await this.moveLinkedDealByReportStatus(leadId, dto.reportStatus, created, userId);
       }
     }
 
@@ -282,7 +332,9 @@ export class OfficeVisitService {
       agencyId: created.agencyId,
       customerName: created.customerName,
     });
-    return (await this.decorate([created]))[0];
+    // `dealSyncNote` rides back on the row so the form can say the board was not moved and why,
+    // rather than leaving somebody to notice on their own that the card did not change.
+    return { ...(await this.decorate([created]))[0], dealSyncNote };
   }
 
   async list(
@@ -404,6 +456,8 @@ export class OfficeVisitService {
 
     // Report Status → เขียนลงที่ lead ที่ผูก (หรือจับคู่ด้วยเบอร์) เหมือนตอนสร้าง
     let reportStatusChanged = false;
+    // Set when the visit could not tell which of the customer's deals it was about.
+    let dealSyncNote: string | null = null;
     if (reportStatus) {
       let leadId: string | null = updated.leadId;
       if (!leadId) {
@@ -421,7 +475,7 @@ export class OfficeVisitService {
         const prevLead = await this.db.customerLead.findUnique({ where: { id: leadId }, select: { reportStatus: true } }).catch(() => null);
         reportStatusChanged = String(prevLead?.reportStatus ?? '') !== String(reportStatus);
         await this.db.customerLead.update({ where: { id: leadId }, data: { reportStatus: String(reportStatus) } }).catch(() => {});
-        await this.moveLinkedDealByReportStatus(leadId, reportStatus);
+        dealSyncNote = await this.moveLinkedDealByReportStatus(leadId, reportStatus, updated, userId);
       }
     }
     this.realtime.emitChange('appointments', { agencyId: updated.agencyId ?? undefined });
@@ -445,7 +499,7 @@ export class OfficeVisitService {
     // Report Status is stored on the lead, not the visit — tracked separately above.
     if (reportStatusChanged) changed.push('reportStatus');
     void this.audit.log(userId, 'update', 'office_visit', id, { changes: changed });
-    return (await this.decorate([updated]))[0];
+    return { ...(await this.decorate([updated]))[0], dealSyncNote };
   }
 
   async complete(id: string, userId: string, role?: string) {

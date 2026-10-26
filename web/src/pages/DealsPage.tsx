@@ -17,6 +17,8 @@ import EditIcon from '@mui/icons-material/Edit';
 import HistoryIcon from '@mui/icons-material/History';
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded';
 import PercentRoundedIcon from '@mui/icons-material/PercentRounded';
+import DescriptionRoundedIcon from '@mui/icons-material/DescriptionRounded';
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
@@ -96,6 +98,12 @@ type Deal = {
   // ลูกค้า (Lead) ที่ผูกกับดีลนี้
   leadId?: string | null;
   lead?: { id: string; name: string; status: string; stages: string[]; quotationStatus: string } | null;
+  /**
+   * Every field still blank on this deal, from the one definition in deal-completeness.ts — the
+   * same list the hourly reminder sends and the Missing info filter matches on. Named fields, not
+   * a count, so the card can say WHAT to fill in rather than only that something is missing.
+   */
+  missingFields?: { key: string; label: string; on: 'deal' | 'customer' }[];
 };
 type StaffOpt = { id: string; name: string; position?: string | null; phone?: string | null };
 type Column = {
@@ -123,8 +131,15 @@ type AgencyOpt = { id: string; name: string; code?: string | null };
 
 const money = (n: number) => formatMoneyShort(n);
 
+/**
+ * "Missing info" used to mean two fields on the customer while the label said "missing info".
+ * It is now every field a deal needs (owner, 2026-10-26); the old question is still here as
+ * "Customer details", because narrowing to those two is a real thing to want.
+ */
 const MISSING_LABEL: Record<string, string> = {
-  any: 'Nationality or budget',
+  any: 'Anything blank',
+  deal: 'Deal fields',
+  customer: 'Customer details',
   nationality: 'Nationality',
   budget: 'Budget range',
 };
@@ -675,6 +690,19 @@ export default function DealsPage() {
                                       </Typography>
                                     </Stack>
                                   )}
+                                  {/* What is still blank, named. A count alone ("3 missing") sends
+                                      somebody hunting; the names are what gets them filled in. */}
+                                  {(d.missingFields?.length ?? 0) > 0 && (
+                                    <Tooltip title={`Still to fill in: ${d.missingFields!.map((m) => m.label).join(', ')}`}>
+                                      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.5 }}>
+                                        <ErrorOutlineIcon sx={{ fontSize: 13, color: 'warning.main' }} />
+                                        <Typography fontSize={10.5} color="warning.main" noWrap>
+                                          {d.missingFields!.slice(0, 2).map((m) => m.label).join(', ')}
+                                          {d.missingFields!.length > 2 ? ` +${d.missingFields!.length - 2}` : ''}
+                                        </Typography>
+                                      </Stack>
+                                    </Tooltip>
+                                  )}
                                 </CardContent>
                               </Card>
                             )}
@@ -1105,6 +1133,20 @@ type DetailResp = {
   lead: { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; email?: string | null; primaryType: string; status: string; source?: string | null; tags?: string[]; languageTag?: string | null; nationality?: string | null; qualBudget?: string | null; lastContactedAt: string | null; nextFollowUpAt: string | null; createdAt?: string | null } | null;
   tasks: { id: string; title: string; status: string; dueDate: string | null }[];
   timeline: { id: string; source: 'deal' | 'lead'; kind: string; label: string; at: string; by: string | null; detail: any; summary: string | null; status: string | null }[];
+  /**
+   * The last office visit with something written on it (owner, 2026-10-26) — preferring one
+   * recorded against this deal over one recorded against the customer. `unreportedVisits` counts
+   * visits that happened and were never written up; it is the reason a deal can look quiet.
+   */
+  lastReport?: {
+    id: string; visitNo: string | null; visitAt: string; visitType: string | null;
+    purpose: string | null; note: string | null; result: string | null; feedback: string | null;
+    problemHelp: string | null; nextAction: string | null; nextVisitDate: string | null;
+    nextPlanStatus: string | null; discussionTopics: string[];
+    onThisDeal: boolean; byName: string | null;
+  } | null;
+  unreportedVisits?: number;
+  lastReportBasis?: string;
   leadActivityCount?: Record<string, number>;
   leadRecords?: {
     tasks: LeadRec[]; notes: LeadRec[]; documents: LeadRec[]; appointments: LeadRec[]; conversations: LeadRec[];
@@ -1929,6 +1971,66 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
               <Typography fontWeight={600} fontSize={14}>Commission</Typography>
             </Stack>
             <DealCommissionPanel dealId={id} canReview={canSendBooking} canApprove={canSendBooking} />
+
+            {/* The last report (owner, 2026-10-26) — what was said the last time somebody saw this
+                customer, on the card rather than behind a hunt through the visit list. */}
+            <Divider sx={{ my: 2 }} />
+            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
+              <DescriptionRoundedIcon fontSize="small" color="action" />
+              <Typography fontWeight={600} fontSize={14}>Last report</Typography>
+              {data.lastReport && !data.lastReport.onThisDeal && (
+                <Tooltip title="Recorded against this customer, not against this deal">
+                  <Chip size="small" variant="outlined" label="customer" sx={{ height: 18, fontSize: 10 }} />
+                </Tooltip>
+              )}
+            </Stack>
+            {data.lastReport ? (
+              <Box sx={{ borderLeft: '3px solid', borderColor: 'primary.main', pl: 1.5, py: 0.5 }}>
+                <Typography fontSize={12} color="text.secondary">
+                  {dtLocal(data.lastReport.visitAt)}
+                  {data.lastReport.byName ? ` · ${data.lastReport.byName}` : ''}
+                  {data.lastReport.visitNo ? ` · ${data.lastReport.visitNo}` : ''}
+                </Typography>
+                {/* Each line is labelled: "result" and "what they said" are different things, and a
+                    wall of unlabelled text is what made people stop reading these. */}
+                {([
+                  ['What happened', data.lastReport.result],
+                  ['Note', data.lastReport.note],
+                  ['Their view', data.lastReport.feedback],
+                  ['Problem / help needed', data.lastReport.problemHelp],
+                  ['Next action', data.lastReport.nextAction],
+                ] as [string, string | null][]).filter(([, v]) => !!v).map(([label, v]) => (
+                  <Box key={label} sx={{ mt: 0.75 }}>
+                    <Typography fontSize={10.5} fontWeight={700} color="text.secondary" textTransform="uppercase">{label}</Typography>
+                    <Typography fontSize={13} sx={{ whiteSpace: 'pre-wrap' }}>{v}</Typography>
+                  </Box>
+                ))}
+                {data.lastReport.discussionTopics.length > 0 && (
+                  <Stack direction="row" gap={0.5} flexWrap="wrap" sx={{ mt: 0.75 }}>
+                    {data.lastReport.discussionTopics.map((t) => (
+                      <Chip key={t} size="small" variant="outlined" label={t} sx={{ height: 20, fontSize: 11 }} />
+                    ))}
+                  </Stack>
+                )}
+                {data.lastReport.nextVisitDate && (
+                  <Typography fontSize={12} color="text.secondary" sx={{ mt: 0.75 }}>
+                    Next visit planned {new Date(data.lastReport.nextVisitDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Bangkok' })}
+                    {data.lastReport.nextPlanStatus ? ` · ${data.lastReport.nextPlanStatus}` : ''}
+                  </Typography>
+                )}
+              </Box>
+            ) : (
+              <Typography fontSize={12} color="text.disabled">
+                {(data.unreportedVisits ?? 0) > 0
+                  ? `No report written yet — ${data.unreportedVisits} visit${data.unreportedVisits === 1 ? '' : 's'} recorded with nothing written`
+                  : 'No report yet'}
+              </Typography>
+            )}
+            {data.lastReport && (data.unreportedVisits ?? 0) > 0 && (
+              <Typography fontSize={11} color="warning.main" sx={{ mt: 0.75 }}>
+                {data.unreportedVisits} more visit{data.unreportedVisits === 1 ? '' : 's'} with nothing written up
+              </Typography>
+            )}
 
             <Divider sx={{ my: 2 }} />
             <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
