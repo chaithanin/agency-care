@@ -1,4 +1,5 @@
 import { broughtACustomer } from '../common/agency-brought';
+import { reportsFor } from '../visit/visit-attendees.rules';
 import type { SalesListRow } from './sales-list.rules';
 
 /**
@@ -159,15 +160,19 @@ export function agentsBroughtRows(
  * seller who cancelled everything look like a seller who planned nothing.
  */
 export function planVsActualRows(
-  plans: { employeeId: string; status: string }[],
+  plans: { employeeId: string; status: string; attendees?: { employeeId: string }[] }[],
   sellerName: (employeeId: string) => string | undefined,
 ): PlanVsActualRow[] {
   const map = new Map<string, { plan: number; actual: number }>();
   for (const p of plans) {
-    const row = map.get(p.employeeId) ?? { plan: 0, actual: 0 };
-    row.plan += 1;
-    if (p.status === 'done') row.actual += 1;
-    map.set(p.employeeId, row);
+    // Everyone whose report this visit appears in — the owner's 5 October rule. Counting only
+    // `p.employeeId` showed a manager who joined three visits as having planned none.
+    for (const id of reportsFor(p.employeeId, p.attendees ?? [])) {
+      const row = map.get(id) ?? { plan: 0, actual: 0 };
+      row.plan += 1;
+      if (p.status === 'done') row.actual += 1;
+      map.set(id, row);
+    }
   }
   return [...map.entries()]
     .filter(([id]) => !!sellerName(id))
