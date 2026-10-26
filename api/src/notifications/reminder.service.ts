@@ -7,7 +7,9 @@ import { PrService } from '../pr/pr.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
 import { CatchCron } from '../common/catch-cron';
-import { missingDealFields, nudgeBody, withinNudgeHours } from '../deals/deal-completeness';
+import {
+  INCOMPLETE_GRACE_DAYS, incompleteDays, missingDealFields, nudgeBody, nudgeDue, withinNudgeHours,
+} from '../deals/deal-completeness';
 
 @Injectable()
 export class ReminderService {
@@ -86,23 +88,72 @@ export class ReminderService {
       : [];
     const leadMap = new Map(leads.map((l) => [l.id, l]));
 
-    // group by seller, carrying what each deal is missing
-    const bySeller = new Map<string, { dealName: string; missing: ReturnType<typeof missingDealFields> }[]>();
+    // ── maintain the grace clock, then chase only what is past it ────────────────────────────
+    //
+    // The stamp is kept here rather than on every write path that could make a deal incomplete —
+    // there are a dozen of those, and one of them forgetting is a deal that is never chased. This
+    // job already looks at every open deal once an hour, so it is the one place that cannot miss.
+    //
+    // The first run of this job writes `now` to every deal that is already incomplete, which is
+    // exactly what gives the existing backlog three days instead of a buzz within the hour.
+    const now = new Date();
+    const toStamp: string[] = [];
+    const toClear: string[] = [];
+    const due: { saleId: string; dealName: string; missing: ReturnType<typeof missingDealFields>; days: number }[] = [];
+
     for (const d of deals) {
       const missing = missingDealFields(d as never, d.leadId ? leadMap.get(d.leadId) : null);
-      if (!missing.length) continue;
-      const list = bySeller.get(d.saleId!) ?? [];
-      list.push({ dealName: d.dealName || d.bookingNo || 'Untitled deal', missing });
-      bySeller.set(d.saleId!, list);
+      if (!missing.length) {
+        // complete now — the clock stops, so completing and later breaking it starts a fresh grace
+        if (d.incompleteSince) toClear.push(d.id);
+        continue;
+      }
+      if (!d.incompleteSince) {
+        // first sighting: start the clock, say nothing this run
+        toStamp.push(d.id);
+        continue;
+      }
+      if (nudgeDue(d.incompleteSince, now)) {
+        due.push({
+          saleId: d.saleId!,
+          dealName: d.dealName || d.bookingNo || 'Untitled deal',
+          missing,
+          days: incompleteDays(d.incompleteSince, now),
+        });
+      }
     }
-    if (!bySeller.size) {
-      this.logger.log('Deal info nudge: every open deal is complete — nothing sent');
+
+    if (toStamp.length) {
+      await this.prisma.booking.updateMany({
+        where: { id: { in: toStamp } }, data: { incompleteSince: now },
+      }).catch(() => undefined);
+    }
+    if (toClear.length) {
+      await this.prisma.booking.updateMany({
+        where: { id: { in: toClear } }, data: { incompleteSince: null },
+      }).catch(() => undefined);
+    }
+
+    if (!due.length) {
+      // Three separate reasons for silence, said apart, because "nothing sent" on its own looks
+      // identical to a broken job.
+      this.logger.log(
+        `Deal info nudge: nothing due at ${hour}:00 — ${toStamp.length} newly incomplete (grace `
+        + `${INCOMPLETE_GRACE_DAYS}d), ${toClear.length} completed, ${deals.length} open deals checked`,
+      );
       return;
     }
 
+    const bySeller = new Map<string, typeof due>();
+    for (const item of due) {
+      const list = bySeller.get(item.saleId) ?? [];
+      list.push(item);
+      bySeller.set(item.saleId, list);
+    }
+
     for (const [userId, items] of bySeller) {
-      const title = `📝 ${items.length} deal${items.length === 1 ? '' : 's'} still incomplete`;
-      const body = items.slice(0, 3).map((i) => nudgeBody(i.dealName, i.missing)).join('\n')
+      const title = `📝 ${items.length} deal${items.length === 1 ? '' : 's'} incomplete for ${INCOMPLETE_GRACE_DAYS}+ days`;
+      const body = items.slice(0, 3).map((i) => `${nudgeBody(i.dealName, i.missing)} (${i.days}d)`).join('\n')
         + (items.length > 3 ? `\n… and ${items.length - 3} more` : '');
       await this.inAppCreate({
         data: { userId, title, body, type: 'task_due', link: '/deals?missing=any' },
@@ -111,7 +162,10 @@ export class ReminderService {
         title, body, link: '/deals?missing=any', tag: 'deal-info', requireInteraction: true,
       }).catch(() => {});
     }
-    this.logger.log(`Deal info nudge: ${bySeller.size} seller(s) reminded at ${hour}:00`);
+    this.logger.log(
+      `Deal info nudge: ${bySeller.size} seller(s) reminded at ${hour}:00 about ${due.length} deal(s) `
+      + `past ${INCOMPLETE_GRACE_DAYS}d; ${toStamp.length} newly stamped, ${toClear.length} cleared`,
+    );
   }
 
   @Cron('15 8 * * *', { timeZone: 'Asia/Bangkok' })

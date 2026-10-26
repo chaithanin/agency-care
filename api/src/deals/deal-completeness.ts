@@ -121,6 +121,42 @@ export function withinNudgeHours(bangkokHour: number): boolean {
   return bangkokHour >= NUDGE_FIRST_HOUR && bangkokHour <= NUDGE_LAST_HOUR;
 }
 
+/**
+ * How long a deal may sit incomplete before anybody is reminded about it (owner, 2026-10-26).
+ *
+ * Three days, measured from when the deal STARTED being incomplete — `Booking.incompleteSince`,
+ * which the hourly job maintains. Measuring from `createdAt` instead would be simpler and wrong:
+ * every legacy deal was created months ago, so the whole backlog would be past its deadline on the
+ * first run and every seller would be buzzed at once, which is the thing the grace period exists to
+ * prevent. Because the job stamps the column itself, its first run gives the existing backlog three
+ * days starting from that run.
+ */
+export const INCOMPLETE_GRACE_DAYS = 3;
+
+/**
+ * Is this deal's incompleteness old enough to chase?
+ *
+ * A deal with no stamp has not been seen by the job yet — it is stamped on this run and chased on a
+ * later one, never on the run that first noticed it. That is deliberate: a deal created two minutes
+ * ago is incomplete because nobody has finished typing, and reminding somebody about that is how
+ * the reminder gets muted.
+ */
+export function nudgeDue(
+  incompleteSince: Date | string | null | undefined,
+  now: Date,
+  graceDays: number = INCOMPLETE_GRACE_DAYS,
+): boolean {
+  if (!incompleteSince) return false;
+  const since = new Date(incompleteSince).getTime();
+  if (Number.isNaN(since)) return false;
+  return now.getTime() - since >= graceDays * 86_400_000;
+}
+
+/** How long it has been incomplete, in whole days, for the message. */
+export function incompleteDays(incompleteSince: Date | string, now: Date): number {
+  return Math.floor((now.getTime() - new Date(incompleteSince).getTime()) / 86_400_000);
+}
+
 /** One line naming what is still blank, short enough to read on a phone. */
 export function nudgeBody(dealName: string, missing: MissingField[]): string {
   const names = missing.map((m) => m.label);

@@ -54,7 +54,9 @@ describe('the endpoints answer with it', () => {
   });
 
   it('Closed Deals', () => {
-    expect(DEALS_SVC).toMatch(/truncated: read\.truncated, cap: LIST_CAP\.closedDeals/);
+    // tolerant of the line break, like the board's assertion above: the return grew a Mango block
+    // on 2026-10-26 and these two moved onto separate lines
+    expect(DEALS_SVC).toMatch(/truncated: read\.truncated,\s*(\r?\n\s*)?cap: LIST_CAP\.closedDeals/);
   });
 
   it('the deal report', () => {

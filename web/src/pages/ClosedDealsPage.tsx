@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Box, Typography, Paper, Grid, Stack, TextField, MenuItem, Button, Chip,
+  Box, Typography, Paper, Grid, Stack, TextField, MenuItem, Button, Chip, Tooltip,
   Table, TableHead, TableRow, TableCell, TableBody, InputAdornment,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
@@ -25,7 +25,57 @@ interface ClosedDeal {
   salePhotoUrl?: string | null; closerPhotoUrl?: string | null;
   nationality?: string | null;
   units: number; value: number; reason?: string | null; closedAt?: string | null; createdAt?: string | null;
+  unit?: string | null;
+  /** What Mango holds for this deal (owner, 2026-10-26). See `mangoStatusLabel` for each state. */
+  mango?: MangoMatch;
 }
+
+type MatchStatus = 'matched' | 'cancelled_in_mango' | 'amount_differs' | 'not_in_mango' | 'mango_unavailable';
+
+interface MangoMatch {
+  status: MatchStatus;
+  on: 'contract_number' | 'project_and_unit' | 'unit_only' | null;
+  docno: string | null;
+  contractNumber: string | null;
+  mangoNetAmount: number | null;
+  mangoSaleName: string | null;
+  contractDate: string | null;
+  transferDate: string | null;
+  amountDiff: number | null;
+}
+
+interface MangoSide {
+  connected: boolean;
+  rows: number;
+  lastSyncedAt?: string | null;
+  summary: Record<MatchStatus, number> & { mangoOnly: number };
+  only: {
+    maincode: string; docno: string; contractNumber: string | null; projectName: string | null;
+    room: string | null; customerName: string | null; saleName: string | null;
+    netAmount: number | null; contractDate: string | null; transferDate: string | null;
+  }[];
+  onlyTruncated: boolean;
+  basis: string;
+}
+
+/**
+ * `mango_unavailable` says nothing about the deal — it says Mango has no rows to compare against.
+ * Keeping it a separate state from `not_in_mango` is the whole point: otherwise one broken
+ * integration reads as a finding on every line.
+ */
+const MANGO_LABEL: Record<MatchStatus, { label: string; color: 'success' | 'error' | 'warning' | 'default' }> = {
+  matched: { label: 'In Mango', color: 'success' },
+  cancelled_in_mango: { label: 'Cancelled in Mango', color: 'error' },
+  amount_differs: { label: 'Amount differs', color: 'warning' },
+  not_in_mango: { label: 'Not in Mango', color: 'warning' },
+  mango_unavailable: { label: 'Mango unavailable', color: 'default' },
+};
+
+const MATCHED_ON_LABEL: Record<string, string> = {
+  contract_number: 'matched on contract/booking number',
+  project_and_unit: 'matched on project + unit',
+  unit_only: 'matched on unit alone — only one Mango row carries it',
+};
 // A2 — `value` is the SALES total; a closed lease is counted beside it, never inside it
 interface Stats { total: number; won: number; lost: number; value: number; rentalValue: number; rentalDeals: number; units: number }
 
@@ -44,6 +94,7 @@ export default function ClosedDealsPage() {
   const [loadErr, setLoadErr] = useState<string | null>(null);
   // The list reads at most `cap` deals and the stats above are summed from THOSE
   const [capped, setCapped] = useState<{ truncated: boolean; cap: number }>({ truncated: false, cap: 3000 });
+  const [mango, setMango] = useState<MangoSide | null>(null);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<'won' | 'lost' | 'all'>('won');
   const [project, setProject] = useState('');
@@ -68,9 +119,10 @@ export default function ClosedDealsPage() {
     if (nationality) params.nationality = nationality;
     if (from) params.from = from;
     if (to) params.to = to;
-    api.get<{ items: ClosedDeal[]; stats: Stats; truncated?: boolean; cap?: number }>('/deals/closed', { params })
+    api.get<{ items: ClosedDeal[]; stats: Stats; mango?: MangoSide; truncated?: boolean; cap?: number }>('/deals/closed', { params })
       .then((r) => {
         setItems(r.data.items ?? []); setStats(r.data.stats);
+        setMango(r.data.mango ?? null);
         setCapped({ truncated: !!r.data.truncated, cap: r.data.cap ?? 3000 });
       })
       .catch((e) => setLoadErr(errMsg(e)))
@@ -101,8 +153,16 @@ export default function ClosedDealsPage() {
 
   const exportCsv = () => {
     const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const head = ['Booking No', 'Deal', 'Outcome', 'Customer', 'Phone', 'Nationality', 'Agency', 'Sale', 'Closer', 'Project', 'Units', 'Value', 'Closed Date'];
-    const lines = shown.map((d) => [d.bookingNo, d.dealName, d.outcome, d.customerName, d.customerPhone, d.nationality, d.agencyName, d.saleName, d.closerName, d.projectName, d.units, d.value, csvDate(d.closedAt)].map(esc).join(','));
+    // The Mango columns are exported too: a reconciliation nobody can take into a spreadsheet is a
+    // reconciliation that gets re-done by hand.
+    const head = ['Booking No', 'Deal', 'Outcome', 'Customer', 'Phone', 'Nationality', 'Agency', 'Sale', 'Closer', 'Project', 'Unit', 'Units', 'Value', 'Mango Status', 'Mango Contract', 'Mango Net', 'Mango Transferred', 'Closed Date'];
+    const lines = shown.map((d) => [
+      d.bookingNo, d.dealName, d.outcome, d.customerName, d.customerPhone, d.nationality,
+      d.agencyName, d.saleName, d.closerName, d.projectName, d.unit, d.units, d.value,
+      d.mango ? MANGO_LABEL[d.mango.status].label : '',
+      d.mango?.contractNumber ?? '', d.mango?.mangoNetAmount ?? '', csvDate(d.mango?.transferDate),
+      csvDate(d.closedAt),
+    ].map(esc).join(','));
     const csv = '﻿' + [head.join(','), ...lines].join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
     const a = document.createElement('a'); a.href = url; a.download = 'closed-deals.csv'; a.click(); URL.revokeObjectURL(url);
@@ -159,9 +219,42 @@ export default function ClosedDealsPage() {
 
       {err && <Typography color="error" sx={{ mb: 1 }}>{err}</Typography>}
 
+      {/* Mango's own health, said plainly. Without this, "Not in Mango" on every line looks like a
+          hundred reconciliation findings when it is in fact one broken integration. */}
+      {mango && (mango.rows === 0 || !mango.connected) && (
+        <Paper variant="outlined" sx={{ p: 1.5, mb: 1.5, borderLeft: '4px solid', borderColor: 'warning.main' }}>
+          <Typography variant="body2" fontWeight={700}>Mango figures are not available</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {!mango.connected
+              ? 'Mango credentials are not set on this service, so no Mango figure can appear here.'
+              : 'Mango is connected but the cached table is empty — the nightly read has not delivered any rows yet.'}
+            {' '}The Mango column below says “unavailable” rather than claiming these deals are missing from Mango.
+          </Typography>
+        </Paper>
+      )}
+      {mango && mango.rows > 0 && (
+        <Paper variant="outlined" sx={{ p: 1.5, mb: 1.5 }}>
+          <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
+            <Typography variant="body2" fontWeight={700}>Against Mango:</Typography>
+            <Chip size="small" color="success" variant="outlined" label={`${mango.summary.matched} in Mango`} />
+            {mango.summary.amount_differs > 0 && <Chip size="small" color="warning" label={`${mango.summary.amount_differs} amount differs`} />}
+            {mango.summary.cancelled_in_mango > 0 && <Chip size="small" color="error" label={`${mango.summary.cancelled_in_mango} cancelled in Mango`} />}
+            {mango.summary.not_in_mango > 0 && <Chip size="small" color="warning" variant="outlined" label={`${mango.summary.not_in_mango} not in Mango`} />}
+            {mango.summary.mangoOnly > 0 && <Chip size="small" color="error" variant="outlined" label={`${mango.summary.mangoOnly} in Mango with no deal here`} />}
+            <Box sx={{ flex: 1 }} />
+            <Typography variant="caption" color="text.secondary">
+              {mango.rows.toLocaleString('en-US')} Mango rows
+              {mango.lastSyncedAt ? ` · read ${fmtDate(mango.lastSyncedAt)}` : ' · never read'}
+            </Typography>
+          </Stack>
+          <Typography variant="caption" color="text.secondary" display="block" mt={0.75}>{mango.basis}</Typography>
+        </Paper>
+      )}
+
       <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
+        {/* 14 headers now that Mango is two of them, plus the Restore column for managers */}
         {loading ? (
-          <Table size="small"><TableBody><TableSkeleton cols={canManage ? 13 : 12} /></TableBody></Table>
+          <Table size="small"><TableBody><TableSkeleton cols={canManage ? 15 : 14} /></TableBody></Table>
         ) : loadErr ? (
           <Box sx={{ px: 1.5 }}><LoadError what="closed deals" error={loadErr} onRetry={load} /></Box>
         ) : shown.length === 0 ? (
@@ -174,7 +267,7 @@ export default function ClosedDealsPage() {
           <Table size="small">
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
-                {['Booking No', 'Deal', 'Outcome', 'Customer', 'Nationality', 'Agency', 'Sale', 'Closer', 'Units', 'Value', 'Reason', 'Closed'].map((h) => <TableCell key={h}>{h}</TableCell>)}
+                {['Booking No', 'Deal', 'Outcome', 'Customer', 'Nationality', 'Agency', 'Sale', 'Closer', 'Units', 'Value', 'Mango', 'Mango value', 'Reason', 'Closed'].map((h) => <TableCell key={h}>{h}</TableCell>)}
                 {canManage && <TableCell />}
               </TableRow>
             </TableHead>
@@ -195,6 +288,36 @@ export default function ClosedDealsPage() {
                   <TableCell><PersonChip name={d.closerName} photoUrl={d.closerPhotoUrl} /></TableCell>
                   <TableCell align="right">{d.units}</TableCell>
                   <TableCell align="right">{fmtMoney(d.value)}</TableCell>
+                  {/* How this matched is on the tooltip, not hidden: a match on a unit number
+                      alone is weaker evidence than a contract number, and a reader deciding
+                      whether to trust the row deserves to know which it was. */}
+                  <TableCell>
+                    {d.mango ? (
+                      <Tooltip title={[
+                        d.mango.on ? MATCHED_ON_LABEL[d.mango.on] : '',
+                        d.mango.contractNumber ? `Mango contract ${d.mango.contractNumber}` : '',
+                        d.mango.docno ? `doc ${d.mango.docno}` : '',
+                        d.mango.mangoSaleName ? `Mango seller: ${d.mango.mangoSaleName}` : '',
+                        d.mango.transferDate ? `transferred ${fmtDate(d.mango.transferDate)}` : '',
+                      ].filter(Boolean).join(' · ') || MANGO_LABEL[d.mango.status].label}>
+                        <Chip size="small" variant="outlined"
+                          color={MANGO_LABEL[d.mango.status].color}
+                          label={MANGO_LABEL[d.mango.status].label} />
+                      </Tooltip>
+                    ) : '—'}
+                  </TableCell>
+                  <TableCell align="right">
+                    {d.mango?.mangoNetAmount != null ? (
+                      <>
+                        {fmtMoney(d.mango.mangoNetAmount)}
+                        {d.mango.status === 'amount_differs' && d.mango.amountDiff != null && (
+                          <Typography variant="caption" color="warning.main" display="block">
+                            {d.mango.amountDiff > 0 ? '+' : ''}{fmtMoney(d.mango.amountDiff)} here
+                          </Typography>
+                        )}
+                      </>
+                    ) : '—'}
+                  </TableCell>
                   <TableCell><Typography variant="caption" color="text.secondary">{d.reason ?? '—'}</Typography></TableCell>
                   <TableCell>{fmtDate(d.closedAt)}</TableCell>
                   {canManage && <TableCell><Button size="small" onClick={() => restore(d)}>Restore</Button></TableCell>}
@@ -205,6 +328,43 @@ export default function ClosedDealsPage() {
           <TablePager {...pg.pager} />
         </>)}
       </Paper>
+
+      {/* Sold in Mango with no deal here to claim it. The same shape as an unmatched booking event:
+          money taken with nobody credited. Cancelled Mango rows are excluded — a cancelled sale we
+          never recorded is not a missed sale, it is a sale that did not happen. */}
+      {mango && mango.only.length > 0 && (
+        <Paper variant="outlined" sx={{ mt: 2, overflowX: 'auto' }}>
+          <Box sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+            <Typography fontWeight={700}>In Mango, with no deal here ({mango.summary.mangoOnly})</Typography>
+            <Typography variant="caption" color="text.secondary">
+              Mango has these sales and nothing on this page claims them — nobody here is credited with them.
+              {mango.onlyTruncated ? ' Showing the first 200.' : ''}
+            </Typography>
+          </Box>
+          <Table size="small">
+            <TableHead>
+              <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                {['Company', 'Contract', 'Project', 'Room', 'Customer', 'Mango seller', 'Net amount', 'Contract date', 'Transferred'].map((h) => <TableCell key={h}>{h}</TableCell>)}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {mango.only.map((r) => (
+                <TableRow key={`${r.maincode}/${r.docno}`} hover>
+                  <TableCell>{r.maincode}</TableCell>
+                  <TableCell>{r.contractNumber ?? '—'}</TableCell>
+                  <TableCell>{r.projectName ?? '—'}</TableCell>
+                  <TableCell>{r.room ?? '—'}</TableCell>
+                  <TableCell>{r.customerName ?? '—'}</TableCell>
+                  <TableCell>{r.saleName ?? '—'}</TableCell>
+                  <TableCell align="right">{r.netAmount != null ? fmtMoney(r.netAmount) : '—'}</TableCell>
+                  <TableCell>{fmtDate(r.contractDate)}</TableCell>
+                  <TableCell>{fmtDate(r.transferDate)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Paper>
+      )}
     </Box>
   );
 }

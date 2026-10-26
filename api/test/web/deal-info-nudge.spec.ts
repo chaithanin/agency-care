@@ -73,12 +73,55 @@ describe('the hourly nudge', () => {
     expect(SERVICE).toMatch(/from '\.\.\/deals\/deal-completeness'/);
   });
 
-  it('says in the log when everything is complete, so silence is explained', () => {
-    expect(method).toMatch(/every open deal is complete — nothing sent/);
+  it('says in the log why it sent nothing, so silence is explained', () => {
+    // was "every open deal is complete"; with a grace period there are three reasons for silence
+    // and they are now reported apart (see "silence names its reason" below)
+    expect(method).toMatch(/nothing due at \$\{hour\}:00/);
   });
 
   it('links to the filtered board, so the message is actionable in one tap', () => {
     expect(method).toMatch(/link: '\/deals\?missing=any'/);
+  });
+});
+
+describe('the three-day grace', () => {
+  it('nothing is chased on the run that first notices it', () => {
+    // stamped and skipped, never stamped and sent in the same pass
+    expect(method).toMatch(/if \(!d\.incompleteSince\) \{[\s\S]{0,200}?toStamp\.push\(d\.id\);[\s\S]{0,80}?continue;/);
+  });
+
+  it('only a stamp past the grace is chased, through the shared rule', () => {
+    expect(method).toMatch(/if \(nudgeDue\(d\.incompleteSince, now\)\)/);
+  });
+
+  it('the clock STOPS when a deal is completed, so breaking it later starts a fresh grace', () => {
+    expect(method).toMatch(/if \(d\.incompleteSince\) toClear\.push\(d\.id\)/);
+    expect(method).toMatch(/data: \{ incompleteSince: null \}/);
+  });
+
+  it('the stamp is written in batches, not one update per deal', () => {
+    expect(method.match(/booking\.updateMany/g)).toHaveLength(2);
+    expect(method).toMatch(/where: \{ id: \{ in: toStamp \} \}, data: \{ incompleteSince: now \}/);
+  });
+
+  it('the clock is kept HERE, not on a dozen write paths that could each forget', () => {
+    expect(method).toMatch(/maintain the grace clock/);
+  });
+
+  it('silence names its reason — "nothing sent" alone looks like a broken job', () => {
+    const quiet = method.slice(method.indexOf('if (!due.length)'));
+    expect(quiet).toMatch(/newly incomplete/);
+    expect(quiet).toMatch(/completed/);
+    expect(quiet).toMatch(/open deals checked/);
+  });
+
+  it('the column exists in the schema and in a migration, not only in code', () => {
+    const schema = fs.readFileSync(repo('api', 'prisma', 'schema.prisma'), 'utf8');
+    expect(schema).toMatch(/incompleteSince\s+DateTime\?\s+@map\("incomplete_since"\)/);
+    const prismaService = fs.readFileSync(repo('api', 'src', 'prisma', 'prisma.service.ts'), 'utf8');
+    expect(prismaService).toMatch(/ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "incomplete_since"/);
+    // every migration block in this file logs that it is done; silence here is how one goes missing
+    expect(prismaService).toMatch(/Deal incomplete-since column ready/);
   });
 });
 

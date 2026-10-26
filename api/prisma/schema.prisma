@@ -2962,6 +2962,11 @@ model Booking {
   probabilityNote    String?   @map("probability_note") // เหตุผลที่ AI ให้
   objection          String? // ข้อโต้แย้ง/เหตุผลที่ยังไม่จอง
   nextFollowUpAt     DateTime? @map("next_follow_up_at") // Next Action (upcoming/overdue)
+  /// When this deal first became incomplete, for the hourly reminder's grace period (owner,
+  /// 2026-10-26). Maintained by that job: stamped when a deal starts failing `missingDealFields`,
+  /// cleared the moment it passes. NOT derived from `createdAt` — every legacy deal was created
+  /// long ago, so a grace measured from creation puts the whole backlog past its deadline at once.
+  incompleteSince    DateTime? @map("incomplete_since")
   commissionPct      Float?    @map("commission_pct")
   /// Commission PR 2: the agency rate the system filled in when the deal was created (or its agency
   /// changed), and where it came from: contract | default | expired_default. commission_pct differing
