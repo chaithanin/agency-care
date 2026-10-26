@@ -11,11 +11,13 @@ export default function ActivityPlanPage() {
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') === 'office' ? 'office' : 'plans';
 
+  // Pushes, so Back returns to the tab you were on rather than leaving the page. A filter that
+  // syncs on every keystroke still replaces — see VisitsPage — but a tab is one deliberate click.
   const setTab = (_: unknown, v: 'plans' | 'office') => {
     const next = new URLSearchParams(params);
     if (v === 'office') next.set('tab', 'office');
     else next.delete('tab');
-    setParams(next, { replace: true });
+    setParams(next);
   };
 
   return (

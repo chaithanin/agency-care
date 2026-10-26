@@ -237,9 +237,12 @@ export default function AppointmentPage() {
     : 'dashboard') as 'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog';
   const [view, setView] = useState<'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog'>(initialView);
   const isMobile = useMediaQuery('(max-width:600px)');
+  // Pushes: switching view is one deliberate click, so Back should return to the view you left.
+  // The `?appointment=` cleanup below still replaces — pushing there would make Back reopen the
+  // dialog you just closed.
   const changeView = (v: 'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog') => {
     setView(v);
-    setSearchParams((p) => { p.set('view', v); return p; }, { replace: true });
+    setSearchParams((p) => { p.set('view', v); return p; });
   };
   const [calMode, setCalMode] = useState<'month' | 'week' | 'day'>('month');
   const [curDate, setCurDate] = useState(new Date());

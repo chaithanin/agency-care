@@ -36,7 +36,8 @@ interface Row {
 export default function PeopleMasterPage() {
   const [sp, setSp] = useSearchParams();
   const tab = (sp.get('tab') as Kind) || 'departments';
-  const setTab = (k: Kind) => { const n = new URLSearchParams(sp); n.set('tab', k); setSp(n, { replace: true }); };
+  // Pushes: Back returns to the tab you were on, not out of the page
+  const setTab = (k: Kind) => { const n = new URLSearchParams(sp); n.set('tab', k); setSp(n); };
 
   const [rows, setRows] = useState<Row[] | null>(null);
   // Departments and zones stay short, but a company's Position list runs to dozens, and this is
