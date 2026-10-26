@@ -253,7 +253,20 @@ export class AgencyService {
       },
     });
     if (!agency) throw new NotFoundException('Agency not found');
-    return agency;
+    /**
+     * How often we have been there this month (owner, 2026-10-26).
+     *
+     * Completed visit plans within the current calendar month. The Matrix creates a VisitPlan for
+     * the activity it records, so this is the same set the V marks come from — counted once, from
+     * one place, rather than re-derived per screen.
+     */
+    const now = new Date();
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+    const visitsThisMonth = await this.prisma.visitPlan.count({
+      where: { agencyId: id, status: 'done', planDate: { gte: monthStart, lt: nextMonth } },
+    }).catch(() => 0);
+    return { ...agency, visitsThisMonth };
   }
 
   // ── พนักงานในออฟฟิศของ agency ────────────────────────────────────────────

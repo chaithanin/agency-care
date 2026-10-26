@@ -60,6 +60,8 @@ interface Plan {
   employee: { id: string; name: string; code: string };
   checkin?: { withinRadius: boolean; distanceMeters: number } | null;
   report?: { id: string; summary?: string | null } | null;
+  /** Whole days past the plan date, worked out by the server. 0 = not late, or already settled. */
+  overdueDays?: number;
 }
 
 interface Suggestion {
@@ -161,7 +163,7 @@ export default function PlansPage() {
   // ─── Create form ─────────────────────────────────────────────────────────────
   const [openAdd, setOpenAdd] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
-  const [dash, setDash] = useState<{ todayVisits: number; completedToday: number; todayFollowUp: number; overdueFollowUp: number; tomorrowFollowUp: number } | null>(null);
+  const [dash, setDash] = useState<{ todayVisits: number; completedToday: number; todayFollowUp: number; overdueFollowUp: number; tomorrowFollowUp: number; overduePlans?: number } | null>(null);
   useEffect(() => { api.get('/automation/dashboard').then((r) => setDash(r.data)).catch(() => {}); }, []);
   const [form, setForm] = useState(blankPlanForm);
   // Unsaved-changes guard + draft for the Add Plan dialog
@@ -422,12 +424,16 @@ export default function PlansPage() {
 
       {/* ─── Activity Dashboard (WF14) ─── */}
       {dash && (
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', sm: 'repeat(5,1fr)' }, gap: 1, mb: 2 }}>
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', sm: 'repeat(6,1fr)' }, gap: 1, mb: 2 }}>
           {([
             ['Today\'s Visits', dash.todayVisits, 'primary.main'],
             ['Completed', dash.completedToday, 'success.main'],
             ['Follow-up Today', dash.todayFollowUp, 'info.main'],
-            ['Overdue Follow-up', dash.overdueFollowUp, dash.overdueFollowUp ? 'error.main' : 'text.primary'],
+            // This one counts customer LEADS whose next follow-up has passed, not plans — which is
+            // why it reads in the thousands above a table of a few dozen plans. Renamed to say so,
+            // with the plans themselves counted beside it.
+            ['Overdue Plans', dash.overduePlans ?? 0, dash.overduePlans ? 'error.main' : 'text.primary'],
+            ['Overdue Lead Follow-up', dash.overdueFollowUp, dash.overdueFollowUp ? 'warning.main' : 'text.primary'],
             ['Tomorrow', dash.tomorrowFollowUp, 'warning.main'],
           ] as [string, number, string][]).map(([label, val, color]) => (
             <Paper key={label} variant="outlined" sx={{ p: 1.2 }}>
@@ -684,7 +690,15 @@ export default function PlansPage() {
                   ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                 </TableCell>
                 <TableCell>
-                  <Chip size="small" label={statusLabel(p.status)} color={statusColor(p.status, 'plan')} />
+                  <Stack spacing={0.3} alignItems="flex-start">
+                    <Chip size="small" label={statusLabel(p.status)} color={statusColor(p.status, 'plan')} />
+                    {/* A plan two days late and one from June both read "Pending" and nothing else */}
+                    {!!p.overdueDays && (
+                      <Typography variant="caption" color="error.main" fontWeight={700}>
+                        {p.overdueDays} day{p.overdueDays === 1 ? '' : 's'} overdue
+                      </Typography>
+                    )}
+                  </Stack>
                 </TableCell>
                 <TableCell>
                   {p.callConfirmResult ? (
