@@ -1,0 +1,193 @@
+import {
+  MANGO_MATCH_BASIS, indexMango, mangoUnusable, matchDeal, moneyAgrees, normaliseKey, projectKey,
+  reconcile,
+} from './deal-match.rules';
+
+/**
+ * Closed Deals against Mango (owner, 2026-10-26): "map the data on this page from Mango".
+ *
+ * The failure to guard hardest against is NOT a wrong match — it is Mango having no rows, which
+ * would make every single deal report "not in Mango". One broken integration rendered as a hundred
+ * reconciliation findings is worse than showing nothing, so that state is its own.
+ */
+
+const HEALTHY = { connected: true, rows: 3, lastSyncedAt: new Date('2026-10-26T00:00:00Z') };
+
+const mango = (o: Partial<Parameters<typeof indexMango>[0][number]> = {}) => ({
+  maincode: 'MG1', docno: 'D1', bookNumber: null, contractNumber: null,
+  projectName: 'Marina Golden Bay', unitCode: null, room: '1201',
+  customerName: 'Mr Lee', saleName: 'MS LENNIE (LENNIE)',
+  bookDate: new Date('2026-09-01'), contractDate: new Date('2026-09-10'),
+  transferDate: null, cancelled: false, netAmount: 5_000_000, ...o,
+});
+
+const deal = (o: Partial<Parameters<typeof matchDeal>[0]> = {}) => ({
+  id: 'b1', bookingNo: null, projectName: 'Marina Golden Bay', unit: '1201',
+  customerName: 'Mr Lee', value: 5_000_000, ...o,
+});
+
+describe('when Mango has nothing to compare against', () => {
+  it('says so, and does NOT say the deal is missing from Mango', () => {
+    for (const health of [
+      { connected: false, rows: 0 },
+      { connected: false, rows: 500 },   // credentials gone, stale cache
+      { connected: true, rows: 0 },      // connected but never delivered
+    ]) {
+      expect(matchDeal(deal(), indexMango([]), health).status).toBe('mango_unavailable');
+      expect(mangoUnusable(health)).toBe(true);
+    }
+  });
+
+  it('and claims no missed sales either — there is nothing to claim them against', () => {
+    const r = reconcile([deal()], [mango()], { connected: true, rows: 0 });
+    expect(r.mangoOnly).toEqual([]);
+    expect(r.summary.mango_unavailable).toBe(1);
+    expect(r.summary.not_in_mango).toBe(0);
+  });
+});
+
+describe('how a deal is matched', () => {
+  it('a contract number wins, even when the unit would match something else', () => {
+    const right = mango({ docno: 'RIGHT', contractNumber: 'CT-900', room: '9999' });
+    const wrong = mango({ docno: 'WRONG', room: '1201' });
+    const m = matchDeal(deal({ bookingNo: 'CT900' }), indexMango([wrong, right]), HEALTHY);
+    expect(m.on).toBe('contract_number');
+    expect(m.docno).toBe('RIGHT');
+  });
+
+  it('a booking number counts as a contract number', () => {
+    const m = matchDeal(deal({ bookingNo: 'BK-77' }), indexMango([mango({ bookNumber: 'BK77' })]), HEALTHY);
+    expect(m.on).toBe('contract_number');
+  });
+
+  it('then project and unit', () => {
+    const m = matchDeal(deal(), indexMango([mango()]), HEALTHY);
+    expect(m.on).toBe('project_and_unit');
+    expect(m.status).toBe('matched');
+  });
+
+  it('punctuation and case do not stop a match', () => {
+    const m = matchDeal(deal({ unit: 'a/1201' }), indexMango([mango({ room: 'A-1201' })]), HEALTHY);
+    expect(m.on).toBe('project_and_unit');
+  });
+
+  it('a project written slightly differently still matches on its first run of letters', () => {
+    const m = matchDeal(deal({ projectName: 'Marina Golden Bay' }), indexMango([mango({ projectName: 'MARINA GOLDEN BAY 1' })]), HEALTHY);
+    expect(m.on).toBe('project_and_unit');
+  });
+
+  it('a unit alone matches ONLY when exactly one Mango row carries it', () => {
+    const only = indexMango([mango({ projectName: 'Somewhere Else' })]);
+    expect(matchDeal(deal({ projectName: 'Marina Golden Bay' }), only, HEALTHY).on).toBe('unit_only');
+  });
+
+  it('two Mango rooms with the same number report NO match rather than guessing one', () => {
+    // attributing a sale to the wrong deal is worse than reporting no match
+    const two = indexMango([
+      mango({ docno: 'A', projectName: 'Elsewhere One' }),
+      mango({ docno: 'B', projectName: 'Elsewhere Two' }),
+    ]);
+    const m = matchDeal(deal({ projectName: 'Marina Golden Bay' }), two, HEALTHY);
+    expect(m.status).toBe('not_in_mango');
+    expect(m.docno).toBeNull();
+  });
+
+  it('two rows for the same room in the same project also report no match', () => {
+    const two = indexMango([mango({ docno: 'A' }), mango({ docno: 'B' })]);
+    expect(matchDeal(deal(), two, HEALTHY).status).toBe('not_in_mango');
+  });
+
+  it('a deal with no unit and no contract number cannot match', () => {
+    expect(matchDeal(deal({ unit: null }), indexMango([mango()]), HEALTHY).status).toBe('not_in_mango');
+  });
+
+  it('a duplicate contract number in Mango does not make the match depend on read order', () => {
+    const first = mango({ docno: 'FIRST', contractNumber: 'CT-1' });
+    const second = mango({ docno: 'SECOND', contractNumber: 'CT-1' });
+    expect(matchDeal(deal({ bookingNo: 'CT-1' }), indexMango([first, second]), HEALTHY).docno).toBe('FIRST');
+    expect(matchDeal(deal({ bookingNo: 'CT-1' }), indexMango([second, first]), HEALTHY).docno).toBe('SECOND');
+  });
+});
+
+describe('what the match then says', () => {
+  it('cancelled in Mango outranks a money disagreement', () => {
+    // if the sale fell through, the amount is beside the point
+    const m = matchDeal(deal({ value: 9_000_000 }), indexMango([mango({ cancelled: true })]), HEALTHY);
+    expect(m.status).toBe('cancelled_in_mango');
+  });
+
+  it('a money disagreement, with the difference and its direction', () => {
+    const m = matchDeal(deal({ value: 5_500_000 }), indexMango([mango({ netAmount: 5_000_000 })]), HEALTHY);
+    expect(m.status).toBe('amount_differs');
+    expect(m.amountDiff).toBe(500_000); // positive = we are showing more than Mango has
+  });
+
+  it('rounding does not count as a disagreement', () => {
+    expect(moneyAgrees(5_000_000, 5_000_001)).toBe(true);
+    expect(moneyAgrees(5_000_000, 5_020_000)).toBe(true); // inside 0.5%
+    expect(moneyAgrees(5_000_000, 5_200_000)).toBe(false);
+    // the ฿1 floor matters for small numbers, where 0.5% is pennies: a one-baht gap agrees,
+    // anything past it does not
+    expect(moneyAgrees(100, 101)).toBe(true);
+    expect(moneyAgrees(100, 101.01)).toBe(false);
+  });
+
+  it('a Mango row with no amount is matched, not called a disagreement', () => {
+    const m = matchDeal(deal(), indexMango([mango({ netAmount: null })]), HEALTHY);
+    expect(m.status).toBe('matched');
+    expect(m.amountDiff).toBeNull();
+  });
+
+  it('carries Mango\'s own dates and seller through, for the row to show', () => {
+    const m = matchDeal(deal(), indexMango([mango({ transferDate: new Date('2026-10-01') })]), HEALTHY);
+    expect(m.contractNumber).toBeNull();
+    expect(m.mangoSaleName).toBe('MS LENNIE (LENNIE)');
+    expect(m.transferDate).toEqual(new Date('2026-10-01'));
+  });
+});
+
+describe('the other direction — sold in Mango, nobody credited here', () => {
+  it('lists a Mango sale no deal claims', () => {
+    const r = reconcile([deal()], [mango({ docno: 'CLAIMED' }), mango({ docno: 'ORPHAN', room: '2002' })], HEALTHY);
+    expect(r.mangoOnly.map((x) => x.docno)).toEqual(['ORPHAN']);
+    expect(r.summary.mangoOnly).toBe(1);
+  });
+
+  it('excludes a CANCELLED Mango row — that is not a missed sale', () => {
+    const r = reconcile([], [mango({ docno: 'DEAD', cancelled: true })], HEALTHY);
+    expect(r.mangoOnly).toEqual([]);
+  });
+
+  it('a row claimed by one deal is not also reported as orphaned', () => {
+    const r = reconcile([deal(), deal({ id: 'b2', unit: '2002' })], [mango(), mango({ docno: 'D2', room: '2002' })], HEALTHY);
+    expect(r.mangoOnly).toEqual([]);
+    expect(r.summary.matched).toBe(2);
+  });
+
+  it('the summary adds up to the number of deals', () => {
+    const r = reconcile(
+      [deal(), deal({ id: 'b2', unit: '404' }), deal({ id: 'b3', unit: '1201', value: 9_000_000 })],
+      [mango()],
+      HEALTHY,
+    );
+    const total = r.summary.matched + r.summary.amount_differs + r.summary.cancelled_in_mango
+      + r.summary.not_in_mango + r.summary.mango_unavailable;
+    expect(total).toBe(3);
+  });
+});
+
+describe('text coming out of Mango', () => {
+  it('zero-width junk does not stop a comparison', () => {
+    expect(normaliseKey('12​01')).toBe('1201');
+  });
+  it('an empty project key does not match everything', () => {
+    expect(projectKey(null)).toBe('');
+    // two rows with no project share the key '', so the unit must still disambiguate
+    const two = indexMango([mango({ docno: 'A', projectName: null }), mango({ docno: 'B', projectName: null })]);
+    expect(matchDeal(deal({ projectName: null }), two, HEALTHY).status).toBe('not_in_mango');
+  });
+  it('the basis explains both sides and the unavailable case', () => {
+    expect(MANGO_MATCH_BASIS).toMatch(/Mango holds the sale itself/);
+    expect(MANGO_MATCH_BASIS).toMatch(/no rows at all/);
+  });
+});

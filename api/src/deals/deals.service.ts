@@ -20,6 +20,8 @@ import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 import { sumMoney } from '../common/money';
 import { LAST_REPORT_BASIS, pickLastReport } from './last-report';
 import { matchesMissingFilter, missingDealFields } from './deal-completeness';
+import { MANGO_MATCH_BASIS, reconcile } from '../integrations/mango-re/deal-match.rules';
+import { mangoConnected } from '../integrations/mango-re/mango-re.client';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { contractValueOf, dealTypeOf, splitContractValues, splitValues } from './deal-kind';
 import {
@@ -1422,6 +1424,7 @@ export class DealsService {
       dealType: dealTypeOf(d),
       value: contractValueOf(d),
       reason: d.lostReason ?? null,
+      unit: d.unit ?? null, // the room, which is what Mango can be matched on
       closedAt: d.stageChangedAt, createdAt: d.createdAt,
     }));
     const won = items.filter((i) => i.outcome === 'won');
@@ -1437,7 +1440,79 @@ export class DealsService {
       rentalDeals: wonSplit.rentalDeals,
       units: won.reduce((n, i) => n + (i.units || 0), 0),
     };
-    return { items, stats, truncated: read.truncated, cap: LIST_CAP.closedDeals };
+
+    // ── reconcile against Mango (owner, 2026-10-26) ───────────────────────────────────────────
+    //
+    // This page shows what was entered HERE. Mango is where the sale legally exists — its contract
+    // number, its dates, its money — and the two were never compared, so a deal could sit here as
+    // won while Mango had it cancelled or had no record of it.
+    //
+    // Mango's own health travels with the result on purpose. With no Mango rows every line would
+    // otherwise read "not in Mango", which looks like a hundred findings and is really one broken
+    // integration. The read is wrapped because a failure here must not take the page down: Closed
+    // Deals is useful without the Mango column, and `connected: false` makes the page say why.
+    const mango = await this.mangoForClosedDeals();
+    const rec = reconcile(items, mango.rows, mango.health);
+
+    return {
+      items: rec.items,
+      stats,
+      mango: {
+        ...mango.health,
+        summary: rec.summary,
+        // Sold in Mango with no deal here to claim it — the same shape as an unmatched booking
+        // event: money taken with nobody credited.
+        only: rec.mangoOnly.slice(0, 200).map((r) => ({
+          maincode: r.maincode, docno: r.docno,
+          contractNumber: r.contractNumber ?? r.bookNumber ?? null,
+          projectName: r.projectName ?? null, room: r.room ?? r.unitCode ?? null,
+          customerName: r.customerName ?? null, saleName: r.saleName ?? null,
+          netAmount: r.netAmount ?? null,
+          contractDate: r.contractDate ?? null, transferDate: r.transferDate ?? null,
+        })),
+        onlyTruncated: rec.mangoOnly.length > 200,
+        basis: MANGO_MATCH_BASIS,
+      },
+      truncated: read.truncated,
+      cap: LIST_CAP.closedDeals,
+    };
+  }
+
+  /**
+   * The cached Mango sales, with how healthy that cache is.
+   *
+   * Read straight from the table the nightly sync writes — never a live call to Mango from a page
+   * request, which would put this page at the mercy of an ERP session. `connected` is the
+   * credentials being present; `rows` and `lastSyncedAt` are whether the sync has ever actually
+   * delivered anything, which is the part that has been wrong before.
+   */
+  private async mangoForClosedDeals() {
+    const unavailable = {
+      rows: [] as unknown as Parameters<typeof reconcile>[1],
+      health: { connected: mangoConnected(), rows: 0, lastSyncedAt: null as Date | null },
+    };
+    // The WHOLE read is wrapped, not each call. A per-call `.catch()` looks like it covers this and
+    // does not: if the Prisma client has no `mangoSale` model — a client generated before the table
+    // existed — then `this.prisma.mangoSale` is undefined and the property access throws before
+    // there is any promise to catch. Closed Deals is useful without the Mango column; it is not
+    // useful as a 500. Found 2026-10-26 when five existing suites went red at once.
+    try {
+      const rows = await this.prisma.mangoSale.findMany({ take: 20000 });
+      const last = await this.prisma.mangoSale.findFirst({
+        orderBy: { syncedAt: 'desc' }, select: { syncedAt: true },
+      });
+      return {
+        rows: rows as unknown as Parameters<typeof reconcile>[1],
+        health: {
+          connected: mangoConnected(),
+          rows: rows.length,
+          lastSyncedAt: last?.syncedAt ?? null,
+        },
+      };
+    } catch (e) {
+      this.logger.warn(`Closed Deals: Mango figures unavailable — ${(e as Error).message}`);
+      return unavailable;
+    }
   }
 
   // #10 / HR-00040 — restore a closed deal back into the pipeline (managers only)
