@@ -4551,5 +4551,28 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // before anything serves.
     await this.$executeRawUnsafe(`ALTER TYPE "EmployeePosition" ADD VALUE IF NOT EXISTS 'online_sale'`).catch(() => {});
     this.logger.log('Online Sale position ready');
+
+    // What the employee assistant was asked, and what it cost (owner, 2026-10-27).
+    //
+    // `question_redacted` is NULLABLE on purpose: ASSISTANT_STORE_QUESTIONS=false stores the
+    // metrics and no text at all, which is the honest answer for anyone who needs more than the
+    // shape-masking that redact() can actually deliver. `asked_at` is what the 90-day sweep reads,
+    // so it carries the index.
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "assistant_questions" (
+        "id"                TEXT PRIMARY KEY,
+        "user_id"           TEXT,
+        "asked_at"          TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+        "question_redacted" TEXT,
+        "refused"           BOOLEAN NOT NULL DEFAULT FALSE,
+        "refusal_reason"    TEXT,
+        "tokens_in"         INTEGER NOT NULL DEFAULT 0,
+        "tokens_out"        INTEGER NOT NULL DEFAULT 0,
+        "latency_ms"        INTEGER NOT NULL DEFAULT 0,
+        "model"             TEXT
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "assistant_questions_asked_at" ON "assistant_questions"("asked_at")`).catch(() => {});
+    this.logger.log('Assistant questions table ready');
   }
 }

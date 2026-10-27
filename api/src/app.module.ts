@@ -109,6 +109,7 @@ import { LegacyModule } from './legacy/legacy.module';
 import { BookingIntegrationModule } from './integrations/booking/booking-integration.module';
 import { TagModule } from './tag/tag.module';
 import { ChatModule } from './chat/chat.module';
+import { AssistantModule } from './assistant/assistant.module';
 
 @Module({
   imports: [
@@ -222,6 +223,7 @@ import { ChatModule } from './chat/chat.module';
     SaleAssessmentModule,
     CallingModule,
     SearchModule,
+    AssistantModule,
     SocialModule,
     AgencyLocationModule,
     InsightsModule,
