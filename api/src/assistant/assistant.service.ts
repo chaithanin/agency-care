@@ -6,6 +6,7 @@ import { geminiModel } from '../common/gemini-model';
 import {
   buildContext, refusalFor, offTopicFor, redact, unknownCitations, estimateTokens, KNOWLEDGE_TOKENS,
 } from './assistant.rules';
+import { askViaRelay } from './gemini-call';
 
 /**
  * The employee assistant (owner, 2026-10-27: "AI เชทสำหรับช่วยพนักงานทำงาน").
@@ -107,12 +108,16 @@ export class AssistantService {
     }
 
     try {
-      const res = await ai.models.generateContent({
-        model,
-        contents: ctx.question,
-        config: { systemInstruction: ctx.system },
-      });
-      const answer = (res.text ?? '').trim();
+      // Through the Singapore relay where one is configured, because Hong Kong - where this runs -
+      // is not on the Gemini API's supported list. See gemini-call.ts for the whole story.
+      const relay = this.config.get<string>('GEMINI_RELAY_URL');
+      const answer = relay
+        ? await askViaRelay(relay, { model, system: ctx.system, question: ctx.question })
+        : (await ai.models.generateContent({
+            model,
+            contents: ctx.question,
+            config: { systemInstruction: ctx.system },
+          })).text?.trim() ?? '';
       const latencyMs = Date.now() - started;
       const tokensOut = estimateTokens(answer);
 

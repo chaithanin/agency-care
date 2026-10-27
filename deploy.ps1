@@ -171,6 +171,21 @@ $ENV_VARS += ",GEMINI_MODEL=gemini-3.8-flash"
 # First release is administrators only - that is the @Roles line on the controller, not this switch.
 $ENV_VARS += ",ASSISTANT_ENABLED=true"
 
+# Where the Gemini call is made FROM (owner, 2026-10-27).
+#
+# This service runs in asia-east2 (Hong Kong), next to its database, and Hong Kong is not on the
+# Gemini API's list of supported countries - every direct call is refused with
+# "User location is not supported for the API use." That is why no Gemini feature in this project
+# has ever produced a successful call. Vertex AI would avoid it and the code supports it, but this
+# project has no access to any Gemini publisher model there (404 in asia-southeast1 and
+# us-central1 alike), which is a console action nobody has taken.
+#
+# So the call goes through services/gemini-relay, a private Cloud Run service in Singapore - which
+# IS on the list - that does nothing but pass the request on. Unset this to go back to calling
+# Gemini directly, which is right on a developer machine in Thailand and in any future deployment
+# in a supported region. See api/src/assistant/gemini-call.ts.
+$ENV_VARS += ",GEMINI_RELAY_URL=https://gemini-relay-1027220843311.asia-southeast1.run.app"
+
 if ($RunMigrationJob) {
   $ENV_VARS += ",MIGRATIONS_ON_BOOT=false"
   Write-Host ""
