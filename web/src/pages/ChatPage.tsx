@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Avatar, Badge, Box, Button, Chip, CircularProgress, Divider, Drawer, IconButton,
   InputAdornment, List, ListItem, ListItemAvatar, ListItemButton, ListItemText, Paper,
+  useMediaQuery, useTheme,
   Stack, TextField, Typography, Tooltip,
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
@@ -422,6 +423,9 @@ export default function ChatPage() {
   // The assistant takes over the conversation pane while it is open; picking a person closes it.
   const [aiQuery, setAiQuery] = useState('');
   const [aiAsked, setAiAsked] = useState<string | null>(null);
+  // The bar competes for a short screen on a phone, so it shrinks there. Same breakpoint the
+  // rest of this page uses for the single-pane layout.
+  const isPhone = useMediaQuery(useTheme().breakpoints.down('sm'));
   const openAi = (q: string) => { const t = q.trim(); if (t) { setAiAsked(t); setAiQuery(''); } };
   // Opening a conversation puts the assistant away. Without this it would sit on top of the person
   // you just chose, which looks like the click did nothing.
@@ -433,25 +437,40 @@ export default function ChatPage() {
           It sits above both panes because it is not a conversation with one person - it is the one
           thing you can always ask, whoever you happen to have open. Asking opens the assistant in
           the conversation pane, so it behaves like every other thread on this page. */}
-      <Paper variant="outlined" sx={{ p: 1, borderRadius: 3, flexShrink: 0 }}>
-        <Stack direction="row" spacing={1} alignItems="center">
-          <SmartToyRoundedIcon color="primary" sx={{ ml: 0.5 }} />
+      {/* On a phone this bar is competing for a screen that is already short — the page gets
+          `100dvh - 120px` and the list below needs every pixel of it. So on xs the robot icon goes,
+          the padding halves, the placeholder becomes three words and the button becomes its icon.
+          The full version returns at sm. */}
+      <Paper variant="outlined" sx={{ p: { xs: 0.5, sm: 1 }, borderRadius: 3, flexShrink: 0 }}>
+        <Stack direction="row" spacing={{ xs: 0.5, sm: 1 }} alignItems="center">
+          <SmartToyRoundedIcon color="primary" sx={{ ml: 0.5, display: { xs: 'none', sm: 'block' } }} />
           <TextField
             fullWidth size="small" value={aiQuery}
-            placeholder="Ask AI about your work — how a screen works, where to find something"
+            placeholder={isPhone ? 'Ask AI' : 'Ask AI about your work — how a screen works, where to find something'}
             inputProps={{ maxLength: 500 }}
             onChange={(e) => setAiQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && aiQuery.trim()) { e.preventDefault(); openAi(aiQuery); } }}
           />
-          <Button variant="contained" disabled={!aiQuery.trim()} onClick={() => openAi(aiQuery)}>Ask AI</Button>
+          {isPhone
+            ? (
+              <IconButton color="primary" size="small" aria-label="Ask AI" disabled={!aiQuery.trim()} onClick={() => openAi(aiQuery)}>
+                <SmartToyRoundedIcon />
+              </IconButton>
+            )
+            : <Button variant="contained" disabled={!aiQuery.trim()} onClick={() => openAi(aiQuery)}>Ask AI</Button>}
         </Stack>
       </Paper>
 
     <Box sx={{ flex: 1, minHeight: 0, display: 'flex', gap: 2, overflow: 'hidden' }}>
       <Paper variant="outlined" sx={{ width: { xs: selectedId ? 0 : '100%', md: 330 }, flexShrink: 0, display: { xs: selectedId ? 'none' : 'flex', md: 'flex' }, flexDirection: 'column', overflow: 'hidden', borderRadius: 3 }}>
-        <Box sx={{ p: 2 }}>
+        <Box sx={{ p: { xs: 1.25, sm: 2 } }}>
           <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
-            <Box><Typography variant="h5" fontWeight={800}>Employee Chat</Typography><Typography variant="body2" color="text.secondary">Private conversations and teams</Typography></Box>
+            {/* The subtitle is a nicety on a desktop and a stolen line on a phone, where the list
+                below it is what people came for. Heading drops a size there too. */}
+            <Box>
+              <Typography variant={isPhone ? 'h6' : 'h5'} fontWeight={800}>Employee Chat</Typography>
+              {!isPhone && <Typography variant="body2" color="text.secondary">Private conversations and teams</Typography>}
+            </Box>
             <Tooltip title="Start a group"><IconButton onClick={() => { setGroupMode((v) => !v); setPeopleQuery(''); }}><GroupAddRoundedIcon /></IconButton></Tooltip>
           </Stack>
           {/* One box, three kinds of answer: a conversation, a colleague, something that was said.
