@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
 import { GoogleGenAI } from '@google/genai';
 import { PrismaService } from '../prisma/prisma.service';
+import { geminiModel } from '../common/gemini-model';
 
 export interface Insight {
   title: string;
@@ -156,7 +157,7 @@ export class AnalyticsService {
   // 1) Vertex AI (GEMINI_VERTEX=true) ใช้ ADC + region ของ project → ไม่โดน block ภูมิภาค (เช่น Cloud Run ฮ่องกง)
   // 2) AI Studio API key (GEMINI_API_KEY) — ใช้นอก GCP / dev
   private async callGemini(system: string, prompt: string): Promise<Insight[] | null> {
-    const model = this.config.get<string>('GEMINI_MODEL') || 'gemini-2.5-flash';
+    const model = geminiModel(this.config);
     let ai: GoogleGenAI;
     if (this.config.get('GEMINI_VERTEX') === 'true') {
       ai = new GoogleGenAI({
