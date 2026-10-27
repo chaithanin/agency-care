@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { SELLING_POSITIONS, FIELD_VISIT_POSITIONS } from '../common/positions';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReadTally } from '../common/partial-read';
 import { RequestUser } from '../common/current-user.decorator';
@@ -203,7 +204,9 @@ export class ReportService {
     const activeEmps = await this.prisma.employee.findMany({
       where: {
         isActive: true,
-        position: { in: ['sales', 'closer'] },
+        // Field-visit positions: this report's rows are visit plans and their activity types, so an
+        // Online Sale would appear as a permanent row of zeros (see common/positions.ts)
+        position: { in: [...FIELD_VISIT_POSITIONS] as never },
         ...(rf.employeeId ? { id: rf.employeeId as string } : {}),
       },
       select: { id: true, code: true, name: true },
@@ -836,9 +839,10 @@ export class ReportService {
       }
     }
 
-    // Include all active sales employees (even zero visits)
+    // Include all active sales employees (even zero visits) — field-visit positions only, since a
+    // zero here means "visited nobody" and an Online Sale was never going to
     const allSales = await this.prisma.employee.findMany({
-      where: { isActive: true, position: { in: ['sales', 'closer'] } },
+      where: { isActive: true, position: { in: [...FIELD_VISIT_POSITIONS] as never } },
       include: { team: { select: { name: true } } },
       orderBy: { name: 'asc' },
     });
@@ -1356,7 +1360,9 @@ export class ReportService {
       this.prisma.employee.findMany({
         where: {
           isActive: true,
-          position: { in: ['sales', 'closer'] },
+          // Selling positions: Sale Status is about who owns agencies and what they sold, and an
+          // Online Sale can be assigned agencies like anyone else
+          position: { in: [...SELLING_POSITIONS] as never },
           ...(ownScope ? { id: ownScope } : {}),
           ...(isManager && q.saleId ? { id: q.saleId } : {}),
         },

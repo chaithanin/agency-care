@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { businessDay } from '../common/day-range';
+import { SELLING_POSITIONS } from '../common/positions';
 
 // Outcomes where the rep went/attempted but the visit did NOT succeed (kept out of "Visited Successfully").
 const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancelled_by_agency', 'cannot_contact'];
@@ -100,7 +101,7 @@ export class DashboardService {
     const [teams, sellers] = await Promise.all([
       this.prisma.team.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } }),
       this.prisma.employee.findMany({
-        where: { isActive: true, userId: { not: null }, position: { in: ['sales', 'closer'] as never } },
+        where: { isActive: true, userId: { not: null }, position: { in: [...SELLING_POSITIONS] as never } },
         select: { id: true, name: true, code: true, teamId: true, position: true },
         orderBy: { name: 'asc' },
       }),
@@ -111,7 +112,7 @@ export class DashboardService {
   // Filter scope: seller = Employee id; team = Team id. filtered=false → everyone.
   private async scope(team?: string, seller?: string) {
     const all = await this.prisma.employee.findMany({
-      where: { isActive: true, userId: { not: null }, position: { in: ['sales', 'closer'] as never } },
+      where: { isActive: true, userId: { not: null }, position: { in: [...SELLING_POSITIONS] as never } },
       select: { id: true, name: true, code: true, position: true, userId: true, teamId: true },
       orderBy: { name: 'asc' },
     });

@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { PrismaService } from '../prisma/prisma.service'
 import { physicalVisitWhere, callTextWhere, completedActivityWhere } from '../common/reporting-metrics'
 import { monthRangeUTC } from '../common/day-range';
+import { FIELD_VISIT_POSITIONS } from '../common/positions';
 
 @Injectable()
 export class KpiService {
@@ -142,7 +143,7 @@ export class KpiService {
   async getTeamKpi(period: string, teamId?: string) {
     const employees = await this.prisma.employee.findMany({
       // include closers too — they do field visits and belong to the team summary
-      where: { isActive: true, position: { in: ['sales', 'closer'] }, ...(teamId ? { teamId } : {}) },
+      where: { isActive: true, position: { in: [...FIELD_VISIT_POSITIONS] as never }, ...(teamId ? { teamId } : {}) },
       select: { id: true, name: true, code: true, teamId: true },
     })
 

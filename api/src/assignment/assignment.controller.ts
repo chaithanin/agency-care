@@ -17,8 +17,13 @@ class AssignDto {
 export class AssignmentController {
   constructor(private service: AssignmentService) {}
 
+  // `sales`/`staff` are admitted at the guard so an Online Sale can reach this at all — position is
+  // an Employee column, not a token claim, so @Roles cannot see it. `assertCanAssign` is what keeps
+  // a plain salesperson out, and it runs before anything is written.
+  @Roles('admin', 'closer', 'sales', 'staff')
   @Post()
-  assign(@CurrentUser() user: RequestUser, @Body() dto: AssignDto) {
+  async assign(@CurrentUser() user: RequestUser, @Body() dto: AssignDto) {
+    await this.service.assertCanAssign(user);
     return this.service.assign(dto.agencyId, dto.employeeId, user.id);
   }
 
@@ -34,8 +39,10 @@ export class AssignmentController {
     return this.service.bulkAssign(body.items ?? []);
   }
 
+  @Roles('admin', 'closer', 'sales', 'staff')
   @Delete()
-  unassign(@CurrentUser() user: RequestUser, @Body() dto: AssignDto) {
+  async unassign(@CurrentUser() user: RequestUser, @Body() dto: AssignDto) {
+    await this.service.assertCanAssign(user);
     return this.service.unassign(dto.agencyId, dto.employeeId, user.id);
   }
 

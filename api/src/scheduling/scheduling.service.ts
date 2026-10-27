@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { SELLING_POSITIONS } from '../common/positions';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as ExcelJS from 'exceljs';
@@ -399,7 +400,7 @@ export class SchedulingService {
   async sellerPerformance(employeeId?: string, year?: number, month?: number, from?: string, to?: string, employeeIds?: string[]) {
     const { y, m, gte, lt } = this.ym(year, month, from, to);
     const sellers = await this.prisma.employee.findMany({
-      where: { isActive: true, position: { in: ['sales', 'closer'] } },
+      where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
       select: { id: true, name: true, code: true, position: true, inTraining: true, team: { select: { name: true } }, user: { select: { photoUrl: true } } },
       orderBy: [{ position: 'asc' }, { code: 'asc' }],
     });
@@ -1006,7 +1007,7 @@ export class SchedulingService {
   async getTargets(year?: number, month?: number) {
     const { y, m } = this.ym(year, month);
     const employees = await this.prisma.employee.findMany({
-      where: { isActive: true, position: { in: ['sales', 'closer'] } },
+      where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
       select: { id: true, name: true, code: true, position: true },
       orderBy: [{ position: 'asc' }, { code: 'asc' }],
     });
@@ -1228,7 +1229,7 @@ export class SchedulingService {
     const now = new Date();
     const startOfDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     const sales = await this.prisma.employee.findMany({
-      where: { position: { in: ['sales', 'closer'] }, isActive: true },
+      where: { position: { in: [...SELLING_POSITIONS] as never }, isActive: true },
       select: { id: true, name: true, position: true },
       orderBy: { code: 'asc' },
     });

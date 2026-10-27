@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { IsArray, IsString, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PrismaService } from '../prisma/prisma.service';
+import { FIELD_VISIT_POSITIONS } from '../common/positions';
 
 class AssignPair {
   @IsString()
@@ -33,7 +34,7 @@ export class AutoAssignService {
       }),
       // แจกร้านให้ทั้ง Sales และ Closer (เงื่อนไขเดียวกัน)
       this.prisma.employee.findMany({
-        where: { isActive: true, position: { in: ['sales', 'closer'] } },
+        where: { isActive: true, position: { in: [...FIELD_VISIT_POSITIONS] as never } },
         select: { id: true, name: true, code: true, zone: true },
         orderBy: { code: 'asc' },
       }),
