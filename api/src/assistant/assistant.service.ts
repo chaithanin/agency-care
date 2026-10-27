@@ -4,7 +4,7 @@ import { GoogleGenAI } from '@google/genai';
 import { PrismaService } from '../prisma/prisma.service';
 import { geminiModel } from '../common/gemini-model';
 import {
-  buildContext, refusalFor, redact, unknownCitations, estimateTokens, KNOWLEDGE_TOKENS,
+  buildContext, refusalFor, offTopicFor, redact, unknownCitations, estimateTokens, KNOWLEDGE_TOKENS,
 } from './assistant.rules';
 
 /**
@@ -81,8 +81,10 @@ export class AssistantService {
     const model = geminiModel(this.config);
     const started = Date.now();
 
-    // The cheapest refusal is the one that never calls the model.
-    const refusal = refusalFor(question);
+    // The cheapest refusal is the one that never calls the model. Off-topic is checked first
+    // because such a question has nowhere to be sent — there is no screen that answers
+    // "what is the weather". The prompt declines the rest; this only catches the common cases.
+    const refusal = offTopicFor(question) ?? refusalFor(question);
     if (refusal) {
       await this.record({ userId, question, refused: true, reason: refusal.reason, tokensIn: 0, tokensOut: 0, latencyMs: Date.now() - started, model });
       this.logger.log(`assistant refused (${refusal.reason}) in ${Date.now() - started}ms`);

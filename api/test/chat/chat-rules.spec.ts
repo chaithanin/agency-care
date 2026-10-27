@@ -493,8 +493,11 @@ describe('starting a one-to-one chat is possible from the screen', () => {
   });
 
   it('the empty right-hand pane is not shown on a phone at all', () => {
-    // it has no room there, and an invisible pane that takes the width is how this happened
-    expect(page).toMatch(/display: \{ xs: selectedId \? 'flex' : 'none', md: 'flex' \}/);
+    // it has no room there, and an invisible pane that takes the width is how this happened.
+    // `aiAsked` joined the condition on 2026-10-27: the assistant opens in this pane too, so on a
+    // phone it must bring the pane with it. The rule is unchanged — the pane appears only when it
+    // has something to show.
+    expect(page).toMatch(/display: \{ xs: \(selectedId \|\| aiAsked\) \? 'flex' : 'none', md: 'flex' \}/);
   });
 
   /**

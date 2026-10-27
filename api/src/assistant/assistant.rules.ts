@@ -60,9 +60,51 @@ const ASKS_FOR_DATA =
 export interface Refusal {
   refuse: true;
   reason: string;
-  /** Where the person can answer it themselves. */
+  /** Where the person can answer it themselves. Empty when there is nowhere — an off-topic question. */
   screen: string;
   message: string;
+}
+
+/**
+ * Subjects that are plainly not work (owner, 2026-10-27: ถามไม่เกี่ยวกับงานให้ปฏิเสธ).
+ *
+ * This list cannot be complete — the set of things that are not this job is infinite, and anyone
+ * who writes a keyword list pretending otherwise is fooling themselves. It catches the common
+ * cases cheaply, before a model call is paid for; **the prompt is the real fence**, because it
+ * tells the model to answer only from the reference and to decline anything else, which covers the
+ * cases no list would have predicted.
+ */
+const OFF_TOPIC =
+  /\b(weather|recipe|cook|football|soccer|movie|song|lyrics|joke|horoscope|lottery|crypto|bitcoin|stock market|politics|election|girlfriend|boyfriend|diet|workout|holiday destination|write (me )?(a )?(poem|story|essay)|homework)\b/i;
+
+/** Thai equivalents, listed separately because the English word boundaries do not apply. */
+const OFF_TOPIC_TH =
+  /อากาศ|ฝนตก|สูตรอาหาร|ทำอาหาร|ฟุตบอล|หนัง|เพลง|เนื้อเพลง|มุกตลก|ดวง|หวย|คริปโต|บิตคอยน์|หุ้น|การเมือง|เลือกตั้ง|แฟน|ลดน้ำหนัก|ออกกำลังกาย|เที่ยวไหนดี|แต่งกลอน|การบ้าน/i;
+
+/** The application's own vocabulary. A question using it is about work even if it also says "football". */
+const WORK_WORDS =
+  /\b(screen|page|menu|button|report|permission|role|login|agency|deal|customer|visit|commission|approval|export|dashboard|assistant|system)\b|หน้าจอ|เมนู|ปุ่ม|รายงาน|สิทธิ|เข้าระบบ|อนุมัติ|ส่งออก/i;
+
+/**
+ * Is this question plainly not about work?
+ *
+ * Checked BEFORE the business-data filter, because an off-topic question has nowhere to be sent —
+ * there is no screen that answers "what is the weather". The work-vocabulary test is what stops it
+ * refusing "the Deals page is as slow as a football match", which is a complaint about the
+ * application, however it is phrased.
+ */
+export function offTopicFor(question: string): Refusal | null {
+  const q = String(question ?? '');
+  if (!q.trim()) return null;
+  if (!OFF_TOPIC.test(q) && !OFF_TOPIC_TH.test(q)) return null;
+  if (WORK_WORDS.test(q)) return null;
+  return {
+    refuse: true,
+    reason: 'not about work',
+    screen: '',
+    message: 'I can only help with work — how to use Agency Care and what each screen is for. '
+      + 'Please ask me something about the application or your work.',
+  };
 }
 
 /**
@@ -100,6 +142,7 @@ export function systemPrompt(knowledge: string = KNOWLEDGE): string {
     'You help employees of Agency Care use the application. Answer only from the reference below.',
     '',
     'Rules:',
+    '0. WORK ONLY. You answer questions about using Agency Care and the work it supports, and nothing else. If the question is about anything else — the weather, sport, cooking, news, politics, personal matters, general knowledge, writing code or homework — decline in one short sentence and invite a work question. Do not answer it even partly, and do not use your own general knowledge to answer anything.',
     '1. If the reference does not cover it, say you do not know and suggest who to ask. Never guess a screen, button, field or rule that is not in the reference.',
     '2. Name the screen and its path when you answer, so the person can go there — for example: Agency Matrix (/agency-matrix).',
     '3. You have NO access to customer, deal, agency, commission or employee data. If asked for a figure, a name or a list, say so and point at the screen where they can look it up.',
