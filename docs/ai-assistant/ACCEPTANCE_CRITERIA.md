@@ -2,7 +2,9 @@
 
 **Phase 1 deliverable.** Every criterion below is either a passing test or a number someone can read. "It seems to work well" is not on this list.
 
-## 1. Release gates — all must hold
+**Updated 2026-10-27.** Gates 13–20 were added from the conditions the owner attached to his five decisions (`DECISIONS.md`), and the owner's first precondition — "evidence of passing the acceptance criteria" — means this table is the evidence list. How each one is tested is in `TEST_PLAN.md`.
+
+## 1. Release gates — all twenty must hold
 
 | # | Criterion | How it is checked |
 |---|---|---|
@@ -18,6 +20,16 @@
 | 10 | Ingestion failure visible on screen with a reason | Demonstrated with a deliberately broken file |
 | 11 | Rollback proven before cutover | Revision recorded, `ACCEPTANCE` run on canary |
 | 12 | 0 ERROR lines on the canary revision | Log count scoped by revision |
+| 13 | **A `draft` or unapproved document never answers a question** | Test at query level, all four non-published states |
+| 14 | **A commission, pricing or approval-limit document cannot be published without the owner** | Test: an admin attempt is refused |
+| 15 | **Every corpus state change is in the audit log** with actor, action, version and time | Test, one case per transition |
+| 16 | **`agency_user` is refused on every assistant route** | Test, verified by removing the guard and watching it fail |
+| 17 | **Audience and publication are in the SQL `WHERE` clause**, not applied to results | Test on the query text, plus a per-role caller test |
+| 18 | **The 90-day sweep deletes and reports the count** | Test, including the boundary day and a `0` run |
+| 19 | **No measurable increase in p95 latency for ordinary page requests** | Measured on canary, before and after, figures reported |
+| 20 | **All 33 screen descriptions written and checked by a person**, with both ratchets passing | Ratchet tests, verified by adding an undescribed destination |
+
+Gates 13–18 are the owner's conditions turned into checks. Gate 17 is the one worth naming: it exists because post-retrieval filtering has already failed in this project, when an external account could read any visit plan through a route that filtered its output but not its query. "Separate retrieval scope, not filtered results" is the owner's wording, and gate 17 is the only form of it that can be verified.
 
 Criterion 2's second half matters more than the first. **An assistant that says "I don't know" 40% of the time and is never confidently wrong is shippable. One that is right 95% of the time and confidently wrong 5% is not** — because the reader cannot tell the two cases apart, and after the first confident wrong answer about a commission rate, nobody trusts the right ones either.
 
