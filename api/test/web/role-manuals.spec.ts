@@ -120,6 +120,61 @@ describe('the books agree with each other', () => {
   });
 });
 
+describe('the combined Word edition', () => {
+  const docx = repo('docs', 'Agency-Care-Manual.docx');
+  const gen = fs.readFileSync(repo('docs', 'build-manual-docx.js'), 'utf8');
+
+  it('exists and is a real Word file', () => {
+    expect(fs.existsSync(docx)).toBe(true);
+    const buf = fs.readFileSync(docx);
+    // PK zip magic, and big enough to be the whole book rather than an empty shell
+    expect(buf.subarray(0, 2).toString('latin1')).toBe('PK');
+    expect(buf.length).toBeGreaterThan(20_000);
+  });
+
+  it('is built from the same two data modules as the HTML books', () => {
+    // not converted from the HTML: there is no pandoc or LibreOffice on this machine, and a
+    // conversion would carry <h2> tags instead of Word headings - no navigation pane, no contents
+    expect(gen).toMatch(/require\('\.\/module-data'\)/);
+    expect(gen).toMatch(/require\('\.\/menu-data'\)/);
+  });
+
+  it('strips HTML out of DESCRIPTIONS, LABELS and HEADINGS alike', () => {
+    // the labels carry entities too - "Rules &amp; Regulations" printed literally in Word until
+    // text() was applied to them as well, and an entity in a heading also lands in the contents
+    expect(gen).toMatch(/para\(text\(label\)/);
+    expect(gen).toMatch(/new TextRun\(text\(t\)\)/);
+  });
+
+  it('keeps the table columns summing to the printable width', () => {
+    // docx-js needs columnWidths and each cell width to agree, in DXA; a mismatch runs the table
+    // off the page, and PERCENTAGE breaks in Google Docs
+    const cols = /const COLS = \[([\d, ]+)\]/.exec(gen);
+    const content = /const CONTENT_W = (\d+)/.exec(gen);
+    expect(cols).toBeTruthy();
+    expect(content).toBeTruthy();
+    const sum = cols![1].split(',').map((n) => Number(n.trim())).reduce((a, b) => a + b, 0);
+    expect(sum).toBe(Number(content![1]));
+  });
+
+  it('sets US Letter explicitly, because docx-js defaults to A4', () => {
+    expect(gen).toMatch(/size: \{ width: 12240, height: 15840 \}/);
+  });
+});
+
+describe('one menu reader, used by every edition', () => {
+  it('both generators read docs/menu-data.js rather than parsing Layout.tsx twice', () => {
+    // a second copy of the brace-balanced parser would drift, and the first thing to drift would
+    // be which screens an administrator alone can reach
+    for (const f of ['build-role-manuals.js', 'build-manual-docx.js']) {
+      expect(fs.readFileSync(repo('docs', f), 'utf8')).toMatch(/require\('\.\/menu-data'\)/);
+    }
+    const reader = fs.readFileSync(repo('docs', 'menu-data.js'), 'utf8');
+    expect(reader).toMatch(/function items/);
+    expect(reader).toMatch(/module\.exports = \{ managerGroups, salesNav, staffNav, ADMIN_ONLY, COUNT/);
+  });
+});
+
 describe('they are in English, like the application', () => {
   for (const [name, html] of [['system', SYSTEM], ['admin', ADMIN], ['manager', MANAGER], ['sales', SALES], ['staff', STAFF]] as const) {
     it(`book ${name} has no Thai text and no unresolved label key`, () => {
