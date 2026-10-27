@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { SUPPORT_MANAGER_POSITIONS } from '../common/positions';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
@@ -135,7 +136,7 @@ export class ManagementService {
         isActive: true,
         OR: [
           ...(mgmtDept ? [{ departmentId: mgmtDept.id }] : []),
-          { position: { in: ['businessman', 'agency_support_manager'] as never } },
+          { position: { in: [...SUPPORT_MANAGER_POSITIONS] as never } },
         ],
       },
       select: { id: true, name: true, position: true, userId: true, photoUrl: true,

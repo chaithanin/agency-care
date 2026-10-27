@@ -118,6 +118,7 @@ enum AuditAction {
 enum EmployeePosition {
   sales // เซลส์ — ดูแล agency, เข้าเยี่ยม, หาลูกค้าใหม่, ทำยอดขาย
   closer // Closer — ปิดการขาย, ตามผลงาน, ดูแลคุณภาพงาน
+  online_sale // Online Sale — ขายทางออนไลน์ ไม่ออกเยี่ยม + แจกลูกค้า/เอเจนซี่ให้เซลส์คนอื่นได้ (ดู common/positions.ts)
   agency_support // Agency Support — สนับสนุนงาน agency
   agency_support_manager // Agency Support Manager — หัวหน้าฝ่ายสนับสนุน (management)
   businessman // Businessman — สิทธิ์เท่า Agency Support Manager แต่ยกเว้นกฎเรื่องแผนงาน

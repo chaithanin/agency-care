@@ -6,6 +6,7 @@ import { LineService } from '../notification/line.service';
 import { MessagingService } from '../notification/messaging.service';
 import { notifEnabled } from '../notification/notif-enabled.util';
 import { CatchCron } from '../common/catch-cron';
+import { FIELD_VISIT_POSITIONS } from '../common/positions';
 
 // Dashboard "planned today" = every plan created for today (agency visit + call/text), regardless of
 // whether it's since been done — a completed plan was still planned — EXCEPT ones cancelled or moved
@@ -80,7 +81,7 @@ export class DailyComplianceService {
   // ── data ─────────────────────────────────────────────────────────────────
   private async activeSalesClosers(team?: string, seller?: string) {
     const all = await this.prisma.employee.findMany({
-      where: { isActive: true, userId: { not: null }, position: { in: ['sales', 'closer'] as never } },
+      where: { isActive: true, userId: { not: null }, position: { in: [...FIELD_VISIT_POSITIONS] as never } },
       select: { id: true, name: true, userId: true, teamId: true, position: true },
     });
     if (seller) return all.filter((e) => e.id === seller);

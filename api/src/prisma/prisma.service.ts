@@ -4537,5 +4537,19 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "incomplete_since" TIMESTAMP(3)`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "bookings_incomplete_since" ON "bookings"("incomplete_since")`).catch(() => {});
     this.logger.log('Deal incomplete-since column ready');
+
+    // Online Sale position (owner, 2026-10-27). An enum VALUE, not a table, so it is the one kind
+    // of change in this sequence that cannot be expressed as CREATE/ALTER TABLE.
+    //
+    // `ADD VALUE IF NOT EXISTS` is idempotent, which matters here more than usual: every instance
+    // runs this on boot. Postgres also refuses `ALTER TYPE ... ADD VALUE` inside a transaction
+    // block that then USES the new value — `$executeRawUnsafe` issues it on its own, outside any
+    // transaction we open, which is why it is safe here and would not be inside `$transaction`.
+    //
+    // The value must exist before Prisma can read a row carrying it: a row with an enum label the
+    // client does not know about fails at QUERY time, not at write time. So this runs at boot,
+    // before anything serves.
+    await this.$executeRawUnsafe(`ALTER TYPE "EmployeePosition" ADD VALUE IF NOT EXISTS 'online_sale'`).catch(() => {});
+    this.logger.log('Online Sale position ready');
   }
 }

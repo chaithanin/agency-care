@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { SELLING_POSITIONS } from '../common/positions';
 
 const DAY = 86400000;
 
@@ -50,7 +51,7 @@ export class InsightsService {
 
     const [employees, leads, visitsMonth] = await Promise.all([
       this.prisma.employee.findMany({
-        where: { isActive: true, position: { in: ['sales', 'closer'] } },
+        where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
         select: { id: true, name: true, code: true, position: true },
       }),
       this.prisma.customerLead.findMany({

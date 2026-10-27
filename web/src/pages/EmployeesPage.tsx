@@ -190,13 +190,18 @@ const emptyCreate = {
 };
 const thisYM = () => new Date().toISOString().slice(0, 7);
 
-// Job positions (highest → lowest): Agency Support Manager > Agency Support > Closer > Sales
-const POSITIONS: { value: string; label: string; color: 'warning' | 'info' | 'secondary' | 'primary' }[] = [
+// Job positions (highest → lowest): Agency Support Manager > Agency Support > Closer > Online Sale > Sales
+const POSITIONS: { value: string; label: string; color: 'warning' | 'info' | 'secondary' | 'primary' | 'success' }[] = [
   { value: 'agency_support_manager', label: 'Agency Support Manager', color: 'warning' },
   // Businessman = สิทธิ์เท่า Agency Support Manager แต่ไม่ต้องมีแผนงาน
   { value: 'businessman', label: 'Businessman', color: 'warning' },
   { value: 'agency_support', label: 'Agency Support', color: 'info' },
   { value: 'closer', label: 'Closer', color: 'secondary' },
+  // Online Sale (owner, 2026-10-27): sells online rather than in the field, and may hand a customer
+  // or an agency to another salesperson. What the position means to the rest of the system is
+  // decided in api/src/common/positions.ts — SELLING_POSITIONS yes, FIELD_VISIT_POSITIONS no — not
+  // here. This entry only puts it on the form.
+  { value: 'online_sale', label: 'Online Sale', color: 'success' },
   { value: 'sales', label: 'Sales', color: 'primary' },
 ];
 const posLabel = (p?: string) => POSITIONS.find((x) => x.value === p)?.label ?? 'Sales';

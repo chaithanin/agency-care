@@ -5,6 +5,7 @@ import { NotificationService } from '../notification/notification.service';
 import { VisitService } from './visit.service';
 import { notifEnabled } from '../notification/notif-enabled.util';
 import { CatchCron } from '../common/catch-cron';
+import { FIELD_VISIT_POSITIONS } from '../common/positions';
 
 /**
  * Compliance reminders (เฟส 3) — แจ้งเตือนเรื่อง "ยังไม่สร้างแผนวันนี้" และ "report ค้าง"
@@ -36,7 +37,7 @@ export class ComplianceReminderService {
 
   private async activeSales() {
     return this.prisma.employee.findMany({
-      where: { isActive: true, userId: { not: null }, position: { in: ['sales', 'closer'] as never } },
+      where: { isActive: true, userId: { not: null }, position: { in: [...FIELD_VISIT_POSITIONS] as never } },
       select: { id: true, name: true, userId: true, teamId: true },
     });
   }

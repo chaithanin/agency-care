@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { isAssignerPosition } from '../common/positions';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { projectsShownEmptyText, projectsShownTo } from './projects-shown.rules';
@@ -742,8 +743,13 @@ export class CustomerLeadService {
     });
     if (!lead) throw new NotFoundException('Lead not found');
     const emp = await this.prisma.employee.findFirst({
-      where: { userId: user.id }, select: { id: true, teamId: true },
+      where: { userId: user.id }, select: { id: true, teamId: true, position: true },
     }).catch(() => null);
+    // Online Sale (owner, 2026-10-27): online enquiries land in one place and somebody has to pass
+    // each one to whoever will work it, which means editing a customer they do not own yet. Read
+    // off the employee row this method already fetched — no extra query, and `position` is checked
+    // rather than `role`, because the two are separate fields and an Online Sale holds role `sales`.
+    if (isAssignerPosition(emp?.position)) return true;
     const ownerIds = (lead.ownerIds ?? []) as string[];
     const assigned = [...ownerIds, ...((lead.closerIds ?? []) as string[])];
     // ผู้รับผิดชอบโดยตรง (sales หรือ closer)
