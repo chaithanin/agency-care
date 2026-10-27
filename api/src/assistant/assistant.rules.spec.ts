@@ -1,5 +1,5 @@
 import {
-  refusalFor, systemPrompt, buildContext, knownPaths, unknownCitations, redact,
+  refusalFor, offTopicFor, systemPrompt, buildContext, knownPaths, unknownCitations, redact,
   estimateTokens, KNOWLEDGE_TOKENS,
 } from './assistant.rules';
 import { KNOWLEDGE } from './knowledge.generated';
@@ -57,6 +57,62 @@ describe('refusing questions about live data', () => {
 
   it('is not tripped by an empty or absent question', () => {
     for (const q of ['', '   ', undefined as unknown as string]) expect(refusalFor(q)).toBeNull();
+  });
+});
+
+describe('work questions only (owner, 2026-10-27)', () => {
+  it('declines a question that is plainly not about work', () => {
+    for (const q of [
+      'what is the weather tomorrow?',
+      'give me a recipe for pad thai',
+      'who won the football last night',
+      'tell me a joke',
+      'write me a poem about the sea',
+      'should I buy bitcoin',
+      'อากาศพรุ่งนี้เป็นยังไง',
+      'แนะนำเที่ยวไหนดี',
+      'หวยงวดนี้ออกอะไร',
+    ]) {
+      const r = offTopicFor(q);
+      expect(r).not.toBeNull();
+      expect(r!.reason).toBe('not about work');
+      expect(r!.message).toMatch(/only help with work/i);
+    }
+  });
+
+  it('has nowhere to send them, and says so by leaving the screen empty', () => {
+    // a business-data question gets a screen; an off-topic one has no screen to get
+    expect(offTopicFor('what is the weather?')!.screen).toBe('');
+    expect(refusalFor('how many deals does Somchai have?')!.screen).toBe('/deals');
+  });
+
+  it('does NOT decline a work question that happens to use one of those words', () => {
+    // "the Deals page is as slow as a football match" is a complaint about the application
+    for (const q of [
+      'the deals page is as slow as a football match',
+      'can I export the report to watch it at home on holiday?',
+      'which screen shows the lottery of leads assigned to me',   // silly phrasing, real question
+      'หน้าจอรายงานโหลดช้าเหมือนรอฝนตก',
+    ]) {
+      expect(offTopicFor(q)).toBeNull();
+    }
+  });
+
+  it('leaves ordinary work questions alone', () => {
+    for (const q of ['where do I add a customer?', 'what is My Day for?', 'ขอวิธีส่งออกรายงาน']) {
+      expect(offTopicFor(q)).toBeNull();
+    }
+  });
+
+  it('is not tripped by an empty question', () => {
+    for (const q of ['', '   ', undefined as unknown as string]) expect(offTopicFor(q)).toBeNull();
+  });
+
+  it('the prompt carries the rule too, because no keyword list can be complete', () => {
+    const p = systemPrompt();
+    expect(p).toMatch(/WORK ONLY/);
+    expect(p).toMatch(/decline in one short sentence/i);
+    expect(p).toMatch(/do not use your own general knowledge/i);
   });
 });
 

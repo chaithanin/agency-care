@@ -113,6 +113,12 @@ describe('it says what it did, including when it worked', () => {
     expect(svc).toMatch(/model/);
   });
 
+  it('declines anything that is not about work, before paying for a model call', () => {
+    // owner, 2026-10-27: ให้พนักงานถามเฉพาะเรื่องงาน. Checked BEFORE the business-data filter,
+    // because an off-topic question has no screen to be sent to.
+    expect(svc).toMatch(/offTopicFor\(question\) \?\? refusalFor\(question\)/);
+  });
+
   it('has a daily ceiling, for the denial of service rather than the bill', () => {
     expect(svc).toMatch(/dailyCeiling\(\)/);
     expect(svc).toMatch(/daily ceiling/);

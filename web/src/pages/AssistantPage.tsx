@@ -79,9 +79,10 @@ export default function AssistantPage() {
         <Typography variant="h6" fontWeight={700}>Ask the assistant</Typography>
       </Stack>
       <Typography variant="body2" color="text.secondary" mb={2}>
-        It knows how this application works — every screen, who can reach it, and what each one is for.
-        It has no access to customer, deal or agency data, so it will point you at the screen instead
-        of guessing a number.
+        <b>Work questions only.</b> It knows how this application works — every screen, who can reach
+        it, and what each one is for. It has no access to customer, deal or agency data, so it will
+        point you at the screen instead of guessing a number, and it will decline anything that is
+        not about your work.
       </Typography>
 
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr(null)}>{err}</Alert>}
