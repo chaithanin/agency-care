@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  Box, Chip, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead,
-  TableRow, TextField, Tooltip, Typography,
+  Box, Button, Chip, Collapse, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell,
+  TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
+import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
@@ -12,6 +15,7 @@ import ResponsiveFilters from '../components/ResponsiveFilters';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import { formatDate, formatMoneyShort } from '../utils/format';
+import { groupBySeller } from '../utils/saleStatusGroups';
 
 /**
  * Sale Status — agencies per salesperson, and what each has booked (owner, 2026-10-26).
@@ -22,6 +26,21 @@ import { formatDate, formatMoneyShort } from '../utils/format';
  * disagree, which nothing in this app could show before.
  *
  * Every counting rule is the server's, printed under the table so the figures can be argued with.
+ *
+ * ── Grouped by salesperson (owner, 2026-10-27) ──────────────────────────────────────────────────
+ *
+ * It used to be one flat row per salesperson × agency. A seller with nine agencies was nine rows,
+ * so "what is in this seller's book?" took scrolling and arithmetic and a busy seller could
+ * straddle a page boundary. Now: one row per salesperson, click to open the agencies underneath,
+ * and click an agency to open its own page. The per-agency detail was not summarised away — it is
+ * the same twelve columns, moved inside the expansion.
+ *
+ * Paging is over SELLERS now, not rows, which is the only way a page boundary cannot split a book.
+ *
+ * Group figures come from the rows the filters leave, so with a filter on, a seller's line
+ * describes their matching agencies and not their whole book. The page says so while a filter is
+ * active, because a parent total that disagrees with its own visible children is the bug this
+ * codebase keeps meeting.
  */
 
 type MatchRow = {
@@ -53,7 +72,10 @@ const Card = ({ label, value, sub, warn }: { label: string; value: string; sub?:
   </Paper>
 );
 
+const PARENT_COLS = 11;
+
 export default function SaleStatusPage() {
+  const nav = useNavigate();
   const [data, setData] = useState<Resp | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -61,6 +83,7 @@ export default function SaleStatusPage() {
   const [saleFilter, setSaleFilter] = useState('');
   const [bookingFilter, setBookingFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [open, setOpen] = useState<Record<string, boolean>>({});
 
   const load = useCallback(() => {
     setLoading(true); setErr(null);
@@ -87,9 +110,21 @@ export default function SaleStatusPage() {
     return true;
   }), [rows, saleFilter, statusFilter, bookingFilter, q]);
 
-  const pg = usePagination(filtered, 'sale-status');
+  const groups = useMemo(() => groupBySeller(filtered), [filtered]);
+  const pg = usePagination(groups, 'sale-status');
   const hasFilter = !!(q || saleFilter || bookingFilter || statusFilter);
   const clear = () => { setQ(''); setSaleFilter(''); setBookingFilter(''); setStatusFilter(''); };
+
+  // One match needs no click to be useful. More than one, and opening them all is the user's call.
+  const soleGroup = groups.length === 1 ? groups[0].saleId : null;
+  useEffect(() => { if (soleGroup) setOpen((o) => ({ ...o, [soleGroup]: true })); }, [soleGroup]);
+
+  const allOpen = pg.pageRows.length > 0 && pg.pageRows.every((g) => open[g.saleId]);
+  const toggleAll = () => {
+    const next = { ...open };
+    for (const g of pg.pageRows) next[g.saleId] = !allOpen;
+    setOpen(next);
+  };
 
   if (err) return <LoadError what="the sale status report" error={err} onRetry={load} />;
 
@@ -145,71 +180,188 @@ export default function SaleStatusPage() {
         </Stack>
       </Paper>
 
+      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} mb={1}>
+        <Typography variant="caption" color="text.secondary">
+          {hasFilter
+            // Said plainly, because a seller's line is NOT their whole book while this is on
+            ? `${groups.length} salespeople · figures below describe the ${filtered.length} matching agencies, not each seller's whole book`
+            : `${groups.length} salespeople · ${filtered.length} agency rows · click a name to open its agencies`}
+        </Typography>
+        {groups.length > 0 && (
+          <Button size="small" onClick={toggleAll}>{allOpen ? 'Collapse all' : 'Expand all'}</Button>
+        )}
+      </Stack>
+
       <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2, overflowX: 'auto' }}>
         <Table size="small" stickyHeader>
           <TableHead>
             <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+              <TableCell sx={{ width: 44 }} />
               <TableCell>Salesperson</TableCell>
-              <TableCell>Agency</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell align="center">CTN rooms</TableCell>
-              <TableCell align="center">Booked</TableCell>
+              <TableCell align="center">Agencies</TableCell>
+              <TableCell>Statuses</TableCell>
+              <TableCell align="center">With a booking</TableCell>
               <TableCell align="center">Deals</TableCell>
               <TableCell align="center">Won</TableCell>
               <TableCell align="right">Deal value</TableCell>
               <TableCell align="center">Mango</TableCell>
               <TableCell align="right">Mango value</TableCell>
-              <TableCell>Latest</TableCell>
               <TableCell>Agreement</TableCell>
-              <TableCell>Transfer</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
-            {loading ? <TableSkeleton cols={13} /> : pg.pageRows.map((r) => (
-              <TableRow key={`${r.saleId}|${r.agencyId}`} hover>
-                <TableCell>{r.saleName}</TableCell>
-                <TableCell>
-                  <Typography variant="body2" fontWeight={600} noWrap>{r.agencyName}</Typography>
-                  <Typography variant="caption" color="text.secondary">{r.agencyCode}</Typography>
-                </TableCell>
-                <TableCell><Chip size="small" variant="outlined" label={r.agencyStatus} /></TableCell>
-                <TableCell align="center">{r.ctn.rooms || '—'}</TableCell>
-                <TableCell align="center">
-                  {r.ctn.booked > 0 ? <Chip size="small" color="success" label={r.ctn.booked} /> : '—'}
-                </TableCell>
-                <TableCell align="center">{r.deal.total || '—'}</TableCell>
-                <TableCell align="center">{r.deal.won || '—'}</TableCell>
-                <TableCell align="right">{r.deal.value > 0 ? formatMoneyShort(r.deal.value) : '—'}</TableCell>
-                <TableCell align="center">{r.mango.sales || '—'}</TableCell>
-                <TableCell align="right">{r.mango.value > 0 ? formatMoneyShort(r.mango.value) : '—'}</TableCell>
-                <TableCell>
-                  <Typography variant="caption" color="text.secondary" noWrap>
-                    {r.ctn.latestAt ? `${r.ctn.latestStatus} ${formatDate(r.ctn.latestAt)}` : (r.deal.latestAt ? `${r.deal.latestStage} ${formatDate(r.deal.latestAt)}` : '—')}
-                  </Typography>
-                </TableCell>
-                <TableCell>
-                  {r.disagreement.length === 0 ? (
-                    <Typography variant="caption" color="success.main">agree</Typography>
-                  ) : (
-                    <Tooltip title={r.disagreement.join(' · ')}>
-                      <Stack direction="row" alignItems="center" spacing={0.5}>
-                        <WarningAmberRoundedIcon sx={{ fontSize: 14, color: 'warning.main' }} />
-                        <Typography variant="caption" color="warning.main" noWrap>
-                          {r.disagreement[0]}{r.disagreement.length > 1 ? ` +${r.disagreement.length - 1}` : ''}
-                        </Typography>
+            {loading ? <TableSkeleton cols={PARENT_COLS} /> : pg.pageRows.map((g) => {
+              const isOpen = !!open[g.saleId];
+              return (
+                <Fragment key={g.saleId}>
+                  <TableRow
+                    hover
+                    sx={{ cursor: 'pointer', '& > td': { borderBottom: isOpen ? 'none' : undefined } }}
+                    onClick={() => setOpen((o) => ({ ...o, [g.saleId]: !o[g.saleId] }))}
+                  >
+                    <TableCell>
+                      <IconButton size="small" aria-label={isOpen ? 'Hide agencies' : 'Show agencies'}>
+                        <ExpandMoreRoundedIcon
+                          sx={{ fontSize: 20, transition: 'transform .15s', transform: isOpen ? 'rotate(180deg)' : 'none' }}
+                        />
+                      </IconButton>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={700} noWrap>{g.saleName}</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {g.ctnBooked > 0 ? `${g.ctnBooked} rooms booked` : 'no rooms booked'}
+                      </Typography>
+                    </TableCell>
+                    <TableCell align="center">
+                      <Typography variant="body2" fontWeight={700}>{g.agencies}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      {/* "which statuses, and how many of each" — commonest first */}
+                      <Stack direction="row" gap={0.5} flexWrap="wrap" useFlexGap>
+                        {g.statuses.map((s) => (
+                          <Chip key={s.status} size="small" variant="outlined" label={`${s.status} ${s.count}`} />
+                        ))}
                       </Stack>
-                    </Tooltip>
-                  )}
-                </TableCell>
-                {/* The system has no room-transfer concept at all, so this never claims otherwise */}
-                <TableCell><Typography variant="caption" color="text.disabled">Not verified</Typography></TableCell>
-              </TableRow>
-            ))}
+                    </TableCell>
+                    <TableCell align="center">
+                      {g.agenciesWithBooking > 0
+                        ? <Chip size="small" color="success" label={`${g.agenciesWithBooking} / ${g.agencies}`} />
+                        : <Typography variant="caption" color="text.secondary">0 / {g.agencies}</Typography>}
+                    </TableCell>
+                    <TableCell align="center">{g.deals || '—'}</TableCell>
+                    <TableCell align="center">{g.dealsWon || '—'}</TableCell>
+                    <TableCell align="right">{g.dealValue > 0 ? formatMoneyShort(g.dealValue) : '—'}</TableCell>
+                    <TableCell align="center">{g.mangoSales || '—'}</TableCell>
+                    <TableCell align="right">{g.mangoValue > 0 ? formatMoneyShort(g.mangoValue) : '—'}</TableCell>
+                    <TableCell>
+                      {g.disagreements === 0 ? (
+                        <Typography variant="caption" color="success.main">all agree</Typography>
+                      ) : (
+                        <Stack direction="row" alignItems="center" spacing={0.5}>
+                          <WarningAmberRoundedIcon sx={{ fontSize: 14, color: 'warning.main' }} />
+                          <Typography variant="caption" color="warning.main" noWrap>
+                            {g.disagreements} of {g.agencies}
+                          </Typography>
+                        </Stack>
+                      )}
+                    </TableCell>
+                  </TableRow>
+
+                  <TableRow>
+                    <TableCell colSpan={PARENT_COLS} sx={{ py: 0, borderBottom: isOpen ? undefined : 'none' }}>
+                      <Collapse in={isOpen} unmountOnExit>
+                        <Box sx={{ py: 1.5, pl: { xs: 0, sm: 2 } }}>
+                          <Typography variant="caption" color="text.secondary" display="block" mb={0.5}>
+                            {g.agencies} {g.agencies === 1 ? 'agency' : 'agencies'} — click one to open it
+                          </Typography>
+                          <TableContainer sx={{ overflowX: 'auto' }}>
+                            <Table size="small">
+                              <TableHead>
+                                <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                                  <TableCell>Agency</TableCell>
+                                  <TableCell>Status</TableCell>
+                                  <TableCell align="center">CTN rooms</TableCell>
+                                  <TableCell align="center">Booked</TableCell>
+                                  <TableCell align="center">Deals</TableCell>
+                                  <TableCell align="center">Won</TableCell>
+                                  <TableCell align="right">Deal value</TableCell>
+                                  <TableCell align="center">Mango</TableCell>
+                                  <TableCell align="right">Mango value</TableCell>
+                                  <TableCell>Latest</TableCell>
+                                  <TableCell>Agreement</TableCell>
+                                  <TableCell>Transfer</TableCell>
+                                </TableRow>
+                              </TableHead>
+                              <TableBody>
+                                {g.rows.map((r) => (
+                                  <TableRow
+                                    key={r.agencyId}
+                                    hover
+                                    sx={{ cursor: 'pointer' }}
+                                    onClick={() => nav(`/agencies/${r.agencyId}`)}
+                                  >
+                                    <TableCell>
+                                      <Tooltip title="Open this agency">
+                                        <Stack direction="row" alignItems="center" spacing={0.5}>
+                                          <Box>
+                                            <Typography variant="body2" fontWeight={600} color="primary.main" noWrap
+                                              sx={{ textDecoration: 'underline', textDecorationStyle: 'dotted' }}>
+                                              {r.agencyName}
+                                            </Typography>
+                                            <Typography variant="caption" color="text.secondary">{r.agencyCode}</Typography>
+                                          </Box>
+                                          <OpenInNewRoundedIcon sx={{ fontSize: 13, color: 'text.disabled' }} />
+                                        </Stack>
+                                      </Tooltip>
+                                    </TableCell>
+                                    <TableCell><Chip size="small" variant="outlined" label={r.agencyStatus} /></TableCell>
+                                    <TableCell align="center">{r.ctn.rooms || '—'}</TableCell>
+                                    <TableCell align="center">
+                                      {r.ctn.booked > 0 ? <Chip size="small" color="success" label={r.ctn.booked} /> : '—'}
+                                    </TableCell>
+                                    <TableCell align="center">{r.deal.total || '—'}</TableCell>
+                                    <TableCell align="center">{r.deal.won || '—'}</TableCell>
+                                    <TableCell align="right">{r.deal.value > 0 ? formatMoneyShort(r.deal.value) : '—'}</TableCell>
+                                    <TableCell align="center">{r.mango.sales || '—'}</TableCell>
+                                    <TableCell align="right">{r.mango.value > 0 ? formatMoneyShort(r.mango.value) : '—'}</TableCell>
+                                    <TableCell>
+                                      <Typography variant="caption" color="text.secondary" noWrap>
+                                        {r.ctn.latestAt ? `${r.ctn.latestStatus} ${formatDate(r.ctn.latestAt)}` : (r.deal.latestAt ? `${r.deal.latestStage} ${formatDate(r.deal.latestAt)}` : '—')}
+                                      </Typography>
+                                    </TableCell>
+                                    <TableCell>
+                                      {r.disagreement.length === 0 ? (
+                                        <Typography variant="caption" color="success.main">agree</Typography>
+                                      ) : (
+                                        <Tooltip title={r.disagreement.join(' · ')}>
+                                          <Stack direction="row" alignItems="center" spacing={0.5}>
+                                            <WarningAmberRoundedIcon sx={{ fontSize: 14, color: 'warning.main' }} />
+                                            <Typography variant="caption" color="warning.main" noWrap>
+                                              {r.disagreement[0]}{r.disagreement.length > 1 ? ` +${r.disagreement.length - 1}` : ''}
+                                            </Typography>
+                                          </Stack>
+                                        </Tooltip>
+                                      )}
+                                    </TableCell>
+                                    {/* The system has no room-transfer concept at all, so this never claims otherwise */}
+                                    <TableCell><Typography variant="caption" color="text.disabled">Not verified</Typography></TableCell>
+                                  </TableRow>
+                                ))}
+                              </TableBody>
+                            </Table>
+                          </TableContainer>
+                        </Box>
+                      </Collapse>
+                    </TableCell>
+                  </TableRow>
+                </Fragment>
+              );
+            })}
           </TableBody>
         </Table>
-        {!loading && filtered.length === 0 && (
+        {!loading && groups.length === 0 && (
           <EmptyState
-            title={hasFilter ? 'No matching rows' : 'No agencies assigned yet'}
+            title={hasFilter ? 'No matching salespeople' : 'No agencies assigned yet'}
             message={hasFilter ? 'Try other search words or clear the filters.' : 'Agencies assigned to a salesperson appear here.'}
           />
         )}

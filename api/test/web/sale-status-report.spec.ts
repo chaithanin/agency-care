@@ -107,7 +107,52 @@ describe('the page says what it is counting', () => {
   });
 
   it('and it paginates rather than painting every row', () => {
-    expect(PAGE).toMatch(/usePagination\(filtered, 'sale-status'\)/);
+    // Over GROUPS since 2026-10-27, not rows: paging over rows could split one seller's book
+    // across a page boundary, which is the thing the grouping exists to stop.
+    expect(PAGE).toMatch(/usePagination\(groups, 'sale-status'\)/);
     expect(PAGE).toMatch(/<TablePager/);
+  });
+});
+
+/**
+ * Grouped by salesperson (owner, 2026-10-27): split it by salesperson name, click to see which
+ * agencies are in that seller's book and what statuses they are in, and click an agency to open it.
+ */
+describe('one row per salesperson, expanding to their agencies', () => {
+  it('groups through the shared helper rather than grouping inline', () => {
+    // the helper has its own tests (test/report/sale-status-groups.spec.ts); inline reduces here
+    // would be the same arithmetic again, untested, free to drift
+    expect(PAGE).toMatch(/from '\.\.\/utils\/saleStatusGroups'/);
+    expect(PAGE).toMatch(/groupBySeller\(filtered\)/);
+  });
+
+  it('the group is built from the FILTERED rows, so a seller\'s line matches what is listed under it', () => {
+    // a parent total computed from everything while its children are filtered is the
+    // "two rules, one number" bug: the row and its own expansion would disagree
+    expect(PAGE).not.toMatch(/groupBySeller\(rows\)/);
+    expect(PAGE).toMatch(/not each seller's whole book/);
+  });
+
+  it('the agencies are collapsed behind a click, not summarised away', () => {
+    expect(PAGE).toMatch(/<Collapse in=\{isOpen\}/);
+    for (const col of ['CTN rooms', 'Booked', 'Deal value', 'Mango value', 'Latest', 'Transfer']) {
+      expect(PAGE).toContain(col);
+    }
+  });
+
+  it('the collapsed row shows which statuses and how many of each', () => {
+    expect(PAGE).toMatch(/g\.statuses\.map/);
+    expect(PAGE).toMatch(/\$\{s\.status\} \$\{s\.count\}/);
+  });
+
+  it('an agency row opens that agency', () => {
+    expect(PAGE).toMatch(/nav\(`\/agencies\/\$\{r\.agencyId\}`\)/);
+    expect(PAGE).toMatch(/Open this agency/);
+  });
+
+  it('the agency detail route it links to actually exists', () => {
+    // a link to a path with no route is a 404 the page cannot see
+    const app = fs.readFileSync(repo('web', 'src', 'App.tsx'), 'utf8');
+    expect(app).toMatch(/path="\/agencies\/:id"/);
   });
 });
