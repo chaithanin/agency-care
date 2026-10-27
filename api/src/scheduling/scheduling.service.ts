@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { SELLING_POSITIONS } from '../common/positions';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as ExcelJS from 'exceljs';
@@ -260,8 +261,20 @@ export class SchedulingService {
       this.prisma.visitPlan.count({ where: { employeeId: emp.id, status: 'done', planDate: { gte, lt } } }),
       this.prisma.visitPlan.count({ where: { employeeId: emp.id, planDate: { gte, lt } } }),
       this.prisma.agencyAssignment.count({ where: { employeeId: emp.id, isActive: true } }),
-      // Office Visit Reports — visits assigned to this salesperson. PENDING ones always show (outstanding
-      // to-dos); COMPLETED ones show as a record only when their visit date falls in the From–To range.
+      // Office Visit Reports — visits assigned to this salesperson. PENDING ones always show
+      // (outstanding to-dos); COMPLETED ones show as a record when the visit happened in the
+      // From–To range **or when it was written up in that range**.
+      //
+      // That second clause is the fix for "I filled this in and it doesn't appear anywhere"
+      // (owner, 2026-10-27). A pending visit shows here whatever its date, so people routinely open
+      // one from days ago and write the report. The moment they pressed Save it became `completed`
+      // and was judged only on `visitAt` — which is NOT today — so the row they had just filled in
+      // vanished from the only page they were looking at. Nothing said it had saved, nothing was
+      // left behind, and the obvious conclusion is that the typing went nowhere.
+      //
+      // `updatedAt` is the day somebody did the work, which is the question this list is actually
+      // asking. Without it the report is only findable on /plans?tab=office, by someone who already
+      // knows to doubt what they just saw.
       emp.userId
         ? this.prisma.officeVisit.findMany({
             where: {
@@ -271,6 +284,7 @@ export class SchedulingService {
                 OR: [
                   { status: { not: 'completed' } },
                   { status: 'completed', visitAt: { gte: rangeFrom, lte: rangeToEnd } },
+                  { status: 'completed', updatedAt: { gte: rangeFrom, lte: rangeToEnd } },
                 ],
               }],
             },
@@ -399,7 +413,7 @@ export class SchedulingService {
   async sellerPerformance(employeeId?: string, year?: number, month?: number, from?: string, to?: string, employeeIds?: string[]) {
     const { y, m, gte, lt } = this.ym(year, month, from, to);
     const sellers = await this.prisma.employee.findMany({
-      where: { isActive: true, position: { in: ['sales', 'closer'] } },
+      where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
       select: { id: true, name: true, code: true, position: true, inTraining: true, team: { select: { name: true } }, user: { select: { photoUrl: true } } },
       orderBy: [{ position: 'asc' }, { code: 'asc' }],
     });
@@ -1006,7 +1020,7 @@ export class SchedulingService {
   async getTargets(year?: number, month?: number) {
     const { y, m } = this.ym(year, month);
     const employees = await this.prisma.employee.findMany({
-      where: { isActive: true, position: { in: ['sales', 'closer'] } },
+      where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
       select: { id: true, name: true, code: true, position: true },
       orderBy: [{ position: 'asc' }, { code: 'asc' }],
     });
@@ -1228,7 +1242,7 @@ export class SchedulingService {
     const now = new Date();
     const startOfDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     const sales = await this.prisma.employee.findMany({
-      where: { position: { in: ['sales', 'closer'] }, isActive: true },
+      where: { position: { in: [...SELLING_POSITIONS] as never }, isActive: true },
       select: { id: true, name: true, position: true },
       orderBy: { code: 'asc' },
     });

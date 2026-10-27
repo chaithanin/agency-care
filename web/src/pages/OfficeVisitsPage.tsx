@@ -236,6 +236,9 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               <TableRow>
                 <TableCell>Date/Time</TableCell>
                 <TableCell>Customer</TableCell>
+                {/* Sales sits beside Customer (owner, 2026-10-27) — who owns the visitor is read
+                    with the visitor's name, not eleven columns away */}
+                <TableCell>Sales</TableCell>
                 <TableCell>Type</TableCell>
                 <TableCell>Discussion Topics</TableCell>
                 <TableCell>Result</TableCell>
@@ -245,7 +248,6 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 <TableCell>Next Plan Status</TableCell>
                 <TableCell>Agency</TableCell>
                 <TableCell>Agency Staff</TableCell>
-                <TableCell>Sales</TableCell>
                 <TableCell>Closer</TableCell>
                 <TableCell align="center">Photos</TableCell>
                 <TableCell>Status</TableCell>
@@ -259,6 +261,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer', opacity: deleted ? 0.55 : 1 }} onClick={() => setDetail(r)}>
                   <TableCell sx={{ whiteSpace: 'nowrap', textDecoration: deleted ? 'line-through' : 'none' }}>{formatDateTime(r.visitAt)}</TableCell>
                   <TableCell sx={{ textDecoration: deleted ? 'line-through' : 'none' }}>{r.customerName}</TableCell>
+                  <TableCell>{r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-')}</TableCell>
                   <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.note || '-'}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.result || '-'}</TableCell>
@@ -275,7 +278,6 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                     ) : (r.agencyName ?? '-')}
                   </TableCell>
                   <TableCell>{r.agencyStaffName ? (r.agencyStaffPosition ? `${r.agencyStaffName} · ${r.agencyStaffPosition}` : r.agencyStaffName) : '-'}</TableCell>
-                  <TableCell>{r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-')}</TableCell>
                   <TableCell>{r.closerName ?? '-'}</TableCell>
                   <TableCell align="center">{(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</TableCell>
                   <TableCell>

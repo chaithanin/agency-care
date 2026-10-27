@@ -11,6 +11,7 @@ import { describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { reminders, remindable, unassigned } from './onboarding-reminder.rules';
+import { FIELD_VISIT_POSITIONS } from '../common/positions';
 
 @Injectable()
 export class NotificationService {
@@ -181,7 +182,7 @@ export class NotificationService {
     const label = tomorrow.toISOString().slice(0, 10);
 
     const sellers = await this.prisma.employee.findMany({
-      where: { isActive: true, position: { in: ['sales', 'closer'] } },
+      where: { isActive: true, position: { in: [...FIELD_VISIT_POSITIONS] as never } },
       select: { id: true, name: true, lineUserId: true, userId: true },
     });
     const counts = await this.prisma.visitPlan.groupBy({
@@ -349,7 +350,7 @@ export class NotificationService {
         this.prisma.posmItem.findMany({ where: { isActive: true } }),
         this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte: day, lt: nextDay }, status: 'done' }, _count: { _all: true } }),
         this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte: day, lt: nextDay } }, _count: { _all: true } }),
-        this.prisma.employee.findMany({ where: { position: { in: ['sales', 'closer'] }, isActive: true }, select: { id: true, name: true } }),
+        this.prisma.employee.findMany({ where: { position: { in: [...FIELD_VISIT_POSITIONS] as never }, isActive: true }, select: { id: true, name: true } }),
         this.prisma.user.findMany({ where: { role: { in: ['admin', 'closer'] }, isActive: true }, select: { id: true, email: true, employee: { select: { lineUserId: true } } } }),
       ]);
 

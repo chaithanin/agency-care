@@ -7,6 +7,7 @@ import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rules';
 import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
 import { checkinGpsLabel, officeVisitPurposeLabel, photoUrls } from './feed.rules';
+import { SELLING_POSITIONS } from '../common/positions';
 
 const DAY = 86400000;
 
@@ -356,7 +357,7 @@ export class HomeService {
   /** Leaderboard by metric across sales/closers. */
   async leaderboard(metric: string, userId: string) {
     const employees = await this.prisma.employee.findMany({
-      where: { isActive: true, position: { in: ['sales', 'closer'] } },
+      where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
       select: { id: true, name: true, code: true, userId: true, user: { select: { photoUrl: true } } },
     });
     const monthAgo = new Date(Date.now() - 30 * DAY);

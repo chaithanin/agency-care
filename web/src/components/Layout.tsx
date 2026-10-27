@@ -50,6 +50,7 @@ import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
 import PushBanner from './PushBanner';
+import TopScrollbars from './TopScrollbars';
 import NotificationToaster from './NotificationToaster';
 import NotificationCenter from './NotificationCenter';
 import ErrorBoundary from './ErrorBoundary';
@@ -828,6 +829,10 @@ export default function Layout({ children }: { children: ReactNode }) {
           </Stack>
 
           {/* Page content */}
+          {/* A second horizontal scrollbar above every table wider than the screen (owner,
+              2026-10-27). Mounted once here rather than on 105 pages — see topScroll.ts. It renders
+              nothing; if no table overflows, nothing changes anywhere. */}
+          <TopScrollbars />
           <Box sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1 }}><PushBanner /><ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary></Box>
         </Box>
       </Box>

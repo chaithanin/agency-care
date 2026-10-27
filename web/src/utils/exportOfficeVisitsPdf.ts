@@ -37,31 +37,33 @@ export function exportOfficeVisitsPdf(rows: OfficeVisitPdfRow[], filename: strin
   const STATUS_IDX = 14;
   autoTable(doc, {
     startY: 21,
-    head: [['Date/Time', 'Customer', 'Type', 'Discussion Topics', 'Result',
+    // Sales sits beside Customer (owner, 2026-10-27), same order as the table on screen — one
+    // order for one report, so the printout and the page cannot be read against each other.
+    head: [['Date/Time', 'Customer', 'Sales', 'Type', 'Discussion Topics', 'Result',
       'Problem / Help', 'Next Plan', 'Next Plan Date', 'Next Plan Status',
-      'Agency', 'Agency Staff', 'Sales', 'Closer', 'Photos', 'Status']],
-    body: rows.map((r) => [r.date, r.customer, r.type, r.discussion, r.result,
+      'Agency', 'Agency Staff', 'Closer', 'Photos', 'Status']],
+    body: rows.map((r) => [r.date, r.customer, r.sales, r.type, r.discussion, r.result,
       r.problemHelp, r.nextPlan, r.nextPlanDate, r.nextPlanStatus,
-      r.agency, r.agencyStaff, r.sales, r.closer, r.photos, r.status]),
+      r.agency, r.agencyStaff, r.closer, r.photos, r.status]),
     margin: { left: 10, right: 10 },
     // widths sum to 277 (A4 landscape usable = 297 − 2×10 margin). Discussion and Result gave up
     // room for the two new columns rather than letting the table run off the page.
     columnStyles: {
-      0: { cellWidth: 17 },
-      1: { cellWidth: 20 },
-      2: { cellWidth: 22 },
-      3: { cellWidth: 26 },
-      4: { cellWidth: 24 },
-      5: { cellWidth: 22 },
-      6: { cellWidth: 22 },
-      7: { cellWidth: 15 },
-      8: { cellWidth: 15 },
-      9: { cellWidth: 20 },
-      10: { cellWidth: 18 },
-      11: { cellWidth: 16 },
-      12: { cellWidth: 16 },
-      13: { cellWidth: 9, halign: 'center' },
-      14: { cellWidth: 15 },
+      0: { cellWidth: 17 },  // Date/Time
+      1: { cellWidth: 20 },  // Customer
+      2: { cellWidth: 16 },  // Sales — moved here with its own width, not left on the old index
+      3: { cellWidth: 22 },  // Type
+      4: { cellWidth: 26 },  // Discussion Topics
+      5: { cellWidth: 24 },  // Result
+      6: { cellWidth: 22 },  // Problem / Help
+      7: { cellWidth: 22 },  // Next Plan
+      8: { cellWidth: 15 },  // Next Plan Date
+      9: { cellWidth: 15 },  // Next Plan Status
+      10: { cellWidth: 20 }, // Agency
+      11: { cellWidth: 18 }, // Agency Staff
+      12: { cellWidth: 16 }, // Closer
+      13: { cellWidth: 9, halign: 'center' }, // Photos
+      14: { cellWidth: 15 }, // Status — STATUS_IDX still 14, unchanged by the move
     },
     styles: { fontSize: 6, cellPadding: 1.4, overflow: 'linebreak', valign: 'top', lineColor: [225, 228, 232], lineWidth: 0.1 },
     headStyles: { fillColor: [30, 58, 95], textColor: 255, fontStyle: 'bold', fontSize: 6 },

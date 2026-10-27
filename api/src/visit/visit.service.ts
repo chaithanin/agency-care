@@ -9,7 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { PhotoPhase, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
-import { isPlanExemptPosition, isSupportManagerPosition } from '../common/positions';
+import { isPlanExemptPosition, isSupportManagerPosition, FIELD_VISIT_POSITIONS } from '../common/positions';
 import { overdueDays } from '../common/overdue-plan';
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -904,7 +904,7 @@ export class VisitService {
 
     // สรุปข้ามทีม: ใครยังไม่มีแผน / มี report ค้าง
     const sales = await this.prisma.employee.findMany({
-      where: { isActive: true, userId: { not: null }, position: { in: ['sales', 'closer'] as never } },
+      where: { isActive: true, userId: { not: null }, position: { in: [...FIELD_VISIT_POSITIONS] as never } },
       select: { id: true },
     });
     let noPlan = 0, pendingTotal = 0;

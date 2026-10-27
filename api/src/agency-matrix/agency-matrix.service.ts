@@ -6,6 +6,7 @@ import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { bangkokToday } from '../common/day-range';
+import { FIELD_VISIT_POSITIONS } from '../common/positions';
 
 export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -95,7 +96,7 @@ export class AgencyMatrixService {
   /** RBAC: รายชื่อเซลที่ผู้ใช้มีสิทธิ์ดู — manager=ทุกคน, closer=ทีมตัวเอง, sale=ตัวเอง */
   async visibleSellers(user: RequestUser) {
     const all = await this.prisma.employee.findMany({
-      where: { isActive: true, position: { in: ['sales', 'closer'] } },
+      where: { isActive: true, position: { in: [...FIELD_VISIT_POSITIONS] as never } },
       select: { id: true, name: true, code: true, position: true, teamId: true },
       orderBy: { name: 'asc' },
     });

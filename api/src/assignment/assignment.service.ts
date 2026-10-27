@@ -1,5 +1,6 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isAssignerPosition } from '../common/positions';
 import { AgencyAssignmentEngine } from './agency-assignment.engine';
 import { AutoRescheduleService } from './auto-reschedule.service';
 import { OnboardingService } from '../onboarding/onboarding.service';
@@ -14,6 +15,27 @@ export class AssignmentService {
     private onboarding: OnboardingService,
     private audit: AuditService,
   ) {}
+
+  /**
+   * Who may give an agency to somebody else (owner, 2026-10-27).
+   *
+   * Roles `admin` and `closer` always could — that is unchanged and is spelled out here rather than
+   * left to the controller's `@Roles`, because the three write routes now admit `sales`/`staff` at
+   * the guard so an Online Sale can reach them at all. Admitting them at the guard is only safe
+   * because this runs first: a plain salesperson gets 403 from here, not from the decorator.
+   *
+   * That is the whole trade. The decorator cannot see `position` — it is a column on Employee, not
+   * a claim on the token — which is the same reason `agency_support_manager` is checked in code
+   * everywhere it appears.
+   */
+  async assertCanAssign(user: { id: string; role?: string | null }) {
+    if (['admin', 'closer', 'manager', 'super_admin'].includes(user.role ?? '')) return;
+    const emp = await this.prisma.employee
+      .findFirst({ where: { userId: user.id }, select: { position: true } })
+      .catch(() => null);
+    if (isAssignerPosition(emp?.position)) return;
+    throw new ForbiddenException('Only Online Sale, Closer or an administrator can assign an agency to a salesperson');
+  }
 
   // Capacity Matrix — เซลแต่ละคนรับได้เท่าไร (capacity) / รับไปแล้วกี่ราย (assigned) / เหลือ (remaining)
   async capacityMatrix() {

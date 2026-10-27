@@ -9,6 +9,7 @@ import { AssignmentPlanStatus, VisitStatus, TaskType, TaskStatus } from '@prisma
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { ApprovePlanDto, GeneratePlanDto, SaveVersionDto, SubmitPlanDto } from './assignment-plan.dto';
+import { FIELD_VISIT_POSITIONS } from '../common/positions';
 
 @Injectable()
 export class AssignmentPlanService {
@@ -198,7 +199,7 @@ export class AssignmentPlanService {
       }),
       this.prisma.employee.findMany({
         // แจกร้านให้ทั้ง Sales และ Closer (เงื่อนไขเดียวกัน)
-        where: { isActive: true, position: { in: ['sales', 'closer'] } },
+        where: { isActive: true, position: { in: [...FIELD_VISIT_POSITIONS] as never } },
         select: { id: true, name: true, code: true, zone: true },
         orderBy: { code: 'asc' },
       }),
