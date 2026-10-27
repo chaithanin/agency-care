@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { GoogleGenAI } from '@google/genai';
 import { Platform, PLATFORMS } from './providers/social-provider.interface';
 import { CAPABILITIES } from './providers/capabilities';
+import { geminiModel } from '../common/gemini-model';
 
 // Gemini content assistant — same config surface as analytics.service.ts (GEMINI_API_KEY or
 // GEMINI_VERTEX). Guardrail: the model may only use facts provided in `context`; it must NOT invent
@@ -42,7 +43,7 @@ export class SocialAiService {
     if (!ai) return null;
     try {
       const res = await ai.models.generateContent({
-        model: this.config.get('GEMINI_MODEL') || 'gemini-2.5-flash',
+        model: geminiModel(this.config),
         contents: prompt,
         config: { systemInstruction: system },
       });

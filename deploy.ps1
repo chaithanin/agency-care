@@ -156,6 +156,15 @@ $ENV_VARS += ",RESPONDIO_HIDDEN=true"
 # Change the number here to change it durably.
 $ENV_VARS += ",DEAL_GRACE_DAYS=14"
 
+# The Gemini model the three AI features call (owner, 2026-10-27). Pinned rather than left to the
+# code's default so the id production uses is visible in the file that defines the deployment,
+# instead of only in a fallback three services used to spell out one at a time.
+# Read off ai.google.dev on the day: gemini-2.5-flash is NOT deprecated on the Gemini API (the
+# surface this project uses - GEMINI_API_KEY, never GEMINI_VERTEX), but access to the 2.5 models is
+# now limited to callers who have used them before, and 3.8 Flash is the stable model Google
+# recommends. Full reasoning in api/src/common/gemini-model.ts.
+$ENV_VARS += ",GEMINI_MODEL=gemini-3.8-flash"
+
 if ($RunMigrationJob) {
   $ENV_VARS += ",MIGRATIONS_ON_BOOT=false"
   Write-Host ""

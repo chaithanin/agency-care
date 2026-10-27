@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { geminiModel } from '../common/gemini-model';
 
 interface LogDto {
   visitPlanId?: string;
@@ -167,7 +168,7 @@ export class ConversationLogService {
         ? new GoogleGenAI({ vertexai: true, project: process.env.GCP_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT, location: process.env.VERTEX_LOCATION ?? 'asia-southeast1' })
         : new GoogleGenAI({ apiKey: apiKey! });
       const res = await ai.models.generateContent({
-        model: process.env.GEMINI_MODEL ?? 'gemini-2.5-flash',
+        model: geminiModel(),
         contents:
           'Summarise this sales conversation with a real-estate agency in 2-3 short English sentences. ' +
           'State what was discussed, what the agency wants, and the recommended next action.\n\n' + source,
