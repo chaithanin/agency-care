@@ -261,8 +261,20 @@ export class SchedulingService {
       this.prisma.visitPlan.count({ where: { employeeId: emp.id, status: 'done', planDate: { gte, lt } } }),
       this.prisma.visitPlan.count({ where: { employeeId: emp.id, planDate: { gte, lt } } }),
       this.prisma.agencyAssignment.count({ where: { employeeId: emp.id, isActive: true } }),
-      // Office Visit Reports — visits assigned to this salesperson. PENDING ones always show (outstanding
-      // to-dos); COMPLETED ones show as a record only when their visit date falls in the From–To range.
+      // Office Visit Reports — visits assigned to this salesperson. PENDING ones always show
+      // (outstanding to-dos); COMPLETED ones show as a record when the visit happened in the
+      // From–To range **or when it was written up in that range**.
+      //
+      // That second clause is the fix for "I filled this in and it doesn't appear anywhere"
+      // (owner, 2026-10-27). A pending visit shows here whatever its date, so people routinely open
+      // one from days ago and write the report. The moment they pressed Save it became `completed`
+      // and was judged only on `visitAt` — which is NOT today — so the row they had just filled in
+      // vanished from the only page they were looking at. Nothing said it had saved, nothing was
+      // left behind, and the obvious conclusion is that the typing went nowhere.
+      //
+      // `updatedAt` is the day somebody did the work, which is the question this list is actually
+      // asking. Without it the report is only findable on /plans?tab=office, by someone who already
+      // knows to doubt what they just saw.
       emp.userId
         ? this.prisma.officeVisit.findMany({
             where: {
@@ -272,6 +284,7 @@ export class SchedulingService {
                 OR: [
                   { status: { not: 'completed' } },
                   { status: 'completed', visitAt: { gte: rangeFrom, lte: rangeToEnd } },
+                  { status: 'completed', updatedAt: { gte: rangeFrom, lte: rangeToEnd } },
                 ],
               }],
             },
