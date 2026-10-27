@@ -7,6 +7,8 @@ import {
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
+import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
+import PictureAsPdfRoundedIcon from '@mui/icons-material/PictureAsPdfRounded';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
@@ -16,6 +18,9 @@ import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import { formatDate, formatMoneyShort } from '../utils/format';
 import { groupBySeller } from '../utils/saleStatusGroups';
+import { buildSaleStatusRows, saleStatusNotes, SALE_STATUS_HEADERS } from '../utils/saleStatusExport';
+import { exportSaleStatusPdf } from '../utils/exportSaleStatusPdf';
+import { exportCsv } from '../utils/csvExport';
 
 /**
  * Sale Status — agencies per salesperson, and what each has booked (owner, 2026-10-26).
@@ -126,6 +131,27 @@ export default function SaleStatusPage() {
     setOpen(next);
   };
 
+  // Both exports take the GROUPS, which are built from the filtered rows — so a file is exactly
+  // what is on screen, and the notes say so when a filter is on. Every page, not just the one being
+  // paged: an export that silently stopped at 25 rows would be the capped-total bug in file form.
+  const exportMeta = () => ({
+    filtered: hasFilter,
+    sellers: groups.length,
+    agencyRows: filtered.length,
+    basis: data ? [data.basis.counting, data.basis.sources, data.basis.booked, data.basis.transfer] : [],
+  });
+  const onExportPdf = () => {
+    if (!groups.length) return;
+    exportSaleStatusPdf(buildSaleStatusRows(groups, formatDate), exportMeta());
+  };
+  const onExportCsv = () => {
+    if (!groups.length) return;
+    const meta = exportMeta();
+    const rows = buildSaleStatusRows(groups, formatDate).map((r) => r.cells);
+    // the notes ride along after a blank line, so the file still explains itself next week
+    exportCsv([...SALE_STATUS_HEADERS], [...rows, [], ...saleStatusNotes(meta).map((n) => [n])], 'sale-status');
+  };
+
   if (err) return <LoadError what="the sale status report" error={err} onRetry={load} />;
 
   return (
@@ -187,9 +213,18 @@ export default function SaleStatusPage() {
             ? `${groups.length} salespeople · figures below describe the ${filtered.length} matching agencies, not each seller's whole book`
             : `${groups.length} salespeople · ${filtered.length} agency rows · click a name to open its agencies`}
         </Typography>
-        {groups.length > 0 && (
-          <Button size="small" onClick={toggleAll}>{allOpen ? 'Collapse all' : 'Expand all'}</Button>
-        )}
+        <Stack direction="row" gap={1} alignItems="center">
+          {groups.length > 0 && (
+            <Button size="small" onClick={toggleAll}>{allOpen ? 'Collapse all' : 'Expand all'}</Button>
+          )}
+          {/* CSV rather than .xlsx (owner, 2026-10-27): no spreadsheet library is installed and the
+              file opens in Excel either way. Counts and money are exported as NUMBERS so the
+              columns can be summed — which is most of why anyone exports a report at all. */}
+          <Button size="small" variant="outlined" startIcon={<DownloadRoundedIcon />}
+            disabled={!groups.length} onClick={onExportCsv}>Export CSV</Button>
+          <Button size="small" variant="outlined" startIcon={<PictureAsPdfRoundedIcon />}
+            disabled={!groups.length} onClick={onExportPdf}>Export PDF</Button>
+        </Stack>
       </Stack>
 
       <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2, overflowX: 'auto' }}>

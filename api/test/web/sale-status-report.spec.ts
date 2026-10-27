@@ -150,6 +150,36 @@ describe('one row per salesperson, expanding to their agencies', () => {
     expect(PAGE).toMatch(/Open this agency/);
   });
 
+  it('exports to CSV and PDF, both from the shared row builder', () => {
+    // CSV not .xlsx (owner, 2026-10-27) — no spreadsheet library is installed, and the file opens
+    // in Excel either way. One builder for both, so the spreadsheet and the printout cannot
+    // disagree about what the report says.
+    expect(PAGE).toMatch(/from '\.\.\/utils\/saleStatusExport'/);
+    expect(PAGE).toMatch(/buildSaleStatusRows\(groups, formatDate\)/);
+    expect(PAGE).toMatch(/>Export CSV</);
+    expect(PAGE).toMatch(/>Export PDF</);
+    // Assert the BUTTON and the DEPENDENCY, not the word: a first attempt forbade the substring
+    // `.xlsx` anywhere in the file and was tripped by the comment explaining the decision — a
+    // guard matching its own prose, which this codebase has met before.
+    expect(PAGE).not.toMatch(/>Export Excel</);
+    expect(PAGE).not.toMatch(/from 'xlsx'|require\('xlsx'\)/);
+    const webPkg = JSON.parse(fs.readFileSync(repo('web', 'package.json'), 'utf8'));
+    const deps = { ...webPkg.dependencies, ...webPkg.devDependencies };
+    expect(Object.keys(deps).filter((d) => /xlsx|exceljs/i.test(d))).toEqual([]);
+  });
+
+  it('exports EVERY page, not just the rows currently paged', () => {
+    // exporting pg.pageRows would cap the file at one page of sellers while the header said
+    // otherwise — the capped-total bug in file form
+    expect(PAGE).not.toMatch(/buildSaleStatusRows\(pg\.pageRows/);
+  });
+
+  it('the exported file carries the filter caveat and the server\'s rules', () => {
+    expect(PAGE).toMatch(/filtered: hasFilter/);
+    expect(PAGE).toMatch(/saleStatusNotes\(meta\)/);
+    expect(PAGE).toMatch(/basis: data \? \[data\.basis\.counting/);
+  });
+
   it('the agency detail route it links to actually exists', () => {
     // a link to a path with no route is a 404 the page cannot see
     const app = fs.readFileSync(repo('web', 'src', 'App.tsx'), 'utf8');
