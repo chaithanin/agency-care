@@ -63,8 +63,15 @@ describe('the four columns are on every surface', () => {
     expect(at('Next Plan Date')).toBeLessThan(at('Next Plan Status'));
     expect(at('Next Plan Status')).toBeLessThan(at('Agency'));
     expect(at('Agency')).toBeLessThan(at('Agency Staff'));
-    expect(at('Agency Staff')).toBeLessThan(at('Sales'));
-    expect(at('Sales')).toBeLessThan(at('Closer'));
+    expect(at('Agency Staff')).toBeLessThan(at('Closer'));
+  });
+
+  it('Sales sits straight after Customer (owner, 2026-10-27)', () => {
+    // It used to sit between Agency Staff and Closer, eleven columns from the visitor's name.
+    const head = page.slice(page.indexOf('<TableHead>'), page.indexOf('</TableHead>'));
+    const at = (label: string) => head.indexOf(`>${label}<`);
+    expect(at('Customer')).toBeLessThan(at('Sales'));
+    expect(at('Sales')).toBeLessThan(at('Type'));
   });
 
   it('fifteen named columns now, plus the actions cell', () => {
@@ -75,12 +82,23 @@ describe('the four columns are on every surface', () => {
   it('the PDF head and body stay in step', () => {
     const head = pdf.slice(pdf.indexOf('head: ['), pdf.indexOf('body:'));
     const body = pdf.slice(pdf.indexOf('body:'), pdf.indexOf('margin:'));
-    const order = ['Next Plan Date', 'Next Plan Status', 'Agency', 'Agency Staff', 'Sales', 'Closer'];
-    const bodyOrder = ['r.nextPlanDate', 'r.nextPlanStatus', 'r.agency', 'r.agencyStaff', 'r.sales', 'r.closer'];
+    const order = ['Next Plan Date', 'Next Plan Status', 'Agency', 'Agency Staff', 'Closer'];
+    const bodyOrder = ['r.nextPlanDate', 'r.nextPlanStatus', 'r.agency', 'r.agencyStaff', 'r.closer'];
     for (let i = 1; i < order.length; i++) {
       expect(head.indexOf(order[i - 1])).toBeLessThan(head.indexOf(order[i]));
       expect(body.indexOf(bodyOrder[i - 1])).toBeLessThan(body.indexOf(bodyOrder[i]));
     }
+  });
+
+  it('the PDF puts Sales after Customer too, so the printout matches the screen', () => {
+    // one order for one report: a printout column-shifted against the page is read as a different
+    // report, and the widths have to move with the column or Sales inherits Type's width
+    const head = pdf.slice(pdf.indexOf('head: ['), pdf.indexOf('body:'));
+    const body = pdf.slice(pdf.indexOf('body:'), pdf.indexOf('margin:'));
+    expect(head.indexOf("'Customer'")).toBeLessThan(head.indexOf("'Sales'"));
+    expect(head.indexOf("'Sales'")).toBeLessThan(head.indexOf("'Type'"));
+    expect(body.indexOf('r.customer')).toBeLessThan(body.indexOf('r.sales'));
+    expect(body.indexOf('r.sales')).toBeLessThan(body.indexOf('r.type'));
   });
 
   it('the PDF still fits the page and still colours the right column', () => {
