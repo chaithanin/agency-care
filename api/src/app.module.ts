@@ -110,6 +110,7 @@ import { BookingIntegrationModule } from './integrations/booking/booking-integra
 import { TagModule } from './tag/tag.module';
 import { ChatModule } from './chat/chat.module';
 import { AssistantModule } from './assistant/assistant.module';
+import { MarketingReportModule } from './marketing-report/marketing-report.module';
 
 @Module({
   imports: [
@@ -224,6 +225,7 @@ import { AssistantModule } from './assistant/assistant.module';
     CallingModule,
     SearchModule,
     AssistantModule,
+    MarketingReportModule,
     SocialModule,
     AgencyLocationModule,
     InsightsModule,

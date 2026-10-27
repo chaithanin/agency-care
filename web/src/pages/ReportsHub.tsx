@@ -4,6 +4,7 @@ import KpiPage from './KpiPage';
 import Crm360FlowPage from './Crm360FlowPage';
 import OmnichannelOverviewPage from './OmnichannelOverviewPage';
 import SaleStatusPage from './SaleStatusPage';
+import MarketingReportPage from './MarketingReportPage';
 import { featureOn, useAuth } from '../auth/AuthContext';
 
 // Combines Reports + KPI + CRM 360° into one page
@@ -16,6 +17,10 @@ export default function ReportsHub() {
     // Sale Status (owner, 2026-10-26): agencies per salesperson, and what each has booked —
     // CTN, Deal and Mango side by side, with the disagreements flagged.
     { key: 'sale-status', label: 'Sale Status', render: () => <SaleStatusPage /> },
+    // Marketing Report (owner, 2026-10-27): the GTG Ads Pulse dashboard, rebuilt here. Meta ad
+    // spend and the enquiries it bought. The figures are a committed snapshot and the page says so
+    // — see api/src/marketing-report/marketing-report.service.ts for what making them live needs.
+    { key: 'marketing', label: 'Marketing Report', render: () => <MarketingReportPage /> },
   ];
   // Omnichannel Overview goes dark with respond.io (owner, 2026-10-26): its message volumes come
   // from respond.io's mirror tables. It also carries our OWN LINE and broadcast figures, which are
