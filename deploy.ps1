@@ -169,7 +169,7 @@ $ENV_VARS += ",GEMINI_MODEL=gemini-3.8-flash"
 # and deploy. While it is off the server 404s every /assistant route, so the feature is not
 # discoverable rather than visible-and-refusing, and the tab on /ai-center shows its error state.
 # First release is administrators only - that is the @Roles line on the controller, not this switch.
-$ENV_VARS += ",ASSISTANT_ENABLED=false"
+$ENV_VARS += ",ASSISTANT_ENABLED=true"
 
 if ($RunMigrationJob) {
   $ENV_VARS += ",MIGRATIONS_ON_BOOT=false"
