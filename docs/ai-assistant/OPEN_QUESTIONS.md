@@ -2,6 +2,8 @@
 
 **Phase 1 deliverable.** Part 1 is settled and should not be re-asked. Part 2 is what still needs an answer, each with what it costs to guess wrong — because that is what decides whether a question is worth the owner's time or should just be decided by whoever is building.
 
+> **§A was answered on 2026-10-27 — all five, each with conditions.** The decisions and their conditions are in `DECISIONS.md`, which is the authority; §A below is kept as the record of what was asked and why. **Still open: §B (facts to check), §C (engineering choices), and three items listed at the end of `DECISIONS.md`** — corpus-document retention, who the named reviewer is per screen, and the two Cloud SQL findings (no maintenance window, deletion protection off) that came out of verifying the backups.
+
 ## Part 1 — Decided 2026-10-26, on the record
 
 | # | Question | Decision | Why it was asked |

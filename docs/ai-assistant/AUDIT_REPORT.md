@@ -21,6 +21,10 @@
 | `IMPLEMENTATION_PLAN.md` | The order of work and the gate on each step |
 | `ACCEPTANCE_CRITERIA.md` | What "done" means, as numbers |
 | `OPEN_QUESTIONS.md` | What is decided, what is not, and the cost of guessing |
+| `DECISIONS.md` | **Added 2026-10-27.** The owner's five decisions and the conditions on each. Where it conflicts with an earlier document, it wins |
+| `CHANGE_SURFACE.md` | **Added 2026-10-27.** Every file that would be touched, with line numbers, and what is deliberately not touched |
+| `TEST_PLAN.md` | **Added 2026-10-27.** What is tested, how each test can fail, who runs it, and which guards must be verified by breaking them |
+| `RISK_REGISTER.md` | **Added 2026-10-27.** Twenty-two risks; eleven have already happened in this project |
 
 ## Evidence labels
 

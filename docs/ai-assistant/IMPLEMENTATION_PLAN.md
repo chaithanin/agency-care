@@ -1,6 +1,8 @@
 # Implementation Plan
 
-**Phase 1 deliverable.** No step below has been started except step 0. Each step names who acts and what gates it.
+**Phase 1 deliverable.** No step below has been started except steps 0 and 1. Each step names who acts and what gates it.
+
+**Updated 2026-10-27** against the owner's decisions. The decisions themselves, with the conditions attached to each, are in `DECISIONS.md` — that file is the authority and this one is the sequence. Three companion documents were added at the owner's request and are referenced from the steps below: `CHANGE_SURFACE.md` (what would be touched, file by file), `TEST_PLAN.md` (what is tested and how each test can fail), `RISK_REGISTER.md` (twenty-two risks, eleven of which have already happened here).
 
 ## How to read this
 
@@ -16,15 +18,20 @@ The unit of work is one pull request per step. The owner merges every pull reque
 
 It has **no effect on the running service.** It starts working on the next pull request.
 
-## Step 1 — These documents, reviewed ⬅ you are here
+## Step 1 — These documents, reviewed ✅ done
 
-**Owner acts.** Read the eight documents and say which findings are accepted and which are wrong. Three in particular change the plan if the owner disagrees:
+**Status: the owner answered all five questions on 2026-10-27, each with conditions.** Recorded in `DECISIONS.md`.
 
-- The corpus is half unusable and 33 core screens have no description (`FEATURE_INVENTORY.md` §3, `KNOWLEDGE_SOURCE_INVENTORY.md` §2.1).
-- The platform is one instance with 512 MiB (`AUDIT_REPORT.md` §3), which is what forces out-of-band ingestion.
-- The model the application defaults to is end-of-life on Vertex (`AUDIT_REPORT.md` §5).
+The five decisions in one line each: enable `pgvector` on the current tier without resizing, after verifying backup and recovery · administrators first, internal employees by role after testing, external accounts never without a separate corpus · questions kept 90 days, access restricted, deletion designed, personal data reduced · administrators upload, the owner approves anything about commission, pricing or approval limits, and a draft never answers in production · all 33 descriptions drafted from the real UI, checked by a person, with ratchet tests against regression.
 
-**Gate:** nothing after this starts without it.
+Four things the owner's conditions changed in this plan, rather than merely confirming:
+
+- **Step 4 is no longer a resize.** It is enable-then-measure, and the measurement decides. Backup and recovery were verified while writing `DECISIONS.md`: daily backups, 7 retained, point-in-time recovery over a week. Two unrelated findings came out of that check and need their own decision — no maintenance window is configured, and deletion protection is off (`RISK_REGISTER.md` R-02, R-03).
+- **Step 5 carries A4's five document states** and the approval columns, not a single `published` boolean.
+- **Step 7's audience filter is a `WHERE` clause**, because the owner ruled out post-retrieval filtering by name.
+- **Step 11's rollout is three stages, not two**, and external accounts are excluded by construction rather than by configuration.
+
+**Gate:** passed.
 
 ## Step 2 — Pin the model id
 
@@ -38,37 +45,61 @@ This is worth doing whether or not the assistant is ever built: three existing f
 
 **No assistant code. Pure documentation, and it improves the human manuals too.**
 
-Each of the 33 destinations in `FEATURE_INVENTORY.md` §3 gets a description in `docs/build-module-reference.js`, derived from what the page actually states on screen and checked by a person. Then the two coverage ratchets from `FEATURE_INVENTORY.md` §6: the description count can only go up, and API spec coverage can only go up.
+Each of the 33 destinations in `FEATURE_INVENTORY.md` §3 gets a description in `docs/build-module-reference.js`, **drafted by the developer from the real UI and real system behaviour, then checked by an administrator or the responsible owner before publication** (A5). Covering Home, Dashboard, My Day, Visits, Agencies, Approvals, Employees, Settings and the rest.
 
-Why before the assistant and not after: this is the single biggest determinant of whether answers are any good, it is reversible, it has no runtime risk, and if the assistant is never built the work is still worth having. It is also the step most likely to be skipped as boring, which is exactly why it has a number.
+Then the two coverage ratchets from `FEATURE_INVENTORY.md` §6: the description count can only go up, and API spec coverage can only go up from its measured 56.5%. Note what they deliberately do not do — they never force the count up, only forbid it going down. A ratchet demanding 100% would be switched off within a week.
 
-**Gate:** the ratchet tests pass and the generated file is unchanged by running the generator.
+Why before the assistant and not after: this is the single biggest determinant of whether answers are any good, it is reversible, it has no runtime risk, and if the assistant is never built the work is still worth having.
 
-## Step 4 — Decide the database capacity question
+**It is also scored as the highest-likelihood risk in the whole register** (`RISK_REGISTER.md` R-18), because every other risk there is held by a test or a switch and this one is held only by a decision to do dull work. This project has a named pattern for notes claiming something was not done that turned out to be wrong six times — and the mirror of it is work that is assumed done because a plan listed it.
 
-**Owner acts. This one restarts the database.**
+**Gate:** the ratchet tests pass, verified by adding a destination with no description and watching the test fail; and the generated file is unchanged by running the generator.
 
-`pgvector` needs `CREATE EXTENSION vector` and index memory on an instance that is `db-g1-small`, 1.7 GB, **ZONAL** — no high availability, so a resize restarts the only instance there is (`AUDIT_REPORT.md` §1.1).
+## Step 4 — Enable the extension, then measure ⬅ you are here
 
-Two things make this a decision rather than a task:
+**Decided (A1): enable `vector` on the existing `db-g1-small`. Do not resize. Owner names the window.**
 
-1. **A restart is a visible outage.** This project has had a 33-minute one from a database change (2026-09-19), and Cloud Run reads secrets only at instance start, which is what turned a short restart into a long one. The window must be chosen deliberately.
-2. **The resize may not be needed yet.** The corpus is ~106,000 tokens (`AUDIT_REPORT.md` §6). An index over a corpus that small is not what strains a 1.7 GB instance. The honest recommendation is: **enable the extension on the current tier, measure, and resize only if measurement says so.** Resizing first is paying for an outage against a guess.
+### Condition 1 is already answered
 
-**Gate:** the owner names the window. Nothing touches the instance before that.
+Backup and recovery were verified on 2026-10-27 (**verified-live**, full table in `DECISIONS.md` A1): backups enabled at 06:00, **7 retained**, **point-in-time recovery on**, transaction logs retained 7 days in Cloud Storage, disk auto-resize on. Recovery is in better shape than the earlier documents assumed.
+
+**But the backup is not the rollback for this change, and it would be dangerous to say it was.** Restoring a backup to undo `CREATE EXTENSION vector` would discard every booking, visit and message written since the restore point. The rollback is `DROP EXTENSION vector` — local, immediate, touching nothing else. The backup covers a *different* risk: an unrelated failure inside the window.
+
+### What this step actually costs — corrected
+
+**`CREATE EXTENSION` should not restart the instance.** It loads a shared library into the session and registers the type and operators in the catalogue; a restart would be needed only to change `shared_preload_libraries`, which `pgvector` does not require. That is **reported** from PostgreSQL and Cloud SQL documentation and **unverified on this instance** — which is precisely why the window is still asked for. The first run is not the moment to discover an exception.
+
+So the earlier ordering was more pessimistic than the facts warrant: the *resize* restarts the instance; the *extension* should not. The resize is what A1 removed from this step.
+
+### The maintenance plan, as asked
+
+Run as `TEST_PLAN.md` §7, in order, each result recorded before the next: confirm instance state matches `DECISIONS.md` → confirm the latest backup succeeded → `CREATE EXTENSION IF NOT EXISTS vector` → 401 probe to prove the app still serves → create the three tables and see the readiness line → ingest the corpus recording wall time, peak memory and connection count → measure p50/p95 → re-measure ordinary request latency against the baseline → **only then** decide on a resize.
+
+Abort and report at any failure. Do not retry blind.
+
+### What the owner still has to decide, separately
+
+Both found while verifying the backups, both unrelated to this project, both one command (`RISK_REGISTER.md` R-02, R-03):
+
+- **No maintenance window is configured**, and a newer maintenance version is already available — so Google can restart the only instance there is, in working hours, whether or not this project proceeds. This is the largest database risk found while preparing the plan.
+- **Deletion protection is off** on the instance holding all production data.
+
+**Gate:** the owner names the window, and is told before and after, per A1's fourth condition.
 
 ## Step 5 — Schema and storage
 
 Branch. One migration-by-`onModuleInit` addition in the repository's existing style (inline SQL in `prisma.service.ts`, each logging `… ready`):
 
-- `assistant_documents` — title, source tier, audience roles, status (`pending` / `ready` / `failed`), review date, uploader, storage path, failure reason.
-- `assistant_chunks` — document id, ordinal, text, `Unsupported("vector(N)")` embedding, token count.
-- `assistant_questions` — user, question, chunk ids used, token counts, latency, cost, timestamp.
-- `knowledge_document` added to `ATTACHABLE`.
+Full column lists in `CHANGE_SURFACE.md` §4. The shape the owner's conditions forced:
+
+- `assistant_documents` — carries **A4's five states** (`draft` / `pending_approval` / `approved` / `published` / `archived`), not a `published` boolean, plus `version`, `created_by`, `approved_by`, `approved_at`, `published_at`, `review_due`, and **`requires_owner_approval`** set by a rules function that detects commission, pricing and approval-limit content. The gate is a column, not a habit.
+- `assistant_chunks` — document id, ordinal, text, `vector(N)` embedding, token count. **N is pinned and recorded**, because changing the embedding model changes the dimension and silently invalidates every stored vector.
+- `assistant_questions` — `question_text` **nullable**, so A3's switch to stop storing text at all is real rather than cosmetic, plus `question_redacted`, the metrics, and `asked_at` driving the 90-day sweep.
+- `knowledge_document` added to `ATTACHABLE` (`api/src/attachments/attachments.rules.ts:20`).
 
 Prisma 5.20 cannot model a `vector` column, so the similarity query is raw SQL confined to `RetrievalService` and nowhere else (`ARCHITECTURE_PROPOSAL.md` §5).
 
-**Gate:** the migration is idempotent (`IF NOT EXISTS`) and logs its readiness line, like every other migration here.
+**Gate:** the migration is idempotent (`IF NOT EXISTS`) and logs its readiness line, like the 111 already in that one file. A failed `CREATE EXTENSION` must log plainly and leave the rest of startup alone — it must not stop the application serving the other 205 models.
 
 ## Step 6 — Ingestion, out of band
 
@@ -84,23 +115,39 @@ Three things that have bitten this project before and must be built in from the 
 
 ## Step 7 — Retrieval and the answer path
 
-`RetrievalService`, `AssistantService`, the prompt assembly and refusal logic in `assistant.rules.ts`, streaming, and the usage record. Role and publication filtering in the `WHERE` clause, not after.
+`RetrievalService`, `AssistantService`, the prompt assembly and refusal logic in `assistant.rules.ts`, streaming, and the usage record.
 
-**Gate:** tests 1–4 and 9 from `SECURITY_GAP_ANALYSIS.md` §7. Test 1 — the assistant module imports nothing from any business module — is the one that makes Stage A's central claim enforceable instead of aspirational.
+**Audience and publication live in the `WHERE` clause, and this is now a requirement rather than a preference** — the owner ruled out post-retrieval filtering by name (A2), and this project has already had the bug it protects against: an external account could read any visit plan through a route that filtered its output but not its query (PR #93).
+
+```sql
+WHERE d.status = 'published' AND $1 = ANY(d.audience_roles)
+```
+
+**Gate:** `TEST_PLAN.md` §2, §3.2–3.3 and §4.4–4.5. §2 — the assistant module imports nothing from any business module — is the one that makes Stage A's central claim enforceable instead of aspirational, and it is trusted only after `DealsService` has been imported deliberately and the test watched failing.
 
 ## Step 8 — UI
 
-One line in the `/ai-center` tab registry (`web/src/pages/AiHub.tsx:13`) plus `AssistantPage`, built from the shared UI toolkit so it inherits the existing loading, error, and empty states. Admin corpus screen for upload, status, re-index, delete, and what is past its review date. External roles get 404, not a hidden menu item.
+One entry in the `/ai-center` tab registry (`web/src/pages/AiHub.tsx:11`, which already carries five tabs) plus `AssistantPage`, built from the shared UI toolkit so it inherits the existing loading, error and empty states. **No new route and no new menu entry** — `/ai-center` is already routed at `web/src/App.tsx:279`.
 
-**Gate:** the flag off means the tab is absent and the routes 404.
+A second tab is the admin corpus screen: upload, the five states, approve, re-index, delete, what is past its review date, and **failed ingestions with their reason on screen**. That last one is explicit because this project wrote to a `dead_letter` table for months that nothing read.
 
-## Step 9 — Cost tracking
+Three existing pieces are reused rather than built (`CHANGE_SURFACE.md` §5): `InternalOnlyGuard` for A2's external exclusion — one-directional, refuses only, so adding it cannot widen anyone's access; `featureFlags()` on `/auth/me`, so the web never has to guess what is switched off; and `@Throttle` over the existing global limiter for A3's per-user ceiling.
 
-**The owner required this before go-live, and it is its own step so it cannot be absorbed into another.**
+**Gate:** flag off means the tab is absent and the routes 404 (`TEST_PLAN.md` §4.8).
 
-Per-question token and cost recording, a daily total, a ceiling that refuses with a plain message and alerts, and a per-user rate limit separate from the global 100/min/IP.
+## Step 9 — Cost tracking and question retention
 
-**Gate:** the ceiling demonstrably refuses in a test, and a day's figure is visible somewhere a person looks.
+**Both were made conditions of go-live, so this is its own step and cannot be absorbed into another.**
+
+**Cost:** per-question token and cost recording, a daily total, a ceiling that refuses with a plain message and alerts, and a per-user limit via `@Throttle` over the existing global 100/min/IP. The ceiling exists for the denial of service against everyone else's page loads on this single instance — not for the bill, which is measured at roughly $6–29 a month.
+
+**Retention (A3):** a 90-day sweep, wrapped in `@CatchCron`, using `day-range.ts` for the boundary so the 90th day is not lost or kept by accident, and **logging the count it deleted, including zero.** That last clause is not decoration: a scheduled job here failed silently for five nights, and another sent 0 notifications every morning for weeks while reading the wrong table.
+
+Also: admin-only read access to the log, masking of the detectable shapes (digit runs, e-mail addresses, phone numbers, deal and agency codes), and a switch that stops storing question text altogether while keeping the metrics.
+
+**The limit of the masking, stated rather than buried:** pattern matching cannot reliably find a customer *name* in free text. What is claimed is that detectable shapes are masked, that nothing is joined into a report, that the sweep deletes, and that the text can be switched off entirely. A name-detector is not claimed, because one that worked would be a different kind of product.
+
+**Gate:** the ceiling demonstrably refuses in a test; the sweep's deletion is proven by test (`TEST_PLAN.md` §5); a day's figure is visible somewhere a person actually looks.
 
 ## Step 10 — Evaluation
 
@@ -122,7 +169,16 @@ The project's deploy discipline, unchanged:
 8. **Owner orders the cutover.** Pinned: `--to-revisions REV=100 --remove-tags canary`. Never `--to-latest`.
 9. Record the rollback revision before cutting over.
 
-Then: flag off at first. On for administrators. On for internal employees. External roles never, without a separate decision.
+### Rollout, as the owner set it (A2)
+
+| Stage | Who | Condition to move on |
+|---|---|---|
+| 0 | Nobody — flag off | Routes 404, tab absent, proven by test |
+| 1 | `super_admin`, `admin`, `manager` | All twenty gates in `ACCEPTANCE_CRITERIA.md` §1, and real use by administrators |
+| 2 | Internal employees by role and permission | Owner widens it explicitly. The seven remaining roles are 403 until then |
+| — | **`agency_user` and any external account: not permitted** | Would need a separate decision **and a separate corpus, retrieval scope and access control** — not the internal corpus with results filtered afterwards |
+
+The external row is not a configuration setting. `InternalOnlyGuard` refuses those accounts at the controller, and `TEST_PLAN.md` §4.3 is verified by removing the guard and watching the test fail.
 
 ## Not in this plan
 
