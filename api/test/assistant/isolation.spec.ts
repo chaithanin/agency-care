@@ -98,6 +98,34 @@ describe('who can reach it', () => {
   });
 });
 
+describe('where an employee finds it', () => {
+  const chat = fs.readFileSync(repo('web', 'src', 'pages', 'ChatPage.tsx'), 'utf8');
+  const hub = fs.readFileSync(repo('web', 'src', 'pages', 'AiHub.tsx'), 'utf8');
+
+  it('in Employee Chat, where people already go to ask a colleague', () => {
+    // owner, 2026-10-27: "ย้ายไปที่ employee chat และทำช่องไว้ข้างบนด้วย"
+    expect(chat).toMatch(/import AssistantPanel from '\.\.\/components\/AssistantPanel'/);
+    expect(chat).toMatch(/<AssistantPanel initialQuestion=\{aiAsked\}/);
+  });
+
+  it('with the box at the TOP of the page, above both panes', () => {
+    const topBar = chat.indexOf('Ask AI about your work');
+    const panes = chat.indexOf("flex: 1, minHeight: 0, display: 'flex', gap: 2");
+    expect(topBar).toBeGreaterThan(-1);
+    expect(panes).toBeGreaterThan(-1);
+    expect(topBar).toBeLessThan(panes);
+  });
+
+  it('and opening a conversation puts it away', () => {
+    // otherwise it sits on top of the person you just chose, and the click looks ignored
+    expect(chat).toMatch(/if \(selectedId\) setAiAsked\(null\)/);
+  });
+
+  it('it is no longer a tab on AI Center — it moved, it was not copied', () => {
+    expect(hub).not.toMatch(/Assistant/);
+  });
+});
+
 describe('it says what it did, including when it worked', () => {
   const svc = fs.readFileSync(path.join(DIR, 'assistant.service.ts'), 'utf8');
 

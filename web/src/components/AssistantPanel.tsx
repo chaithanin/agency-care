@@ -10,6 +10,10 @@ import { api, errMsg } from '../api/client';
 /**
  * Ask the assistant — a chat that helps employees use the application (owner, 2026-10-27).
  *
+ * Lives inside Employee Chat, where people already go to ask a colleague ("ย้ายไปที่ employee chat").
+ * Opened by the Ask-AI box at the top of that page, and it fills the conversation pane, so asking
+ * the assistant looks and works like asking a person.
+ *
  * It answers from a reference generated out of the application's own menu, so it cannot describe a
  * screen that does not exist. It has no access to customer, deal, agency or employee data: a
  * question asking for a figure or a name is refused with the screen where the person can look it
@@ -44,7 +48,11 @@ const pathsIn = (s: string) => [...new Set(
   [...s.matchAll(/(?:^|[\s(])(\/[a-z0-9/?=&_-]{2,})/gi)].map((m) => m[1].replace(/[.,)]$/, '')),
 )];
 
-export default function AssistantPage() {
+export default function AssistantPanel({ initialQuestion, onClose }: {
+  /** Asked once on mount — the question typed in the bar at the top of Employee Chat. */
+  initialQuestion?: string;
+  onClose?: () => void;
+}) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
@@ -52,6 +60,16 @@ export default function AssistantPage() {
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [turns, busy]);
+
+  // The question typed in the bar at the top of Employee Chat, asked once. `asked` guards a
+  // double-ask in React's development double-render, which would cost two model calls.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!initialQuestion || asked.current) return;
+    asked.current = true;
+    void ask(initialQuestion);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuestion]);
 
   const ask = async (question: string) => {
     const text = question.trim();
@@ -77,6 +95,8 @@ export default function AssistantPage() {
       <Stack direction="row" alignItems="center" spacing={1} mb={0.5}>
         <SmartToyRoundedIcon color="primary" />
         <Typography variant="h6" fontWeight={700}>Ask the assistant</Typography>
+        <Box flexGrow={1} />
+        {onClose && <Button size="small" onClick={onClose}>Back to chat</Button>}
       </Stack>
       <Typography variant="body2" color="text.secondary" mb={2}>
         <b>Work questions only.</b> It knows how this application works — every screen, who can reach

@@ -10,6 +10,7 @@ import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded';
 import PersonRemoveRoundedIcon from '@mui/icons-material/PersonRemoveRounded';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import SmartToyRoundedIcon from '@mui/icons-material/SmartToyRounded';
 import AddCommentRoundedIcon from '@mui/icons-material/AddCommentRounded';
 import AttachFileRoundedIcon from '@mui/icons-material/AttachFileRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
@@ -19,6 +20,7 @@ import GroupAddRoundedIcon from '@mui/icons-material/GroupAddRounded';
 import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import NotificationsOffRoundedIcon from '@mui/icons-material/NotificationsOffRounded';
 import { api, errMsg } from '../api/client';
+import AssistantPanel from '../components/AssistantPanel';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
 import { useAuth } from '../auth/AuthContext';
@@ -417,8 +419,35 @@ export default function ChatPage() {
     </Box>
   );
 
+  // The assistant takes over the conversation pane while it is open; picking a person closes it.
+  const [aiQuery, setAiQuery] = useState('');
+  const [aiAsked, setAiAsked] = useState<string | null>(null);
+  const openAi = (q: string) => { const t = q.trim(); if (t) { setAiAsked(t); setAiQuery(''); } };
+  // Opening a conversation puts the assistant away. Without this it would sit on top of the person
+  // you just chose, which looks like the click did nothing.
+  useEffect(() => { if (selectedId) setAiAsked(null); }, [selectedId]);
+
   return (
-    <Box sx={{ height: { xs: 'calc(100dvh - 120px)', md: 'calc(100dvh - 145px)' }, minHeight: 520, display: 'flex', gap: 2, overflow: 'hidden' }}>
+    <Box sx={{ height: { xs: 'calc(100dvh - 120px)', md: 'calc(100dvh - 145px)' }, minHeight: 520, display: 'flex', flexDirection: 'column', gap: 1.5, overflow: 'hidden' }}>
+      {/* Ask AI, at the top of the page (owner, 2026-10-27: "ทำช่องไว้ข้างบนด้วยเพื่อใช้งาน AI").
+          It sits above both panes because it is not a conversation with one person - it is the one
+          thing you can always ask, whoever you happen to have open. Asking opens the assistant in
+          the conversation pane, so it behaves like every other thread on this page. */}
+      <Paper variant="outlined" sx={{ p: 1, borderRadius: 3, flexShrink: 0 }}>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <SmartToyRoundedIcon color="primary" sx={{ ml: 0.5 }} />
+          <TextField
+            fullWidth size="small" value={aiQuery}
+            placeholder="Ask AI about your work — how a screen works, where to find something"
+            inputProps={{ maxLength: 500 }}
+            onChange={(e) => setAiQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && aiQuery.trim()) { e.preventDefault(); openAi(aiQuery); } }}
+          />
+          <Button variant="contained" disabled={!aiQuery.trim()} onClick={() => openAi(aiQuery)}>Ask AI</Button>
+        </Stack>
+      </Paper>
+
+    <Box sx={{ flex: 1, minHeight: 0, display: 'flex', gap: 2, overflow: 'hidden' }}>
       <Paper variant="outlined" sx={{ width: { xs: selectedId ? 0 : '100%', md: 330 }, flexShrink: 0, display: { xs: selectedId ? 'none' : 'flex', md: 'flex' }, flexDirection: 'column', overflow: 'hidden', borderRadius: 3 }}>
         <Box sx={{ p: 2 }}>
           <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
@@ -528,7 +557,12 @@ export default function ChatPage() {
 
       {/* On a phone this pane only exists once a conversation is open — otherwise it took the
           width and showed nothing, which is how the contact list vanished on mobile. */}
-      <Paper variant="outlined" sx={{ flex: 1, minWidth: 0, display: { xs: selectedId ? 'flex' : 'none', md: 'flex' }, flexDirection: 'column', borderRadius: 3, overflow: 'hidden' }}>
+      <Paper variant="outlined" sx={{ flex: 1, minWidth: 0, display: { xs: (selectedId || aiAsked) ? 'flex' : 'none', md: 'flex' }, flexDirection: 'column', borderRadius: 3, overflow: 'hidden' }}>
+        {aiAsked ? (
+          <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: { xs: 2, sm: 3 } }}>
+            <AssistantPanel initialQuestion={aiAsked} onClose={() => setAiAsked(null)} />
+          </Box>
+        ) : (<>
         {active ? <>
           <Stack direction="row" alignItems="center" spacing={1.5} sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
             <IconButton sx={{ display: { xs: 'inline-flex', md: 'none' } }} onClick={() => { setSelectedId(null); navigate('/chat'); }}><ArrowBackRoundedIcon /></IconButton>
@@ -639,6 +673,7 @@ export default function ChatPage() {
            */
           <Box sx={{ display: { xs: 'none', md: 'flex' }, flex: 1, minWidth: 0 }}>{contactList}</Box>
         )}
+        </>)}
       </Paper>
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ position: 'fixed', bottom: 24, right: 24, zIndex: 1500 }}>{error}</Alert>}
 
@@ -716,6 +751,7 @@ export default function ChatPage() {
           </List>
         </>}
       </Drawer>
+    </Box>
     </Box>
   );
 }
