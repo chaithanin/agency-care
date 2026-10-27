@@ -127,13 +127,16 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
                     {!!r.photoCount && <Typography variant="caption" color="text.disabled">📷 {r.photoCount}</Typography>}
                   </Stack>
                 </Stack>
-                {(r.discussionTopics?.length || r.result || r.nextVisitDate) && (
+                {(r.discussionTopics?.length || r.note || r.result || r.nextVisitDate) && (
                   <Box sx={{ mt: 0.75 }}>
-                    {r.discussionTopics && r.discussionTopics.length > 0 && (
+                    {r.discussionTopics && r.discussionTopics.length > 0 ? (
                       <Stack direction="row" gap={0.5} flexWrap="wrap" sx={{ mb: 0.5 }}>
                         {r.discussionTopics.map((d) => <Chip key={d} size="small" label={d} sx={{ height: 20 }} />)}
                       </Stack>
-                    )}
+                    ) : r.note ? (
+                      // same reason as the detail panel below: the typed topics live in `note`
+                      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.25 }}>{r.note}</Typography>
+                    ) : null}
                     {r.result && <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.25 }}>Result: {r.result}</Typography>}
                     {r.nextVisitDate && <Typography variant="caption" color="text.secondary" display="block">Next appointment: {fmtDate(r.nextVisitDate)}</Typography>}
                   </Box>
@@ -181,8 +184,15 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
                 <Grid item xs={6}><Field label="Agency" value={sel.agencyName ? `${sel.agencyName}${sel.agencyCode ? ` (${sel.agencyCode})` : ''}` : (sel.newAgencyName ?? null)} /></Grid>
                 <Grid item xs={6}><Field label="Location" value={[sel.location, sel.locationDetail].filter(Boolean).join(' · ')} /></Grid>
                 <Grid item xs={12}><Field label="Purpose of Visit" value={purposeLabel(sel.purpose)} /></Grid>
-                <Grid item xs={12}><Field label="Discussion Topics" value={sel.discussionTopics?.join(', ')} /></Grid>
-                <Grid item xs={12}><Field label="Notes" value={sel.note} /></Grid>
+                {/* The dialog's own "Discussion Topics" box is stored in `note` — the column called
+                    `discussionTopics` is only ever written by the older Visit Records form. Reading
+                    the column alone left this field permanently blank for everything typed on
+                    My Day or /plans, while the text sat under "Notes" where nobody looked for it
+                    (owner, 2026-10-27). Three other readers already fall back to `note`; this was
+                    the one that did not. Exactly one of the two rows shows `note`, so nothing is
+                    duplicated and nothing is lost on legacy rows that really do have both. */}
+                <Grid item xs={12}><Field label="Discussion Topics" value={sel.discussionTopics?.length ? sel.discussionTopics.join(', ') : sel.note} /></Grid>
+                <Grid item xs={12}><Field label="Notes" value={sel.discussionTopics?.length ? sel.note : null} /></Grid>
                 <Grid item xs={12}><Field label="Result" value={sel.result} /></Grid>
                 <Grid item xs={6}><Field label="Interested Project" value={sel.interestedProjects?.join(', ')} /></Grid>
                 <Grid item xs={6}><Field label="Interested Quota" value={sel.interestedQuota} /></Grid>
