@@ -143,15 +143,19 @@ describe('the three-day grace, measured from when it started being incomplete', 
     expect(nudgeDue(undefined, now)).toBe(false);
   });
 
-  it('not due before three days', () => {
+  it('not due before the grace period is up', () => {
     expect(nudgeDue(daysAgo(0), now)).toBe(false);
     expect(nudgeDue(daysAgo(1), now)).toBe(false);
-    expect(nudgeDue(daysAgo(2.9), now)).toBe(false);
+    expect(nudgeDue(daysAgo(13.9), now)).toBe(false);
   });
 
-  it('due at exactly three days, and after', () => {
-    expect(nudgeDue(daysAgo(3), now)).toBe(true);
+  it('due at exactly the grace length, and after', () => {
+    expect(nudgeDue(daysAgo(14), now)).toBe(true);
     expect(nudgeDue(daysAgo(30), now)).toBe(true);
+  });
+
+  it('and an explicit shorter grace still works, for when the backlog is cleared', () => {
+    expect(nudgeDue(daysAgo(3), now, 3)).toBe(true);
   });
 
   it('a stamp in the future is not due — a clock skew must not chase anybody', () => {
@@ -163,7 +167,7 @@ describe('the three-day grace, measured from when it started being incomplete', 
   });
 
   it('reads an ISO string as well as a Date, because Prisma hands back either', () => {
-    expect(nudgeDue(daysAgo(4).toISOString(), now)).toBe(true);
+    expect(nudgeDue(daysAgo(15).toISOString(), now)).toBe(true);
   });
 
   it('counts whole days for the message', () => {
@@ -172,7 +176,9 @@ describe('the three-day grace, measured from when it started being incomplete', 
     expect(incompleteDays(daysAgo(0.5), now)).toBe(0);
   });
 
-  it('the grace is three days, as asked', () => {
-    expect(INCOMPLETE_GRACE_DAYS).toBe(3);
+  it('the grace is fourteen days, as asked', () => {
+    // Three days until 2026-10-27, when the owner said to extend it. The number is now tunable
+    // with DEAL_GRACE_DAYS; this is the default, and test/deals/grace-days.spec.ts covers the rest.
+    expect(INCOMPLETE_GRACE_DAYS).toBe(14);
   });
 });

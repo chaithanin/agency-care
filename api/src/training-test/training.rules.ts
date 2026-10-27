@@ -24,7 +24,7 @@ export const OPTIONS_PER_QUESTION = 4;
  * caught this codebase before — so checking only one of them locks a real manager out of their own
  * material. Checking either lets exactly the people the owner named in.
  */
-export const TRAINED_POSITIONS = ['sales', 'closer'] as const;
+export const TRAINED_POSITIONS = ['sales', 'closer', 'online_sale'] as const;
 export const CONTENT_OWNER_POSITIONS = ['agency_support_manager', 'businessman'] as const;
 export const CONTENT_OWNER_ROLES = ['super_admin', 'admin', 'manager'] as const;
 

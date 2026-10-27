@@ -8,7 +8,7 @@ import { NotificationGate } from '../notification-gate/notification-gate.service
 import { PushService } from '../push/push.service';
 import { CatchCron } from '../common/catch-cron';
 import {
-  INCOMPLETE_GRACE_DAYS, incompleteDays, missingDealFields, nudgeBody, nudgeDue, withinNudgeHours,
+  graceDays, incompleteDays, missingDealFields, nudgeBody, nudgeDue, withinNudgeHours,
 } from '../deals/deal-completeness';
 
 @Injectable()
@@ -139,7 +139,7 @@ export class ReminderService {
       // identical to a broken job.
       this.logger.log(
         `Deal info nudge: nothing due at ${hour}:00 — ${toStamp.length} newly incomplete (grace `
-        + `${INCOMPLETE_GRACE_DAYS}d), ${toClear.length} completed, ${deals.length} open deals checked`,
+        + `${graceDays()}d), ${toClear.length} completed, ${deals.length} open deals checked`,
       );
       return;
     }
@@ -152,7 +152,7 @@ export class ReminderService {
     }
 
     for (const [userId, items] of bySeller) {
-      const title = `📝 ${items.length} deal${items.length === 1 ? '' : 's'} incomplete for ${INCOMPLETE_GRACE_DAYS}+ days`;
+      const title = `📝 ${items.length} deal${items.length === 1 ? '' : 's'} incomplete for ${graceDays()}+ days`;
       const body = items.slice(0, 3).map((i) => `${nudgeBody(i.dealName, i.missing)} (${i.days}d)`).join('\n')
         + (items.length > 3 ? `\n… and ${items.length - 3} more` : '');
       await this.inAppCreate({
@@ -164,7 +164,7 @@ export class ReminderService {
     }
     this.logger.log(
       `Deal info nudge: ${bySeller.size} seller(s) reminded at ${hour}:00 about ${due.length} deal(s) `
-      + `past ${INCOMPLETE_GRACE_DAYS}d; ${toStamp.length} newly stamped, ${toClear.length} cleared`,
+      + `past ${graceDays()}d; ${toStamp.length} newly stamped, ${toClear.length} cleared`,
     );
   }
 

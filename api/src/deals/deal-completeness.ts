@@ -131,7 +131,35 @@ export function withinNudgeHours(bangkokHour: number): boolean {
  * prevent. Because the job stamps the column itself, its first run gives the existing backlog three
  * days starting from that run.
  */
-export const INCOMPLETE_GRACE_DAYS = 3;
+export const INCOMPLETE_GRACE_DAYS_DEFAULT = 14;
+
+/**
+ * Extended from 3 to 14 days on the owner's instruction, 2026-10-27 ("ยืด"), and made tunable
+ * without a deploy at the same time.
+ *
+ * **Extending postpones the wave; it does not remove it.** All 541 open deals were stamped by the
+ * job's first run, so they leave the grace period together whatever the number is — 3 days put that
+ * on 29 October, 14 days puts it on 9 November. Every seller with an incomplete deal still gets
+ * hourly reminders from 09:00 to 18:00 on the same day. What the longer window buys is time to fix
+ * the data, which is the only thing that actually prevents the wave.
+ *
+ * `DEAL_GRACE_DAYS` is read at call time rather than at import, so a running instance picks up a
+ * new value on its next hourly run without a restart. Be precise about what that buys, though:
+ * this project deploys with `--set-env-vars`, which REPLACES the whole set, so a value set by hand
+ * with `gcloud run services update` works immediately and is then silently dropped by the next
+ * deploy — the way `GCS_PRIVATE_BUCKET` went missing once. The durable place is `deploy.ps1`.
+ *
+ * A value below 1 or above 365, or anything unparseable, falls back to the default rather than
+ * switching the reminder off by typo.
+ */
+export function graceDays(env: Record<string, string | undefined> = process.env): number {
+  const raw = Number(env.DEAL_GRACE_DAYS);
+  if (!Number.isFinite(raw) || raw < 1 || raw > 365) return INCOMPLETE_GRACE_DAYS_DEFAULT;
+  return Math.floor(raw);
+}
+
+/** @deprecated Read `graceDays()` instead — this is the default, not necessarily what is in force. */
+export const INCOMPLETE_GRACE_DAYS = INCOMPLETE_GRACE_DAYS_DEFAULT;
 
 /**
  * Is this deal's incompleteness old enough to chase?
@@ -144,12 +172,12 @@ export const INCOMPLETE_GRACE_DAYS = 3;
 export function nudgeDue(
   incompleteSince: Date | string | null | undefined,
   now: Date,
-  graceDays: number = INCOMPLETE_GRACE_DAYS,
+  days: number = graceDays(),
 ): boolean {
   if (!incompleteSince) return false;
   const since = new Date(incompleteSince).getTime();
   if (Number.isNaN(since)) return false;
-  return now.getTime() - since >= graceDays * 86_400_000;
+  return now.getTime() - since >= days * 86_400_000;
 }
 
 /** How long it has been incomplete, in whole days, for the message. */
