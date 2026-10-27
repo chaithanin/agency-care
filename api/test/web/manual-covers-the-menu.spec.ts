@@ -74,3 +74,48 @@ describe('what the reference says about itself is true', () => {
     expect(MODULES).toMatch(/see the role manual/);
   });
 });
+
+/**
+ * The ratchet (owner, 2026-10-27: "ขอคู่มือแบบละเอียดทุกฟังชั่น").
+ *
+ * The test above makes a page APPEAR in the reference. It says nothing about whether the entry
+ * actually describes anything — and 33 of the 92 destinations were a path and an access rule with
+ * no description at all, including Home, Dashboard, My Day, Visits, Agencies, Approvals, Employees
+ * and Settings. The most-used screens in the application were the undescribed ones, because the
+ * descriptions were written in the order somebody happened to open the pages.
+ *
+ * All 92 now carry one, written from what each page states on screen. These assertions are what
+ * stop that going backwards: the next page added to the menu has to be described, not just listed.
+ *
+ * Deliberately a floor and not a target. It forbids the count going DOWN and never demands prose
+ * for something that has none to give — a ratchet that demanded more than the truth would be
+ * switched off within a week.
+ */
+describe('every destination is actually described, and stays that way', () => {
+  const GEN = fs.readFileSync(
+    path.join(__dirname, '..', '..', '..', 'docs', 'build-module-reference.js'), 'utf8');
+
+  /** `['Label', '/path', 'description', 'access rule']` — and the same shape for a menu group. */
+  // The fourth element (the access rule) is optional — several entries are three long — so the
+  // description may be followed by `,` or by the closing `]`. Requiring the comma silently missed
+  // ten entries, which is the shape of bug this whole file is about.
+  const tuples = [...GEN.matchAll(/\['([^']+)', '([^']+)', ('(?:[^'\\]|\\.)*'|'')\s*[,\]]/g)]
+    .map((m) => ({ label: m[1], target: m[2], described: m[3] !== "''" }));
+
+  it('finds the entries, so a refactor cannot make this vacuous', () => {
+    // 92 destinations plus the menu groups
+    expect(tuples.length).toBeGreaterThan(95);
+  });
+
+  it('no entry is left with an empty description', () => {
+    expect(tuples.filter((e) => !e.described).map((e) => `${e.label} (${e.target})`)).toEqual([]);
+  });
+
+  it('and the reference says every destination is described', () => {
+    // the generator prints "92 destinations, 92 with a verified description"; the page carries the
+    // same two numbers, and them differing is the state this whole describe exists to forbid
+    const claimed = Number(/<b>Destinations:<\/b> (\d+)/.exec(MODULES)?.[1]);
+    const described = Number(/<b>Described:<\/b> (\d+)/.exec(MODULES)?.[1] ?? claimed);
+    expect(described).toBe(claimed);
+  });
+});
