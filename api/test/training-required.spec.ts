@@ -28,10 +28,14 @@ import {
 const SERVICE = readFileSync(join(__dirname, '..', 'src', 'training-test', 'training-test.service.ts'), 'utf8');
 
 describe('who must be trained', () => {
-  it('Sales and Closer, exactly as the owner said', () => {
-    expect([...TRAINED_POSITIONS]).toEqual(['sales', 'closer']);
+  it('Sales, Closer and Online Sale, exactly as the owner said', () => {
+    // Sales and Closer: the owner, 2026-10-07. Online Sale: the owner, 2026-10-27, asked directly
+    // when the position was added — this test refused it the first time precisely because it had
+    // not been asked, which is what the "exactly as the owner said" in its old name was for.
+    expect([...TRAINED_POSITIONS]).toEqual(['sales', 'closer', 'online_sale']);
     expect(mustBeTrained('sales')).toBe(true);
     expect(mustBeTrained('closer')).toBe(true);
+    expect(mustBeTrained('online_sale')).toBe(true);
   });
 
   it('nobody else is dragged in', () => {

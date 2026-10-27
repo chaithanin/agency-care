@@ -149,6 +149,13 @@ $ENV_VARS = "GCS_BUCKET=$BUCKET,GCS_PRIVATE_BUCKET=$PRIVATE_BUCKET,ANALYTICS_PRO
 # mirror keeps running, so coming back shows a full history rather than a gap.
 $ENV_VARS += ",RESPONDIO_HIDDEN=true"
 
+# How long a deal may sit incomplete before its seller is reminded (owner, 2026-10-27: "yuet" -
+# extend it). Raised from the code's old hard-wired 3 days. It lives HERE for the same reason
+# RESPONDIO_HIDDEN does: --set-env-vars replaces the whole set, so a value set by hand with
+# `gcloud run services update` takes effect at once and is then silently dropped by the next deploy.
+# Change the number here to change it durably.
+$ENV_VARS += ",DEAL_GRACE_DAYS=14"
+
 if ($RunMigrationJob) {
   $ENV_VARS += ",MIGRATIONS_ON_BOOT=false"
   Write-Host ""

@@ -13,7 +13,9 @@
 
 export const TRAINING_OWNER_ROLES = ['super_admin', 'admin', 'manager'];
 export const TRAINING_OWNER_POSITIONS = ['agency_support_manager', 'businessman'];
-export const TRAINING_REQUIRED_POSITIONS = ['sales', 'closer'];
+// Online Sale added 2026-10-27 on the owner's answer. Kept in step with TRAINED_POSITIONS on the
+// server by api/test/web/training-access.spec.ts, which compares the two lists directly.
+export const TRAINING_REQUIRED_POSITIONS = ['sales', 'closer', 'online_sale'];
 
 export interface TrainingActor {
   role?: string | null;

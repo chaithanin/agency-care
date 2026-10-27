@@ -42,12 +42,12 @@ describe('what the position means', () => {
     }
   });
 
-  it('does NOT get the training material, because that list is the owner\'s own', () => {
-    // I added online_sale here first, reasoning that a seller is a seller. Two existing tests
-    // refused it — one of them named "Sales and Closer, exactly as the owner said" — and they are
-    // right: training access was specified separately and the web keeps a matching list. Changing
-    // it is a decision for the owner to make, not a corollary of adding a position.
-    expect([...TRAINED_POSITIONS]).toEqual(['sales', 'closer']);
+  it('gets the training material too (owner, 2026-10-27)', () => {
+    // I added online_sale here on my own reasoning first, and two tests refused it — correctly.
+    // Training access had been specified separately and was the owner's call, not a corollary of
+    // adding a position. Asked directly, the answer was yes. The client keeps a matching list,
+    // held in step by api/test/web/training-access.spec.ts.
+    expect([...TRAINED_POSITIONS]).toEqual(['sales', 'closer', 'online_sale']);
   });
 
   it('the two sets still agree about everyone else', () => {
