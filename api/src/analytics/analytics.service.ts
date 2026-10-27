@@ -1,9 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
-import { GoogleGenAI } from '@google/genai';
 import { PrismaService } from '../prisma/prisma.service';
 import { geminiModel } from '../common/gemini-model';
+import { generate } from '../assistant/gemini-call';
 
 export interface Insight {
   title: string;
@@ -153,32 +153,34 @@ export class AnalyticsService {
     }
   }
 
-  // ---- Gemini — รองรับ 2 โหมด ----
-  // 1) Vertex AI (GEMINI_VERTEX=true) ใช้ ADC + region ของ project → ไม่โดน block ภูมิภาค (เช่น Cloud Run ฮ่องกง)
-  // 2) AI Studio API key (GEMINI_API_KEY) — ใช้นอก GCP / dev
+  /**
+   * Gemini — through the relay where one is configured. `api/src/assistant/gemini-call.ts` explains
+   * why: this service runs in Hong Kong, which the Gemini API refuses outright, so this call had
+   * never once succeeded. The Vertex branch that used to live here claimed to avoid that block and
+   * could not: every Gemini publisher model answers 404 for this project.
+   *
+   * `null` still means "nothing is configured", which the caller turns into a visible insight
+   * rather than an error.
+   */
   private async callGemini(system: string, prompt: string): Promise<Insight[] | null> {
     const model = geminiModel(this.config);
-    let ai: GoogleGenAI;
-    if (this.config.get('GEMINI_VERTEX') === 'true') {
-      ai = new GoogleGenAI({
-        vertexai: true,
-        project: this.config.get<string>('GCP_PROJECT') || this.config.get<string>('GOOGLE_CLOUD_PROJECT'),
-        location: this.config.get<string>('VERTEX_LOCATION') || 'asia-southeast1',
-      });
-    } else {
-      const apiKey = this.config.get<string>('GEMINI_API_KEY');
-      if (!apiKey) return null;
-      ai = new GoogleGenAI({ apiKey });
-    }
-    const res = await ai.models.generateContent({
+    const relayUrl = this.config.get<string>('GEMINI_RELAY_URL');
+    const apiKey = this.config.get<string>('GEMINI_API_KEY');
+    if (!relayUrl && !apiKey) return null;
+
+    const started = Date.now();
+    const text = await generate({
+      relayUrl,
+      apiKey,
       model,
-      contents: `${prompt}\n\nตอบเป็น JSON เท่านั้น รูปแบบ: {"insights":[{"title":"","detail":"","severity":"high|medium|low","recommendation":""}]}`,
-      config: {
-        systemInstruction: system,
-        responseMimeType: 'application/json',
-      },
+      system,
+      json: true,
+      prompt: `${prompt}\n\nตอบเป็น JSON เท่านั้น รูปแบบ: {"insights":[{"title":"","detail":"","severity":"high|medium|low","recommendation":""}]}`,
     });
-    const parsed = JSON.parse(res.text ?? '{"insights":[]}');
+    // Logged on success as well as on failure. Logging only failures is how three features that had
+    // never produced an answer looked exactly like three features nobody used, for thirty days.
+    this.logger.log(`analytics insights ok with ${model} in ${Date.now() - started}ms, ${text.length} chars`);
+    const parsed = JSON.parse(text || '{"insights":[]}');
     return parsed.insights ?? [];
   }
 

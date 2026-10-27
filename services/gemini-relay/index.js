@@ -63,9 +63,14 @@ const server = (await import('node:http')).createServer(async (req, res) => {
     if (!ALLOWED_MODEL.test(model)) return json(res, 400, { error: 'model not allowed' });
     if (typeof body.question !== 'string' || !body.question.trim()) return json(res, 400, { error: 'question required' });
 
+    // `json: true` is the ONE generation setting this relay forwards, because the analytics
+    // feature asks the model for structured output and parses the reply. It is a boolean rather
+    // than a `generationConfig` passed through from the caller: forwarding arbitrary config would
+    // make this a proxy for whatever the Gemini API grows next, which is the thing it is not.
     const payload = {
       contents: [{ role: 'user', parts: [{ text: body.question }] }],
       ...(body.system ? { systemInstruction: { parts: [{ text: String(body.system) }] } } : {}),
+      ...(body.json === true ? { generationConfig: { responseMimeType: 'application/json' } } : {}),
     };
 
     const started = Date.now();

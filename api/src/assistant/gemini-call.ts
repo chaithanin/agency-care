@@ -47,6 +47,8 @@ export interface GeminiCall {
   model: string;
   system: string;
   question: string;
+  /** Ask the model for structured output. The analytics feature parses what comes back. */
+  json?: boolean;
 }
 
 /**
@@ -70,4 +72,43 @@ export async function askViaRelay(relayUrl: string, call: GeminiCall): Promise<s
   const data = (await r.json().catch(() => ({}))) as { text?: string; error?: string };
   if (!r.ok) throw new Error(data.error ?? `relay ${r.status}`);
   return (data.text ?? '').trim();
+}
+
+/**
+ * The one way this application talks to Gemini.
+ *
+ * Four features call a model: the assistant, analytics insights, conversation-log summaries and the
+ * social content assistant. Each of the three older ones built its own `GoogleGenAI` client, with
+ * its own copy of the Vertex-or-key branch — three copies of a decision, and all three were broken
+ * in the same way for the same reason without anybody noticing.
+ *
+ * So the decision lives here. A caller says what it wants; where the call is made from is not its
+ * business.
+ *
+ * `relayUrl` unset means the direct path, which is right on a developer machine in Thailand and in
+ * any deployment in a region the Gemini API accepts.
+ */
+export async function generate(opts: {
+  relayUrl?: string | null;
+  apiKey?: string | null;
+  model: string;
+  system?: string;
+  prompt: string;
+  json?: boolean;
+}): Promise<string> {
+  const { relayUrl, apiKey, model, system = '', prompt, json } = opts;
+  if (relayUrl) return askViaRelay(relayUrl, { model, system, question: prompt, json });
+
+  if (!apiKey) throw new Error('no Gemini API key and no relay configured');
+  const { GoogleGenAI } = await import('@google/genai');
+  const ai = new GoogleGenAI({ apiKey });
+  const res = await ai.models.generateContent({
+    model,
+    contents: prompt,
+    config: {
+      ...(system ? { systemInstruction: system } : {}),
+      ...(json ? { responseMimeType: 'application/json' } : {}),
+    },
+  });
+  return (res.text ?? '').trim();
 }

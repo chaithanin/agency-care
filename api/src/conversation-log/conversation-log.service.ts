@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { geminiModel } from '../common/gemini-model';
+import { generate } from '../assistant/gemini-call';
 
 interface LogDto {
   visitPlanId?: string;
@@ -151,8 +152,9 @@ export class ConversationLogService {
     if (!source.trim()) throw new BadRequestException('Conversation content is required before it can be summarized');
 
     const apiKey = process.env.GEMINI_API_KEY;
-    const useVertex = process.env.GEMINI_VERTEX === 'true';
-    if (!apiKey && !useVertex) {
+    const relayUrl = process.env.GEMINI_RELAY_URL;
+    // A relay counts as configured on its own — it holds the key, this service need not.
+    if (!apiKey && !relayUrl) {
       // graceful fallback — ตัดข้อความให้สั้น ไม่ทำให้ปุ่มพัง
       const flat = source.replace(/\s+/g, ' ').trim();
       return {
@@ -163,21 +165,25 @@ export class ConversationLogService {
     }
 
     try {
-      const { GoogleGenAI } = await import('@google/genai');
-      const ai = useVertex
-        ? new GoogleGenAI({ vertexai: true, project: process.env.GCP_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT, location: process.env.VERTEX_LOCATION ?? 'asia-southeast1' })
-        : new GoogleGenAI({ apiKey: apiKey! });
-      const res = await ai.models.generateContent({
-        model: geminiModel(),
-        contents:
-          'Summarise this sales conversation with a real-estate agency in 2-3 short English sentences. ' +
-          'State what was discussed, what the agency wants, and the recommended next action.\n\n' + source,
+      // Through the relay where one is configured: this service runs in Hong Kong, which the
+      // Gemini API does not accept, so this call had never once succeeded.
+      const model = geminiModel();
+      const started = Date.now();
+      const summary = await generate({
+        relayUrl,
+        apiKey,
+        model,
+        prompt:
+          'Summarise this sales conversation with a real-estate agency in 2-3 short English sentences. '
+          + 'State what was discussed, what the agency wants, and the recommended next action.\n\n' + source,
       });
-      const summary = (res.text ?? '').trim();
       if (!summary) throw new Error('empty response');
+      // Logged on SUCCESS as well as failure. Logging only failures is how a feature that never
+      // worked looked exactly like a feature nobody used, for thirty days.
+      this.logger.log(`conversation summary ok with ${model} in ${Date.now() - started}ms, ${summary.length} chars`);
       return { summary, aiEnabled: true };
     } catch (e) {
-      this.logger.warn(`AI summary failed: ${(e as Error).message}`);
+      this.logger.warn(`AI summary failed with ${geminiModel()}: ${(e as Error).message}`);
       const flat = source.replace(/\s+/g, ' ').trim();
       return {
         summary: flat.length > 240 ? `${flat.slice(0, 240)}…` : flat,

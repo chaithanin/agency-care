@@ -1,13 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GoogleGenAI } from '@google/genai';
 import { Platform, PLATFORMS } from './providers/social-provider.interface';
 import { CAPABILITIES } from './providers/capabilities';
 import { geminiModel } from '../common/gemini-model';
+import { generate } from '../assistant/gemini-call';
 
-// Gemini content assistant — same config surface as analytics.service.ts (GEMINI_API_KEY or
-// GEMINI_VERTEX). Guardrail: the model may only use facts provided in `context`; it must NOT invent
-// price, promotion, unit counts, or perks. Returns null when AI isn't configured (UI falls back gracefully).
+// Gemini content assistant — same config surface as analytics.service.ts: a key, a relay, or both.
+// Guardrail: the model may only use facts provided in `context`; it must NOT invent price,
+// promotion, unit counts, or perks. Returns null when AI isn't configured (UI falls back gracefully).
 type Action = 'generate' | 'rewrite' | 'shorten' | 'expand' | 'translate' | 'hashtags' | 'cta';
 
 @Injectable()
@@ -15,21 +15,9 @@ export class SocialAiService {
   private readonly logger = new Logger(SocialAiService.name);
   constructor(private config: ConfigService) {}
 
+  /** A relay counts on its own: it holds the key, so this service does not need one. */
   isEnabled(): boolean {
-    return !!this.config.get('GEMINI_API_KEY') || this.config.get('GEMINI_VERTEX') === 'true';
-  }
-
-  private client(): GoogleGenAI | null {
-    if (this.config.get('GEMINI_VERTEX') === 'true') {
-      return new GoogleGenAI({
-        vertexai: true,
-        project: this.config.get('GCP_PROJECT') || this.config.get('GOOGLE_CLOUD_PROJECT'),
-        location: this.config.get('VERTEX_LOCATION') || 'asia-southeast1',
-      } as any);
-    }
-    const apiKey = this.config.get('GEMINI_API_KEY');
-    if (!apiKey) return null;
-    return new GoogleGenAI({ apiKey });
+    return !!this.config.get('GEMINI_API_KEY') || !!this.config.get('GEMINI_RELAY_URL');
   }
 
   private readonly guard =
@@ -39,17 +27,23 @@ export class SocialAiService {
     'Match the language of the input unless asked to translate.';
 
   private async run(system: string, prompt: string): Promise<string | null> {
-    const ai = this.client();
-    if (!ai) return null;
+    if (!this.isEnabled()) return null;
+    const model = geminiModel(this.config);
+    const started = Date.now();
     try {
-      const res = await ai.models.generateContent({
-        model: geminiModel(this.config),
-        contents: prompt,
-        config: { systemInstruction: system },
+      // Through the relay where one is configured: this service runs in Hong Kong, which the
+      // Gemini API does not accept. That is why this call had never once succeeded.
+      const text = await generate({
+        relayUrl: this.config.get<string>('GEMINI_RELAY_URL'),
+        apiKey: this.config.get<string>('GEMINI_API_KEY'),
+        model, system, prompt,
       });
-      return (res.text ?? '').trim() || null;
+      // Logged on SUCCESS as well as failure. Logging only failures is how a feature that never
+      // worked looked exactly like a feature nobody used, for thirty days.
+      this.logger.log(`social AI ok with ${model} in ${Date.now() - started}ms, ${text.length} chars`);
+      return text || null;
     } catch (e) {
-      this.logger.warn(`Gemini call failed: ${(e as Error)?.message}`);
+      this.logger.warn(`social AI failed with ${model} after ${Date.now() - started}ms: ${(e as Error)?.message}`);
       return null;
     }
   }
