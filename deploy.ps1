@@ -165,6 +165,12 @@ $ENV_VARS += ",DEAL_GRACE_DAYS=14"
 # recommends. Full reasoning in api/src/common/gemini-model.ts.
 $ENV_VARS += ",GEMINI_MODEL=gemini-3.8-flash"
 
+# The employee assistant (owner, 2026-10-27). OFF until you turn it on: change false to true here
+# and deploy. While it is off the server 404s every /assistant route, so the feature is not
+# discoverable rather than visible-and-refusing, and the tab on /ai-center shows its error state.
+# First release is administrators only - that is the @Roles line on the controller, not this switch.
+$ENV_VARS += ",ASSISTANT_ENABLED=false"
+
 if ($RunMigrationJob) {
   $ENV_VARS += ",MIGRATIONS_ON_BOOT=false"
   Write-Host ""
