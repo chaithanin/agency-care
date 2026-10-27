@@ -92,8 +92,12 @@ describe('what the reference says about itself is true', () => {
  * switched off within a week.
  */
 describe('every destination is actually described, and stays that way', () => {
+  // The list moved out of build-module-reference.js into module-data.js on 2026-10-27, so the role
+  // manuals could read the same descriptions. This test pointed at the generator and, once the data
+  // left it, found nothing — and the "cannot be vacuous" guard below is what refused to pass
+  // silently. That is the only reason the move was caught in the same hour it was made.
   const GEN = fs.readFileSync(
-    path.join(__dirname, '..', '..', '..', 'docs', 'build-module-reference.js'), 'utf8');
+    path.join(__dirname, '..', '..', '..', 'docs', 'module-data.js'), 'utf8');
 
   /** `['Label', '/path', 'description', 'access rule']` — and the same shape for a menu group. */
   // The fourth element (the access rule) is optional — several entries are three long — so the

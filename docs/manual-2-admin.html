@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="th">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Agency Care — คู่มือเล่มที่ 2 สำหรับ Admin (ผู้ดูแลระบบ)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agency Care — Book 2 — Administrator</title>
 <style>
 :root{--ink:#1f2733;--ink-soft:#4b5563;--paper:#f7f5f1;--card:#fff;--line:#e4e0d7;--accent:#1f7a8c;--accent-soft:#e4f1f3;--manager:#7c4dff;--closer:#e08a00;--sales:#1f7a8c;--superadmin:#c0392b;--admin:#0b7285;--danger:#c0392b;--danger-soft:#fbeae8;--ok:#2e7d52;--warn:#b7791f;--warn-soft:#fbf3e2;--code-bg:#f0ece3;--shadow:0 1px 2px rgba(31,39,51,.06),0 6px 20px rgba(31,39,51,.05)}
 @media(prefers-color-scheme:dark){:root{--ink:#e7e9ee;--ink-soft:#a4adba;--paper:#12151a;--card:#1a1f27;--line:#2a313c;--accent:#5bc0d4;--accent-soft:#16323a;--manager:#b39dff;--closer:#f0b048;--sales:#5bc0d4;--superadmin:#ef7a6c;--admin:#5bc0d4;--danger:#ef7a6c;--danger-soft:#3a201d;--ok:#66bb8a;--warn:#e0b062;--warn-soft:#332a17;--code-bg:#222833;--shadow:0 1px 2px rgba(0,0,0,.4),0 6px 22px rgba(0,0,0,.35)}}
@@ -52,413 +52,187 @@ ul.tick li::before{content:"›";position:absolute;left:6px;top:2px;color:var(--
 .badge{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:5px;background:var(--code-bg);color:var(--ink-soft)}
 footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
 @media print{nav.toc{display:none}header.top{background:none}body{font-size:12px}.card,section{break-inside:avoid}.tbl-scroll{overflow:visible}a{color:var(--ink)}}
+.partbar{background:linear-gradient(180deg,var(--accent-soft),transparent);border:1px solid var(--line);border-radius:16px;padding:26px 24px;margin:30px 0 4px}
+.partbar .eyebrow{margin-bottom:6px}
+.partbar h2{border:none;font-size:26px;margin:0}
+.swatch{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:middle;margin-right:6px}
 </style>
 </head>
 <body>
+<header><div class="wrap">
+  <h1>For the Administrator</h1>
+  <p>Every screen an administrator can reach, including the ones nobody else can.</p>
+</div></header>
 
-<header class="top">
-  <div class="wrap">
-    <p class="eyebrow">Agency Care · คู่มือการใช้งาน</p>
-    <h1>เล่มที่ 2 — สำหรับ Admin (ผู้ดูแลระบบ)</h1>
-    <p class="lede">คู่มือสำหรับผู้ดูแลระบบ เน้นงานตั้งค่าระบบ จัดการผู้ใช้และพนักงาน กำหนดสิทธิ์ มอบหมาย Agency ให้เซล จัดทีม และดูแลระบบให้ทำงานต่อเนื่อง</p>
-    <div class="meta-row">
-      <span>กลุ่มผู้อ่าน: <b><span class="chip c-admin">admin</span> <span class="chip c-super">super_admin</span> <span class="chip c-manager">manager</span></b></span>
-      <span>ระบบ: <b>Agency Care</b></span>
-      <span>Stack: <b>NestJS + React + PostgreSQL บน Cloud Run</b></span>
-      <span>เวอร์ชันเอกสาร: <b>2.0</b></span>
-    </div>
-  </div>
-</header>
+<section><div class="wrap">
+  <h2><span class="num">00</span>How to read this book</h2>
+  <p class="section-sub">Generated from the application, so it cannot describe a screen the app does not have.</p>
+  
+  <div class="card"><ul class="tick">
+    <li>Every screen below is one this role's own menu can reach — read out of the menu itself, not from a list kept by hand.</li>
+    <li><b>What it is for</b> is the same sentence the Module Reference uses, taken from what the page states on screen. One copy, so the books cannot disagree.</li>
+    <li><b>Access</b> names a restriction tighter than this role's own. Nothing here grants anything; the server decides.</li>
+    <li>Step-by-step instructions are not repeated here — they live in the step-by-step book, which is written by hand because it has to be.</li>
+  </ul></div>
+  <div class="note">Paths are the real routes. Regenerate with <code>node docs/build-role-manuals.js</code> after changing the menu.</div>
 
-<nav class="toc">
-  <div class="wrap">
-    <a href="#s1">01 ภาพรวมหน้าที่ Admin</a>
-    <a href="#s2">02 จัดการผู้ใช้</a>
-    <a href="#s3">03 จัดการพนักงาน</a>
-    <a href="#s4">04 บทบาท &amp; RBAC</a>
-    <a href="#s5">05 มอบหมาย Agency</a>
-    <a href="#s6">06 ทีม &amp; หัวหน้าทีม</a>
-    <a href="#s7">07 Master Data &amp; Settings</a>
-    <a href="#s8">08 การดูแลระบบ</a>
-    <a href="#s9">09 งานที่พบบ่อย</a>
-    <a href="#s10">10 แก้ปัญหา</a>
-  </div>
-</nav>
+</div></section>
 
-<main class="wrap">
+<section><div class="wrap">
+  <h2><span class="num">01</span>Yours alone</h2>
+  <p class="section-sub">5 screens no other role reaches.</p>
+  <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
+<tr><td><b>Commission</b><br><code>/commissions</code></td><td>Commission per deal and per recipient, with the basis it was calculated on and its status.</td><td>Administrator only · Admin only</td></tr>
+<tr><td><b>User Permissions</b><br><code>/users</code></td><td>Accounts and their roles, including restricting a seller so their dashboard, reports and data show only a named scope.</td><td>Administrator only · Admin only</td></tr>
+<tr><td><b>Roles</b><br><code>/people/roles</code></td><td>Moving people onto the System Roles set. It shows who is still on the old roles beside their Department and Position, and moves them over.</td><td>Administrator only · Admin only</td></tr>
+<tr><td><b>LINE Rich Menu</b><br><code>/line-rich-menu</code></td><td>The menu under the chat in the LINE Official Account. Each group sees its own menu, and people switch automatically.</td><td>Administrator only · Admin only</td></tr>
+<tr><td><b>Audit</b><br><code>/audit</code></td><td>What people did: logins, edits and approvals, filterable by action, entity and date.</td><td>Administrator only · Admin only</td></tr>
+</tbody></table>
+</div></section>
 
-<!-- 01 -->
-<section id="s1">
-  <h2><span class="num">01</span> หน้าที่ของ Admin &amp; สิ่งที่ทำได้ (ภาพรวม)</h2>
-  <p class="section-sub">Admin คือผู้ดูแลระบบที่คอยเปิดทางให้ทีมภาคสนามทำงานได้ราบรื่น ตั้งแต่การรับพนักงานใหม่ กำหนดสิทธิ์การเห็นข้อมูล ไปจนถึงการมอบหมาย Agency และดูแลระบบให้เสถียร</p>
+<section><div class="wrap">
+  <h2><span class="num">02</span>The access model</h2>
+  <p class="section-sub">What you are granting when you change somebody’s role.</p>
+  
+  <div class="card"><ul class="tick">
+    <li><b>Role</b> is permanent and is what the server decides every permission from: <code>manager</code>, <code>super_admin</code>, <code>admin</code>, <code>closer</code>, <code>sales</code>, <code>hr</code>, <code>marketing</code>, <code>staff</code>, <code>read_only</code>, <code>agency_user</code>.</li>
+    <li><b>Active role</b> is the role switcher — a <i>view</i>, set per session. It never grants anything the permanent role does not already have, and the server ignores it.</li>
+    <li><b>Position</b> is a different field again: Sales, Closer, Online Sale, Agency Support, Agency Support Manager, Businessman. It decides who appears in which report and who may hand work to somebody else — not what the API allows.</li>
+    <li><b>agency_user</b> is an account outside the company. It reaches none of the internal menu.</li>
+  </ul></div>
+  <div class="note">A permission question is answered by the permanent role. "It works for me when I switch roles" is the single most common false explanation of a 403 in this application.</div>
 
-  <div class="card">
-    <h3>สิ่งที่ Admin รับผิดชอบ</h3>
-    <ul class="tick">
-      <li><b>จัดการผู้ใช้ (Users)</b> — เปิด/ปิดบัญชี, ตั้งบทบาท, รีเซ็ตรหัสผ่าน, สวมสิทธิ์ตรวจสอบ</li>
-      <li><b>จัดการพนักงาน (Employees)</b> — สร้างข้อมูลพนักงาน ผูกกับบัญชี login ย้ายทีม ปลด Agency</li>
-      <li><b>กำหนดสิทธิ์ (RBAC)</b> — ให้แต่ละคนเห็นข้อมูลถูกต้องตามบทบาท</li>
-      <li><b>มอบหมาย Agency ให้เซล</b> — เดี่ยว / นำเข้าเป็นชุด / จัดสมดุลด้วย Capacity Matrix</li>
-      <li><b>จัดทีมและตั้งหัวหน้าทีม</b> — ให้ closer เห็นงานทั้งทีม</li>
-      <li><b>ตั้งค่า Master Data &amp; Settings</b> — Location/Showroom, Projects, Units, ค่าระบบ</li>
-      <li><b>ดูแลระบบ</b> — ติดตาม deploy, migration, Audit log, ข้อจำกัด Real-time</li>
-    </ul>
-  </div>
+</div></section>
 
-  <h3>ระดับสิทธิ์ที่เกี่ยวข้อง</h3>
-  <div class="tbl-scroll">
-    <table>
-      <thead><tr><th>บทบาท</th><th>ขอบเขต</th><th>ทำงาน Admin ได้ไหม</th></tr></thead>
-      <tbody>
-        <tr><td><span class="chip c-manager">manager</span></td><td>สูงสุด เห็นทุกอย่าง bypass ทุกสิทธิ์</td><td>ได้ทั้งหมด + สิ่งที่ล็อกให้คนอื่น</td></tr>
-        <tr><td><span class="chip c-super">super_admin</span></td><td>เทียบเท่า manager</td><td>ได้ทั้งหมด</td></tr>
-        <tr><td><span class="chip c-admin">admin</span></td><td>จัดการระบบ/ผู้ใช้</td><td>ได้เกือบทั้งหมด (งานตั้งค่า/ผู้ใช้/มอบหมาย)</td></tr>
-        <tr><td><span class="chip c-closer">closer</span></td><td>เห็นทั้งทีมที่เป็นหัวหน้า</td><td>ไม่ (เป็นหัวหน้าทีมภาคสนาม)</td></tr>
-        <tr><td><span class="chip c-sales">sales</span></td><td>เห็นเฉพาะ Agency/งานของตัวเอง</td><td>ไม่</td></tr>
-      </tbody>
-    </table>
-  </div>
+<section><div class="wrap">
+  <h2><span class="num">03</span>Overview</h2>
+  <p class="section-sub">Everyone sees this group.</p>
+  <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
+<tr><td><b>Home</b><br><code>/home</code></td><td>Your team's activity feed - notes, tasks, deals and visits - filtered by type, by search words or by date, over Today, 7 days or This month.</td><td>—</td></tr>
+<tr><td><b>Employee Chat</b><br><code>/chat</code></td><td>Internal staff messaging — direct and group conversations, search across both people and messages, and an in-app notification for each new message. The people list shows every active internal account; agency accounts are excluded.</td><td>—</td></tr>
+<tr><td><b>Dashboard</b><br><code>/dashboard</code></td><td>Four sections: Daily Activity Compliance, Plan vs Actual, Seller Performance and Who&amp;apos;s Working Today. <b>Live now</b> is a current snapshot and is deliberately not affected by the date range above it.</td><td>—</td></tr>
+<tr><td><b>Management</b><br><code>/management</code></td><td>The management queue in four tabs: Due today, Due soon (within 2 days), Overdue, and Waiting for approval.</td><td>Managers only</td></tr>
+<tr><td><b>Company News</b><br><code>/news</code></td><td>Company announcements, with comments.</td><td>—</td></tr>
+<tr><td><b>Rules &amp; Regulations</b><br><code>/regulations</code></td><td>The company rule book.</td><td>—</td></tr>
+</tbody></table>
+</div></section>
 
-  <div class="note">เมนูงานระบบทั้งหมดอยู่ในกลุ่ม <b>ระบบ</b> ของแถบนำทาง: <code>Company Blueprint</code>, <code>Master Data</code>, <code>Training</code>, <code>Audit</code>, <code>Settings</code> และ <code>Users</code> (เมนู Users เห็นเฉพาะ manager / super_admin / admin)</div>
-</section>
+<section><div class="wrap">
+  <h2><span class="num">04</span>Sales</h2>
+  <p class="section-sub">Everything from a new lead to a closed deal, and the money that follows it.</p>
+  <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
+<tr><td><b>Lead Registration</b><br><code>/customers</code></td><td>Register and maintain customer leads. A GPS reference point is required.</td><td>—</td></tr>
+<tr><td><b>Leads</b><br><code>/deals</code></td><td>The deal pipeline as a Kanban board, one column per stage.</td><td>—</td></tr>
+<tr><td><b>Sold Deals</b><br><code>/closed-deals</code></td><td>Deals that have closed.</td><td>—</td></tr>
+<tr><td><b>Holding Unit Information</b><br><code>/holdings</code></td><td>Units held for a customer — what was paid, and how long is left.</td><td>—</td></tr>
+<tr><td><b>Booking</b><br><code>/bookings</code></td><td>Bookings grouped by stage. Arriving from the Price List with a unit chosen pre-fills the unit and its price, which is the same as picking it by hand.</td><td>—</td></tr>
+<tr><td><b>Payments</b><br><code>/payments</code></td><td>Customer payment schedules. Agency deposits stay on Deposit Tracking.</td><td>—</td></tr>
+<tr><td><b>Commission</b><br><code>/commissions</code></td><td>Commission per deal and per recipient, with the basis it was calculated on and its status.</td><td>Administrator only · Admin only</td></tr>
+<tr><td><b>Deposit Tracking</b><br><code>/deposits</code></td><td>Agency deposits and the chase: Deposit, Status, Risk, Overdue (days) and Last Follow-up, with a LINE follow-up that can be sent from the row. Customer payment schedules live on Payments instead.</td><td>—</td></tr>
+<tr><td><b>Sale Assessment</b><br><code>/sale-assessments</code></td><td>Rate a customer or an agency you have worked with, with their history alongside — looking at that history first is what the page is for.</td><td>—</td></tr>
+<tr><td><b>Complaint Management</b><br><code>/help-requests?category=complaint</code></td><td>The complaint queue. <b>Over SLA</b> counts open complaints past their deadline in clock time, not working hours.</td><td>—</td></tr>
+<tr><td><b>Assessment Dashboard</b><br><code>/assessment-dashboard</code></td><td>Every average is shown with the number of ratings behind it, because a 5.00 from a single rating says far less than a 4.2 from forty.</td><td>—</td></tr>
+</tbody></table>
+</div></section>
 
-<!-- 02 -->
-<section id="s2">
-  <h2><span class="num">02</span> จัดการผู้ใช้ (Users)</h2>
-  <p class="section-sub">เมนู <code>Users</code> คือศูนย์กลางบัญชี login ทุกคนในระบบ — เพิ่ม/แก้/ลบ, รีเซ็ตรหัสผ่าน, กำหนดบทบาท, เปิด-ปิดใช้งาน, อัปโหลดรูปโปรไฟล์ และสวมสิทธิ์ตรวจสอบ (impersonate)</p>
+<section><div class="wrap">
+  <h2><span class="num">05</span>Agency</h2>
+  <p class="section-sub">The agencies that bring customers - who they are, who looks after them, and how they are brought on.</p>
+  <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
+<tr><td><b>Agencies</b><br><code>/agencies</code></td><td>Four tabs over the same agencies: All Agencies, Focus List, New Acquisition and Scores.</td><td>—</td></tr>
+<tr><td><b>Agency Matrix</b><br><code>/agency-matrix</code></td><td>A month of activity per agency per seller, one cell per day. Activity types are Plan, Call / Text, LINE, Visit Agency, Visit Us, Bring Customer, Event, Office, Booth and Other; the tabs narrow it to NEED ANS, NEED CONTRACT or REPORT. Each edit is kept as a version, with its date, author and status.</td><td>—</td></tr>
+<tr><td><b>Agency Approvals</b><br><code>/agency-approvals</code></td><td>Agencies a seller has put forward for management sign-off. Approving one starts onboarding: the stage moves on, four onboarding tasks are created for its seller, the agency is emailed and the seller is told on LINE. Sending one back returns it to the seller with a reason.</td><td>Admin and super admin decide; closers can watch the queue</td></tr>
+<tr><td><b>Agency Transfers</b><br><code>/agency-transfers</code></td><td>Requests to move or share an agency between sellers. A manager approves; on approval the agency is reassigned automatically.</td><td>—</td></tr>
+<tr><td><b>Location Verification</b><br><code>/agency-location-verification</code></td><td>Agency coordinates on a map, with a duplicate-coordinate check.</td><td>—</td></tr>
+<tr><td><b>Onboarding</b><br><code>/onboarding</code></td><td>Agency onboarding in seven phases, each step owned by a named party (Seller, Closer, Support or CRM): meet the agency and learn what they do, find out what they sell now and how many units a month, collect company name, address and website, show them the project(s), agree a work plan, write the Agency Report, and set the appointment to sign the agreement. A dashboard lists every agency; opening one shows its own steps.</td><td>—</td></tr>
+<tr><td><b>Agency Promotions</b><br><code>/agency-care/promotions</code></td><td>Agency-specific promotions, incentives and validity periods.</td><td>—</td></tr>
+<tr><td><b>Promotion Templates</b><br><code>/agency-care/promotion-templates</code></td><td>Reusable sets of offers — pick one while creating a promotion, then add the agency and the date range.</td><td>—</td></tr>
+</tbody></table>
+</div></section>
 
-  <div class="note">มีคู่มือละเอียดแยกต่างหากสำหรับงานผู้ใช้/สิทธิ์/พนักงาน ที่ <code>docs/คู่มือ-user-permission-employee.html</code> — เล่มนี้สรุปเฉพาะขั้นตอนหลัก หากต้องการรายละเอียดเชิงลึกให้เปิดคู่มือเล่มนั้นประกอบ</div>
+<section><div class="wrap">
+  <h2><span class="num">06</span>Activity</h2>
+  <p class="section-sub">What people are doing: planned, in progress, and written up.</p>
+  <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
+<tr><td><b>Visits</b><br><code>/visits</code></td><td>Every visit that has been logged: Date, Type, Visited by, Agency, Customer, Project and Photos, counted as Visits in view, Logged, Planned and With photos.</td><td>—</td></tr>
+<tr><td><b>My Day</b><br><code>/my-day</code></td><td>One page for today&amp;apos;s work: <b>Routine Visit and Call Reports</b> (tap one to check in, or to open the visit), and <b>Office Visit Reports</b> waiting for your write-up. Managers can view another salesperson&amp;apos;s day. Reports still outstanding show whatever their date; a report you write today stays listed for the day you wrote it.</td><td>—</td></tr>
+<tr><td><b>Activity Plan</b><br><code>/plans</code></td><td>Two tabs: <b>Routine Visits, Calls &amp; Text</b> and <b>Office Visits</b>.</td><td>—</td></tr>
+<tr><td><b>Calendar</b><br><code>/appointments</code></td><td>The appointment calendar. Every appointment carries a category (Project Presentation, Training, Follow-up, Walk In Customer and some forty others) and can be filtered by status, seller, agency, category or search word.</td><td>—</td></tr>
+<tr><td><b>Assignments</b><br><code>/assignments</code></td><td>Which agencies a seller looks after. An <b>Assignment Proposal</b> is generated for a month and kept as a numbered version that can be rolled back; <b>Assignment History</b> keeps what was assigned, to whom and when. Rows carry Agency, Zone, Province, Sales and Assigned Date.</td><td>—</td></tr>
+<tr><td><b>Tasks &amp; Reminders</b><br><code>/tasks</code></td><td>A task can be shared: everyone selected sees one task, and anyone can complete it.</td><td>—</td></tr>
+<tr><td><b>Approvals</b><br><code>/approvals</code></td><td>Everything waiting on your decision, in one queue. An empty queue says so rather than showing a blank page.</td><td>—</td></tr>
+</tbody></table>
+</div></section>
 
-  <h3>เพิ่มผู้ใช้ใหม่</h3>
-  <ol class="steps">
-    <li>เข้าเมนู <code>Users</code> → กด <b>เพิ่มผู้ใช้ (Add User)</b></li>
-    <li>กรอกอีเมล ชื่อ-นามสกุล และรหัสผ่านตั้งต้น</li>
-    <li>เลือก <b>บทบาท (Role)</b> ให้ตรงหน้าที่จริง — ดูตารางในหัวข้อ 04 ก่อนเลือก</li>
-    <li>ตั้ง <b>บทบาทเสริม (activeRole)</b> ถ้าจำเป็น (ใช้สลับมุมมอง UI เท่านั้น ไม่ใช่สิทธิ์จริง)</li>
-    <li>กด <b>บันทึก</b> — ระบบสร้างบัญชีสถานะ <span class="badge">Active</span></li>
-    <li>ถ้าผู้ใช้คนนี้ต้องเป็นเซล/หัวหน้าทีมด้วย ให้ไปผูกกับพนักงาน (Employee) ต่อในหัวข้อ 03</li>
-  </ol>
+<section><div class="wrap">
+  <h2><span class="num">07</span>Requests &amp; Documents</h2>
+  
+  <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
+<tr><td><b>Help Requests</b><br><code>/help-requests</code></td><td>The help-request queue, which Complaint Management filters by category.</td><td>—</td></tr>
+<tr><td><b>Advertising Requests</b><br><code>/advertising</code></td><td>Advertising support requests, each with an assigned seller.</td><td>—</td></tr>
+<tr><td><b>Workflow</b><br><code>/workflows</code></td><td>Automated sequences - for example Visit, then Call, then Orientation, then Close deal. <b>Templates</b> defines them; running one starts an active workflow tracked by Workflow, Assignee, Entity, Step, Progress and Status.</td><td>—</td></tr>
+<tr><td><b>Leave</b><br><code>/leave</code></td><td>Leave requests and their history, with Late Arrivals and Warnings counted alongside. The search covers the person, their code and position, the leave type, the reason, the status and who approved it.</td><td>—</td></tr>
+<tr><td><b>PR Tracking</b><br><code>/pr</code></td><td>Purchase requests, each tracked from raising it through to closing it.</td><td>—</td></tr>
+<tr><td><b>Signed Forms</b><br><code>/docs</code></td><td>Site visit assignments, completion reports and monthly performance.</td><td>—</td></tr>
+<tr><td><b>Expenses</b><br><code>/expenses</code></td><td>Field expenses submitted for approval, with the receipt and any other supporting files attached to the claim.</td><td>—</td></tr>
+<tr><td><b>Sales</b><br><code>/reports</code></td><td>Five report tabs: CRM 360&amp;deg;, Reports, KPI, Sale Status and Omnichannel Overview.</td><td>—</td></tr>
+<tr><td><b>Payment</b><br><code>/payments</code></td><td>Customer payment schedules. Agency deposits stay on Deposit Tracking.</td><td>—</td></tr>
+<tr><td><b>Commission</b><br><code>/commissions</code></td><td>Commission per deal and per recipient, with the basis it was calculated on and its status.</td><td>Administrator only · Admin only</td></tr>
+<tr><td><b>Agency</b><br><code>/agency-matrix</code></td><td>A month of activity per agency per seller, one cell per day. Activity types are Plan, Call / Text, LINE, Visit Agency, Visit Us, Bring Customer, Event, Office, Booth and Other; the tabs narrow it to NEED ANS, NEED CONTRACT or REPORT. Each edit is kept as a version, with its date, author and status.</td><td>—</td></tr>
+<tr><td><b>Visit</b><br><code>/visits</code></td><td>Every visit that has been logged: Date, Type, Visited by, Agency, Customer, Project and Photos, counted as Visits in view, Logged, Planned and With photos.</td><td>—</td></tr>
+<tr><td><b>Seller Insights</b><br><code>/seller-performance</code></td><td>Per-seller performance, including how their deals are distributed across stages.</td><td>—</td></tr>
+<tr><td><b>Evaluation</b><br><code>/evaluations</code></td><td>Employee evaluations, searchable and filterable by employee.</td><td>—</td></tr>
+<tr><td><b>AI Center</b><br><code>/ai-center</code></td><td>Five tabs: AI Center, Performance Insight, Risk, Forecast and Health.</td><td>—</td></tr>
+</tbody></table>
+</div></section>
 
-  <h3>แก้ไข / เปิด-ปิด / รีเซ็ตรหัสผ่าน</h3>
-  <ol class="steps">
-    <li>เข้า <code>Users</code> → คลิกชื่อผู้ใช้ที่ต้องการ</li>
-    <li>แก้ข้อมูล เช่น ชื่อ อีเมล บทบาท แล้วกด <b>บันทึก</b></li>
-    <li><b>รีเซ็ตรหัสผ่าน</b>: กดปุ่ม Reset Password → ตั้งรหัสใหม่ → แจ้งผู้ใช้ผ่านช่องทางที่ปลอดภัย</li>
-    <li><b>เปิด-ปิดใช้งาน</b>: สลับสถานะ Active/Inactive — บัญชีที่ปิดจะ login ไม่ได้แต่ข้อมูลยังอยู่</li>
-    <li><b>อัปโหลดรูปโปรไฟล์</b>: กดที่รูป avatar → เลือกไฟล์ → บันทึก</li>
-  </ol>
+<section><div class="wrap">
+  <h2><span class="num">08</span>Master Data</h2>
+  <p class="section-sub">The lists and records the rest of the app chooses from. Mostly set up once.</p>
+  <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
+<tr><td><b>Projects</b><br><code>/projects</code></td><td>The project master: Location, Status, Price, and the marketing material each project carries - photos, brochure, pitch and marketing links - kept in one place.</td><td>—</td></tr>
+<tr><td><b>Price List</b><br><code>/price-list</code></td><td>Unit availability and pricing (FQ / TQ / TC) per project.</td><td>—</td></tr>
+<tr><td><b>Payment Plans</b><br><code>/payment-plans</code></td><td>The milestone plans a project sells on. A deal takes a copy, so editing a plan here never changes a live schedule.</td><td>—</td></tr>
+<tr><td><b>Promotions</b><br><code>/promotions</code></td><td>Promotions and the projects they apply to.</td><td>—</td></tr>
+<tr><td><b>Promotion Messages</b><br><code>/promotion-messages</code></td><td>The message recipients receive, with a preview of exactly what they get.</td><td>—</td></tr>
+<tr><td><b>Marketing Materials</b><br><code>/inventory</code></td><td>Leaflets, gifts and other marketing stock — not property units.</td><td>—</td></tr>
+<tr><td><b>Selling Quota</b><br><code>/selling-quota</code></td><td>Campaign quotas. Reserved and Sold units are locked to their campaign because the customer already agreed to its terms; only Available units can move.</td><td>—</td></tr>
+<tr><td><b>Construction</b><br><code>/construction</code></td><td>The construction schedule, recorded by round.</td><td>—</td></tr>
+<tr><td><b>Master Data</b><br><code>/master-data</code></td><td>The lists the rest of the app chooses from: Visit Type, Task Type, Agency Type, Priority and Reason Code, plus Regions and Branches.</td><td>—</td></tr>
+<tr><td><b>Employees</b><br><code>/employees</code></td><td>Staff profiles and their logins. Each employee has a Position, a team, the agencies they manage, and their messaging IDs for LINE, Telegram, WhatsApp and WeChat Work. Agencies released when somebody is disabled can be restored here, or returned to the pool.</td><td>—</td></tr>
+<tr><td><b>Staff Calendar</b><br><code>/staff-calendar</code></td><td>Schedule entries for staff.</td><td>—</td></tr>
+<tr><td><b>Teams</b><br><code>/team</code></td><td>Teams overview - per team and per member: sellers, agencies, agency visits, visited us, tasks pending and done, units sold and holding, and the planned visit count.</td><td>—</td></tr>
+<tr><td><b>Departments</b><br><code>/people/master?tab=departments</code></td><td>Department is where someone belongs, Position is their job title, and System Role is what they may do in the app.</td><td>—</td></tr>
+<tr><td><b>Positions</b><br><code>/people/master?tab=positions</code></td><td>A tab of the same People master-data page.</td><td>—</td></tr>
+<tr><td><b>Zones</b><br><code>/people/master?tab=zones</code></td><td>A tab of the same People master-data page.</td><td>—</td></tr>
+<tr><td><b>User Permissions</b><br><code>/users</code></td><td>Accounts and their roles, including restricting a seller so their dashboard, reports and data show only a named scope.</td><td>Administrator only · Admin only</td></tr>
+<tr><td><b>Roles</b><br><code>/people/roles</code></td><td>Moving people onto the System Roles set. It shows who is still on the old roles beside their Department and Position, and moves them over.</td><td>Administrator only · Admin only</td></tr>
+</tbody></table>
+</div></section>
 
-  <h3>สวมสิทธิ์ (Impersonate)</h3>
-  <p class="section-sub">ใช้เพื่อ "มองระบบด้วยตาของผู้ใช้คนนั้น" เวลาตรวจสอบว่าเซลเห็นข้อมูลถูกต้องไหม โดยไม่ต้องรู้รหัสผ่านเขา</p>
-  <ol class="steps">
-    <li>เข้า <code>Users</code> → เปิดผู้ใช้เป้าหมาย → กด <b>สวมสิทธิ์ (Impersonate)</b></li>
-    <li>ระบบออก token ชั่วคราวและสลับมุมมองเป็นผู้ใช้คนนั้น (สถานะจะขึ้นว่ากำลัง impersonate)</li>
-    <li>ตรวจสอบสิ่งที่ต้องการ เช่น รายการ Agency / งานที่เขาเห็น</li>
-    <li>กด <b>ออกจากการสวมสิทธิ์</b> เพื่อกลับเป็นบัญชีตัวเอง</li>
-  </ol>
-  <div class="warnbox">การ impersonate ถูกบันทึกลง <b>Audit log</b> ทุกครั้ง (action <code>impersonate</code>) และไม่สามารถสวมสิทธิ์ตัวเองได้ ใช้เฉพาะงานตรวจสอบเท่านั้น</div>
+<section><div class="wrap">
+  <h2><span class="num">09</span>Venio (previous data)</h2>
+  <p class="section-sub">Records carried over from Venio, the system used before this one. Read-only history.</p>
+  <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
+<tr><td><b>Venio (Deals · Expense · Insights)</b><br><code>/venio</code></td><td>The previous system’s data: Legacy Data, Deals, Expense, Insights and Conversation Sync.</td><td>—</td></tr>
+<tr><td><b>Conversations</b><br><code>/conversations</code></td><td>Customer conversations synced from respond.io, read-only.</td><td>—</td></tr>
+<tr><td><b>Social Media</b><br><code>/social</code></td><td>The company’s social accounts across five tabs: Dashboard, Accounts, Create Post, Posts and Analytics.</td><td>—</td></tr>
+<tr><td><b>Notification Center</b><br><code>/notification-center</code></td><td>What was sent, and what will be. The log covers In-App, Push, LINE, Email and SMS and can be filtered by type, status or date; alongside it are the <b>Notification Templates</b> and the <b>Escalation Notification Schedule</b> (Time, Notify To, Condition).</td><td>—</td></tr>
+<tr><td><b>LINE Broadcast</b><br><code>/broadcast</code></td><td>Announcements sent over LINE, each listed with its delivery and read figures. Messages can be saved as templates and reused, and a broadcast can be approved before it is sent.</td><td>—</td></tr>
+<tr><td><b>Call Log</b><br><code>/calls</code></td><td>Call history synced from the device fleet, with recordings and AI results where they exist. A banner on the page says so when the sync has stopped.</td><td>—</td></tr>
+<tr><td><b>LINE Checker</b><br><code>/line-checker</code></td><td>Every condition a LINE report must pass before it can be delivered. Anything marked ⚠️ or ❌ has to be fixed first.</td><td>—</td></tr>
+<tr><td><b>LINE Rich Menu</b><br><code>/line-rich-menu</code></td><td>The menu under the chat in the LINE Official Account. Each group sees its own menu, and people switch automatically.</td><td>Administrator only · Admin only</td></tr>
+<tr><td><b>Company Blueprint</b><br><code>/blueprint</code></td><td>The company's own planning documents, opened inside the app: GTG Operating System (the master plan), Automation Plan Parts 1 and 2, and Seller Performance &amp; Schedule. Each can also be opened in a new tab.</td><td>—</td></tr>
+<tr><td><b>Training</b><br><code>/training</code></td><td>Training records, with their files attached, searchable and filterable by status.</td><td>—</td></tr>
+<tr><td><b>Training &amp; Test</b><br><code>/training-test</code></td><td>Sales and Closer must pass every active course.</td><td>—</td></tr>
+<tr><td><b>Audit</b><br><code>/audit</code></td><td>What people did: logins, edits and approvals, filterable by action, entity and date.</td><td>Administrator only · Admin only</td></tr>
+<tr><td><b>Notifications</b><br><code>/notification-settings</code></td><td>One switch per event per channel - System, LINE and Email - with a default for each role.</td><td>—</td></tr>
+<tr><td><b>Settings</b><br><code>/settings</code></td><td>Employees, Users &amp; Permissions and Social Media Connections, plus the housekeeping lists: imported seller names, deals belonging to people who have left, and deals the board does not show.</td><td>—</td></tr>
+</tbody></table>
+</div></section>
 
-  <h3>Endpoint ที่เกี่ยวข้อง</h3>
-  <div class="tbl-scroll">
-    <table>
-      <thead><tr><th>งาน</th><th>Endpoint</th><th>สิทธิ์</th></tr></thead>
-      <tbody>
-        <tr><td>รายชื่อ / เพิ่ม / แก้ ผู้ใช้</td><td><code>/users</code></td><td>admin ขึ้นไป</td></tr>
-        <tr><td>สวมสิทธิ์</td><td><code>POST /auth/impersonate/:targetId</code></td><td>admin ขึ้นไป</td></tr>
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<!-- 03 -->
-<section id="s3">
-  <h2><span class="num">03</span> จัดการพนักงาน (Employees)</h2>
-  <p class="section-sub">พนักงาน (Employee) คือ "คนทำงานภาคสนาม" ที่ถือ Agency ทำ Site Visit และมีอยู่ในทีม ต่างจากผู้ใช้ (User) ที่เป็นเพียงบัญชี login</p>
-
-  <div class="note"><b>แนวคิดสำคัญ: User ≠ Employee.</b> User คือบัญชีเข้าระบบ · Employee คือระเบียนพนักงานภาคสนาม · ทั้งสองผูกกันด้วย <code>userId</code> พนักงานที่ยังไม่ผูก user จะยังไม่มีบัญชี login และ user ที่ไม่ผูก employee จะ <b>เห็นข้อมูลภาคสนามเป็นว่างเปล่า</b></div>
-
-  <h3>สร้างพนักงานใหม่</h3>
-  <ol class="steps">
-    <li>เข้าเมนูจัดการพนักงาน (Team / Employees)</li>
-    <li>กด <b>เพิ่มพนักงาน</b> → กรอกชื่อ ตำแหน่ง (Position: <code>sales</code> / <code>closer</code> / <code>agency_support</code> / <code>agency_support_manager</code>) และทีม</li>
-    <li>เลือกวิธีสร้าง:
-      <ul class="tick">
-        <li><b>พร้อมบัญชี login</b> — ผูก userId ที่มีอยู่ หรือสร้าง user ใหม่ควบคู่กัน</li>
-        <li><b>ไม่พร้อมบัญชี</b> — สร้างเฉพาะระเบียนพนักงาน (ยังไม่ให้ login) แล้วค่อยผูกภายหลัง</li>
-      </ul>
-    </li>
-    <li>ตั้ง <b>capacity</b> (โควตา Agency ที่ถือได้ ค่าเริ่มต้น 100) ถ้าต้องการ</li>
-    <li>กด <b>บันทึก</b></li>
-  </ol>
-
-  <h3>ผูก / ปลด user, ย้ายทีม, เปิด-ปิด, ปลด Agency, ลบ</h3>
-  <div class="tbl-scroll">
-    <table>
-      <thead><tr><th>งาน</th><th>ทำอย่างไร</th><th>ผลที่เกิด</th></tr></thead>
-      <tbody>
-        <tr><td>ผูก user</td><td>เปิดพนักงาน → เลือกบัญชี user → บันทึก</td><td>พนักงานล็อกอินได้ และเริ่มเห็นข้อมูลของตัวเอง</td></tr>
-        <tr><td>ปลด user</td><td>ลบการผูก userId</td><td>ระเบียนพนักงานยังอยู่ แต่ไม่มีบัญชี login</td></tr>
-        <tr><td>ย้ายทีม</td><td>แก้ฟิลด์ทีม → บันทึก</td><td>หัวหน้าทีมใหม่เห็นงานของเขา (RBAC ตามทีม)</td></tr>
-        <tr><td>เปิด-ปิด</td><td>สลับสถานะ active</td><td>พนักงานที่ปิดไม่ถูกมอบหมายงานใหม่</td></tr>
-        <tr><td>ปลด Agency</td><td><code>POST /employees/:id/release-agencies</code></td><td>คืน Agency ที่ถือทั้งหมดกลับ pool</td></tr>
-        <tr><td>ลบพนักงาน</td><td>ปุ่มลบ (ควรปลด Agency ก่อน)</td><td>ลบระเบียนถาวร ใช้กับข้อมูลซ้ำ/ผิดเท่านั้น</td></tr>
-      </tbody>
-    </table>
-  </div>
-  <div class="warnbox">ก่อน <b>ลบ</b> หรือ <b>ปิด</b> พนักงานที่ลาออก ให้ <b>ปลด Agency (release-agencies)</b> ก่อนเสมอ เพื่อคืน Agency เข้า pool ให้มอบหมายต่อได้ ไม่งั้น Agency จะค้างไม่มีคนดูแล</div>
-</section>
-
-<!-- 04 -->
-<section id="s4">
-  <h2><span class="num">04</span> บทบาท &amp; RBAC (การเห็นข้อมูล)</h2>
-  <p class="section-sub">RBAC คือกฎ "ใครเห็นอะไร" ที่บังคับจริงในทุกรายการข้อมูล การตั้ง Role ให้ถูกจึงเป็นงานที่สำคัญที่สุดของ Admin</p>
-
-  <h3>ขอบเขตการเห็นข้อมูลตามบทบาท</h3>
-  <div class="tbl-scroll">
-    <table>
-      <thead><tr><th>บทบาท</th><th>ขอบเขตข้อมูล</th><th>ตัวอย่างรายการที่ถูกกรอง</th></tr></thead>
-      <tbody>
-        <tr><td><span class="chip c-sales">sales</span></td><td>เฉพาะของตัวเอง (ownerIds / assignment ตัวเอง)</td><td>Customers/Leads, Agencies, Bookings, Tasks</td></tr>
-        <tr><td><span class="chip c-closer">closer</span></td><td>ทั้งทีมที่ตัวเองเป็นหัวหน้า</td><td>เห็นงานของสมาชิกในทีมทุกคน</td></tr>
-        <tr><td><span class="chip c-admin">admin</span></td><td>ทั้งหมด</td><td>เห็นทุกรายการทั้งระบบ</td></tr>
-        <tr><td><span class="chip c-super">super_admin</span></td><td>ทั้งหมด (bypass)</td><td>เห็นทุกอย่าง</td></tr>
-        <tr><td><span class="chip c-manager">manager</span></td><td>ทั้งหมด (bypass)</td><td>เห็นทุกอย่าง + แก้รายการที่คนอื่นถูกล็อก</td></tr>
-      </tbody>
-    </table>
-  </div>
-  <div class="note">เซลจะ <b>ไม่เห็นข้อมูลของเซลคนอื่นเด็ดขาด</b> (ทดสอบยืนยันแล้ว) การกรองบังคับจริงทุก list — ไม่ใช่แค่ซ่อนใน UI</div>
-
-  <h3>role กับ activeRole ต่างกันอย่างไร</h3>
-  <div class="grid2">
-    <div class="card">
-      <h3 style="margin-top:0">role (บทบาทจริง)</h3>
-      <p>คือสิทธิ์ที่ backend ใช้ตัดสินว่าเห็น/ทำอะไรได้ — <b>นี่คือค่าที่ใช้จริง</b></p>
-    </div>
-    <div class="card">
-      <h3 style="margin-top:0">activeRole (บทบาทเสริม)</h3>
-      <p>คือ role switcher สำหรับสลับ <b>มุมมอง UI</b> เท่านั้น ไม่เปลี่ยนสิทธิ์จริง</p>
-    </div>
-  </div>
-  <div class="danger"><b>ข้อควรระวังใหญ่:</b> การให้สิทธิ์ต้องแก้ที่ <b>role</b> เท่านั้น การเปลี่ยน activeRole ไม่ได้เพิ่มสิทธิ์จริง เช่น admin ที่ตั้ง activeRole=sales จะยังมองเห็นทุกอย่างเพราะ role จริงคือ admin — อย่าเข้าใจผิดว่าเป็นการจำกัดสิทธิ์</div>
-  <div class="warnbox"><b>manager / super_admin bypass:</b> สองบทบาทนี้ผ่านทุกด่านสิทธิ์และแก้รายการที่ถูกล็อก (เช่นมาร์ค Matrix ที่ done/cancelled) ได้ ใช้อย่างระมัดระวัง</div>
-</section>
-
-<!-- 05 -->
-<section id="s5">
-  <h2><span class="num">05</span> มอบหมาย Agency ให้เซล (Assignments)</h2>
-  <p class="section-sub">การมอบหมายคือการกำหนดว่า Agency ใดให้เซลคนไหนดูแล — มีผลตรงต่อ RBAC (เซลเห็นเฉพาะ Agency ที่ถูกมอบหมาย) มี 3 วิธีให้เลือกตามปริมาณงาน</p>
-
-  <h3>3 วิธีมอบหมาย</h3>
-  <div class="tbl-scroll">
-    <table>
-      <thead><tr><th>วิธี</th><th>เหมาะกับ</th><th>ทำที่ไหน</th></tr></thead>
-      <tbody>
-        <tr><td><b>1. เดี่ยว</b></td><td>ปรับทีละ Agency</td><td>หน้า Assignment หรือแก้ฟิลด์เซลในหน้า Agency</td></tr>
-        <tr><td><b>2. Import CSV</b></td><td>มอบหมายเป็นชุดจากไฟล์ CSV</td><td>ปุ่ม Import ในหน้า Assignments</td></tr>
-        <tr><td><b>3. นำเข้าจาก Excel</b></td><td>มอบหมายจากไฟล์ Excel ที่ทีมเตรียมไว้</td><td>ปุ่มนำเข้า Excel ในหน้า Assignments</td></tr>
-      </tbody>
-    </table>
-  </div>
-
-  <h3>มอบหมายแบบเดี่ยว</h3>
-  <ol class="steps">
-    <li>เข้าหน้า <code>Assignments</code> หรือเปิด Agency ที่ต้องการ</li>
-    <li>เลือกเซลผู้รับผิดชอบ (owner)</li>
-    <li>กด <b>บันทึก</b> — เซลคนนั้นจะเห็น Agency นี้ทันที (real-time)</li>
-  </ol>
-
-  <h3>Capacity Matrix — จัดสมดุลภาระงาน</h3>
-  <p class="section-sub">Capacity Matrix แสดงต่อคน: <b>Assigned</b> (จำนวนที่ถืออยู่), <b>Remaining</b> (เหลือรับได้) และ <b>%</b> เทียบกับ capacity (ค่าเริ่มต้น 100) ใช้ดูก่อนมอบหมายเพื่อไม่ให้ใครเกินโควตา</p>
-  <ul class="tick">
-    <li>ดู % ของแต่ละคนก่อนมอบหมายชุดใหญ่</li>
-    <li>ปรับ capacity รายคนได้ถ้าบางคนรับได้มาก/น้อยกว่าปกติ</li>
-    <li>หลีกเลี่ยงการมอบหมายให้คนที่ % ใกล้เต็มแล้ว</li>
-  </ul>
-
-  <h3>คืน Agency กลับ pool (release-agencies)</h3>
-  <p>เมื่อเซลลาออกหรือย้ายงาน ใช้ <code>POST /employees/:id/release-agencies</code> เพื่อปลด Agency ทั้งหมดของเขาคืนสู่ pool แล้วค่อยมอบหมายให้คนใหม่</p>
-
-  <h3>Endpoint ที่เกี่ยวข้อง</h3>
-  <div class="tbl-scroll">
-    <table>
-      <thead><tr><th>งาน</th><th>Endpoint</th></tr></thead>
-      <tbody>
-        <tr><td>มอบหมายเดี่ยว</td><td><code>POST /assignments</code></td></tr>
-        <tr><td>มอบหมายเป็นชุด (bulk / import)</td><td><code>POST /assignments/bulk</code></td></tr>
-        <tr><td>ยกเลิกมอบหมาย</td><td><code>DELETE /assignments</code></td></tr>
-        <tr><td>Capacity Matrix</td><td><code>GET /assignments/capacity</code> · <code>POST /assignments/capacity/:employeeId</code></td></tr>
-        <tr><td>Agency ต่อพนักงาน</td><td><code>GET /assignments/employee/:employeeId</code></td></tr>
-        <tr><td>คืน Agency กลับ pool</td><td><code>POST /employees/:id/release-agencies</code></td></tr>
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<!-- 06 -->
-<section id="s6">
-  <h2><span class="num">06</span> จัดการทีม &amp; หัวหน้าทีม (Team Leader)</h2>
-  <p class="section-sub">การตั้งหัวหน้าทีมคือกลไกที่ทำให้ closer เห็นงานของทั้งทีม — เมื่อกำหนดถูก RBAC จะเปิดมุมมองทั้งทีมให้อัตโนมัติ</p>
-
-  <ol class="steps">
-    <li>เข้าเมนู <code>Team</code></li>
-    <li>สร้าง/เลือกทีม แล้วเพิ่มสมาชิก (พนักงาน) เข้าทีม</li>
-    <li>ตั้ง <b>หัวหน้าทีม (Team Leader)</b> — ควรเป็นคนที่มี role <span class="chip c-closer">closer</span></li>
-    <li>บันทึก — closer คนนั้นจะเห็นงาน/Agency/Task ของสมาชิกในทีมทุกคน</li>
-  </ol>
-
-  <div class="note"><b>สรุปสายงาน:</b> ตั้ง leader → closer เห็นทั้งทีม · sales เห็นเฉพาะของตัวเอง · การย้ายพนักงานเข้า/ออกทีมจะเปลี่ยนขอบเขตที่ closer มองเห็นทันที</div>
-  <div class="warnbox">ถ้าตั้งหัวหน้าทีมแล้วแต่ยังเห็นไม่ครบ ให้ตรวจว่า (1) role ของหัวหน้าเป็น closer จริง และ (2) สมาชิกถูกผูกอยู่ในทีมเดียวกัน (ดูหัวข้อ 10)</div>
-</section>
-
-<!-- 07 -->
-<section id="s7">
-  <h2><span class="num">07</span> Master Data &amp; Settings</h2>
-  <p class="section-sub">Master Data คือข้อมูลตั้งต้นที่โมดูลอื่นดึงไปใช้ ตั้งให้ครบและถูกต้องตั้งแต่แรกจะลดปัญหาปลายทาง</p>
-
-  <div class="tbl-scroll">
-    <table>
-      <thead><tr><th>รายการ</th><th>ใช้ที่ไหน</th><th>หมายเหตุ</th></tr></thead>
-      <tbody>
-        <tr><td><b>Location / Showroom</b></td><td>จัดนัดโชว์รูมใน Activity Calendar, เช็คอิน GPS</td><td>ต้องมีพิกัดถูกต้องเพื่อคำนวณรัศมีเช็คอิน</td></tr>
-        <tr><td><b>Projects &amp; Assets</b></td><td>Booking, จัดนัด, เอกสาร</td><td>ผูกโครงการกับ Unit</td></tr>
-        <tr><td><b>Units</b></td><td>Booking (Unit master ~1,100 ห้อง)</td><td>นำเข้าเป็นชุดได้จาก CSV</td></tr>
-        <tr><td><b>ค่าระบบ (Settings)</b></td><td>ทั้งระบบ</td><td>โควตาเยี่ยม/วัน, escalation, ค่าเริ่มต้นต่างๆ</td></tr>
-      </tbody>
-    </table>
-  </div>
-
-  <ul class="tick">
-    <li><b>Master Data</b> — เมนูในกลุ่ม "ระบบ" รวมข้อมูลตั้งต้น (Location, Project, Unit ฯลฯ)</li>
-    <li><b>Settings</b> — ค่าระบบรวม เช่น พารามิเตอร์การแจ้งเตือน/โควตา</li>
-    <li><b>Company Blueprint</b> — โครงสร้างองค์กร/ทีมภาพรวม</li>
-    <li>ไฟล์ export ทุกไฟล์ตั้งชื่อลงท้ายด้วย <code>DDMMYY</code> (มีทั้ง PDF และ CSV)</li>
-  </ul>
-  <div class="warnbox">ก่อนให้เซลเริ่มเช็คอิน ตรวจว่า Location/Showroom มี <b>พิกัด GPS</b> ครบทุกจุด ไม่งั้นระบบจะคำนวณระยะเช็คอินผิด (ในรัศมี/ใกล้/นอกเขต)</div>
-</section>
-
-<!-- 08 -->
-<section id="s8">
-  <h2><span class="num">08</span> การดูแลระบบ (Maintenance)</h2>
-  <p class="section-sub">Agency Care ทำงานบน Google Cloud Run ส่วนใหญ่ดูแลตัวเองอัตโนมัติ แต่มีจุดที่ Admin ควรเข้าใจเพื่อวางแผนและแก้ปัญหา</p>
-
-  <h3>Deploy &amp; Migration</h3>
-  <ul class="tick">
-    <li><b>Deploy บน Cloud Run</b> — URL: <code>https://agency-care-1027220843311.asia-east2.run.app</code></li>
-    <li><b>Migration อัตโนมัติ</b> — รันตอนแอปบูตผ่าน NestJS <code>onModuleInit</code> (inline SQL) ไม่ใช่ <code>prisma migrate</code> ทุกครั้งที่ deploy โครงสร้าง DB จะถูกอัปเดตให้เอง</li>
-  </ul>
-  <div class="danger"><b>ข้อจำกัดชื่อไฟล์ตอน deploy:</b> ห้ามมีไฟล์ชื่อภาษาไทย/non-ASCII ใน build context เพราะทำให้ Cloud Run ขึ้น <code>ContainerImageImportFailed</code> — เอกสาร (docs) ถูกใส่ไว้ใน <code>.dockerignore</code> แล้ว อย่านำไฟล์ชื่อไทยเข้า build context</div>
-
-  <h3>ข้อจำกัด Real-time (สำคัญ)</h3>
-  <p>ระบบ sync แบบ real-time ผ่าน WebSocket (เช็คอิน/สร้างแผน เห็นทันทีข้ามเครื่อง) แต่ปัจจุบันตั้ง <code>max-instances=1</code></p>
-  <div class="warnbox"><b>ถ้าจะ scale เกิน 1 instance ต้องเพิ่ม Redis ก่อน</b> — เพราะ WebSocket ต้องมี adapter กลาง (Redis) เพื่อกระจาย event ข้าม instance ไม่งั้น real-time จะทำงานไม่ครบทุกเครื่อง</div>
-
-  <h3>Audit log</h3>
-  <ul class="tick">
-    <li>เมนู <code>Audit</code> เก็บประวัติการกระทำสำคัญ เช่น <code>impersonate</code>, การมอบหมาย, การแก้ข้อมูล</li>
-    <li>ใช้ตรวจสอบย้อนหลังว่าใครทำอะไรเมื่อไร</li>
-  </ul>
-
-  <h3>Backup (แนวคิด)</h3>
-  <ul class="tick">
-    <li>ฐานข้อมูลเป็น PostgreSQL — ควรตั้ง backup/snapshot ตามรอบที่ผู้ให้บริการ DB รองรับ</li>
-    <li>ก่อนงานเปลี่ยนแปลงใหญ่ (import ชุดใหญ่ / ลบข้อมูล) ควรมี snapshot ล่าสุดไว้ก่อน</li>
-  </ul>
-</section>
-
-<!-- 09 -->
-<section id="s9">
-  <h2><span class="num">09</span> งานที่พบบ่อย (Recipes)</h2>
-  <p class="section-sub">ขั้นตอนสำเร็จรูปสำหรับสถานการณ์ประจำ ทำตามลำดับเพื่อไม่ให้ตกหล่น</p>
-
-  <h3>รับเซลใหม่ครบวงจร</h3>
-  <ol class="steps">
-    <li>สร้าง <b>User</b> (บทบาท <span class="chip c-sales">sales</span>) — หัวข้อ 02</li>
-    <li>สร้าง <b>Employee</b> (Position: sales) แล้ว <b>ผูก userId</b> — หัวข้อ 03</li>
-    <li>เพิ่มเข้า <b>ทีม</b> ที่ถูกต้อง — หัวข้อ 06</li>
-    <li><b>มอบหมาย Agency</b> ให้ (ดู Capacity Matrix ก่อน) — หัวข้อ 05</li>
-    <li>ให้เซล <b>ผูก LINE</b> เพื่อรับแจ้งเตือนงานใหม่แบบ real-time</li>
-    <li>ตรวจด้วย <b>Impersonate</b> ว่าเขาเห็น Agency/งานถูกต้อง — หัวข้อ 02</li>
-  </ol>
-
-  <h3>ย้ายเซลข้ามทีม</h3>
-  <ol class="steps">
-    <li>เปิด Employee → เปลี่ยนฟิลด์ทีม → บันทึก</li>
-    <li>ตรวจว่าหัวหน้าทีมเดิม/ใหม่เห็นขอบเขตถูกต้อง</li>
-    <li>ถ้าต้องเปลี่ยนความรับผิดชอบ Agency ด้วย ให้ปรับ Assignment ตาม</li>
-  </ol>
-
-  <h3>เซลลาออก</h3>
-  <ol class="steps">
-    <li><b>ปลด Agency</b> ก่อน: <code>POST /employees/:id/release-agencies</code> (คืนเข้า pool)</li>
-    <li><b>ปิดใช้งาน Employee</b> (active = off)</li>
-    <li><b>ปิดใช้งาน User</b> (Inactive) เพื่อกัน login</li>
-    <li>มอบหมาย Agency ที่คืน pool ให้เซลคนอื่นต่อ</li>
-  </ol>
-
-  <h3>ลบบัญชีซ้ำ</h3>
-  <ol class="steps">
-    <li>ยืนยันว่าเป็นบัญชี/พนักงานที่ซ้ำจริง (เทียบชื่อ อีเมล userId)</li>
-    <li>ถ้ามี Agency ค้าง ให้ปลดออกก่อน (release-agencies)</li>
-    <li>ลบ Employee ที่ซ้ำ แล้วจึงลบ/ปิด User ที่ซ้ำ</li>
-    <li>ตรวจ Audit log ว่าการลบถูกบันทึก</li>
-  </ol>
-</section>
-
-<!-- 10 -->
-<section id="s10">
-  <h2><span class="num">10</span> แก้ปัญหา (Troubleshooting)</h2>
-  <p class="section-sub">อาการที่พบบ่อยและวิธีไล่หาสาเหตุ</p>
-
-  <div class="tbl-scroll">
-    <table>
-      <thead><tr><th>อาการ</th><th>สาเหตุที่พบบ่อย</th><th>วิธีแก้</th></tr></thead>
-      <tbody>
-        <tr>
-          <td>เซลล็อกอินได้แต่ <b>เห็นข้อมูลว่างเปล่า</b></td>
-          <td>User ยังไม่ผูกกับ Employee (ไม่มี userId ผูกกัน)</td>
-          <td>เปิด Employee ของคนนั้น → ผูก userId ให้ตรง → ให้ล็อกอินใหม่ (หัวข้อ 03)</td>
-        </tr>
-        <tr>
-          <td><b>สลับ role แล้วยังไม่ได้สิทธิ์จริง</b></td>
-          <td>เปลี่ยนที่ activeRole (UI) ไม่ใช่ role จริง</td>
-          <td>แก้ที่ฟิลด์ <b>role</b> ในหน้า User — activeRole เป็นแค่มุมมอง (หัวข้อ 04)</td>
-        </tr>
-        <tr>
-          <td>closer <b>เห็นไม่ครบทั้งทีม</b></td>
-          <td>role ไม่ใช่ closer หรือสมาชิกไม่อยู่ในทีมเดียวกัน</td>
-          <td>ตรวจ role = closer และการผูกทีม/หัวหน้าทีม (หัวข้อ 06)</td>
-        </tr>
-        <tr>
-          <td><b>ชื่อคน/รหัสเพี้ยน</b> ในหน้าเว็บ</td>
-          <td>เปิดหน้าเป็น English + Google Translate แปลชื่อ</td>
-          <td>ปิด Google Translate — ระบบใส่ <code>notranslate</code> ให้ชื่อในตารางแล้ว</td>
-        </tr>
-        <tr>
-          <td>Real-time ไม่ sync ข้ามเครื่องหลัง scale</td>
-          <td>เพิ่ม instance เกิน 1 โดยไม่มี Redis</td>
-          <td>คงไว้ที่ <code>max-instances=1</code> หรือเพิ่ม Redis adapter ก่อน scale (หัวข้อ 08)</td>
-        </tr>
-        <tr>
-          <td>Deploy ล้ม <code>ContainerImageImportFailed</code></td>
-          <td>มีไฟล์ชื่อไทย/non-ASCII ใน build context</td>
-          <td>ย้ายไฟล์เข้า <code>.dockerignore</code> / เปลี่ยนชื่อเป็น ASCII (หัวข้อ 08)</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-
-  <div class="note"><b>ตัวอย่างการตรวจ:</b> หากเซล <span class="notranslate" translate="no">Somchai (S-102)</span> แจ้งว่าเห็น Agency <span class="notranslate" translate="no">AG-Bangkok-01</span> ไม่ครบ ให้ใช้ Impersonate สวมเป็นเขา แล้วเทียบกับ Assignment ที่มอบหมายไว้ — ถ้าไม่เห็นทั้งที่มอบหมายแล้ว มักเป็นปัญหาการผูก Employee (แถวแรกของตาราง)</div>
-
-  <div class="warnbox">เมื่อสงสัยเรื่องสิทธิ์หรือการมองเห็นข้อมูล ให้เปิดคู่มือละเอียดที่ <code>docs/คู่มือ-user-permission-employee.html</code> ประกอบเสมอ</div>
-</section>
-
-</main>
-
-<footer class="wrap">
-  <p>Agency Care — คู่มือเล่มที่ 2 สำหรับ Admin (ผู้ดูแลระบบ) · เอกสารภายในสำหรับทีมผู้ดูแลระบบ</p>
-  <p>เอกสารชุดนี้ประกอบด้วยหลายเล่ม โปรดอ้างอิงเล่มที่ตรงกับบทบาทของผู้อ่าน · สำหรับงานผู้ใช้/สิทธิ์/พนักงานเชิงลึก ดู <code>docs/คู่มือ-user-permission-employee.html</code></p>
-</footer>
-
-<script>document.querySelectorAll('nav.toc a').forEach(a=>a.addEventListener('click',e=>{const el=document.querySelector(a.getAttribute('href'));if(el){e.preventDefault();el.scrollIntoView({behavior:'smooth',block:'start'})}}))</script>
+<footer><div class="wrap">
+  Agency Care — Book 2 — Administrator · 78 screens · generated from the application menu on 2026-10-27.
+</div></footer>
 </body>
 </html>
