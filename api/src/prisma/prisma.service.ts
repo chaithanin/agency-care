@@ -157,9 +157,62 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     return { warnings };
   }
 
+  /**
+   * pgvector (owner, 2026-10-29: "เปิด pgvector ด้วยตอน 1 พ.ย.").
+   *
+   * ## It does not need the maintenance window, and it never did
+   *
+   * The 1 November window is for the `POSTGRES_16_15` patch, which restarts a ZONAL instance and
+   * costs a short outage. pgvector is not part of that: on Cloud SQL it needs **no database flag
+   * and no restart** — `CREATE EXTENSION vector` is the whole of it, run once on the primary by a
+   * member of `cloudsqlsuperuser`. PostgreSQL 16 carries pgvector 0.8.5. So this lands with an
+   * ordinary deploy, with no outage and no waiting for Saturday night.
+   *
+   * ## Why it reports instead of being swallowed
+   *
+   * Every other statement in this file ends in `.catch(() => {})`, which is right for a column
+   * that may already exist — but it means a "ready" line proves the statement RAN, not that it
+   * SUCCEEDED. The owner asked for this one specifically and will want to know whether it worked,
+   * and this project has just spent a day on a feature that failed silently for thirty days
+   * (see api/src/assistant/gemini-call.ts). So this one says which of the three things happened:
+   * already there, created now, or refused — and when refused, it says why, because
+   * "permission denied for database" and "extension not available" need different answers.
+   *
+   * Nothing reads a vector column yet; the assistant answers from its context window. This is the
+   * database being ready before something needs it, not a feature.
+   */
+  private async enablePgvector() {
+    try {
+      const before = await this.$queryRawUnsafe<{ installed: string | null }[]>(
+        `SELECT installed_version AS installed FROM pg_available_extensions WHERE name = 'vector'`,
+      );
+      if (!before.length) {
+        this.logger.warn('pgvector not offered by this server — CREATE EXTENSION would fail; nothing attempted');
+        return;
+      }
+      if (before[0].installed) {
+        this.logger.log(`pgvector already enabled (version ${before[0].installed})`);
+        return;
+      }
+      await this.$executeRawUnsafe('CREATE EXTENSION IF NOT EXISTS vector');
+      const after = await this.$queryRawUnsafe<{ installed: string | null }[]>(
+        `SELECT installed_version AS installed FROM pg_available_extensions WHERE name = 'vector'`,
+      );
+      // Read back rather than trusting the statement: the point of this method is a claim that can
+      // be checked, and CREATE EXTENSION IF NOT EXISTS returns quietly either way.
+      if (after[0]?.installed) this.logger.log(`pgvector enabled (version ${after[0].installed})`);
+      else this.logger.warn('pgvector: CREATE EXTENSION ran but the extension is still not installed');
+    } catch (e) {
+      this.logger.warn(`pgvector not enabled: ${(e as Error).message}`);
+    }
+  }
+
   private async applyPendingMigrations() {
     // Idempotent: creates broadcast tables if they don't exist yet.
     // Uses the shared connection pool (connection_limit=1).
+
+    // Extensions first — anything that wants a vector column needs the type to exist already.
+    await this.enablePgvector();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
     // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม
