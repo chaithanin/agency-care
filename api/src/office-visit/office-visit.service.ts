@@ -9,6 +9,7 @@ import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
 import { normaliseNextPlanStatus } from './next-plan.rules';
 import { ambiguityMessage, dealToSync, syncAuditNote } from './deal-sync.rules';
+import { activityScope, closerFor } from './activity-scope';
 
 const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
 
@@ -130,14 +131,66 @@ export class OfficeVisitService {
     }));
   }
 
+  /**
+   * The deal each visit belongs to (owner, 2026-10-29: "closer report link to this deal").
+   *
+   * A visit names its deal in `bookingId` when somebody linked it. Most do not, so the customer's
+   * own deals are the fallback — through `dealToSync`, the SAME rule that decides which card a
+   * visit moves. One definition of "the deal this visit was about": a link that pointed somewhere
+   * the status sync would not have moved would be worse than no link, because the two would
+   * disagree and the reader could not tell which was lying.
+   *
+   * An ambiguous customer (two live deals, visit names neither) gets no link, deliberately. The
+   * report says so rather than picking one.
+   */
+  private async dealsForVisits(rows: any[]) {
+    const named = [...new Set(rows.map((r) => r.bookingId).filter(Boolean) as string[])];
+    const leadIds = [...new Set(rows.filter((r) => !r.bookingId && r.leadId).map((r) => r.leadId) as string[])];
+
+    const [namedDeals, leadDeals] = await Promise.all([
+      named.length
+        ? this.db.booking.findMany({
+          where: { id: { in: named } },
+          select: { id: true, bookingNo: true, unit: true, closerId: true, leadId: true },
+        }).catch(() => [])
+        : [],
+      leadIds.length
+        ? this.db.booking.findMany({
+          where: { leadId: { in: leadIds }, deletedAt: null },
+          select: { id: true, bookingNo: true, unit: true, closerId: true, leadId: true },
+        }).catch(() => [])
+        : [],
+    ]);
+
+    const byId = new Map([...namedDeals, ...leadDeals].map((d) => [d.id, d]));
+    const byLead = new Map<string, string[]>();
+    for (const d of leadDeals) {
+      if (!d.leadId) continue;
+      byLead.set(d.leadId, [...(byLead.get(d.leadId) ?? []), d.id]);
+    }
+
+    return (r: any) => {
+      const target = dealToSync(r.bookingId, r.leadId ? byLead.get(r.leadId) ?? [] : []);
+      if (target.kind === 'none' || target.kind === 'ambiguous') {
+        return { deal: null, ambiguous: target.kind === 'ambiguous' ? target.dealIds.length : 0 };
+      }
+      return { deal: byId.get(target.dealId) ?? null, named: target.kind === 'named', ambiguous: 0 };
+    };
+  }
+
   private async decorate(rows: any[]) {
     const agIds = [...new Set(rows.map((r) => r.agencyId).filter(Boolean) as string[])];
+    // The deal first: its closer is one of the names that has to resolve below, and the whole
+    // point of the Closer column was that it resolved nothing.
+    const dealOf = await this.dealsForVisits(rows);
+    const dealByRow = new Map<string, ReturnType<typeof dealOf>>(rows.map((r) => [r.id, dealOf(r)]));
     const saleIds = [...new Set([
       ...rows.map((r) => r.saleId).filter(Boolean),
       ...rows.flatMap((r) => (Array.isArray(r.saleIds) ? r.saleIds : [])).filter(Boolean),
       ...rows.map((r) => r.createdById).filter(Boolean),
       ...rows.map((r) => r.deletedById).filter(Boolean),
       ...rows.map((r) => r.closerId).filter(Boolean),
+      ...rows.map((r) => dealByRow.get(r.id)?.deal?.closerId).filter(Boolean),
     ] as string[])];
     // the agent who was met - the column and the API have always held it, nothing showed it
     const staffIds = [...new Set(rows.map((r) => r.agencyStaffId).filter(Boolean) as string[])];
@@ -149,21 +202,38 @@ export class OfficeVisitService {
     const agMap = new Map(ags.map((a) => [a.id, a]));
     const uMap = new Map(users.map((u) => [u.id, u.name]));
     const stMap = new Map(staff.map((x) => [x.id, x]));
-    return rows.map((r) => ({
-      ...r,
-      photos: Array.isArray(r.photos) ? r.photos : [],
-      photoCount: Array.isArray(r.photos) ? r.photos.length : 0,
-      agencyName: r.agencyId ? agMap.get(r.agencyId)?.name ?? null : null,
-      agencyCode: r.agencyId ? agMap.get(r.agencyId)?.code ?? null : null,
-      saleName: r.saleId ? uMap.get(r.saleId) ?? null : null,
-      saleNames: (Array.isArray(r.saleIds) && r.saleIds.length ? r.saleIds : (r.saleId ? [r.saleId] : []))
-        .map((id: string) => uMap.get(id)).filter(Boolean),
-      closerName: r.closerId ? uMap.get(r.closerId) ?? null : null,
-      agencyStaffName: r.agencyStaffId ? stMap.get(r.agencyStaffId)?.name ?? null : null,
-      agencyStaffPosition: r.agencyStaffId ? stMap.get(r.agencyStaffId)?.position ?? null : null,
-      createdByName: r.createdById ? uMap.get(r.createdById) ?? null : null,
-      deletedByName: r.deletedById ? uMap.get(r.deletedById) ?? null : null,
-    }));
+    return rows.map((r) => {
+      const link = dealByRow.get(r.id);
+      const { closerId, source } = closerFor(r.closerId, link?.deal?.closerId);
+      return {
+        ...r,
+        photos: Array.isArray(r.photos) ? r.photos : [],
+        photoCount: Array.isArray(r.photos) ? r.photos.length : 0,
+        agencyName: r.agencyId ? agMap.get(r.agencyId)?.name ?? null : null,
+        agencyCode: r.agencyId ? agMap.get(r.agencyId)?.code ?? null : null,
+        saleName: r.saleId ? uMap.get(r.saleId) ?? null : null,
+        saleNames: (Array.isArray(r.saleIds) && r.saleIds.length ? r.saleIds : (r.saleId ? [r.saleId] : []))
+          .map((id: string) => uMap.get(id)).filter(Boolean),
+        // The closer, and WHERE it came from. An inherited name is shown as inherited — see
+        // closerFor(). `closerId` keeps meaning "the closer this visit named", untouched.
+        closerName: closerId ? uMap.get(closerId) ?? null : null,
+        closerSource: closerId ? source : null,
+        // Which report this row belongs in — decided once, on the server, from the entry token.
+        activityScope: activityScope(r.purpose),
+        // The deal this visit was about, for the link on the row. Null when the customer has
+        // several and the visit names none; `dealAmbiguous` says how many, so the report can say
+        // why there is no link instead of looking broken.
+        dealId: link?.deal?.id ?? null,
+        dealNo: link?.deal?.bookingNo ?? null,
+        dealUnit: link?.deal?.unit ?? null,
+        dealLinkedByVisit: !!link?.named,
+        dealAmbiguous: link?.ambiguous ?? 0,
+        agencyStaffName: r.agencyStaffId ? stMap.get(r.agencyStaffId)?.name ?? null : null,
+        agencyStaffPosition: r.agencyStaffId ? stMap.get(r.agencyStaffId)?.position ?? null : null,
+        createdByName: r.createdById ? uMap.get(r.createdById) ?? null : null,
+        deletedByName: r.deletedById ? uMap.get(r.deletedById) ?? null : null,
+      };
+    });
   }
 
   /**

@@ -24,7 +24,9 @@ import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
 import { exportOfficeVisitsPdf } from '../utils/exportOfficeVisitsPdf';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
-import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, channelLabel } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, channelLabel,
+  ACTIVITY_SCOPES, ActivityScopeFilter, scopeLabel, closerText, dealText } from '../api/officeVisits';
+import { Link as RouterLink } from 'react-router-dom';
 import { nextPlanStatusLabel } from '../api/officeVisits';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -48,6 +50,10 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
   const [purpose, setPurpose] = useState('');
   const [search, setSearch] = useState('');
   const [saleId, setSaleId] = useState<UserOpt | null>(null);
+  // Agency activities and customer activities are two reports now (owner, 2026-10-29). The
+  // filter is client-side on purpose: the server already labels every row, and splitting here
+  // keeps one fetch, so switching between the two reports is instant and the totals agree.
+  const [scope, setScope] = useState<ActivityScopeFilter>('all');
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
 
   const [rows, setRows] = useState<OfficeVisit[] | null>(null);
@@ -58,7 +64,10 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
   const [deleteReason, setDeleteReason] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const pg = usePagination(rows ?? [], 'office-visits');
+  // One fetch, two reports. `activityScope` comes from the server, so this is a filter and not
+  // a second opinion about what an agency activity is.
+  const visible = (rows ?? []).filter((r) => scope === 'all' || (r.activityScope ?? 'unclassified') === scope);
+  const pg = usePagination(visible, 'office-visits');
 
   // Delete = admin/manager, Agency Support Manager, or the visit's creator (mirrors the backend rule).
   const canDelete = (r: OfficeVisit) => isAdmin
@@ -113,12 +122,15 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
 
   useEffect(() => { load(); }, [load]);
 
-  const totalPhotos = rows?.reduce((s, r) => s + (r.photoCount ?? r.photos?.length ?? 0), 0) ?? 0;
+  const totalPhotos = visible.reduce((s, r) => s + (r.photoCount ?? r.photos?.length ?? 0), 0);
 
   const handleExportPdf = () => {
-    if (!rows?.length) return;
+    // Exports exactly what is on screen, including the Agency / Customer split — a report that
+    // prints rows the reader filtered out is the bug this split was asked to fix.
+    if (!visible.length) return;
+    const scoped = scope === 'all' ? '' : ` — ${scopeLabel(scope)}`;
     exportOfficeVisitsPdf(
-      rows.map((r) => ({
+      visible.map((r) => ({
         date: new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }),
         customer: r.customerName ?? '-',
         type: [purposeLabel(r.purpose), r.onlineChannel ? channelLabel(r.onlineChannel) : '', r.location === 'project' && r.locationDetail ? r.locationDetail : '']
@@ -132,12 +144,13 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
         agency: r.agencyName ?? '-',
         agencyStaff: r.agencyStaffName ?? '-',
         sales: r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-'),
-        closer: r.closerName ?? '-',
+        closer: closerText(r),
+        deal: dealText(r),
         photos: String(r.photoCount ?? r.photos?.length ?? 0),
         status: r.deletedAt ? 'Deleted' : (r.status === 'completed' ? 'Completed' : 'Pending'),
       })),
-      summary ? 'office-visits-summary' : 'office-visits',
-      summary ? 'Office Visits Summary' : 'Office Visits Report',
+      (summary ? 'office-visits-summary' : 'office-visits') + (scope === 'all' ? '' : `-${scope}`),
+      (summary ? 'Office Visits Summary' : 'Office Visits Report') + scoped,
     );
   };
 
@@ -151,7 +164,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               Create
             </Button>
           )}
-          <Button variant="outlined" startIcon={<DownloadRoundedIcon />} disabled={!rows?.length} onClick={handleExportPdf}>Export PDF</Button>
+          <Button variant="outlined" startIcon={<DownloadRoundedIcon />} disabled={!visible.length} onClick={handleExportPdf}>Export PDF</Button>
         </Stack>
       </Stack>
 
@@ -181,14 +194,36 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
         </ResponsiveFilters>
       </Paper>
 
+      {/* Agency activities and customer activities, as two reports (owner, 2026-10-29). Each chip
+          carries its own count, so choosing one is not a guess and the three always add up to All. */}
+      <Stack direction="row" spacing={1} mb={1.5} flexWrap="wrap" useFlexGap>
+        {ACTIVITY_SCOPES.map((sc) => {
+          const n = sc.key === 'all'
+            ? (rows?.length ?? 0)
+            : (rows ?? []).filter((r) => (r.activityScope ?? 'unclassified') === sc.key).length;
+          // "Not classified" is only worth a chip when something is in it
+          if (sc.key === 'unclassified' && n === 0) return null;
+          return (
+            <Tooltip key={sc.key} title={sc.hint}>
+              <Chip
+                label={`${sc.label} (${n})`}
+                color={scope === sc.key ? 'primary' : 'default'}
+                variant={scope === sc.key ? 'filled' : 'outlined'}
+                onClick={() => setScope(sc.key)}
+              />
+            </Tooltip>
+          );
+        })}
+      </Stack>
+
       {/* Summary */}
       <Stack direction="row" spacing={1} mb={2} flexWrap="wrap">
-        <Chip color="primary" label={`Total ${rows?.length ?? 0} records`} />
+        <Chip color="primary" label={`Total ${visible.length} records`} />
         <Chip variant="outlined" icon={<PhotoCameraRoundedIcon />} label={`${totalPhotos} photos`} />
       </Stack>
 
       {rows === null && (isMobile ? <ListSkeleton /> : (
-        <Paper variant="outlined"><Table size="small"><TableBody><TableSkeleton cols={summary ? 9 : 10} /></TableBody></Table></Paper>
+        <Paper variant="outlined"><Table size="small"><TableBody><TableSkeleton cols={summary ? 10 : 11} /></TableBody></Table></Paper>
       ))}
       {loadError && <LoadError what="office visits" error={loadError} onRetry={load} />}
       {/* FR14 - a link that cannot be opened says why. Silence would read as a dead link. */}
@@ -197,15 +232,20 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
           That office visit could not be opened - {openErr}
         </Alert>
       )}
-      {!loadError && rows?.length === 0 && (
+      {!loadError && rows !== null && visible.length === 0 && (
         <Paper variant="outlined">
-          {purpose || search.trim() || saleId
-            ? <EmptyState title="No matching office visits" message="Try clearing the type, search or Sales filters, or widening the date range." />
+          {purpose || search.trim() || saleId || scope !== 'all'
+            ? <EmptyState
+                title="No matching office visits"
+                message={scope !== 'all' && rows?.length
+                  ? `Nothing in ${scopeLabel(scope)} for this period — ${rows.length} record${rows.length === 1 ? '' : 's'} are in the other groups.`
+                  : 'Try clearing the type, search or Sales filters, or widening the date range.'}
+              />
             : <EmptyState title="No office visits in this period" message="Try a wider date range, or log a new office visit." onCreate={summary ? undefined : () => setWalkInOpen(true)} />}
         </Paper>
       )}
 
-      {!!rows?.length && (isMobile ? (
+      {!!visible.length && (isMobile ? (
         <Stack spacing={1}>
           {pg.pageRows.map((r) => (
             <Paper key={r.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer', opacity: r.deletedAt ? 0.6 : 1 }} onClick={() => setDetail(r)}>
@@ -223,6 +263,8 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 <Typography variant="caption" color="text.secondary">Type: {purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</Typography>
                 <Typography variant="caption" color="text.secondary">Agency: {r.agencyName ?? '-'}</Typography>
                 <Typography variant="caption" color="text.secondary">Sales: {r.saleName ?? '-'}</Typography>
+                <Typography variant="caption" color="text.secondary">Closer: {closerText(r)}</Typography>
+                <Typography variant="caption" color="text.secondary">Deal: {dealText(r)}</Typography>
                 <Typography variant="caption" color="text.secondary">Photos: {(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</Typography>
               </Stack>
             </Paper>
@@ -249,6 +291,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 <TableCell>Agency</TableCell>
                 <TableCell>Agency Staff</TableCell>
                 <TableCell>Closer</TableCell>
+                <TableCell>Deal</TableCell>
                 <TableCell align="center">Photos</TableCell>
                 <TableCell>Status</TableCell>
                 {!summary && <TableCell align="right" className="pdf-hide" />}
@@ -278,7 +321,35 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                     ) : (r.agencyName ?? '-')}
                   </TableCell>
                   <TableCell>{r.agencyStaffName ? (r.agencyStaffPosition ? `${r.agencyStaffName} · ${r.agencyStaffPosition}` : r.agencyStaffName) : '-'}</TableCell>
-                  <TableCell>{r.closerName ?? '-'}</TableCell>
+                  <TableCell>
+                    {/* An inherited name is marked as inherited: "Anna was at this meeting" and
+                        "Anna closes this deal" are different claims. See closerFor() on the server. */}
+                    {r.closerName
+                      ? (r.closerSource === 'deal'
+                        ? (
+                          <Tooltip title="Not named on this activity — taken from the linked deal">
+                            <span>{r.closerName} <Typography component="span" variant="caption" color="text.disabled">(deal)</Typography></span>
+                          </Tooltip>
+                        )
+                        : r.closerName)
+                      : '-'}
+                  </TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    {r.dealId ? (
+                      <Tooltip title={r.dealLinkedByVisit ? 'The deal this activity was linked to' : "This customer's only open deal"}>
+                        <Typography
+                          variant="body2" component={RouterLink} to={`/deals/${r.dealId}`}
+                          onClick={(e) => e.stopPropagation()}
+                          sx={{ color: 'primary.main', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
+                        >
+                          {dealText(r)}
+                        </Typography>
+                      </Tooltip>
+                    ) : (
+                      // why there is no link, rather than a bare dash somebody has to guess about
+                      <Typography variant="body2" color="text.disabled">{dealText(r)}</Typography>
+                    )}
+                  </TableCell>
                   <TableCell align="center">{(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</TableCell>
                   <TableCell>
                     {/* On screen: the coloured Chip. In the PDF export: the `.pdf-only` word (html2canvas

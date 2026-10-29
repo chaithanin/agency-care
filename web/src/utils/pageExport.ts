@@ -102,8 +102,19 @@ export function exportPageTableToCsv(title: string): { ok: boolean; reason?: str
 }
 
 // ── Fallback: grab the main DOM table when a page hasn't registered its data ──
+/**
+ * The text of one cell, as a reader sees it.
+ *
+ * `.pdf-only` spans are NOT what a reader sees: they are duplicates of a Chip's label, hidden on
+ * screen, that exist for the html2canvas exporter (which cannot paint a Chip). Scraping the DOM
+ * picks up both, which is why the Office Visits export printed "✓ Completed✓ Completed" and
+ * "● Pending● Pending" in its Status column. Taking the visible copy and dropping the duplicate
+ * fixes every page that uses the pattern, not just that one.
+ */
 function cellText(el: Element): string {
-  return (el.textContent || '').replace(/\s+/g, ' ').trim();
+  const clone = el.cloneNode(true) as Element;
+  clone.querySelectorAll('.pdf-only').forEach((n) => n.remove());
+  return (clone.textContent || '').replace(/\s+/g, ' ').trim();
 }
 
 // Pick the main data table = the "visible" table with the most tbody rows
