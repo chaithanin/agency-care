@@ -74,16 +74,19 @@ describe('the four columns are on every surface', () => {
     expect(at('Sales')).toBeLessThan(at('Type'));
   });
 
-  it('fifteen named columns now, plus the actions cell', () => {
+  it('sixteen named columns now, plus the actions cell', () => {
+    // 15 until Deal was added (owner, 2026-10-29: "closer report link to this deal"). The count is
+    // a ratchet on purpose: a column added to one surface and not the others is how the printout
+    // and the screen start disagreeing, so adding one is a deliberate edit here.
     const head = page.slice(page.indexOf('<TableHead>'), page.indexOf('</TableHead>'));
-    expect([...head.matchAll(/<TableCell[^>]*>[A-Za-z]/g)]).toHaveLength(15);
+    expect([...head.matchAll(/<TableCell[^>]*>[A-Za-z]/g)]).toHaveLength(16);
   });
 
   it('the PDF head and body stay in step', () => {
     const head = pdf.slice(pdf.indexOf('head: ['), pdf.indexOf('body:'));
     const body = pdf.slice(pdf.indexOf('body:'), pdf.indexOf('margin:'));
-    const order = ['Next Plan Date', 'Next Plan Status', 'Agency', 'Agency Staff', 'Closer'];
-    const bodyOrder = ['r.nextPlanDate', 'r.nextPlanStatus', 'r.agency', 'r.agencyStaff', 'r.closer'];
+    const order = ['Next Plan Date', 'Next Plan Status', 'Agency', 'Agency Staff', 'Closer', 'Deal'];
+    const bodyOrder = ['r.nextPlanDate', 'r.nextPlanStatus', 'r.agency', 'r.agencyStaff', 'r.closer', 'r.deal'];
     for (let i = 1; i < order.length; i++) {
       expect(head.indexOf(order[i - 1])).toBeLessThan(head.indexOf(order[i]));
       expect(body.indexOf(bodyOrder[i - 1])).toBeLessThan(body.indexOf(bodyOrder[i]));
@@ -104,10 +107,11 @@ describe('the four columns are on every surface', () => {
   it('the PDF still fits the page and still colours the right column', () => {
     const styles = pdf.slice(pdf.indexOf('columnStyles: {'), pdf.indexOf('styles: {'));
     const widths = [...styles.matchAll(/cellWidth:\s*([\d.]+)/g)].map((m) => Number(m[1]));
-    expect(widths).toHaveLength(15);
+    expect(widths).toHaveLength(16);
     expect(widths.reduce((a, b) => a + b, 0)).toBe(277);
-    // four columns went in to the left of Status; leaving the index at 10 would colour Agency
-    expect(pdf).toMatch(/const STATUS_IDX = 14;/);
+    // five columns have gone in to the left of Status now; leaving the index behind would colour
+    // whichever column happens to sit there instead
+    expect(pdf).toMatch(/const STATUS_IDX = 15;/);
   });
 
   it('the form can set all of them, and counts them as unsaved changes', () => {

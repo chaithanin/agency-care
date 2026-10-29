@@ -23,7 +23,10 @@ export interface OfficeVisit {
   problemHelp?: string | null;
   nextPlanStatus?: string | null;
   closerId?: string | null;
+  /** The closer to show. May be inherited from the deal — `closerSource` says which. */
   closerName?: string | null;
+  /** 'visit' = this visit named them · 'deal' = taken from the linked deal · null = none. */
+  closerSource?: 'visit' | 'deal' | null;
   agencyStaffId?: string | null;
   agencyStaffName?: string | null;
   agencyStaffPosition?: string | null;
@@ -45,6 +48,16 @@ export interface OfficeVisit {
   photoCount?: number;
   agencyName?: string | null;
   agencyCode?: string | null;
+  // ── Which report this row belongs in, and the deal behind it (owner, 2026-10-29) ──
+  // The server decides both; the page never re-derives them. See api/src/office-visit/activity-scope.ts.
+  activityScope?: 'agency' | 'customer' | 'unclassified';
+  dealId?: string | null;
+  dealNo?: string | null;
+  dealUnit?: string | null;
+  /** True when the visit itself names the deal; false when it was resolved from the customer. */
+  dealLinkedByVisit?: boolean;
+  /** >0 when the customer has that many deals and the visit names none, so no link is shown. */
+  dealAmbiguous?: number;
   saleName?: string | null;
   createdByName?: string | null;
   createdAt: string;
@@ -203,4 +216,39 @@ export const NEXT_PLAN_STATUSES = [
 export function nextPlanStatusLabel(k?: string | null): string {
   if (!k) return '-';
   return NEXT_PLAN_STATUSES.find((s) => s.key === k)?.label ?? k;
+}
+
+/**
+ * The two reports the owner asked to separate (2026-10-29), plus the rows that fit neither.
+ *
+ * The SERVER decides which group a row is in (`activityScope`, from the entry token — see
+ * api/src/office-visit/activity-scope.ts). This list only names the groups for the filter, so the
+ * page cannot drift into a second opinion about what counts as an agency activity.
+ */
+export const ACTIVITY_SCOPES = [
+  { key: 'all', label: 'All activities', hint: 'Agency and customer together, as before' },
+  { key: 'agency', label: 'Agency activities', hint: 'Agency with or without appointment, and new agencies' },
+  { key: 'customer', label: 'Customer activities', hint: 'Walk-in customers, calls and online contacts' },
+  { key: 'unclassified', label: 'Not classified', hint: 'Rows whose visit type was never recorded' },
+] as const;
+
+export type ActivityScopeFilter = typeof ACTIVITY_SCOPES[number]['key'];
+
+export const scopeLabel = (k: ActivityScopeFilter): string =>
+  ACTIVITY_SCOPES.find((s) => s.key === k)?.label ?? 'All activities';
+
+/**
+ * The Closer cell, in words. An inherited name is marked as inherited everywhere it is written —
+ * "Anna" and "Anna (deal closer)" are different claims, and the report must not blur them.
+ */
+export function closerText(v: Pick<OfficeVisit, 'closerName' | 'closerSource'>): string {
+  if (!v.closerName) return '-';
+  return v.closerSource === 'deal' ? `${v.closerName} (deal closer)` : v.closerName;
+}
+
+/** The Deal cell, in words. Says why there is no link rather than printing a bare dash. */
+export function dealText(v: Pick<OfficeVisit, 'dealNo' | 'dealUnit' | 'dealAmbiguous'>): string {
+  if (v.dealNo) return v.dealUnit ? `${v.dealNo} · ${v.dealUnit}` : v.dealNo;
+  if (v.dealAmbiguous && v.dealAmbiguous > 1) return `${v.dealAmbiguous} deals — not linked`;
+  return '-';
 }
