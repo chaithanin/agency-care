@@ -5,6 +5,7 @@ import Crm360FlowPage from './Crm360FlowPage';
 import OmnichannelOverviewPage from './OmnichannelOverviewPage';
 import SaleStatusPage from './SaleStatusPage';
 import MarketingReportPage from './MarketingReportPage';
+import IncompleteDealsPage from './IncompleteDealsPage';
 import { featureOn, useAuth } from '../auth/AuthContext';
 
 // Combines Reports + KPI + CRM 360° into one page
@@ -21,6 +22,10 @@ export default function ReportsHub() {
     // spend and the enquiries it bought. The figures are a committed snapshot and the page says so
     // — see api/src/marketing-report/marketing-report.service.ts for what making them live needs.
     { key: 'marketing', label: 'Marketing Report', render: () => <MarketingReportPage /> },
+    // Incomplete Deals (owner, 2026-10-29): 541 of 541 open deals were stamped incomplete on
+    // 26 Oct and leave the grace period together. The board could list them one by one; this says
+    // which blank and whose, so the work can be divided before the reminders start.
+    { key: 'incomplete-deals', label: 'Incomplete Deals', render: () => <IncompleteDealsPage /> },
   ];
   // Omnichannel Overview goes dark with respond.io (owner, 2026-10-26): its message volumes come
   // from respond.io's mirror tables. It also carries our OWN LINE and broadcast figures, which are

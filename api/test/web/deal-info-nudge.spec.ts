@@ -51,8 +51,16 @@ describe('the hourly nudge', () => {
   });
 
   it('chases OPEN deals only, never a won or lost one', () => {
-    expect(method).toMatch(/\.filter\(\(s\) => !s\.isWon && !s\.isLost\)/);
-    expect(method).toMatch(/status: \{ in: openKeys \}/);
+    // The test moved with the rule (2026-10-29): "open" and the where-clause now live in
+    // deals/incomplete-deals.ts, shared with the Incomplete Deals summary so the page and this
+    // job can never disagree about which deals they are talking about. Asserted at the source,
+    // plus that this job calls it rather than writing its own.
+    expect(method).toMatch(/openStageKeys\(stages\)/);
+    expect(method).toMatch(/openDealWhere\(openKeys, \{ withSeller: true \}\)/);
+    const shared = fs.readFileSync(repo('api', 'src', 'deals', 'incomplete-deals.ts'), 'utf8');
+    expect(shared).toMatch(/\.filter\(\(s\) => !s\.isWon && !s\.isLost\)/);
+    expect(shared).toMatch(/status: \{ in: openKeys \}/);
+    expect(shared).toMatch(/deletedAt: null/);
   });
 
   it('sends ONE message per seller, not one per deal', () => {

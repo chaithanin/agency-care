@@ -101,6 +101,17 @@ export class DealsController {
     return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, labels, nextAction, q, probability, stages, dateField, dateFrom, dateTo, missing });
   }
 
+  /**
+   * Who has to fix what before the grace period runs out (owner, 2026-10-29).
+   *
+   * Read-only and no filters: the whole point is one number everybody argues from, and a summary
+   * that can be filtered is a summary two people quote differently.
+   */
+  @Get('incomplete-summary')
+  incompleteSummary(@CurrentUser() user: RequestUser) {
+    return this.service.incompleteSummary(user);
+  }
+
   // #10 — Closed Deals module
   @Get('closed')
   closed(

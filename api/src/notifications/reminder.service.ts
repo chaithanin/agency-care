@@ -10,6 +10,7 @@ import { CatchCron } from '../common/catch-cron';
 import {
   graceDays, incompleteDays, missingDealFields, nudgeBody, nudgeDue, withinNudgeHours,
 } from '../deals/deal-completeness';
+import { openDealWhere, openStageKeys } from '../deals/incomplete-deals';
 
 @Injectable()
 export class ReminderService {
@@ -68,13 +69,18 @@ export class ReminderService {
     if (!withinNudgeHours(hour)) return;
 
     const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } });
-    const openKeys = stages.filter((s) => !s.isWon && !s.isLost).map((s) => s.key);
+    const openKeys = openStageKeys(stages);
     if (!openKeys.length) return;
 
     // Only OPEN deals: chasing somebody to complete a deal that is already won or lost is asking
     // for paperwork on something finished, and it is the fastest way to make this ignorable.
+    //
+    // The where-clause is shared with the Incomplete Deals summary (deals/incomplete-deals.ts) so
+    // the page and this job can never disagree about what "open" means. `withSeller` is this job's
+    // own restriction: it has nobody to remind when a deal names no seller. The summary counts
+    // those separately, because they are the deals this job can never chase.
     const deals = await this.prisma.booking.findMany({
-      where: { deletedAt: null, status: { in: openKeys }, saleId: { not: null } },
+      where: openDealWhere(openKeys, { withSeller: true }),
       take: 2000,
     });
     if (!deals.length) return;

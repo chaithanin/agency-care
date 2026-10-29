@@ -20,6 +20,8 @@ import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 import { sumMoney } from '../common/money';
 import { LAST_REPORT_BASIS, pickLastReport } from './last-report';
 import { matchesMissingFilter, missingDealFields } from './deal-completeness';
+import { graceDays } from './deal-completeness';
+import { openDealWhere, openStageKeys, summariseIncomplete, waveDate } from './incomplete-deals';
 import {
   MANGO_MATCH_BASIS, MANGO_ONLY_BASIS, reconcile, windowOf,
 } from '../integrations/mango-re/deal-match.rules';
@@ -1107,6 +1109,60 @@ export class DealsService {
   }
 
   // ── Kanban board ───────────────────────────────────────────────────────
+  /**
+   * Who has to fix what, before the grace period runs out (owner, 2026-10-29).
+   *
+   * The counts have to agree with the hourly reminder's own log lines, so the deal set comes from
+   * `openDealWhere()` — the same builder the nudge uses — and the blanks from `missingDealFields()`,
+   * the same list the board badge and the nudge use. See incomplete-deals.ts for why that matters.
+   *
+   * Unlike the nudge, this asks WITHOUT the seller filter, then separates the sellerless deals: the
+   * nudge cannot see them (it has nobody to remind) and they are the group that never fixes itself.
+   */
+  async incompleteSummary(user: RequestUser) {
+    const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } });
+    const openKeys = openStageKeys(stages);
+    if (!openKeys.length) {
+      return { grace: graceDays(), waveOn: null, summary: summariseIncomplete([], new Map()), sellers: [] };
+    }
+
+    const deals = await this.prisma.booking.findMany({
+      where: openDealWhere(openKeys),
+      take: 2000,
+    });
+    const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
+    const leads = leadIds.length
+      ? await this.prisma.customerLead.findMany({
+        where: { id: { in: leadIds } },
+        select: { id: true, nationality: true, qualBudget: true },
+      })
+      : [];
+    const leadMap = new Map(leads.map((l) => [l.id, l]));
+
+    const summary = summariseIncomplete(deals as never, leadMap);
+
+    // names for the rows — the page shows people, not ids
+    const saleIds = summary.bySeller.map((r) => r.saleId);
+    const users = saleIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } })
+      : [];
+    const nameOf = new Map(users.map((u) => [u.id, u.name]));
+
+    const oldest = summary.bySeller
+      .map((r) => r.oldestIncompleteSince)
+      .filter(Boolean)
+      .sort()[0] ?? null;
+
+    return {
+      grace: graceDays(),
+      // the date the reminders start, from the oldest stamp actually present rather than a date
+      // written in a comment — it stays right if the grace changes again
+      waveOn: waveDate(oldest, graceDays()),
+      summary,
+      sellers: summary.bySeller.map((r) => ({ ...r, saleName: nameOf.get(r.saleId) ?? 'Unknown' })),
+    };
+  }
+
   async board(user: RequestUser, f: {
     owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
     q?: string; label?: string; labels?: string; nextAction?: string;
