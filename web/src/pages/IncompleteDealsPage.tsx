@@ -38,6 +38,11 @@ interface SellerRow {
   worstDeal: number;
   oldestIncompleteSince: string | null;
 }
+interface BudgetBreakdown {
+  band: number; convertible: number; unreadable: number; empty: number;
+  legacyWithText: number;
+  unreadableValues: { text: string; customers: number }[];
+}
 interface Summary {
   grace: number;
   waveOn: string | null;
@@ -45,6 +50,8 @@ interface Summary {
     openDeals: number; incomplete: number; complete: number;
     unassigned: number; totalBlanks: number; byField: FieldCount[];
   };
+  budgets: BudgetBreakdown;
+  budgetAdvice: string;
   sellers: SellerRow[];
 }
 
@@ -187,6 +194,46 @@ export default function IncompleteDealsPage() {
             </TableBody>
           </Table>
         </TableContainer>
+      </Paper>
+
+      {/* Budget is the one blank a statement could fix instead of typing, so it gets its own
+          breakdown: "missing" covers both a blank and "3M THB", and those need opposite work. */}
+      <Paper variant="outlined" sx={{ p: 2 }}>
+        <Typography variant="subtitle1" fontWeight={600}>Budget range — what is actually wrong with it</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{data.budgetAdvice}</Typography>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.5 }}>
+          <Chip variant="outlined" label={`Already a range: ${data.budgets.band}`} />
+          <Chip
+            variant="outlined"
+            color={data.budgets.convertible ? 'primary' : 'default'}
+            label={`Convertible by script: ${data.budgets.convertible}`}
+          />
+          <Chip variant="outlined" label={`Needs a person: ${data.budgets.unreadable}`} />
+          <Chip variant="outlined" label={`Never filled in: ${data.budgets.empty}`} />
+          {data.budgets.legacyWithText > 0 && (
+            <Tooltip title="The September conversion deliberately skipped imported customers">
+              <Chip variant="outlined" label={`Imported, still free text: ${data.budgets.legacyWithText}`} />
+            </Tooltip>
+          )}
+        </Stack>
+        {data.budgets.unreadableValues.length > 0 && (
+          <Box sx={{ mt: 1.5 }}>
+            <Typography variant="caption" color="text.secondary">
+              What was typed, where the rule cannot tell what it means
+            </Typography>
+            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+              {data.budgets.unreadableValues.map((v) => (
+                <Chip key={v.text} size="small" label={`${v.text} · ${v.customers}`} />
+              ))}
+            </Stack>
+          </Box>
+        )}
+        <Typography variant="caption" color="text.disabled" display="block" sx={{ mt: 1.5 }}>
+          The conversion rule is the one reviewed with the owner in September and already run once;
+          nothing here re-reads a budget a person has already decided. Converting the rest is a
+          separate, deliberate step — see prisma/backfill-budget-bands.ts, which is a dry run until
+          it is told otherwise.
+        </Typography>
       </Paper>
 
       <Paper variant="outlined" sx={{ p: 2 }}>
