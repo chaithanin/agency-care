@@ -115,11 +115,28 @@ describe('the interceptor ends the session before it tries to leave the page', (
     expect(endAt).toBeLessThan(navAt);
   });
 
-  it('the tested decision table is untouched', () => {
-    // #84's rules still own what a 401 means; this change only reacts to the 'exit' answer.
+  it('the decision table still owns what a 401 means, and stays pure', () => {
+    // #84's rules decide; client.ts only reacts to the answer. That separation is the point, and
+    // it still holds — sessionExpiry.ts must not reach for sessionState itself.
     const decision = WEB('api', 'sessionExpiry.ts');
-    expect(decision).toContain("if (!a.hasAccessToken && !a.hasRefreshToken) return 'ignore';");
     expect(decision).not.toContain('sessionState');
+    expect(decision).toMatch(/export function nextForFailure\(a: Attempt\): Next/);
+  });
+
+  it('a tokenless app page is no longer ignored', () => {
+    /**
+     * This used to assert the opposite, pinning the literal line
+     *
+     *     if (!a.hasAccessToken && !a.hasRefreshToken) return 'ignore';
+     *
+     * as "untouched" — a scope guard for the 8 October change, which was right at the time. That
+     * line turned out to BE the remaining hole: on 30 October production was carrying 600 refused
+     * notification polls a day, two tabs at 23 and a half hours each, all of them tokenless tabs
+     * left mounted after a sign-out in another tab. So the guard is restated as the rule it was
+     * really protecting — client.ts does not make this decision — rather than as the answer.
+     */
+    const decision = WEB('api', 'sessionExpiry.ts');
+    expect(decision).toContain("if (!a.hasAccessToken && !a.hasRefreshToken) return a.onPublicPath ? 'ignore' : 'stop';");
   });
 });
 
