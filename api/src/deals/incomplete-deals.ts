@@ -61,6 +61,16 @@ export interface FieldCount {
   label: string;
   on: 'deal' | 'customer';
   deals: number;
+  /**
+   * How many incomplete deals would become complete if THIS field alone stopped being required —
+   * that is, deals whose only blank is this one.
+   *
+   * It is deliberately not the same as `deals`. A field can be missing on four hundred deals and
+   * free none of them, because those deals are short of other things too. "Missing most often" and
+   * "worth dropping" are different questions, and answering the second with the first is how a
+   * rule gets relaxed for nothing.
+   */
+  onlyBlank: number;
 }
 
 export interface SellerRow {
@@ -84,6 +94,23 @@ export interface IncompleteSummary {
   totalBlanks: number;
   byField: FieldCount[];
   bySeller: SellerRow[];
+  /**
+   * What dropping a GROUP of fields would do. One field at a time is `onlyBlank` above; this is for
+   * the choice actually on the table — the two customer-side fields are about the customer rather
+   * than the deal, and a seller cannot fill them without phoning somebody.
+   */
+  scenarios: DropScenario[];
+}
+
+export interface DropScenario {
+  key: string;
+  label: string;
+  /** The fields this scenario stops requiring. */
+  drops: string[];
+  /** Incomplete deals that would become complete. */
+  frees: number;
+  /** Still incomplete afterwards — the work that remains either way. */
+  remaining: number;
 }
 
 /**
@@ -102,15 +129,21 @@ export function summariseIncomplete(
   let unassigned = 0;
   let totalBlanks = 0;
 
+  // every incomplete deal's blank set, kept so a "what if we dropped X" question can be answered
+  // by arithmetic instead of another pass over the database
+  const blankSets: string[][] = [];
+
   for (const d of deals) {
     const missing: MissingField[] = missingDealFields(d, d.leadId ? leads.get(d.leadId) : null);
     if (!missing.length) continue;
     incomplete += 1;
     totalBlanks += missing.length;
+    blankSets.push(missing.map((m) => m.key));
 
     for (const m of missing) {
-      const row = fieldCounts.get(m.key) ?? { key: m.key, label: m.label, on: m.on, deals: 0 };
+      const row = fieldCounts.get(m.key) ?? { key: m.key, label: m.label, on: m.on, deals: 0, onlyBlank: 0 };
       row.deals += 1;
+      if (missing.length === 1) row.onlyBlank += 1;
       fieldCounts.set(m.key, row);
     }
 
@@ -131,6 +164,23 @@ export function summariseIncomplete(
     sellers.set(d.saleId, s);
   }
 
+  // A scenario frees a deal when every one of its blanks is in the dropped set. Counted here rather
+  // than guessed from the per-field numbers, which do not add up: two fields that each free nothing
+  // alone can free plenty together, and two that each free a hundred can overlap entirely.
+  const freedBy = (drops: string[]): number =>
+    blankSets.filter((set) => set.every((k) => drops.includes(k))).length;
+
+  const customerKeys = [...fieldCounts.values()].filter((f) => f.on === 'customer').map((f) => f.key);
+  const scenarios: DropScenario[] = customerKeys.length
+    ? [{
+      key: 'customer-side',
+      label: 'Stop requiring the customer-side fields',
+      drops: customerKeys,
+      frees: freedBy(customerKeys),
+      remaining: incomplete - freedBy(customerKeys),
+    }]
+    : [];
+
   return {
     openDeals: deals.length,
     incomplete,
@@ -140,6 +190,7 @@ export function summariseIncomplete(
     // most common blank first: the field at the top is the one worth a bulk decision
     byField: [...fieldCounts.values()].sort((a, b) => b.deals - a.deals),
     bySeller: [...sellers.values()].sort((a, b) => b.deals - a.deals),
+    scenarios,
   };
 }
 

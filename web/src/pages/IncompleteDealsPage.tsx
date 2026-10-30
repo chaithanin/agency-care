@@ -29,7 +29,8 @@ import { formatDate } from '../utils/format';
  * the reminder, so the page and the notification cannot tell different stories.
  */
 
-interface FieldCount { key: string; label: string; on: 'deal' | 'customer'; deals: number }
+interface FieldCount { key: string; label: string; on: 'deal' | 'customer'; deals: number; onlyBlank: number }
+interface DropScenario { key: string; label: string; drops: string[]; frees: number; remaining: number }
 interface SellerRow {
   saleId: string;
   saleName: string;
@@ -49,6 +50,7 @@ interface Summary {
   summary: {
     openDeals: number; incomplete: number; complete: number;
     unassigned: number; totalBlanks: number; byField: FieldCount[];
+    scenarios: DropScenario[];
   };
   budgets: BudgetBreakdown;
   budgetAdvice: string;
@@ -154,6 +156,15 @@ export default function IncompleteDealsPage() {
           The field at the top is the one worth a decision — filling it everywhere, or dropping it
           from the required list — rather than {s.totalBlanks} separate keystrokes
         </Typography>
+        {s.scenarios.map((sc) => (
+          <Alert key={sc.key} severity="info" sx={{ mt: 1.5 }}>
+            <AlertTitle sx={{ mb: 0 }}>{sc.label}</AlertTitle>
+            <strong>{sc.frees}</strong> of {s.incomplete} deals would be complete at once;{' '}
+            <strong>{sc.remaining}</strong> would still need work.{' '}
+            Dropping a field does not make the answer appear — it changes what the system insists on
+            before it starts reminding people.
+          </Alert>
+        ))}
         <TableContainer sx={{ mt: 1.5 }}>
           <Table size="small">
             <TableHead>
@@ -161,7 +172,12 @@ export default function IncompleteDealsPage() {
                 <TableCell>Field</TableCell>
                 <TableCell>On</TableCell>
                 <TableCell align="right">Deals missing it</TableCell>
-                <TableCell sx={{ width: '35%' }}>Share of incomplete deals</TableCell>
+                <TableCell align="right">
+                  <Tooltip title="Deals whose ONLY blank is this field — they would be complete if it stopped being required. Usually far smaller than the column on the left, because most deals are short of several things.">
+                    <span>Freed if dropped</span>
+                  </Tooltip>
+                </TableCell>
+                <TableCell sx={{ width: '30%' }}>Share of incomplete deals</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -177,6 +193,9 @@ export default function IncompleteDealsPage() {
                       <Chip size="small" variant="outlined" label={f.on === 'deal' ? 'Deal' : 'Customer'} />
                     </TableCell>
                     <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{f.deals}</TableCell>
+                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', color: f.onlyBlank ? 'text.primary' : 'text.disabled' }}>
+                      {f.onlyBlank}
+                    </TableCell>
                     <TableCell>
                       <Stack direction="row" alignItems="center" spacing={1}>
                         <LinearProgress
