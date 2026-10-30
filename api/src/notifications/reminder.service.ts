@@ -8,7 +8,7 @@ import { NotificationGate } from '../notification-gate/notification-gate.service
 import { PushService } from '../push/push.service';
 import { CatchCron } from '../common/catch-cron';
 import {
-  graceDays, incompleteDays, missingDealFields, nudgeBody, nudgeDue, withinNudgeHours,
+  NUDGE_CRON, graceDays, incompleteDays, missingDealFields, nudgeBody, nudgeDue,
 } from '../deals/deal-completeness';
 import { openDealWhere, openStageKeys } from '../deals/incomplete-deals';
 
@@ -61,12 +61,13 @@ export class ReminderService {
    * One notification per SELLER, not per deal. A seller with nine incomplete deals gets one message
    * naming the first few — nine separate buzzes an hour is how a person turns notifications off.
    */
-  @Cron('0 * * * *', { timeZone: 'Asia/Bangkok' })
+  // Once a day (owner, 2026-10-30), not every hour. `NUDGE_CRON` lives beside the reasoning in
+  // deal-completeness.ts so the schedule and the explanation cannot drift apart.
+  @Cron(NUDGE_CRON, { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async runDealInfoNudge() {
     if (!(await notifEnabled(this.prisma, 'deal_info_incomplete'))) return;
     const hour = Number(new Date().toLocaleString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', hour12: false }));
-    if (!withinNudgeHours(hour)) return;
 
     const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } });
     const openKeys = openStageKeys(stages);

@@ -87,7 +87,9 @@ describe('counting the work', () => {
   it('a deal with no linked customer is missing the customer fields too', () => {
     // the loophole a `lead ? check : skip` leaves open: complete by having nowhere to put them
     const s = summariseIncomplete([deal({ leadId: null })], goodLead);
-    expect(s.byField.map((f) => f.key)).toEqual(expect.arrayContaining(['customer', 'nationality', 'budget']));
+    // budget stopped being required on 2026-10-30; nationality did not
+    expect(s.byField.map((f) => f.key)).toEqual(expect.arrayContaining(['customer', 'nationality']));
+    expect(s.byField.map((f) => f.key)).not.toContain('budget');
   });
 });
 
@@ -225,26 +227,16 @@ describe('what dropping a field would actually buy', () => {
     expect(s.byField.find((x) => x.key === 'nextFollowUp')!.onlyBlank).toBe(1);
   });
 
-  it('a scenario is counted, not added up from the per-field numbers', () => {
-    // nationality and budget each free NOTHING alone — every deal here is short of both — yet
-    // dropping the pair frees all of them. Summing onlyBlank would have said 0.
+  it('offers no group scenario while only one customer-side field is required', () => {
+    // Budget left the required list on 2026-10-30, so nationality is the only customer-side field.
+    // A scenario that drops a single field can only restate its own `onlyBlank` cell one row
+    // above, so none is offered — the machinery returns when a second such field does.
     const noCustomerData = new Map([['l1', { nationality: null, qualBudget: null }]]);
     const s = summariseIncomplete([d({ id: 'a' }), d({ id: 'b' })], noCustomerData);
-    expect(s.byField.find((x) => x.key === 'nationality')!.onlyBlank).toBe(0);
-    expect(s.byField.find((x) => x.key === 'budget')!.onlyBlank).toBe(0);
-    const sc = s.scenarios.find((x) => x.key === 'customer-side')!;
-    expect(sc.drops.sort()).toEqual(['budget', 'nationality']);
-    expect(sc.frees).toBe(2);
-    expect(sc.remaining).toBe(0);
-  });
-
-  it('a deal short of a deal-side field too is not freed by dropping the customer ones', () => {
-    const noCustomerData = new Map([['l1', { nationality: null, qualBudget: null }]]);
-    const s = summariseIncomplete([d({ id: 'a' }), d({ id: 'b', unitCount: 0 })], noCustomerData);
-    const sc = s.scenarios.find((x) => x.key === 'customer-side')!;
-    expect(sc.frees).toBe(1);
-    expect(sc.remaining).toBe(1);
-    expect(sc.frees + sc.remaining).toBe(s.incomplete);
+    expect(s.byField.filter((f) => f.on === 'customer').map((f) => f.key)).toEqual(['nationality']);
+    expect(s.scenarios).toEqual([]);
+    // and the per-field column answers it anyway: both are short of nationality and nothing else
+    expect(s.byField.find((x) => x.key === 'nationality')!.onlyBlank).toBe(2);
   });
 
   it('offers no scenario when no customer-side field is blank anywhere', () => {

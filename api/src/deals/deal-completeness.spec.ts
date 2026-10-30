@@ -1,6 +1,6 @@
 import {
-  INCOMPLETE_GRACE_DAYS, NUDGE_FIRST_HOUR, NUDGE_LAST_HOUR, incompleteDays, matchesMissingFilter,
-  missingDealFields, nudgeBody, nudgeDue, withinNudgeHours,
+  INCOMPLETE_GRACE_DAYS, NUDGE_CRON, NUDGE_HOUR, NUDGE_MINUTE, incompleteDays,
+  matchesMissingFilter, missingDealFields, nudgeBody, nudgeDue,
 } from './deal-completeness';
 
 /**
@@ -40,13 +40,17 @@ describe('what is required', () => {
     expect(keys({ ...complete, ...patch }, lead)).toContain(key);
   });
 
-  it('the customer fields, which live on the lead', () => {
+  it('the customer field, which lives on the lead', () => {
     expect(keys(complete, { nationality: null, qualBudget: '5–8 MB' })).toContain('nationality');
-    expect(keys(complete, { nationality: 'Russia', qualBudget: null })).toContain('budget');
   });
 
-  it('a budget typed before the ranges existed still counts as missing', () => {
-    expect(keys(complete, { nationality: 'Russia', qualBudget: '5 MB' })).toContain('budget');
+  it('budget is NOT required (owner, 2026-10-30), however it was typed', () => {
+    // Measured, not argued: blank on 498 of 532 incomplete deals but the ONLY blank on 61, and
+    // nothing in the app reads it. Nationality frees 4 on its own and WAS kept, because the
+    // Closed Deals report filters on it. The field still exists and is still saved.
+    for (const qualBudget of [null, '', '5 MB', '5–8 MB', 'whatever']) {
+      expect(keys(complete, { nationality: 'Russia', qualBudget })).not.toContain('budget');
+    }
   });
 
   it('a deal with NO customer is missing the customer fields too, not excused from them', () => {
@@ -54,7 +58,6 @@ describe('what is required', () => {
     const k = keys({ ...complete, leadId: null }, null);
     expect(k).toContain('customer');
     expect(k).toContain('nationality');
-    expect(k).toContain('budget');
   });
 });
 
@@ -104,19 +107,24 @@ describe('the filter', () => {
   });
 
   it('a complete deal matches no filter at all', () => {
-    for (const f of ['any', 'deal', 'customer', 'nationality', 'budget']) {
+    for (const f of ['any', 'deal', 'customer', 'nationality']) {
       expect(matchesMissingFilter([], f)).toBe(false);
     }
   });
 });
 
-describe('the hourly nudge keeps business hours', () => {
-  it('fires through the working day', () => {
-    for (let h = NUDGE_FIRST_HOUR; h <= NUDGE_LAST_HOUR; h++) expect(withinNudgeHours(h)).toBe(true);
+describe('the nudge runs once a day, in working hours', () => {
+  it('one message a day, not ten (owner, 2026-10-30)', () => {
+    // Relaxing the field list frees 196 of 532 deals and still leaves every seller holding at
+    // least one, so each would have been buzzed ten times a day regardless. The cadence was the
+    // problem. A cron with a fixed hour cannot fire hourly, whatever anybody later believes.
+    expect(NUDGE_CRON).toBe(`${NUDGE_MINUTE} ${NUDGE_HOUR} * * *`);
+    expect(NUDGE_CRON).not.toMatch(/^\S+ \*/);
   });
 
-  it('never at night — an hourly notification at 03:00 is an alarm clock', () => {
-    for (const h of [0, 3, 6, 8, 19, 22, 23]) expect(withinNudgeHours(h)).toBe(false);
+  it('never at night — a notification at 03:00 is an alarm clock', () => {
+    expect(NUDGE_HOUR).toBeGreaterThanOrEqual(9);
+    expect(NUDGE_HOUR).toBeLessThanOrEqual(18);
   });
 
   it('the message names what is blank and caps the list', () => {

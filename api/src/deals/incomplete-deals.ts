@@ -95,9 +95,18 @@ export interface IncompleteSummary {
   byField: FieldCount[];
   bySeller: SellerRow[];
   /**
-   * What dropping a GROUP of fields would do. One field at a time is `onlyBlank` above; this is for
-   * the choice actually on the table — the two customer-side fields are about the customer rather
-   * than the deal, and a seller cannot fill them without phoning somebody.
+   * What dropping a GROUP of fields would do.
+   *
+   * It existed for one question — "what if we stopped requiring the two customer-side fields?" —
+   * which the owner answered on 2026-10-30 by dropping budget and keeping nationality. Only one
+   * customer-side field is left, so a group scenario could now say nothing the `onlyBlank` column
+   * does not already say, one row above it. A panel that restates a table cell is noise, so none
+   * is offered while the group holds fewer than two fields.
+   *
+   * The machinery stays because the question comes back the moment a second customer-side field
+   * does. `frees` is counted by set containment and must never be summed from `onlyBlank`: two
+   * fields that each free nothing alone can free plenty together, and two that each free a hundred
+   * can overlap entirely.
    */
   scenarios: DropScenario[];
 }
@@ -171,7 +180,8 @@ export function summariseIncomplete(
     blankSets.filter((set) => set.every((k) => drops.includes(k))).length;
 
   const customerKeys = [...fieldCounts.values()].filter((f) => f.on === 'customer').map((f) => f.key);
-  const scenarios: DropScenario[] = customerKeys.length
+  // Two or more, or it only restates the per-field column — see the note on `scenarios`.
+  const scenarios: DropScenario[] = customerKeys.length > 1
     ? [{
       key: 'customer-side',
       label: 'Stop requiring the customer-side fields',

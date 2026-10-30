@@ -156,6 +156,9 @@ export default function IncompleteDealsPage() {
           The field at the top is the one worth a decision — filling it everywhere, or dropping it
           from the required list — rather than {s.totalBlanks} separate keystrokes
         </Typography>
+        {/* Empty today: budget left the required list on 2026-10-30, so only one customer-side
+            field remains and a one-field scenario would restate the column below. It renders
+            again the moment a second such field exists. */}
         {s.scenarios.map((sc) => (
           <Alert key={sc.key} severity="info" sx={{ mt: 1.5 }}>
             <AlertTitle sx={{ mb: 0 }}>{sc.label}</AlertTitle>
