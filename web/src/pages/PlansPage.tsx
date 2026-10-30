@@ -39,7 +39,7 @@ import { useDraft } from '../hooks/useDraft';
 import { isAboveSales } from '../auth/roleAccess';
 
 const blankPlanForm = () => ({
-  agencyId: '', employeeId: '', date: todayStr(), note: '',
+  agencyId: '', employeeId: '', date: todayStr(), time: '', note: '',
   actionType: '', customerType: '', requestDetails: '', priority: 'medium',
   isRecurring: false, recurringFreq: 'monthly', recurringUntil: '',
 });
@@ -49,6 +49,12 @@ interface Opt { id: string; code: string; name: string; }
 interface Plan {
   id: string;
   planDate: string;
+  /** #activity-report-time — scheduled time of day, "HH:MM". Null on plans made before it existed. */
+  planTime?: string | null;
+  /** When a Call / Text actually happened; a visit's equivalent is checkin.checkinAt. */
+  communicationAt?: string | null;
+  /** #fix-wrong-category — the Category the report prints. Correctable from this list. */
+  workflowTemplate?: string | null;
   status: string;
   actionType?: string | null;
   customerType?: string | null;
@@ -58,7 +64,7 @@ interface Plan {
   callConfirmAt?: string | null;
   agency: { id: string; code: string; name: string; phone?: string | null };
   employee: { id: string; name: string; code: string };
-  checkin?: { withinRadius: boolean; distanceMeters: number } | null;
+  checkin?: { withinRadius: boolean; distanceMeters: number; checkinAt?: string | null; checkOutAt?: string | null } | null;
   report?: { id: string; summary?: string | null } | null;
   /** Whole days past the plan date, worked out by the server. 0 = not late, or already settled. */
   overdueDays?: number;
@@ -68,6 +74,32 @@ interface Suggestion {
   id: string; code: string; name: string; zone?: string | null; tier?: string;
   distanceMeters: number | null; phone?: string | null;
 }
+
+/**
+ * #fix-wrong-category — the two Categories Sales actually files under, and the labels the
+ * Management Activity Report prints. The keys are the backend's `workflowTemplate` values; the
+ * report's own mapping lives in `saleReports.ts` and must agree with this one.
+ */
+const CATEGORY_LABELS: Record<string, string> = { routine_visit: 'Visit Agency', call_appointment: 'Call / Text' };
+
+/** #activity-report-time — a timestamp as a 24h clock time; '' when there is nothing to show. */
+const clockOf = (v?: string | null) => {
+  if (!v) return '';
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+};
+
+/**
+ * When the activity really happened: a check-in (optionally through check-out) for a visit, a
+ * single stamp for a call or text, and '' for anything recorded before either existed — shown as a
+ * dash rather than filled in from a timestamp that means something else.
+ */
+const actualOf = (p: Plan) => {
+  const from = clockOf(p.checkin?.checkinAt) || clockOf(p.communicationAt);
+  if (!from) return '';
+  const to = clockOf(p.checkin?.checkOutAt);
+  return to && to !== from ? `${from} – ${to}` : from;
+};
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 // default filter = today + the past 2 days (today − 2 days → today) to keep the initial pull small / avoid lag
@@ -241,6 +273,30 @@ export default function PlansPage() {
       .finally(() => setLoading(false));
   };
 
+  // ─── #fix-wrong-category — correct a mis-filed Category without leaving the list ────────────
+  // (owner, 2026-10-30, circled on a printed report: "+ fix wrong category".) A wrong Category only
+  // becomes visible once the activity is written up, and the workflow page's selector locks on
+  // exactly that progress — so until now the rows worth correcting were the ones nobody could.
+  // The API decides who may: a manager always, a salesperson only before the work starts.
+  const [savingCat, setSavingCat] = useState<string | null>(null);
+  const changeCategory = async (p: Plan, template: string) => {
+    if (template === (p.workflowTemplate ?? '')) return;
+    setSavingCat(p.id);
+    // Optimistic, then reconciled by loadPlans() — the row is one cell in a long table and a
+    // half-second of the old value reads as the click not having registered.
+    setPlans((rows) => rows.map((r) => (r.id === p.id ? { ...r, workflowTemplate: template } : r)));
+    try {
+      await api.patch(`/visits/plans/${p.id}/workflow/template`, { template });
+      toast.success(`Category changed to ${CATEGORY_LABELS[template] ?? template}`);
+      loadPlans();
+    } catch (e) {
+      toast.error(errMsg(e));
+      loadPlans(); // put the real value back; the optimistic one was wrong
+    } finally {
+      setSavingCat(null);
+    }
+  };
+
   const deletePlanRow = async (p: Plan) => {
     if (!(await confirmAction({
       title: 'Delete this visit plan?',
@@ -275,6 +331,7 @@ export default function PlansPage() {
         agencyId: form.agencyId,
         employeeId: form.employeeId,
         planDate: form.date,
+        planTime: form.time || undefined,
         note: form.note || undefined,
         actionType: form.actionType || undefined,
         customerType: form.customerType || undefined,
@@ -562,7 +619,10 @@ export default function PlansPage() {
                   <Chip size="small" label={statusLabel(p.status)} color={statusColor(p.status, 'plan')} />
                 </Stack>
                 <Stack spacing={0.5} mt={1}>
-                  <Typography variant="caption" color="text.secondary">{t('pl2.date')}: {formatDate(p.planDate)}</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('pl2.date')}: {formatDate(p.planDate)}{p.planTime ? ` · ${p.planTime}` : ''}
+                    {actualOf(p) ? ` (actual ${actualOf(p)})` : ''}
+                  </Typography>
                   {p.agency.phone && (
                     <Typography variant="caption" color="text.secondary">{t('pl.phone')}: {p.agency.phone}</Typography>
                   )}
@@ -570,6 +630,9 @@ export default function PlansPage() {
                     <Typography variant="caption" color="text.secondary">{t('c.seller')}: {p.employee.name}</Typography>
                   )}
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    {p.workflowTemplate && CATEGORY_LABELS[p.workflowTemplate] && (
+                      <Chip size="small" color="primary" variant="outlined" label={CATEGORY_LABELS[p.workflowTemplate]} />
+                    )}
                     {p.actionType && <Chip size="small" label={actionLabel(p.actionType)} variant="outlined" />}
                     {p.customerType && <Chip size="small" color="info" variant="outlined" label={p.customerType} />}
                     {p.priority && (
@@ -619,9 +682,11 @@ export default function PlansPage() {
           <TableHead>
             <TableRow>
               <TableCell>{t('pl2.date')}</TableCell>
+              <TableCell>Time</TableCell>
               <TableCell>Agency</TableCell>
               <TableCell>{t('pl.phone')}</TableCell>
               {isManager && <TableCell>{t('c.seller')}</TableCell>}
+              <TableCell>Category</TableCell>
               <TableCell>Purpose</TableCell>
               <TableCell>Customer Type</TableCell>
               <TableCell>{t('pl.priority')}</TableCell>
@@ -634,10 +699,10 @@ export default function PlansPage() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {loading && plans.length === 0 && <TableSkeleton cols={isManager ? 13 : 12} />}
+            {loading && plans.length === 0 && <TableSkeleton cols={isManager ? 15 : 14} />}
             {filteredPlans.length === 0 && !loading && !loadError && (
               <TableRow>
-                <TableCell colSpan={isManager ? 13 : 12}>
+                <TableCell colSpan={isManager ? 15 : 14}>
                   {hasListFilters
                     ? <EmptyState title="No matching plans" message="Try clearing the search, seller, purpose or status filters." />
                     : <EmptyState title={t('pl2.noPlanToday')} message="Try a wider date range, or add a visit plan." onCreate={() => { setOpenAdd(true); setError(''); }} createLabel={t('pl2.add')} />}
@@ -647,6 +712,17 @@ export default function PlansPage() {
             {pg.pageRows.map((p) => (
               <TableRow key={p.id} hover>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(p.planDate)}</TableCell>
+                {/* Planned above, actual below — the gap between them is the point of the column. */}
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  {p.planTime
+                    ? <Typography variant="body2">{p.planTime}</Typography>
+                    : <Typography variant="caption" color="text.disabled">—</Typography>}
+                  {!!actualOf(p) && (
+                    <Tooltip title="When it actually happened">
+                      <Typography variant="caption" color="success.main" sx={{ display: 'block' }}>{actualOf(p)}</Typography>
+                    </Tooltip>
+                  )}
+                </TableCell>
                 <TableCell>
                   <Typography component={Link} to={`/visits/${p.id}`} variant="body2"
                     sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline' } }}>
@@ -664,6 +740,28 @@ export default function PlansPage() {
                   ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                 </TableCell>
                 {isManager && <TableCell>{p.employee.name}</TableCell>}
+                {/* #fix-wrong-category — editable in place for a manager; a read-only chip for
+                    everyone else, who correct it from the activity's own page before work starts. */}
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  {isManager ? (
+                    <TextField
+                      select size="small" variant="standard"
+                      value={p.workflowTemplate && CATEGORY_LABELS[p.workflowTemplate] ? p.workflowTemplate : ''}
+                      disabled={savingCat === p.id}
+                      onChange={(e) => changeCategory(p, e.target.value)}
+                      sx={{ minWidth: 118, '& .MuiInput-input': { fontSize: 13 } }}
+                    >
+                      <MenuItem value="" disabled><em>— Not set —</em></MenuItem>
+                      {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
+                        <MenuItem key={k} value={k}>{label}</MenuItem>
+                      ))}
+                    </TextField>
+                  ) : p.workflowTemplate && CATEGORY_LABELS[p.workflowTemplate] ? (
+                    <Chip size="small" variant="outlined" label={CATEGORY_LABELS[p.workflowTemplate]} />
+                  ) : (
+                    <Typography variant="caption" color="text.disabled">—</Typography>
+                  )}
+                </TableCell>
                 <TableCell sx={{ maxWidth: 220 }}>
                   {p.actionType ? (
                     <Chip size="small" label={actionLabel(p.actionType)} variant="outlined" sx={{ height: 'auto', '& .MuiChip-label': { whiteSpace: 'normal', py: 0.3 } }} />
@@ -877,6 +975,11 @@ export default function PlansPage() {
             <Stack direction="row" spacing={2}>
               <TextField type="date" required label={t('pl2.date')} value={form.date}
                 onChange={(e) => setForm({ ...form, date: e.target.value })}
+                InputLabelProps={{ shrink: true }} size="small" fullWidth />
+              {/* #activity-report-time — optional: a plan with no time is still a valid plan, and
+                  requiring one would block the people filing a day's worth at once. */}
+              <TextField type="time" label="Time" value={form.time}
+                onChange={(e) => setForm({ ...form, time: e.target.value })}
                 InputLabelProps={{ shrink: true }} size="small" fullWidth />
               <TextField select label={t('pl.priority')} value={form.priority}
                 onChange={(e) => setForm({ ...form, priority: e.target.value })} size="small" fullWidth>

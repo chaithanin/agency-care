@@ -560,6 +560,11 @@ model VisitPlan {
   agencyId             String             @map("agency_id")
   employeeId           String             @map("employee_id")
   planDate             DateTime           @map("plan_date") @db.Date // วันที่นัดเยี่ยม
+  // #activity-report-time (owner, 2026-10-30: "+ ADD Time") — the time of day the activity is
+  // planned for. A bare "HH:MM" string, deliberately NOT a DateTime: planDate is a @db.Date with no
+  // timezone, and a DateTime here would be read back in UTC and print an hour nobody scheduled.
+  // Bangkok local, same as the date beside it.
+  planTime             String?            @map("plan_time")
   status               VisitStatus        @default(pending)
   note                 String?
   actionType           String?            @map("action_type") // Purpose of Visit (เลือกจากลิสต์)
@@ -588,6 +593,12 @@ model VisitPlan {
   communicationType          String?     @map("communication_type")
   communicationPlatform      String?     @map("communication_platform")
   communicationPlatformOther String?     @map("communication_platform_other")
+  // #activity-report-time — when the call/text actually happened. A Call / Text plan has no
+  // check-in (its steps are plan → call_text → report → next_action), so without this stamp the
+  // report's "Actual" column would be blank on exactly the rows the report is mostly made of.
+  // Stamped once, when the rep records the activity. Null on every row written before this shipped,
+  // and shown as "—" rather than back-filled from a report date that means something else.
+  communicationAt            DateTime?   @map("communication_at")
   // Plan-adherence escalation (L1 reminder → L2 manager escalation → L3 notify sales)
   reminderSentAt       DateTime?          @map("reminder_sent_at")
   escalatedAt          DateTime?          @map("escalated_at")

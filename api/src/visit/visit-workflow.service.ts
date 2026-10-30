@@ -474,11 +474,45 @@ export class VisitWorkflowService {
     return this.settleAndProgress(id);
   }
 
-  /** เลือก template ของงานนี้ */
+  /**
+   * เลือก template ของงานนี้ — and, for a manager, correct one that was filed wrongly.
+   *
+   * #fix-wrong-category (owner, 2026-10-30, handwritten beside two circled rows on a printed
+   * Management Activity Report: "+ fix wrong category"). Two things were wrong here.
+   *
+   * First, the rule was only in the browser. `WorkflowTemplateSelector` disabled itself once any
+   * step past Plan was done, and this method accepted anything from anyone — so the lock stopped
+   * the honest user and nobody else. The check now lives here, where it is actually a rule.
+   *
+   * Second, the lock had no way out. A rep who picks "Call / Text" and then does the work has
+   * produced a row whose Category is wrong forever: the selector locks on the very progress that
+   * makes the mistake visible, and it was closed to managers besides (`disabled={!isSales}`). A
+   * manager may now correct it at any point. Nothing is deleted by the switch — the check-in, the
+   * report and the communication record all stay on the plan — so the worst case of a wrong
+   * correction is another correction.
+   */
   async setTemplate(user: RequestUser, id: string, template: string) {
     if (!WORKFLOW_TEMPLATES[template]) throw new BadRequestException('Invalid template');
+    const plan = await this.prisma.visitPlan.findUnique({ where: { id } });
+    if (!plan) throw new NotFoundException('Visit plan not found');
+    const isManager = ['manager', 'admin', 'super_admin'].includes(user.role);
+    if (!isManager) {
+      const progress = await this.progress(id);
+      if (progress.steps.some((s) => s.key !== 'plan' && s.done)) {
+        throw new BadRequestException(
+          'This activity has already progressed past Plan — ask a manager to correct the category.',
+        );
+      }
+    }
     await this.prisma.visitPlan.update({ where: { id }, data: { workflowTemplate: template, stepUpdatedAt: new Date(), stuckRemindedAt: null } });
-    void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['workflowTemplate'], workflowTemplate: template });
+    void this.audit.log(user.id, 'update', 'visit_plan', id, {
+      changes: ['workflowTemplate'],
+      workflowTemplate: template,
+      // A corrected category changes what a management report says happened, so the row it used to
+      // say is kept — "it has always been Visit Agency" must not be a thing the audit log implies.
+      previousTemplate: plan.workflowTemplate ?? null,
+      correctedByManager: isManager,
+    });
     this.realtime.emitChange('visits', { id });
     return this.settleAndProgress(id);
   }

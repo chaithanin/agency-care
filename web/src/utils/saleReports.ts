@@ -283,7 +283,9 @@ export function openDealSummaryReport(rows: DealSummaryRow[], opts: { subtitle?:
 }
 
 // ── Generic styled report (Venio look) — Monthly Log / Agency Performance / Agency Activity ──
-export interface RptCol { label: string; align?: 'left' | 'center' | 'right'; get: (r: any, i: number) => string | number }
+// `nowrap` is for short fixed-width cells (a clock time, a date) that are unreadable split across
+// two lines — the wide free-text columns beside them still wrap as before.
+export interface RptCol { label: string; align?: 'left' | 'center' | 'right'; nowrap?: boolean; get: (r: any, i: number) => string | number }
 const pctStr = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) + '%' : '-');
 const dash = (v: unknown) => (v === 0 || v == null || v === '' ? '-' : String(v));
 
@@ -291,7 +293,7 @@ export function openStyledReport(opts: {
   title: string; subtitle?: string; note?: string; columns: RptCol[]; rows: any[]; grand?: (string | number)[];
 }): boolean {
   const { title, subtitle, note, columns, rows, grand } = opts;
-  const al = (c?: RptCol) => (c?.align ? `text-align:${c.align};` : '');
+  const al = (c?: RptCol) => `${c?.align ? `text-align:${c.align};` : ''}${c?.nowrap ? 'white-space:nowrap;' : ''}`;
   const th = columns.map((c) => `<th style="${hStyle}">${esc(c.label)}</th>`).join('');
   const body = rows.map((r, i) =>
     `<tr style="background:${i % 2 ? '#f8fafc' : '#fff'}">${columns.map((c) => `<td style="${col}${al(c)}">${esc(c.get(r, i))}</td>`).join('')}</tr>`).join('');
@@ -326,13 +328,39 @@ const RV_VISIT_STATUS_LABELS: Record<string, string> = {
 };
 const rvDate = (v?: string | null) => (v ? new Date(v).toLocaleDateString('en-GB') : '—');
 const rvCat = (w?: string | null) => (w === 'routine_visit' ? 'Visit Agency' : w === 'call_appointment' ? 'Call / Text' : '—');
+
+// #activity-report-time (owner, 2026-10-30: "+ ADD Time") — clock time, 24h, local.
+const rvClock = (v?: string | null) => {
+  if (!v) return '';
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+};
+/**
+ * The real clock: "14:05 – 15:20" for a visit that was checked in and out of, "14:05" for one still
+ * open or for a call/text (which has a single stamp, not a window), "—" when nothing was recorded.
+ *
+ * A row from before this shipped has no stamp at all, and prints "—". That is deliberate: the only
+ * other timestamps on the record are the report's created_at and the row's updated_at, and printing
+ * either one under "Actual" would put a time on a management report that nobody actually observed.
+ */
+const rvActual = (from?: string | null, to?: string | null) => {
+  const a = rvClock(from);
+  if (!a) return '—';
+  const b = rvClock(to);
+  return b && b !== a ? `${a} – ${b}` : a;
+};
 export const ACTIVITY_REPORT_TITLE = 'Management Activity Report — Visit Agency & Call / Text';
 export function activityReportColumns(): RptCol[] {
   return [
     { label: 'Date', get: (x) => rvDate(x.date) },
+    // Scheduled time, then the time it really happened — see rvActual() for why the second one is
+    // allowed to be empty.
+    { label: 'Time', align: 'center', nowrap: true, get: (x) => x.planTime || '—' },
+    { label: 'Actual', align: 'center', nowrap: true, get: (x) => rvActual(x.actualFrom, x.actualTo) },
     { label: 'Salesperson', get: (x) => x.salesperson ?? '—' },
     { label: 'Agency', get: (x) => (x.agency ? `${x.agency.name}${x.agency.code ? ` (${x.agency.code})` : ''}` : '—') },
     { label: 'Category', get: (x) => rvCat(x.workflowTemplate) },
+    { label: 'Customer Type', get: (x) => x.customerType ?? '—' },
     { label: 'Plan Note', get: (x) => x.planNote ?? '—' },
     { label: 'Discussion', get: (x) => x.discussion ?? '—' },
     { label: 'Result / Next Action', get: (x) => x.resultNextAction ?? '—' },
