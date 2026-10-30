@@ -407,7 +407,11 @@ describe('the page is honest about where the figures come from', () => {
   });
 
   it('spend figures are not open to every role, or to agency users at all', () => {
-    expect(CONTROLLER).toMatch(/@Roles\('admin', 'super_admin', 'manager'\)/);
+    // marketing was added on the owner's instruction (2026-10-30) — it is their report. The point
+    // of this assertion is that the list is still a LIST, and that agency users are fenced out by
+    // the guard whatever their role says.
+    expect(CONTROLLER).toMatch(/@Roles\('admin', 'super_admin', 'manager', 'marketing'\)/);
+    expect(CONTROLLER).not.toMatch(/'sales'|'staff'|'agency_user'|'read_only'/);
     expect(CONTROLLER).toMatch(/UseGuards\(JwtAuthGuard, InternalOnlyGuard\)/);
   });
 });

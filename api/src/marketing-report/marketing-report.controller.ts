@@ -1,7 +1,8 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard, Roles } from '../auth/guards';
 import { InternalOnlyGuard } from '../common/internal-only.guard';
 import { MarketingReportService } from './marketing-report.service';
+import { MetaAdsSync } from './meta-ads.sync';
 
 /**
  * Marketing Report — ad spend and the leads it bought.
@@ -16,18 +17,35 @@ import { MarketingReportService } from './marketing-report.service';
 @UseGuards(JwtAuthGuard, InternalOnlyGuard)
 @Controller('marketing-report')
 export class MarketingReportController {
-  constructor(private readonly svc: MarketingReportService) {}
+  constructor(private readonly svc: MarketingReportService, private readonly sync: MetaAdsSync) {}
 
   /** Everything the page needs, in one request. See the service for why it is not nine. */
   @Get('snapshot')
-  @Roles('admin', 'super_admin', 'manager')
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
   snapshot() {
     return this.svc.snapshot();
   }
 
+  /** Whether the Meta connector is wired, and what it would pull. Admins run the connector. */
+  @Get('connection')
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  connection() {
+    return this.svc.connection();
+  }
+
+  /**
+   * Pull now, instead of waiting for 06:40. Admin only: it spends API quota and writes the table
+   * every report then reads.
+   */
+  @Post('sync')
+  @Roles('admin', 'super_admin')
+  runSync() {
+    return this.sync.run();
+  }
+
   /** Just the header facts — what the data covers and how far behind it is. */
   @Get('meta')
-  @Roles('admin', 'super_admin', 'manager')
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
   meta() {
     return this.svc.meta();
   }

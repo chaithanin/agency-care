@@ -66,6 +66,8 @@ export interface MarketingAccount {
 
 export interface AdsSnapshot {
   source: string;
+  /** True once the Meta sync has written rows; false while the committed snapshot is in use. */
+  live?: boolean;
   capturedAt: string;
   currency: string;
   dataFrom: string | null;

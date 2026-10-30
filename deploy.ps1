@@ -91,6 +91,10 @@ $OPTIONAL_SECRETS = [ordered]@{
   # been answering an error since the integration was written - we asked Venio for a token
   # with an empty client id and it refused us as "invalid_client". Optional, like Mango:
   # without them the Venio pages say "not connected" instead of failing the deploy.
+  # Meta Marketing API (2026-10-30) - live figures for the Marketing Report. Optional like the
+  # rest: until the secret exists the report falls back to its committed snapshot and the page
+  # says so, so this costs nothing while it is unset.
+  "META_ADS_TOKEN" = @("agency-meta-ads-token")
   "VENIO_CLIENT_ID"         = @("venio-client-id")
   "VENIO_CLIENT_SECRET"     = @("venio-client-secret")
   "VENIO_SUBSCRIPTION_KEY"  = @("venio-subscription-key")
@@ -185,6 +189,33 @@ $ENV_VARS += ",ASSISTANT_ENABLED=true"
 # Gemini directly, which is right on a developer machine in Thailand and in any future deployment
 # in a supported region. See api/src/assistant/gemini-call.ts.
 $ENV_VARS += ",GEMINI_RELAY_URL=https://gemini-relay-1027220843311.asia-southeast1.run.app"
+
+# ---------------------------------------------------------------------------------------------
+# Marketing Report - live figures from Meta (owner, 2026-10-30). OFF until the two lines below
+# are uncommented, and that is deliberate: the report falls back to its committed snapshot and
+# says so on the page, so this ships without a credential and nothing waits on one.
+#
+# To switch it on:
+#   1. In Meta Business Suite create a SYSTEM USER with `ads_read` on all three ad accounts and
+#      generate a long-lived token.
+#   2. Store it - never paste a token into this file or into chat:
+#        gcloud secrets create agency-meta-ads-token --project gtg-crm-499607 --replication-policy=automatic
+#        # then add the value from a file, so it is not in your shell history:
+#        gcloud secrets versions add agency-meta-ads-token --project gtg-crm-499607 --data-file=token.txt
+#        Remove-Item token.txt
+#   3. Put the real account ids in META_AD_ACCOUNTS below - the LABELS are what the report groups
+#      and colours by, so they must stay exactly these three.
+#   4. Uncomment the META_AD_ACCOUNTS line below and deploy. The TOKEN needs no change here - it
+#      is already declared in $OPTIONAL_SECRETS above and is picked up as soon as the secret
+#      exists. The sync runs at 06:40 Bangkok; an admin can also press Sync now, which calls
+#      POST /api/marketing-report/sync.
+#
+# A token is long-lived, not eternal. When Meta answers code 190 the client latches, logs once
+# and stops asking - and only a DEPLOY applies a replacement, because Cloud Run reads a secret
+# when an instance starts. The same lesson SureMDM taught this project.
+#
+# $ENV_VARS += ",META_AD_ACCOUNTS=Victoria=XXXXXXXXXX,Harmonia=XXXXXXXXXX,GTG=XXXXXXXXXX"
+# ---------------------------------------------------------------------------------------------
 
 if ($RunMigrationJob) {
   $ENV_VARS += ",MIGRATIONS_ON_BOOT=false"

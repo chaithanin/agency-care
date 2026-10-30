@@ -1801,6 +1801,45 @@ model AgencyScore {
   @@map("agency_scores")
 }
 
+/// Daily Meta ad figures, one row per account+date+campaign (and per ad when `level` is 'ad').
+///
+/// The Marketing Report read a committed JSON snapshot until 2026-10-30. This is where the live
+/// figures land once `META_ADS_TOKEN` is set; the report prefers these rows and falls back to the
+/// snapshot while the table is empty, so the page never goes blank waiting for a credential.
+model MetaAdInsight {
+  id          String   @id @default(cuid())
+  /// Our own label for the ad account - 'GTG', 'Harmonia', 'Victoria'.
+  account     String
+  /// The Meta ad account id this came from, without the `act_` prefix.
+  accountId   String   @map("account_id")
+  /// 'campaign' or 'ad'. Both levels are stored; the report reads campaign rows for its totals.
+  level       String
+  /// YYYY-MM-DD in the ad account's own timezone, as Meta reports it.
+  date        String
+  campaignId  String   @map("campaign_id")
+  campaign    String
+  /// Empty string at campaign level - NOT null, so the unique index can compare it.
+  adId        String   @default("") @map("ad_id")
+  ad          String   @default("")
+  adset       String   @default("")
+  status      String   @default("")
+  /// The action type the campaign was optimised for, e.g. `actions:leadgen.other`.
+  resultType  String   @default("") @map("result_type")
+  spend       Decimal  @default(0) @db.Decimal(14, 2)
+  impressions Int      @default(0)
+  reach       Int      @default(0)
+  clicks      Int      @default(0)
+  linkClicks  Int      @default(0) @map("link_clicks")
+  results     Int      @default(0)
+  leads       Int      @default(0)
+  syncedAt    DateTime @updatedAt @map("synced_at")
+
+  @@unique([level, accountId, date, campaignId, adId], name: "meta_insight_row")
+  @@index([date])
+  @@index([account, date])
+  @@map("meta_ad_insights")
+}
+
 model ApprovalRule {
   id         String   @id @default(cuid())
   module     String // leave | pr | agency | document | expense

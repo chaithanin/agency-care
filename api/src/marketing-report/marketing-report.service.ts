@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import snapshot from './ads-snapshot.json';
+import { PrismaService } from '../prisma/prisma.service';
+import { MetaAdsClient } from './meta-ads.client';
 
 /**
  * Marketing Report — Meta ad performance, read from a snapshot.
@@ -94,6 +96,8 @@ export interface MarketingAccount {
 
 export interface AdsSnapshot {
   source: string;
+  /** 'snapshot' while the committed file is in use, 'meta' once the sync has written rows. */
+  live?: boolean;
   /** The day this data was copied in. Shown on the page; see the note above. */
   capturedAt: string;
   currency: string;
@@ -113,6 +117,59 @@ const SNAPSHOT = snapshot as unknown as AdsSnapshot;
 export class MarketingReportService {
   private readonly logger = new Logger(MarketingReportService.name);
 
+  constructor(private prisma: PrismaService, private ads: MetaAdsClient) {}
+
+  /**
+   * Live rows if the sync has written any, the committed snapshot otherwise.
+   *
+   * The fallback is the point: this shipped before the Meta token existed, and a report that goes
+   * blank waiting for a credential is worse than one that is openly out of date. `live` says which
+   * the reader is looking at, and the page prints it — the same reason the snapshot banner exists.
+   *
+   * The LEADS half stays the snapshot either way. It comes from the "Report - online leads" sheet
+   * the marketing team keeps, not from Meta, so no token can refresh it. Saying the whole page is
+   * live the day the ads half is would be the most expensive kind of wrong here.
+   */
+  private async live(): Promise<AdsSnapshot | null> {
+    const rows = await this.prisma.metaAdInsight.findMany({ orderBy: { date: 'asc' } }).catch(() => []);
+    if (!rows.length) return null;
+
+    const num = (v: unknown) => Number(v ?? 0) || 0;
+    const common = (r: (typeof rows)[number]) => ({
+      account: r.account, campaign: r.campaign, campaignId: r.campaignId, date: r.date,
+      status: r.status, resultType: r.resultType, spend: num(r.spend), impressions: r.impressions,
+      reach: r.reach, clicks: r.clicks, linkClicks: r.linkClicks, results: r.results, leads: r.leads,
+    });
+    const campaignDays = rows.filter((r) => r.level === 'campaign').map(common);
+    const adDays = rows.filter((r) => r.level === 'ad').map((r) => ({
+      ...common(r), adId: r.adId, ad: r.ad, adset: r.adset,
+    }));
+    const dates = campaignDays.map((r) => r.date).sort();
+
+    const ads: AdsSnapshot['ads'] = {};
+    for (const r of adDays) {
+      const seen = ads[r.adId];
+      ads[r.adId] = {
+        account: r.account, ad: r.ad, adset: r.adset, campaign: r.campaign,
+        kind: '', resultType: r.resultType, status: r.status,
+        first: seen?.first && seen.first < r.date ? seen.first : r.date,
+        last: seen?.last && seen.last > r.date ? seen.last : r.date,
+      };
+    }
+
+    return {
+      ...SNAPSHOT,
+      source: 'Meta Marketing API',
+      live: true,
+      capturedAt: new Date().toISOString().slice(0, 10),
+      dataFrom: dates[0] ?? null,
+      dataThrough: dates[dates.length - 1] ?? null,
+      campaignDays, adDays, ads,
+      // leads are not Meta's — see above
+      leads: SNAPSHOT.leads,
+    };
+  }
+
   /**
    * The whole snapshot, in one response.
    *
@@ -121,8 +178,18 @@ export class MarketingReportService {
    * the source dashboard does. Splitting it into one endpoint per panel would mean nine round
    * trips and nine copies of the same filter, for no bandwidth worth having.
    */
-  snapshot(): AdsSnapshot {
-    return SNAPSHOT;
+  async snapshot(): Promise<AdsSnapshot> {
+    return (await this.live()) ?? { ...SNAPSHOT, live: false };
+  }
+
+  /** Whether the connector is wired, and what it would do — for the admin status panel. */
+  connection() {
+    return {
+      connected: this.ads.connected,
+      accounts: this.ads.accounts.map((a) => a.label),
+      tokenRejected: this.ads.tokenRejected,
+      reason: this.ads.rejectionReason || null,
+    };
   }
 
   /** What the page header states, without shipping the rows — used by the staleness check. */
