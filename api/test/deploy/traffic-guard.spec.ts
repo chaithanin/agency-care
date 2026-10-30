@@ -46,6 +46,19 @@ describe('the before-snapshot is taken before the deploy', () => {
   });
 });
 
+describe('the fingerprint reads gcloud as gcloud actually prints', () => {
+  it('flattens the traffic list, or every multi-entry split parses to nothing', () => {
+    // This one is written in blood. Without --flatten, gcloud prints a SINGLE line whose columns
+    // are semicolon-joined lists — "rev-a;rev-b" and "100;" — not one line per entry. The guard
+    // returned null on its first real run, the moment a canary tag existed beside the serving
+    // revision, and the synthetic cases that "proved" it missed this entirely because they were
+    // written from an assumed output shape rather than a captured one. It read correctly with a
+    // single entry, which is precisely the state that never needs guarding.
+    expect(FN).toMatch(/--flatten="status\.traffic\[\]"/);
+    expect(FN).toMatch(/--format="csv\[no-heading\]\(status\.traffic\.revisionName,status\.traffic\.percent\)"/);
+  });
+});
+
 describe('the fingerprint counts only what is actually serving', () => {
   it('an entry with no percent is dropped — the canary tag is one of those', () => {
     // Without this the tag added by every run would read as a change and the warning would be noise
