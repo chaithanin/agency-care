@@ -199,3 +199,61 @@ describe('the page says what the summary means', () => {
     expect(PAGE).toMatch(/nav\(`\/deals\?saleId=\$\{r\.saleId\}&missing=any`\)/);
   });
 });
+
+describe('what dropping a field would actually buy', () => {
+  const lead = new Map([['l1', { nationality: 'Thai', qualBudget: '2–5 MB' }]]);
+  const d = (over: Partial<SummaryDeal>) => deal(over);
+
+  it('"missing most often" and "worth dropping" are different numbers', () => {
+    // nextFollowUp is missing on all three, but frees none of them on its own: every one of those
+    // deals is short of something else as well
+    const s = summariseIncomplete([
+      d({ id: 'a', nextFollowUpAt: null, unitCount: 0 }),
+      d({ id: 'b', nextFollowUpAt: null, quotaCategory: null }),
+      d({ id: 'c', nextFollowUpAt: null, sellingPrice: 0 }),
+    ], lead);
+    const f = s.byField.find((x) => x.key === 'nextFollowUp')!;
+    expect(f.deals).toBe(3);
+    expect(f.onlyBlank).toBe(0);
+  });
+
+  it('counts a deal as freed only when the dropped field is its ONLY blank', () => {
+    const s = summariseIncomplete([
+      d({ id: 'a', nextFollowUpAt: null }),
+      d({ id: 'b', nextFollowUpAt: null, unitCount: 0 }),
+    ], lead);
+    expect(s.byField.find((x) => x.key === 'nextFollowUp')!.onlyBlank).toBe(1);
+  });
+
+  it('a scenario is counted, not added up from the per-field numbers', () => {
+    // nationality and budget each free NOTHING alone — every deal here is short of both — yet
+    // dropping the pair frees all of them. Summing onlyBlank would have said 0.
+    const noCustomerData = new Map([['l1', { nationality: null, qualBudget: null }]]);
+    const s = summariseIncomplete([d({ id: 'a' }), d({ id: 'b' })], noCustomerData);
+    expect(s.byField.find((x) => x.key === 'nationality')!.onlyBlank).toBe(0);
+    expect(s.byField.find((x) => x.key === 'budget')!.onlyBlank).toBe(0);
+    const sc = s.scenarios.find((x) => x.key === 'customer-side')!;
+    expect(sc.drops.sort()).toEqual(['budget', 'nationality']);
+    expect(sc.frees).toBe(2);
+    expect(sc.remaining).toBe(0);
+  });
+
+  it('a deal short of a deal-side field too is not freed by dropping the customer ones', () => {
+    const noCustomerData = new Map([['l1', { nationality: null, qualBudget: null }]]);
+    const s = summariseIncomplete([d({ id: 'a' }), d({ id: 'b', unitCount: 0 })], noCustomerData);
+    const sc = s.scenarios.find((x) => x.key === 'customer-side')!;
+    expect(sc.frees).toBe(1);
+    expect(sc.remaining).toBe(1);
+    expect(sc.frees + sc.remaining).toBe(s.incomplete);
+  });
+
+  it('offers no scenario when no customer-side field is blank anywhere', () => {
+    expect(summariseIncomplete([d({ id: 'a', unitCount: 0 })], lead).scenarios).toEqual([]);
+  });
+
+  it('the page says a dropped field does not make the answer appear', () => {
+    const PAGE = readFileSync(repo('web', 'src', 'pages', 'IncompleteDealsPage.tsx'), 'utf8');
+    expect(PAGE).toMatch(/Dropping a field does not make the answer appear/);
+    expect(PAGE).toMatch(/Freed if dropped/);
+  });
+});
