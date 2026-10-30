@@ -69,6 +69,7 @@ const LeadsRegistrationReportPage = lazy(() => import('./pages/LeadsRegistration
 const StaffCalendarPage = lazy(() => import('./pages/StaffCalendarPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const NotificationSettingsPage = lazy(() => import('./pages/NotificationSettingsPage'));
+const RoleNotificationDefaultsPage = lazy(() => import('./pages/RoleNotificationDefaultsPage'));
 const ConversationsPage = lazy(() => import('./pages/ConversationsPage'));
 const RespondIoSettingsPage = lazy(() => import('./pages/RespondIoSettingsPage'));
 const SellerMappingPage = lazy(() => import('./pages/SellerMappingPage'));
@@ -256,6 +257,9 @@ export default function App() {
             <Route path="/leave" element={<LeavePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/notification-settings" element={<NotificationSettingsPage />} />
+            {/* What a whole ROLE receives. The server has read these since the outbox was built;
+                until now nothing could set them — see RoleNotificationDefaultsPage. */}
+            <Route path="/notification-role-defaults" element={<RoleNotificationDefaultsPage />} />
             {/* respond.io, hidden on the owner's instruction (2026-10-26). The routes are
                 dropped so a bookmark lands on the app's own not-found rather than a page that
                 renders and then shows a 404 from every request it makes. */}

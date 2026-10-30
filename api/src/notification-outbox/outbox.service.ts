@@ -5,6 +5,7 @@ import { LineService } from '../notification/line.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { ChannelSet, applicablePref, canManageNotifications, channelList, resolveChannels, unavailableChannels } from './channels';
 import { EVENT_KEYS, GROUP_LABELS, NOTIFICATION_EVENTS } from './events';
+import { UserRole } from '@prisma/client';
 
 const cuid = () => `c${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
 
@@ -186,20 +187,49 @@ export class OutboxService {
     return { ok: true };
   }
 
+  /**
+   * What a role receives by default, and which roles there are to choose from.
+   *
+   * The role list comes from Prisma's generated `UserRole`, not from a list typed out here: a
+   * second copy would quietly stop matching the database the first time a role is added, and the
+   * screen would then offer defaults for a role nobody has, or miss one that exists.
+   *
+   * `set: false` means no override is stored and the row is showing the event's own default. The
+   * screen says which, because "everyone gets this" and "somebody chose this for this role" look
+   * identical once they are both ticks.
+   */
   async roleDefaults(role: string) {
     const [events, defaults] = await Promise.all([
       this.prisma.notificationEvent.findMany({ orderBy: { sortOrder: 'asc' } }),
       this.prisma.notificationRoleDefault.findMany({ where: { role } }),
     ]);
     const dMap = new Map(defaults.map((d) => [d.eventKey, d]));
-    return events.map((e) => {
-      const d = dMap.get(e.id);
-      return {
-        key: e.id, group: e.groupKey, label: e.label,
-        channels: d ? { system: d.system, line: d.line, email: d.email } : { system: e.defaultSystem, line: e.defaultLine, email: e.defaultEmail },
-        set: !!d,
-      };
-    });
+    return {
+      role,
+      roles: Object.values(UserRole) as string[],
+      events: events.map((e) => {
+        const d = dMap.get(e.id);
+        return {
+          key: e.id, group: e.groupKey, label: e.label,
+          channels: d ? { system: d.system, line: d.line, email: d.email } : { system: e.defaultSystem, line: e.defaultLine, email: e.defaultEmail },
+          eventDefault: { system: e.defaultSystem, line: e.defaultLine, email: e.defaultEmail },
+          set: !!d,
+        };
+      }),
+    };
+  }
+
+  /**
+   * Remove a role's override so the event's own default applies again.
+   *
+   * Without this, the first tick on this screen would be permanent: `setRoleDefault` upserts and
+   * there was no way back. A settings page with no undo is a trap, and the trap is worse here than
+   * usual because the row still LOOKS like the default afterwards — the same ticks, now frozen.
+   */
+  async clearRoleDefault(role: string, eventKey: string) {
+    if (!EVENT_KEYS.has(eventKey)) return { ok: false };
+    await this.prisma.notificationRoleDefault.deleteMany({ where: { role, eventKey } });
+    return { ok: true };
   }
 
   async setRoleDefault(role: string, eventKey: string, channels: ChannelSet) {

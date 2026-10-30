@@ -110,7 +110,8 @@ const GROUPS = [
     ['Training', '/training', 'Training records, with their files attached, searchable and filterable by status.', ''],
     ['Training &amp; Test', '/training-test', 'Sales and Closer must pass every active course.', ''],
     ['Audit', '/audit', 'What people did: logins, edits and approvals, filterable by action, entity and date.', 'Admin only'],
-    ['Notifications', '/notification-settings', 'One switch per event per channel - System, LINE and Email - with a default for each role.', ''],
+    ['Notifications', '/notification-settings', 'One switch per event per channel - System, LINE and Email - for yourself. Administrators, super admins and managers choose their own; everyone else sees what they receive.', ''],
+    ['Notifications by Role', '/notification-role-defaults', 'What every holder of a role receives by default, one row per event. A person who has chosen for themselves keeps their choice; everybody else follows this page, and a row with no default of its own follows the setting the event ships with. Administrators and super admins only.', ''],
     ['Settings', '/settings', 'Employees, Users &amp; Permissions and Social Media Connections, plus the housekeeping lists: imported seller names, deals belonging to people who have left, and deals the board does not show.', ''],
   ]],
 ];

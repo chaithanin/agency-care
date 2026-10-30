@@ -349,6 +349,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/training-test', label: 'Training & Test', icon: <SchoolRoundedIcon /> },
       { to: '/audit', label: 'Audit', icon: <ManageSearchRoundedIcon />, adminOnly: true },
       { to: '/notification-settings', label: 'Notifications', icon: <NotificationsActiveRoundedIcon /> },
+      { to: '/notification-role-defaults', label: 'Notifications by Role', icon: <NotificationsActiveRoundedIcon />, adminOnly: true },
       { to: '/settings', label: 'Settings', icon: <SettingsRoundedIcon /> },
     ] },
   ];

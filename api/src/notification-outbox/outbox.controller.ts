@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ForbiddenException } from '@nestjs/common';
 import { JwtAuthGuard, Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
@@ -36,5 +36,13 @@ export class OutboxController {
   setRoleDefault(@CurrentUser() user: RequestUser, @Param('role') role: string, @Param('eventKey') eventKey: string, @Body() body: ChannelSet) {
     if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator, super admin or manager can change notification defaults.');
     return this.svc.setRoleDefault(role, eventKey, body);
+  }
+
+  /** Undo: drop the override so the event's own default applies again. Same guard as setting one. */
+  @Roles('admin', 'super_admin')
+  @Delete('role-defaults/:role/:eventKey')
+  clearRoleDefault(@CurrentUser() user: RequestUser, @Param('role') role: string, @Param('eventKey') eventKey: string) {
+    if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator, super admin or manager can change notification defaults.');
+    return this.svc.clearRoleDefault(role, eventKey);
   }
 }
