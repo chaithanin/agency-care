@@ -44,9 +44,10 @@ export class AgencyPromotionController {
     return this.svc.branding();
   }
 
+  /** The terms a new promotion gets, and whether they come from a template or the built-in set. */
   @Get('meta/default-terms')
-  async defaultTerms() {
-    return { body: await this.svc.defaultTerms() };
+  defaultTerms() {
+    return this.svc.defaultTermsInfo();
   }
 
   // ── แม่แบบ ────────────────────────────────────────────────────────────
@@ -71,8 +72,8 @@ export class AgencyPromotionController {
   }
 
   @Get('terms-templates')
-  termsTemplates() {
-    return this.svc.termsTemplates();
+  termsTemplates(@Query('includeArchived') includeArchived?: string) {
+    return this.svc.termsTemplates(includeArchived === 'true');
   }
 
   @Post('terms-templates')

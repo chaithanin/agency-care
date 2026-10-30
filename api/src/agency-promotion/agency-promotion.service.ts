@@ -216,11 +216,26 @@ export class AgencyPromotionService {
   }
 
   async defaultTerms(): Promise<string> {
+    return (await this.defaultTermsInfo()).body;
+  }
+
+  /**
+   * The terms a new promotion gets, AND where they come from.
+   *
+   * Until 2026-10-30 nothing could manage the templates — the three endpoints existed and no screen
+   * called them — so this had silently returned the built-in `STANDARD_PROMOTION_TERMS` for every
+   * promotion ever made. The screen that manages them has to be able to say that, because "these
+   * are the company's standard terms" and "nobody has ever set any, so you are seeing the ones
+   * compiled into the application" read identically on a page that only shows the text.
+   */
+  async defaultTermsInfo(): Promise<{ body: string; source: 'template' | 'standard'; name?: string }> {
     const row = await this.prisma.promotionTermsTemplate.findFirst({
       where: { isDefault: true, isActive: true },
       orderBy: { createdAt: 'asc' },
     });
-    return row?.body ?? STANDARD_PROMOTION_TERMS;
+    return row
+      ? { body: row.body, source: 'template', name: row.name }
+      : { body: STANDARD_PROMOTION_TERMS, source: 'standard' };
   }
 
   // ── list / stats ──────────────────────────────────────────────────────
@@ -875,10 +890,17 @@ export class AgencyPromotionService {
     return { ok: true };
   }
 
-  async termsTemplates() {
+  /**
+   * `includeArchived` exists so archiving is not a one-way door.
+   *
+   * The only way to retire a template is `isActive: false`, and this list filtered those out — so
+   * an archived template disappeared from the only screen that could reach it and could never be
+   * brought back. Promotions pick terms from the ACTIVE ones; the management screen asks for all.
+   */
+  async termsTemplates(includeArchived = false) {
     return this.prisma.promotionTermsTemplate.findMany({
-      where: { isActive: true },
-      orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
+      where: includeArchived ? {} : { isActive: true },
+      orderBy: [{ isDefault: 'desc' }, { isActive: 'desc' }, { name: 'asc' }],
     });
   }
 

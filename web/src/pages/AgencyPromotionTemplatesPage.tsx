@@ -24,6 +24,7 @@ import Attachments from '../components/Attachments';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { effectiveRole } from '../auth/roleAccess';
+import PromotionTermsTemplates from '../components/PromotionTermsTemplates';
 
 interface Template {
   id: string;
@@ -334,6 +335,10 @@ export default function AgencyPromotionTemplatesPage() {
           <Button variant="contained" disabled={busy} onClick={save}>Save</Button>
         </DialogActions>
       </Dialog>
+
+      {/* The standard terms a promotion starts with. Managed here because both are masters an
+          Admin owns, and because the endpoints for it had never been called by anything. */}
+      <PromotionTermsTemplates admin={admin} />
     </Box>
   );
 }
