@@ -173,6 +173,9 @@ export class VisitService {
       actionType: dto.actionType,
       purpose: dto.purpose ?? [],
       customerType: dto.customerType,
+      // #activity-report-time — '' means "no time", stored as null rather than an empty string so
+      // the report's "is there a time?" check is one question, not two.
+      planTime: dto.planTime?.trim() || null,
       requestDetails: dto.requestDetails,
       priority: dto.priority ?? 'medium',
       isRecurring: dto.isRecurring ?? false,
@@ -317,7 +320,9 @@ export class VisitService {
         employee: { select: { id: true, code: true, name: true } },
         // Who else was there (owner, 2026-10-05) — the list a visit appears in two reports because of.
         attendees: { select: { employeeId: true, role: true, employee: { select: { id: true, name: true, code: true } } } },
-        checkin: { select: { id: true, checkinAt: true, withinRadius: true, distanceMeters: true } },
+        // #activity-report-time — checkOutAt joins the selection so the list can show the real
+        // window, not just when someone arrived.
+        checkin: { select: { id: true, checkinAt: true, checkOutAt: true, withinRadius: true, distanceMeters: true } },
         report: { select: { id: true, summary: true } },
       },
     });
@@ -380,13 +385,15 @@ export class VisitService {
   // #visit-agency-redesign — when this completes the Visit Agency Plan stage (Purpose≥1 +
   // non-whitespace Notes + ≥1 checklist item), mark the Matrix Plan (P) cell as Completed (✓).
   // The P cell is NOT marked done merely because a VisitPlan exists — only on genuine completion.
-  async updatePlanInfo(user: RequestUser, id: string, dto: { purpose?: string[]; note?: string }) {
+  async updatePlanInfo(user: RequestUser, id: string, dto: { purpose?: string[]; note?: string; planTime?: string }) {
     const plan = await this.getPlan(user, id);
     const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
       data: {
         ...(dto.purpose !== undefined ? { purpose: dto.purpose } : {}),
         ...(dto.note !== undefined ? { note: dto.note } : {}),
+        // #activity-report-time — sending '' clears the time; omitting the key leaves it alone.
+        ...(dto.planTime !== undefined ? { planTime: dto.planTime.trim() || null } : {}),
       },
     });
     this.realtime.emitChange('visits', { planId: plan.id });
@@ -446,7 +453,15 @@ export class VisitService {
     }
     const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
-      data: { communicationType: type, communicationPlatform: platform, communicationPlatformOther: platformOther },
+      data: {
+        communicationType: type,
+        communicationPlatform: platform,
+        communicationPlatformOther: platformOther,
+        // #activity-report-time — the Call / Text equivalent of a check-in time. Kept on the FIRST
+        // recording: editing the platform afterwards must not move the clock to the moment of the
+        // edit, which is how an "Actual" column quietly turns into a last-touched column.
+        ...(plan.communicationAt ? {} : { communicationAt: new Date() }),
+      },
     });
     this.realtime.emitChange('visits', { planId: plan.id });
     return updated;

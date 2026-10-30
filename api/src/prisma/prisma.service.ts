@@ -2338,6 +2338,36 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureTaskOrigins();
     await this.clearManagerNotificationPrefs();
     await this.ensureHoldingUnits();
+    await this.ensureActivityTimeColumns();
+  }
+
+  /**
+   * #activity-report-time — the two time columns the Management Activity Report needs
+   * (owner, 2026-10-30, handwritten on a printed report: "+ ADD Time").
+   *
+   * `plan_date` is a DATE, so until now a plan carried no time of day at all and the printed sheet
+   * could not say when anything was supposed to happen. `plan_time` is the scheduled time, stored
+   * as bare "HH:MM" text — a TIMESTAMP would be written in UTC and read back an hour out from the
+   * date sitting next to it.
+   *
+   * `communication_at` is when a Call / Text actually happened. Visit Agency already has one
+   * (visit_checkins.checkin_at); Call / Text had nothing, which is why it gets a column rather than
+   * borrowing the report's created_at — "when the report was typed" is not "when the call was made"
+   * and printing one as the other would put a number on the page that nobody can trust.
+   *
+   * Both nullable, both additive, no back-fill: old rows print "—", which is the truth.
+   *
+   * To undo:
+   *   ALTER TABLE "visit_plans" DROP COLUMN "plan_time", DROP COLUMN "communication_at";
+   */
+  private async ensureActivityTimeColumns() {
+    for (const col of [
+      `ADD COLUMN IF NOT EXISTS "plan_time" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "communication_at" TIMESTAMP(3)`,
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ${col}`).catch(() => {});
+    }
+    this.logger.log('Activity time columns ready');
   }
 
   /**

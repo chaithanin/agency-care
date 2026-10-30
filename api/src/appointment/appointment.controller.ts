@@ -585,14 +585,28 @@ export class AppointmentController {
         agency: { select: { id: true, name: true, code: true } },
         employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
         report: { select: { summary: true, conversation: true, problems: true } },
+        // #activity-report-time — the real clock for a Visit Agency row.
+        checkin: { select: { checkinAt: true, checkOutAt: true } },
       },
     });
 
     const rows = (plans as any[]).map((p) => ({
       date: p.planDate,                                   // Date — scheduled/activity date (planDate)
+      // #activity-report-time (owner: "+ ADD Time") — the scheduled time, and the real one.
+      // They are two columns, not one, because a plan at 10:00 that ran at 14:20 is the fact the
+      // report exists to show; collapsing them into a single "Time" would hide it.
+      planTime: p.planTime ?? null,                       // Time — scheduled, "HH:MM"
+      // Actual — a check-in/check-out window for a visit, a single stamp for a call or text. Null
+      // for anything recorded before this shipped; the client prints "—" rather than guessing.
+      actualFrom: p.checkin?.checkinAt ?? p.communicationAt ?? null,
+      actualTo: p.checkin?.checkOutAt ?? null,
       salesperson: p.employee?.user?.name ?? p.employee?.name ?? null, // Salesperson
       agency: p.agency ? { name: p.agency.name, code: p.agency.code } : null, // Agency
       workflowTemplate: p.workflowTemplate ?? null,       // Category discriminator (labelled on the client)
+      // #activity-report-time (owner: "* ONLINE customer") — already captured on every plan as
+      // "Online Customer" / "Agency with Online Customer" / …, and until now shown nowhere on the
+      // report. No new field: the report simply stopped dropping it.
+      customerType: p.customerType ?? null,               // Customer Type — VisitPlan.customerType
       planNote: p.note ?? null,                           // Plan Note — VisitPlan.note (Planning Notes)
       discussion: p.report?.summary ?? null,              // Discussion — VisitReport.summary
       resultNextAction: p.report?.conversation ?? null,   // Result / Next Action — VisitReport.conversation (free text)

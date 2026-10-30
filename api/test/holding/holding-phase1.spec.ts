@@ -303,8 +303,16 @@ describe('the three assumptions are in the code, not just in a message', () => {
 
   it('a holding keeps its own history: deleting the deal does not delete it', () => {
     const mig = SRC('prisma', 'prisma.service.ts');
-    const i = mig.indexOf('ensureHoldingUnits');
-    const body = mig.slice(i, i + 4000);
+    // Anchored on the DEFINITION, not the first mention of the name. `indexOf('ensureHoldingUnits')`
+    // found the `await this.ensureHoldingUnits()` call instead, and only reached the SQL because the
+    // two happened to sit within 4000 characters of each other — so adding an unrelated migration
+    // beside the call site made this test fail while the holding tables were untouched (2026-10-30).
+    const i = mig.indexOf('private async ensureHoldingUnits');
+    expect(i).toBeGreaterThan(-1);
+    // Bounded by the NEXT method rather than by a character count, so the "exactly one foreign key"
+    // assertion below counts this migration's statements and not whatever happens to follow it.
+    const next = mig.indexOf('\n  private ', i + 1);
+    const body = mig.slice(i, next > i ? next : undefined);
     expect(body).toContain('CREATE TABLE IF NOT EXISTS "holding_units"');
     // the only foreign key in the pair is the extension's own parent
     expect(body.match(/REFERENCES/g) ?? []).toHaveLength(1);

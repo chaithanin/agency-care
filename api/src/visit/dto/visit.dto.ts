@@ -10,6 +10,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -81,6 +82,11 @@ export class CreatePlanDto {
   @IsOptional()
   @IsIn(Object.keys(WORKFLOW_TEMPLATES))
   workflowTemplate?: string;
+
+  /** #activity-report-time — scheduled time of day, "HH:MM" (24h). Optional; see UpdatePlanInfoDto. */
+  @IsOptional()
+  @Matches(/^(|([01]\d|2[0-3]):[0-5]\d)$/, { message: 'planTime must be HH:MM (24-hour), or empty' })
+  planTime?: string;
 }
 
 export class UpdatePlanStatusDto {
@@ -182,6 +188,15 @@ export class UpdatePlanInfoDto {
   @IsOptional()
   @IsString()
   note?: string;
+
+  /**
+   * #activity-report-time — the scheduled time of day, "HH:MM" (24h) or '' to clear it. Validated
+   * here rather than trusted, because this string is printed straight onto a management report:
+   * anything that is not a real time on the clock would be read as one.
+   */
+  @IsOptional()
+  @Matches(/^(|([01]\d|2[0-3]):[0-5]\d)$/, { message: 'planTime must be HH:MM (24-hour), or empty' })
+  planTime?: string;
 }
 
 export class RescheduleDto {
