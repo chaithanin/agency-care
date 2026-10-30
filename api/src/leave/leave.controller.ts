@@ -34,6 +34,35 @@ export class LeaveController {
     });
   }
 
+  /**
+   * Leave History (owner, 2026-10-30) — the tab that has only ever shown a load error, because
+   * this route did not exist while the page called it.
+   *
+   * Scoped by the SAME rule as the list above, deliberately reusing `isManager` rather than
+   * stating a second one: a manager sees whoever they ask for, anyone else sees themselves and
+   * cannot widen it by passing `employeeId`. Two rules deciding one thing is how this project has
+   * produced its access bugs before.
+   *
+   * Not `@Roles(...)` like `summary` below — a salesperson may read their own leave history, and
+   * the scoping is what keeps it theirs.
+   */
+  @Get('history')
+  history(
+    @CurrentUser() user: RequestUser,
+    @Query('employeeId') employeeId?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('leaveType') leaveType?: string,
+  ) {
+    const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
+    return this.service.history({
+      employeeId: isManager ? employeeId : user.employeeId,
+      dateFrom,
+      dateTo,
+      leaveType,
+    });
+  }
+
   // สรุปการลาของเดือน (approved only)
   @Roles('admin', 'super_admin', 'closer')
   @Get('summary')
