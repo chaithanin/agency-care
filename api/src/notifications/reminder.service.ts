@@ -174,6 +174,82 @@ export class ReminderService {
     );
   }
 
+  /**
+   * Open deals with no salesperson (owner, 2026-10-29: "ปิดช่องโหว่ดีลไม่มีเซล").
+   *
+   * `runDealInfoNudge()` above chases incomplete deals by messaging the seller. It therefore only
+   * looks at deals that HAVE one — `withSeller: true` — because there is nobody to message
+   * otherwise. But "Salesperson" is itself one of the required fields, so a deal missing its seller
+   * is never stamped, never chased, and was in none of the counts. It was the one group that could
+   * not fix itself: the gap was found on 2026-10-29 while building the Incomplete Deals summary.
+   *
+   * ## Why this one goes to managers, and once a day
+   *
+   * A seller cannot take a deal that names nobody; assigning one is a manager's action. And a
+   * manager cannot do it in the minute a notification arrives — they have to decide whose it is. So
+   * this is a daily standing list at 08:25, not the hourly buzz its sibling sends. Hourly here
+   * would be the alarm-clock mistake that job's own comment warns about, aimed at the people least
+   * able to act on it immediately.
+   *
+   * ## Why there is no grace period
+   *
+   * The grace clock exists so a deal created two minutes ago is not chased before anybody has
+   * finished typing. That reasoning does not transfer: this is not a person being chased about a
+   * deadline, it is a count of work standing on the manager's desk today. One message a day cannot
+   * become an alarm, so it needs no clock — and adding one would mean stamping these deals, which
+   * changes the sibling job's data for no gain.
+   */
+  @Cron('25 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
+  async runNoSellerDealAlert() {
+    if (!(await notifEnabled(this.prisma, 'deal_no_seller'))) return;
+
+    const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } });
+    const openKeys = openStageKeys(stages);
+    if (!openKeys.length) return;
+
+    // The same open-deal definition as the nudge and the summary — without `withSeller`, which is
+    // the whole point. Every open deal with no seller is incomplete by definition, because the
+    // seller is one of the required fields; no completeness check is needed to know that.
+    const deals = await this.prisma.booking.findMany({
+      where: { ...openDealWhere(openKeys), saleId: null },
+      select: { id: true, bookingNo: true, dealName: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+      take: 2000,
+    });
+
+    if (!deals.length) {
+      // Said out loud, because "nothing sent" on its own reads the same as a broken job.
+      this.logger.log('No-seller deal alert: nothing to report — every open deal has a salesperson');
+      return;
+    }
+
+    const managers = await this.prisma.user.findMany({
+      where: { role: { in: ['manager', 'super_admin', 'admin'] }, isActive: true },
+      select: { id: true },
+    });
+    if (!managers.length) {
+      this.logger.warn(`No-seller deal alert: ${deals.length} deal(s) with no salesperson and no manager to tell`);
+      return;
+    }
+
+    const oldest = deals[0];
+    const age = Math.floor((Date.now() - new Date(oldest.createdAt).getTime()) / 86_400_000);
+    const title = `👤 ${deals.length} open deal${deals.length === 1 ? '' : 's'} with no salesperson`;
+    const body = deals.slice(0, 3).map((d) => `• ${d.dealName || d.bookingNo || 'Untitled deal'}`).join('\n')
+      + (deals.length > 3 ? `\n… and ${deals.length - 3} more` : '')
+      + `\nThe oldest has been waiting ${age} day${age === 1 ? '' : 's'}. `
+      + 'Nobody is reminded about these until someone is assigned.';
+
+    await this.inAppCreateMany({
+      data: managers.map((m) => ({ userId: m.id, title, body, type: 'task_due', link: '/reports?section=incomplete-deals' })),
+    });
+    this.logger.log(
+      `No-seller deal alert: ${managers.length} manager(s) told about ${deals.length} deal(s) with no salesperson; `
+      + `oldest ${age}d`,
+    );
+  }
+
   @Cron('15 8 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async runAgreementReminders() {
