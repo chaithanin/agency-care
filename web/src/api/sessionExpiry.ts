@@ -25,23 +25,51 @@ export interface Attempt {
   retried: boolean;
   hasAccessToken: boolean;
   hasRefreshToken: boolean;
+  /**
+   * Is the page a public one (/login and friends)?
+   *
+   * Only `stop` needs this. On a public page a 401 with no tokens is an ordinary visitor and must
+   * change nothing — latching the session dead there would leave the pollers switched off for the
+   * person who signs in next WITHOUT a page load, since `isSessionOver()` never goes back to false.
+   */
+  onPublicPath?: boolean;
 }
 
-export type Next = 'refresh' | 'exit' | 'ignore';
+export type Next = 'refresh' | 'exit' | 'ignore' | 'stop';
 
 /**
  * What to do with a failed request.
  *
  *   refresh — one silent refresh, then retry the original request once
  *   exit    — the session cannot be recovered: clear the tokens and go to the login page
+ *   stop    — there is no session left to end and nowhere to redirect, but the pollers must
+ *             still be told to stop asking (see below)
  *   ignore  — not a session problem; let the caller handle it
  */
 export function nextForFailure(a: Attempt): Next {
   if (a.status !== 401) return 'ignore';
   // A bad password must show its own error, not bounce the page.
   if (a.isAuthEndpoint) return 'ignore';
-  // Never signed in — a public page asking for something it is not entitled to.
-  if (!a.hasAccessToken && !a.hasRefreshToken) return 'ignore';
+  /**
+   * No tokens at all, on an app page (2026-10-30).
+   *
+   * This used to be `ignore`, described as "never signed in — a public page asking for something it
+   * is not entitled to". True on a public page. On an app page it was the hole that let the thing
+   * the 7 October and 8 October fixes were both aimed at come back bigger: production was carrying
+   * 600 refused notification polls a day, two tabs at 23 and a half hours each — the whole window
+   * the logs cover, so very likely longer.
+   *
+   * The route in is ordinary. `localStorage` is shared between tabs, so signing out in one tab
+   * empties the tokens for every other tab that is still mounted. Those tabs never 401 their way to
+   * `exit` — they have no tokens, so they land here — which means `exitToLogin()` never runs, which
+   * means `endSession()` never runs, which means `isSessionOver()` stays false and both 60-second
+   * pollers keep their rhythm against a session that ended yesterday.
+   *
+   * `exit` is the wrong answer: there is nothing to clear and a redirect would yank a tab the
+   * person may be reading. `stop` says the one true thing — these calls can only ever be refused
+   * now, so stop making them.
+   */
+  if (!a.hasAccessToken && !a.hasRefreshToken) return a.onPublicPath ? 'ignore' : 'stop';
   if (!a.retried && a.hasRefreshToken) return 'refresh';
   /**
    * Everything left is a session that cannot be saved:

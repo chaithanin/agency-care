@@ -83,8 +83,18 @@ api.interceptors.response.use(
       retried: !!original?._retry,
       hasAccessToken: !!tokenStore.access,
       hasRefreshToken: !!tokenStore.refresh,
+      onPublicPath: PUBLIC_PATHS.includes(window.location.pathname),
     });
     if (next === 'exit') exitToLogin();
+    /**
+     * No tokens left, on an app page: stop the pollers, change nothing else (2026-10-30).
+     *
+     * Deliberately NOT `exitToLogin()` — there is nothing to clear, and a redirect would yank a tab
+     * the person may be reading. Signing out in one tab empties `localStorage` for every other tab
+     * that is still mounted; those tabs cannot reach `exit`, so until now nothing ever told them to
+     * stop. Two of them were still polling 23 and a half hours later.
+     */
+    if (next === 'stop') endSession();
 
     if (next === 'refresh') {
       // Existing silent-refresh path — unchanged: refresh once, retry the original request once.
