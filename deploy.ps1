@@ -170,12 +170,19 @@ $ENV_VARS = "GCS_BUCKET=$BUCKET,GCS_PRIVATE_BUCKET=$PRIVATE_BUCKET,ANALYTICS_PRO
 # mirror keeps running, so coming back shows a full history rather than a gap.
 $ENV_VARS += ",RESPONDIO_HIDDEN=true"
 
-# How long a deal may sit incomplete before its seller is reminded (owner, 2026-10-27: "yuet" -
-# extend it). Raised from the code's old hard-wired 3 days. It lives HERE for the same reason
-# RESPONDIO_HIDDEN does: --set-env-vars replaces the whole set, so a value set by hand with
-# `gcloud run services update` takes effect at once and is then silently dropped by the next deploy.
-# Change the number here to change it durably.
-$ENV_VARS += ",DEAL_GRACE_DAYS=14"
+# How long a deal may sit incomplete before its seller is reminded.
+#
+# Raised to 14 on 2026-10-27 at the owner's request, and back to 3 on 2026-10-30. What 14 did in
+# practice: the backlog was stamped on 26 October, extending the grace did NOT restart that clock,
+# so 14 days put the next reminder on 9 November - the deadline itself. The log tells the story:
+# one send ever (26 Oct, 14 sellers), then 39 runs with 0 sent, 0 completed, and open deals growing
+# 541 -> 562. Nobody was being chased at all. At 3 the existing backlog is due at once, so sellers
+# are reminded with ten days left rather than on the day.
+#
+# It lives HERE for the same reason RESPONDIO_HIDDEN does: --set-env-vars replaces the whole set,
+# so a value set by hand with `gcloud run services update` takes effect at once and is then
+# silently dropped by the next deploy. Change the number here to change it durably.
+$ENV_VARS += ",DEAL_GRACE_DAYS=3"
 
 # The Gemini model the three AI features call (owner, 2026-10-27). Pinned rather than left to the
 # code's default so the id production uses is visible in the file that defines the deployment,
