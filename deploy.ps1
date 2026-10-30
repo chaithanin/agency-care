@@ -100,13 +100,30 @@ $OPTIONAL_SECRETS = [ordered]@{
   "VENIO_SUBSCRIPTION_KEY"  = @("venio-subscription-key")
 }
 
+# A secret counts as usable only when it HAS an enabled version.
+#
+# `gcloud secrets describe` succeeds for a secret with no versions at all, and this used to be the
+# whole check - so a secret somebody created now and intended to fill in later read as "ok", went
+# into the deploy as `name:latest`, and Cloud Run then could not resolve `latest`. The revision
+# fails to START, which is the worst kind of failure here: the preflight said ok, the build
+# succeeded, and the service is down.
+#
+# Found 2026-10-30 before creating `agency-meta-ads-token` exactly that way.
 function Test-SecretExists([string]$name) {
   $old = $ErrorActionPreference
   $ErrorActionPreference = "Continue"
   gcloud secrets describe $name --project $PROJECT --format="value(name)" | Out-Null
-  $ok = ($LASTEXITCODE -eq 0)
+  $exists = ($LASTEXITCODE -eq 0)
+  $usable = $false
+  if ($exists) {
+    $ver = gcloud secrets versions list $name --project $PROJECT --filter="state=ENABLED" --limit=1 --format="value(name)" 2>$null
+    $usable = -not [string]::IsNullOrWhiteSpace($ver)
+    if (-not $usable) {
+      Write-Host ("    note    {0} exists but has no enabled version - treated as not created yet" -f $name) -ForegroundColor Yellow
+    }
+  }
   $ErrorActionPreference = $old
-  return $ok
+  return $usable
 }
 
 Write-Host "==> preflight: checking secrets before deploying ..." -ForegroundColor Cyan
