@@ -1,11 +1,12 @@
 import {
   BadRequestException,
-  Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards,
+  Body, Controller, Delete, Get, Param, Patch, Post, Query, ServiceUnavailableException, UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard, Roles } from '../auth/guards';
 import { CurrentUser } from '../common/current-user.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { BroadcastService } from './broadcast.service';
+import { BroadcastAiService } from './broadcast-ai.service';
 import { BroadcastBodyDto, BroadcastTemplateDto } from './broadcast.dto';
 
 /** The form's fields as database columns: a cleared date ('') becomes null rather than an invalid date. */
@@ -22,6 +23,7 @@ export class BroadcastController {
   constructor(
     private readonly db: PrismaService,
     private readonly broadcast: BroadcastService,
+    private readonly ai: BroadcastAiService,
   ) {}
 
   // ─── Stats / Dashboard ────────────────────────────────────────
@@ -90,6 +92,32 @@ export class BroadcastController {
   @Delete('templates/:id')
   deleteTemplate(@Param('id') id: string) {
     return this.db.broadcastTemplate.update({ where: { id }, data: { isActive: false } });
+  }
+
+  /**
+   * Draft a broadcast with AI (owner, 2026-10-30) — replaces `POST /analytics/ai-chat`, a route
+   * that has never existed. See BroadcastAiService for why this is not `/assistant/ask`.
+   *
+   * It only drafts. Nothing is created, saved or sent: the text goes back to the form for a person
+   * to edit, and the existing approve/send path is untouched.
+   *
+   * 503 rather than an empty 200 when AI is off or the call failed, so the page can tell "there is
+   * no draft" from "here is an empty draft" — the button's old message claimed a passing outage
+   * for a permanent failure, and that is the mistake not to repeat.
+   */
+  @Post('ai-draft')
+  async aiDraft(@Body() body: { title?: string; type?: string; audience?: string; notes?: string }) {
+    const title = body?.title?.trim();
+    if (!title) throw new BadRequestException('Enter a title first, then draft with AI.');
+    const content = await this.ai.draft({ title, type: body?.type, audience: body?.audience, notes: body?.notes });
+    if (!content) {
+      throw new ServiceUnavailableException(
+        this.ai.isEnabled()
+          ? 'The assistant could not write a draft just now. Try again, or write it yourself.'
+          : 'AI drafting is not configured on this server. Write the content yourself.',
+      );
+    }
+    return { content };
   }
 
   // ─── CRUD ─────────────────────────────────────────────────────
