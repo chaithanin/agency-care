@@ -269,7 +269,13 @@ if ($RunMigrationJob) {
 function Get-TrafficFingerprint {
   $eap = $ErrorActionPreference
   $ErrorActionPreference = "Continue"
+  # --flatten is what makes this ONE LINE PER TRAFFIC ENTRY. Without it gcloud prints a single
+  # line whose columns are semicolon-joined lists - "rev-a;rev-b" and "100;" - which parses to
+  # nothing and made this function return null on its very first real run, the moment a canary tag
+  # existed alongside the serving revision. It read correctly with one entry, which is exactly the
+  # case that never needs a guard.
   $raw = gcloud run services describe $SERVICE --project $PROJECT --region $REGION `
+    --flatten="status.traffic[]" `
     --format="csv[no-heading](status.traffic.revisionName,status.traffic.percent)" 2>$null
   $ErrorActionPreference = $eap
   if ($LASTEXITCODE -ne 0) { return $null }   # could not read it: say so rather than invent "unchanged"
