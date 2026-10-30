@@ -47,8 +47,13 @@ interface HistoryRecord {
   date: string;
   count: number;
   reason?: string;
-  lateArrivalCount?: number;
-  warningCount?: number;
+  /**
+   * `lateArrivalCount` and `warningCount` used to sit here. Neither has a table, a column or a
+   * write path anywhere in this repo — the same phantom-field pattern as the Employee Details
+   * dialog, found on the same sweep (2026-10-30). Removed rather than left to render 0, which
+   * reads as "no warnings" when the truth is that nobody records warnings.
+   */
+  endDate?: string;
 }
 
 export default function LeavePage() {
@@ -107,7 +112,6 @@ export default function LeavePage() {
   const [summaryStats, setSummaryStats] = useState({
     totalOffDays: 0,
     sickDaysUsed: 0,
-    warningsCount: 0,
   });
 
   const loadLeaves = useCallback(() => {
@@ -145,7 +149,6 @@ export default function LeavePage() {
         setSummaryStats({
           totalOffDays: r.data?.summary?.totalOffDays || 0,
           sickDaysUsed: r.data?.summary?.sickDaysUsed || 0,
-          warningsCount: r.data?.summary?.warningsCount || 0,
         });
       })
       .catch((e) => setHistoryError(errMsg(e)))
@@ -371,7 +374,7 @@ export default function LeavePage() {
 
         {/* Summary Stats */}
         <Grid container spacing={2}>
-          <Grid item xs={12} sm={4}>
+          <Grid item xs={12} sm={6}>
             <Card sx={{ bgcolor: '#e3f2fd' }}>
               <CardContent>
                 <Typography color="textSecondary" gutterBottom>
@@ -383,7 +386,7 @@ export default function LeavePage() {
               </CardContent>
             </Card>
           </Grid>
-          <Grid item xs={12} sm={4}>
+          <Grid item xs={12} sm={6}>
             <Card sx={{ bgcolor: '#fff3e0' }}>
               <CardContent>
                 <Typography color="textSecondary" gutterBottom>
@@ -391,18 +394,6 @@ export default function LeavePage() {
                 </Typography>
                 <Typography variant="h6" fontWeight={700}>
                   {summaryStats.sickDaysUsed}
-                </Typography>
-              </CardContent>
-            </Card>
-          </Grid>
-          <Grid item xs={12} sm={4}>
-            <Card sx={{ bgcolor: '#ffebee' }}>
-              <CardContent>
-                <Typography color="textSecondary" gutterBottom>
-                  Warnings
-                </Typography>
-                <Typography variant="h6" fontWeight={700}>
-                  {summaryStats.warningsCount}
                 </Typography>
               </CardContent>
             </Card>
@@ -438,17 +429,6 @@ export default function LeavePage() {
                   Count: <Typography component="span" variant="caption" color="text.primary">{r.count}</Typography>
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  Late Arrivals: <Typography component="span" variant="caption" color="text.primary">{r.lateArrivalCount || 0}</Typography>
-                </Typography>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                  <Typography variant="caption" color="text.secondary">Warnings:</Typography>
-                  {r.warningCount || 0 > 0 ? (
-                    <Chip size="small" color="error" label={`${r.warningCount}`} variant="outlined" />
-                  ) : (
-                    <Typography variant="caption" color="text.primary">—</Typography>
-                  )}
-                </Box>
-                <Typography variant="caption" color="text.secondary">
                   Reason: <Typography component="span" variant="caption" color="text.primary">{r.reason || '—'}</Typography>
                 </Typography>
               </Stack>
@@ -467,13 +447,11 @@ export default function LeavePage() {
               <TableCell>Type</TableCell>
               <TableCell>Date</TableCell>
               <TableCell align="center">Count</TableCell>
-              <TableCell align="center">Late Arrivals</TableCell>
-              <TableCell align="center">Warnings</TableCell>
               <TableCell>Reason</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
-            {historyLoading && historyRows.length === 0 && <TableSkeleton cols={7} rows={5} />}
+            {historyLoading && historyRows.length === 0 && <TableSkeleton cols={5} rows={5} />}
             {historyRows.map((r) => (
               <TableRow key={r.id} hover>
                 <TableCell>
@@ -485,18 +463,6 @@ export default function LeavePage() {
                 <TableCell>{leaveTypeLabel(r.leaveType)}</TableCell>
                 <TableCell>{formatDate(r.date)}</TableCell>
                 <TableCell align="center">{r.count}</TableCell>
-                <TableCell align="center">{r.lateArrivalCount || 0}</TableCell>
-                <TableCell align="center">
-                  {r.warningCount || 0 > 0 && (
-                    <Chip
-                      size="small"
-                      color="error"
-                      label={`${r.warningCount}`}
-                      variant="outlined"
-                    />
-                  )}
-                  {r.warningCount === 0 && '—'}
-                </TableCell>
                 <TableCell>
                   <Typography variant="caption">{r.reason || '—'}</Typography>
                 </TableCell>
