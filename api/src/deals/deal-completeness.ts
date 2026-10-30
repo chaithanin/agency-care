@@ -16,6 +16,13 @@ import { isBudgetBand } from '../common/budget-bands';
  *  - **closer** — not every deal has one, and the board is not the place to force that choice.
  *  - **objection / probability note** — judgement, written when there is something to write. A
  *    required free-text box gets filled with a full stop.
+ *  - **budget range** (owner, 2026-10-30) — dropped from the list after it was measured rather than
+ *    argued about. It was blank on 498 of 532 incomplete deals, so it looked like the field to fix;
+ *    but freeing a deal needs every one of its blanks filled, and budget was the ONLY blank on 61.
+ *    Against that, nothing in this application reads it: no report, no chart, no filter — only the
+ *    deal card shows it. Nationality, which frees 4 on its own, was KEPT for exactly that reason:
+ *    the Closed Deals report filters on it. The field is still on the form and still saved; the
+ *    system has stopped insisting on it before it starts reminding people.
  *
  * The money field depends on the kind of deal: a sale has a selling price, a rental has a monthly
  * rent and a term. Asking a rental for a selling price is how a list of "incomplete" deals fills up
@@ -87,19 +94,17 @@ export function missingDealFields(
   // On the customer, not the deal — the two existing checks, kept so this does not become a second
   // definition of the same thing.
   need(filled(lead?.nationality), 'nationality', 'Nationality', 'customer');
-  need(isBudgetBand(lead?.qualBudget?.trim()), 'budget', 'Budget range', 'customer');
 
   return out;
 }
 
 /** The filter values the board offers. `any` is the one the reminder uses. */
-export type MissingFilter = 'any' | 'nationality' | 'budget' | 'deal' | 'customer';
+export type MissingFilter = 'any' | 'nationality' | 'deal' | 'customer';
 
 export function matchesMissingFilter(missing: MissingField[], filter: string): boolean {
   if (!missing.length) return false;
   switch (filter) {
     case 'nationality': return missing.some((m) => m.key === 'nationality');
-    case 'budget': return missing.some((m) => m.key === 'budget');
     case 'deal': return missing.some((m) => m.on === 'deal');
     case 'customer': return missing.some((m) => m.on === 'customer');
     default: return true; // 'any'
@@ -107,19 +112,27 @@ export function matchesMissingFilter(missing: MissingField[], filter: string): b
 }
 
 /**
- * The hourly nudge runs during working hours only.
+ * When the nudge runs — ONCE a day (owner, 2026-10-30), at 09:10 Bangkok.
  *
- * "Every hour" asked for every hour; every hour of the night is not a reminder, it is an alarm
- * clock, and a notification somebody silences at 03:00 is a notification they silence for good.
- * 09:00 to 18:00 inclusive, in the business's own timezone, which is where the rest of this app's
- * scheduling lives.
+ * It used to run every hour between 09:00 and 18:00, which is ten messages a day to a seller who
+ * has not finished typing. That window existed to keep it out of the night, and the reasoning was
+ * right as far as it went: a notification somebody silences at 03:00 is one they silence for good.
+ *
+ * What the window could not fix is that ten a day is the same mistake in daylight. On 9 November
+ * every seller with an incomplete deal crosses the grace period together, and the measurement that
+ * settled this was blunt: relaxing the required fields frees 196 of 532 deals, which still leaves
+ * every one of those sellers holding at least one — so each would have been buzzed ten times a day
+ * regardless. The cadence was the problem, not the field list.
+ *
+ * One a day is still a reminder. The hour is kept inside working hours for the same reason the
+ * window was, and it is now carried by the schedule itself rather than by a guard the schedule
+ * makes redundant.
  */
-export const NUDGE_FIRST_HOUR = 9;
-export const NUDGE_LAST_HOUR = 18;
+export const NUDGE_HOUR = 9;
+export const NUDGE_MINUTE = 10;
 
-export function withinNudgeHours(bangkokHour: number): boolean {
-  return bangkokHour >= NUDGE_FIRST_HOUR && bangkokHour <= NUDGE_LAST_HOUR;
-}
+/** The cron the reminder is registered with. Here so the schedule and the docs cannot drift. */
+export const NUDGE_CRON = `${NUDGE_MINUTE} ${NUDGE_HOUR} * * *`;
 
 /**
  * How long a deal may sit incomplete before anybody is reminded about it (owner, 2026-10-26).

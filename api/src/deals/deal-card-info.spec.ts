@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { BadRequestException } from '@nestjs/common';
 import { DealsService } from './deals.service';
 
@@ -72,14 +74,24 @@ describe('Missing info filter', () => {
     expect(ids(await make(boardDb()).board(MANAGER, { missing: 'nationality' }))).toEqual(['nonat', 'empty', 'nolead']);
   });
 
-  it('budget: no range yet — including a budget typed before the ranges existed', async () => {
-    expect(ids(await make(boardDb()).board(MANAGER, { missing: 'budget' }))).toEqual(['typed', 'empty', 'nolead']);
+  it('budget is no longer a filter, because it is no longer required (owner, 2026-10-30)', async () => {
+    // It was dropped after measurement: the ONLY blank on 61 of 532 incomplete deals, and read by
+    // no report, chart or filter in the application. A filter for it would now match nothing —
+    // a control that can only ever return an empty board.
+    // an unknown filter value falls through to 'any', so asking for it shows the whole board
+    expect(ids(await make(boardDb()).board(MANAGER, { missing: 'budget' })))
+      .toEqual(ids(await make(boardDb()).board(MANAGER, { missing: 'any' })));
+    // and the board no longer offers it as a choice
+    const page = readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', 'pages', 'DealsPage.tsx'), 'utf8');
+    const labels = page.slice(page.indexOf('const MISSING_LABEL'), page.indexOf('};', page.indexOf('const MISSING_LABEL')));
+    expect(labels).toMatch(/nationality:/);
+    expect(labels).not.toMatch(/budget:/);
   });
 
-  it('customer: anything whose CUSTOMER still needs a nationality or a budget range', async () => {
+  it('customer: anything whose CUSTOMER still needs a nationality', async () => {
     // this was `missing: 'any'` until 2026-10-26, when "all information" stopped meaning two
-    // fields on the customer. The question it was asking is now its own filter value.
-    expect(ids(await make(boardDb()).board(MANAGER, { missing: 'customer' }))).toEqual(['nonat', 'typed', 'empty', 'nolead']);
+    // fields on the customer. Budget left the list on 2026-10-30, so nationality is what is left.
+    expect(ids(await make(boardDb()).board(MANAGER, { missing: 'customer' }))).toEqual(['nonat', 'empty', 'nolead']);
   });
 
   it('any: anything with ANY blank field, including a deal whose customer is complete', async () => {
@@ -103,17 +115,17 @@ describe('Missing info filter', () => {
     expect(keys).toContain('nextFollowUp');
     // its customer IS complete, so neither customer field is listed
     expect(keys).not.toContain('nationality');
-    expect(keys).not.toContain('budget');
   });
 
   it('column and board totals count only what is shown', async () => {
-    const b: any = await make(boardDb()).board(MANAGER, { missing: 'budget' });
+    const b: any = await make(boardDb()).board(MANAGER, { missing: 'nationality' });
+    // nonat (2M) + empty (4M) + nolead (5M) — the three the filter shows, and nothing else
     expect(b.columns[0].count).toBe(3);
-    expect(b.columns[0].value).toBe(12_000_000);
+    expect(b.columns[0].value).toBe(11_000_000);
     // `value` is the SALES total (A2, 2026-10-08) and a lease is counted beside it. None of these
     // fixtures is a rental, so both rental figures are 0 — which is also the assertion that a book
     // with no rentals reports exactly what it reported before rentals existed.
-    expect(b.totals).toEqual({ count: 3, units: 3, value: 12_000_000, rentalValue: 0, rentalDeals: 0 });
+    expect(b.totals).toEqual({ count: 3, units: 3, value: 11_000_000, rentalValue: 0, rentalDeals: 0 });
   });
 });
 

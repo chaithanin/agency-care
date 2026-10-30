@@ -21,11 +21,14 @@ const method = (() => {
   return rest.slice(0, next!.index);
 })();
 
-describe('the hourly nudge', () => {
-  it('runs hourly, in the business timezone', () => {
+describe('the daily nudge', () => {
+  it('runs once a day, in the business timezone (owner, 2026-10-30)', () => {
+    // It ran every hour from 09:00 to 18:00 until the wave was measured: relaxing the field list
+    // frees 196 of 532 deals and still leaves every seller holding one, so each would have been
+    // buzzed ten times a day regardless. The cadence was the problem, not the field list.
     const at = SERVICE.indexOf('async runDealInfoNudge()');
     const decorators = SERVICE.slice(SERVICE.lastIndexOf('@Cron(', at), at);
-    expect(decorators).toMatch(/@Cron\('0 \* \* \* \*', \{ timeZone: 'Asia\/Bangkok' \}\)/);
+    expect(decorators).toMatch(/@Cron\(NUDGE_CRON, \{ timeZone: 'Asia\/Bangkok' \}\)/);
     // a cron that throws must not take the scheduler down with it
     expect(decorators).toMatch(/@CatchCron\(\)/);
   });
@@ -39,14 +42,18 @@ describe('the hourly nudge', () => {
   it('is registered, so the switch actually appears on the settings page', () => {
     expect(REGISTRY).toMatch(/key: 'deal_info_incomplete'/);
     const entry = REGISTRY.slice(REGISTRY.indexOf("key: 'deal_info_incomplete'"));
-    expect(entry.slice(0, 400)).toMatch(/when: 'Every hour, 09:00–18:00'/);
+    expect(entry.slice(0, 400)).toMatch(/when: '09:10 daily'/);
   });
 
-  it('keeps business hours — hourly all night is an alarm clock, not a reminder', () => {
-    expect(method).toMatch(/withinNudgeHours\(hour\)/);
-    const check = method.indexOf('withinNudgeHours(hour)');
-    expect(check).toBeLessThan(method.indexOf('booking.findMany'));
-    // the hour must be Bangkok's, not the server's
+  it('keeps business hours — now carried by the schedule, not by a guard inside it', () => {
+    // The window used to be a runtime check because the cron fired every hour. A cron with a
+    // fixed hour cannot fire at 03:00, so the check became a guard that could never refuse and
+    // was removed rather than left to look like protection.
+    const { NUDGE_HOUR } = require('../../src/deals/deal-completeness');
+    expect(NUDGE_HOUR).toBeGreaterThanOrEqual(9);
+    expect(NUDGE_HOUR).toBeLessThanOrEqual(18);
+    expect(method).not.toMatch(/withinNudgeHours/);
+    // the hour must still be Bangkok's, not the server's
     expect(method).toMatch(/timeZone: 'Asia\/Bangkok', hour: '2-digit', hour12: false/);
   });
 

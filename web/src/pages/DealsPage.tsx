@@ -138,12 +138,13 @@ const money = (n: number) => formatMoneyShort(n);
  * It is now every field a deal needs (owner, 2026-10-26); the old question is still here as
  * "Customer details", because narrowing to those two is a real thing to want.
  */
+// Budget range stopped being a required field on 2026-10-30, so filtering for deals that are
+// missing it would have matched nothing — a control that can only ever return an empty board.
 const MISSING_LABEL: Record<string, string> = {
   any: 'Anything blank',
   deal: 'Deal fields',
   customer: 'Customer details',
   nationality: 'Nationality',
-  budget: 'Budget range',
 };
 
 const fmtDate = (iso: string) => formatDate(iso, { day: '2-digit', month: 'short', timeZone: 'Asia/Bangkok' });
@@ -209,7 +210,7 @@ export default function DealsPage() {
   const [toast, setToast] = useState('');
   const [q, setQ] = useState('');
   const [nextAction, setNextAction] = useState('');
-  const [missing, setMissing] = useState(''); // '' | 'any' | 'nationality' | 'budget'
+  const [missing, setMissing] = useState(''); // '' | 'any' | 'nationality' | 'deal' | 'customer'
   const [ownerId, setOwnerId] = useState('');       // sale หรือ closer
   const [agencyId, setAgencyId] = useState('');
   const [project, setProject] = useState('');
