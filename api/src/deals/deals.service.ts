@@ -22,6 +22,7 @@ import { LAST_REPORT_BASIS, pickLastReport } from './last-report';
 import { matchesMissingFilter, missingDealFields } from './deal-completeness';
 import { graceDays } from './deal-completeness';
 import { openDealWhere, openStageKeys, summariseIncomplete, waveDate } from './incomplete-deals';
+import { budgetAdvice, summariseBudgets } from './budget-backfill';
 import {
   MANGO_MATCH_BASIS, MANGO_ONLY_BASIS, reconcile, windowOf,
 } from '../integrations/mango-re/deal-match.rules';
@@ -1134,12 +1135,18 @@ export class DealsService {
     const leads = leadIds.length
       ? await this.prisma.customerLead.findMany({
         where: { id: { in: leadIds } },
-        select: { id: true, nationality: true, qualBudget: true },
+        // `dataScope` is here for the budget breakdown: the September conversion skipped imported
+        // customers, so whether a free-text budget is legacy is the difference between "already
+        // decided" and "never looked at". See budget-backfill.ts.
+        select: { id: true, nationality: true, qualBudget: true, dataScope: true },
       })
       : [];
     const leadMap = new Map(leads.map((l) => [l.id, l]));
 
     const summary = summariseIncomplete(deals as never, leadMap);
+    // Budget is the blank most likely to be fixable by a statement rather than by typing, so it is
+    // the one broken down: a blank and "3M THB" are both "missing" and need opposite work.
+    const budgets = summariseBudgets(leads);
 
     // names for the rows — the page shows people, not ids
     const saleIds = summary.bySeller.map((r) => r.saleId);
@@ -1159,6 +1166,8 @@ export class DealsService {
       // written in a comment — it stays right if the grace changes again
       waveOn: waveDate(oldest, graceDays()),
       summary,
+      budgets,
+      budgetAdvice: budgetAdvice(budgets),
       sellers: summary.bySeller.map((r) => ({ ...r, saleName: nameOf.get(r.saleId) ?? 'Unknown' })),
     };
   }
