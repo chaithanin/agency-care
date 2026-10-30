@@ -31,8 +31,6 @@ import {
   ToggleButtonGroup,
   LinearProgress,
   Avatar,
-  Card,
-  CardContent,
   Grid,
   useMediaQuery,
 } from '@mui/material';
@@ -51,20 +49,13 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import PhoneIcon from '@mui/icons-material/Phone';
 import EmailIcon from '@mui/icons-material/Email';
-import LocationOnIcon from '@mui/icons-material/LocationOn';
-import CakeIcon from '@mui/icons-material/Cake';
 import BadgeIcon from '@mui/icons-material/Badge';
-import WarningIcon from '@mui/icons-material/Warning';
-import TimerIcon from '@mui/icons-material/Timer';
-import AssignmentLateIcon from '@mui/icons-material/AssignmentLate';
-import ThumbUpIcon from '@mui/icons-material/ThumbUp';
 import { api, errMsg } from '../api/client';
 import { toast } from '../components/toast';
 import { useT } from '../i18n';
 import AddEmployeeDialog from '../components/AddEmployeeDialog';
 import { ExportPdfButton } from '../components/ExportPdfButton';
-import { statusColor } from '../utils/status';
-import { formatDate, formatMoney } from '../utils/format';
+import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
@@ -147,38 +138,29 @@ interface ReleasedAgency {
   suggested: boolean; // reconstructed from assign/unassign audit history = part of the real book
 }
 
-interface EmployeeInventory {
-  id: string;
-  employeeId: string;
-  type: 'uniform' | 'tablet' | 'phone' | 'other';
-  name: string;
-  quantity: number;
-  deviceSerial?: string;
-  deviceModel?: string;
-  deviceStatus?: 'active' | 'lost' | 'damaged' | 'returned';
-  value: number;
-  dateAssigned: string;
-  dateReturned?: string | null;
-}
+/*
+ * `EmployeeInventory` and `EmployeeBehavior` used to be declared here — issued equipment with
+ * serials, models, assign/return dates and values, and a four-count behaviour record. Neither has
+ * a table, a column, an endpoint or a write path anywhere in this repo. They were types for data
+ * that has never existed, and the compiler flagged both the moment the dialog that named them was
+ * trimmed (2026-10-30). Removed rather than kept "for later": a type is not a plan.
+ */
 
-interface EmployeeBehavior {
-  warningCount: number;
-  lateArrivalCount: number;
-  absenceCount: number;
-  commendationCount: number;
-}
-
+/**
+ * What `/employees/:id` adds over the list row (2026-10-30).
+ *
+ * This used to declare personalPhone, workingPhone, workingEmail, lineId, age, homeAddress,
+ * joinDate, inventory and behavior. None of those columns or tables exist — the type described a
+ * feature that was only ever a dialog. Keeping them here made the page compile cleanly while
+ * rendering "-" forever, which is how it survived this long unnoticed.
+ *
+ * Anything added back belongs in the Prisma schema first.
+ */
 interface EmployeeDetails extends Employee {
   photoUrl?: string;
-  personalPhone?: string;
-  workingPhone?: string;
-  workingEmail?: string;
-  lineId?: string;
-  age?: number;
-  homeAddress?: string;
-  joinDate?: string;
-  inventory?: EmployeeInventory[];
-  behavior?: EmployeeBehavior;
+  nickname?: string;
+  capacity?: number;
+  createdAt?: string;
 }
 
 type LinkMode = 'none' | 'existing' | 'new';
@@ -275,10 +257,21 @@ export default function EmployeesPage() {
     setLeaveEmp(emp);
   };
 
+  /**
+   * `/employees/:id`, not `/employees/:id/details` (2026-10-30).
+   *
+   * `/details` has never existed in the API. The 404 was swallowed by the `.catch(() => null)`
+   * below, so the dialog silently fell back to the list row and every field the list row does not
+   * carry rendered as "-" — for everybody, every time, with nothing on screen to say why.
+   *
+   * The catch stays: a detail fetch that fails should still open the dialog with what the list
+   * already knows, rather than nothing. The difference is that it is now a real fallback instead
+   * of the only path.
+   */
   const openDetail = async (emp: Employee) => {
     setDetailLoading(true);
     try {
-      const r = await api.get(`/employees/${emp.id}/details`).catch(() => null);
+      const r = await api.get(`/employees/${emp.id}`).catch(() => null);
       setDetailEmp(r?.data ? { ...emp, ...r.data } : emp as EmployeeDetails);
     } catch {
       setDetailEmp(emp as EmployeeDetails);
@@ -892,68 +885,88 @@ export default function EmployeesPage() {
 
           {detailEmp && (
             <Stack spacing={3}>
-              {/* ─── PERSONAL INFO ─── */}
+              {/*
+                ─── PROFILE ───
+                Every field below comes from a column that exists. That is the whole change
+                (owner, 2026-10-30).
+
+                What used to be here: Personal Phone / Working Phone / Working Email / LINE ID /
+                Age / Join Date / Home Address, then "Company Equipment & Inventory" and a
+                four-tile "Behavior" panel. None of it could ever be filled. The dialog fetched
+                `/employees/:id/details` — a route that does not exist in the API — swallowed the
+                404 with `.catch(() => null)` and fell back to the list row, so every one of those
+                fields rendered "-" and both panels rendered their empty state, for everybody,
+                always. There are no personalPhone / workingPhone / workingEmail / age /
+                homeAddress / joinDate columns on Employee, and no inventory or behaviour tables
+                anywhere in the schema.
+
+                The fetch now calls `/employees/:id`, which does exist and returns the full
+                Employee row plus the linked user. If equipment or behaviour tracking is ever
+                built, this is where it goes back — with data behind it.
+              */}
               <Box>
                 <Typography variant="subtitle1" fontWeight={700} sx={{ mb: 1.5, display: 'flex', alignItems: 'center', gap: 1 }}>
                   <BadgeIcon fontSize="small" />
-                  Personal Information
+                  Profile
                 </Typography>
                 <Grid container spacing={2}>
                   <Grid item xs={12} sm={6}>
                     <Stack spacing={1}>
-                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Personal Phone</Typography>
+                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Nickname</Typography>
+                      <Typography>{detailEmp.nickname || '-'}</Typography>
+                    </Stack>
+                  </Grid>
+                  <Grid item xs={12} sm={6}>
+                    <Stack spacing={1}>
+                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Phone</Typography>
                       <Stack direction="row" alignItems="center" spacing={1}>
                         <PhoneIcon fontSize="small" color="action" />
-                        <Typography>{detailEmp.personalPhone || detailEmp.phone || 'Not provided'}</Typography>
+                        <Typography>{detailEmp.phone || 'Not provided'}</Typography>
                       </Stack>
                     </Stack>
                   </Grid>
                   <Grid item xs={12} sm={6}>
                     <Stack spacing={1}>
-                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Working Phone</Typography>
-                      <Stack direction="row" alignItems="center" spacing={1}>
-                        <PhoneIcon fontSize="small" color="action" />
-                        <Typography>{detailEmp.workingPhone || '-'}</Typography>
-                      </Stack>
-                    </Stack>
-                  </Grid>
-                  <Grid item xs={12} sm={6}>
-                    <Stack spacing={1}>
-                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Working Email</Typography>
+                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Email</Typography>
                       <Stack direction="row" alignItems="center" spacing={1}>
                         <EmailIcon fontSize="small" color="action" />
-                        <Typography>{detailEmp.workingEmail || detailEmp.user?.email || '-'}</Typography>
+                        <Typography>{detailEmp.user?.email || 'No login account'}</Typography>
                       </Stack>
                     </Stack>
                   </Grid>
                   <Grid item xs={12} sm={6}>
                     <Stack spacing={1}>
-                      <Typography variant="caption" color="text.secondary" fontWeight={600}>LINE ID</Typography>
-                      <Typography>{detailEmp.lineId || detailEmp.lineUserId || '-'}</Typography>
+                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Zone</Typography>
+                      <Typography>{detailEmp.zone || '-'}</Typography>
                     </Stack>
                   </Grid>
                   <Grid item xs={12} sm={6}>
                     <Stack spacing={1}>
-                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Age</Typography>
-                      <Stack direction="row" alignItems="center" spacing={1}>
-                        <CakeIcon fontSize="small" color="action" />
-                        <Typography>{detailEmp.age ? `${detailEmp.age} years old` : '-'}</Typography>
+                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Team</Typography>
+                      <Typography>{detailEmp.team?.name || 'No team'}</Typography>
+                    </Stack>
+                  </Grid>
+                  <Grid item xs={12} sm={6}>
+                    <Stack spacing={1}>
+                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Login role</Typography>
+                      <Typography>{detailEmp.user?.role || 'No login account'}</Typography>
+                    </Stack>
+                  </Grid>
+                  <Grid item xs={12} sm={6}>
+                    <Stack spacing={1}>
+                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Status</Typography>
+                      <Stack direction="row" spacing={0.5}>
+                        <Chip size="small" label={detailEmp.isActive ? 'Active' : 'Inactive'} color={detailEmp.isActive ? 'success' : 'default'} />
+                        {detailEmp.inTraining && <Chip size="small" label="In training" color="info" variant="outlined" />}
                       </Stack>
                     </Stack>
                   </Grid>
                   <Grid item xs={12} sm={6}>
                     <Stack spacing={1}>
-                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Join Date</Typography>
-                      <Typography>{detailEmp.joinDate ? formatDate(detailEmp.joinDate) : '-'}</Typography>
-                    </Stack>
-                  </Grid>
-                  <Grid item xs={12}>
-                    <Stack spacing={1}>
-                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Home Address</Typography>
-                      <Stack direction="row" alignItems="flex-start" spacing={1}>
-                        <LocationOnIcon fontSize="small" color="action" sx={{ mt: 0.5 }} />
-                        <Typography>{detailEmp.homeAddress || '-'}</Typography>
-                      </Stack>
+                      {/* "Added to the system", not "Join Date": it is when the record was created,
+                          and the two are only ever the same by accident. */}
+                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Added to the system</Typography>
+                      <Typography>{detailEmp.createdAt ? formatDate(detailEmp.createdAt) : '-'}</Typography>
                     </Stack>
                   </Grid>
                 </Grid>
@@ -961,142 +974,52 @@ export default function EmployeesPage() {
 
               <Divider />
 
-              {/* ─── INVENTORY ─── */}
+              {/* ─── NOTIFICATION CHANNELS ───
+                  Which channels this person can actually be reached on — the four ids the
+                  notification fan-out reads. Shown as connected or not, never as the raw id. */}
               <Box>
                 <Typography variant="subtitle1" fontWeight={700} sx={{ mb: 1.5, display: 'flex', alignItems: 'center', gap: 1 }}>
                   <BadgeIcon fontSize="small" />
-                  Company Equipment & Inventory
+                  Notification Channels
                 </Typography>
-
-                {detailEmp.inventory && detailEmp.inventory.length > 0 ? (
-                  <Stack spacing={1.5}>
-                    {detailEmp.inventory.map((item) => (
-                      <Card key={item.id} variant="outlined">
-                        <CardContent sx={{ pb: 1.5, '&:last-child': { pb: 1.5 } }}>
-                          <Stack direction="row" justifyContent="space-between" alignItems="flex-start" sx={{ mb: 1 }}>
-                            <Stack>
-                              <Typography fontWeight={600}>{item.name}</Typography>
-                              <Chip
-                                size="small"
-                                label={item.type.charAt(0).toUpperCase() + item.type.slice(1)}
-                                variant="outlined"
-                                sx={{ width: 'fit-content', mt: 0.5 }}
-                              />
-                            </Stack>
-                            {item.deviceStatus && (
-                              <Chip
-                                size="small"
-                                label={item.deviceStatus.charAt(0).toUpperCase() + item.deviceStatus.slice(1)}
-                                color={item.deviceStatus === 'damaged' ? 'error' /* 'damaged' is not in status.ts yet */ : statusColor(item.deviceStatus)}
-                                variant={item.deviceStatus === 'active' ? 'filled' : 'outlined'}
-                              />
-                            )}
-                          </Stack>
-                          <Grid container spacing={1}>
-                            <Grid item xs={6}>
-                              <Typography variant="caption" color="text.secondary">Quantity</Typography>
-                              <Typography variant="body2">{item.quantity}</Typography>
-                            </Grid>
-                            <Grid item xs={6}>
-                              <Typography variant="caption" color="text.secondary">Value</Typography>
-                              <Typography variant="body2">{formatMoney(item.value)}</Typography>
-                            </Grid>
-                            {item.deviceSerial && (
-                              <Grid item xs={6}>
-                                <Typography variant="caption" color="text.secondary">Serial</Typography>
-                                <Typography variant="body2">{item.deviceSerial}</Typography>
-                              </Grid>
-                            )}
-                            {item.deviceModel && (
-                              <Grid item xs={6}>
-                                <Typography variant="caption" color="text.secondary">Model</Typography>
-                                <Typography variant="body2">{item.deviceModel}</Typography>
-                              </Grid>
-                            )}
-                            <Grid item xs={12}>
-                              <Typography variant="caption" color="text.secondary">Assigned</Typography>
-                              <Typography variant="body2">{formatDate(item.dateAssigned)}</Typography>
-                            </Grid>
-                          </Grid>
-                        </CardContent>
-                      </Card>
-                    ))}
-
-                    <Card variant="outlined" sx={{ bgcolor: 'info.50' }}>
-                      <CardContent>
-                        <Stack direction="row" justifyContent="space-between">
-                          <Typography fontWeight={600}>Total Inventory Value</Typography>
-                          <Typography fontWeight={700} color="primary">
-                            {formatMoney(detailEmp.inventory.reduce((sum, i) => sum + i.value, 0))}
-                          </Typography>
-                        </Stack>
-                      </CardContent>
-                    </Card>
-                  </Stack>
-                ) : (
-                  <Typography color="text.secondary" sx={{ fontStyle: 'italic' }}>No inventory assigned</Typography>
-                )}
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                  {CHANNELS.map((ch) => {
+                    const on = !!detailEmp[ch.key];
+                    return (
+                      <Chip
+                        key={ch.key}
+                        size="small"
+                        label={`${ch.label}: ${on ? 'connected' : 'not connected'}`}
+                        variant={on ? 'filled' : 'outlined'}
+                        sx={on ? { bgcolor: ch.color, color: '#fff' } : undefined}
+                      />
+                    );
+                  })}
+                </Stack>
               </Box>
 
               <Divider />
 
-              {/* ─── BEHAVIOR METRICS ─── */}
+              {/* ─── WORKLOAD ─── */}
               <Box>
                 <Typography variant="subtitle1" fontWeight={700} sx={{ mb: 1.5, display: 'flex', alignItems: 'center', gap: 1 }}>
                   <BadgeIcon fontSize="small" />
-                  Behavior & Performance
+                  Workload
                 </Typography>
-
-                {detailEmp.behavior ? (
-                  <Grid container spacing={2}>
-                    <Grid item xs={6} sm={3}>
-                      <Card variant="outlined">
-                        <CardContent sx={{ textAlign: 'center', pb: 1.5, '&:last-child': { pb: 1.5 } }}>
-                          <Stack alignItems="center" spacing={0.5}>
-                            <WarningIcon sx={{ color: 'warning.main', fontSize: 24 }} />
-                            <Typography variant="h5" fontWeight={700}>{detailEmp.behavior.warningCount}</Typography>
-                            <Typography variant="caption" color="text.secondary">Warnings</Typography>
-                          </Stack>
-                        </CardContent>
-                      </Card>
-                    </Grid>
-                    <Grid item xs={6} sm={3}>
-                      <Card variant="outlined">
-                        <CardContent sx={{ textAlign: 'center', pb: 1.5, '&:last-child': { pb: 1.5 } }}>
-                          <Stack alignItems="center" spacing={0.5}>
-                            <TimerIcon sx={{ color: 'error.main', fontSize: 24 }} />
-                            <Typography variant="h5" fontWeight={700}>{detailEmp.behavior.lateArrivalCount}</Typography>
-                            <Typography variant="caption" color="text.secondary">Late Arrivals</Typography>
-                          </Stack>
-                        </CardContent>
-                      </Card>
-                    </Grid>
-                    <Grid item xs={6} sm={3}>
-                      <Card variant="outlined">
-                        <CardContent sx={{ textAlign: 'center', pb: 1.5, '&:last-child': { pb: 1.5 } }}>
-                          <Stack alignItems="center" spacing={0.5}>
-                            <AssignmentLateIcon sx={{ color: 'error.main', fontSize: 24 }} />
-                            <Typography variant="h5" fontWeight={700}>{detailEmp.behavior.absenceCount}</Typography>
-                            <Typography variant="caption" color="text.secondary">Absences</Typography>
-                          </Stack>
-                        </CardContent>
-                      </Card>
-                    </Grid>
-                    <Grid item xs={6} sm={3}>
-                      <Card variant="outlined">
-                        <CardContent sx={{ textAlign: 'center', pb: 1.5, '&:last-child': { pb: 1.5 } }}>
-                          <Stack alignItems="center" spacing={0.5}>
-                            <ThumbUpIcon sx={{ color: 'success.main', fontSize: 24 }} />
-                            <Typography variant="h5" fontWeight={700}>{detailEmp.behavior.commendationCount}</Typography>
-                            <Typography variant="caption" color="text.secondary">Commendations</Typography>
-                          </Stack>
-                        </CardContent>
-                      </Card>
-                    </Grid>
+                <Grid container spacing={2}>
+                  <Grid item xs={6} sm={4}>
+                    <Stack spacing={1}>
+                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Agencies assigned</Typography>
+                      <Typography variant="h6">{detailEmp._count?.assignments ?? 0}</Typography>
+                    </Stack>
                   </Grid>
-                ) : (
-                  <Typography color="text.secondary" sx={{ fontStyle: 'italic' }}>No behavior data available</Typography>
-                )}
+                  <Grid item xs={6} sm={4}>
+                    <Stack spacing={1}>
+                      <Typography variant="caption" color="text.secondary" fontWeight={600}>Capacity</Typography>
+                      <Typography variant="h6">{detailEmp.capacity ?? '-'}</Typography>
+                    </Stack>
+                  </Grid>
+                </Grid>
               </Box>
             </Stack>
           )}
