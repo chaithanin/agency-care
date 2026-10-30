@@ -207,12 +207,56 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }
   }
 
+  /**
+   * Daily Meta ad figures (owner, 2026-10-30: "ต่อ Meta API").
+   *
+   * Created here rather than by `prisma migrate`, like every other table in this project. Empty
+   * until a token is set and the sync runs; the Marketing Report falls back to its committed
+   * snapshot while it is empty, so adding the table changes nothing on its own.
+   *
+   * To undo: DROP TABLE "meta_ad_insights";
+   */
+  private async ensureMetaAdInsights() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "meta_ad_insights" (
+         "id" TEXT PRIMARY KEY,
+         "account" TEXT NOT NULL,
+         "account_id" TEXT NOT NULL,
+         "level" TEXT NOT NULL,
+         "date" TEXT NOT NULL,
+         "campaign_id" TEXT NOT NULL,
+         "campaign" TEXT NOT NULL,
+         "ad_id" TEXT NOT NULL DEFAULT '',
+         "ad" TEXT NOT NULL DEFAULT '',
+         "adset" TEXT NOT NULL DEFAULT '',
+         "status" TEXT NOT NULL DEFAULT '',
+         "result_type" TEXT NOT NULL DEFAULT '',
+         "spend" DECIMAL(14,2) NOT NULL DEFAULT 0,
+         "impressions" INTEGER NOT NULL DEFAULT 0,
+         "reach" INTEGER NOT NULL DEFAULT 0,
+         "clicks" INTEGER NOT NULL DEFAULT 0,
+         "link_clicks" INTEGER NOT NULL DEFAULT 0,
+         "results" INTEGER NOT NULL DEFAULT 0,
+         "leads" INTEGER NOT NULL DEFAULT 0,
+         "synced_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`meta_ad_insights table: ${(e as Error).message}`));
+    // the sync upserts on this, so a re-run of the same day replaces rather than duplicates
+    await this.$executeRawUnsafe(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "meta_ad_insights_row_key"
+         ON "meta_ad_insights"("level","account_id","date","campaign_id","ad_id")`,
+    ).catch(() => undefined);
+    await this.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "meta_ad_insights_date_idx" ON "meta_ad_insights"("date")').catch(() => undefined);
+    await this.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "meta_ad_insights_account_date_idx" ON "meta_ad_insights"("account","date")').catch(() => undefined);
+    this.logger.log('Meta ad insights table ready');
+  }
+
   private async applyPendingMigrations() {
     // Idempotent: creates broadcast tables if they don't exist yet.
     // Uses the shared connection pool (connection_limit=1).
 
     // Extensions first — anything that wants a vector column needs the type to exist already.
     await this.enablePgvector();
+    await this.ensureMetaAdInsights();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
     // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม

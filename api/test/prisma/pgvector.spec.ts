@@ -27,10 +27,17 @@ describe('pgvector is enabled by an ordinary deploy', () => {
   });
 
   it('runs before the rest of the migrations, so a vector column could be created later', () => {
-    const call = SERVICE.indexOf('await this.enablePgvector();');
-    const firstTable = SERVICE.indexOf('CREATE TABLE IF NOT EXISTS');
+    // Measured inside applyPendingMigrations, not across the whole file. The first version compared
+    // positions in the file text, which broke the day a new `ensureX()` method holding a
+    // CREATE TABLE was defined ABOVE it — the execution order had not changed at all.
+    const body = SERVICE.slice(SERVICE.indexOf('private async applyPendingMigrations()'));
+    const call = body.indexOf('await this.enablePgvector();');
+    const firstOtherStep = Math.min(
+      ...[body.indexOf('await this.ensureMetaAdInsights();'), body.indexOf('CREATE TABLE IF NOT EXISTS')]
+        .filter((i) => i > -1),
+    );
     expect(call).toBeGreaterThan(-1);
-    expect(call).toBeLessThan(firstTable);
+    expect(call).toBeLessThan(firstOtherStep);
   });
 
   it('needs no database flag and no restart — nothing here asks for either', () => {

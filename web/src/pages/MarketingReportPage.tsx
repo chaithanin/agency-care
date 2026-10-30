@@ -272,13 +272,25 @@ export default function MarketingReportPage() {
       </Box>
 
       {/* The one thing a reader must know before reading anything else. */}
-      <Alert severity="info">
-        <AlertTitle>These figures are a snapshot</AlertTitle>
-        Captured from {snap.source} on {formatDate(snap.capturedAt)}, covering{' '}
-        {snap.dataFrom ? formatDate(snap.dataFrom) : '—'} to {snap.dataThrough ? formatDate(snap.dataThrough) : '—'}.
-        Nothing in Agency Care refreshes them yet, so the periods below are counted back from{' '}
-        <strong>{formatDate(view.anchor)}</strong> — the last day of data — and not from today.
-      </Alert>
+      {snap.live ? (
+        <Alert severity="success">
+          <AlertTitle>Live from Meta</AlertTitle>
+          Pulled from {snap.source}, covering {snap.dataFrom ? formatDate(snap.dataFrom) : '—'} to{' '}
+          {snap.dataThrough ? formatDate(snap.dataThrough) : '—'} and refreshed every morning.
+          Periods are counted back from <strong>{formatDate(view.anchor)}</strong>, the last day of
+          data. <strong>The leads register below is still a snapshot</strong> — it comes from the
+          team's own sheet, not from Meta, so no connection to Meta refreshes it.
+        </Alert>
+      ) : (
+        <Alert severity="info">
+          <AlertTitle>These figures are a snapshot</AlertTitle>
+          Captured from {snap.source} on {formatDate(snap.capturedAt)}, covering{' '}
+          {snap.dataFrom ? formatDate(snap.dataFrom) : '—'} to {snap.dataThrough ? formatDate(snap.dataThrough) : '—'}.
+          The Meta connection is built but not switched on yet, so the periods below are counted
+          back from <strong>{formatDate(view.anchor)}</strong> — the last day of data — and not from
+          today.
+        </Alert>
+      )}
 
       <ResponsiveFilters activeCount={activeFilters} onClear={() => { setPreset('30'); setAccount('all'); }}>
         <Paper variant="outlined" sx={{ p: 2 }}>
