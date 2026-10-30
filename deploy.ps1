@@ -248,6 +248,49 @@ if ($RunMigrationJob) {
   Write-Host "    the new revision starts with MIGRATIONS_ON_BOOT=false." -ForegroundColor Cyan
 }
 
+# ===== Traffic guard: this script promises to touch nothing, so check that it didn't =====
+#
+# On 2026-10-30 production silently went backwards. Traffic had been cut over to 01209-cey and
+# verified - the right revision, the right bundle on agency.chaithanin.com. An hour later, after
+# this script ran to put up the NEXT canary, the serving revision was 01207-rix again and the
+# feature that had been live was gone from the site. Nobody ran update-traffic. The deploy below
+# uses --no-traffic --tag, which is documented to leave the split alone, and the audit log does
+# not record the traffic block, so the cause is still unknown.
+#
+# The cause can stay unknown. What must not stay true is that it happens WITHOUT ANYONE NOTICING:
+# a canary left up overnight would have taken production back a revision until somebody happened
+# to look. So the split is fingerprinted before the deploy and checked after it. Restoring it is
+# not a new decision - "deploy a 0% canary" means the live split is none of this script's
+# business, and putting back what this script moved is how that promise is kept.
+#
+# Only entries actually serving traffic count. The canary's own tag entry carries a revision name
+# and no percent, so it is filtered out - otherwise adding the tag would read as a change every
+# single run and the warning would mean nothing.
+function Get-TrafficFingerprint {
+  $eap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  $raw = gcloud run services describe $SERVICE --project $PROJECT --region $REGION `
+    --format="csv[no-heading](status.traffic.revisionName,status.traffic.percent)" 2>$null
+  $ErrorActionPreference = $eap
+  if ($LASTEXITCODE -ne 0) { return $null }   # could not read it: say so rather than invent "unchanged"
+  $parts = @()
+  foreach ($line in @($raw)) {
+    $f = ($line -replace "`r", "").Split(",")
+    if ($f.Count -ge 2 -and $f[1] -match '^\d+$' -and [int]$f[1] -gt 0) { $parts += "$($f[0])=$($f[1])" }
+  }
+  if (-not $parts.Count) { return $null }
+  return (($parts | Sort-Object) -join " ")
+}
+
+$TRAFFIC_BEFORE = Get-TrafficFingerprint
+if ($TRAFFIC_BEFORE) {
+  Write-Host ""
+  Write-Host "==> live traffic before this deploy: $TRAFFIC_BEFORE" -ForegroundColor DarkGray
+} else {
+  Write-Host ""
+  Write-Host "==> could not read the live traffic split - the check after the deploy will be skipped." -ForegroundColor Yellow
+}
+
 # ===== Deploy as a 0% canary (built from the Dockerfile on Cloud Build) =====
 Write-Host ""
 Write-Host "==> deploying $SERVICE to Cloud Run ($REGION) as a 0% canary ..." -ForegroundColor Cyan
@@ -285,6 +328,45 @@ if ($LASTEXITCODE -ne 0) {
 
 $REV = gcloud run revisions list --service $SERVICE --project $PROJECT --region $REGION `
   --format="value(metadata.name)" --sort-by="~metadata.creationTimestamp" --limit 1
+
+# ===== Traffic guard, part 2: did the deploy move the live split? =====
+# See the long note above Get-TrafficFingerprint. A silent rollback is the failure this catches.
+if ($TRAFFIC_BEFORE) {
+  $TRAFFIC_AFTER = Get-TrafficFingerprint
+  if (-not $TRAFFIC_AFTER) {
+    Write-Host ""
+    Write-Host "!! Could not read the traffic split after the deploy. Check it by hand:" -ForegroundColor Yellow
+    Write-Host "   gcloud run services describe $SERVICE --project $PROJECT --region $REGION --format=`"value(status.traffic)`""
+  }
+  elseif ($TRAFFIC_AFTER -ne $TRAFFIC_BEFORE) {
+    Write-Host ""
+    Write-Host "!! THE DEPLOY MOVED LIVE TRAFFIC. This script is not supposed to." -ForegroundColor Red
+    Write-Host "   before : $TRAFFIC_BEFORE" -ForegroundColor Red
+    Write-Host "   after  : $TRAFFIC_AFTER" -ForegroundColor Red
+    Write-Host "   Putting it back ..." -ForegroundColor Yellow
+    # --to-revisions takes the same rev=pct pairs the fingerprint already holds, comma separated.
+    $restore = ($TRAFFIC_BEFORE -replace " ", ",")
+    $eapR = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    gcloud run services update-traffic $SERVICE --project $PROJECT --region $REGION --to-revisions $restore 2>&1 | Out-Null
+    $ErrorActionPreference = $eapR
+    $TRAFFIC_FIXED = Get-TrafficFingerprint
+    if ($TRAFFIC_FIXED -eq $TRAFFIC_BEFORE) {
+      Write-Host "   restored: $TRAFFIC_FIXED" -ForegroundColor Green
+      Write-Host "   The canary is still at 0%. Nothing else changed." -ForegroundColor Green
+    } else {
+      # Do not pretend this is fine. Production is serving something nobody chose.
+      Write-Host ""
+      Write-Host "!! RESTORE FAILED - production is serving '$TRAFFIC_FIXED', not '$TRAFFIC_BEFORE'." -ForegroundColor Red
+      Write-Host "   Put it back by hand before doing anything else:" -ForegroundColor Red
+      Write-Host "   gcloud run services update-traffic $SERVICE --project $PROJECT --region $REGION --to-revisions $restore"
+      exit 1
+    }
+  }
+  else {
+    Write-Host "==> traffic unchanged by the deploy: $TRAFFIC_AFTER" -ForegroundColor DarkGray
+  }
+}
 
 # ===== #13.2 - database changes as their own step (only with -RunMigrationJob) =====
 # Runs the same idempotent statements the app runs at startup, once, from the image just built.
