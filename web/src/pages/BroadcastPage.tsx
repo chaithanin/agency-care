@@ -319,10 +319,29 @@ export default function BroadcastPage() {
   const aiDraft = async () => {
     if (!form.title) { setFormErr('Enter a title first, then click Draft with AI.'); return; }
     try {
-      const prompt = `Write an announcement for LINE OA about "${form.title}", type ${TYPE_LABEL[form.type] ?? form.type}, concise and clear, no more than 200 words.`;
-      const r = await api.post('/analytics/ai-chat', { message: prompt });
-      setForm(f => ({ ...f, content: r.data?.reply ?? r.data?.message ?? '' }));
-    } catch { setFormErr('AI is not available right now. Write the content yourself or try again later.'); }
+      /**
+       * `/broadcasts/ai-draft`, not `/analytics/ai-chat` (owner, 2026-10-30).
+       *
+       * `/analytics/ai-chat` exists nowhere in the API — the analytics controller declares exactly
+       * one route, `POST insights` — so this button has never worked. The catch below used to say
+       * "AI is not available RIGHT NOW … try again later", which reads as a passing outage; anyone
+       * who pressed it would have come back tomorrow to the same thing. The message now comes from
+       * the server, which knows whether AI is switched off or the call simply failed.
+       *
+       * The server builds the prompt. The brief sent here is facts, not instructions, so the rule
+       * about what the model may invent lives in one place instead of in every caller.
+       */
+      const r = await api.post<{ content: string }>('/broadcasts/ai-draft', {
+        title: form.title,
+        type: TYPE_LABEL[form.type] ?? form.type,
+        audience: AUDIENCE_LABEL[audience.audienceType ?? ''] ?? audience.audienceType,
+        notes: form.content?.trim() || undefined,  // whatever they started typing is the brief
+      });
+      const draft = r.data?.content?.trim();
+      // An empty draft is not a draft — saying so beats silently wiping what they typed.
+      if (!draft) { setFormErr('The assistant returned nothing to use. Try again, or write it yourself.'); return; }
+      setForm(f => ({ ...f, content: draft }));
+    } catch (e) { setFormErr(errMsg(e)); }
   };
 
   // ─── Read rate bar ────────────────────────────────────────────
