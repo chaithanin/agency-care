@@ -5,6 +5,7 @@ import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { join } from 'path';
+import { IMMUTABLE_CACHE_CONTROL, isImmutableAsset } from './common/immutable-assets';
 import { AppController } from './app.controller';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuditModule } from './audit/audit.module';
@@ -127,6 +128,17 @@ import { MarketingReportModule } from './marketing-report/marketing-report.modul
     ServeStaticModule.forRoot({
       rootPath: join(__dirname, '..', 'public'),
       exclude: ['/api/{*path}'], // path-to-regexp v8 syntax (เดิม '/api*' พังใน v8)
+      serveStaticOptions: {
+        /**
+         * A content-hashed file names its own contents, so it can be cached for a year. Everything
+         * else — index.html above all — keeps the current `max-age=0` and revalidates, which is
+         * what lets a new build take effect immediately. See common/immutable-assets.ts for why
+         * this keys on the hash and not on the directory.
+         */
+        setHeaders: (res, path) => {
+          if (isImmutableAsset(path)) res.setHeader('Cache-Control', IMMUTABLE_CACHE_CONTROL);
+        },
+      },
     }),
     PrismaModule,
     AuditModule,
