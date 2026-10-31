@@ -1,8 +1,20 @@
 import { Logger } from '@nestjs/common';
 import { describeError } from './swallow';
+import { claimCronRun } from './cron-lock';
 
 /**
- * Make a scheduled job say what went wrong (owner's decision, 2026-10-08).
+ * The decorator every scheduled job carries. It does two things, and the second one was added
+ * later: it reports what went wrong, and it stops a second instance running the same tick.
+ *
+ * ── Why both live here ───────────────────────────────────────────────────────
+ *
+ * Because the reason given below for putting the error handling in one decorator is the same
+ * reason the once-per-tick rule belongs in it. There is exactly one list of scheduled jobs that is
+ * guaranteed complete — the one `cron-errors.spec.ts` enforces, where every `@Cron` handler must
+ * be decorated here. A separate `@RunOnce()` would be a second list, and the job that forgot it
+ * would send twice in silence. See common/cron-lock.ts for what that silence cost on 31 Oct 2026.
+ *
+ * ── Make a scheduled job say what went wrong (owner's decision, 2026-10-08) ──
  *
  * Found by sweeping production logs: **`[Scheduler] PrismaClientKnownRequestError:` sixty times in
  * fourteen days, with nothing after the colon.** An ERROR line that names no job, no reason and no
@@ -30,7 +42,9 @@ import { describeError } from './swallow';
  * It logs and then STOPS the error, which is right for a scheduled run: the job's next tick will
  * try again, and a throw would only reach the library's blank line. It is therefore for `@Cron`
  * handlers alone — never put it on a method a controller calls, because an API caller must see its
- * own failure rather than a silent `undefined`.
+ * own failure rather than a silent `undefined`, and because the lease would answer "already ran"
+ * to a person pressing a button. Checked, at the time the lease was added: no controller and no
+ * other service calls any method decorated here; every one of them is reached only by `@Cron`.
  *
  * The message carries the class and method names, so the log says which job failed even though the
  * library's context says only "Scheduler". It uses the service's own `logger` when it has one, so
@@ -40,7 +54,21 @@ import { describeError } from './swallow';
 
 const fallback = new Logger('Cron');
 
-export function CatchCron(): MethodDecorator {
+/** How often the job this decorates is scheduled. Everything here runs at most once a minute. */
+const DEFAULT_EVERY_SECONDS = 60;
+
+export interface CatchCronOptions {
+  /**
+   * The job's own interval, for jobs that run more often than once a minute. The lease holds other
+   * instances off for HALF of it, so this must not be shorter than the real schedule: a value
+   * below the true interval lets a duplicate through, and one far above it swallows a tick.
+   */
+  everySeconds?: number;
+}
+
+export function CatchCron(options: CatchCronOptions = {}): MethodDecorator {
+  const holdMs = Math.max(1, (options.everySeconds ?? DEFAULT_EVERY_SECONDS) * 1000) / 2;
+
   return (target: object, key: string | symbol, descriptor: PropertyDescriptor): PropertyDescriptor => {
     const original = descriptor.value;
     // Not a method (a getter, or a property) — leave it exactly as it was rather than break it.
@@ -49,6 +77,9 @@ export function CatchCron(): MethodDecorator {
     const where = `${target?.constructor?.name ?? 'Cron'}.${String(key)}`;
 
     descriptor.value = async function wrapped(this: Record<string, unknown>, ...args: unknown[]) {
+      // Another instance of another revision already ran this tick. Returning `undefined` is what
+      // a skipped run looks like to the scheduler, which ignores the value either way.
+      if (!(await claimCronRun(where, holdMs))) return undefined;
       try {
         return await original.apply(this, args);
       } catch (e) {

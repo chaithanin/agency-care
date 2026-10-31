@@ -40,7 +40,7 @@ export class SocialScheduler {
   private disabled(): boolean { return String(process.env.SOCIAL_PUBLISHER_DISABLED ?? 'false').toLowerCase() === 'true'; }
 
   @Cron(CronExpression.EVERY_30_SECONDS)
-  @CatchCron()
+  @CatchCron({ everySeconds: 30 })
   async publishWorker() {
     if (this.disabled() || this.workerRunning) return;
     this.workerRunning = true;

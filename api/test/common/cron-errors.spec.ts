@@ -156,7 +156,11 @@ describe('every scheduled job in the API is covered', () => {
       found.push({
         file: file.slice(file.indexOf('src')),
         line: i + 1,
-        decorated: lines.slice(end + 1, end + 3).join('\n').includes('@CatchCron()'),
+        // `@CatchCron(` and not `@CatchCron()`: the decorator takes options now, and a job that
+        // passes one was being counted as undecorated. The stricter spelling caught both of the
+        // jobs that declare `everySeconds` the moment they were written, which is the guard doing
+        // its job — but what it must assert is that the decorator is THERE, not how it is called.
+        decorated: /@CatchCron\(/.test(lines.slice(end + 1, end + 3).join('\n')),
       });
     }
   }
