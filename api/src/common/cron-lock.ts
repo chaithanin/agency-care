@@ -86,6 +86,25 @@ export function cronLockDb(): CronLockDb | null {
 export const CRON_LEASE_TABLE = 'cron_run_lease';
 
 /**
+ * Every job the decorator has been applied to, collected as the classes are defined.
+ *
+ * This is the only complete list of scheduled jobs that exists, and it cannot drift: a job is in
+ * it because `@CatchCron` was put on it, which `cron-errors.spec.ts` requires of every `@Cron`.
+ * A hand-written list would be a second list, and the job missing from it would be invisible —
+ * which is the whole reason the health view needs this. Nest loads every module at bootstrap, so
+ * by the time a request can ask, all of them are here.
+ */
+const registered = new Set<string>();
+
+export function registerCronJob(job: string): void {
+  registered.add(job);
+}
+
+export function registeredCronJobs(): string[] {
+  return [...registered].sort();
+}
+
+/**
  * Claim this tick of `job`, holding other instances off for `holdMs`.
  *
  * Returns true when this instance should run the job — including every case where the answer
@@ -107,10 +126,14 @@ export async function claimCronRun(job: string, holdMs: number): Promise<boolean
   const hold = Math.max(1, Math.round(holdMs));
   try {
     const won = await client.$executeRawUnsafe(
+      // `prev_ran_at` keeps the run before this one, so the health view can show the interval the
+      // job is OBSERVED to run at. Without it, "last run 14 days ago" means nothing until you have
+      // gone and read the job's cron expression, and a reader who has to do that will not.
+      // In DO UPDATE, the table-qualified column is still the existing row's value.
       `INSERT INTO "${CRON_LEASE_TABLE}" ("job", "ran_at", "revision")
             VALUES ($1, now(), $2)
        ON CONFLICT ("job") DO UPDATE
-              SET "ran_at" = now(), "revision" = $2
+              SET "prev_ran_at" = "${CRON_LEASE_TABLE}"."ran_at", "ran_at" = now(), "revision" = $2
             WHERE "${CRON_LEASE_TABLE}"."ran_at" < now() - ($3::int * interval '1 millisecond')`,
       job,
       process.env.K_REVISION ?? '',

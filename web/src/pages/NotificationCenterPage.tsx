@@ -7,7 +7,7 @@ import {
   Divider, Grid, Card, CardContent, CardHeader, IconButton, Tooltip,
   Dialog, DialogTitle, DialogContent, DialogActions, Checkbox, Stack, Link,
 } from '@mui/material';
-import { Send, Settings, History, NotificationsActive, CheckCircle, Error, PlayArrow, Description, Add, Edit, Delete } from '@mui/icons-material';
+import { Send, Settings, History, NotificationsActive, CheckCircle, Error, PlayArrow, Description, Add, Edit, Delete, MonitorHeart } from '@mui/icons-material';
 import { useT } from '../i18n';
 import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
@@ -20,6 +20,7 @@ import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useAuth } from '../auth/AuthContext';
 import NotificationSwitches from '../components/NotificationSwitches';
+import CronHealth from '../components/CronHealth';
 import Attachments from '../components/Attachments';
 
 interface NotifSetting {
@@ -319,6 +320,8 @@ export default function NotificationCenterPage() {
         <Tab icon={<Settings />} iconPosition="start" label={t('ntf.settings')} />
         <Tab icon={<History />} iconPosition="start" label={t('ntf.logs')} />
         <Tab icon={<Description />} iconPosition="start" label="Templates" />
+        {/* Last, and only for manager+, so the three tab indices above never move. */}
+        {canControl && <Tab icon={<MonitorHeart />} iconPosition="start" label="Job health" />}
       </Tabs>
 
       {/* ========== TAB 0: SETTINGS ========== */}
@@ -737,6 +740,9 @@ export default function NotificationCenterPage() {
           </Dialog>
         </Box>
       )}
+
+      {/* ========== TAB 3: JOB HEALTH (manager+) ========== */}
+      {tab === 3 && canControl && <CronHealth />}
     </Box>
   );
 }

@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { describeError } from './swallow';
-import { claimCronRun } from './cron-lock';
+import { claimCronRun, registerCronJob } from './cron-lock';
 
 /**
  * The decorator every scheduled job carries. It does two things, and the second one was added
@@ -75,6 +75,9 @@ export function CatchCron(options: CatchCronOptions = {}): MethodDecorator {
     if (typeof original !== 'function') return descriptor;
 
     const where = `${target?.constructor?.name ?? 'Cron'}.${String(key)}`;
+    // Collected as the class is defined, so the health view has the complete list of scheduled
+    // jobs without anybody maintaining one. See cron-lock.ts.
+    registerCronJob(where);
 
     descriptor.value = async function wrapped(this: Record<string, unknown>, ...args: unknown[]) {
       // Another instance of another revision already ran this tick. Returning `undefined` is what

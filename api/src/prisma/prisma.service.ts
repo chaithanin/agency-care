@@ -4739,6 +4739,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         "revision" TEXT
       )
     `).catch(() => {});
+    // The run before the last one, so the job-health view can show the interval a job is OBSERVED
+    // to run at. "Last run 14 days ago" is only actionable next to "and it normally runs daily".
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "${CRON_LEASE_TABLE}" ADD COLUMN IF NOT EXISTS "prev_ran_at" TIMESTAMPTZ`,
+    ).catch(() => {});
     this.logger.log('Cron run lease ready');
 
     await this.$executeRawUnsafe(

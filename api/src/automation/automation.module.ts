@@ -2,11 +2,12 @@ import { Module } from '@nestjs/common';
 import { WorkflowService } from './automation.service';
 import { WorkflowScheduler } from './automation.scheduler';
 import { AutomationController } from './automation.controller';
+import { CronHealthService } from './cron-health.service';
 import { NotificationModule } from '../notification/notification.module';
 
 @Module({
   imports: [NotificationModule],
-  providers: [WorkflowService, WorkflowScheduler],
+  providers: [WorkflowService, WorkflowScheduler, CronHealthService],
   controllers: [AutomationController],
   exports: [WorkflowService],
 })
