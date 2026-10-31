@@ -13,6 +13,7 @@ import { describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { TagService } from '../tag/tag.service';
+import { dayRangeFilter } from '../common/day-range';
 
 const DAY = 86400000;
 
@@ -162,14 +163,9 @@ export class CustomerLeadService {
 
     // ช่วงวันที่ที่เพิ่มเข้าระบบ — ต้อง merge กับ createdAt ของ age filter ข้างบน ไม่ใช่เขียนทับ
     // ไม่งั้นใช้ทั้งสองพร้อมกันแล้วอันหนึ่งจะหายเงียบ ๆ
-    const fromDate = params.from ? new Date(`${params.from}T00:00:00.000Z`) : undefined;
-    const toDate = params.to ? new Date(`${params.to}T23:59:59.999Z`) : undefined;
-    if (fromDate || toDate) {
-      where.createdAt = {
-        ...((where.createdAt as object) ?? {}),
-        ...(fromDate ? { gte: fromDate } : {}),
-        ...(toDate ? { lte: toDate } : {}),
-      };
+    const added = dayRangeFilter(params.from, params.to);
+    if (added) {
+      where.createdAt = { ...((where.createdAt as object) ?? {}), ...added };
     }
 
     // แสดงเฉพาะข้อมูลใช้งานจริง — ข้อมูล import (legacy) อยู่ที่หน้า /venio
@@ -206,9 +202,7 @@ export class CustomerLeadService {
         where: {
           status: 'active',
           dataScope: { not: 'legacy' },
-          ...(fromDate || toDate
-            ? { createdAt: { ...(fromDate ? { gte: fromDate } : {}), ...(toDate ? { lte: toDate } : {}) } }
-            : {}),
+          ...(added ? { createdAt: added } : {}),
         },
         select: {
           id: true, name: true, phone: true, status: true, zone: true,

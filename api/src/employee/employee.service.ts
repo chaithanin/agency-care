@@ -4,6 +4,7 @@ import { EmployeePosition, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { CreateEmployeeDto, UpdateEmployeeDto } from './dto/employee.dto';
+import { dayRangeFilter } from '../common/day-range';
 
 /**
  * A `position` query turned into a where-clause, or nothing at all.
@@ -106,18 +107,23 @@ export class EmployeeService {
    * รวมจากหลายตารางเพราะงานของ seller กระจายอยู่คนละที่ (แผนเยี่ยม / task / เข้าออฟฟิศ)
    */
   async activity(id: string, q: { from?: string; to?: string } = {}) {
+    // Checked FIRST, before the employee lookup: a request that cannot be answered should not spend
+    // a read finding that out. A malformed `from`/`to` is also refused rather than falling back to
+    // the default window — a 400 says the date could not be read, where the default would quietly
+    // answer a different question.
+    const asked = dayRangeFilter(q.from, q.to, 'The activity date range');
+    const from = asked?.gte ?? new Date(Date.now() - 30 * 86400000);
+    const toExcl = asked?.lt ?? new Date(Date.now() + 30 * 86400000);
+
     const emp = await this.prisma.employee.findUnique({
       where: { id },
       select: { id: true, name: true, code: true, position: true, teamId: true, userId: true, user: { select: { photoUrl: true, email: true } } },
     });
     if (!emp) throw new NotFoundException('Employee not found');
 
-    const from = q.from ? new Date(`${q.from}T00:00:00.000Z`) : new Date(Date.now() - 30 * 86400000);
-    const to = q.to ? new Date(`${q.to}T23:59:59.999Z`) : new Date(Date.now() + 30 * 86400000);
-
     const [plans, tasks, officeVisits, agencies] = await Promise.all([
       this.prisma.visitPlan.findMany({
-        where: { employeeId: id, planDate: { gte: from, lte: to } },
+        where: { employeeId: id, planDate: { gte: from, lt: toExcl } },
         select: {
           id: true, planDate: true, status: true, actionType: true, note: true,
           agency: { select: { id: true, name: true } },
@@ -128,13 +134,13 @@ export class EmployeeService {
       this.prisma.task.findMany({
         where: {
           OR: [{ assignedToId: id }, { assigneeIds: { has: id } }], // งานที่แชร์ก็เป็นงานของเขา
-          dueDate: { gte: from, lte: to },
+          dueDate: { gte: from, lt: toExcl },
         },
         select: { id: true, title: true, status: true, priority: true, dueDate: true, tag: true, agency: { select: { id: true, name: true } } },
         orderBy: { dueDate: 'desc' }, take: 300,
       }).catch(() => [] as any[]),
       this.prisma.officeVisit.findMany({
-        where: { deletedAt: null, saleId: emp.userId ?? '__none__', visitAt: { gte: from, lte: to } },
+        where: { deletedAt: null, saleId: emp.userId ?? '__none__', visitAt: { gte: from, lt: toExcl } },
         select: { id: true, visitAt: true, purpose: true, customerName: true, agencyId: true, note: true },
         orderBy: { visitAt: 'desc' }, take: 100,
       }).catch(() => [] as any[]),

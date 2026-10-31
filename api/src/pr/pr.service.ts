@@ -4,6 +4,7 @@ import { InventoryService } from '../inventory/inventory.service';
 import { checkReject, isEditable, planReceipts, shouldPostStock } from './pr-workflow';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { prStatusEvent, recipients, refKey } from '../notification-outbox/emit.rules';
+import { dayRangeFilter } from '../common/day-range';
 
 export type PrStatus =
   | 'draft' | 'submitted' | 'waiting_approval' | 'approved'
@@ -135,12 +136,8 @@ export class PrService {
     if (status) where.status = status;
     if (priority) where.priority = priority;
     if (department) where.department = department;
-    if (from || to) {
-      where.createdAt = {
-        ...(from ? { gte: new Date(from) } : {}),
-        ...(to ? { lte: new Date(to + 'T23:59:59Z') } : {}),
-      };
-    }
+    const created = dayRangeFilter(from, to);
+    if (created) where.createdAt = created;
     if (search) {
       const orSearch = [
         { prNumber: { contains: search, mode: 'insensitive' as const } },
@@ -470,12 +467,8 @@ ${message.slice(0, 200)}`,
   async exportData(filters: { status?: string; from?: string; to?: string }) {
     const where: Record<string, unknown> = {};
     if (filters.status) where.status = filters.status;
-    if (filters.from || filters.to) {
-      where.createdAt = {
-        ...(filters.from ? { gte: new Date(filters.from) } : {}),
-        ...(filters.to ? { lte: new Date(filters.to + 'T23:59:59Z') } : {}),
-      };
-    }
+    const created = dayRangeFilter(filters.from, filters.to);
+    if (created) where.createdAt = created;
     return this.prisma.purchaseRequest.findMany({
       where,
       include: {

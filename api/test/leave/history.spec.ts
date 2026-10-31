@@ -71,17 +71,31 @@ describe('what counts as history', () => {
   it('a leave overlapping the range counts, not only one starting inside it', async () => {
     const db = makeDb();
     await (ctrl(db) as any).history(user('manager'), undefined, '2026-10-01', '2026-10-31');
-    // ends on or after `from`, starts on or before `to` — that is an overlap, not containment
+    // ends on or after `from`, starts before the midnight after `to` — an overlap, not containment
     expect(whereOf(db).endDate).toEqual({ gte: new Date('2026-10-01T00:00:00.000Z') });
-    expect(whereOf(db).startDate).toEqual({ lte: new Date('2026-10-31T23:59:59.999Z') });
+    expect(whereOf(db).startDate).toEqual({ lt: new Date('2026-11-01T00:00:00.000Z') });
   });
 
   it('the last day of the range is included, not silently dropped', async () => {
     const db = makeDb();
     await (ctrl(db) as any).history(user('manager'), undefined, undefined, '2026-10-31');
-    // `lte` on a bare date is midnight, which loses everything that day — this project's own
-    // recurring range-boundary bug
-    expect((whereOf(db).startDate as any).lte.toISOString()).toBe('2026-10-31T23:59:59.999Z');
+    // The rule, not the arithmetic: a leave starting at ANY hour of 31 October is inside a range
+    // that ends on 31 October. Half-open is what guarantees that — `lte` on a bare date is
+    // midnight, which loses the whole day, and `lte 23:59:59` loses its final second. This project's
+    // own recurring range-boundary bug; see common/day-range.ts.
+    const lt = (whereOf(db).startDate as any).lt as Date;
+    expect(new Date('2026-10-31T00:00:00.000Z').getTime()).toBeLessThan(lt.getTime());
+    expect(new Date('2026-10-31T23:59:59.999Z').getTime()).toBeLessThan(lt.getTime());
+    expect(new Date('2026-11-01T00:00:00.000Z').getTime()).not.toBeLessThan(lt.getTime());
+  });
+
+  it('and a date that is not a real day is refused, not guessed at', async () => {
+    // `?dateTo=2026-02-30` used to parse as 2 MARCH and widen the range by two days in silence;
+    // `?dateTo=garbage` reached Prisma as an Invalid Date and came back a bare 500.
+    for (const bad of ['2026-02-30', 'garbage']) {
+      const db = makeDb();
+      await expect((ctrl(db) as any).history(user('manager'), undefined, undefined, bad)).rejects.toThrow(/yyyy-mm-dd/);
+    }
   });
 
   it('filters by leave type when asked, and not when it is not', async () => {

@@ -18,6 +18,7 @@ import { templateFor, NEXT_ACTIONS, platformsFor, settleTerminalStatus, isReport
 import { dayKey, dayOffError, dayOffIndex, isOffOn } from '../staff-schedule/day-off.rules';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager } from './visit-access';
+import { dayRangeFilter } from '../common/day-range';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -851,11 +852,8 @@ export class VisitService {
     // แสดงงานที่วางแผนไว้ทั้งหมด (ไม่บังคับว่าต้อง check-in แล้ว) เพื่อให้เห็นงานประจำวัน
     // ฟิลด์ที่มาจากการเยี่ยม/รายงานจะเติมให้เมื่อมีข้อมูล
     const where: any = { ...roleFilter, status: { notIn: ['cancelled'] } };
-    if (f.from || f.to) {
-      where.planDate = {};
-      if (f.from) where.planDate.gte = new Date(f.from);
-      if (f.to) where.planDate.lte = new Date(`${f.to}T23:59:59`);
-    }
+    const planned = dayRangeFilter(f.from, f.to);
+    if (planned) where.planDate = planned;
     if (f.employeeId) where.employeeId = f.employeeId;
     if (f.agencyId) where.agencyId = f.agencyId;
     if (f.result) where.outcome = f.result;

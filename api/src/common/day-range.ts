@@ -19,6 +19,8 @@
  * local-time parse would move the boundary by the server's offset.
  */
 
+import { BadRequestException } from '@nestjs/common';
+
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -62,6 +64,48 @@ export function dayStringOr(value: string | undefined | null, fallback: string):
 export function endOfDayExclusive(value?: string | null): Date | undefined {
   const d = parseDayUTC(value);
   return d ? new Date(d.getTime() + 86_400_000) : undefined;
+}
+
+/**
+ * A `from`/`to` pair out of a query string, as the Prisma filter for a column (2026-10-31).
+ *
+ * Sixteen list and report endpoints had written this themselves, straight off an unvalidated
+ * `@Query`, and every copy shared two holes. The first is loud and the second is not:
+ *
+ *   `?to=garbage`     → `new Date(...)` is an Invalid Date, and Prisma refuses it with a
+ *                       PrismaClientValidationError BEFORE it reaches the database. There is no
+ *                       exception filter in this app, so that surfaces as a bare **500**. A typo in
+ *                       a date box answered "Internal Server Error" with nothing to act on.
+ *   `?to=2026-02-30`  → parses to 2 MARCH. No error anywhere, and the range comes back two days
+ *                       wider than the one that was asked for.
+ *
+ * So the range is refused rather than guessed, and the message says what shape is wanted —
+ * `visit-records.service.ts` was the one site that already did this, and this is its rule made
+ * shared. 400 and not a dropped filter: dropping `to` silently means "to forever", which is the
+ * wider-than-asked answer again, this time with no bound at all.
+ *
+ * Half-open, `lt` the next midnight, for the reason `endOfDayExclusive` gives: `lte` on a
+ * `23:59:59` boundary loses the final second of the last day, and `lte` on a bare midnight loses
+ * the whole of it.
+ *
+ * Midnight UTC, because that is what the rest of this file commits to. Note that
+ * `office-visit.service.ts` deliberately uses `+07:00` — a Bangkok day, which for a Thai business
+ * is arguably the right one — so the two disagree by seven hours for anything logged between
+ * midnight and 07:00. That is a question about what a day MEANS, not a bug in the parsing, and it
+ * is left for the owner to decide rather than changed quietly underneath reported numbers.
+ */
+export function dayRangeFilter(
+  from: string | null | undefined,
+  to: string | null | undefined,
+  label = 'The date range',
+): { gte?: Date; lt?: Date } | undefined {
+  if (!from && !to) return undefined;
+  const gte = from ? parseDayUTC(from) : undefined;
+  const lt = to ? endOfDayExclusive(to) : undefined;
+  if ((from && !gte) || (to && !lt)) {
+    throw new BadRequestException(`${label} must be real calendar dates in yyyy-mm-dd form.`);
+  }
+  return { ...(gte ? { gte } : {}), ...(lt ? { lt } : {}) };
 }
 
 /**

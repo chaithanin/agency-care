@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { dayRangeFilter } from '../common/day-range';
 
 export interface CreateLeaveDto {
   leaveType: string;
@@ -105,16 +106,20 @@ export class LeaveService {
    * ## The range is on the leave, not on the request
    *
    * A leave spanning the end of the range still counts: the filter asks for leaves that OVERLAP
-   * [from, to] — `startDate <= to AND endDate >= from` — rather than ones that start inside it.
-   * `to` is taken as the whole day, through `dayEnd`, because `lte` on a bare date silently drops
-   * everything on the last day of the range.
+   * [from, to] — `startDate < to+1day AND endDate >= from` — rather than ones that start inside it.
+   * `to` is taken as the whole of its day, because `lte` on a bare date silently drops everything
+   * recorded on the last day of the range.
    */
   async history(filters: { employeeId?: string; dateFrom?: string; dateTo?: string; leaveType?: string }) {
     const where: Record<string, unknown> = { status: 'approved' };
     if (filters.employeeId) where.employeeId = filters.employeeId;
     if (filters.leaveType) where.leaveType = filters.leaveType;
-    if (filters.dateFrom) where.endDate = { gte: new Date(`${filters.dateFrom}T00:00:00.000Z`) };
-    if (filters.dateTo) where.startDate = { lte: new Date(`${filters.dateTo}T23:59:59.999Z`) };
+    // An OVERLAP, so the two bounds go on opposite columns — but both still have to be real days.
+    // Built by hand here first, which left the holes `dayRangeFilter` exists to close: `?dateTo=x`
+    // was a 500 out of Prisma, and `?dateTo=2026-02-30` quietly became 2 March.
+    const asked = dayRangeFilter(filters.dateFrom, filters.dateTo, 'The leave date range');
+    if (asked?.gte) where.endDate = { gte: asked.gte };
+    if (asked?.lt) where.startDate = { lt: asked.lt };
 
     const rows = await this.prisma.leaveRequest.findMany({
       where,

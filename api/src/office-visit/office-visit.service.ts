@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException, ForbiddenException, BadRequestEx
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
+import { isDayString } from '../common/day-range';
 import { AuditService } from '../audit/audit.service';
 import { WorkflowService } from '../automation/automation.service';
 import { NotificationService } from '../notification/notification.service';
@@ -429,9 +430,19 @@ export class OfficeVisitService {
     if (q.purpose) where.purpose = { startsWith: q.purpose };
     if (q.status) where.status = q.status;
     if (q.from || q.to) {
+      // The BANGKOK day, deliberately — `visitAt` is a timestamp and a visit logged at 02:00 local
+      // belongs to that local day, not to the UTC one before it. Kept as it was; the rest of the API
+      // uses a UTC day, and reconciling the two changes reported numbers, so it is the owner's call.
+      //
+      // What changes here is only that the day has to be a real one. `?to=garbage` used to reach
+      // Prisma as an Invalid Date and come back a bare 500, and `?to=2026-02-30` used to widen the
+      // range to 2 March in silence.
+      if (q.from && !isDayString(q.from)) throw new BadRequestException('from must be a real date as yyyy-mm-dd.');
+      if (q.to && !isDayString(q.to)) throw new BadRequestException('to must be a real date as yyyy-mm-dd.');
       where.visitAt = {};
       if (q.from) where.visitAt.gte = new Date(q.from + 'T00:00:00+07:00');
-      if (q.to) where.visitAt.lte = new Date(q.to + 'T23:59:59+07:00');
+      // Half-open on the Bangkok day, so the final second of `to` is inside its own range.
+      if (q.to) where.visitAt.lt = new Date(new Date(q.to + 'T00:00:00+07:00').getTime() + 86_400_000);
     }
     if (q.search) {
       where.AND = [{ OR: [

@@ -147,8 +147,13 @@ describe('report date filter — inherits the board date-range semantics', () =>
     await svc(db).report(MGR, { dateFrom: '2026-08-19', dateTo: '2026-08-21', dateField: 'deal' });
     const where = db.booking.findMany.mock.calls[0][0].where;
     expect(where.bookingDate).toBeDefined();
-    expect(where.bookingDate.gte).toEqual(new Date('2026-08-19'));
-    expect(where.bookingDate.lte).toEqual(new Date('2026-08-21T23:59:59'));
+    expect(where.bookingDate.gte).toEqual(new Date('2026-08-19T00:00:00.000Z'));
+    // Half-open, and in UTC. This used to assert `new Date('2026-08-21T23:59:59')` — no `Z`, so the
+    // expected instant was whatever the MACHINE's timezone made of it: 16:59:59Z on this runner
+    // (Asia/Bangkok) and 23:59:59Z on Cloud Run. The same code meant two different days depending
+    // on where it ran, which is the hazard common/day-range.ts exists to remove.
+    expect(where.bookingDate.lt).toEqual(new Date('2026-08-22T00:00:00.000Z'));
+    expect(where.bookingDate.lte).toBeUndefined();
   });
 
   it("dateField='created' → filters via linked lead createdAt (OR leadId clause)", async () => {
@@ -184,8 +189,13 @@ describe('report date filter — inherits the board date-range semantics', () =>
     expect(JSON.stringify(where.AND)).not.toContain('"closerId":"user-thomas"');
     // Date constraint present alongside (all top-level where props are AND-composed by Prisma)
     expect(where.bookingDate).toBeDefined();
-    expect(where.bookingDate.gte).toEqual(new Date('2026-08-19'));
-    expect(where.bookingDate.lte).toEqual(new Date('2026-08-21T23:59:59'));
+    expect(where.bookingDate.gte).toEqual(new Date('2026-08-19T00:00:00.000Z'));
+    // Half-open, and in UTC. This used to assert `new Date('2026-08-21T23:59:59')` — no `Z`, so the
+    // expected instant was whatever the MACHINE's timezone made of it: 16:59:59Z on this runner
+    // (Asia/Bangkok) and 23:59:59Z on Cloud Run. The same code meant two different days depending
+    // on where it ran, which is the hazard common/day-range.ts exists to remove.
+    expect(where.bookingDate.lt).toEqual(new Date('2026-08-22T00:00:00.000Z'));
+    expect(where.bookingDate.lte).toBeUndefined();
   });
 });
 

@@ -9,6 +9,7 @@ import { MessagingService } from '../notification/messaging.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { zeroOnError , describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
+import { bangkokToday, dayRangeFilter } from '../common/day-range';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -661,11 +662,10 @@ export class VisitWorkflowService {
 
   // ── Manager dashboard: who is on which step, and how far along ────────────
   async managerBoard(date?: string) {
-    const day = date ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
-    const start = new Date(`${day}T00:00:00.000Z`);
-    const end = new Date(`${day}T23:59:59.999Z`);
+    const day = date ?? bangkokToday();
+    const range = dayRangeFilter(day, day, 'The board date')!;
     const plans = await this.prisma.visitPlan.findMany({
-      where: { planDate: { gte: start, lte: end } },
+      where: { planDate: range },
       include: {
         agency: { select: { id: true, name: true } },
         employee: { select: { id: true, name: true } },
@@ -713,12 +713,11 @@ export class VisitWorkflowService {
    * visit→opportunity / opportunity→booking / request help / escalated
    */
   async kpi(from?: string, to?: string) {
-    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
-    const start = new Date(`${from ?? today}T00:00:00.000Z`);
-    const end = new Date(`${to ?? today}T23:59:59.999Z`);
+    const today = bangkokToday();
+    const range = dayRangeFilter(from ?? today, to ?? today, 'The KPI date range')!;
 
     const plans = await this.prisma.visitPlan.findMany({
-      where: { planDate: { gte: start, lte: end } },
+      where: { planDate: range },
       include: { checkin: { select: { checkinAt: true } }, report: { select: { newLeads: true, interestLevel: true } } },
       take: 2000,
     });
@@ -726,11 +725,11 @@ export class VisitWorkflowService {
 
     const [convs, followUps, helpTotal, helpEscalated, bookings] = await Promise.all([
       ids.length ? this.prisma.conversationLog.findMany({ where: { visitPlanId: { in: ids } }, select: { visitPlanId: true } }).catch(() => []) : [],
-      this.prisma.followUpTask.findMany({ where: { createdAt: { gte: start, lte: end } }, select: { status: true, dueDate: true, doneAt: true } }).catch(() => []),
-      this.prisma.helpRequest.count({ where: { createdAt: { gte: start, lte: end } } }).catch(zeroOnError(this.logger, 'workflow KPI: help requests')),
-      this.prisma.helpRequest.count({ where: { createdAt: { gte: start, lte: end }, escalatedAt: { not: null } } }).catch(zeroOnError(this.logger, 'workflow KPI: escalated help requests')),
+      this.prisma.followUpTask.findMany({ where: { createdAt: range }, select: { status: true, dueDate: true, doneAt: true } }).catch(() => []),
+      this.prisma.helpRequest.count({ where: { createdAt: range } }).catch(zeroOnError(this.logger, 'workflow KPI: help requests')),
+      this.prisma.helpRequest.count({ where: { createdAt: range, escalatedAt: { not: null } } }).catch(zeroOnError(this.logger, 'workflow KPI: escalated help requests')),
       this.prisma.booking.count({
-        where: { createdAt: { gte: start, lte: end }, deletedAt: null, dataScope: { not: 'legacy' } },
+        where: { createdAt: range, deletedAt: null, dataScope: { not: 'legacy' } },
       }).catch(zeroOnError(this.logger, 'workflow KPI: bookings')),
     ]);
     const convPlanIds = new Set(convs.map((c) => c.visitPlanId));
@@ -752,7 +751,10 @@ export class VisitWorkflowService {
     const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0);
 
     return {
-      from: start, to: end,
+      // The days that were asked for, echoed as the days they are. Previously the two ends of the
+      // internal range, where `to` was 23:59:59.999 of the last day — now half-open, so returning
+      // `range.lt` would report the day AFTER the one the caller asked about.
+      from: from ?? today, to: to ?? today,
       plannedVisits: planned,
       checkedIn,
       onTimeCheckinPct: pct(onTime, planned),

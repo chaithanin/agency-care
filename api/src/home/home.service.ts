@@ -3,7 +3,7 @@ import { TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { activityLabel, activityReportTitle } from '../common/activity-label';
 import { RequestUser } from '../common/current-user.decorator';
-import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
+import { dayRangeFilter, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rules';
 import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
 import { checkinGpsLabel, officeVisitPurposeLabel, photoUrls } from './feed.rules';
@@ -55,8 +55,11 @@ export class HomeService {
     const type = params.type && params.type !== 'all' ? params.type : undefined;
     const posts: any[] = [];
     // ช่วงวันที่ — กรองตอนท้ายด้วย occurredAt เพราะแต่ละแหล่งใช้ชื่อคอลัมน์เวลาต่างกัน
-    const fromTs = params.from ? new Date(`${params.from}T00:00:00.000Z`).getTime() : null;
-    const toTs = params.to ? new Date(`${params.to}T23:59:59.999Z`).getTime() : null;
+    // A malformed date used to give NaN here, and every `ts > NaN` is false, so the feed came back
+    // EMPTY — "no activity" rather than "that date could not be read". `dayRangeFilter` says so.
+    const askedRange = dayRangeFilter(params.from, params.to, 'The feed date range');
+    const fromTs = askedRange?.gte?.getTime() ?? null;
+    const toTsExcl = askedRange?.lt?.getTime() ?? null;
 
     // customer sub-records (conversation/deal/task/case/expense/quotation/...)
     if (!type || ['conversation', 'deal', 'task', 'case', 'expense', 'quotation', 'sales_order', 'contract', 'activity'].includes(type)) {
@@ -298,13 +301,14 @@ export class HomeService {
       }
     }
 
-    const inRange = (fromTs == null && toTs == null)
+    const inRange = (fromTs == null && toTsExcl == null)
       ? posts
       : posts.filter((p) => {
           const ts = new Date(p.occurredAt).getTime();
           if (Number.isNaN(ts)) return false;
           if (fromTs != null && ts < fromTs) return false;
-          if (toTs != null && ts > toTs) return false;
+          // Half-open: `>= next midnight` is out, so the last day keeps every hour of itself.
+          if (toTsExcl != null && ts >= toTsExcl) return false;
           return true;
         });
     inRange.sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
