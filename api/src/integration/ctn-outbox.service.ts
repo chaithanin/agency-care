@@ -70,7 +70,7 @@ export class CtnOutboxService {
 
   /** Drains due events toward CTN. Scheduled; also callable for a test. */
   @Cron(CronExpression.EVERY_30_SECONDS)
-  @CatchCron()
+  @CatchCron({ everySeconds: 30 })
   async sweep(): Promise<{ attempted: number; delivered: number; failed: number }> {
     const summary = { attempted: 0, delivered: 0, failed: 0 };
     if (!this.config.outboundConfigured || this.sweeping) return summary;

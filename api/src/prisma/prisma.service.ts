@@ -6,6 +6,7 @@ import { conversionBand, isBudgetBand } from '../common/budget-bands';
 import { STANDARD_PROMOTION_TERMS } from '../agency-promotion/promotion.constants';
 import { SCHEDULED_JOB_SEED } from '../notification/scheduled-jobs';
 import { OFF_AT_DEPLOY_2026_09, OFF_AT_DEPLOY_MARKER, seedRows } from '../notification-gate/registry';
+import { CRON_LEASE_TABLE, useCronLockDb } from '../common/cron-lock';
 
 function buildUrl() {
   const url = process.env.DATABASE_URL ?? '';
@@ -28,6 +29,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   constructor() {
     super({ datasources: { db: { url: buildUrl() } } });
+    // The once-per-tick lease for scheduled jobs needs a database, and a method decorator has no
+    // injector of its own. This service is the singleton every scheduler already depends on, so
+    // handing it over here is the one place that cannot be forgotten. See common/cron-lock.ts.
+    useCronLockDb(this);
   }
 
   async onModuleInit() {
@@ -4664,6 +4669,22 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "incomplete_since" TIMESTAMP(3)`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "bookings_incomplete_since" ON "bookings"("incomplete_since")`).catch(() => {});
     this.logger.log('Deal incomplete-since column ready');
+
+    // One row per scheduled job, so that of two live instances only one runs each tick. Every job
+    // ran twice on 31 Oct 2026 — a canary and the outgoing revision are both kept alive by
+    // minScale=1 and both point at this database. See common/cron-lock.ts for the log lines.
+    //
+    // TIMESTAMPTZ, not the TIMESTAMP(3) used elsewhere here: this column is only ever compared
+    // against the server's own `now()`, and an instant with no zone attached is exactly the shape
+    // of bug common/day-range.ts exists to stop.
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "${CRON_LEASE_TABLE}" (
+        "job"      TEXT PRIMARY KEY,
+        "ran_at"   TIMESTAMPTZ NOT NULL,
+        "revision" TEXT
+      )
+    `).catch(() => {});
+    this.logger.log('Cron run lease ready');
 
     // Online Sale position (owner, 2026-10-27). An enum VALUE, not a table, so it is the one kind
     // of change in this sequence that cannot be expressed as CREATE/ALTER TABLE.
