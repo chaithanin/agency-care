@@ -2670,6 +2670,13 @@ model CustomerLead {
   longitude             Float?
   satisfactionScore     Int?      @map("satisfaction_score")
   nextFollowUpAt        DateTime? @map("next_follow_up_at")
+  // Highest overdue-follow-up threshold (1/3/5/7) this lead has already been escalated for, so
+  // each one fires once and a missed morning does not spend it, PLUS the nextFollowUpAt that level
+  // belongs to. The pair is what makes the level impossible to leave stale: set a new follow-up
+  // date anywhere and the recorded level stops matching, so the lead starts again at 1 day without
+  // every writer having to remember to clear it. See automation/followup-escalation.rules.ts
+  followupEscalatedDays Int?      @map("followup_escalated_days")
+  followupEscalatedFor  DateTime? @map("followup_escalated_for")
   lastContactedAt       DateTime? @map("last_contacted_at")
   lostReason            String?   @map("lost_reason") // เหตุผลตอนปิด/เสียโอกาส (Lost Price/Competitor/No Budget/Not Interested/Duplicate)
   closedAt              DateTime? @map("closed_at")
