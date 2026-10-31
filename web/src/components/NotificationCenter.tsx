@@ -7,7 +7,7 @@ import {
 import NotificationsRoundedIcon from '@mui/icons-material/NotificationsRounded';
 import NotificationsNoneRoundedIcon from '@mui/icons-material/NotificationsNoneRounded';
 import DoneAllRoundedIcon from '@mui/icons-material/DoneAllRounded';
-import { api, errMsg } from '../api/client';
+import { api, errMsg, hasCredentials } from '../api/client';
 import { isSessionOver, onSessionOver } from '../api/sessionState';
 import { subscribeRealtime } from '../realtime/realtime';
 import { formatDate } from '../utils/format';
@@ -43,8 +43,9 @@ export default function NotificationCenter() {
   const [error, setError] = useState<string | null>(null);
 
   const loadCount = useCallback(() => {
-    // Once the session is over this can only ever be refused, so do not ask (2026-10-08).
-    if (isSessionOver()) return;
+    // Once the session is over, or with no token to send, this can only ever be refused — so do
+    // not ask (2026-10-08; the credential half 2026-10-31). See client.ts hasCredentials.
+    if (isSessionOver() || !hasCredentials()) return;
     api.get('/notifications/my/unread-count').then((r) => setUnread(r.data?.count ?? 0)).catch(() => {});
   }, []);
 
