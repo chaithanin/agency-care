@@ -32,6 +32,32 @@
  * it only stops asking questions whose answer can no longer be anything but 401.
  */
 
+/**
+ * ── How to tell this bug from ordinary token expiry (measured 31 Oct 2026) ────
+ *
+ * This file, sessionExpiry.ts and the two pollers have now been changed three times — 7, 8 and
+ * 30 October — each time starting from "the logs are full of refused notification polls". On the
+ * fourth look the logs were full again: **1,699 401s on the two pollers over seven days**, still
+ * arriving after that morning's deploys. It would have been easy, and wrong, to fix it a fourth
+ * time. The gaps between consecutive 401s say which it is:
+ *
+ *     ORDINARY EXPIRY (what 31 Oct actually was, and nothing to fix)
+ *       · pairs at a gap of 0s — both pollers fire on the same tick
+ *       · the next pair ~900s later, which is exactly JWT_ACCESS_TTL=15m
+ *       · measured: 103 gaps of 0s and 11 of exactly 900s in 210 samples
+ *       · and 214 of 214 POST /api/auth/refresh returned 201 in the same day, so every one of
+ *         those 401s was followed by a silent refresh and a successful retry
+ *
+ *     A ZOMBIE TAB (7 / 8 / 30 Oct)
+ *       · a SUSTAINED 60s gap, which is the interval with nothing stopping it
+ *       · ~2,880 a day from a single client if the tab stays open, not a few hundred
+ *       · no accompanying successful refresh
+ *
+ * So: count the 900s gaps and check whether refresh is succeeding, before changing anything here.
+ * One 401 per poller per expiry is the system working, and it is unavoidable without making the
+ * bell stop updating in the background.
+ */
+
 let over = false;
 const listeners = new Set<() => void>();
 

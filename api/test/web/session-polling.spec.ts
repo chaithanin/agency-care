@@ -153,7 +153,13 @@ describe('both pollers stop, and neither asks again', () => {
 
   it.each(pollers)('%s also skips a tick already in flight', (_name, parts) => {
     // clearInterval stops future ticks; this stops the one that fires in the same moment.
-    expect(WEB(...parts)).toContain('if (isSessionOver()) return;');
+    //
+    // Asserted as an early return that CONSULTS isSessionOver, not as an exact line. The exact
+    // line was `if (isSessionOver()) return;` and it failed the moment a second condition was
+    // added beside it (`|| !hasCredentials()`, 31 Oct) — a correct change. What matters is that
+    // the guard is there and returns, not how many reasons it has.
+    // Bounded `.` and not `[^)]`: the other conditions in the guard contain their own parentheses.
+    expect(WEB(...parts)).toMatch(/if \(.{0,80}?isSessionOver\(\).{0,80}?\) return;/);
   });
 
   it.each(pollers)('%s unsubscribes on unmount, so nothing is left holding it', (_name, parts) => {

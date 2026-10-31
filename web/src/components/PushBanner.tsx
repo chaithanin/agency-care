@@ -8,7 +8,7 @@ import CheckIcon from '@mui/icons-material/Check';
 import DoneAllIcon from '@mui/icons-material/DoneAll';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, hasCredentials } from '../api/client';
 import { isSessionOver, onSessionOver } from '../api/sessionState';
 import { pushSupported, isPushEnabled, enablePush } from '../push';
 import { useAuth } from '../auth/AuthContext';
@@ -64,8 +64,9 @@ export default function PushBanner() {
   const { user } = useAuth();
 
   const load = async () => {
-    // Once the session is over this can only ever be refused, so do not ask (2026-10-08).
-    if (isSessionOver()) return;
+    // Once the session is over, or with no token to send, this can only ever be refused — so do
+    // not ask (2026-10-08; the credential half 2026-10-31). See client.ts hasCredentials.
+    if (isSessionOver() || !hasCredentials()) return;
     try {
       const { data } = await api.get<Notif[]>('/notifications/my?limit=50');
       const now = Date.now();

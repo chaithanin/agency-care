@@ -32,6 +32,25 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+/**
+ * Is there a token to send at all?
+ *
+ * For a BACKGROUND poller to check before it asks. A poll carrying no credentials can only ever be
+ * refused, and `isSessionOver()` is not enough on its own: when a tab's tokens are cleared by a
+ * sign-out in another tab (localStorage is shared) and that tab is showing a public path,
+ * `nextForFailure` returns `ignore` on purpose — see the note in sessionExpiry.ts about not latching
+ * the pollers off for whoever signs in next — so the session is never declared over and a 60-second
+ * interval has nothing to stop it.
+ *
+ * Deliberately NOT a check on whether the token has expired. An expired token is refreshed by the
+ * interceptor and the request succeeds, which is the system working; skipping the poll there would
+ * stop the bell updating in the background to save a log line. See sessionState.ts for the
+ * measurement that separates the two.
+ */
+export function hasCredentials(): boolean {
+  return !!tokenStore.access;
+}
+
 let refreshing: Promise<string> | null = null;
 
 // Session-expiry safety net: when a 401 cannot be recovered (no refresh token, or refresh failed),
