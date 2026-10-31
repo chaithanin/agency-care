@@ -119,6 +119,35 @@ describe('the credential cannot turn into SureMDM', () => {
   });
 });
 
+describe('it runs hourly inside office hours', () => {
+  // Owner, 31 Oct 2026: "ทำตอน 9.00-18.00 ชั่วโมงละครั้ง". It used to be a single 06:40 run, which
+  // answered "what did yesterday cost"; hourly answers "what is today costing", which is the
+  // question somebody adjusting a campaign at noon actually has.
+  it('on the hour from 09:00 to 18:00 Bangkok, and not through the night', () => {
+    expect(SYNC).toMatch(/@Cron\('0 9-18 \* \* \*', \{ timeZone: 'Asia\/Bangkok' \}\)/);
+    expect(SYNC).not.toMatch(/@Cron\('40 6 \* \* \*'/);
+  });
+
+  it('the hours are a RANGE, so it is ten runs and not one', () => {
+    // `'0 9 * * *'` would also look like "09:00 hourly" at a glance and run once a day. The range
+    // is the whole point of the change, so it is asserted rather than eyeballed.
+    const expr = /@Cron\('([^']+)'[^)]*\)\s*\n\s*@CatchCron\(\)\s*\n\s*async scheduled\(\)/.exec(SYNC);
+    expect(expr).not.toBeNull();
+    const [minute, hour] = (expr as RegExpExecArray)[1].split(' ');
+    expect(minute).toBe('0');
+    expect(hour).toBe('9-18');
+    const [from, to] = hour.split('-').map(Number);
+    expect(to - from + 1).toBe(10);
+  });
+
+  it('and the timezone is named, because the server is on UTC', () => {
+    // Without it, "9-18" would be 16:00-01:00 Bangkok — the hours nobody is adjusting a campaign in.
+    expect(SYNC).toMatch(/async scheduled/);
+    const block = SYNC.slice(0, SYNC.indexOf('async scheduled'));
+    expect(block.slice(block.lastIndexOf('@Cron('))).toContain("timeZone: 'Asia/Bangkok'");
+  });
+});
+
 describe('it re-reads a window, because Meta restates recent days', () => {
   it('a window, not just yesterday', () => {
     expect(SYNC).toMatch(/const since = bangkokDay\(-\(days - 1\)\)/);

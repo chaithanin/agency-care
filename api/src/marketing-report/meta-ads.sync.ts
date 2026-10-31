@@ -33,10 +33,18 @@ export class MetaAdsSync {
   }
 
   /**
-   * 06:40 Bangkok — after the source dashboard's own 06:25 refresh, so the two are looking at the
-   * same day's figures when anybody compares them.
+   * Every hour on the hour, 09:00 to 18:00 Bangkok (owner, 31 Oct 2026: "ทำตอน 9.00-18.00
+   * ชั่วโมงละครั้ง"). Ten runs a working day, replacing a single 06:40 run.
+   *
+   * Once before office hours answered "what did yesterday cost"; hourly answers "what is today
+   * costing", which is the question somebody adjusting a campaign at noon actually has. Outside
+   * those hours nothing is spent worth re-reading, so the night is left alone.
+   *
+   * It stays cheap because each run is `accounts x 2 levels x 2 calls` — about a dozen requests an
+   * hour at three accounts — and it is an upsert over a re-read window, so a run that overlaps the
+   * previous one writes the same rows rather than duplicating them.
    */
-  @Cron('40 6 * * *', { timeZone: 'Asia/Bangkok' })
+  @Cron('0 9-18 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async scheduled() {
     if (!this.client.connected) {
