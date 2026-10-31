@@ -11,6 +11,7 @@ import {
   changeRecipients, newlyAssigned, postponedMessage, ALARM_LEAD_MIN,
 } from './gallery-notify.rules';
 import { displayStatus, periodFigures, statsRange, todayFigures } from './gallery-stats.rules';
+import { dayRangeFilter } from '../common/day-range';
 import {
   ArrivalInput,
   GalleryFields,
@@ -115,12 +116,8 @@ export class GalleryAppointmentService {
     assertInternal(user, 'Appointments');
     const where: Prisma.AppointmentWhereInput = { meetingMode: { not: null }, deletedAt: null };
     const and: Prisma.AppointmentWhereInput[] = [];
-    if (q.from || q.to) {
-      where.apptDate = {
-        ...(q.from ? { gte: new Date(`${q.from}T00:00:00.000Z`) } : {}),
-        ...(q.to ? { lte: new Date(`${q.to}T23:59:59.999Z`) } : {}),
-      };
-    }
+    const appt = dayRangeFilter(q.from, q.to, 'The appointment date range');
+    if (appt) where.apptDate = appt;
     if (q.status) where.status = q.status;
     if (q.mode) where.meetingMode = q.mode;
     if (q.source) where.source = q.source;
@@ -505,7 +502,9 @@ export class GalleryAppointmentService {
     const rows = await this.prisma.appointment.findMany({
       where: {
         meetingMode: { not: null }, deletedAt: null,
-        apptDate: { gte: new Date(`${range.from}T00:00:00.000Z`), lte: new Date(`${range.to}T23:59:59.999Z`) },
+        // `statsRange` has already defaulted and clamped, so this cannot be refused — but it goes
+        // through the shared rule anyway, so the period here is the same half-open shape as the list.
+        apptDate: dayRangeFilter(range.from, range.to),
       },
       select: {
         id: true, apptNo: true, status: true, source: true, directChannel: true, meetingMode: true, saleId: true,

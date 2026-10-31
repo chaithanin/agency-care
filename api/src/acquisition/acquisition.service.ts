@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { stripSystemFields } from '../common/sanitize';
+import { dayRangeFilter } from '../common/day-range';
 
 const STEP_ORDER = [
   'new_lead', 'assigned', 'qualification', 'contacted', 'appointment',
@@ -23,11 +24,8 @@ export class AcquisitionService {
         { phone: { contains: query.search } },
       ];
     }
-    if (query.from || query.to) {
-      where.createdAt = {};
-      if (query.from) where.createdAt.gte = new Date(query.from);
-      if (query.to) where.createdAt.lte = new Date(query.to + 'T23:59:59');
-    }
+    const created = dayRangeFilter(query.from, query.to);
+    if (created) where.createdAt = created;
     return this.prisma.agencyLead.findMany({
       where,
       orderBy: { createdAt: 'desc' },

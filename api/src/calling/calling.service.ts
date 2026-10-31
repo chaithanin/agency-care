@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { SureMdmClient } from './suremdm.client';
+import { dayRangeFilter } from '../common/day-range';
 
 /**
  * #4 P2 — CRM Calling. Logs calls now; AI fields (transcript/summary/keyPoints/followUp/actionItems)
@@ -159,11 +160,8 @@ export class CallingService {
     if (q.direction) where.direction = q.direction;
     if (q.status) where.status = q.status;
     if (q.deviceName) where.deviceName = { contains: q.deviceName, mode: 'insensitive' };
-    if (q.from || q.to) {
-      where.startedAt = {};
-      if (q.from) where.startedAt.gte = new Date(q.from);
-      if (q.to) where.startedAt.lte = new Date(`${q.to}T23:59:59.999Z`);
-    }
+    const started = dayRangeFilter(q.from, q.to);
+    if (started) where.startedAt = started;
     if (q.search) {
       const s = q.search.trim();
       where.OR = [

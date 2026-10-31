@@ -10,6 +10,7 @@ import {
   MangoSaleRow, MangoTransaction, MangoUnitRow, SoldBasis, basisNote, buildRegistry, bySeller,
   byProject, isSoldBasis, saleRow, soldIn, totals,
 } from './mango-sales.rules';
+import { dayRangeFilter } from '../../common/day-range';
 
 /**
  * Who may ask for a read of Mango. A manager is included deliberately: the figures feed everyone's
@@ -184,8 +185,10 @@ export class MangoSalesService {
    */
   async sales(user: RequestUser, q: { from?: string; to?: string; basis?: string; maincode?: string } = {}) {
     const basis: SoldBasis = isSoldBasis(q.basis) ? q.basis : 'book';
-    const from = q.from ? new Date(`${q.from}T00:00:00.000Z`) : startOfThisMonth();
-    const to = q.to ? new Date(new Date(`${q.to}T00:00:00.000Z`).getTime() + 86_400_000) : new Date();
+    // Already half-open before (`+ 86_400_000`); what it lacked was a check that the day is real.
+    const asked = dayRangeFilter(q.from, q.to, 'The sales date range');
+    const from = asked?.gte ?? startOfThisMonth();
+    const to = asked?.lt ?? new Date();
 
     const where = q.maincode ? { maincode: q.maincode } : {};
     const stored = await this.db.mangoSale.findMany({ where, take: 20000 }).catch(() => []);

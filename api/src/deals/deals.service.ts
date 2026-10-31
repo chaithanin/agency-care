@@ -29,6 +29,7 @@ import {
 import { mangoConnected } from '../integrations/mango-re/mango-re.client';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { contractValueOf, dealTypeOf, splitContractValues, splitValues } from './deal-kind';
+import { dayRangeFilter } from '../common/day-range';
 import {
   CandidateIndex, SellerLink, buildCandidateIndex, resolveSeller,
 } from './seller-link.rules';
@@ -239,9 +240,7 @@ export class DealsService {
 
     // Date range — SAME semantics as the Kanban board, so the report matches the filtered Lead Status view.
     if (f.dateFrom || f.dateTo) {
-      const range: any = {};
-      if (f.dateFrom) range.gte = new Date(f.dateFrom);
-      if (f.dateTo) range.lte = new Date(`${f.dateTo}T23:59:59`);
+      const range: any = dayRangeFilter(f.dateFrom, f.dateTo) ?? {};
       const dateField = f.dateField ?? 'created';
       if (dateField === 'created') {
         // "Created" = the linked Lead's created_at (deal without a lead falls back to its own createdAt).
@@ -1236,9 +1235,7 @@ export class DealsService {
 
     // date range ตามชนิดวันที่ที่เลือก
     if (f.dateFrom || f.dateTo) {
-      const range: any = {};
-      if (f.dateFrom) range.gte = new Date(f.dateFrom);
-      if (f.dateTo) range.lte = new Date(`${f.dateTo}T23:59:59`);
+      const range: any = dayRangeFilter(f.dateFrom, f.dateTo) ?? {};
       const dateField = f.dateField ?? 'created';
       if (dateField === 'created') {
         // #9 — "Created" ต้องนับจากวันสร้าง Lead จริง (lead.created_at) ไม่ใช่ createdAt ของ deal
@@ -1446,12 +1443,8 @@ export class DealsService {
       // customer name, booking number only), so a deal findable on the board was not findable here.
       and.push({ AND: await this.searchTerms(f.q) });
     }
-    if (f.from || f.to) {
-      const range: any = {};
-      if (f.from) range.gte = new Date(f.from);
-      if (f.to) range.lte = new Date(`${f.to}T23:59:59`);
-      where.stageChangedAt = range; // วันที่ปิดดีล
-    }
+    const closed = dayRangeFilter(f.from, f.to);
+    if (closed) where.stageChangedAt = closed; // วันที่ปิดดีล
     if (and.length) where.AND = and;
 
     const read = applyCap(

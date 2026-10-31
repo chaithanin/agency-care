@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { LastVisitCandidate, VISIT_TYPE_LABEL, VisitType, pickLastVisit } from './visit-fields.rules';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertInternal, seesEveryDeal } from '../common/deal-visibility';
+import { dayRangeFilter } from '../common/day-range';
 
 /**
  * Phase 4 · Visit — one record set for the whole system, READ ONLY.
@@ -36,11 +37,10 @@ export class VisitRecordsService {
     limit?: string;
   } = {}) {
     const take = Math.min(Math.max(Number(q.limit) || 300, 1), 1000);
-    const from = q.from ? new Date(q.from) : null;
-    const to = q.to ? new Date(`${q.to}T23:59:59.999Z`) : null;
-    if ((from && Number.isNaN(from.getTime())) || (to && Number.isNaN(to.getTime()))) {
-      throw new BadRequestException('That date range could not be read.');
-    }
+    // This site already refused a malformed range, which is why its rule is now the shared one — see
+    // `dayRangeFilter`. Going through it adds what the hand-rolled check could not catch: a day that
+    // parses but does not exist, like 2026-02-30, which used to slide through as 2 March.
+    const visitRange = dayRangeFilter(q.from, q.to, 'That date range');
 
     assertInternal(user, 'Visits');
     const where: Record<string, unknown> = { deletedAt: null };
@@ -55,7 +55,7 @@ export class VisitRecordsService {
     if (q.projectId) where.projectId = q.projectId;
     // the Sales filter narrows within what the reader may already see; it never widens it
     if (q.saleId && !mine) where.OR = [{ saleId: q.saleId }, { saleIds: { has: q.saleId } }];
-    if (from || to) where.visitAt = { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) };
+    if (visitRange) where.visitAt = visitRange;
 
     const visits = await this.db.officeVisit.findMany({ where, orderBy: { visitAt: 'desc' }, take });
 
@@ -68,7 +68,7 @@ export class VisitRecordsService {
             // a planned visit belongs to the employee it was assigned to
             ...(mine && user.employeeId ? { employeeId: user.employeeId } : {}),
             ...(mine && !user.employeeId ? { id: '__none__' } : {}),
-            ...(from || to ? { planDate: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
+            ...(visitRange ? { planDate: visitRange } : {}),
           },
           orderBy: { planDate: 'desc' },
           take,

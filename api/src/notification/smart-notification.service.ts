@@ -17,6 +17,7 @@ import { NOTIFICATION_EVENTS } from '../notification-outbox/events';
 import { applicablePref, resolveChannels } from '../notification-outbox/channels';
 import { zeroOnError , describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
+import { dayRangeFilter } from '../common/day-range';
 
 /** Who a scheduled message goes to. userId (the login) lets the person's own choice apply. */
 interface Recipient {
@@ -208,12 +209,8 @@ export class SmartNotificationService {
   /** LINE message-sending report — every LINE send attempt (sent / failed) with recipient + reason. */
   async lineReport(params: { from?: string; to?: string; limit?: number }) {
     const where: Record<string, unknown> = { channel: 'line' };
-    if (params.from || params.to) {
-      const range: { gte?: Date; lte?: Date } = {};
-      if (params.from) range.gte = new Date(params.from);
-      if (params.to) range.lte = new Date(`${params.to}T23:59:59.999Z`);
-      where.createdAt = range;
-    }
+    const created = dayRangeFilter(params.from, params.to);
+    if (created) where.createdAt = created;
     const rows = await this.prisma.notificationLog.findMany({
       where,
       orderBy: { createdAt: 'desc' },
@@ -295,12 +292,8 @@ export class SmartNotificationService {
     const where: Record<string, unknown> = {};
     if (filters.notifType) where.notifType = filters.notifType;
     if (filters.status) where.status = filters.status;
-    if (filters.from || filters.to) {
-      where.createdAt = {
-        ...(filters.from ? { gte: new Date(filters.from) } : {}),
-        ...(filters.to ? { lte: new Date(filters.to + 'T23:59:59Z') } : {}),
-      };
-    }
+    const created = dayRangeFilter(filters.from, filters.to);
+    if (created) where.createdAt = created;
     const logs = await this.prisma.notificationLog.findMany({
       where,
       include: { recipient: { select: { name: true, code: true } } },

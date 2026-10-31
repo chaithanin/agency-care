@@ -5,8 +5,9 @@
  * Nothing here changes an appointment. "Late" in particular is only a label: a customer can turn up
  * very late, so an appointment stays open until someone marks the arrival or a no-show.
  */
+import { isDayString } from '../common/day-range';
 
-export type DisplayStatus = 'upcoming' | 'late' | 'postponed' | 'arrived' | 'no_show' | 'cancelled';
+export type DisplayStatus ='upcoming' | 'late' | 'postponed' | 'arrived' | 'no_show' | 'cancelled';
 
 export interface StatusInput { status: string; startTime: Date; postponeCount: number }
 
@@ -129,11 +130,12 @@ export function periodFigures(rows: StatsRow[], deals: DealRow[], now = new Date
 
 /** A period of Bangkok dates, at most a year; defaults to the last 30 days including today. */
 export function statsRange(from?: string, to?: string, today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' })) {
-  const re = /^\d{4}-\d{2}-\d{2}$/;
-  const t = to && re.test(to) ? to : today;
+  // `isDayString`, not a bare shape regex: `2026-02-30` matches the shape but is not a day, and it
+  // used to pass straight through and then parse as 2 MARCH — a range two days off, silently.
+  const t = isDayString(to) ? (to as string) : today;
   const defFrom = new Date(`${t}T00:00:00Z`);
   defFrom.setUTCDate(defFrom.getUTCDate() - 29);
-  let f = from && re.test(from) ? from : defFrom.toISOString().slice(0, 10);
+  let f = isDayString(from) ? (from as string) : defFrom.toISOString().slice(0, 10);
   if (f > t) f = t;
   const cap = new Date(`${t}T00:00:00Z`);
   cap.setUTCDate(cap.getUTCDate() - 365);
