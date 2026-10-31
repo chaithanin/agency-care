@@ -1,7 +1,6 @@
 import {
   IsArray,
   IsBoolean,
-  IsDateString,
   IsEmail,
   IsEnum,
   IsIn,
@@ -13,6 +12,7 @@ import {
   IsString,
   Min,
 } from 'class-validator';
+import { IsRealDate } from '../../common/is-real-date';
 import { AgencyLevel, AgencyStatus } from '@prisma/client';
 
 export class CreateAgencyDto {
@@ -148,11 +148,11 @@ export class CreateAgencyDto {
   agreementActive?: boolean;
 
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   agreementStartDate?: string;
 
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   agreementExpiry?: string;
 
   // Commission (PR 1): validated and permission-checked in AgencyService.checkAgencyRate
@@ -170,7 +170,7 @@ export class CreateAgencyDto {
   sellsOurProjects?: boolean;
 
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   lastSaleDate?: string;
 
   @IsOptional()

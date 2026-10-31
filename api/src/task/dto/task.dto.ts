@@ -1,4 +1,5 @@
-import { IsArray, IsBoolean, IsEnum, IsISO8601, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsRealDate } from '../../common/is-real-date';
 import { TaskPriority, TaskType } from '@prisma/client';
 
 export class CreateTaskDto {
@@ -11,7 +12,7 @@ export class CreateTaskDto {
   description?: string;
 
   @IsOptional()
-  @IsISO8601()
+  @IsRealDate()
   dueDate?: string;
 
   @IsOptional()
@@ -70,7 +71,7 @@ export class CreateTaskDto {
   recurringFreq?: string;
 
   @IsOptional()
-  @IsISO8601()
+  @IsRealDate()
   recurringUntil?: string;
 }
 
@@ -85,7 +86,7 @@ export class UpdateTaskDto {
   description?: string;
 
   @IsOptional()
-  @IsISO8601()
+  @IsRealDate()
   dueDate?: string;
 
   @IsOptional()

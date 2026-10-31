@@ -1,7 +1,6 @@
 import {
   IsArray,
   IsBoolean,
-  IsDateString,
   IsEnum,
   IsIn,
   IsLatitude,
@@ -13,6 +12,7 @@ import {
   Matches,
   ValidateNested,
 } from 'class-validator';
+import { IsRealDate } from '../../common/is-real-date';
 import { Type } from 'class-transformer';
 import { CallConfirmResult, VisitStatus } from '@prisma/client';
 import { WORKFLOW_TEMPLATES } from '../visit-workflow.service';
@@ -26,7 +26,7 @@ export class CallConfirmDto {
   note?: string;
 
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   rescheduledTo?: string; // YYYY-MM-DD — ถ้า result = rescheduled
 }
 
@@ -37,7 +37,7 @@ export class CreatePlanDto {
   @IsString()
   employeeId!: string;
 
-  @IsDateString()
+  @IsRealDate()
   planDate!: string;
 
   @IsOptional()
@@ -75,7 +75,7 @@ export class CreatePlanDto {
   recurringFreq?: string;
 
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   recurringUntil?: string;
 
   // #PHASE3A — optional at creation; omitted/null preserves templateFor()'s existing inference.
@@ -172,7 +172,7 @@ export class CallTextNextActionDto {
   @IsNotEmpty()
   type!: string;
 
-  @IsDateString()
+  @IsRealDate()
   at!: string;
 }
 
@@ -204,7 +204,7 @@ export class RescheduleDto {
   reason!: string; // เหตุผลที่เลื่อน
 
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   newDate?: string; // วันใหม่ (ถ้าไม่ใส่ = เลื่อนแบบ postponed)
 }
 
@@ -217,7 +217,7 @@ export class FollowUpDto {
   detail?: string;
 
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   dueDate?: string;
 
   @IsOptional()
@@ -281,7 +281,7 @@ export class ReportDto {
   newLeads?: number;
 
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   nextVisitDate?: string;
 
   // #call-text-redesign — Recipient Name (mandatory for the Call / Text report; validated in service).
