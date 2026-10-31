@@ -6,6 +6,7 @@ import compression from 'compression';
 import { join } from 'path';
 import { AppModule } from './app.module';
 import { securityHeaders } from './common/security-headers';
+import { InvalidDateFilter } from './common/invalid-date.filter';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -60,6 +61,11 @@ async function bootstrap() {
       forbidNonWhitelisted: true,
     }),
   );
+
+  // The pipe above only validates class-typed bodies, and 258 handlers take `any` or a `Record`,
+  // so a date a caller cannot have meant reaches Prisma and comes back as a bare 500. This answers
+  // 400 and names the field for exactly that case and nothing else — see common/invalid-date.filter.ts.
+  app.useGlobalFilters(new InvalidDateFilter(app.getHttpAdapter()));
 
   // SPA fallback: ส่ง index.html สำหรับ client route (ไม่ใช่ /api และไม่ใช่ไฟล์ static)
   const indexHtml = join(__dirname, '..', 'public', 'index.html');
