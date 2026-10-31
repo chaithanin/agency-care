@@ -1,7 +1,8 @@
 import {
-  IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsNumber, IsOptional,
+  IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsNumber, IsOptional,
   IsString, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
+import { IsRealDate } from '../common/is-real-date';
 import { Transform, Type } from 'class-transformer';
 import { OFFER_UNITS, PROMOTION_TYPES } from './promotion.constants';
 
@@ -56,10 +57,10 @@ export class CreatePromotionDto {
   @IsOptional() @IsBoolean()
   stackable?: boolean;
 
-  @IsDateString({}, { message: 'Invalid start date' })
+  @IsRealDate({ message: 'Invalid start date' })
   startDate!: string;
 
-  @IsDateString({}, { message: 'Invalid end date' })
+  @IsRealDate({ message: 'Invalid end date' })
   endDate!: string;
 
   @IsArray() @ValidateNested({ each: true }) @Type(() => OfferDto)
@@ -158,10 +159,10 @@ export class BulkCreatePromotionDto extends AudienceDto {
   @IsOptional() @IsBoolean()
   stackable?: boolean;
 
-  @IsDateString({}, { message: 'Invalid start date' })
+  @IsRealDate({ message: 'Invalid start date' })
   startDate!: string;
 
-  @IsDateString({}, { message: 'Invalid end date' })
+  @IsRealDate({ message: 'Invalid end date' })
   endDate!: string;
 
   @IsArray() @ValidateNested({ each: true }) @Type(() => OfferDto)
@@ -222,10 +223,10 @@ export class DuplicatePromotionDto {
   @IsString() @MinLength(1)
   agencyId!: string;
 
-  @IsDateString()
+  @IsRealDate()
   startDate!: string;
 
-  @IsDateString()
+  @IsRealDate()
   endDate!: string;
 }
 
@@ -278,8 +279,8 @@ export class ListQueryDto {
   @IsOptional() @EmptyToUndefined() @IsString() projectId?: string;
   @IsOptional() @EmptyToUndefined() @IsString() promotionType?: string;
   @IsOptional() @EmptyToUndefined() @IsString() status?: string;
-  @IsOptional() @EmptyToUndefined() @IsDateString() startFrom?: string;
-  @IsOptional() @EmptyToUndefined() @IsDateString() endTo?: string;
+  @IsOptional() @EmptyToUndefined() @IsRealDate() startFrom?: string;
+  @IsOptional() @EmptyToUndefined() @IsRealDate() endTo?: string;
   @IsOptional() @EmptyToUndefined() @IsString() sortBy?: string;
   @IsOptional() @EmptyToUndefined() @IsString() sortDir?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) limit?: number;
