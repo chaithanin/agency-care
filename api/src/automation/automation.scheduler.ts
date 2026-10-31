@@ -6,6 +6,7 @@ import { NotificationService } from '../notification/notification.service';
 import { WorkflowService } from './automation.service';
 import { CatchCron } from '../common/catch-cron';
 import { tallyByAssignee } from './task-reminders.rules';
+import { alreadyEscalatedLevel, daysOverdue, describeOverdue, nextEscalation } from './followup-escalation.rules';
 
 /**
  * Time-based workflows (WF5 reminders + WF6/WF13 escalation).
@@ -93,35 +94,68 @@ export class WorkflowScheduler {
     await this.notifyEmp(tallyByAssignee(rows), (n) => ['🌙 Incomplete tasks today', `${n} task(s) still open today`], '/management/my-tasks');
   }
 
-  // WF6/WF13 · 09:00 — overdue follow-up escalation (fires once per threshold day: 1/3/5/7)
+  // WF6/WF13 · 09:00 — overdue follow-up escalation, once per threshold REACHED (1/3/5/7).
+  //
+  // It used to test `days === 1 / 3 / 5 / 7`, so a lead overdue by two days, or nine, or four
+  // hundred, matched nothing and was escalated never. Fourteen consecutive mornings in the logs:
+  // "1272 overdue, 0 escalations sent". See followup-escalation.rules.ts.
   @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async escalateOverdue() {
     if (!this.enabled || !(await this.gate.isOn('followup_escalation'))) return;
+    const today = this.day(0);
     const overdue = await this.prisma.customerLead.findMany({
-      where: { status: 'active', nextFollowUpAt: { lt: this.day(0) } },
-      select: { id: true, name: true, ownerIds: true, nextFollowUpAt: true }, take: 3000,
+      where: { status: 'active', nextFollowUpAt: { lt: today } },
+      select: {
+        id: true, name: true, ownerIds: true, nextFollowUpAt: true,
+        followupEscalatedDays: true, followupEscalatedFor: true,
+      },
+      take: 3000,
     });
     if (!overdue.length) return;
     const ownerUser = await this.empToUser(overdue.flatMap((l) => l.ownerIds ?? []));
     const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
+    const daysList: number[] = [];
     let escalated = 0;
+    let quiet = 0;
+    let undeliverable = 0;
     for (const l of overdue) {
-      const days = Math.floor((this.day(0).getTime() - new Date(l.nextFollowUpAt as Date).getTime()) / 86400000);
+      const days = daysOverdue(new Date(l.nextFollowUpAt as Date), today);
+      daysList.push(days);
+      const level = nextEscalation(days, alreadyEscalatedLevel(l));
+      // Already escalated at this threshold, or not yet at one. Not an error — the usual case.
+      if (level === null) { quiet++; continue; }
+
+      // Nobody to tell. The level is deliberately NOT recorded, so the lead escalates as soon as
+      // the account exists instead of being marked done and going quiet for good.
       const uid = ownerUser.get(l.ownerIds?.[0] ?? '');
-      if ((days === 1 || days === 3) && uid) {
-        await this.notify.createInApp(uid, `⚠️ Follow-up overdue ${days} day(s)`, l.name, 'followup_overdue', `/customers/${l.id}`).catch(() => {});
-        escalated++;
-      } else if (days === 5) {
+      const recipientMissing = level <= 3 ? !uid : !mgrs.length;
+      if (recipientMissing) { undeliverable++; continue; }
+
+      if (level <= 3) {
+        await this.notify.createInApp(uid as string, `⚠️ Follow-up overdue ${level} day(s)`, l.name, 'followup_overdue', `/customers/${l.id}`).catch(() => {});
+      } else if (level === 5) {
         for (const m of mgrs) await this.notify.createInApp(m.id, '⚠️ Follow-up overdue 5 days', l.name, 'followup_overdue_mgr', `/customers/${l.id}`).catch(() => {});
-        escalated++;
-      } else if (days === 7) {
+      } else {
         // WF6 — no response 7 days → needs manager review (timeline once + notify managers)
         await this.wf.addTimeline('lead', l.id, 'status_changed', 'No response 7 days — needs manager review');
         for (const m of mgrs) await this.notify.createInApp(m.id, '🔴 Needs review — no response 7 days', l.name, 'need_review', `/customers/${l.id}`).catch(() => {});
-        escalated++;
       }
+      // Written only after something was actually sent, so a failed run repeats rather than
+      // silently consuming the lead's one escalation.
+      await this.prisma.customerLead.update({
+        where: { id: l.id },
+        // The date is stored with the level: when the follow-up is rescheduled this no longer
+        // matches and the lead starts again at one day, with no writer having to clear anything.
+        data: { followupEscalatedDays: level, followupEscalatedFor: l.nextFollowUpAt },
+      }).catch(() => {});
+      escalated++;
     }
-    this.logger.log(`escalateOverdue: ${overdue.length} overdue, ${escalated} escalations sent`);
+    // The distribution, because "0 escalations sent" on its own took fourteen days to notice and
+    // could not be explained from the log alone.
+    this.logger.log(
+      `escalateOverdue: ${overdue.length} overdue (${describeOverdue(daysList)}), ${escalated} escalated, `
+      + `${quiet} already escalated or not yet due, ${undeliverable} with nobody to notify`,
+    );
   }
 }

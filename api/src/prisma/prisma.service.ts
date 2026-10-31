@@ -3028,6 +3028,61 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('Visit attendees table ready');
   }
 
+  /**
+   * The follow-up escalation backlog is marked as already escalated, ONCE, so fixing the job does
+   * not empty fourteen days of silence into everybody's notification bell at 09:00 tomorrow.
+   *
+   * The job tested `days === 1 / 3 / 5 / 7`, so every lead overdue by any other number was skipped
+   * for ever: "1272 overdue, 0 escalations sent", the same line fourteen mornings running. With
+   * equality replaced by "the highest threshold reached", all 1272 become eligible at once — and
+   * 1272 notifications is not a fix, it is the same feature failing in the opposite direction.
+   *
+   * So each lead already overdue is recorded at the threshold it has reached and stays quiet. What
+   * to DO about that backlog is the owner's call, not this migration's; from tomorrow, leads that
+   * cross a threshold escalate correctly.
+   *
+   * Runs once, marked in `data_fixups`. Nothing is marked on failure, so the next start retries.
+   * `date_trunc('day', now())` is the database session's midnight, which may differ by hours from
+   * the server midnight the job itself counts from; for a one-shot "do not notify" mark, a lead
+   * landing on 5 instead of 7 changes nothing that anybody sees.
+   */
+  private async markBacklogAsAlreadyEscalated() {
+    const KEY = 'followup-escalation-backlog-v1';
+    try {
+      await this.$executeRawUnsafe(
+        `CREATE TABLE IF NOT EXISTS "data_fixups" ("key" TEXT PRIMARY KEY, "ran_at" TIMESTAMPTZ NOT NULL DEFAULT now(), "note" TEXT)`,
+      );
+      const done = await this.$queryRawUnsafe<{ key: string }[]>(`SELECT "key" FROM "data_fixups" WHERE "key" = $1`, KEY);
+      if (done.length) { this.logger.log('Follow-up escalation backlog ready (marked earlier)'); return; }
+
+      const marked = await this.$executeRawUnsafe(
+        `UPDATE "customer_leads" l
+            SET "followup_escalated_days" = CASE
+                  WHEN s.d >= 7 THEN 7 WHEN s.d >= 5 THEN 5 WHEN s.d >= 3 THEN 3 ELSE 1 END,
+                -- stamped with the date it refers to, so rescheduling the follow-up releases the
+                -- lead and it escalates again from one day
+                "followup_escalated_for" = l."next_follow_up_at"
+           FROM (
+             SELECT "id",
+                    floor(extract(epoch from (date_trunc('day', now()) - "next_follow_up_at")) / 86400) AS d
+               FROM "customer_leads"
+              WHERE "status" = 'active'
+                AND "next_follow_up_at" IS NOT NULL
+                AND "next_follow_up_at" < date_trunc('day', now())
+                AND "followup_escalated_days" IS NULL
+           ) s
+          WHERE l."id" = s."id" AND s.d >= 1`,
+      );
+      const note = `marked ${marked} overdue lead(s) as already escalated`;
+      await this.$executeRawUnsafe(
+        `INSERT INTO "data_fixups" ("key", "note") VALUES ($1, $2) ON CONFLICT ("key") DO NOTHING`, KEY, note,
+      );
+      this.logger.log(`Follow-up escalation backlog ready (${note})`);
+    } catch (e) {
+      this.logger.warn(`follow-up escalation backlog: ${(e as Error).message}`);
+    }
+  }
+
   private async convertBudgetsToBands() {
     const KEY = 'budget-bands-v1';
     try {
@@ -4685,6 +4740,14 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       )
     `).catch(() => {});
     this.logger.log('Cron run lease ready');
+
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "followup_escalated_days" INTEGER`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "followup_escalated_for" TIMESTAMP(3)`,
+    ).catch(() => {});
+    await this.markBacklogAsAlreadyEscalated();
 
     // Online Sale position (owner, 2026-10-27). An enum VALUE, not a table, so it is the one kind
     // of change in this sequence that cannot be expressed as CREATE/ALTER TABLE.
