@@ -200,9 +200,43 @@ export class AgencyService {
          *
          * Measured, not guessed: this endpoint answers with about 5 MB — `responseSize` averaged
          * 4,970 KB across every slow call on three different revisions, and those calls take
-         * 0.7–1.0s while the same endpoint answers a scoped 40 KB list in 0.01s. The time tracks
-         * the PAYLOAD, not the query: it was identical before and after the commission groupBy, so
-         * the row-reading I changed earlier was never the bottleneck.
+         * 0.7–1.0s while the same endpoint answers a scoped 40 KB list in 0.01s.
+         *
+         * ── That fix worked. Its EXPLANATION was wrong (re-measured 2026-10-31) ──
+         *
+         * This note used to end "the time tracks the PAYLOAD, not the query". The payload has since
+         * come down exactly as intended and the time has not moved:
+         *
+         *     responseSize   4,970 KB  ->  262 KB      (19x smaller)
+         *     latency        0.7-1.0s  ->  p50 0.92s, p95 1.08s, max 1.39s  (69 samples in 24h)
+         *
+         * A 19-fold reduction in what goes over the wire changed nothing, so the wire was never the
+         * cost. The same endpoint with `?limit=30` answers 10 KB in 0.04-0.07s, which is 25x faster
+         * for 26x fewer rows — the cost scales with ROWS READ, not bytes sent.
+         *
+         * And these three columns are still read. `undefined` here removes them from the RESPONSE;
+         * the query above is an `include`, so Postgres still reads all 121 Agency columns —
+         * `profileData` is the whole Agency Information Form — and ships ~5 MB to this process over
+         * one Prisma connection, for every one of the ~790 agencies, on every load of the list.
+         *
+         * ── Why the obvious fix is not applied here ──────────────────────────
+         *
+         * `select` only the columns the list needs. Two things make that the owner's call and not a
+         * tidy-up, both checked rather than assumed:
+         *
+         *   · `omit` is not available. The generated client's `AgencyFindManyArgs` offers `select`
+         *     and `include` and no `omit`, and this schema sets no `previewFeatures`. (A probe that
+         *     seemed to show `omit` passing validation proved nothing — `findMany` accepts a bogus
+         *     argument name just as happily until it reaches the database.)
+         *   · a `select` drops a field silently, and there is already a reader outside this
+         *     repository. `agency-mobile/app/(tabs)/agencies.tsx` reads `a.lastVisitAt` — a real
+         *     column, legacy "visited before the system", which nothing in `web/` declares. It
+         *     works today only because `include` returns everything. A select built from the web
+         *     list's own field list would blank that line on every phone, with no test failing
+         *     anywhere and no error logged.
+         *
+         * So it needs a field inventory across both repositories, and the mobile half needs a build
+         * to ship. Written down here so the next person starts from the measurement.
          *
          * `Agency` has 121 columns and `include` returns all of them per row. These three are the
          * bulk — `profileData` is the whole Agency Information Form, and the other two are file and
