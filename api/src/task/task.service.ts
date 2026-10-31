@@ -17,6 +17,7 @@ import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
 import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
 import { CatchCron } from '../common/catch-cron';
+import { bangkokToday } from '../common/day-range';
 
 @Injectable()
 export class TaskService {
@@ -416,23 +417,59 @@ export class TaskService {
     return { created };
   }
 
-  // Cron: mark overdue tasks (every night 00:05)
+  /**
+   * Cron: roll unfinished overdue tasks onto today and age them (every night 00:05 Bangkok).
+   *
+   * This had never run. Its first line was `if (this.config.get('NOTIFY_ENABLED') !== 'true')
+   * return;`, and NOTIFY_ENABLED is not set in production — it cannot be, because deploy.ps1's
+   * `--set-env-vars` replaces the whole set and the variable is not in it. The owner replaced that
+   * flag with the Notification Center switches on 2026-09-22; `registry.ts` says in as many words
+   * that the jobs needing it "were never set", and every other job was moved off it. This one was
+   * missed, and it is not even a notification: it sends nothing, it maintains data.
+   *
+   * What the silence cost: `carry_count` is only ever written here, so it has always been 0 — and
+   * its two readers are an aging label. `TasksPage` renders a colour-graded "N days overdue" chip
+   * from it and the task digest appends "· overdue Nd"; neither has ever appeared for anybody.
+   *
+   * There is no switch now. A job that moves no message does not belong behind a message switch —
+   * that was the bug — and it logs what it did, because a job that reports nothing is how this hid.
+   */
   @Cron('5 0 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async markOverdueCron() {
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
-    const now = new Date();
-    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    // Auto roll-over: งานที่ยังไม่เสร็จ (pending/in_progress/overdue) เลยกำหนด → เลื่อนมาวันนี้ + นับวันค้าง (carry_count)
-    // งานที่กำลังทำอยู่คงสถานะ in_progress ไว้
-    await this.prisma.task.updateMany({
-      where: { status: 'in_progress', dueDate: { lt: today } },
-      data: { dueDate: today, carryCount: { increment: 1 } },
-    });
-    await this.prisma.task.updateMany({
-      where: { status: { in: ['pending', 'overdue'] }, dueDate: { lt: today } },
-      data: { dueDate: today, carryCount: { increment: 1 }, status: 'pending' },
-    });
+    const rolled = await this.rollOverdueTasks();
+    this.logger.log(
+      `markOverdueCron: rolled ${rolled.inProgress + rolled.pending} task(s) onto ${rolled.today} `
+      + `(in_progress ${rolled.inProgress}, pending ${rolled.pending})`,
+    );
+  }
+
+  /**
+   * Split out so it can be run by hand or from a test without waiting for midnight.
+   *
+   * Raw SQL for one reason: the carry is the REAL gap in days, which `updateMany` cannot express.
+   * `+ 1` a night is right only if the job ran every night — on the first run after fourteen months
+   * of not running, a task sixty days late would be labelled "1 day overdue", which is a fresh lie
+   * in place of a missing one. `GREATEST(1, today - due_date)` is `+1` in the steady state, because
+   * a task rolled last night is exactly one day behind, and the true age when it is not.
+   *
+   * `bangkokToday()` and not the server's UTC date: this fires at 00:05 Bangkok, which is 17:05 UTC
+   * the PREVIOUS day, so the old code would have rolled every task onto yesterday.
+   */
+  async rollOverdueTasks(today: string = bangkokToday()) {
+    const AGE = `COALESCE("carry_count", 0) + GREATEST(1, ($1::date - "due_date"))`;
+    // in_progress keeps its status — somebody is working on it
+    const inProgress = await this.prisma.$executeRawUnsafe(
+      `UPDATE "tasks" SET "due_date" = $1::date, "carry_count" = ${AGE}
+        WHERE "status" = 'in_progress' AND "due_date" < $1::date`,
+      today,
+    );
+    const pending = await this.prisma.$executeRawUnsafe(
+      `UPDATE "tasks" SET "due_date" = $1::date, "carry_count" = ${AGE}, "status" = 'pending'
+        WHERE "status" IN ('pending', 'overdue') AND "due_date" < $1::date`,
+      today,
+    );
+    return { today, inProgress, pending };
   }
 
   // AI auto-assignment DISABLED — no business rule defined yet, and the auto-created tasks confused
