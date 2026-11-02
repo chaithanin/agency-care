@@ -290,6 +290,24 @@ export class BookingWebhookService {
   async announceUnmatched(): Promise<number> {
     const q = await this.summary();
     const notice = unmatchedNotice(q);
+    /**
+     * Logged either way, including the quiet day.
+     *
+     * This method used to report only to the bell: it computed the summary, told the admins in-app,
+     * and left no trace on the server. So "is any unit sold with nobody credited for it?" could
+     * only be answered by signing in as an admin and looking — and `BookingWebhookService` wrote
+     * nothing at all for thirty days, which is indistinguishable from a clean queue.
+     *
+     * This is the one queue in the product where the consequence is money: an unmatched event is a
+     * unit sold that no agency's figures or score include. A number that nobody can read is the
+     * reason that goes unnoticed. The nothing-to-report branch logs too, so the absence of a line
+     * means the JOB did not run rather than the queue being empty — see automation/cron-health.
+     */
+    this.logger.log(
+      notice
+        ? `announceUnmatched: ${q.unmatched} matched no agency, ${q.failed} failed, ${q.received} unfinished`
+        : 'announceUnmatched: nothing needs attention',
+    );
     if (!notice) return 0;
     const admins = await this.prisma.user.findMany({
       where: { role: { in: ['admin', 'super_admin'] as never }, isActive: true },
@@ -300,6 +318,7 @@ export class BookingWebhookService {
         .createInAppFor(BOOKING_EVENT_UNMATCHED, a.id, notice.title, notice.body, 'booking_event', '/booking-events')
         .catch(() => {});
     }
+    this.logger.log(`announceUnmatched: ${admins.length} admin(s) told`);
     return admins.length;
   }
 }
