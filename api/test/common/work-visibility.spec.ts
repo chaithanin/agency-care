@@ -32,14 +32,20 @@ function svc(opts: {
   leads?: string[];
   position?: string | null;
 } = {}) {
+  const me = {
+    id: 'e1',
+    teamId: 'teamId' in opts ? opts.teamId : 'team-a',
+    position: opts.position ?? 'sales',
+  };
   const prisma = {
     employee: {
-      findUnique: jest.fn().mockResolvedValue({
-        id: 'e1',
-        teamId: 'teamId' in opts ? opts.teamId : 'team-a',
-        position: opts.position ?? 'sales',
-      }),
-      findMany: jest.fn().mockResolvedValue((opts.members ?? ['u-sales1', 'u-sales2']).map((userId) => ({ userId }))),
+      // `resolveEmployee` tries user.employeeId (findUnique) then Employee.userId then the name
+      // (both findFirst) — the chain agency-matrix has always used.
+      findUnique: jest.fn().mockResolvedValue(me),
+      findFirst: jest.fn().mockResolvedValue(me),
+      findMany: jest.fn().mockResolvedValue(
+        (opts.members ?? ['u-sales1', 'u-sales2']).map((userId) => ({ userId, id: userId })),
+      ),
     },
     team: { findMany: jest.fn().mockResolvedValue((opts.leads ?? []).map((id) => ({ id }))) },
   };
@@ -163,12 +169,17 @@ describe('THE RULE MUST NOT BE NARROWER THAN THE CODE IT REPLACES', () => {
     );
   });
 
-  it('agency-matrix still grants on POSITION as well as role, and so does this', () => {
+  it('agency-matrix now DELEGATES instead of keeping its own position check', () => {
+    // It used to read `me.position === 'closer' || user.role === 'closer' || ...` here, and this
+    // guard pinned that, so that the shared rule would not be narrower than it. The matrix now asks
+    // the shared rule instead, so what is pinned flips: its own copy must be GONE, and the position
+    // half must live on in levelFor — which the test below covers.
     const src = readFileSync(
       join(__dirname, '..', '..', 'src', 'agency-matrix', 'agency-matrix.service.ts'), 'utf8',
-    );
-    // If this stops being true the divergence is gone and levelFor's position branch can go too.
-    expect(src).toMatch(/position === 'closer'/);
+    ).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    expect(src).not.toMatch(/position === 'closer'/);
+    expect(src).toMatch(/visibility\.levelFor\(/);
+    expect(src).toMatch(/visibility\.teamEmployeeIds\(/);
   });
 
   it('a closer by POSITION with login role sales is still a team lead', async () => {
@@ -211,9 +222,85 @@ describe('A CLOSER WITH NO TEAM IS A FAULT, NOT A QUIET DAY', () => {
   });
 
   it('no employee record at all is the same refusal, not a crash', async () => {
-    const prisma = { employee: { findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn() } };
+    // Every step of the resolution chain comes back empty, and the caller has no name to try.
+    const prisma = {
+      employee: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn(),
+      },
+      team: { findMany: jest.fn() },
+    };
     const s = new WorkVisibilityService(prisma as never);
     expect(await s.teamScope('u-closer')).toBeNull();
+    expect(await s.teamEmployeeIds({ id: 'u-closer' })).toBeNull();
+    expect(prisma.team.findMany).not.toHaveBeenCalled(); // no team lookup without an employee
+  });
+});
+
+describe('teamEmployeeIds — the same question against Employee.id', () => {
+  /**
+   * Callers that resolve a target person filter on `User.id`; callers that build a Prisma `where`
+   * over assignments or the matrix filter on `Employee.id`. One helper each is what stops the second
+   * group from writing the rule out again — which is how there came to be four copies.
+   */
+  it('returns employee ids, and includes the lead', async () => {
+    const { s } = svc({ members: ['u-sales1'] });
+    expect(await s.teamEmployeeIds({ id: 'u-closer' })).toEqual(['u-sales1', 'e1']);
+  });
+
+  it('does NOT require the member to have a login account', async () => {
+    // teamScope must skip them (callers filter on user id); teamEmployeeIds must not (an employee
+    // with no login still owns agency assignments).
+    const { s, prisma } = svc();
+    await s.teamEmployeeIds({ id: 'u-closer' });
+    expect(prisma.employee.findMany.mock.calls[0][0].where.userId).toBeUndefined();
+
+    await s.teamScope('u-closer');
+    expect(prisma.employee.findMany.mock.calls[1][0].where.userId).toEqual({ not: null });
+  });
+
+  it('null for no team, exactly as teamScope', async () => {
+    const { s } = svc({ teamId: null });
+    expect(await s.teamEmployeeIds({ id: 'u-closer' })).toBeNull();
+  });
+
+  it('prefers the token employeeId over the userId lookup', async () => {
+    const { s, prisma } = svc();
+    await s.teamEmployeeIds({ id: 'u-closer', employeeId: 'e-from-token' });
+    expect(prisma.employee.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'e-from-token' } }),
+    );
+    expect(prisma.employee.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe('the gates routed through the rule keep their own fallbacks', () => {
+  const read = (...p: string[]) =>
+    readFileSync(join(__dirname, '..', '..', ...p), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+
+  it('the agency list asks the shared rule and no longer tests role by hand', () => {
+    const src = read('src', 'agency', 'agency.service.ts');
+    expect(src).toMatch(/visibility\.levelFor\(/);
+    expect(src).toMatch(/visibility\.teamEmployeeIds\(/);
+    expect(src).not.toMatch(/role === 'closer'/);
+  });
+
+  it('and an unplaced closer on that list is LOGGED, since the response has nowhere to say it', () => {
+    // The endpoint answers with a bare array that agency-mobile reads too, so there is no envelope
+    // to carry a reason. A short list with no explanation is the silent failure; the line is what
+    // makes it findable.
+    const src = read('src', 'agency', 'agency.service.ts');
+    expect(src).toMatch(/leads no team/);
+  });
+
+  it('neither gate turns "no team" into "sees everybody"', () => {
+    // The direction a visibility bug must never fail in.
+    const agency = read('src', 'agency', 'agency.service.ts');
+    const matrix = read('src', 'agency-matrix', 'agency-matrix.service.ts');
+    expect(agency).toMatch(/employeeId: emp\?\.id \?\? '__none__'/);
+    expect(matrix).toMatch(/if \(!scope\) return all\.filter\(\(e\) => e\.id === me\.id\)/);
   });
 });
 

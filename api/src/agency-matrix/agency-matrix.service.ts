@@ -7,6 +7,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { bangkokToday } from '../common/day-range';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
+import { WorkVisibilityService } from '../common/work-visibility';
 
 export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -60,6 +61,7 @@ export class AgencyMatrixService {
     private prisma: PrismaService,
     private storage: StorageService,
     private realtime: RealtimeGateway,
+    private visibility: WorkVisibilityService,
   ) {}
 
   /** คืน N วันปฏิทินต่อเนื่องเริ่มจาก start — แสดงทุกวัน รวมเสาร์-อาทิตย์ + วันหยุด */
@@ -100,16 +102,25 @@ export class AgencyMatrixService {
       select: { id: true, name: true, code: true, position: true, teamId: true },
       orderBy: { name: 'asc' },
     });
-    if (this.isFullManager(user)) return all;
+    /**
+     * One shared rule — common/work-visibility.ts.
+     *
+     * This method used to carry its own copy: position-or-role for "is a closer", then the union of
+     * `Team.leaderId` and `Employee.teamId`. It was the WIDEST of the four copies in the codebase,
+     * which is why the shared rule was corrected up to match it (#272) rather than this being
+     * narrowed down to the shared rule. Nothing here changes behaviour; it stops being a fourth
+     * place to keep in step.
+     */
+    const level = await this.visibility.levelFor(user);
+    if (level === 'company') return all;
     const me = await this.meEmployee(user);
     if (!me) return [];
-    const isCloser = me.position === 'closer' || user.role === 'closer' || user.activeRole === 'closer';
-    if (isCloser) {
-      // closer เห็นสมาชิกของทีมที่ตัวเองเป็นหัวหน้า (leaderId) + ทีมตัวเอง + ตัวเอง
-      const ledTeams = await this.prisma.team.findMany({ where: { leaderId: me.id }, select: { id: true } });
-      const teamIds = new Set(ledTeams.map((t) => t.id));
-      if (me.teamId) teamIds.add(me.teamId);
-      return all.filter((e) => e.id === me.id || (e.teamId && teamIds.has(e.teamId)));
+    if (level === 'team') {
+      const scope = await this.visibility.teamEmployeeIds(user);
+      // No team on the record is not "sees everybody" — fall back to themselves, as before.
+      if (!scope) return all.filter((e) => e.id === me.id);
+      const ids = new Set(scope);
+      return all.filter((e) => ids.has(e.id));
     }
     return all.filter((e) => e.id === me.id); // sale: เฉพาะตัวเอง
   }

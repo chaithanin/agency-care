@@ -165,11 +165,13 @@ beforeEach(() => { outbox = { emit: jest.fn().mockResolvedValue(1) }; });
  */
 const visibility = new WorkVisibilityService({
   employee: {
-    findUnique: async ({ where }: { where: { userId: string } }) =>
+    // resolveEmployee: user.employeeId (findUnique) then Employee.userId / name (findFirst)
+    findUnique: async () => null,
+    findFirst: async ({ where }: { where: { userId?: string } }) =>
       (where.userId === 'c1'
         ? { id: 'e-c1', teamId: 'team-a', position: 'closer' }
         : { id: 'e-x', teamId: null, position: 'sales' }),
-    findMany: async () => [{ userId: 's9' }, { userId: 'c1' }],
+    findMany: async () => [{ userId: 's9', id: 'e-s9' }, { userId: 'c1', id: 'e-c1' }],
   },
   // Team.leaderId — the team somebody LEADS, which teamScope unions with the one they belong to.
   team: { findMany: async () => [] },
