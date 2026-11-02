@@ -97,9 +97,21 @@ export class WorkVisibilityService {
   /**
    * The user ids a team lead may view, themselves included.
    *
-   * `null` means this person has no team on their employee record — a configuration fault, not an
-   * empty team. See the module note: collapsing the two is what makes a permission bug look like a
-   * quiet day.
+   * ## Two sources, because the product already used both
+   *
+   * `Employee.teamId` is the team somebody BELONGS to. `Team.leaderId` is the team somebody LEADS.
+   * They are different fields and a closer can have one without the other — lead team A while being
+   * filed under team B, or lead a team while carrying no `teamId` at all.
+   *
+   * The first version of this module read only `teamId`, which made it NARROWER than code that was
+   * already shipping: `agency-matrix.service.ts` has taken the union of led teams and own team since
+   * it was written, and `compliance-reminder.service.ts` routes a sales reminder to
+   * `Team.leaderId`. A closer who leads a team they are not filed under would have been shown their
+   * sellers by the Matrix and refused by My Day — the same person, two answers, which is the exact
+   * defect class this module exists to end.
+   *
+   * `null` means neither field names a team — a configuration fault, not an empty team. See the
+   * module note: collapsing the two is what makes a permission bug look like a quiet day.
    *
    * Members with no login account are skipped, because a user id is what every caller filters on.
    */
@@ -108,13 +120,39 @@ export class WorkVisibilityService {
       where: { userId },
       select: { id: true, teamId: true },
     });
-    if (!me?.teamId) return null;
+    if (!me) return null;
+    const led = await this.prisma.team.findMany({ where: { leaderId: me.id }, select: { id: true } });
+    const teamIds = new Set(led.map((t) => t.id));
+    if (me.teamId) teamIds.add(me.teamId);
+    if (teamIds.size === 0) return null;
     const members = await this.prisma.employee.findMany({
-      where: { teamId: me.teamId, isActive: true, userId: { not: null } },
+      where: { teamId: { in: [...teamIds] }, isActive: true, userId: { not: null } },
       select: { userId: true },
     });
     const ids = members.map((m) => m.userId as string);
     return ids.includes(userId) ? ids : [...ids, userId];
+  }
+
+  /**
+   * This person's level, including the POSITION half of the answer.
+   *
+   * Role and position are separate fields in this system — `common/positions.ts` says so and the
+   * employee form sets them independently — so somebody can be a closer by position while their
+   * login role is still `sales`. `agency-matrix.service.ts` has always granted on either
+   * (`me.position === 'closer' || user.role === 'closer' || user.activeRole === 'closer'`), so
+   * reading only the role here would again give one person two answers.
+   *
+   * Only ever widens: a role that already grants `company` is not downgraded by a position, and the
+   * employee lookup is skipped entirely unless the role-only answer was `self`.
+   */
+  async levelFor(user: (RoleHolder & { id: string })): Promise<WorkVisibility> {
+    const byRole = workVisibility(user);
+    if (byRole !== 'self') return byRole;
+    const emp = await this.prisma.employee.findUnique({
+      where: { userId: user.id },
+      select: { position: true },
+    });
+    return emp?.position === 'closer' ? 'team' : 'self';
   }
 
   /**
@@ -130,7 +168,7 @@ export class WorkVisibilityService {
   ): Promise<{ allowed: boolean; reason?: string }> {
     if (!user) return { allowed: false, reason: NOT_ALLOWED_MESSAGE };
     if (targetUserId === user.id) return { allowed: true };
-    const level = workVisibility(user);
+    const level = await this.levelFor(user);
     if (level === 'company') return { allowed: true };
     if (level === 'self') return { allowed: false, reason: NOT_ALLOWED_MESSAGE };
     const scope = await this.teamScope(user.id);

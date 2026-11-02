@@ -25,14 +25,23 @@ import { ROLE_RANK } from '../../src/common/role-access';
  *   - HR, Marketing and Support are not on the ladder at all.
  */
 
-function svc(opts: { teamId?: string | null; members?: string[] } = {}) {
+function svc(opts: {
+  teamId?: string | null;
+  members?: string[];
+  /** Teams this person LEADS (Team.leaderId), separate from the team they belong to. */
+  leads?: string[];
+  position?: string | null;
+} = {}) {
   const prisma = {
     employee: {
-      findUnique: jest.fn().mockResolvedValue(
-        'teamId' in opts ? { id: 'e1', teamId: opts.teamId } : { id: 'e1', teamId: 'team-a' },
-      ),
+      findUnique: jest.fn().mockResolvedValue({
+        id: 'e1',
+        teamId: 'teamId' in opts ? opts.teamId : 'team-a',
+        position: opts.position ?? 'sales',
+      }),
       findMany: jest.fn().mockResolvedValue((opts.members ?? ['u-sales1', 'u-sales2']).map((userId) => ({ userId }))),
     },
+    team: { findMany: jest.fn().mockResolvedValue((opts.leads ?? []).map((id) => ({ id }))) },
   };
   return { s: new WorkVisibilityService(prisma as never), prisma };
 }
@@ -117,17 +126,66 @@ describe('a team lead sees their own team', () => {
   });
 
   it('members with no login account are left out, since callers filter on user id', async () => {
-    const prisma = {
-      employee: {
-        findUnique: jest.fn().mockResolvedValue({ id: 'e1', teamId: 'team-a' }),
-        findMany: jest.fn().mockResolvedValue([{ userId: 'u-sales1' }]),
-      },
-    };
-    const s = new WorkVisibilityService(prisma as never);
+    const { s, prisma } = svc({ members: ['u-sales1'] });
     await s.teamScope('u-closer');
     expect(prisma.employee.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ userId: { not: null }, isActive: true }) }),
     );
+  });
+});
+
+describe('THE RULE MUST NOT BE NARROWER THAN THE CODE IT REPLACES', () => {
+  /**
+   * The first version of this module read only `Employee.teamId`, which was narrower than code
+   * already shipping. `agency-matrix.service.ts` has always taken the union of led teams and own
+   * team; `compliance-reminder.service.ts` routes to `Team.leaderId`. The same closer would have
+   * been shown their sellers by the Matrix and refused by My Day.
+   */
+  it('a closer who LEADS a team sees it, even with no teamId of their own', async () => {
+    const { s } = svc({ teamId: null, leads: ['team-a'], members: ['u-sales1'] });
+    expect(await s.teamScope('u-closer')).toEqual(['u-sales1', 'u-closer']);
+    expect(await s.canView({ id: 'u-closer', role: 'closer' }, 'u-sales1')).toEqual({ allowed: true });
+  });
+
+  it('leading team A while filed under team B covers both', async () => {
+    const { s, prisma } = svc({ teamId: 'team-b', leads: ['team-a'] });
+    await s.teamScope('u-closer');
+    const where = prisma.employee.findMany.mock.calls[0][0].where;
+    expect(where.teamId.in).toEqual(expect.arrayContaining(['team-a', 'team-b']));
+  });
+
+  it('and leadership is looked up by EMPLOYEE id, not user id', async () => {
+    // Team.leaderId points at Employee.id. Passing the user id would silently match nothing.
+    const { s, prisma } = svc({ leads: ['team-a'] });
+    await s.teamScope('u-closer');
+    expect(prisma.team.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { leaderId: 'e1' } }),
+    );
+  });
+
+  it('agency-matrix still grants on POSITION as well as role, and so does this', () => {
+    const src = readFileSync(
+      join(__dirname, '..', '..', 'src', 'agency-matrix', 'agency-matrix.service.ts'), 'utf8',
+    );
+    // If this stops being true the divergence is gone and levelFor's position branch can go too.
+    expect(src).toMatch(/position === 'closer'/);
+  });
+
+  it('a closer by POSITION with login role sales is still a team lead', async () => {
+    const { s } = svc({ position: 'closer', members: ['u-sales1'] });
+    expect(await s.levelFor({ id: 'u-x', role: 'sales' })).toBe('team');
+    expect(await s.canView({ id: 'u-x', role: 'sales' }, 'u-sales1')).toEqual({ allowed: true });
+  });
+
+  it('but a position never downgrades a role that already sees everything', async () => {
+    const { s, prisma } = svc({ position: 'sales' });
+    expect(await s.levelFor({ id: 'u-m', role: 'manager' })).toBe('company');
+    expect(prisma.employee.findUnique).not.toHaveBeenCalled(); // and costs no query
+  });
+
+  it('a plain salesperson by both role and position stays self', async () => {
+    const { s } = svc({ position: 'sales' });
+    expect(await s.levelFor({ id: 'u-s', role: 'sales' })).toBe('self');
   });
 });
 

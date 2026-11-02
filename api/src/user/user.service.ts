@@ -90,7 +90,9 @@ export class UserService {
   async options(role?: string, viewableBy?: { id: string; role?: string | null; activeRole?: string | null }) {
     let ids: string[] | undefined;
     if (viewableBy) {
-      const level = workVisibility(viewableBy);
+      // levelFor, not workVisibility: a closer by POSITION with login role `sales` is still a team
+      // lead here, the same way agency-matrix has always treated them.
+      const level = await this.visibility.levelFor(viewableBy);
       if (level === 'team') ids = (await this.visibility.teamScope(viewableBy.id)) ?? [viewableBy.id];
       else if (level === 'self') ids = [viewableBy.id];
     }
