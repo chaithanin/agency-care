@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { describeError } from './swallow';
 
 /**
  * One instance runs each scheduled job, not every instance that happens to be alive.
@@ -142,7 +143,21 @@ export async function claimCronRun(job: string, holdMs: number): Promise<boolean
     return won > 0;
   } catch (e) {
     // Fail open and say why, rather than let a lease problem stop the work it was protecting.
-    logger.warn(`Could not claim the cron lease for ${job}, running it anyway: ${String(e).slice(0, 200)}`);
+    /**
+     * `describeError`, not `String(e)`. This line produced the blank it exists to prevent:
+     *
+     *     31 Oct 09:00:08Z  WARN [CronLock] Could not claim the cron lease for
+     *                       CallingScheduler.hourlySync, running it anyway: PrismaClientKnownRequestError:
+     *
+     * Nothing after the colon. `String(e)` on an Error is `name + ': ' + message`, so an error with
+     * an empty `message` — which is what Prisma throws here — stringifies to a name and a colon.
+     * That is the one occurrence in thirty days, the lease failed open and the job ran, and the
+     * reason is gone for good because of this line.
+     *
+     * `common/swallow.ts` was written for this on 7 Oct, after the same symptom in
+     * GalleryAlarmScheduler, and `catch-cron.ts` next door already uses it. I did not.
+     */
+    logger.warn(`Could not claim the cron lease for ${job}, running it anyway: ${describeError(e)}`);
     return true;
   }
 }

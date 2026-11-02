@@ -58,7 +58,23 @@ export function describeError(e: unknown, max = 200): string {
     const s = String(e).trim();
     return s || typeof e;
   };
-  return pick().slice(0, max);
+  /**
+   * Collapsed to ONE line before truncating (2026-11-02).
+   *
+   * Prisma's messages begin with a newline — `\nInvalid \`prisma.$executeRawUnsafe()\` invocation:\n
+   * Can't reach database server at ...`. A log line ending in a newline is split by Cloud Logging
+   * into separate entries, and the continuation entries contain none of the words the first one
+   * does. So this, in production on 31 Oct:
+   *
+   *     WARN [CronLock] ... running it anyway: PrismaClientKnownRequestError:
+   *
+   * looked like the blank line this helper exists to prevent, and the reason — a transient
+   * `Can't reach database server` — was two entries further down where a query filtered on
+   * "CronLock" could never find it. It cost me a wrong diagnosis before I read the raw payload.
+   *
+   * Collapsing also stops the 200-character budget being spent on leading whitespace.
+   */
+  return pick().replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
 const reason = (e: unknown) => describeError(e);
