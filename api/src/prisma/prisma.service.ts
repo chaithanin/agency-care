@@ -20,22 +20,28 @@ function buildUrl() {
    * which the error messages have been saying all along, `Can't reach database server at
    * /cloudsql/gtg-crm-499607:asia-east2:agency-care-db:5432`.
    *
-   * The stale premise is not harmless, because it justifies a setting that costs something. Over
-   * thirty days, with the reason recovered from the entries after each line:
+   * The stale premise is not harmless, because it justifies a setting that costs something. But
+   * counted properly over thirty days, this line is the SMALLER half — and that matters to whoever
+   * decides whether to change it:
    *
-   *     SocialScheduler.publishWorker failed       43   Can't reach database server
-   *     CtnOutboxService.sweep failed              41   Timed out fetching a new connection
-   *     SocialScheduler.scheduleDispatcher failed  20     from the connection pool (timeout 15s)
+   *     Can't reach database server            183 entries   ~6 a day, every day
+   *     Timed out fetching a new connection     23 entries   ~0.8 a day   <- this line
    *
-   * Spread a few a day, never clustered — chronic contention rather than an incident. Both
-   * 30-second queue drains plus request traffic share ONE connection, so the pool-timeout half is
-   * produced by this line.
+   * Both land in background jobs — the two 30-second queue drains, the hourly sweeps, the daily
+   * notification runs — and every one is retried on the next tick. Request logs show NO 5xx in
+   * seven days, so none of this has reached a user.
+   *
+   * The pool timeouts cluster mildly at minute :00 (6 of 23), where several schedules coincide; on
+   * 27 Oct at 09:00:49-52Z four jobs failed within three seconds, all on this one connection. The
+   * 183 unreachable-server failures are spread evenly across every day instead, which is a
+   * different problem: a ZONAL instance has no failover, and with a pool of 1 a dropped connection
+   * means the next query fails rather than being served by a spare.
    *
    * It is left at 1 deliberately. `max-instances=1` means the whole service holds `1 x pool`
    * connections (briefly double during a deploy), so a pool of 3-5 would still be a handful against
    * any Cloud SQL tier — but this database has an outage in its history and the real
-   * `max_connections` cannot be read from here. Raising it is the owner's call, not a tidy-up; the
-   * numbers above are what it would buy.
+   * `max_connections` cannot be read from here. Raising it is the owner's call, not a tidy-up, and
+   * it would address the 23 rather than the 183.
    */
   return `${url}${sep}connection_limit=1&pool_timeout=15`;
 }
