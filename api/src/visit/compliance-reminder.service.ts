@@ -68,8 +68,11 @@ export class ComplianceReminderService {
   @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async morningSalesReminders() {
-    if (!this.enabled) return;
-    if (!(await notifEnabled(this.prisma, 'visit_no_plan'))) return;
+    if (!this.enabled) { this.logger.log('morningSalesReminders: skipped — VISIT_COMPLIANCE_REMINDERS=off'); return; }
+    if (!(await notifEnabled(this.prisma, 'visit_no_plan'))) {
+      this.logger.log("morningSalesReminders: skipped — the 'visit_no_plan' switch is off");
+      return;
+    }
     const sales = await this.activeSales();
     let noPlan = 0, pendingWarned = 0;
     for (const s of sales) {
@@ -90,8 +93,11 @@ export class ComplianceReminderService {
   @Cron('0 10 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async escalateNoPlan() {
-    if (!this.enabled) return;
-    if (!(await notifEnabled(this.prisma, 'visit_escalate'))) return;
+    if (!this.enabled) { this.logger.log('escalateNoPlan: skipped — VISIT_COMPLIANCE_REMINDERS=off'); return; }
+    if (!(await notifEnabled(this.prisma, 'visit_escalate'))) {
+      this.logger.log("escalateNoPlan: skipped — the 'visit_escalate' switch is off");
+      return;
+    }
     const sales = await this.activeSales();
     let escalated = 0;
     for (const s of sales) {
@@ -111,8 +117,11 @@ export class ComplianceReminderService {
   @Cron('0 14 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async slaPendingReports() {
-    if (!this.enabled) return;
-    if (!(await notifEnabled(this.prisma, 'visit_sla'))) return;
+    if (!this.enabled) { this.logger.log('slaPendingReports: skipped — VISIT_COMPLIANCE_REMINDERS=off'); return; }
+    if (!(await notifEnabled(this.prisma, 'visit_sla'))) {
+      this.logger.log("slaPendingReports: skipped — the 'visit_sla' switch is off");
+      return;
+    }
     const sales = await this.activeSales();
     let alerted = 0;
     for (const s of sales) {
