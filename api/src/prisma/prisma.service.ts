@@ -12,7 +12,31 @@ function buildUrl() {
   const url = process.env.DATABASE_URL ?? '';
   if (url.includes('connection_limit')) return url;
   const sep = url.includes('?') ? '&' : '?';
-  // Neon free tier: max 2 user connections. Limit pool to 1 so we stay within budget.
+  /**
+   * One connection, and the reason written here was no longer true (measured 2 Nov 2026).
+   *
+   * This said "Neon free tier: max 2 user connections". The database is not Neon: it is Cloud SQL
+   * `agency-care-db`, POSTGRES_16, tier db-g1-small, ZONAL, with no `max_connections` flag set —
+   * which the error messages have been saying all along, `Can't reach database server at
+   * /cloudsql/gtg-crm-499607:asia-east2:agency-care-db:5432`.
+   *
+   * The stale premise is not harmless, because it justifies a setting that costs something. Over
+   * thirty days, with the reason recovered from the entries after each line:
+   *
+   *     SocialScheduler.publishWorker failed       43   Can't reach database server
+   *     CtnOutboxService.sweep failed              41   Timed out fetching a new connection
+   *     SocialScheduler.scheduleDispatcher failed  20     from the connection pool (timeout 15s)
+   *
+   * Spread a few a day, never clustered — chronic contention rather than an incident. Both
+   * 30-second queue drains plus request traffic share ONE connection, so the pool-timeout half is
+   * produced by this line.
+   *
+   * It is left at 1 deliberately. `max-instances=1` means the whole service holds `1 x pool`
+   * connections (briefly double during a deploy), so a pool of 3-5 would still be a handful against
+   * any Cloud SQL tier — but this database has an outage in its history and the real
+   * `max_connections` cannot be read from here. Raising it is the owner's call, not a tidy-up; the
+   * numbers above are what it would buy.
+   */
   return `${url}${sep}connection_limit=1&pool_timeout=15`;
 }
 
