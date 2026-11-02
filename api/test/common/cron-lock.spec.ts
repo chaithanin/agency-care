@@ -231,6 +231,47 @@ describe('it fails open, because a silence is worse than a duplicate', () => {
     await new Jobs().work();
     expect(ran).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toContain('Jobs.work');
+    expect(String(warn.mock.calls[0][0])).toContain('relation "cron_run_lease" does not exist');
+  });
+
+  it('A PRISMA ERROR KEEPS ITS REASON ON THIS LINE — this one happened', async () => {
+    /**
+     * Production, 31 Oct 09:00:08Z, the only lease failure in thirty days:
+     *
+     *   09:00:08.828475Z  WARN [CronLock] ... running it anyway: PrismaClientKnownRequestError:
+     *   09:00:08.828495Z  Invalid `prisma.$executeRawUnsafe()` invocation:
+     *   09:00:08.828503Z  Can't reach database server at `/cloudsql/...:5432`
+     *
+     * Prisma's message STARTS with a newline, so Cloud Logging split it, and the reason landed in
+     * entries that contain none of the words the first one does — invisible to any query filtered
+     * on "CronLock". It read as the blank line `describeError` exists to prevent, and I diagnosed
+     * it wrongly twice before reading the raw payload: the reason was never lost, only detached.
+     *
+     * `describeError` now collapses whitespace, so the reason stays on the line that names the job.
+     * The real cause was a transient `Can't reach database server`, and the lease failed open and
+     * ran the job, which is what it is supposed to do.
+     */
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    class PrismaClientKnownRequestError extends Error {
+      constructor() {
+        super('\nInvalid `prisma.$executeRawUnsafe()` invocation:\n\nCan\'t reach database server at `/cloudsql/x:5432`');
+        this.name = 'PrismaClientKnownRequestError';
+      }
+    }
+    useCronLockDb({
+      migrationsDone: true,
+      $executeRawUnsafe: () => Promise.reject(new PrismaClientKnownRequestError()),
+    });
+    const ran = jest.fn();
+    class Jobs { @CatchCron() async work() { ran(); } }
+    await new Jobs().work();
+
+    expect(ran).toHaveBeenCalledTimes(1); // still fails open
+    const line = String(warn.mock.calls[0][0]);
+    expect(line).toContain('Jobs.work');
+    // the point: the reason is HERE, not in a separate log entry
+    expect(line).toContain("Can't reach database server");
+    expect(line).not.toContain('\n');
   });
 
   it('a job that throws is still caught and logged — the error handling is unchanged', async () => {
