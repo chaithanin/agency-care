@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { parseDayUTC } from '../common/day-range';
 import { businessDay } from '../common/day-range';
 import { CatchCron } from '../common/catch-cron';
+import { WorkVisibilityService } from '../common/work-visibility';
 import {
   appointmentIsFor, buildCalendarDays, type AppointmentRow, type CalendarDayRow,
 } from './calendar-merge.rules';
@@ -40,6 +41,7 @@ export class SchedulingService {
   constructor(
     private prisma: PrismaService,
     private config: ConfigService,
+    private visibility: WorkVisibilityService,
   ) {}
 
   /**
@@ -232,10 +234,28 @@ export class SchedulingService {
   }
 
   // ตารางของฉัน (เซลส์/closer) — VisitPlan วันนี้ (เช็คอินได้) จัดลำดับ route + เป้าเดือน
-  async myDay(userId: string, dateStr?: string, fromStr?: string, toStr?: string, role?: string, targetUserId?: string) {
-    // Managers may view another salesperson's My Day (?saleId=). Non-managers always see their own.
-    const isManager = ['manager', 'super_admin', 'admin'].includes(role ?? '');
-    const effectiveUserId = targetUserId && isManager ? targetUserId : userId;
+  async myDay(
+    userId: string,
+    dateStr?: string,
+    fromStr?: string,
+    toStr?: string,
+    role?: string,
+    targetUserId?: string,
+    activeRole?: string,
+  ) {
+    /**
+     * Whose day is this? One shared rule — see common/work-visibility.ts.
+     *
+     * This used to be `['manager','super_admin','admin'].includes(role)` and then silently fall back
+     * to the caller's own id. Two things were wrong with the fallback, beyond the closer being
+     * locked out: a person who picked a colleague they may not view was shown THEIR OWN day under
+     * that colleague's name, and a closer leading no team would have been shown the same thing. A
+     * refusal that says why is the only honest answer to either.
+     */
+    const { userId: effectiveUserId, refusedReason } = await this.visibility.resolveTarget(
+      { id: userId, role, activeRole },
+      targetUserId,
+    );
     const emp = await this.prisma.employee.findUnique({ where: { userId: effectiveUserId } });
     if (!emp) return { error: 'This account is not linked to an employee' };
     // Date RANGE (From–To). Default = yesterday → tomorrow. A legacy single `date` maps to a 1-day range.
@@ -325,6 +345,10 @@ export class SchedulingService {
     }));
     return {
       employee: { id: emp.id, name: emp.name, code: emp.code, position: emp.position },
+      // Set only when a ?saleId= was refused. The day below is then the CALLER's own, so the screen
+      // has to say so — showing somebody else's name over your own numbers is the failure this
+      // field exists to prevent.
+      ...(refusedReason ? { refusedReason } : {}),
       from: rangeFrom.toISOString().slice(0, 10),
       to: rangeToDay.toISOString().slice(0, 10),
       inOffice: !!standby?.inOffice,

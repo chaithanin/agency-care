@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { LineService } from '../notification/line.service';
 import { CreateUserDto, ResetPasswordDto, UpdateUserDto } from './dto/user.dto';
+import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
 
 /**
  * `role` narrows `GET /users/options` — the exact counterpart of `positionWhere` for
@@ -37,6 +38,7 @@ export class UserService {
     private prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly line: LineService,
+    private readonly visibility: WorkVisibilityService,
   ) {}
 
   // Backfill รูปโปรไฟล์จาก LINE ให้ทุกคนที่มี lineUserId (เป็นเพื่อนกับ bot)
@@ -76,9 +78,24 @@ export class UserService {
    * no role, no status — because the pages that ask only label a dropdown with it. The endpoint
    * above it is open to any authenticated user, so this `select` IS the access control.
    */
-  options(role?: string) {
+  /**
+   * `viewableBy` narrows the list to the people that user may actually open — their own team for a
+   * closer, everyone for a manager, themselves for anybody else. See common/work-visibility.ts.
+   *
+   * Without it the picker offers names the server will refuse, which is the worst of the three
+   * outcomes: the person tries, gets nothing useful back, and has no way to tell a permission
+   * boundary from a bug. `null` from `teamScope` (a closer with no team) deliberately yields just
+   * themselves rather than everyone.
+   */
+  async options(role?: string, viewableBy?: { id: string; role?: string | null; activeRole?: string | null }) {
+    let ids: string[] | undefined;
+    if (viewableBy) {
+      const level = workVisibility(viewableBy);
+      if (level === 'team') ids = (await this.visibility.teamScope(viewableBy.id)) ?? [viewableBy.id];
+      else if (level === 'self') ids = [viewableBy.id];
+    }
     return this.prisma.user.findMany({
-      where: { isActive: true, ...roleWhere(role) },
+      where: { isActive: true, ...roleWhere(role), ...(ids ? { id: { in: ids } } : {}) },
       orderBy: { name: 'asc' },
       select: { id: true, name: true },
     });

@@ -240,9 +240,10 @@ export class SchedulingController {
     @Query('date') date?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
-    @Query('saleId') saleId?: string, // manager-only: view another salesperson's My Day
+    @Query('saleId') saleId?: string, // view another person's My Day — see common/work-visibility.ts
+    @CurrentUser('activeRole') activeRole?: string,
   ) {
-    return this.service.myDay(userId, date, from, to, role, saleId);
+    return this.service.myDay(userId, date, from, to, role, saleId, activeRole);
   }
 
   // sales ดูปฏิทินตัวเอง + ตั้งวันหยุดตัวเอง

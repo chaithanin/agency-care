@@ -6,6 +6,7 @@ import {
 import { arrivedMessage } from './gallery-notify.rules';
 import { GalleryAppointmentService } from './gallery-appointment.service';
 import { OfficeVisitService } from '../office-visit/office-visit.service';
+import { WorkVisibilityService } from '../common/work-visibility';
 
 const now = new Date('2026-09-22T06:55:00Z'); // 13:55 Bangkok
 const start = new Date('2026-09-22T07:00:00Z'); // 14:00 Bangkok
@@ -112,6 +113,7 @@ describe('arrival — when it can be pressed', () => {
 
 const SALES = { id: 'recept', name: 'Reception', role: 'staff', activeRole: 'staff' } as never;
 const MANAGER = { id: 'm1', name: 'Manager', role: 'manager', activeRole: 'manager' } as never;
+const CLOSER = { id: 'c1', name: 'Closer', role: 'closer', activeRole: 'closer' } as never;
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
 
 function apptRow(over: Record<string, any> = {}) {
@@ -156,7 +158,19 @@ const audit = { log: jest.fn().mockResolvedValue(undefined) } as never;
 const realtime = { emitChange: jest.fn() } as never;
 let outbox: { emit: jest.Mock };
 beforeEach(() => { outbox = { emit: jest.fn().mockResolvedValue(1) }; });
-const svc = (m: any) => new GalleryAppointmentService(m, audit, realtime, outbox as never);
+/**
+ * The REAL "whose work may I see" rule, over a prisma stub for the team lookup — because the My Day
+ * test below is about exactly that rule, and a stub that always answers "yourself" would assert
+ * nothing. `team-a` holds the closer and `s9`. See common/work-visibility.ts.
+ */
+const visibility = new WorkVisibilityService({
+  employee: {
+    findUnique: async ({ where }: { where: { userId: string } }) =>
+      (where.userId === 'c1' ? { id: 'e-c1', teamId: 'team-a' } : { id: 'e-x', teamId: null }),
+    findMany: async () => [{ userId: 's9' }, { userId: 'c1' }],
+  },
+} as never);
+const svc = (m: any) => new GalleryAppointmentService(m, audit, realtime, outbox as never, visibility as never);
 
 describe('pressing "Customer arrived"', () => {
   it('creates the visit, marks the appointment arrived and records it — in one transaction', async () => {
@@ -223,12 +237,23 @@ describe('My Day list', () => {
     expect(where.OR).toEqual([{ createdById: 'recept' }, { saleId: 'recept' }, { closerId: 'recept' }, { coSaleIds: { has: 'recept' } }]);
   });
 
-  it("only a manager may look at someone else's", async () => {
+  it("who may look at someone else's — the shared rule, not a copy of it", async () => {
+    // Rewritten 2026-11-02: a closer leads a team and sees it (owner). The old version asserted
+    // "only a manager", which is the behaviour that was changed — see common/work-visibility.ts.
     const m = db();
     await svc(m).myDay(SALES, 's9');
     expect(m.appointment.findMany.mock.calls[0][0].where.OR[0]).toEqual({ createdById: 'recept' });
+
     await svc(m).myDay(MANAGER, 's9');
     expect(m.appointment.findMany.mock.calls[1][0].where.OR[0]).toEqual({ createdById: 's9' });
+
+    // s9 is on the closer's team
+    await svc(m).myDay(CLOSER, 's9');
+    expect(m.appointment.findMany.mock.calls[2][0].where.OR[0]).toEqual({ createdById: 's9' });
+
+    // and somebody who is not falls back to the closer's own list rather than being shown wrongly
+    await svc(m).myDay(CLOSER, 'stranger');
+    expect(m.appointment.findMany.mock.calls[3][0].where.OR[0]).toEqual({ createdById: 'c1' });
   });
 });
 

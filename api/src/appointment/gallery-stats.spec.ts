@@ -110,7 +110,11 @@ describe('the Dashboard endpoints', () => {
     };
     return m;
   }
-  const svc = (m: any) => new GalleryAppointmentService(m, { log: jest.fn() } as never, { emitChange: jest.fn() } as never, { emit: jest.fn() } as never);
+  // This service now takes the shared "whose work may I see" rule. These specs all act as one
+  // person looking at their own data, so the stub resolves every target to the caller - the same
+  // answer the real rule gives a plain salesperson. See common/work-visibility.ts.
+  const selfOnlyVisibility = { resolveTarget: async (u: { id: string }) => ({ userId: u.id }) } as never;
+  const svc = (m: any) => new GalleryAppointmentService(m, { log: jest.fn() } as never, { emitChange: jest.fn() } as never, { emit: jest.fn() } as never, selfOnlyVisibility);
 
   it("today lists every gallery appointment of the day — for everyone, not only one's own", async () => {
     const m = db();

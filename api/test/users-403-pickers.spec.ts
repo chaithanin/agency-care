@@ -31,7 +31,10 @@ describe('the picker endpoint', () => {
     expect(opts).toContain('@Roles()');
     // Gained a `role` FILTER on 2026-10-11 so the pages still fetching the admin-only list purely
     // to filter `u.role` in the browser could stop. See security/picker-403s.spec.ts.
-    expect(opts).toContain('this.service.options(role)');
+    // Pin the CALL, not its exact argument list: it gained `viewable` on 2026-11-02 so a closer is
+    // offered only their own team (common/work-visibility.ts), and a guard that pins the arguments
+    // fails on a correct change.
+    expect(opts).toMatch(/this\.service\.options\(role/);
   });
 
   it('the class is still admin-only for everything else', () => {
@@ -43,7 +46,8 @@ describe('the picker endpoint', () => {
 
   it('returns names only — the select is the access control', () => {
     const svc = SRC('user', 'user.service.ts');
-    const opts = /options\(role\?: string\) \{[\s\S]*?\n  }/.exec(svc)?.[0] ?? '';
+    // `async options(role?, viewableBy?)` since 2026-11-02 — match the name, not the signature.
+    const opts = /^  (?:async )?options\([\s\S]*?\n  }/m.exec(svc)?.[0] ?? '';
     expect(opts).toContain('select: { id: true, name: true }');
     expect(opts).toContain('isActive: true');
     // `role` is now a filter, so it legitimately appears here as `roleWhere(role)`. What must stay

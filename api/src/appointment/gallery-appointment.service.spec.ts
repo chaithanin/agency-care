@@ -51,7 +51,11 @@ const audit = { log: jest.fn().mockResolvedValue(undefined) } as never;
 const realtime = { emitChange: jest.fn() } as never;
 let outbox: { emit: jest.Mock };
 beforeEach(() => { outbox = { emit: jest.fn().mockResolvedValue(1) }; });
-const make = (db: any) => new GalleryAppointmentService(db, audit, realtime, outbox as never);
+// This service now takes the shared "whose work may I see" rule. These specs all act as one
+// person looking at their own data, so the stub resolves every target to the caller - the same
+// answer the real rule gives a plain salesperson. See common/work-visibility.ts.
+const selfOnlyVisibility = { resolveTarget: async (u: { id: string }) => ({ userId: u.id }) } as never;
+const make = (db: any) => new GalleryAppointmentService(db, audit, realtime, outbox as never, selfOnlyVisibility);
 const sent = (key: string) => outbox.emit.mock.calls.filter((c) => c[0] === key);
 
 describe('booking', () => {
@@ -87,8 +91,11 @@ describe('booking', () => {
   });
 
   it('never calls anything that writes to the Agency Matrix', async () => {
-    // prisma, audit, realtime, outbox — no Matrix service at all; this documents that on purpose
-    expect(GalleryAppointmentService.length).toBe(4);
+    // prisma, audit, realtime, outbox, work-visibility — no Matrix service at all; this documents
+    // that on purpose. The count moved to 5 on 2026-11-02 when the shared "whose work may I see"
+    // rule was injected (common/work-visibility.ts); what it guards is that a Matrix writer is not
+    // among them, so the number is the cheap part and the comment is the claim.
+    expect(GalleryAppointmentService.length).toBe(5);
   });
 
   it('tells the people assigned — but not the person who booked it for themself', async () => {

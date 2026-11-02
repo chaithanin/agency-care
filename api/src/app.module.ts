@@ -92,6 +92,7 @@ import { CalendarModule } from './calendar/calendar.module';
 import { WorkflowModule } from './workflow/workflow.module';
 import { PushModule } from './push/push.module';
 import { NotificationGateModule } from './notification-gate/notification-gate.module';
+import { WorkVisibilityModule } from './common/work-visibility.module';
 import { CustomerLeadModule } from './customer-lead/customer-lead.module';
 import { HomeModule } from './home/home.module';
 import { OfficeVisitModule } from './office-visit/office-visit.module';
@@ -228,6 +229,7 @@ import { MarketingReportModule } from './marketing-report/marketing-report.modul
     WorkflowModule,
     PushModule,
     NotificationGateModule, // @Global — every sender asks the same on/off switches
+    WorkVisibilityModule, // @Global — every gate asks the same "whose work may I see"
     CustomerLeadModule,
     HomeModule,
     OfficeVisitModule,
