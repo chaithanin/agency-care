@@ -13,6 +13,35 @@ export function pushSupported(): boolean {
   return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 }
 
+/**
+ * Can the SERVER send a push, as well as this browser receive one?
+ *
+ * `pushSupported()` only asks the browser, and that was the whole gate on both places that offer
+ * this: `NotificationsPage`'s "Enable Mobile Push" button and `PushBanner`'s prompt. But web push
+ * needs a VAPID key pair on the server, and `VAPID_PUBLIC_KEY` has never been set — it is not in
+ * `deploy.ps1`'s `$ENV_VARS`, which is the whole production environment because `--set-env-vars`
+ * replaces the set, and it is not a secret either. Every instance logs
+ * `Web Push disabled — VAPID keys not set` at boot.
+ *
+ * So everyone has been offered a button that cannot work, and `enablePush` told whoever pressed it
+ * "The server has not configured VAPID" — true, and meaningless to a salesperson.
+ *
+ * Asked once per page load and cached, because the answer cannot change inside one. A failed probe
+ * counts as not ready: if the key cannot be fetched, a subscription cannot be made either. The day
+ * the keys are set, the button comes back on its own.
+ */
+let serverReady: Promise<boolean> | null = null;
+
+export function serverPushReady(): Promise<boolean> {
+  if (!serverReady) {
+    serverReady = api
+      .get<{ key: string | null }>('/push/vapid-public-key')
+      .then((r) => !!r.data?.key)
+      .catch(() => false);
+  }
+  return serverReady;
+}
+
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (!('serviceWorker' in navigator)) return null;
   try {
@@ -41,7 +70,9 @@ export async function enablePush(): Promise<{ ok: boolean; reason?: string }> {
   await navigator.serviceWorker.ready;
 
   const { data } = await api.get<{ key: string | null }>('/push/vapid-public-key');
-  if (!data.key) return { ok: false, reason: 'The server has not configured VAPID' };
+  // Plain words: the person pressing this cannot act on "VAPID", and with `serverPushReady`
+  // gating both call sites they should never reach this line at all.
+  if (!data.key) return { ok: false, reason: 'Mobile notifications are not switched on for this workspace yet' };
 
   let sub = await reg.pushManager.getSubscription();
   if (!sub) {

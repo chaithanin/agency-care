@@ -8,7 +8,7 @@ import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
 import { useNavigate } from 'react-router-dom';
-import { pushSupported, isPushEnabled, enablePush, disablePush, sendTestPush } from '../push';
+import { pushSupported, isPushEnabled, enablePush, disablePush, sendTestPush, serverPushReady } from '../push';
 import { ddmmyy } from '../utils/exportName';
 import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
@@ -67,6 +67,9 @@ export default function NotificationsPage() {
   const [pushMsg, setPushMsg] = useState('');
 
   useEffect(() => { if (pushSupported()) isPushEnabled().then(setPushOn); }, []);
+  // The server needs a VAPID key to send a push; without one this button could only fail. See push.ts.
+  const [pushReady, setPushReady] = useState(false);
+  useEffect(() => { serverPushReady().then(setPushReady); }, []);
   const togglePush = async () => {
     if (pushOn) { await disablePush(); setPushOn(false); setPushMsg('Mobile notifications disabled'); }
     else { const r = await enablePush(); if (r.ok) { setPushOn(true); setPushMsg('Mobile notifications enabled ✓'); } else setPushMsg(r.reason ?? 'Failed to enable'); }
@@ -133,7 +136,7 @@ export default function NotificationsPage() {
           {unread > 0 && <Chip label={unread} color="error" size="small" />}
         </Stack>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          {pushSupported() && (
+          {pushSupported() && pushReady && (
             <Button size="small" variant={pushOn ? 'outlined' : 'contained'} color={pushOn ? 'inherit' : 'primary'} startIcon={<NotificationsActiveIcon />} onClick={togglePush}>
               {pushOn ? 'Disable Mobile Push' : 'Enable Mobile Push'}
             </Button>
