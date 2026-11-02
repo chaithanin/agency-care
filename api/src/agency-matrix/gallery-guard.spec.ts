@@ -10,7 +10,7 @@ function make() {
     visitPlan: { updateMany: jest.fn() },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
   };
-  const svc = new AgencyMatrixService(prisma, {} as never, { emitChange: jest.fn() } as never);
+  const svc = new AgencyMatrixService(prisma, {} as never, { emitChange: jest.fn() } as never, {} as never);
   return { svc, prisma };
 }
 

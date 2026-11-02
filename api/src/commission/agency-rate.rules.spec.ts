@@ -90,7 +90,7 @@ function agencyService(before: Record<string, unknown>) {
     auditLog: { create: jest.fn().mockResolvedValue({}) },
     commissionRateChange: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
   };
-  const svc = new AgencyService(prisma, {} as never, {} as never, {} as never, {} as never, {} as never);
+  const svc = new AgencyService(prisma, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
   jest.spyOn(svc as any, 'assertCanEditAgency').mockResolvedValue(undefined);
   jest.spyOn(svc as any, 'get').mockResolvedValue({ id: 'a1', ...before });
   jest.spyOn(svc as any, 'notifyCtn').mockReturnValue(undefined);

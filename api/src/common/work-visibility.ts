@@ -53,6 +53,13 @@ import { RoleHolder } from './role-access';
 /** How wide this person's view is. Ordered widest first. */
 export type WorkVisibility = 'company' | 'team' | 'self';
 
+/** Enough of a signed-in account to find its employee record — see `resolveEmployee`. */
+export interface EmployeeHolder {
+  id: string;
+  employeeId?: string | null;
+  name?: string | null;
+}
+
 /** Roles that see every person's work. The three strings that were written out by hand everywhere. */
 export const COMPANY_WIDE_ROLES = ['manager', 'super_admin', 'admin'] as const;
 
@@ -95,6 +102,69 @@ export class WorkVisibilityService {
   constructor(private prisma: PrismaService) {}
 
   /**
+   * Which employee record this account is.
+   *
+   * Three steps, in this order, copied from `agency-matrix.service.ts` rather than invented — it has
+   * resolved it this way since it was written, and a shorter chain here would make the shared rule
+   * narrower than the code it is meant to replace for a third time:
+   *
+   *   1. `user.employeeId` from the token. The fastest, and the one that cannot be ambiguous.
+   *   2. `Employee.userId`. The link in the other direction, set on the employee record.
+   *   3. the NAME, case-insensitive, among active employees.
+   *
+   * Step 3 is fragile — two people with one name resolve to whichever row comes back first — and it
+   * is kept only because removing it would silently un-place everybody it currently finds. Step 1
+   * has been unreliable before (`employeeId` was undefined for every account in October), which is
+   * why steps 2 and 3 exist at all; see the Taisa bug.
+   */
+  private async resolveEmployee(user: EmployeeHolder) {
+    const select = { id: true, teamId: true, position: true } as const;
+    if (user.employeeId) {
+      const byId = await this.prisma.employee.findUnique({ where: { id: user.employeeId }, select });
+      if (byId) return byId;
+    }
+    const byUser = await this.prisma.employee.findFirst({ where: { userId: user.id }, select });
+    if (byUser) return byUser;
+    if (user.name?.trim()) {
+      return this.prisma.employee.findFirst({
+        where: { name: { equals: user.name.trim(), mode: 'insensitive' }, isActive: true },
+        select,
+      });
+    }
+    return null;
+  }
+
+  /**
+   * The EMPLOYEE ids in a team lead's scope, themselves included — `null` for "no team", exactly as
+   * {@link teamScope}.
+   *
+   * The same question as `teamScope` against a different key. Callers that resolve a target person
+   * filter on `User.id`; callers that build a Prisma `where` over assignments, visit plans or the
+   * matrix filter on `Employee.id`. Giving them one helper each is what stops the second group from
+   * writing the rule out again, which is how there came to be four copies of it.
+   */
+  async teamEmployeeIds(user: EmployeeHolder): Promise<string[] | null> {
+    const me = await this.resolveEmployee(user);
+    if (!me) return null;
+    const teamIds = await this.teamIdsFor(me.id, me.teamId);
+    if (!teamIds) return null;
+    const members = await this.prisma.employee.findMany({
+      where: { teamId: { in: teamIds }, isActive: true },
+      select: { id: true },
+    });
+    const ids = members.map((m) => m.id);
+    return ids.includes(me.id) ? ids : [...ids, me.id];
+  }
+
+  /** Teams this employee leads, plus the one they belong to. `null` when neither names a team. */
+  private async teamIdsFor(employeeId: string, ownTeamId: string | null): Promise<string[] | null> {
+    const led = await this.prisma.team.findMany({ where: { leaderId: employeeId }, select: { id: true } });
+    const teamIds = new Set(led.map((t) => t.id));
+    if (ownTeamId) teamIds.add(ownTeamId);
+    return teamIds.size === 0 ? null : [...teamIds];
+  }
+
+  /**
    * The user ids a team lead may view, themselves included.
    *
    * ## Two sources, because the product already used both
@@ -116,17 +186,12 @@ export class WorkVisibilityService {
    * Members with no login account are skipped, because a user id is what every caller filters on.
    */
   async teamScope(userId: string): Promise<string[] | null> {
-    const me = await this.prisma.employee.findUnique({
-      where: { userId },
-      select: { id: true, teamId: true },
-    });
+    const me = await this.resolveEmployee({ id: userId });
     if (!me) return null;
-    const led = await this.prisma.team.findMany({ where: { leaderId: me.id }, select: { id: true } });
-    const teamIds = new Set(led.map((t) => t.id));
-    if (me.teamId) teamIds.add(me.teamId);
-    if (teamIds.size === 0) return null;
+    const teamIds = await this.teamIdsFor(me.id, me.teamId);
+    if (!teamIds) return null;
     const members = await this.prisma.employee.findMany({
-      where: { teamId: { in: [...teamIds] }, isActive: true, userId: { not: null } },
+      where: { teamId: { in: teamIds }, isActive: true, userId: { not: null } },
       select: { userId: true },
     });
     const ids = members.map((m) => m.userId as string);
@@ -145,13 +210,10 @@ export class WorkVisibilityService {
    * Only ever widens: a role that already grants `company` is not downgraded by a position, and the
    * employee lookup is skipped entirely unless the role-only answer was `self`.
    */
-  async levelFor(user: (RoleHolder & { id: string })): Promise<WorkVisibility> {
+  async levelFor(user: RoleHolder & EmployeeHolder): Promise<WorkVisibility> {
     const byRole = workVisibility(user);
     if (byRole !== 'self') return byRole;
-    const emp = await this.prisma.employee.findUnique({
-      where: { userId: user.id },
-      select: { position: true },
-    });
+    const emp = await this.resolveEmployee(user);
     return emp?.position === 'closer' ? 'team' : 'self';
   }
 
@@ -163,7 +225,7 @@ export class WorkVisibilityService {
    * allowed, at every level.
    */
   async canView(
-    user: (RoleHolder & { id: string }) | null | undefined,
+    user: (RoleHolder & EmployeeHolder) | null | undefined,
     targetUserId: string,
   ): Promise<{ allowed: boolean; reason?: string }> {
     if (!user) return { allowed: false, reason: NOT_ALLOWED_MESSAGE };
@@ -187,7 +249,7 @@ export class WorkVisibilityService {
    * colleague's name in the box — wrong data presented as right, which is worse than a refusal.
    */
   async resolveTarget(
-    user: (RoleHolder & { id: string }),
+    user: RoleHolder & EmployeeHolder,
     requested?: string | null,
   ): Promise<{ userId: string; refusedReason?: string }> {
     if (!requested || requested === user.id) return { userId: user.id };

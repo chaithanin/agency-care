@@ -30,7 +30,7 @@ function db(over: Record<string, unknown> = {}) {
 }
 
 const make = (d: unknown) => {
-  const svc = new AgencyService(d as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+  const svc = new AgencyService(d as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
   (svc as unknown as { assertAgencyAccess: () => Promise<void> }).assertAgencyAccess = async () => undefined;
   return svc;
 };
@@ -85,7 +85,7 @@ describe('an agency’s history, totalled', () => {
 
   it('access is checked before anything is counted', async () => {
     const d: any = db();
-    const svc = new AgencyService(d, {} as never, {} as never, {} as never, {} as never, {} as never);
+    const svc = new AgencyService(d, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
     const guard = jest.fn().mockRejectedValue(new Error('not your agency'));
     (svc as unknown as { assertAgencyAccess: unknown }).assertAgencyAccess = guard;
     await expect(svc.relationship(MGR, 'ag1')).rejects.toThrow('not your agency');

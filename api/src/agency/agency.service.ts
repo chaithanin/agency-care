@@ -1,5 +1,6 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
+import { WorkVisibilityService } from '../common/work-visibility';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -40,7 +41,10 @@ export class AgencyService {
     private line: LineService,
     private ctnOutbox: CtnOutboxService,
     private richMenu: LineRichMenuService,
+    private visibility: WorkVisibilityService,
   ) {}
+
+  private readonly logger = new Logger(AgencyService.name);
 
   /**
    * Tells CTN Booking an agency changed.
@@ -122,14 +126,33 @@ export class AgencyService {
       ];
     }
 
-    // RBAC: sales → เฉพาะ agency ที่ตัวเองดูแล (assignment), closer → ของทีม, manager/super_admin/admin → ทั้งหมด
-    const role = user.role as string;
-    if (role !== 'manager' && role !== 'super_admin' && role !== 'admin') {
-      const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true, teamId: true } });
-      if (role === 'closer' && emp?.teamId) {
-        where.assignments = { some: { isActive: true, employee: { teamId: emp.teamId } } };
+    /**
+     * RBAC: sales → own assignments, closer → the team's, manager/super_admin/admin → everything.
+     * One shared rule — common/work-visibility.ts.
+     *
+     * This was the NARROWEST of the four copies: it tested `role === 'closer'` only (missing a
+     * closer by position), read `Employee.teamId` only (missing `Team.leaderId`, so a closer who
+     * LEADS a team they are not filed under saw only their own agencies here while the Visit Matrix
+     * showed them the whole team), and resolved the employee by `userId` alone.
+     *
+     * The no-team fallback is kept as own-assignments rather than made an error: this endpoint
+     * answers with a bare array that `agency-mobile/app/(tabs)/agencies.tsx` also reads, so there is
+     * nowhere in the response to put a reason. It is logged instead — an unplaced closer seeing a
+     * short list is the silent failure, and one line is what makes it findable.
+     */
+    const level = await this.visibility.levelFor(user);
+    if (level !== 'company') {
+      const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+      const scope = level === 'team' ? await this.visibility.teamEmployeeIds(user) : null;
+      if (scope) {
+        where.assignments = { some: { isActive: true, employeeId: { in: scope } } };
       } else {
-        // sales หรือ closer ไม่มีทีม → เฉพาะที่ผูกกับตัวเอง ('__none__' กันกรณีไม่มี employee = เห็นว่าง)
+        if (level === 'team') {
+          this.logger.warn(
+            `agency list: ${user.id} leads no team — showing only their own agencies. Set a team on their employee record.`,
+          );
+        }
+        // '__none__' keeps an account with no employee record seeing an empty list rather than all
         where.assignments = { some: { isActive: true, employeeId: emp?.id ?? '__none__' } };
       }
     }
