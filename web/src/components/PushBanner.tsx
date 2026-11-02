@@ -10,7 +10,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { useNavigate } from 'react-router-dom';
 import { api, hasCredentials } from '../api/client';
 import { isSessionOver, onSessionOver } from '../api/sessionState';
-import { pushSupported, isPushEnabled, enablePush } from '../push';
+import { pushSupported, isPushEnabled, enablePush, serverPushReady } from '../push';
 import { useAuth } from '../auth/AuthContext';
 import { openBriefForToday } from '../utils/dailyBrief';
 import DailyBriefDialog from './DailyBriefDialog';
@@ -48,6 +48,7 @@ export default function PushBanner() {
   const [loaded, setLoaded] = useState(false);
   const [pushOn, setPushOn] = useState(true); // assume on until checked (hide prompt)
   const [promptDismissed, setPromptDismissed] = useState(() => localStorage.getItem('pushPromptDismissed') === '1');
+  const [pushReady, setPushReady] = useState(false);
   const [msg, setMsg] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
@@ -80,6 +81,7 @@ export default function PushBanner() {
     load();
     if (pushSupported()) isPushEnabled().then(v => setPushOn(v));
     else setPushOn(true); // unsupported → don't nag
+    serverPushReady().then(setPushReady);
     const t = setInterval(load, 60000);
     // The other half of the pair in the logs: this poller 401'd in lockstep with the bell's,
     // because both were only ever stopped by a navigation that a guard could hold (2026-10-08).
@@ -171,7 +173,9 @@ export default function PushBanner() {
 
   const dismissPrompt = () => { setPromptDismissed(true); localStorage.setItem('pushPromptDismissed', '1'); };
 
-  const showPrompt = pushSupported() && !pushOn && !promptDismissed;
+  // `pushReady` as well as `pushSupported`: the server needs a VAPID key to send anything, and
+  // without one this prompt invited everybody to enable a feature that could not work. See push.ts.
+  const showPrompt = pushSupported() && pushReady && !pushOn && !promptDismissed;
 
   // The brief is rendered even when the banner itself has nothing left to show, so clearing the
   // last item from the banner underneath cannot yank the dialog off the screen mid-read.
