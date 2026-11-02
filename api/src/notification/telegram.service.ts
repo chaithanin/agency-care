@@ -30,7 +30,23 @@ export class TelegramService implements OnModuleInit {
 
   // ตั้ง webhook อัตโนมัติตอนบูต (ถ้ามี token + APP_URL)
   async onModuleInit() {
-    if (!this.enabled) return;
+  /**
+   * Say so at boot when this channel cannot send.
+   *
+   * The `channel_messaging` master switch is `defaultOn: true` and the Notification Center
+   * describes it as "Messages to staff who linked Telegram, WhatsApp or WeCom" — but TELEGRAM_BOT_TOKEN
+   * is not in deploy.ps1's `$ENV_VARS`, which is the whole production environment because
+   * `--set-env-vars` replaces the set. So the switch reads ON while `enabled` is false and every
+   * send returns `false` without a word: the only lines this service has ever logged are failures
+   * of real API calls, which cannot happen when there is no credential to call with.
+   *
+   * One line, mirroring `PushService`'s `Web Push disabled — VAPID keys not set`, which is the
+   * precedent in this codebase and the reason the VAPID gap was findable at all.
+   */
+    if (!this.enabled) {
+      this.logger.warn('Telegram disabled — TELEGRAM_BOT_TOKEN not set');
+      return;
+    }
     const appUrl = this.config.get<string>('APP_URL') ?? 'https://agency-care-1027220843311.asia-east2.run.app';
     const secret = this.config.get<string>('TELEGRAM_WEBHOOK_SECRET') ?? '';
     const url = `${appUrl.replace(/\/$/, '')}/api/telegram/webhook`;

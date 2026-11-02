@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 
@@ -8,11 +8,28 @@ import { NotificationGate } from '../notification-gate/notification-gate.service
  * push ด้วย userid ได้เลย ไม่ติดกำหนดหน้าต่างเวลา (ต่างจาก WhatsApp)
  */
 @Injectable()
-export class WeComService {
+export class WeComService implements OnModuleInit {
   private readonly logger = new Logger(WeComService.name);
   private tokenCache: { token: string; expiresAt: number } | null = null;
 
   constructor(private config: ConfigService, @Optional() private gate?: NotificationGate) {}
+
+  /**
+   * Say so at boot when this channel cannot send.
+   *
+   * The `channel_messaging` master switch is `defaultOn: true` and the Notification Center
+   * describes it as "Messages to staff who linked Telegram, WhatsApp or WeCom" — but WECOM_CORP_ID, WECOM_CORP_SECRET and WECOM_AGENT_ID
+   * are not in deploy.ps1's `$ENV_VARS`, which is the whole production environment because
+   * `--set-env-vars` replaces the set. So the switch reads ON while `enabled` is false and every
+   * send returns `false` without a word: the only lines this service has ever logged are failures
+   * of real API calls, which cannot happen when there is no credential to call with.
+   *
+   * One line, mirroring `PushService`'s `Web Push disabled — VAPID keys not set`, which is the
+   * precedent in this codebase and the reason the VAPID gap was findable at all.
+   */
+  onModuleInit(): void {
+    if (!this.enabled) this.logger.warn('WeCom disabled — WECOM_CORP_ID, WECOM_CORP_SECRET and WECOM_AGENT_ID not set');
+  }
 
   get corpId(): string { return this.config.get<string>('WECOM_CORP_ID') ?? ''; }
   get corpSecret(): string { return this.config.get<string>('WECOM_CORP_SECRET') ?? ''; }
