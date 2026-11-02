@@ -4,9 +4,9 @@ set -e
 # Add connection_limit=1 to DATABASE_URL. Each Cloud Run instance uses at most 1 DB connection.
 #
 # This said "for Neon free tier". It is not Neon: the database is Cloud SQL `agency-care-db`,
-# POSTGRES_16, db-g1-small, ZONAL. See api/src/prisma/prisma.service.ts buildUrl() for what that
-# stale premise has been costing - about 100 pool-timeout and connection failures in thirty days -
-# and why the 1 is being left alone until the owner decides.
+# POSTGRES_16, db-g1-small, ZONAL. See api/src/prisma/prisma.service.ts buildUrl() for the measured
+# cost - 23 pool timeouts and 183 unreachable-server failures in thirty days, all in background jobs
+# and all retried - and why the 1 is being left alone until the owner decides.
 if echo "$DATABASE_URL" | grep -qF '?'; then
   export DATABASE_URL="${DATABASE_URL}&connection_limit=1&pool_timeout=15"
 else
