@@ -166,9 +166,13 @@ beforeEach(() => { outbox = { emit: jest.fn().mockResolvedValue(1) }; });
 const visibility = new WorkVisibilityService({
   employee: {
     findUnique: async ({ where }: { where: { userId: string } }) =>
-      (where.userId === 'c1' ? { id: 'e-c1', teamId: 'team-a' } : { id: 'e-x', teamId: null }),
+      (where.userId === 'c1'
+        ? { id: 'e-c1', teamId: 'team-a', position: 'closer' }
+        : { id: 'e-x', teamId: null, position: 'sales' }),
     findMany: async () => [{ userId: 's9' }, { userId: 'c1' }],
   },
+  // Team.leaderId — the team somebody LEADS, which teamScope unions with the one they belong to.
+  team: { findMany: async () => [] },
 } as never);
 const svc = (m: any) => new GalleryAppointmentService(m, audit, realtime, outbox as never, visibility as never);
 
