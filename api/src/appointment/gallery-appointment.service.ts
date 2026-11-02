@@ -5,6 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertInternal } from '../common/deal-visibility';
+import { WorkVisibilityService } from '../common/work-visibility';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import {
   Message, alarmDue, alarmMessage, alarmRecipients, arrivedMessage, assignedMessage, cancelledMessage,
@@ -69,6 +70,7 @@ export class GalleryAppointmentService {
     private audit: AuditService,
     private realtime: RealtimeGateway,
     private outbox: OutboxService,
+    private visibility: WorkVisibilityService,
   ) {}
 
   /**
@@ -443,7 +445,10 @@ export class GalleryAppointmentService {
    */
   async myDay(user: RequestUser, saleId?: string) {
     assertInternal(user, 'Appointments');
-    const who = saleId && ['manager', 'admin', 'super_admin'].includes(user.role) ? saleId : user.id;
+    // The same rule as /scheduling/my-day, which this list sits on the same page as. Two copies of
+    // the gate on one screen is how a closer would come to see a colleague's visits beside their own
+    // appointments. See common/work-visibility.ts.
+    const { userId: who } = await this.visibility.resolveTarget(user, saleId);
     const today = bangkokDate();
     const rows = await this.prisma.appointment.findMany({
       where: {

@@ -5,7 +5,7 @@ import { UserService } from './user.service';
 import { CreateUserDto, ResetPasswordDto, UpdateUserDto } from './dto/user.dto';
 import { Roles } from '../auth/guards';
 import { StorageService } from '../storage/storage.service';
-import { CurrentUser } from '../common/current-user.decorator';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 // จัดการผู้ใช้ — เฉพาะ admin
 @Roles('admin')
@@ -42,8 +42,15 @@ export class UserController {
    */
   @Get('options')
   @Roles()
-  options(@Query('role') role?: string) {
-    return this.service.options(role);
+  options(
+    @CurrentUser() user: RequestUser,
+    @Query('role') role?: string,
+    @Query('viewable') viewable?: string,
+  ) {
+    // `?viewable=true` narrows to the people this caller may actually open (common/work-visibility.ts).
+    // Opt-in, not the default: the other pickers here choose an assignee or a filter rather than
+    // somebody to look at, and narrowing those would take options away that nobody asked to remove.
+    return this.service.options(role, viewable === 'true' ? user : undefined);
   }
 
   // อัปโหลดรูปโปรไฟล์ → เก็บใน GCS (public) แล้วคืน url (ใช้ตอนสร้าง/แก้ user)

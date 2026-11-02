@@ -8,7 +8,10 @@ import { SchedulingService } from '../../src/scheduling/scheduling.service';
  */
 
 function make(prisma: any): SchedulingService {
-  return new SchedulingService(prisma, {} as any);
+  // This test looks at one person's own day, so the shared "whose work may I see" rule resolves to
+  // the caller — the same answer it gives a plain salesperson. See common/work-visibility.ts.
+  const visibility = { resolveTarget: async (u: { id: string }) => ({ userId: u.id }) } as any;
+  return new SchedulingService(prisma, {} as any, visibility);
 }
 
 const agency = (name: string) => ({ name, zone: null, latitude: null, longitude: null, phone: null });

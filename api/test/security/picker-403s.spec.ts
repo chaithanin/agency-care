@@ -79,7 +79,8 @@ describe('the endpoint stays open and stays narrow', () => {
 
   it('options still selects id and name ONLY -- role must not become readable', () => {
     const svc = SRC('user', 'user.service.ts');
-    const block = /options\(role\?: string\)[\s\S]*?\n  }/.exec(svc)?.[0] ?? '';
+    // `async options(role?, viewableBy?)` since 2026-11-02 — match the name, not the signature.
+    const block = /^  (?:async )?options\([\s\S]*?\n  }/m.exec(svc)?.[0] ?? '';
     expect(block).toContain('select: { id: true, name: true }');
     expect(block).not.toContain('role: true');
     expect(block).toContain('isActive: true');

@@ -59,6 +59,12 @@ interface MyDay {
   officeVisits: OfficeVisitTask[];
   month: { assigned: number; visitTarget: number; visitDone: number; newAgencyTarget: number };
   error?: string;
+  /**
+   * Set when the chosen salesperson was refused. The day shown is then YOUR OWN, so this has to be
+   * said out loud: a colleague's name in the box above your own numbers reads as their day, and
+   * silently answering the wrong question is worse than refusing the question.
+   */
+  refusedReason?: string;
 }
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -79,7 +85,10 @@ function Stat({ label, value, target, onClick }: { label: string; value: number;
 export default function MyDayPage() {
   const { t } = useT();
   const { user } = useAuth();
-  const isManager = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
+  // Who may look at somebody else's day. A closer leads a team and sees it; manager and above see
+  // everyone (owner, 2026-11-02). The server decides for real — see api common/work-visibility.ts —
+  // this only decides whether to draw the picker.
+  const canViewOthers = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.role ?? '');
   const [from, setFrom] = useState(dayShift(0)); // default: today
   const [to, setTo] = useState(dayShift(0));     // default: today
   const [saleId, setSaleId] = useState<UserOpt | null>(null); // manager-only: view a staff member's day
@@ -90,14 +99,17 @@ export default function MyDayPage() {
   const nav = useNavigate();
 
   useEffect(() => {
-    if (!isManager) return;
-    // `/users` is admin-only; this page is gated on the client's `isManager`, which includes
+    if (!canViewOthers) return;
+    // `/users` is admin-only; this page is gated on the client's own role check, which includes
     // roles that are not admin — 8 refusals in the logs. `options` is the names-only picker list
     // every signed-in user may call (2026-10-08).
-    api.get<UserOpt[]>('/users/options')
+    //
+    // `viewable=true` asks for only the people this account may actually open, so a closer is
+    // offered their own team instead of names the server would refuse (2026-11-02).
+    api.get<UserOpt[]>('/users/options', { params: { viewable: true } })
       .then((r) => setUserOpts(Array.isArray(r.data) ? r.data : []))
       .catch(() => {});
-  }, [isManager]);
+  }, [canViewOthers]);
 
   const load = () => {
     setLoadError(null);
@@ -150,7 +162,7 @@ export default function MyDayPage() {
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-          {isManager && (
+          {canViewOthers && (
             <Autocomplete
               options={userOpts}
               value={saleId}
@@ -165,6 +177,13 @@ export default function MyDayPage() {
           <TextField type="date" size="small" label="To" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
         </Stack>
       </Stack>
+
+      {/* The picked salesperson was refused — this is your own day, and it must not look like theirs. */}
+      {data.refusedReason && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {data.refusedReason} — showing your own day instead.
+        </Alert>
+      )}
 
       <Grid container spacing={1.5} mb={2}>
         <Grid item xs={4}><Stat label={t('my.visitMonth')} value={data.month.visitDone} target={data.month.visitTarget} onClick={() => { const n = new Date(); const f = iso(new Date(n.getFullYear(), n.getMonth(), 1)); const to = iso(new Date(n.getFullYear(), n.getMonth() + 1, 0)); nav(`/my-visits?from=${f}&to=${to}`); }} /></Grid>
