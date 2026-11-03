@@ -26,6 +26,7 @@ import {
   daysBetween, GLOSSARY, inRange, int, leadTotals, leadsByPlatform, leadsByProject, pct,
   priorRange, rangeFor, summarySentence, thb, thb2, totals,
 } from '../utils/marketingReport';
+import { motionProps } from '../components/ui/chartMotion';
 
 /**
  * Marketing Report — Meta ad spend and the enquiries it bought (owner, 2026-10-27).
@@ -403,7 +404,7 @@ export default function MarketingReportPage() {
                   formatter={(v) => (typeof v === 'number' ? thb2(v) : '—')}
                   labelFormatter={(d) => formatDate(String(d))}
                 />
-                <Line type="monotone" dataKey="cpr" name="Cost per result" stroke={theme.palette.primary.main} strokeWidth={2} dot={false} connectNulls />
+                <Line {...motionProps(0)} type="monotone" dataKey="cpr" name="Cost per result" stroke={theme.palette.primary.main} strokeWidth={2} dot={false} connectNulls />
               </LineChart>
             ) : (
               <BarChart data={view.daily} margin={{ top: 4, right: 8, bottom: 4, left: 8 }}>
@@ -419,7 +420,7 @@ export default function MarketingReportPage() {
                 />
                 {metric === 'spend'
                   ? view.accounts.map((a) => (
-                    <Bar key={a.key} dataKey={`byAccount.${a.key}`} name={a.label} stackId="s" fill={a.color} />
+                    <Bar {...motionProps(1)} key={a.key} dataKey={`byAccount.${a.key}`} name={a.label} stackId="s" fill={a.color} />
                   ))
                   : <Bar dataKey="results" name="Results" fill={theme.palette.primary.main} />}
               </BarChart>

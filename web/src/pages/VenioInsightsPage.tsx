@@ -15,6 +15,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
+import { CROSSHAIR, motionProps } from '../components/ui/chartMotion';
 
 interface Deal { no: string; name: string; value: number; customerName: string; stage: string; expectedCloseDate: string | null; probability: number; }
 interface Expense { no: string; name: string; subject: string; transactionDate: string | null; total: number; status: string; }
@@ -144,8 +145,8 @@ export default function VenioInsightsPage() {
                     <CartesianGrid strokeDasharray="3 3" stroke="#EEF3F8" vertical={false} />
                     <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#7B8794' }} />
                     <YAxis tickFormatter={(v) => bahtM(v)} tick={{ fontSize: 11, fill: '#7B8794' }} width={60} />
-                    <Tooltip formatter={(v: any) => baht(Number(v) || 0)} />
-                    <Bar dataKey="value" fill="#1E88E5" radius={[6, 6, 0, 0]} />
+                    <Tooltip cursor={CROSSHAIR} formatter={(v: any) => baht(Number(v) || 0)} />
+                    <Bar {...motionProps(0)} dataKey="value" fill="#1E88E5" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </Panel>
@@ -157,7 +158,7 @@ export default function VenioInsightsPage() {
                 ) : (
                   <ResponsiveContainer width="100%" height={280}>
                     <PieChart>
-                      <Pie data={expenseByStatus} dataKey="value" nameKey="name" innerRadius={55} outerRadius={90} paddingAngle={2}>
+                      <Pie {...motionProps(0)} data={expenseByStatus} dataKey="value" nameKey="name" innerRadius={55} outerRadius={90} paddingAngle={2}>
                         {expenseByStatus.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
                       </Pie>
                       <Tooltip formatter={(v: any) => baht(Number(v) || 0)} />
