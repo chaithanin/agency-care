@@ -36,9 +36,21 @@ export const GLASS = {
     text: '#13171a',
     muted: '#4b524e',
     faint: '#575e59',
-    /** Lime is the highlight; `accentText` is the one that passes contrast as TEXT. */
+    /**
+     * Lime is the reference's highlight, kept here but NO LONGER WIRED TO THE PALETTE.
+     * The owner asked for the blue back as the main colour (3 Nov 2026), and `secondary` is on 26
+     * chips and buttons — leaving those lime beside a blue primary reads as two palettes rather
+     * than one. Use it deliberately or not at all; `accentText` is the shade that carries text.
+     */
     accent: '#c4ef4f',
     accentText: '#3f6410',
+    /** The app's own blue, restored exactly as it was before the glass change. */
+    blue: '#1E88E5',
+    blueLight: '#42A5F5',
+    blueDark: '#1565C0',
+    /** The soft tint the selected nav item has always used. */
+    blueSoft: '#E7F1FB',
+    blueSoftText: '#1565C0',
     sky: '#5aa6ec',
     coral: '#f27d5f',
     ink: '#13171a',
@@ -64,6 +76,11 @@ export const GLASS = {
     faint: '#9ca29c',
     accent: '#c4ef4f',
     accentText: '#cdf06a',
+    blue: '#3B82F6',
+    blueLight: '#60A5FA',
+    blueDark: '#1E40AF',
+    blueSoft: '#1e293b',
+    blueSoftText: '#93c5fd',
     sky: '#8cc4ff',
     coral: '#ff9a7c',
     ink: '#f2f4f0',
