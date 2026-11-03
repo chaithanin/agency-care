@@ -17,6 +17,11 @@ import { toast } from '../components/toast';
 import DashboardAppointments from '../components/DashboardAppointments';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
+import CountUp from '../components/ui/CountUp';
+
+/** How the counting numbers on this page read. They take the raw value, not a formatted string. */
+const int = (n: number) => Math.round(n).toLocaleString('en-US');
+const pct = (n: number) => `${Math.round(n)}%`;
 
 interface OvSeller {
   id: string; name: string; code: string; position: string;
@@ -191,7 +196,9 @@ export default function DashboardPage() {
               <Card variant="outlined" onClick={openNewLeads} sx={{ borderTop: '3px solid #4F46E5', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
                 <CardContent sx={{ py: 1.75 }}>
                   <Typography variant="caption" color="text.secondary">New Lead Registered</Typography>
-                  <Typography variant="h4" fontWeight={800} sx={{ color: '#4F46E5', lineHeight: 1.1 }}>{nl?.total ?? 0}</Typography>
+                  <Typography variant="h4" fontWeight={800} sx={{ color: '#4F46E5', lineHeight: 1.1 }}>
+                    <CountUp value={nl?.total ?? 0} format={int} index={0} />
+                  </Typography>
                   <Typography variant="caption" color="text.disabled" sx={{ fontSize: 10 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography>
                   <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center' }}>
                     {breakdown.map(([lab, n], i) => (
@@ -213,7 +220,9 @@ export default function DashboardPage() {
               <Card variant="outlined" onClick={openHolding} sx={{ borderTop: '3px solid #f59e0b', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
                 <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
                   <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
-                  <Typography variant="h4" fontWeight={800} sx={{ color: '#f59e0b', lineHeight: 1.1 }}>{ov.holdings}</Typography>
+                  <Typography variant="h4" fontWeight={800} sx={{ color: '#f59e0b', lineHeight: 1.1 }}>
+                    <CountUp value={ov.holdings} format={int} index={1} />
+                  </Typography>
                   <Typography variant="caption" color="text.secondary">Holding</Typography>
                   <Typography variant="caption" color="text.disabled" display="block" sx={{ fontSize: 10 }}>deals in the Holding stage now</Typography>
                 </CardContent>
@@ -223,7 +232,9 @@ export default function DashboardPage() {
               <Card variant="outlined" onClick={() => setActDrill(true)} sx={{ borderTop: '3px solid #16a34a', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
                 <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
                   <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
-                  <Typography variant="h4" fontWeight={800} sx={{ color: '#16a34a', lineHeight: 1.1 }}>{ov.activity.total}</Typography>
+                  <Typography variant="h4" fontWeight={800} sx={{ color: '#16a34a', lineHeight: 1.1 }}>
+                    <CountUp value={ov.activity.total} format={int} index={2} />
+                  </Typography>
                   <Typography variant="caption" color="text.secondary">Total Salespeople Activity Today</Typography>
                   <Typography variant="caption" color="text.disabled" display="block" sx={{ fontSize: 10 }}>visit agency + call/text + office visit</Typography>
                 </CardContent>
@@ -246,7 +257,7 @@ export default function DashboardPage() {
                   ['Total Users', dpc.totalUsers, '#6366f1', 'total'],
                   ['Salespeople who meet planning target', dpc.meetingTarget, '#22c55e', 'meeting'],
                   ['Salespeople who don\'t meet planning target', dpc.belowTarget, dpc.belowTarget ? '#ef4444' : '#94a3b8', 'below'],
-                ] as [string, number, string, string][]).map(([label, val, color, kind]) => (
+                ] as [string, number, string, string][]).map(([label, val, color, kind], i) => (
                   <Grid item xs={4} key={label}>
                     <Card variant="outlined" sx={{ borderTop: `3px solid ${color}`, cursor: 'pointer', '&:hover': { boxShadow: 3 } }}
                       onClick={() => {
@@ -254,7 +265,9 @@ export default function DashboardPage() {
                         setCompDrill({ title: label, rows, showMet: kind === 'total' });
                       }}>
                       <CardContent sx={{ py: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
-                        <Typography variant="h5" fontWeight={800} sx={{ color }}>{val}</Typography>
+                        <Typography variant="h5" fontWeight={800} sx={{ color }}>
+                          <CountUp value={val} format={int} index={i} />
+                        </Typography>
                         <Typography variant="caption" color="text.secondary">{label}</Typography>
                       </CardContent>
                     </Card>
@@ -278,28 +291,39 @@ export default function DashboardPage() {
                   <CardContent sx={{ py: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
                     <Stack direction="row" divider={<Divider orientation="vertical" flexItem />} spacing={1.5} justifyContent="center">
                       <Box>
-                        <Typography variant="h5" fontWeight={800} sx={{ color: '#0891b2' }}>{ov.totals.assignedAgencies}</Typography>
+                        <Typography variant="h5" fontWeight={800} sx={{ color: '#0891b2' }}>
+                          <CountUp value={ov.totals.assignedAgencies} format={int} />
+                        </Typography>
                         <Typography variant="caption" color="text.secondary" display="block" sx={{ fontSize: 10.5, lineHeight: 1.2 }}>Total Assigned<br />Agencies</Typography>
                       </Box>
                       <Box>
-                        <Typography variant="h5" fontWeight={800} sx={{ color: '#0e7490' }}>{ov.totals.activeAgencies}</Typography>
+                        <Typography variant="h5" fontWeight={800} sx={{ color: '#0e7490' }}>
+                          <CountUp value={ov.totals.activeAgencies} format={int} index={1} />
+                        </Typography>
                         <Typography variant="caption" color="text.secondary" display="block" sx={{ fontSize: 10.5, lineHeight: 1.2 }}>Total Active<br />Agencies</Typography>
                       </Box>
                     </Stack>
                   </CardContent>
                 </Card>
               </Grid>
+              {/*
+                `val` is the raw number and `fmt` says how it reads. The last tile used to be the
+                string `${completionPct}%`, which a counter cannot interpolate — a pre-formatted
+                string is exactly what stopped these tiles animating elsewhere.
+              */}
               {([
-                ['Planned', ov.weekPlan.planned, '#475569', 'All plans this week', 'planned'],
-                ['Visited Successfully', ov.weekPlan.visitedSuccessfully, '#16a34a', 'Completed successfully', 'visited'],
-                ['Unable to Complete Visit / Call', ov.weekPlan.unableToComplete, '#dc2626', 'Cancelled / couldn’t complete', 'unable'],
-                ['Plan Completion', `${ov.weekPlan.completionPct}%`, '#7c3aed', `${ov.weekPlan.completionPct}% of planned executed`, ''],
-              ] as [string, number | string, string, string, string][]).map(([label, val, color, sub, bucket]) => (
+                ['Planned', ov.weekPlan.planned, '#475569', 'All plans this week', 'planned', int],
+                ['Visited Successfully', ov.weekPlan.visitedSuccessfully, '#16a34a', 'Completed successfully', 'visited', int],
+                ['Unable to Complete Visit / Call', ov.weekPlan.unableToComplete, '#dc2626', 'Cancelled / couldn’t complete', 'unable', int],
+                ['Plan Completion', ov.weekPlan.completionPct, '#7c3aed', `${ov.weekPlan.completionPct}% of planned executed`, '', pct],
+              ] as [string, number, string, string, string, (n: number) => string][]).map(([label, val, color, sub, bucket, fmt], i) => (
                 <Grid item xs={6} sm={2.4} key={label}>
                   <Card variant="outlined" sx={{ borderTop: `3px solid ${color}`, height: '100%', cursor: bucket ? 'pointer' : 'default', '&:hover': bucket ? { boxShadow: 3 } : undefined }}
                     onClick={bucket ? () => openPlanDrill(bucket, label) : undefined}>
                     <CardContent sx={{ py: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
-                      <Typography variant="h5" fontWeight={800} sx={{ color }}>{val}</Typography>
+                      <Typography variant="h5" fontWeight={800} sx={{ color }}>
+                        <CountUp value={val} format={fmt} index={i} />
+                      </Typography>
                       <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
                       <Typography variant="caption" color="text.disabled" sx={{ fontSize: 10 }}>{sub}</Typography>
                     </CardContent>

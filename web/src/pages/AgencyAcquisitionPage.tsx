@@ -24,10 +24,10 @@ import { formatDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
 import { businessToday } from '../utils/today';
 import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTip,
+  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ReTip,
   FunnelChart, Funnel, LabelList, ResponsiveContainer,
 } from 'recharts';
-import { motionProps } from '../components/ui/chartMotion';
+import { activeDot, AreaGradient, CROSSHAIR, motionProps } from '../components/ui/chartMotion';
 
 // ── Types ────────────────────────────────────────────────────
 interface Lead {
@@ -456,13 +456,24 @@ function DashboardView({ dash }: { dash: DashData | null }) {
             <CardContent>
               <Typography fontWeight={700} mb={1}>New Leads per Month</Typography>
               <ResponsiveContainer width="100%" height={260}>
-                <BarChart data={monthlyArr} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                {/* Months are continuous, so this is an area. The funnel below is not. */}
+                <AreaChart data={monthlyArr} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                  <AreaGradient id="acq-monthly" color="#1565c0" />
                   <CartesianGrid strokeDasharray="3 3" vertical={false} />
                   <XAxis dataKey="month" tick={{ fontSize: 11 }} />
                   <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                  <ReTip />
-                  <Bar {...motionProps(0)} dataKey="count" name="Lead" fill="#1565c0" radius={[4, 4, 0, 0]} />
-                </BarChart>
+                  <ReTip cursor={CROSSHAIR} />
+                  <Area
+                    {...motionProps(0)}
+                    type="monotone"
+                    dataKey="count"
+                    name="Lead"
+                    stroke="#1565c0"
+                    strokeWidth={2}
+                    fill="url(#acq-monthly)"
+                    activeDot={activeDot('#1565c0')}
+                  />
+                </AreaChart>
               </ResponsiveContainer>
             </CardContent>
           </Card>

@@ -52,6 +52,11 @@ import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoney } from '../utils/format';
 import { toast } from '../components/toast';
 import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
+import CountUp from '../components/ui/CountUp';
+import { Donut } from '../components/ui/chartMotion';
+import { useTheme as useMuiTheme } from '@mui/material/styles';
+
+const kpiInt = (n: number) => Math.round(n).toLocaleString('en-US');
 
 /** "Sep 2026" for a YYYY-MM period. */
 const periodLabel = (p: string) => formatDate(`${p}-01T00:00:00`, { month: 'short', year: 'numeric' });
@@ -570,6 +575,9 @@ function OrgSummarySection({ org, prevOrg, comparedLabel }: {
 export default function KpiPage() {
   const { t } = useT();
   const { user } = useAuth();
+  // The ring reads its colours from the palette, so it follows light/dark with everything else
+  // instead of carrying its own hex values.
+  const theme = useMuiTheme();
   const pdfRef = useRef<HTMLDivElement>(null);
 
   const periods = buildPeriods();
@@ -729,15 +737,26 @@ export default function KpiPage() {
                       <Typography variant="caption" color="text.secondary">
                         {t('kpi.completion')}
                       </Typography>
-                      <Typography variant="h5" fontWeight={700}>
-                        {myKpi.completionRate ?? 0}%
-                      </Typography>
-                      <LinearProgress
-                        variant="determinate"
-                        value={Math.min(myKpi.completionRate ?? 0, 100)}
-                        color={progressColor(myKpi.completionRate ?? 0)}
-                        sx={{ mt: 1, height: 8, borderRadius: 1 }}
-                      />
+                      {/*
+                        A ring rather than a bar — the same number and the same cap at 100%, in the
+                        shape the reference uses for progress against a target. The figure sits in
+                        the middle of it, which is the point: the number and the proportion are one
+                        object instead of two things to read in sequence.
+                      */}
+                      <Box sx={{ display: 'flex', justifyContent: 'center', mt: 0.5 }}>
+                        <Donut
+                          value={Math.min(myKpi.completionRate ?? 0, 100)}
+                          max={100}
+                          size={132}
+                          thickness={13}
+                          color={theme.palette[progressColor(myKpi.completionRate ?? 0)].main}
+                          track={theme.palette.action.disabledBackground}
+                        >
+                          <Typography variant="h5" fontWeight={700}>
+                            <CountUp value={myKpi.completionRate ?? 0} format={(n) => `${Math.round(n)}%`} />
+                          </Typography>
+                        </Donut>
+                      </Box>
                     </CardContent>
                   </Card>
                 </Grid>
@@ -748,7 +767,7 @@ export default function KpiPage() {
                         {t('kpi.newAgencyLabel')}
                       </Typography>
                       <Typography variant="h5" fontWeight={700}>
-                        {myKpi.newAgencies ?? 0}
+                        <CountUp value={myKpi.newAgencies ?? 0} format={kpiInt} index={1} />
                       </Typography>
                     </CardContent>
                   </Card>
@@ -760,7 +779,7 @@ export default function KpiPage() {
                         {t('kpi.teamSize')}
                       </Typography>
                       <Typography variant="h5" fontWeight={700}>
-                        {myKpi.teamSize ?? 0}
+                        <CountUp value={myKpi.teamSize ?? 0} format={kpiInt} index={2} />
                       </Typography>
                     </CardContent>
                   </Card>

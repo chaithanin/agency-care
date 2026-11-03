@@ -9,7 +9,7 @@ import { Add, Refresh, CheckCircle, Cancel, Receipt, Clear } from '@mui/icons-ma
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import HistoryIcon from '@mui/icons-material/History';
 import SendIcon from '@mui/icons-material/Send';
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Cell } from 'recharts';
+import { ResponsiveContainer, BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Cell } from 'recharts';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
@@ -20,7 +20,7 @@ import { toast } from '../components/toast';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import Attachments from '../components/Attachments';
-import { motionProps } from '../components/ui/chartMotion';
+import { activeDot, AreaGradient, CROSSHAIR, motionProps } from '../components/ui/chartMotion';
 
 const CATEGORIES = ['fuel','food','accommodation','other'];
 const CAT_LABELS: Record<string,string> = { fuel:'Fuel', food:'Food', accommodation:'Accommodation', other:'Other' };
@@ -328,14 +328,28 @@ export default function ExpensePage() {
           <Grid item xs={12} md={7}>
             <Paper sx={{ p: 2 }}>
               <Typography fontWeight={700} mb={1}>Monthly Expenses</Typography>
+              {/*
+                An area rather than bars, because months are continuous: the line between March and
+                April means something, and bars deny it. The same reason this is NOT done to the
+                per-seller charts, where the gap between two people means nothing at all.
+              */}
               <ResponsiveContainer width="100%" height={240}>
-                <BarChart data={monthlyData} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EEF3F8" />
+                <AreaChart data={monthlyData} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
+                  <AreaGradient id="exp-monthly" color="#4F46E5" />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
                   <XAxis dataKey="month" tick={{ fontSize: 11 }} />
                   <YAxis tickFormatter={(v) => `THB ${(v / 1000).toFixed(0)}k`} tick={{ fontSize: 11 }} width={50} />
-                  <ReTooltip formatter={(v: any) => `THB ${Number(v).toLocaleString()}`} />
-                  <Bar {...motionProps(0)} dataKey="amount" fill="#4F46E5" radius={[4, 4, 0, 0]} />
-                </BarChart>
+                  <ReTooltip cursor={CROSSHAIR} formatter={(v: any) => `THB ${Number(v).toLocaleString()}`} />
+                  <Area
+                    {...motionProps(0)}
+                    type="monotone"
+                    dataKey="amount"
+                    stroke="#4F46E5"
+                    strokeWidth={2}
+                    fill="url(#exp-monthly)"
+                    activeDot={activeDot('#4F46E5')}
+                  />
+                </AreaChart>
               </ResponsiveContainer>
             </Paper>
           </Grid>
