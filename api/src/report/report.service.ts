@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ReadTally } from '../common/partial-read';
 import { RequestUser } from '../common/current-user.decorator';
 import { endOfDayExclusive } from '../common/day-range';
+import { AGENCY_FILES_OMIT } from '../common/agency-bulk-omit';
 import {
   physicalVisitWhere, isPhysicalVisitDone, isCallTextDone, isVisitAgencyDone, CALL_TEXT_TEMPLATE,
 } from '../common/reporting-metrics';
@@ -687,6 +688,9 @@ export class ReportService {
   async agencyActivity(from: string, to: string, employeeId?: string) {
     const agencies = await this.prisma.agency.findMany({
       where: employeeId ? { assignments: { some: { employeeId } } } : {},
+      // `profileData` stays: nine columns of this report are built out of it, below. Only the file
+      // and photo lists go — AGENCY_FILES_OMIT, not AGENCY_BULK_OMIT.
+      omit: AGENCY_FILES_OMIT,
       include: {
         assignments: {
           include: { employee: { select: { name: true, code: true } } },

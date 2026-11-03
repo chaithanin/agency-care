@@ -7,6 +7,7 @@ import { PrService } from '../pr/pr.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
 import { CatchCron } from '../common/catch-cron';
+import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
 import {
   NUDGE_CRON, graceDays, incompleteDays, missingDealFields, nudgeBody, nudgeDue,
 } from '../deals/deal-completeness';
@@ -262,6 +263,7 @@ export class ReminderService {
       const to = new Date(from.getTime() + MS);
       const agencies = await this.prisma.agency.findMany({
         where: { agreementActive: true, agreementExpiry: { gte: from, lt: to } },
+        omit: AGENCY_BULK_OMIT,
         include: { assignments: { where: { isActive: true }, include: { employee: { select: { id: true, name: true, userId: true } } } } },
       });
       let unassigned = 0;
@@ -354,6 +356,7 @@ export class ReminderService {
         lastVisitAt: { lt: cutoff },
         assignments: { some: { isActive: true } },
       },
+      omit: AGENCY_BULK_OMIT,
       include: {
         assignments: {
           where: { isActive: true },
@@ -397,6 +400,7 @@ export class ReminderService {
           },
         },
       },
+      omit: AGENCY_BULK_OMIT,
       include: {
         assignments: {
           where: { isActive: true },

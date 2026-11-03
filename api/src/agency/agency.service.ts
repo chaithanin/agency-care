@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { WorkVisibilityService } from '../common/work-visibility';
+import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -165,6 +166,8 @@ export class AgencyService {
       where,
       orderBy: { code: 'asc' },
       ...(take ? { take } : {}),
+      // The three wide columns leave the SELECT list, not just the response — common/agency-bulk-omit.ts
+      omit: AGENCY_BULK_OMIT,
       include: {
         assignments: {
           where: { isActive: true },
@@ -219,61 +222,20 @@ export class AgencyService {
         totalBonus,
         visitPlans: undefined,
         /**
-         * The three heaviest columns, left out of the LIST (2026-10-07).
+         * `profileData`, `agreementFiles` and `photos` used to be deleted here, one `undefined`
+         * each. They are now dropped by the `omit` on the query above, so there is nothing left to
+         * delete — the response is byte-for-byte what it was, and Postgres no longer reads them.
+         * The reasoning and the measurements are in common/agency-bulk-omit.ts.
          *
-         * Measured, not guessed: this endpoint answers with about 5 MB — `responseSize` averaged
-         * 4,970 KB across every slow call on three different revisions, and those calls take
-         * 0.7–1.0s while the same endpoint answers a scoped 40 KB list in 0.01s.
+         * The inventory that note asked for was done before the omit went in (2026-11-03). Across
+         * both repositories the three columns are read in exactly two places, neither on a list:
+         * `/agencies/:id` feeds AgencyInfoFormPage, AgencyDocumentsTab and the AddAgencyDialog edit
+         * form, and `report.service.ts` builds nine Agency Activity Report columns out of
+         * `profileData`. `agency-mobile` reads none of them. The detail endpoint is untouched.
          *
-         * ── That fix worked. Its EXPLANATION was wrong (re-measured 2026-10-31) ──
-         *
-         * This note used to end "the time tracks the PAYLOAD, not the query". The payload has since
-         * come down exactly as intended and the time has not moved:
-         *
-         *     responseSize   4,970 KB  ->  262 KB      (19x smaller)
-         *     latency        0.7-1.0s  ->  p50 0.92s, p95 1.08s, max 1.39s  (69 samples in 24h)
-         *
-         * A 19-fold reduction in what goes over the wire changed nothing, so the wire was never the
-         * cost. The same endpoint with `?limit=30` answers 10 KB in 0.04-0.07s, which is 25x faster
-         * for 26x fewer rows — the cost scales with ROWS READ, not bytes sent.
-         *
-         * And these three columns are still read. `undefined` here removes them from the RESPONSE;
-         * the query above is an `include`, so Postgres still reads all 121 Agency columns —
-         * `profileData` is the whole Agency Information Form — and ships ~5 MB to this process over
-         * one Prisma connection, for every one of the ~790 agencies, on every load of the list.
-         *
-         * ── Why the obvious fix is not applied here ──────────────────────────
-         *
-         * `select` only the columns the list needs. Two things make that the owner's call and not a
-         * tidy-up, both checked rather than assumed:
-         *
-         *   · `omit` is not available. The generated client's `AgencyFindManyArgs` offers `select`
-         *     and `include` and no `omit`, and this schema sets no `previewFeatures`. (A probe that
-         *     seemed to show `omit` passing validation proved nothing — `findMany` accepts a bogus
-         *     argument name just as happily until it reaches the database.)
-         *   · a `select` drops a field silently, and there is already a reader outside this
-         *     repository. `agency-mobile/app/(tabs)/agencies.tsx` reads `a.lastVisitAt` — a real
-         *     column, legacy "visited before the system", which nothing in `web/` declares. It
-         *     works today only because `include` returns everything. A select built from the web
-         *     list's own field list would blank that line on every phone, with no test failing
-         *     anywhere and no error logged.
-         *
-         * So it needs a field inventory across both repositories, and the mobile half needs a build
-         * to ship. Written down here so the next person starts from the measurement.
-         *
-         * `Agency` has 121 columns and `include` returns all of them per row. These three are the
-         * bulk — `profileData` is the whole Agency Information Form, and the other two are file and
-         * photo lists — and nothing on the list screens reads any of them. The detail endpoints,
-         * the upload responses and `/agencies/:id` are untouched, which is where the pages that do
-         * need them actually get them.
-         *
-         * Dropped here rather than through `select` because `select` would mean naming 118 fields
-         * and would silently drop the next column someone adds; Prisma 5.20's `omit` is still a
-         * preview feature. `undefined` is how this mapper already removes `visitPlans`.
+         * `visitPlans` stays an `undefined`: it is a relation, included only to date the last
+         * completed visit, and `omit` does not take relations.
          */
-        profileData: undefined,
-        agreementFiles: undefined,
-        photos: undefined,
       };
     });
   }
@@ -1425,10 +1387,13 @@ export class AgencyService {
     if (!key) {
       throw new BadRequestException('GOOGLE_MAPS_API_KEY is not set in .env');
     }
+    // Three fields build the address and one updates the row; a `select` says so, where reading
+    // every column to geocode a name does not.
     const targets = await this.prisma.agency.findMany({
       where: { latitude: null },
       take: limit,
       orderBy: { code: 'asc' },
+      select: { id: true, name: true, zone: true },
     });
 
     let found = 0;

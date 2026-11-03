@@ -11,18 +11,23 @@ import { join } from 'path';
  *   slow calls (>= 0.3s)   responseSize averaged 4,970–4,973 KB   on THREE different revisions
  *   fast calls (< 0.3s)    responseSize averaged 37–49 KB         0.01s
  *
- * The time tracks the PAYLOAD. The 5 MB call took the same 0.7–1.0s before and after the commission
- * `groupBy` I shipped as a performance fix — so the rows I stopped reading were never the
- * bottleneck, and I said so rather than letting the earlier claim stand. (Nor did the response
- * shrink: the old code fetched the commission rows and then dropped them from the output, so only
- * the database ever carried them.)
- *
- * What is actually heavy: `Agency` has 121 columns and Prisma's `include` returns every one of them
+ * What is heavy: `Agency` has 102 scalar columns and Prisma's `include` returns every one of them
  * per row. `profileData` is the entire Agency Information Form, and `agreementFiles` and `photos`
  * are file lists. Nine list consumers were checked, and not one reads any of the three.
  *
- * Dropped in the mapper rather than through `select`, which would mean naming 118 fields and would
- * silently drop whatever column someone adds next; Prisma 5.20's `omit` is still a preview feature.
+ * ── "The time tracks the PAYLOAD" — that sentence was here, and it was wrong ──
+ *
+ * It was re-measured on 31 Oct. Dropping the three from the response did exactly what it was meant
+ * to — 4,970 KB down to 262 KB, nineteen-fold — and the latency did not move: p50 0.92s, p95 1.08s
+ * over 69 samples in 24h. So the wire was never the cost, and the same endpoint with `?limit=30`
+ * answers in 0.04–0.07s, 25x faster for 26x fewer rows. The cost is in rows and columns READ.
+ *
+ * Which is why the three are no longer deleted in the mapper (3 Nov 2026). They are dropped by an
+ * `omit` on the query, so they leave the SELECT list and Postgres stops reading them. The response
+ * is identical — deleting a key and never fetching it serialise the same — and the reasoning,
+ * including why `omit` and not `select`, is in src/common/agency-bulk-omit.ts. The six other bulk
+ * reads of Agency, three of them crons, went the same way; test/common/agency-bulk-omit.spec.ts
+ * holds the guard that keeps the seventh honest.
  */
 
 const SRC = readFileSync(join(__dirname, '..', '..', 'src', 'agency', 'agency.service.ts'), 'utf8');
@@ -36,9 +41,12 @@ describe('what the list leaves out', () => {
     expect(listBody).toContain('ownerNames');
   });
 
-  it('drops the three heavy columns', () => {
+  it('drops the three heavy columns on the QUERY, not afterwards', () => {
+    expect(listBody).toContain('omit: AGENCY_BULK_OMIT');
+    // The old mapper deletions are gone. Keeping both would be two rules for one thing, and a
+    // reader could not tell which of them was doing the work.
     for (const f of ['profileData', 'agreementFiles', 'photos']) {
-      expect(listBody).toContain(`${f}: undefined,`);
+      expect(listBody).not.toContain(`${f}: undefined,`);
     }
   });
 
@@ -104,13 +112,24 @@ describe('nobody reads the dropped fields from the list', () => {
 });
 
 describe('the detail endpoints are untouched', () => {
+  const get = /async get\(id: string[\s\S]*?\n  }/.exec(SRC)?.[0] ?? '';
+
+  it('captured the right method', () => {
+    expect(get).toContain('prisma.agency.findUnique');
+  });
+
   it('get() still returns the whole record', () => {
-    const get = /async get\(id: string[\s\S]*?\n  }/.exec(SRC)?.[0] ?? '';
+    // This is where AgencyInfoFormPage, AgencyDocumentsTab and the AddAgencyDialog edit form get
+    // the form, the files and the photos. An omit here empties all three with nothing logged.
+    expect(get).not.toContain('omit');
     expect(get).not.toContain('profileData: undefined');
   });
 
-  it('only the list mapper drops anything', () => {
-    const drops = (SRC.match(/profileData: undefined/g) ?? []).length;
-    expect(drops).toBe(1);
+  it('the list is the only place in this service that omits', () => {
+    expect((SRC.match(/omit: AGENCY_BULK_OMIT/g) ?? []).length).toBe(1);
+  });
+
+  it('CONTROL — the guard above matches the expression it looks for', () => {
+    expect('      omit: AGENCY_BULK_OMIT,').toContain('omit: AGENCY_BULK_OMIT');
   });
 });
