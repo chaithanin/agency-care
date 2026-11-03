@@ -144,16 +144,25 @@ function Splash() {
 
 export default function App() {
   const { user, loading } = useAuth();
-  if (loading) return <Splash />;
+  /*
+    Every branch is inside AppThemeProvider, including these two.
+    They used not to be, and they were not unthemed — they fell through to the OUTER provider in
+    main.tsx, which carried a dark violet palette nothing else in the app has used for a long time.
+    So a member of staff tapping "Link LINE" from a sage-and-blue app landed on a dark violet page,
+    and the loading spinner before every cold start was violet too.
+  */
+  if (loading) return <AppThemeProvider><Splash /></AppThemeProvider>;
 
   // Public LIFF page (no auth). Accept /line too — the LIFF Endpoint URL is configured as /line,
   // so both paths must resolve to the account-linking page.
   if (['/line-link', '/line'].includes(window.location.pathname)) {
     return (
-      <Routes>
-        <Route path="/line-link" element={<LineLinkPage />} />
-        <Route path="/line" element={<LineLinkPage />} />
-      </Routes>
+      <AppThemeProvider>
+        <Routes>
+          <Route path="/line-link" element={<LineLinkPage />} />
+          <Route path="/line" element={<LineLinkPage />} />
+        </Routes>
+      </AppThemeProvider>
     );
   }
 

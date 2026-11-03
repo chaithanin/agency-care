@@ -2,8 +2,6 @@ import './utils/translatePatch'; // Must be imported first — prevents Google T
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
-import { ThemeProvider, CssBaseline } from '@mui/material';
-import { theme } from './theme';
 import { AuthProvider } from './auth/AuthContext';
 import { I18nProvider } from './i18n';
 import './styles/design-tokens.css';
@@ -14,16 +12,22 @@ import { registerServiceWorker } from './push';
 registerServiceWorker();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
+  /*
+    ONE theme provider, and it is AppThemeProvider inside App.
+    There used to be a second one here wrapping everything, with its own CssBaseline and its own
+    palette (src/theme.ts — dark violet, `mode: 'dark'`). App mounts AppThemeProvider inside it, so
+    the inner one won everywhere it reached and the outer one only ever showed on the two branches
+    that render outside it: the splash and the LIFF linking page. Both are wrapped now, so this had
+    nothing left to theme — and keeping a decorative provider around is how an afternoon gets spent
+    editing a palette that cannot win.
+  */
   <React.StrictMode>
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
-      <BrowserRouter>
-        <I18nProvider>
-          <AuthProvider>
-            <App />
-          </AuthProvider>
-        </I18nProvider>
-      </BrowserRouter>
-    </ThemeProvider>
+    <BrowserRouter>
+      <I18nProvider>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </I18nProvider>
+    </BrowserRouter>
   </React.StrictMode>,
 );
