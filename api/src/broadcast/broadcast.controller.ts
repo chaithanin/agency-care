@@ -204,6 +204,13 @@ export class BroadcastController {
   @Post(':id/reject')
   @Roles('admin', 'super_admin', 'closer')
   async reject(@Param('id') id: string, @Body('reason') reason: string, @CurrentUser('id') userId: string) {
+    // The reason is the whole point: this sends the announcement back to its author, and "no" with
+    // nothing attached leaves them at a blank page. The screen requires it too (BroadcastPage),
+    // but a UI-only rule is one deploy away from not being a rule — and until today this route had
+    // no caller at all, so nothing breaks by asking.
+    if (!reason || !reason.trim()) {
+      throw new BadRequestException('A reason is required so the author knows what to change.');
+    }
     const b = await this.db.broadcast.update({
       where: { id },
       data: { status: 'draft', rejectedReason: reason },
