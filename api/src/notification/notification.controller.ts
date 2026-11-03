@@ -17,11 +17,6 @@ class RunDto {
 // The catalog of every notification now lives in notification-gate/registry.ts — one list for the
 // page, the switches and the senders (owner's decision 2026-09-22: every notification has a switch).
 
-class BindLineDto {
-  @IsString()
-  lineUserId!: string;
-}
-
 class SettingPatchDto {
   @IsOptional() @IsBoolean() isEnabled?: boolean;
   @IsOptional() @IsBoolean() channelInApp?: boolean;
@@ -245,16 +240,14 @@ export class NotificationController {
   }
 
   // ---- LINE Account Binding ----
-  @Post('bind-line')
-  async bindLine(@CurrentUser() user: RequestUser, @Body() dto: BindLineDto) {
-    if (!user.employeeId) return { ok: false, message: 'Employee record not found' };
-    await this.service.createInApp(user.id, 'LINE linked successfully', 'You will now receive notifications via LINE OA.', 'line_bind', '/profile');
-    return this.smart.bindLine(user.employeeId, dto.lineUserId);
-  }
-
-  @Patch('unbind-line')
-  unbindLine(@CurrentUser() user: RequestUser) {
-    if (!user.employeeId) return { ok: false, message: 'Employee record not found' };
-    return this.smart.unbindLine(user.employeeId);
-  }
+  //
+  // There is no route here. Linking is `POST /auth/link-line`, and unlinking is
+  // `DELETE /auth/unlink-line` — see auth.service.ts and LineLinkPage.tsx.
+  //
+  // `bind-line` / `unbind-line` used to sit here and wrote `Employee.lineUserId` straight from the
+  // request body. Nothing ever called them (no screen in web/, mobile/ or booking/), and they did
+  // none of the three things the auth path does: no one-shot `purpose: 'line-link'` token, no
+  // verification of LINE's signed id token, and no clearing of the same id off another employee —
+  // so two employees could end up bound to one LINE account, each with the staff rich menu pushed
+  // to it. Two rules deciding one thing, and the weaker one unguarded. Removed 2026-11-03.
 }

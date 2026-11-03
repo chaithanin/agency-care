@@ -1,5 +1,4 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { CHANNELS, CHANNEL_SWITCH_KEY, NOTIFICATIONS, SECTIONS } from '../notification-gate/registry';
 import { Cron } from '@nestjs/schedule';
@@ -44,7 +43,6 @@ export class SmartNotificationService {
     private whatsapp: WhatsAppService,
     private wecom: WeComService,
     private notif: NotificationService,
-    private richMenu: LineRichMenuService,
     private gate: NotificationGate,
   ) {}
 
@@ -702,21 +700,13 @@ export class SmartNotificationService {
   }
 
   // ============================================================
-  // LINE Account Link — employee binds LINE userId via LIFF
+  // LINE Account Link — see AuthService.linkLine / unlinkLine
   // ============================================================
-
-  async bindLine(employeeId: string, lineUserId: string) {
-    const emp = await this.prisma.employee.update({ where: { id: employeeId }, data: { lineUserId } });
-    await this.richMenu.refreshFor(lineUserId); // staff rich menu
-    return emp;
-  }
-
-  async unbindLine(employeeId: string) {
-    const before = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { lineUserId: true } });
-    const emp = await this.prisma.employee.update({ where: { id: employeeId }, data: { lineUserId: null } });
-    await this.richMenu.refreshFor(before?.lineUserId); // back to the default menu
-    return emp;
-  }
+  //
+  // `bindLine` / `unbindLine` lived here and were called by two routes on NotificationController
+  // that no screen reached. `AuthService` does the same two writes with the checks that matter and
+  // refreshes the rich menu itself, so this was the same job done twice with one copy unverified.
+  // Removed 2026-11-03 — test/notification/line-bind-single-path.spec.ts holds the line.
 
   async markLogRead(logId: string) {
     return this.prisma.notificationLog.update({ where: { id: logId }, data: { status: 'read', readAt: new Date() } });

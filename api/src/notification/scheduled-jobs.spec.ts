@@ -84,7 +84,7 @@ function make(opts: { enabled?: boolean; prefs?: Record<string, { system: boolea
   };
   const line = { enabled: true, pushSmart: jest.fn().mockResolvedValue(true) };
   const notif = { sendEmail: jest.fn().mockResolvedValue(true) };
-  const svc = new SmartNotificationService(prisma, { get: () => undefined } as never, line as never, {} as never, {} as never, {} as never, notif as never, {} as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
+  const svc = new SmartNotificationService(prisma, { get: () => undefined } as never, line as never, {} as never, {} as never, {} as never, notif as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
   return { svc, prisma, line, notif };
 }
 
