@@ -8,43 +8,58 @@ import { SCHEDULED_JOB_SEED } from '../notification/scheduled-jobs';
 import { OFF_AT_DEPLOY_2026_09, OFF_AT_DEPLOY_MARKER, seedRows } from '../notification-gate/registry';
 import { CRON_LEASE_TABLE, useCronLockDb } from '../common/cron-lock';
 
+/** The pool, in one place so a test can read it without a database. */
+export const POOL_SIZE = 3;
+export const POOL_TIMEOUT_SECONDS = 15;
+
+/**
+ * The datasource URL, with the pool settings this service commits to.
+ *
+ * ## Three, from one, by the owner's decision (3 Nov 2026)
+ *
+ * This was 1, and the reason originally written here had stopped being true: it said "Neon free
+ * tier: max 2 user connections". The database is not Neon. It is Cloud SQL `agency-care-db`,
+ * POSTGRES_16, tier db-g1-small, ZONAL, with no `max_connections` flag set — which the error
+ * messages had been saying all along, `Can't reach database server at
+ * /cloudsql/gtg-crm-499607:asia-east2:agency-care-db:5432`.
+ *
+ * Counted over thirty days, a pool of 1 was the smaller of the two failure modes:
+ *
+ *     Can't reach database server            183 entries   ~6 a day, every day
+ *     Timed out fetching a new connection     23 entries   ~0.8 a day   <- this setting
+ *
+ * So this change addresses the 23, not the 183. Both land in background jobs — the two 30-second
+ * queue drains, the hourly sweeps, the daily notification runs — and each is retried on the next
+ * tick; request logs showed no 5xx in seven days, so none of it had reached a user. The pool
+ * timeouts clustered at minute :00, where several schedules coincide: on 27 Oct at 09:00:49-52Z
+ * four jobs failed within three seconds, all contending for the one connection. That is what three
+ * removes.
+ *
+ * ## Why three is safe, and why it is not five
+ *
+ * Cloud Run is configured `maxScale=1` and `minScale=1`, so the whole service holds `1 x pool`
+ * connections, briefly double while a deploy overlaps two revisions. Three therefore raises the
+ * ceiling from 2 to 6 connections in the worst moment, which is nothing against any Cloud SQL
+ * tier's `max_connections`. Five would be just as safe arithmetically, but three is what the
+ * measured contention needs — four jobs in three seconds — and this database has an outage in its
+ * history, so the smaller step is the one that can be judged from the next thirty days.
+ *
+ * The 183 unreachable-server failures are a different problem and are untouched by this: a ZONAL
+ * instance has no failover, so a dropped connection fails the next query whatever the pool size.
+ * See the ZONAL-versus-HA note in the status page.
+ */
 function buildUrl() {
   const url = process.env.DATABASE_URL ?? '';
+  // DATABASE_URL may carry its own pool settings, and then they win — the escape hatch that lets
+  // the pool be changed by a secret version alone, with no deploy of this file. Kept pointing the
+  // other way round now that the default is no longer 1: an override is how it goes BACK down
+  // without a rollback, which is the direction worth being able to take in a hurry.
   if (url.includes('connection_limit')) return url;
   const sep = url.includes('?') ? '&' : '?';
-  /**
-   * One connection, and the reason written here was no longer true (measured 2 Nov 2026).
-   *
-   * This said "Neon free tier: max 2 user connections". The database is not Neon: it is Cloud SQL
-   * `agency-care-db`, POSTGRES_16, tier db-g1-small, ZONAL, with no `max_connections` flag set —
-   * which the error messages have been saying all along, `Can't reach database server at
-   * /cloudsql/gtg-crm-499607:asia-east2:agency-care-db:5432`.
-   *
-   * The stale premise is not harmless, because it justifies a setting that costs something. But
-   * counted properly over thirty days, this line is the SMALLER half — and that matters to whoever
-   * decides whether to change it:
-   *
-   *     Can't reach database server            183 entries   ~6 a day, every day
-   *     Timed out fetching a new connection     23 entries   ~0.8 a day   <- this line
-   *
-   * Both land in background jobs — the two 30-second queue drains, the hourly sweeps, the daily
-   * notification runs — and every one is retried on the next tick. Request logs show NO 5xx in
-   * seven days, so none of this has reached a user.
-   *
-   * The pool timeouts cluster mildly at minute :00 (6 of 23), where several schedules coincide; on
-   * 27 Oct at 09:00:49-52Z four jobs failed within three seconds, all on this one connection. The
-   * 183 unreachable-server failures are spread evenly across every day instead, which is a
-   * different problem: a ZONAL instance has no failover, and with a pool of 1 a dropped connection
-   * means the next query fails rather than being served by a spare.
-   *
-   * It is left at 1 deliberately. `max-instances=1` means the whole service holds `1 x pool`
-   * connections (briefly double during a deploy), so a pool of 3-5 would still be a handful against
-   * any Cloud SQL tier — but this database has an outage in its history and the real
-   * `max_connections` cannot be read from here. Raising it is the owner's call, not a tidy-up, and
-   * it would address the 23 rather than the 183.
-   */
-  return `${url}${sep}connection_limit=1&pool_timeout=15`;
+  return `${url}${sep}connection_limit=${POOL_SIZE}&pool_timeout=${POOL_TIMEOUT_SECONDS}`;
 }
+
+export { buildUrl as buildDatasourceUrl };
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
@@ -287,7 +302,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   private async applyPendingMigrations() {
     // Idempotent: creates broadcast tables if they don't exist yet.
-    // Uses the shared connection pool (connection_limit=1).
+    // Uses the shared connection pool (POOL_SIZE connections).
 
     // Extensions first — anything that wants a vector column needs the type to exist already.
     await this.enablePgvector();
