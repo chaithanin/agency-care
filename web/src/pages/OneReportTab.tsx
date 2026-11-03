@@ -16,6 +16,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
+import { motionProps } from '../components/ui/chartMotion';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -325,7 +326,7 @@ export default function OneReportTab() {
                   <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                   <YAxis tickFormatter={fmtBaht} tick={{ fontSize: 10 }} />
                   <ReTooltip content={<ChartTooltip />} />
-                  <Bar dataKey="Sales" radius={[4, 4, 0, 0]}>
+                  <Bar {...motionProps(0)} dataKey="Sales" radius={[4, 4, 0, 0]}>
                     {dealValueData.map((_, i) => <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />)}
                     <LabelList dataKey="Sales" position="top" formatter={(v: any) => fmtBaht(Number(v ?? 0))} style={{ fontSize: 10, fontWeight: 700 }} />
                   </Bar>
@@ -341,7 +342,7 @@ export default function OneReportTab() {
                   <YAxis tickFormatter={(v) => `${v}%`} domain={[0, 100]} tick={{ fontSize: 10 }} />
                   <ReTooltip content={<ChartTooltip />} />
                   <Legend />
-                  <Bar dataKey="Achieved %" stackId="a" fill="#1565c0">
+                  <Bar {...motionProps(1)} dataKey="Achieved %" stackId="a" fill="#1565c0">
                     <LabelList
                       dataKey="Achieved %"
                       position="inside"
@@ -349,7 +350,7 @@ export default function OneReportTab() {
                       formatter={(v: any) => Number(v ?? 0) > 5 ? `${v}%` : ''}
                     />
                   </Bar>
-                  <Bar dataKey="Remaining %" stackId="a" fill="#ef9a9a" radius={[4, 4, 0, 0]} />
+                  <Bar {...motionProps(2)} dataKey="Remaining %" stackId="a" fill="#ef9a9a" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ChartCard>
             </Grid>
@@ -365,11 +366,11 @@ export default function OneReportTab() {
                   <YAxis allowDecimals={false} />
                   <ReTooltip content={<ChartTooltip />} />
                   <Legend />
-                  <Bar dataKey="Actual Open House" fill="#1565c0" radius={[4, 4, 0, 0]}>
+                  <Bar {...motionProps(3)} dataKey="Actual Open House" fill="#1565c0" radius={[4, 4, 0, 0]}>
                     {ohData.map((_, i) => <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />)}
                     <LabelList dataKey="Actual Open House" position="top" style={{ fontSize: 12, fontWeight: 700 }} />
                   </Bar>
-                  <Bar dataKey="Open House Target" fill="#b0bec5" radius={[4, 4, 0, 0]} />
+                  <Bar {...motionProps(4)} dataKey="Open House Target" fill="#b0bec5" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ChartCard>
             </Grid>
@@ -382,13 +383,13 @@ export default function OneReportTab() {
                   <YAxis allowDecimals={false} />
                   <ReTooltip content={<ChartTooltip />} />
                   <Legend />
-                  <Bar dataKey="Customers" fill="#1565c0" radius={[4, 4, 0, 0]}>
+                  <Bar {...motionProps(5)} dataKey="Customers" fill="#1565c0" radius={[4, 4, 0, 0]}>
                     <LabelList dataKey="Customers" position="top" style={{ fontSize: 11 }} />
                   </Bar>
-                  <Bar dataKey="Deals" fill="#e65100" radius={[4, 4, 0, 0]}>
+                  <Bar {...motionProps(6)} dataKey="Deals" fill="#e65100" radius={[4, 4, 0, 0]}>
                     <LabelList dataKey="Deals" position="top" style={{ fontSize: 11 }} />
                   </Bar>
-                  <Bar dataKey="Lead" fill="#2e7d32" radius={[4, 4, 0, 0]}>
+                  <Bar {...motionProps(7)} dataKey="Lead" fill="#2e7d32" radius={[4, 4, 0, 0]}>
                     <LabelList dataKey="Lead" position="top" style={{ fontSize: 11 }} />
                   </Bar>
                 </BarChart>
@@ -409,14 +410,14 @@ export default function OneReportTab() {
                 <YAxis yAxisId="right" orientation="right" unit="%" domain={[0, 130]} tick={{ fontSize: 10 }} />
                 <ReTooltip content={<ChartTooltip />} />
                 <Legend />
-                <Bar yAxisId="left" dataKey="Actual" fill="#1565c0" radius={[4, 4, 0, 0]}>
+                <Bar {...motionProps(0)} yAxisId="left" dataKey="Actual" fill="#1565c0" radius={[4, 4, 0, 0]}>
                   {visitPerfData.map((_, i) => <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />)}
                   <LabelList dataKey="Actual" position="top" style={{ fontSize: 12, fontWeight: 700 }} />
                 </Bar>
-                <Bar yAxisId="left" dataKey="Target" fill="#b0bec5" radius={[4, 4, 0, 0]}>
+                <Bar {...motionProps(1)} yAxisId="left" dataKey="Target" fill="#b0bec5" radius={[4, 4, 0, 0]}>
                   <LabelList dataKey="Target" position="top" style={{ fontSize: 10, fill: '#555' }} />
                 </Bar>
-                <Line
+                <Line {...motionProps(2)}
                   yAxisId="right"
                   type="monotone"
                   dataKey="%Result"

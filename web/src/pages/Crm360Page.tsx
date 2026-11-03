@@ -14,6 +14,7 @@ import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatMoneyShort } from '../utils/format';
+import { CROSSHAIR, motionProps } from '../components/ui/chartMotion';
 
 /**
  * CRM 360° Analytics — executive daily command view.
@@ -216,7 +217,7 @@ export default function Crm360Page() {
                   <XAxis type="number" tick={tickStyle} />
                   <YAxis type="category" dataKey="name" width={120} tick={tickStyle} />
                   <Tooltip cursor={{ fill: 'rgba(0,0,0,0.04)' }} />
-                  <Bar dataKey="count" radius={[0, 4, 4, 0]}>
+                  <Bar {...motionProps(0)} dataKey="count" radius={[0, 4, 4, 0]}>
                     {stages.map((s, i) => <Cell key={i} fill={s.won ? C.green : C.blue} />)}
                     <LabelList dataKey="count" position="right" style={{ fontSize: 11, fill: C.axis }} />
                   </Bar>
@@ -233,7 +234,7 @@ export default function Crm360Page() {
               <Stack direction="row" alignItems="center" spacing={2}>
                 <ResponsiveContainer width="55%" height={280}>
                   <PieChart>
-                    <Pie data={apptPie} dataKey="value" nameKey="name" innerRadius={58} outerRadius={92} paddingAngle={2}>
+                    <Pie {...motionProps(0)} data={apptPie} dataKey="value" nameKey="name" innerRadius={58} outerRadius={92} paddingAngle={2}>
                       {apptPie.map((e, i) => <Cell key={i} fill={e.fill} />)}
                     </Pie>
                     <Tooltip />
@@ -262,8 +263,8 @@ export default function Crm360Page() {
                   <CartesianGrid strokeDasharray="3 3" stroke={C.grid} vertical={false} />
                   <XAxis dataKey="name" tick={{ ...tickStyle, fontSize: 10 }} interval={0} angle={-15} textAnchor="end" height={54} />
                   <YAxis tickFormatter={(v) => baht(Number(v))} tick={tickStyle} />
-                  <Tooltip formatter={(v) => baht(Number(v))} />
-                  <Bar dataKey="value" fill={C.purple} radius={[4, 4, 0, 0]} />
+                  <Tooltip cursor={CROSSHAIR} formatter={(v) => baht(Number(v))} />
+                  <Bar {...motionProps(0)} dataKey="value" fill={C.purple} radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </CardBox>
@@ -277,7 +278,7 @@ export default function Crm360Page() {
               <Stack direction="row" alignItems="center" spacing={2}>
                 <ResponsiveContainer width="55%" height={280}>
                   <PieChart>
-                    <Pie data={achievement} dataKey="value" nameKey="name" innerRadius={58} outerRadius={92} paddingAngle={2}>
+                    <Pie {...motionProps(0)} data={achievement} dataKey="value" nameKey="name" innerRadius={58} outerRadius={92} paddingAngle={2}>
                       {achievement.map((e, i) => <Cell key={i} fill={e.fill} />)}
                     </Pie>
                     <Tooltip />
@@ -306,8 +307,8 @@ export default function Crm360Page() {
                   <CartesianGrid strokeDasharray="3 3" stroke={C.grid} horizontal={false} />
                   <XAxis type="number" tickFormatter={(v) => baht(Number(v))} tick={tickStyle} />
                   <YAxis type="category" dataKey="name" width={120} tick={tickStyle} />
-                  <Tooltip formatter={(v) => baht(Number(v))} />
-                  <Bar dataKey="value" fill={C.green} radius={[0, 4, 4, 0]}>
+                  <Tooltip cursor={CROSSHAIR} formatter={(v) => baht(Number(v))} />
+                  <Bar {...motionProps(0)} dataKey="value" fill={C.green} radius={[0, 4, 4, 0]}>
                     <LabelList dataKey="value" position="right" formatter={(v: any) => baht(Number(v))} style={{ fontSize: 10, fill: C.axis }} />
                   </Bar>
                 </BarChart>
@@ -325,9 +326,9 @@ export default function Crm360Page() {
                   <CartesianGrid strokeDasharray="3 3" stroke={C.grid} vertical={false} />
                   <XAxis dataKey="name" tick={{ ...tickStyle, fontSize: 10 }} interval={0} angle={-15} textAnchor="end" height={54} />
                   <YAxis tick={tickStyle} />
-                  <Tooltip />
-                  <Bar dataKey="customers" name="Customers" fill={C.blue} radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="deals" name="Deals" fill={C.orange} radius={[3, 3, 0, 0]} />
+                  <Tooltip cursor={CROSSHAIR} />
+                  <Bar {...motionProps(0)} dataKey="customers" name="Customers" fill={C.blue} radius={[3, 3, 0, 0]} />
+                  <Bar {...motionProps(1)} dataKey="deals" name="Deals" fill={C.orange} radius={[3, 3, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </CardBox>

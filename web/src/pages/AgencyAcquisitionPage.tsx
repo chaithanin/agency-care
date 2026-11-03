@@ -27,6 +27,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTip,
   FunnelChart, Funnel, LabelList, ResponsiveContainer,
 } from 'recharts';
+import { motionProps } from '../components/ui/chartMotion';
 
 // ── Types ────────────────────────────────────────────────────
 interface Lead {
@@ -460,7 +461,7 @@ function DashboardView({ dash }: { dash: DashData | null }) {
                   <XAxis dataKey="month" tick={{ fontSize: 11 }} />
                   <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
                   <ReTip />
-                  <Bar dataKey="count" name="Lead" fill="#1565c0" radius={[4, 4, 0, 0]} />
+                  <Bar {...motionProps(0)} dataKey="count" name="Lead" fill="#1565c0" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </CardContent>

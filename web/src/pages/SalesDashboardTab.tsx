@@ -21,6 +21,8 @@ import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoneyShort } from '../utils/format';
+import CountUp from '../components/ui/CountUp';
+import { CROSSHAIR, motionProps, usePrefersReducedMotion } from '../components/ui/chartMotion';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -97,10 +99,19 @@ const STATUS_BG: Record<string, string> = {
 
 // ── KPI Card ────────────────────────────────────────────────────────────────
 
-function KpiCard({ label, value, sub }: { label: string; value: string | number; sub?: string }) {
+/**
+ * `value` is the RAW number and `format` says how it reads — it used to take an already-formatted
+ * string, which is why these tiles could never animate: a string cannot be interpolated. `index`
+ * is the tile's place in the row, so the seven of them arrive as a run rather than a block.
+ */
+function KpiCard({ label, value, sub, format = fmt, index = 0 }: {
+  label: string; value: number; sub?: string; format?: (n: number) => string; index?: number;
+}) {
   return (
     <Paper sx={{ p: 2, textAlign: 'center', borderRadius: 2, height: '100%' }}>
-      <Typography variant="h4" fontWeight={800} color="primary.main">{value}</Typography>
+      <Typography variant="h4" fontWeight={800} color="primary.main">
+        <CountUp value={value} format={format} index={index} />
+      </Typography>
       <Typography variant="body2" fontWeight={600} mt={0.5}>{label}</Typography>
       {sub && <Typography variant="caption" color="text.secondary">{sub}</Typography>}
     </Paper>
@@ -130,6 +141,8 @@ export default function SalesDashboardTab() {
   // the right map. byUser here would silently produce no photo and fall back to initials, which is
   // exactly the kind of wrong that looks fine.
   const photos = useStaffPhotos();
+  // One subscription for all eight charts on this page, rather than one per series.
+  const reduced = usePrefersReducedMotion();
   const [from, setFrom] = useState(firstOfMonth());
   const [to, setTo] = useState(todayStr());
   const [visitTarget, setVisitTarget] = useState('2');
@@ -293,33 +306,34 @@ export default function SalesDashboardTab() {
       {totals && (
         <Grid container spacing={2} mb={3}>
           <Grid item xs={6} sm={4} lg={2}>
-            <KpiCard label="Total Agencies" value={fmt(totals.totalAgencies)} />
+            <KpiCard label="Total Agencies" value={totals.totalAgencies} index={0} />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
             {/* This card counts commission ROWS posted in the period, which is not the number of
                 deals closed — it never was. Both figures are on this page now, each named for the
                 question it answers, the same distinction the sales list already prints. */}
-            <KpiCard label="Commission Posted" value={fmt(totals.totalDeals)} sub={`Value: ${formatMoneyShort(commissionValue)}`} />
+            <KpiCard label="Commission Posted" value={totals.totalDeals} index={1} sub={`Value: ${formatMoneyShort(commissionValue)}`} />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
             {/* #reporting-R2 — physical visits only (Call/Text excluded, legacy preserved). */}
-            <KpiCard label="Total Visits" value={fmt(totals.grandVisits)} sub="Physical visits (excl. Call / Text)" />
+            <KpiCard label="Total Visits" value={totals.grandVisits} index={2} sub="Physical visits (excl. Call / Text)" />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
             {/* #reporting-R2 — separate Call/Text total; never counts toward the visit target/score. */}
-            <KpiCard label="Call / Text" value={fmt(totals.grandCallText ?? 0)} sub="Completed remote contacts" />
+            <KpiCard label="Call / Text" value={totals.grandCallText ?? 0} index={3} sub="Completed remote contacts" />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
-            <KpiCard label="Open House" value={fmt(totals.grandOh)} sub="Agencies brought" />
+            <KpiCard label="Open House" value={totals.grandOh} index={4} sub="Agencies brought" />
           </Grid>
           {/* New Metrics: #6 & #7 */}
           <Grid item xs={6} sm={4} lg={2}>
-            <KpiCard label="Agency Bring Customers" value={fmt(totalAgencyCustomers)} sub="Total customers" />
+            <KpiCard label="Agency Bring Customers" value={totalAgencyCustomers} index={5} sub="Total customers" />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
             <KpiCard
               label="Deals Closed"
-              value={fmt(closedDeals)}
+              value={closedDeals}
+              index={6}
               sub={`${formatMoneyShort(closedValue)} · ${fmt(closedUnits)} unit${closedUnits === 1 ? '' : 's'}`}
             />
           </Grid>
@@ -394,11 +408,11 @@ export default function SalesDashboardTab() {
                   <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                   <YAxis yAxisId="left" />
                   <YAxis yAxisId="right" orientation="right" unit="%" domain={[0, 120]} />
-                  <Tooltip content={<CustomTooltip />} />
+                  <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
                   <Legend />
-                  <Bar yAxisId="left" dataKey="Actual Visits" fill="#1565c0" radius={[3, 3, 0, 0]} />
-                  <Bar yAxisId="left" dataKey="Target" fill="#90caf9" radius={[3, 3, 0, 0]} />
-                  <Line yAxisId="right" type="monotone" dataKey="% Overall" stroke="#2e7d32" strokeWidth={2} dot={{ r: 4, fill: '#2e7d32' }} label={{ position: 'top', fontSize: 10, fill: '#2e7d32' }} />
+                  <Bar {...motionProps(0, reduced)} yAxisId="left" dataKey="Actual Visits" fill="#1565c0" radius={[3, 3, 0, 0]} />
+                  <Bar {...motionProps(1, reduced)} yAxisId="left" dataKey="Target" fill="#90caf9" radius={[3, 3, 0, 0]} />
+                  <Line {...motionProps(2, reduced)} yAxisId="right" type="monotone" dataKey="% Overall" stroke="#2e7d32" strokeWidth={2} dot={{ r: 4, fill: '#2e7d32' }} label={{ position: 'top', fontSize: 10, fill: '#2e7d32' }} />
                 </ComposedChart>
               </ResponsiveContainer>
             </Paper>
@@ -469,10 +483,10 @@ export default function SalesDashboardTab() {
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} />
                   <XAxis type="number" />
                   <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={80} />
-                  <Tooltip content={<CustomTooltip />} />
+                  <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
                   <Legend />
-                  <Bar dataKey="Actual Calls" fill="#1565c0" radius={[0, 3, 3, 0]} />
-                  <Bar dataKey="Call Target" fill="#b0bec5" radius={[0, 3, 3, 0]} />
+                  <Bar {...motionProps(0, reduced)} dataKey="Actual Calls" fill="#1565c0" radius={[0, 3, 3, 0]} />
+                  <Bar {...motionProps(1, reduced)} dataKey="Call Target" fill="#b0bec5" radius={[0, 3, 3, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </Paper>
@@ -487,11 +501,11 @@ export default function SalesDashboardTab() {
                   <CartesianGrid strokeDasharray="3 3" vertical={false} />
                   <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                   <YAxis />
-                  <Tooltip content={<CustomTooltip />} />
+                  <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
                   <Legend />
-                  <Bar dataKey="Customers Assisted" fill="#1565c0" radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="Orientation" fill="#90caf9" radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="Deals Closed" fill="#e65100" radius={[3, 3, 0, 0]} />
+                  <Bar {...motionProps(0, reduced)} dataKey="Customers Assisted" fill="#1565c0" radius={[3, 3, 0, 0]} />
+                  <Bar {...motionProps(1, reduced)} dataKey="Orientation" fill="#90caf9" radius={[3, 3, 0, 0]} />
+                  <Bar {...motionProps(2, reduced)} dataKey="Deals Closed" fill="#e65100" radius={[3, 3, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </Paper>
@@ -511,12 +525,12 @@ export default function SalesDashboardTab() {
                   <CartesianGrid strokeDasharray="3 3" vertical={false} />
                   <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                   <YAxis />
-                  <Tooltip content={<CustomTooltip />} />
+                  <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
                   <Legend />
-                  <Bar dataKey="Actual Orientation" fill="#1565c0" radius={[3, 3, 0, 0]}>
+                  <Bar {...motionProps(0, reduced)} dataKey="Actual Orientation" fill="#1565c0" radius={[3, 3, 0, 0]}>
                     {visitChartData.map((_, i) => <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />)}
                   </Bar>
-                  <Bar dataKey="Orientation Target" fill="#b0bec5" radius={[3, 3, 0, 0]} />
+                  <Bar {...motionProps(1, reduced)} dataKey="Orientation Target" fill="#b0bec5" radius={[3, 3, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </Paper>
@@ -636,8 +650,8 @@ export default function SalesDashboardTab() {
                     <CartesianGrid strokeDasharray="3 3" vertical={false} />
                     <XAxis dataKey="agencyName" angle={-45} textAnchor="end" height={80} tick={{ fontSize: 10 }} />
                     <YAxis />
-                    <Tooltip content={<CustomTooltip />} />
-                    <Bar dataKey="customerCount" fill="#1565c0" radius={[3, 3, 0, 0]} />
+                    <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
+                    <Bar {...motionProps(0, reduced)} dataKey="customerCount" fill="#1565c0" radius={[3, 3, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </Paper>
@@ -654,8 +668,8 @@ export default function SalesDashboardTab() {
                     <CartesianGrid strokeDasharray="3 3" vertical={false} />
                     <XAxis dataKey="name" angle={-45} textAnchor="end" height={80} tick={{ fontSize: 10 }} />
                     <YAxis />
-                    <Tooltip content={<CustomTooltip />} formatter={(v) => fmtBaht(v as number)} />
-                    <Bar dataKey="closedValue" name="Closed value" fill="#2e7d32" radius={[3, 3, 0, 0]} />
+                    <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} formatter={(v) => fmtBaht(v as number)} />
+                    <Bar {...motionProps(0, reduced)} dataKey="closedValue" name="Closed value" fill="#2e7d32" radius={[3, 3, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </Paper>
@@ -674,7 +688,7 @@ export default function SalesDashboardTab() {
                 <Typography fontWeight={700} mb={2}>3. Project Sales Distribution</Typography>
                 <ResponsiveContainer width="100%" height={280}>
                   <PieChart>
-                    <Pie
+                    <Pie {...motionProps(0, reduced)}
                       data={(data?.projectSales ?? []).slice(0, 10)}
                       dataKey="dealCount"
                       nameKey="projectName"
@@ -704,8 +718,8 @@ export default function SalesDashboardTab() {
                     <CartesianGrid strokeDasharray="3 3" horizontal={false} />
                     <XAxis type="number" />
                     <YAxis type="category" dataKey="sellerName" tick={{ fontSize: 10 }} width={120} />
-                    <Tooltip content={<CustomTooltip />} />
-                    <Bar dataKey="agentCount" fill="#f57c00" radius={[0, 3, 3, 0]} />
+                    <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
+                    <Bar {...motionProps(0, reduced)} dataKey="agentCount" fill="#f57c00" radius={[0, 3, 3, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </Paper>
@@ -727,11 +741,11 @@ export default function SalesDashboardTab() {
                     <CartesianGrid strokeDasharray="3 3" vertical={false} />
                     <XAxis dataKey="sellerName" angle={-45} textAnchor="end" height={80} tick={{ fontSize: 10 }} />
                     <YAxis />
-                    <Tooltip content={<CustomTooltip />} />
+                    <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
                     <Legend />
-                    <Bar dataKey="answered" fill="#2e7d32" radius={[3, 3, 0, 0]} name="Answered" />
-                    <Bar dataKey="notAnswered" fill="#e65100" radius={[3, 3, 0, 0]} name="Not Answered" />
-                    <Bar dataKey="notReturned" fill="#c62828" radius={[3, 3, 0, 0]} name="Not Returned" />
+                    <Bar {...motionProps(0, reduced)} dataKey="answered" fill="#2e7d32" radius={[3, 3, 0, 0]} name="Answered" />
+                    <Bar {...motionProps(1, reduced)} dataKey="notAnswered" fill="#e65100" radius={[3, 3, 0, 0]} name="Not Answered" />
+                    <Bar {...motionProps(2, reduced)} dataKey="notReturned" fill="#c62828" radius={[3, 3, 0, 0]} name="Not Returned" />
                   </BarChart>
                 </ResponsiveContainer>
               </Paper>
@@ -748,10 +762,10 @@ export default function SalesDashboardTab() {
                     <CartesianGrid strokeDasharray="3 3" vertical={false} />
                     <XAxis dataKey="sellerName" angle={-45} textAnchor="end" height={80} tick={{ fontSize: 10 }} />
                     <YAxis />
-                    <Tooltip content={<CustomTooltip />} />
+                    <Tooltip cursor={CROSSHAIR} content={<CustomTooltip />} />
                     <Legend />
-                    <Bar dataKey="plan" fill="#90caf9" radius={[3, 3, 0, 0]} name="Plan" />
-                    <Bar dataKey="actual" fill="#1565c0" radius={[3, 3, 0, 0]} name="Actual" />
+                    <Bar {...motionProps(0, reduced)} dataKey="plan" fill="#90caf9" radius={[3, 3, 0, 0]} name="Plan" />
+                    <Bar {...motionProps(1, reduced)} dataKey="actual" fill="#1565c0" radius={[3, 3, 0, 0]} name="Actual" />
                   </BarChart>
                 </ResponsiveContainer>
               </Paper>

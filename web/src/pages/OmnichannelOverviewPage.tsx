@@ -21,6 +21,7 @@ import { useRegisterExport } from '../context/ExportContext';
 import {
   DATE_PRESETS, OmniData, SERIES, TONE, agoText, fmtDateTime, humanSeconds, isoDaysAgo, isoToday,
 } from '../components/omnichannel/types';
+import { motionProps } from '../components/ui/chartMotion';
 
 /**
  * Which direction is good news, per headline figure.
@@ -442,9 +443,9 @@ export default function OmnichannelOverviewPage() {
                 <YAxis tick={{ fontSize: 11 }} />
                 <RTooltip contentStyle={{ background: '#111827', border: '1px solid #374151', borderRadius: 12 }} />
                 <Legend />
-                <Line type="monotone" dataKey="messagesIn" name="Incoming" stroke={SERIES[0]} strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 8 }} />
-                <Line type="monotone" dataKey="messagesOut" name="Outgoing" stroke={SERIES[1]} strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 8 }} />
-                <Line type="monotone" dataKey="conversations" name="Conversations started" stroke={SERIES[2]} strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 8 }} />
+                <Line {...motionProps(0)} type="monotone" dataKey="messagesIn" name="Incoming" stroke={SERIES[0]} strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 8 }} />
+                <Line {...motionProps(1)} type="monotone" dataKey="messagesOut" name="Outgoing" stroke={SERIES[1]} strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 8 }} />
+                <Line {...motionProps(2)} type="monotone" dataKey="conversations" name="Conversations started" stroke={SERIES[2]} strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 8 }} />
               </LineChart>
             </ResponsiveContainer>
             )}
@@ -467,7 +468,7 @@ export default function OmnichannelOverviewPage() {
                 <YAxis tick={{ fontSize: 11 }} />
                 <RTooltip formatter={(v) => humanSeconds(typeof v === 'number' ? v : null)}
                   contentStyle={{ background: '#111827', border: '1px solid #374151', borderRadius: 12 }} />
-                <Line type="monotone" dataKey="avgFirstResponseSec" name="Avg. first response"
+                <Line {...motionProps(0)} type="monotone" dataKey="avgFirstResponseSec" name="Avg. first response"
                   stroke={SERIES[3]} strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 8 }} connectNulls />
               </LineChart>
             </ResponsiveContainer>
@@ -561,7 +562,7 @@ export default function OmnichannelOverviewPage() {
                 <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={0} angle={-18} textAnchor="end" height={54} />
                 <YAxis tick={{ fontSize: 11 }} />
                 <RTooltip contentStyle={{ background: '#111827', border: '1px solid #374151', borderRadius: 12 }} />
-                <Bar dataKey="value" name="Leads" fill={SERIES[0]} radius={[4, 4, 0, 0]} />
+                <Bar {...motionProps(0)} dataKey="value" name="Leads" fill={SERIES[0]} radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
             <Alert severity="warning" sx={{ mt: 1 }}>
@@ -587,7 +588,7 @@ export default function OmnichannelOverviewPage() {
                     <XAxis type="number" tick={{ fontSize: 11 }} />
                     <YAxis type="category" dataKey="project" width={130} tick={{ fontSize: 11 }} />
                     <RTooltip contentStyle={{ background: '#111827', border: '1px solid #374151', borderRadius: 12 }} />
-                    <Bar dataKey="value" name="Leads" fill={SERIES[2]} radius={[0, 4, 4, 0]} />
+                    <Bar {...motionProps(0)} dataKey="value" name="Leads" fill={SERIES[2]} radius={[0, 4, 4, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               )}

@@ -20,6 +20,7 @@ import { toast } from '../components/toast';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import Attachments from '../components/Attachments';
+import { motionProps } from '../components/ui/chartMotion';
 
 const CATEGORIES = ['fuel','food','accommodation','other'];
 const CAT_LABELS: Record<string,string> = { fuel:'Fuel', food:'Food', accommodation:'Accommodation', other:'Other' };
@@ -333,7 +334,7 @@ export default function ExpensePage() {
                   <XAxis dataKey="month" tick={{ fontSize: 11 }} />
                   <YAxis tickFormatter={(v) => `THB ${(v / 1000).toFixed(0)}k`} tick={{ fontSize: 11 }} width={50} />
                   <ReTooltip formatter={(v: any) => `THB ${Number(v).toLocaleString()}`} />
-                  <Bar dataKey="amount" fill="#4F46E5" radius={[4, 4, 0, 0]} />
+                  <Bar {...motionProps(0)} dataKey="amount" fill="#4F46E5" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </Paper>
@@ -347,7 +348,7 @@ export default function ExpensePage() {
                   <XAxis type="number" tickFormatter={(v) => `THB ${(v / 1000).toFixed(0)}k`} tick={{ fontSize: 11 }} />
                   <YAxis type="category" dataKey="category" tick={{ fontSize: 11 }} width={90} />
                   <ReTooltip formatter={(v: any) => `THB ${Number(v).toLocaleString()}`} />
-                  <Bar dataKey="amount" radius={[0, 4, 4, 0]}>
+                  <Bar {...motionProps(0)} dataKey="amount" radius={[0, 4, 4, 0]}>
                     {byCategory.map((_, i) => <Cell key={i} fill={['#4F46E5', '#0ea5e9', '#16a34a', '#f59e0b', '#dc2626', '#8b5cf6'][i % 6]} />)}
                   </Bar>
                 </BarChart>
