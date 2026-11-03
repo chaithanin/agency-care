@@ -84,14 +84,15 @@ export function AppThemeProvider({ children }: ThemeProviderProps) {
     palette: {
       mode,
       /*
-        `primary` is the deep olive rather than the lime. The reference uses lime as a HIGHLIGHT on
-        an ink button, never as text or as a large fill — at #c4ef4f on white it is about 1.3:1,
-        which fails every contrast rule there is. Several screens here print their biggest number in
-        `primary.main`, so primary has to be a colour that can carry text. The lime is `secondary`,
-        which is where the highlights draw from.
+        The app's own blue, restored (owner, 3 Nov 2026). The glass SHELL stays — sage ground,
+        frosted surfaces, Urbanist, 22px cards, pill controls — and the colour on top of it is the
+        blue this app has always used.
+
+        `secondary` goes back with it rather than staying lime: it is on 26 chips and buttons, and
+        lime next to a blue primary reads as two palettes rather than one accent.
       */
-      primary: { main: g.accentText, light: g.accent, dark: g.ink, contrastText: g.onInk },
-      secondary: { main: g.accent, contrastText: g.ink },
+      primary: { main: g.blue, light: g.blueLight, dark: g.blueDark },
+      secondary: { main: mode === 'light' ? '#42A5F5' : '#A78BFA' },
       success: { main: g.good },
       error: { main: g.bad },
       warning: { main: g.coral },
@@ -130,14 +131,12 @@ export function AppThemeProvider({ children }: ThemeProviderProps) {
             paddingLeft: 18, paddingRight: 18,
             transition: `background-color .18s ${EASE}, border-color .18s ${EASE}`,
           },
-          // The reference's primary action is an INK pill, not a coloured one.
+          // A blue pill, not an ink one: the reference's primary action is ink, but the owner's
+          // primary colour is this blue, and a primary button that is not the primary colour is
+          // the kind of detail that makes a palette feel borrowed.
           containedPrimary: {
-            backgroundColor: g.ink, color: g.onInk,
-            '&:hover': { backgroundColor: mode === 'light' ? '#262c2f' : '#e2e6dd' },
-          },
-          containedSecondary: {
-            backgroundColor: g.accent, color: g.ink,
-            '&:hover': { backgroundColor: mode === 'light' ? '#b6e23d' : '#b6e23d' },
+            backgroundColor: g.blue, color: '#fff',
+            '&:hover': { backgroundColor: g.blueDark },
           },
           outlined: {
             borderColor: g.line2, color: g.text,
@@ -177,14 +176,15 @@ export function AppThemeProvider({ children }: ThemeProviderProps) {
           root: {
             borderRadius: RADIUS.control,
             '&:hover': { backgroundColor: mode === 'light' ? '#1216140a' : '#ffffff0f' },
-            // The selected item is the ink pill, the same shape as the primary button, so the
-            // thing you are looking at and the thing you would press read as one language.
+            // The selected item keeps the pill SHAPE from the glass language and the soft blue
+            // TINT it has always had, so it still reads as the same family as the primary button
+            // without being a slab of ink in the middle of the menu.
             '&.Mui-selected': {
-              backgroundColor: g.ink,
-              color: g.onInk,
+              backgroundColor: g.blueSoft,
+              color: g.blueSoftText,
               fontWeight: 700,
-              '& .MuiListItemIcon-root': { color: g.accent },
-              '&:hover': { backgroundColor: mode === 'light' ? '#262c2f' : '#e2e6dd' },
+              '& .MuiListItemIcon-root': { color: g.blue },
+              '&:hover': { backgroundColor: mode === 'light' ? '#DCEBFA' : '#243043' },
             },
           },
         },
@@ -287,7 +287,8 @@ export function AppThemeProvider({ children }: ThemeProviderProps) {
         defaultProps: {
           disableRipple: true,
           icon: <CheckboxIcon ink={mode === 'light' ? g.float : '#ffffff0a'} line={g.line2} />,
-          checkedIcon: <CheckboxCheckedIcon ink={g.ink} accent={g.accent} onInk={g.onInk} />,
+          // Blue box, white tick, soft blue ring — the primary colour, not the lime.
+          checkedIcon: <CheckboxCheckedIcon ink={g.blue} accent={g.blue} onInk="#fff" />,
         },
         styleOverrides: {
           root: { padding: 6, '&:hover': { backgroundColor: 'transparent' } },
