@@ -54,7 +54,10 @@ const ALLOWED: Record<string, { why: string; mustCheck: string[] }> = {
   'announcement/announcement.service.ts': { why: 'a person publishes an announcement', mustCheck: [] },
   'promotion-message/message.service.ts': { why: 'a person sends a promotion message', mustCheck: [] },
   'push/push.controller.ts': { why: "a person's own test push", mustCheck: [] },
-  'notification/notification.controller.ts': { why: "confirmation of the person's own LINE link", mustCheck: [] },
+  // `notification/notification.controller.ts` was here for the bell entry that `bind-line` wrote
+  // ("confirmation of the person's own LINE link"). That route is gone — linking is
+  // `POST /auth/link-line` — so the controller sends nothing now and the stale-entry guard below
+  // is what noticed. Removed 2026-11-03.
 };
 
 describe('every sender answers to a switch', () => {

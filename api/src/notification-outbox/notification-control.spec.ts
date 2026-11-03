@@ -149,7 +149,7 @@ describe('scheduled reminders follow the same rule', () => {
   it('a manager with no saved choice gets it, as before', async () => {
     const prisma = managerPrisma(null) as never;
     const line = { enabled: true, pushSmart: jest.fn().mockResolvedValue(true) };
-    const svc = new SmartNotificationService(prisma, { get: () => undefined } as never, line as never, {} as never, {} as never, {} as never, {} as never, {} as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
+    const svc = new SmartNotificationService(prisma, { get: () => undefined } as never, line as never, {} as never, {} as never, {} as never, {} as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
     await svc.runFiveDayAlert();
     expect(line.pushSmart).toHaveBeenCalledWith('U-lennie', expect.stringContaining('Anna'));
   });
@@ -160,7 +160,7 @@ describe('scheduled reminders follow the same rule', () => {
     // ago stops receiving the alert and nothing announces it, which is why it is pinned here.
     const prisma = managerPrisma(OFF) as never;
     const line = { enabled: true, pushSmart: jest.fn().mockResolvedValue(true) };
-    const svc = new SmartNotificationService(prisma, { get: () => undefined } as never, line as never, {} as never, {} as never, {} as never, {} as never, {} as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
+    const svc = new SmartNotificationService(prisma, { get: () => undefined } as never, line as never, {} as never, {} as never, {} as never, {} as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
     await svc.runFiveDayAlert();
     expect(line.pushSmart).not.toHaveBeenCalled();
   });
@@ -168,7 +168,7 @@ describe('scheduled reminders follow the same rule', () => {
   it('and nobody gets it once it is switched off for everyone', async () => {
     const prisma: any = { notificationSetting: { findUnique: jest.fn().mockResolvedValue({ isEnabled: false }) }, visitPlan: { findMany: jest.fn() } };
     const line = { enabled: true, pushSmart: jest.fn() };
-    const svc = new SmartNotificationService(prisma, {} as never, line as never, {} as never, {} as never, {} as never, {} as never, {} as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
+    const svc = new SmartNotificationService(prisma, {} as never, line as never, {} as never, {} as never, {} as never, {} as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
     await svc.runFiveDayAlert();
     expect(prisma.visitPlan.findMany).not.toHaveBeenCalled();
     expect(line.pushSmart).not.toHaveBeenCalled();

@@ -34,8 +34,11 @@ export class MarketingReportController {
   }
 
   /**
-   * Pull now, instead of waiting for 06:40. Admin only: it spends API quota and writes the table
-   * every report then reads.
+   * Pull now, instead of waiting for the next hourly run. Admin only: it spends API quota and
+   * writes the table every report then reads.
+   *
+   * The note here used to say 06:40. `MetaAdsSync.scheduled` is `0 9-18 * * *` Asia/Bangkok —
+   * hourly through the working day, nothing overnight.
    */
   @Post('sync')
   @Roles('admin', 'super_admin')

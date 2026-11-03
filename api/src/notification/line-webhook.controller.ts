@@ -45,20 +45,31 @@ export class LineWebhookController {
     const signature = req.headers['x-line-signature'] as string;
     const rawBody: Buffer = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.from(JSON.stringify(req.body));
 
-    if (secret && signature) {
-      const expected = createHmac('sha256', secret).update(rawBody).digest('base64');
-      try {
-        const isValid = timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
-        if (!isValid) {
-          this.logger.warn('LINE webhook signature mismatch');
-          return res.status(403).json({ ok: false, message: 'Invalid signature' });
-        }
-      } catch {
-        return res.status(403).json({ ok: false, message: 'Signature error' });
+    // No secret, or no signature, means we cannot tell LINE from anyone else, so we refuse.
+    //
+    // This used to be `if (secret && signature)`, which skipped the whole check when either was
+    // missing — deploy.ps1 says so outright, because LINE_CHANNEL_SECRET is an optional secret.
+    // An unsigned POST here reaches handleEvent, which binds an Agency to a LINE account on an
+    // `AG-xxxx` code and, on `unfollow`, clears `Employee.lineUserId` for anyone. The secret IS
+    // attached to the live revision (checked 2026-11-03), so closing this changes nothing in
+    // production; if it is ever dropped, LINE stops working loudly instead of quietly accepting
+    // anybody.
+    if (!secret || !signature) {
+      this.logger.warn(secret ? 'LINE webhook rejected: no signature' : 'LINE webhook rejected: LINE_CHANNEL_SECRET is not set');
+      return res.status(403).json({ ok: false, message: 'Invalid signature' });
+    }
+    const expected = createHmac('sha256', secret).update(rawBody).digest('base64');
+    try {
+      const isValid = timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+      if (!isValid) {
+        this.logger.warn('LINE webhook signature mismatch');
+        return res.status(403).json({ ok: false, message: 'Invalid signature' });
       }
+    } catch {
+      return res.status(403).json({ ok: false, message: 'Signature error' });
     }
 
-    // 2) Process events asynchronously — return 200 immediately
+    // 2) Signed by LINE. Process events asynchronously — return 200 immediately
     const body = req.body as LineWebhookBody;
     setImmediate(() => this.processEvents(body.events ?? []).catch(e => this.logger.error(e)));
 
