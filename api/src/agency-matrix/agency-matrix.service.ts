@@ -5,7 +5,7 @@ import { StorageService } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
-import { bangkokToday } from '../common/day-range';
+import { bangkokToday, requireDayUTC } from '../common/day-range';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { WorkVisibilityService } from '../common/work-visibility';
 
@@ -184,7 +184,15 @@ export class AgencyMatrixService {
       }
     }
     const count = Math.min(Math.max(Number(params.days) || 20, 1), 40);
-    const start = params.start ? new Date(params.start + 'T00:00:00.000Z') : new Date(ymd(new Date()) + 'T00:00:00.000Z');
+    // A `?start=` that is not a real day used to reach `workingDays`, where `ymd()` calls
+    // `toISOString()` on an Invalid Date — a RangeError, which nothing catches, so the grid answered
+    // a bare 500. That is the gap common/invalid-date.filter.ts names as still open: the bad date
+    // never reaches Prisma, so the filter that turns those into a 400 never sees it.
+    // The default is unchanged (UTC today, not Bangkok today) — which day the grid opens on without
+    // a `?start=` is a separate question, and moving it here would shift what everyone sees.
+    const start = params.start
+      ? requireDayUTC(params.start, 'start')
+      : new Date(ymd(new Date()) + 'T00:00:00.000Z');
     const dayKeys = await this.workingDays(start, count);
 
     const employee = await this.prisma.employee.findUnique({
@@ -444,12 +452,19 @@ export class AgencyMatrixService {
     if (!ACTIVITY_TYPES.includes(body.activityType as ActivityType)) {
       throw new BadRequestException('Invalid activityType');
     }
-    const date = new Date(body.date + 'T00:00:00.000Z');
+    // The day is part of `agencyId_employeeId_date_activityType`, so an unreal day does not fail —
+    // it lands the mark on a DIFFERENT day's cell and leaves the clicked one empty. `2026-11-31`
+    // was stored as 1 December. Refused here, before the row exists.
+    const date = requireDayUTC(body.date, 'date');
     const lat = body.latitude != null && body.latitude !== '' ? Number(body.latitude) : undefined;
     const lng = body.longitude != null && body.longitude !== '' ? Number(body.longitude) : undefined;
 
     // ล็อกตามวัน (เวลาไทย GMT+7): แก้สถานะได้ตลอดทั้งวันของวันนั้น พอข้ามเที่ยงคืนแล้วแก้ไม่ได้
     // (วันในอนาคต = การวางแผนล่วงหน้า ยังแก้ได้; manager แก้ย้อนหลังได้เพื่อแก้ข้อผิดพลาด)
+    // The plain `<` is a STRING comparison, and it is only right because `requireDayUTC` above has
+    // already established that `body.date` is a canonical `yyyy-mm-dd`: in that form, and only in
+    // that form, lexicographic order is chronological order. Before the parse, `'2026-11-3'` sorted
+    // AFTER `'2026-11-03'` and walked straight through this lock.
     if (body.date < bkkToday() && !this.isManager(user)) {
       throw new BadRequestException(
         `วันที่ ${body.date} ผ่านเที่ยงคืนไปแล้ว — แก้ไขได้เฉพาะภายในวันนั้น หากต้องแก้กรุณาแจ้งผู้จัดการ`,
@@ -893,7 +908,7 @@ export class AgencyMatrixService {
     if (!body.date || !body.fromAgencyId || !body.toAgencyId) {
       throw new BadRequestException('date, fromAgencyId, toAgencyId are required');
     }
-    const date = new Date(body.date + 'T00:00:00.000Z');
+    const date = requireDayUTC(body.date, 'date');
 
     // 1) มาร์ค plan ของ agency เดิมเป็น cancelled พร้อมเหตุผล
     const cancelled = await this.prisma.agencyActivityMark.upsert({
@@ -934,13 +949,19 @@ export class AgencyMatrixService {
   ) {
     const employeeId = await this.resolveEmployeeId(user, body.employeeId);
     if (!body.agencyId || !body.date || !body.toDate) throw new BadRequestException('agencyId, date, toDate are required');
+    // Parsed BEFORE the two rules below, and that order is the fix rather than a tidy-up. The rules
+    // were applied to the raw text and the row was written from a separately parsed Date, so the two
+    // could disagree: `date=2026-02-01, toDate=2026-02-30` passed "must be after" and passed "same
+    // month", then stored 2 MARCH — a move the handler had just refused, with the cancelled row
+    // reading "เลื่อนไป 2026-02-30", a day that does not exist. Parsing first makes the text and the
+    // stored day the same day, so what the rules checked is what the database got.
+    const dOld = requireDayUTC(body.date, 'date');
+    const dNew = requireDayUTC(body.toDate, 'toDate');
     if (body.toDate <= body.date) throw new BadRequestException('The new date must be after the original date');
     // เงื่อนไข: ต้องอยู่ภายในเดือนเดียวกัน
     if (body.toDate.slice(0, 7) !== body.date.slice(0, 7)) {
       throw new BadRequestException('Can only reschedule within the same month');
     }
-    const dOld = new Date(body.date + 'T00:00:00.000Z');
-    const dNew = new Date(body.toDate + 'T00:00:00.000Z');
     // ยกเลิกแผนวันเดิม
     const cancelled = await this.prisma.agencyActivityMark.upsert({
       where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date: dOld, activityType: 'plan' } },

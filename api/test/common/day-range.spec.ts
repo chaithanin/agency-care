@@ -132,7 +132,10 @@ describe('the five endpoints now share it', () => {
 
   for (const parts of files) {
     it(`${parts[0]} imports the shared guard`, () => {
-      expect(SRC(...parts)).toContain("import { parseDayUTC } from '../common/day-range';");
+      // The names beside it are not pinned: `scheduling.service.ts` also takes `requireDayUTC` for
+      // its write path. What matters is that `parseDayUTC` comes from day-range and not from a copy
+      // of its own, which is what the next test holds.
+      expect(SRC(...parts)).toMatch(/import \{[^}]*\bparseDayUTC\b[^}]*\} from '\.\.\/common\/day-range';/);
     });
 
     it(`${parts[0]} no longer keeps its own copy`, () => {
