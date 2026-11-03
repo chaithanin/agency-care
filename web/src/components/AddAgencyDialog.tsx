@@ -38,7 +38,9 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import Block from '@mui/icons-material/Block';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
+import DownloadIcon from '@mui/icons-material/Download';
 import { api, errMsg } from '../api/client';
+import { openAuthedFile } from '../utils/download';
 import { coordsFrom, formatCoords, parseCoords } from '../utils/coords';
 import { useDraft } from '../hooks/useDraft';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -345,6 +347,22 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       }
       setForm((p) => ({ ...p, photos: [...p.photos, ...added] }));
     } catch (x) { setError(errMsg(x)); } finally { setPhotoBusy(false); }
+  };
+
+  /**
+   * Open the attachment recorded against this agency.
+   *
+   * Through `openAuthedFile` rather than an `<a href>`: the API authenticates with a bearer header,
+   * so a plain link sends no token and the browser shows a bare 401 the page cannot explain. The
+   * route answers `Content-Disposition: inline`, so this opens rather than saves.
+   */
+  const [fileBusy, setFileBusy] = useState(false);
+  const openOriginalMessageFile = async () => {
+    if (!editFor?.id) return;
+    setFileBusy(true); setError('');
+    try {
+      await openAuthedFile(`/agencies/${editFor.id}/original-message-file/download`);
+    } catch (x) { setError(errMsg(x)); } finally { setFileBusy(false); }
   };
 
   // duplicate check
@@ -970,7 +988,24 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 {messageFile
                   ? <Typography variant="caption" color="text.secondary">{messageFile.name}</Typography>
                   : (editFor as { originalMessageFileName?: string })?.originalMessageFileName
-                    ? <Typography variant="caption" color="text.secondary">Current: {(editFor as { originalMessageFileName?: string }).originalMessageFileName}</Typography>
+                    /*
+                      This used to be plain text. The screen named the attachment and gave nobody a
+                      way to open it — the file went in and never came out, and a reader looking at
+                      "Current: line-chat.png" had no reason to think it was unreachable. The
+                      download route has existed all along with nothing pointing at it.
+                    */
+                    ? (
+                      <Button
+                        size="small"
+                        variant="text"
+                        startIcon={<DownloadIcon />}
+                        disabled={fileBusy}
+                        onClick={openOriginalMessageFile}
+                        sx={{ textTransform: 'none' }}
+                      >
+                        {(editFor as { originalMessageFileName?: string }).originalMessageFileName}
+                      </Button>
+                    )
                     : null}
               </Stack>
             </Section>
