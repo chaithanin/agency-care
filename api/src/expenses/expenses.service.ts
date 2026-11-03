@@ -215,6 +215,44 @@ export class ExpensesService {
     });
   }
 
+  /**
+   * Deleting a claim, which until now anyone signed in could do to any id.
+   *
+   * `DELETE /expenses/:id` went straight to `prisma.expenseReport.delete` from the controller: no
+   * actor, no ownership check, no status check — on a controller whose only guard is
+   * `JwtAuthGuard`. Beside it, `update` has always refused to let a seller touch their own claim
+   * once it was approved or rejected. So the weaker of two rules decided the stronger question:
+   * you could not CHANGE an approved claim, and could DESTROY it.
+   *
+   * It destroys more than the row. `ExpenseDecision.expense` is `onDelete: Cascade`, so the
+   * approval history goes with it — the record of who approved what, for how much.
+   *
+   * Two rules now, and both are the shared ones:
+   *   - `editError` for who: your own, or an expense manager's to manage.
+   *   - and a decided claim cannot be deleted AT ALL. `update` turns a change to a decided claim
+   *     into a logged revision precisely so an approved amount cannot move without a trace;
+   *     deleting it leaves no trace to write on. Revise it instead.
+   *
+   * That second rule takes a power admins technically had, which is worth saying out loud — but
+   * they had it because nothing checked, not because anyone decided they should.
+   */
+  async remove(actor: ExpenseActor, id: string) {
+    const before = await this.db.expenseReport.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Expense not found');
+
+    const err = editError(actor.role, before.employeeId, actor.employeeId, before.status);
+    if (err) throw new ForbiddenException(err);
+
+    if (isRevision(before.status)) {
+      throw new ForbiddenException(
+        `This expense was already ${before.status}. Deleting it would take its approval history `
+        + 'with it — change the amount or details instead, which is recorded as a revision.',
+      );
+    }
+
+    return this.db.expenseReport.delete({ where: { id } });
+  }
+
   async update(actor: ExpenseActor, id: string, dto: {
     visitPlanId?: string; date?: string; category?: string; amount?: number | string; description?: string;
     agencyId?: string; purpose?: string; departmentId?: string; currency?: string; approverId?: string;

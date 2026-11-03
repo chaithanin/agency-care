@@ -6,7 +6,6 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards';
-import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { ExpensesService, type ExpenseActor } from './expenses.service';
 import { CreateExpenseDto, ExpenseDecisionDto, UpdateExpenseDto } from './expenses.dto';
@@ -53,8 +52,9 @@ const actorOf = (req: ReqUser): ExpenseActor => ({
 @Controller('expenses')
 @UseGuards(JwtAuthGuard)
 export class ExpensesController {
+  // No PrismaService here any more. The delete was the only thing in this controller that reached
+  // past the service to the database, and that is exactly how it ended up with none of the rules.
   constructor(
-    private readonly db: PrismaService,
     private readonly svc: ExpensesService,
     private readonly storage: StorageService,
   ) {}
@@ -126,8 +126,9 @@ export class ExpensesController {
     return this.svc.decide(actorOf(req), id, body.action, body.note);
   }
 
+  /** Who may delete, and when, is decided in the service against the same rule `update` uses. */
   @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.db.expenseReport.delete({ where: { id } });
+  remove(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.remove(actorOf(req), id);
   }
 }
