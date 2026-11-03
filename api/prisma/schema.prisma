@@ -3,6 +3,10 @@
 
 generator client {
   provider = "prisma-client-js"
+  // `omit` on a query, so a bulk read can skip a wide column without naming the other 120.
+  // Preview in 5.22 (GA in 6.2). The alternative was a `select` listing 118 Agency fields, which
+  // drops the next column someone adds without a word — see common/agency-bulk-omit.ts.
+  previewFeatures = ["omitApi"]
 }
 
 datasource db {

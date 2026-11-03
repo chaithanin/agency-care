@@ -5,6 +5,7 @@ import { Prisma, TaskType } from '@prisma/client';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
 import { pickClientOrigins } from './task-origin.rules';
 import {
@@ -376,6 +377,7 @@ export class TaskService {
         ],
         assignments: { some: { isActive: true } },
       },
+      omit: AGENCY_BULK_OMIT,
       include: {
         assignments: { where: { isActive: true }, select: { employeeId: true } },
         visitPlans: {
