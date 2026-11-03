@@ -8,7 +8,7 @@ import {
   Avatar,
 } from '@mui/material';
 import {
-  Add, Refresh, Send, Edit, Delete, CheckCircle,
+  Add, Refresh, Send, Edit, Delete, CheckCircle, Cancel, Block,
   Campaign, Analytics, History, Dashboard, Article, SmartToy, Preview,
   ContentCopy,
 } from '@mui/icons-material';
@@ -172,6 +172,10 @@ export default function BroadcastPage() {
   // Detail dialog
   const [detailId, setDetailId] = useState<string | null>(null);
   const [detail, setDetail] = useState<any>(null);
+  // The reject reason is required by the endpoint and by the point of rejecting: "no" without a
+  // reason sends the author back to a blank page. Same shape as HelpRequestsPage.
+  const [rejectFor, setRejectFor] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
 
   // ─── Load ──────────────────────────────────────────────────────
   const loadAll = useCallback(async () => {
@@ -300,6 +304,34 @@ export default function BroadcastPage() {
 
   const approve = async (id: string) => {
     try { await api.post(`/broadcasts/${id}/approve`); flash('Approved successfully'); loadAll(); }
+    catch (e) { flash(errMsg(e), true); }
+  };
+
+  /**
+   * Send it back to the author with a reason, instead of the only two answers an approver had.
+   *
+   * Until now the choices were Approve, or Delete — and Delete takes the send history with it. The
+   * endpoint has always been here: it puts the broadcast back to `draft`, writes `rejectedReason`
+   * and logs a `rejected` action. Nothing called it, so that column was written by nothing and the
+   * log never carried the word.
+   */
+  const doReject = async () => {
+    if (!rejectFor || !rejectReason.trim()) return;
+    const id = rejectFor;
+    setRejectFor(null);
+    try { await api.post(`/broadcasts/${id}/reject`, { reason: rejectReason }); flash('Sent back to the author'); loadAll(); }
+    catch (e) { flash(errMsg(e), true); }
+    finally { setRejectReason(''); }
+  };
+
+  /** Stop one that is approved or scheduled but has not gone out. Not a delete — the row stays. */
+  const cancelBroadcast = async (id: string) => {
+    if (!(await confirmAction({
+      title: 'Cancel this announcement?',
+      message: 'It will not be sent. The announcement and its history stay — this is not a delete.',
+      confirmLabel: 'Yes, cancel it',
+    }))) return;
+    try { await api.post(`/broadcasts/${id}/cancel`); flash('Cancelled'); loadAll(); }
     catch (e) { flash(errMsg(e), true); }
   };
 
@@ -471,6 +503,20 @@ export default function BroadcastPage() {
                           </IconButton>
                         </Tooltip>
                       )}
+                      {b.status === 'pending_approval' && isAdmin && (
+                        <Tooltip title="Reject — send back with a reason">
+                          <IconButton size="small" color="error" aria-label="Reject" onClick={(e) => { e.stopPropagation(); setRejectFor(b.id); }}>
+                            <Cancel fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      )}
+                      {['approved', 'scheduled'].includes(b.status) && isManager && (
+                        <Tooltip title="Cancel — stop this one being sent">
+                          <IconButton size="small" color="warning" aria-label="Cancel" onClick={(e) => { e.stopPropagation(); cancelBroadcast(b.id); }}>
+                            <Block fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      )}
                       {['draft', 'pending_approval'].includes(b.status) && isManager && (
                         <Tooltip title="Edit">
                           <IconButton size="small" aria-label="Edit" onClick={(e) => { e.stopPropagation(); openEdit(b); }}>
@@ -570,6 +616,20 @@ export default function BroadcastPage() {
                           <Tooltip title="Approve">
                             <IconButton size="small" color="success" aria-label="Approve" onClick={() => approve(b.id)}>
                               <CheckCircle fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                        {b.status === 'pending_approval' && isAdmin && (
+                          <Tooltip title="Reject — send back with a reason">
+                            <IconButton size="small" color="error" aria-label="Reject" onClick={() => setRejectFor(b.id)}>
+                              <Cancel fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                        {['approved', 'scheduled'].includes(b.status) && isManager && (
+                          <Tooltip title="Cancel — stop this one being sent">
+                            <IconButton size="small" color="warning" aria-label="Cancel" onClick={() => cancelBroadcast(b.id)}>
+                              <Block fontSize="small" />
                             </IconButton>
                           </Tooltip>
                         )}
@@ -1003,7 +1063,38 @@ export default function BroadcastPage() {
               Approve
             </Button>
           )}
+          {detail && detail.status === 'pending_approval' && isAdmin && (
+            <Button variant="outlined" color="error" startIcon={<Cancel />}
+              onClick={() => { setRejectFor(detail.id); setDetailId(null); }}>
+              Reject
+            </Button>
+          )}
+          {detail && ['approved', 'scheduled'].includes(detail.status) && isManager && (
+            <Button variant="outlined" color="warning" startIcon={<Block />}
+              onClick={() => { cancelBroadcast(detail.id); setDetailId(null); }}>
+              Cancel sending
+            </Button>
+          )}
           <Button onClick={() => setDetailId(null)}>Close</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Reject reason — required, because the author is the one who has to act on it. */}
+      <Dialog open={!!rejectFor} onClose={() => setRejectFor(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Send back to the author</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            The announcement goes back to draft so it can be edited and submitted again. Nothing is
+            deleted.
+          </Typography>
+          <TextField autoFocus fullWidth size="small" multiline minRows={2} label="Reason *"
+            value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} sx={{ mt: 1 }} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => { setRejectFor(null); setRejectReason(''); }}>Close</Button>
+          <Button variant="contained" color="error" onClick={doReject} disabled={!rejectReason.trim()}>
+            Reject
+          </Button>
         </DialogActions>
       </Dialog>
     </Box>
