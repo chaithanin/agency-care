@@ -67,6 +67,42 @@ export function endOfDayExclusive(value?: string | null): Date | undefined {
 }
 
 /**
+ * The day a WRITE is going to be stored under, or a 400 naming the field (2026-11-03).
+ *
+ * `parseDayUTC` answers `undefined` for an unreal day, which suits a filter — a range that cannot be
+ * read is simply not applied. A write has no such option: the row has to land on some day, and the
+ * day it lands on is the one the reader will see. So the three places that store a day straight from
+ * a request used `new Date(value + 'T00:00:00.000Z')` and got JavaScript's answer, which is not a
+ * refusal but the NEXT real day:
+ *
+ *     new Date('2026-11-31T00:00:00.000Z')  →  1 December
+ *     new Date('2026-02-30T00:00:00.000Z')  →  2 March
+ *
+ * On the Visit Matrix the day is part of `agencyId_employeeId_date_activityType`, so a tick sent for
+ * 31 November was stored on 1 December and the cell the seller clicked stayed empty — no error
+ * anywhere, and the work appears to have not been done.
+ *
+ * Worse, a handler can enforce a rule on the TEXT and then store a different day. `reschedulePlan`
+ * refuses a move outside the current month by comparing `'2026-02-30'.slice(0, 7)`, which passes,
+ * and then writes 2 March: the rule it just applied and the row it wrote disagree. Parsing first
+ * removes that gap, because after this call the text and the stored day are the same day by
+ * construction — which is also what makes the plain `<` and `slice(0, 7)` comparisons around it
+ * safe, since a round-tripped `yyyy-mm-dd` sorts lexicographically exactly as it sorts in time.
+ *
+ * It takes `unknown` on purpose. These handlers are typed `Record<string, string>` but read
+ * `@Body()`, which the global ValidationPipe skips, so at runtime the value can be a number or an
+ * object — and `body.toDate.slice(...)` on one of those is a TypeError, which is a 500 blamed on the
+ * server. Refusing here happens before any caller reaches for a string method.
+ */
+export function requireDayUTC(value: unknown, field = 'date'): Date {
+  const day = typeof value === 'string' ? parseDayUTC(value) : undefined;
+  if (!day) {
+    throw new BadRequestException(`${field} must be a real calendar date in yyyy-mm-dd form.`);
+  }
+  return day;
+}
+
+/**
  * A `from`/`to` pair out of a query string, as the Prisma filter for a column (2026-10-31).
  *
  * Sixteen list and report endpoints had written this themselves, straight off an unvalidated

@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
-import { parseDayUTC } from '../common/day-range';
+import { parseDayUTC, requireDayUTC } from '../common/day-range';
 import { businessDay } from '../common/day-range';
 import { CatchCron } from '../common/catch-cron';
 import { WorkVisibilityService } from '../common/work-visibility';
@@ -790,13 +790,17 @@ export class SchedulingService {
   // ย้ายแผนที่ค้างมาลงวันที่ที่เลือก (คงร้านเดิม) — set planDate + status pending
   async movePlan(planId: string, date: string) {
     if (!planId || !date) throw new BadRequestException('planId and date are required');
+    // The note and the stored day have to be the same day. `new Date('2026-02-30T00:00:00.000Z')` is
+    // 2 March, so a plan moved to "30 February" landed in March while the note it wrote said
+    // "ย้ายมาลง 2026-02-30" — a row on one day stamped with another, and no error to find it by.
+    const planDate = requireDayUTC(date, 'date');
     const plan = await this.prisma.visitPlan.findUnique({ where: { id: planId } });
     if (!plan) throw new NotFoundException('Plan not found');
     const stamp = `[ย้ายมาลง ${date}]`;
     const note = plan.note ? `${plan.note}\n${stamp}` : stamp;
     return this.prisma.visitPlan.update({
       where: { id: planId },
-      data: { planDate: new Date(date + 'T00:00:00.000Z'), status: 'pending', note },
+      data: { planDate, status: 'pending', note },
     });
   }
 
