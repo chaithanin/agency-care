@@ -34,8 +34,11 @@
   --glass-blur: 12px;
   --glass-border: 1px solid rgba(255, 255, 255, 0.2);
 
-  /* Typography */
-  --font-family: 'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  /* Typography — must match FONT_STACK in theme/glass.ts.
+     The `* { font-family: var(--font-family) }` rule below applies this to every element that is
+     not an MUI component, so leaving Inter here set plain table cells and bare divs in one face
+     while the themed components used another. */
+  --font-family: 'Urbanist', 'Sarabun', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-weight-regular: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
@@ -72,8 +75,9 @@
 }
 
 body {
-  background: var(--bg-primary);
-  color: #1f2937;
+  /* The background and the text colour belong to AppThemeProvider, which sets them per mode and
+     has to, because the cards are translucent and need to know what they are lying on. This used
+     to paint a five-stop pastel gradient that light mode fell through to. */
   line-height: 1.6;
 }
 

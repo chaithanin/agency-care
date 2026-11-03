@@ -13,6 +13,11 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Agency Care" />
+    <!-- Urbanist carries the interface; it has no Thai glyphs, so Sarabun sits behind it in the
+         stack (see theme/glass.ts) or every Thai string falls through to a browser default. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&family=Sarabun:wght@400;600;700&display=swap" />
     <title>Agency Care</title>
   </head>
   <body>
