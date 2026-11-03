@@ -1,33 +1,36 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import { ThemeProvider, createTheme, responsiveFontSizes, CssBaseline, Box } from '@mui/material';
+import { BLUR, EASE, FONT_STACK, GLASS, RADIUS } from './glass';
 
 type ThemeMode = 'light' | 'dark';
 
-// ── Custom checkbox (Uiverse style: กล่องดำมน + เรืองแสงรุ้งตอนติ๊ก) ใช้ทั้งเว็บผ่าน MuiCheckbox ──
+/**
+ * The app-wide checkbox: an ink box that takes a lime tick.
+ *
+ * It used to carry a seven-colour Instagram halo (`#5B51D8` through `#FFDC80`) copied from a
+ * Uiverse demo. On the old blue theme it merely stood out; against sage and lime it is a different
+ * product's brand glowing out of the form. The shape is kept — a rounded ink square reads as the
+ * same family as the ink pill button — and the glow is now one soft ring of the accent.
+ */
 const CB = 20; // px
-const cbBox = {
+const cbBox = (ink: string, line: string) => ({
   boxSizing: 'border-box' as const,
-  width: CB, height: CB, background: '#000', borderRadius: '6px',
+  width: CB, height: CB, background: ink, borderRadius: '7px',
   display: 'inline-block', position: 'relative' as const,
-  border: '1px solid rgba(120,120,120,0.45)',
-  transition: 'box-shadow 0.5s ease, background 0.3s ease',
-};
-function CheckboxIcon() {
-  return <Box sx={cbBox} />;
+  border: `1px solid ${line}`,
+  transition: `box-shadow .28s ${EASE}, background .2s ${EASE}`,
+});
+function CheckboxIcon({ ink, line }: { ink: string; line: string }) {
+  return <Box sx={cbBox(ink, line)} />;
 }
-function CheckboxCheckedIcon() {
+function CheckboxCheckedIcon({ ink, accent, onInk }: { ink: string; accent: string; onInk: string }) {
   return (
     <Box sx={{
-      ...cbBox,
-      borderColor: 'transparent',
-      boxShadow: [
-        '-8px -8px 15px 0px #5B51D8', '0 -8px 15px 0px #833AB4', '8px -8px 15px 0px #E1306C',
-        '8px 0 15px 0px #FD1D1D', '8px 8px 15px 0px #F77737', '0 8px 15px 0px #FCAF45',
-        '-8px 8px 15px 0px #FFDC80',
-      ].join(', '),
+      ...cbBox(ink, accent),
+      boxShadow: `0 0 0 3px ${accent}3d`,
       '&::after': {
         content: '""', position: 'absolute', left: '35%', top: '16%',
-        width: '25%', height: '50%', border: 'solid #f0f0f0',
+        width: '25%', height: '50%', border: `solid ${onInk}`,
         borderWidth: '0 2px 2px 0', transform: 'rotate(45deg)',
       },
     }} />
@@ -59,67 +62,62 @@ export function AppThemeProvider({ children }: ThemeProviderProps) {
   });
 
   useEffect(() => {
-    // Save to localStorage
     localStorage.setItem('theme-mode', mode);
-    // Set the body background based on the mode (dark mode overrides the light gradient from design-tokens.css)
-    // Empty value = restore the original CSS (pastel gradient for light mode)
-    document.body.style.background =
-      mode === 'dark' ? 'linear-gradient(135deg, #0F172A 0%, #111827 60%, #1F2937 100%)' : '';
+    /*
+      The ground the glass lies on, set for BOTH modes.
+      Light mode used to clear this and fall through to `styles/design-tokens.css`, which paints
+      `body` with a five-stop pastel gradient. Leaving that in place under a sage-and-lime palette
+      put two unrelated colour schemes on one screen, and the cards would have been translucent
+      over the wrong thing.
+    */
+    const g = GLASS[mode];
+    document.body.style.background = `${g.wash}, ${g.bg}`;
+    document.body.style.backgroundAttachment = 'fixed';
+    document.body.style.color = g.text;
     document.documentElement.dataset.theme = mode;
   }, [mode]);
 
+  const g = GLASS[mode];
+
   const theme = responsiveFontSizes(createTheme({
-    shape: { borderRadius: 16 },
+    shape: { borderRadius: RADIUS.tile },
     palette: {
       mode,
-      ...(mode === 'light'
-        ? {
-            // Premium glassmorphism — soft blue + white
-            primary: { main: '#1E88E5', light: '#42A5F5', dark: '#1565C0' },
-            secondary: { main: '#42A5F5', light: '#7BC0FA', dark: '#1E88E5' },
-            success: { main: '#67C587', light: '#8FD6A6', dark: '#3FA968' },
-            error: { main: '#E5484D', light: '#F0797C', dark: '#C13438' },
-            warning: { main: '#FFB74D', light: '#FFD08A', dark: '#E29433' },
-            info: { main: '#42A5F5', light: '#7BC0FA', dark: '#1E88E5' },
-            // Frosted surfaces
-            background: { default: '#F5F8FC', paper: '#FFFFFF' },
-            text: { primary: '#222222', secondary: '#7B8794', disabled: '#AEB7C2' },
-            divider: '#E8EDF3',
-            action: {
-              active: '#1E88E5',
-              hover: '#F0F5FB',
-              selected: '#E7F1FB',
-              disabled: '#AEB7C2',
-              disabledBackground: '#F0F3F7',
-            },
-          }
-        : {
-            primary: { main: '#3B82F6', light: '#60A5FA', dark: '#1E40AF' },
-            secondary: { main: '#A78BFA', light: '#D8B4FE', dark: '#7C3AED' },
-            success: { main: '#22C55E', light: '#86EFAC', dark: '#16A34A' },
-            error: { main: '#EF4444', light: '#F87171', dark: '#DC2626' },
-            warning: { main: '#FBBF24', light: '#FCD34D', dark: '#D97706' },
-            info: { main: '#38BDF8', light: '#7DD3FC', dark: '#0284C7' },
-            background: { default: '#1F2937', paper: '#111827' },
-            text: { primary: '#F1F5F9', secondary: '#CBD5E1', disabled: '#6B7280' },
-            divider: '#374151',
-            action: {
-              active: '#F1F5F9',
-              hover: '#374151',
-              selected: '#1F2937',
-              disabled: '#6B7280',
-              disabledBackground: '#374151',
-            },
-          }),
+      /*
+        `primary` is the deep olive rather than the lime. The reference uses lime as a HIGHLIGHT on
+        an ink button, never as text or as a large fill — at #c4ef4f on white it is about 1.3:1,
+        which fails every contrast rule there is. Several screens here print their biggest number in
+        `primary.main`, so primary has to be a colour that can carry text. The lime is `secondary`,
+        which is where the highlights draw from.
+      */
+      primary: { main: g.accentText, light: g.accent, dark: g.ink, contrastText: g.onInk },
+      secondary: { main: g.accent, contrastText: g.ink },
+      success: { main: g.good },
+      error: { main: g.bad },
+      warning: { main: g.coral },
+      info: { main: g.sky },
+      background: { default: g.bg, paper: mode === 'light' ? g.float : g.solid },
+      text: { primary: g.text, secondary: g.muted, disabled: g.faint },
+      divider: g.line,
+      action: {
+        active: g.text,
+        hover: mode === 'light' ? '#1216140a' : '#ffffff0f',
+        selected: mode === 'light' ? '#12161414' : '#ffffff1a',
+        disabled: g.faint,
+        disabledBackground: g.line,
+      },
     },
     typography: {
-      fontFamily: '"SF Pro Display", -apple-system, "Segoe UI", "Roboto", "Helvetica", "Arial", sans-serif',
-      h1: { letterSpacing: '-0.02em', fontWeight: 700 },
-      h2: { letterSpacing: '-0.015em', fontWeight: 700 },
-      h3: { letterSpacing: '-0.01em', fontWeight: 700 },
-      h4: { fontWeight: 700 },
-      h5: { fontWeight: 700 },
-      h6: { fontWeight: 600 },
+      // Urbanist is loaded in index.html. Sarabun stays next in the stack: Urbanist has no Thai
+      // glyphs, so without it every Thai string would fall through to a browser default and the
+      // page would be set in two unrelated faces.
+      fontFamily: FONT_STACK,
+      h1: { letterSpacing: '-0.03em', fontWeight: 700 },
+      h2: { letterSpacing: '-0.025em', fontWeight: 700 },
+      h3: { letterSpacing: '-0.02em', fontWeight: 700 },
+      h4: { letterSpacing: '-0.02em', fontWeight: 700 },
+      h5: { letterSpacing: '-0.015em', fontWeight: 700 },
+      h6: { letterSpacing: '-0.01em', fontWeight: 600 },
       body1: { fontWeight: 400 },
       button: { fontWeight: 600, letterSpacing: '0em' },
     },
@@ -127,147 +125,169 @@ export function AppThemeProvider({ children }: ThemeProviderProps) {
       MuiButton: {
         defaultProps: { disableElevation: true },
         styleOverrides: {
-          root: { borderRadius: 999, textTransform: 'none', paddingLeft: 18, paddingRight: 18 },
-          contained: {
-            ...(mode === 'light'
-              ? { boxShadow: '0 10px 24px -12px rgba(30,136,229,0.45)' }
-              : {}),
+          root: {
+            borderRadius: RADIUS.control, textTransform: 'none',
+            paddingLeft: 18, paddingRight: 18,
+            transition: `background-color .18s ${EASE}, border-color .18s ${EASE}`,
+          },
+          // The reference's primary action is an INK pill, not a coloured one.
+          containedPrimary: {
+            backgroundColor: g.ink, color: g.onInk,
+            '&:hover': { backgroundColor: mode === 'light' ? '#262c2f' : '#e2e6dd' },
+          },
+          containedSecondary: {
+            backgroundColor: g.accent, color: g.ink,
+            '&:hover': { backgroundColor: mode === 'light' ? '#b6e23d' : '#b6e23d' },
           },
           outlined: {
-            ...(mode === 'light'
-              ? {
-                  borderColor: '#E8EDF3',
-                  color: '#1E88E5',
-                  '&:hover': { backgroundColor: '#F0F5FB', borderColor: 'rgba(30,136,229,0.4)' },
-                }
-              : {}),
+            borderColor: g.line2, color: g.text,
+            '&:hover': { backgroundColor: mode === 'light' ? '#1216140a' : '#ffffff0f', borderColor: g.text },
           },
+          text: { color: g.text },
         },
       },
+      // The drawer and the bar are top-level surfaces, so they are two of the few places blur earns
+      // its compositor layer — see the note in glass.ts.
       MuiDrawer: {
         styleOverrides: {
           paper: {
-            ...(mode === 'light'
-              ? {
-                  backgroundColor: '#FFFFFF',
-                  color: '#222222',
-                  borderRight: '1px solid #E8EDF3',
-                }
-              : {
-                  backgroundColor: '#111827',
-                  color: '#F1F5F9',
-                  borderRight: '1px solid #374151',
-                }),
+            backgroundColor: g.glass2,
+            backdropFilter: BLUR,
+            WebkitBackdropFilter: BLUR,
+            color: g.text,
+            borderRight: `1px solid ${g.line}`,
           },
         },
       },
       MuiAppBar: {
         styleOverrides: {
           root: {
-            ...(mode === 'light'
-              ? {
-                  backgroundColor: 'rgba(255,255,255,0.8)',
-                  backdropFilter: 'blur(20px)',
-                  color: '#222222',
-                  borderBottom: '1px solid #E8EDF3',
-                  boxShadow: '0 8px 30px -18px rgba(30,136,229,0.25)',
-                }
-              : {
-                  backgroundColor: '#1F2937',
-                  color: '#F1F5F9',
-                  borderBottom: '1px solid #374151',
-                }),
+            backgroundColor: g.glass,
+            backdropFilter: BLUR,
+            WebkitBackdropFilter: BLUR,
+            color: g.text,
+            borderBottom: `1px solid ${g.line}`,
+            boxShadow: 'none',
+            backgroundImage: 'none',
           },
         },
       },
       MuiListItemButton: {
         styleOverrides: {
           root: {
-            borderRadius: 14,
-            ...(mode === 'light'
-              ? {
-                  '&:hover': { backgroundColor: '#F0F5FB' },
-                  '&.Mui-selected': {
-                    backgroundColor: '#E7F1FB',
-                    color: '#1565C0',
-                    fontWeight: 700,
-                    '& .MuiListItemIcon-root': { color: '#1E88E5' },
-                    '&:hover': { backgroundColor: '#DCEBFA' },
-                  },
-                }
-              : {}),
+            borderRadius: RADIUS.control,
+            '&:hover': { backgroundColor: mode === 'light' ? '#1216140a' : '#ffffff0f' },
+            // The selected item is the ink pill, the same shape as the primary button, so the
+            // thing you are looking at and the thing you would press read as one language.
+            '&.Mui-selected': {
+              backgroundColor: g.ink,
+              color: g.onInk,
+              fontWeight: 700,
+              '& .MuiListItemIcon-root': { color: g.accent },
+              '&:hover': { backgroundColor: mode === 'light' ? '#262c2f' : '#e2e6dd' },
+            },
           },
         },
       },
+      /*
+        Paper is the page's card, and it is where the glass reads.
+        `rim` as the top border is the whole trick: a bright hairline on the upper edge is what
+        makes a translucent rectangle look like a pane catching the light rather than a washed-out
+        box. Without it the same colours read as a rendering bug.
+      */
       MuiPaper: {
         styleOverrides: {
           root: {
-            ...(mode === 'light' ? { backgroundImage: 'none', borderColor: '#E8EDF3' } : {}),
+            backgroundImage: 'none',
+            backgroundColor: g.glass,
+            backdropFilter: BLUR,
+            WebkitBackdropFilter: BLUR,
+            border: `1px solid ${g.line}`,
+            borderTopColor: g.rim,
+            boxShadow: g.shadow,
           },
-          elevation1: {
-            ...(mode === 'light'
-              ? { boxShadow: '0 18px 50px -28px rgba(30,136,229,0.20)' }
-              : {}),
-          },
-          rounded: { borderRadius: 20 },
+          // Elevation 0 means "not a surface" — keep it out of the glass entirely.
+          elevation0: { backgroundColor: 'transparent', border: 'none', boxShadow: 'none', backdropFilter: 'none' },
+          rounded: { borderRadius: RADIUS.card },
         },
       },
       MuiCard: {
         styleOverrides: {
-          root: {
-            ...(mode === 'light'
-              ? {
-                  borderRadius: 20,
-                  border: '1px solid #E8EDF3',
-                  boxShadow: '0 20px 55px -30px rgba(30,136,229,0.22)',
-                }
-              : {}),
-          },
+          root: { borderRadius: RADIUS.card },
         },
+      },
+      /*
+        A MENU, a POPOVER and a DIALOG use glass3, which is 86% opaque.
+        They float over content, so at card strength the page's own text shows through the options.
+        On a 15-column table that is not a style, it is unreadable.
+      */
+      MuiMenu: {
+        styleOverrides: { paper: { backgroundColor: g.glass3, boxShadow: g.shadowPop, borderRadius: RADIUS.tile } },
+      },
+      MuiPopover: {
+        styleOverrides: { paper: { backgroundColor: g.glass3, boxShadow: g.shadowPop, borderRadius: RADIUS.tile } },
       },
       MuiDialog: {
         styleOverrides: {
           paper: {
-            ...(mode === 'light'
-              ? {
-                  borderRadius: 24,
-                  border: '1px solid rgba(255,255,255,0.6)',
-                  boxShadow: '0 40px 100px -30px rgba(30,136,229,0.35)',
-                }
-              : {}),
+            backgroundColor: g.glass3,
+            borderRadius: RADIUS.card,
+            border: `1px solid ${g.line}`,
+            borderTopColor: g.rim,
+            boxShadow: g.shadowPop,
           },
         },
       },
       MuiOutlinedInput: {
         styleOverrides: {
           root: {
-            borderRadius: 12,
-            ...(mode === 'light' ? { backgroundColor: '#FBFDFF' } : {}),
+            borderRadius: RADIUS.tile,
+            backgroundColor: mode === 'light' ? g.float : '#ffffff0a',
+            '& fieldset': { borderColor: g.line2 },
+            '&:hover fieldset': { borderColor: g.faint },
           },
         },
       },
       MuiChip: {
         styleOverrides: {
-          root: { borderRadius: 999, fontWeight: 600 },
+          root: { borderRadius: RADIUS.control, fontWeight: 600 },
+          outlined: { borderColor: g.line2 },
         },
       },
       MuiTableCell: {
         styleOverrides: {
-          root: { ...(mode === 'light' ? { borderColor: '#EEF3F8' } : {}) },
-          head: { ...(mode === 'light' ? { color: '#7B8794', fontWeight: 700 } : {}) },
+          root: { borderColor: g.line },
+          head: {
+            color: g.muted, fontWeight: 700, fontSize: 12,
+            letterSpacing: '0.04em', textTransform: 'uppercase',
+            backgroundColor: 'transparent',
+          },
         },
       },
-      MuiDivider: {
+      MuiDivider: { styleOverrides: { root: { borderColor: g.line } } },
+      MuiTooltip: {
         styleOverrides: {
-          root: { ...(mode === 'light' ? { borderColor: '#E8EDF3' } : {}) },
+          tooltip: {
+            backgroundColor: g.ink, color: g.onInk,
+            fontSize: 12, borderRadius: 10, fontWeight: 500,
+          },
+          arrow: { color: g.ink },
         },
       },
-      // Custom checkbox ทั้งเว็บ (Uiverse) — กล่องดำมน + เรืองแสงรุ้งตอนติ๊ก
+      MuiTab: { styleOverrides: { root: { textTransform: 'none', fontWeight: 600 } } },
+      MuiCssBaseline: {
+        styleOverrides: {
+          '*::-webkit-scrollbar': { width: 10, height: 10 },
+          '*::-webkit-scrollbar-track': { background: 'transparent' },
+          '*::-webkit-scrollbar-thumb': { background: g.line2, borderRadius: 10 },
+          '*::-webkit-scrollbar-thumb:hover': { background: g.faint },
+        },
+      },
       MuiCheckbox: {
         defaultProps: {
           disableRipple: true,
-          icon: <CheckboxIcon />,
-          checkedIcon: <CheckboxCheckedIcon />,
+          icon: <CheckboxIcon ink={mode === 'light' ? g.float : '#ffffff0a'} line={g.line2} />,
+          checkedIcon: <CheckboxCheckedIcon ink={g.ink} accent={g.accent} onInk={g.onInk} />,
         },
         styleOverrides: {
           root: { padding: 6, '&:hover': { backgroundColor: 'transparent' } },
