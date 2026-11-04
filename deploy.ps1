@@ -255,6 +255,32 @@ $ENV_VARS += ",GEMINI_RELAY_URL=https://gemini-relay-1027220843311.asia-southeas
 # $ENV_VARS += ",META_AD_ACCOUNTS=Victoria=XXXXXXXXXX,Harmonia=XXXXXXXXXX,GTG=XXXXXXXXXX"
 # ---------------------------------------------------------------------------------------------
 
+# ===== Stamp the build with the commit it came from =====
+#
+# A canary with no frontend change cannot be told from production by looking at it. On 2026-11-04
+# a deploy that only added a guard to one controller left the bundle byte-identical, added no
+# route, and changed no unauthenticated response - so the only honest answers to "is the new code
+# actually on this revision" were the image digest (which proves a build happened, not what is in
+# it) and the promise that the tree was clean. That is not a check, it is a hope.
+#
+# COMMIT_SHA closes it. /api/health is @Public, so a canary can be asked directly, with no login
+# and before any traffic moves. The repository is private, so the sha tells an outsider nothing.
+#
+# "-dirty" is the half that matters. Deploying from a tree with uncommitted changes is normal here;
+# what is not acceptable is a revision that NAMES a commit it was not built from. A stamp that can
+# lie is worse than no stamp, because it is believed.
+$SHA = (& git rev-parse --short=12 HEAD 2>$null)
+if ($LASTEXITCODE -ne 0 -or -not $SHA) {
+  $SHA = "unknown"
+} else {
+  $SHA = $SHA.Trim()
+  $DIRTY = (& git status --porcelain 2>$null)
+  if ($DIRTY) { $SHA = "$SHA-dirty" }
+}
+$ENV_VARS += ",COMMIT_SHA=$SHA"
+Write-Host ""
+Write-Host "==> this build is stamped COMMIT_SHA=$SHA (read it back at /api/health)" -ForegroundColor Cyan
+
 if ($RunMigrationJob) {
   $ENV_VARS += ",MIGRATIONS_ON_BOOT=false"
   Write-Host ""
