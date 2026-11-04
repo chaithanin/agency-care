@@ -64,6 +64,21 @@ export interface MarketingAccount {
   color: string;
 }
 
+/**
+ * What `GET /marketing-report/connection` answers: whether the Meta connector can run at all.
+ *
+ * The page could already say "these figures are a snapshot"; it could not say WHY, so the only
+ * answer to "the numbers look old" was to go and ask somebody. These four fields are that answer.
+ * `tokenRejected` is the case worth separating: a token that EXISTS and that Meta refuses looks
+ * identical from the outside to no token at all, and the fix is different.
+ */
+export interface Connection {
+  connected: boolean;
+  accounts: string[];
+  tokenRejected: boolean;
+  reason: string | null;
+}
+
 export interface AdsSnapshot {
   source: string;
   /** True once the Meta sync has written rows; false while the committed snapshot is in use. */

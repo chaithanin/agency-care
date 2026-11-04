@@ -29,6 +29,27 @@ describe('which accounts, and under which names', () => {
     ]);
   });
 
+  it('SEPARATES PAIRS ON `;` TOO, which is how the real value reaches the container', () => {
+    /*
+      deploy.ps1 passes everything in one `--set-env-vars $ENV_VARS` string and gcloud splits THAT
+      on commas, so a comma inside this value ends the variable early: the rest becomes a second
+      variable called `Harmonia=1540...`. Nothing throws — the connector reads one account with a
+      mangled label, which on the page is indistinguishable from nothing being configured.
+
+      The value in deploy.ps1 is semicolon-separated for exactly this reason, so the parser has to
+      read it. Commas still work, because that is what every other caller and the docs say.
+    */
+    expect(parseAccounts('Victoria - Marina Golden Bay=4294362140876199;Harmonia=1540294691175804;Online Marketing 2023=746251493535165')).toEqual([
+      { label: 'Victoria - Marina Golden Bay', id: '4294362140876199' },
+      { label: 'Harmonia', id: '1540294691175804' },
+      { label: 'Online Marketing 2023', id: '746251493535165' },
+    ]);
+    // mixed, because nothing stops someone writing it either way
+    expect(parseAccounts('A=1;B=2,C=3')).toEqual([
+      { label: 'A', id: '1' }, { label: 'B', id: '2' }, { label: 'C', id: '3' },
+    ]);
+  });
+
   it('ignores anything that is not a pair rather than inventing an account', () => {
     expect(parseAccounts('Victoria=123,,rubbish,=456,GTG=')).toEqual([{ label: 'Victoria', id: '123' }]);
     expect(parseAccounts(undefined)).toEqual([]);
@@ -119,25 +140,32 @@ describe('the credential cannot turn into SureMDM', () => {
   });
 });
 
-describe('it runs hourly inside office hours', () => {
-  // Owner, 31 Oct 2026: "ทำตอน 9.00-18.00 ชั่วโมงละครั้ง". It used to be a single 06:40 run, which
-  // answered "what did yesterday cost"; hourly answers "what is today costing", which is the
-  // question somebody adjusting a campaign at noon actually has.
-  it('on the hour from 09:00 to 18:00 Bangkok, and not through the night', () => {
-    expect(SYNC).toMatch(/@Cron\('0 9-18 \* \* \*', \{ timeZone: 'Asia\/Bangkok' \}\)/);
+describe('it runs at three fixed times', () => {
+  /*
+    Owner, 4 Nov 2026: "update ข้อมูล 8.00 /12.00/15.00".
+
+    The schedule has moved twice and each move answered a different question, so it is pinned here
+    rather than left to be read off the decorator: a single 06:40 run answered "what did yesterday
+    cost"; hourly 09:00-18:00 (owner, 31 Oct) answered "what is today costing"; three fixed times
+    answer that at the three moments of a working day somebody acts on, for seven fewer calls a
+    day against the Meta API.
+  */
+  it('08:00, 12:00 and 15:00 Bangkok — and none of the schedules it replaced', () => {
+    expect(SYNC).toMatch(/@Cron\('0 8,12,15 \* \* \*', \{ timeZone: 'Asia\/Bangkok' \}\)/);
     expect(SYNC).not.toMatch(/@Cron\('40 6 \* \* \*'/);
+    expect(SYNC).not.toMatch(/@Cron\('0 9-18 \* \* \*'/);
   });
 
-  it('the hours are a RANGE, so it is ten runs and not one', () => {
-    // `'0 9 * * *'` would also look like "09:00 hourly" at a glance and run once a day. The range
-    // is the whole point of the change, so it is asserted rather than eyeballed.
+  it('it is a LIST of three hours, not a range and not one', () => {
+    // `'0 8 * * *'` reads like "08:00 and so on" at a glance and runs once a day; `'0 8-15 * * *'`
+    // reads like the same three times and runs eight. The shape is the point, so it is taken
+    // apart rather than eyeballed.
     const expr = /@Cron\('([^']+)'[^)]*\)\s*\n\s*@CatchCron\(\)\s*\n\s*async scheduled\(\)/.exec(SYNC);
     expect(expr).not.toBeNull();
     const [minute, hour] = (expr as RegExpExecArray)[1].split(' ');
     expect(minute).toBe('0');
-    expect(hour).toBe('9-18');
-    const [from, to] = hour.split('-').map(Number);
-    expect(to - from + 1).toBe(10);
+    expect(hour).not.toContain('-');
+    expect(hour.split(',').map(Number)).toEqual([8, 12, 15]);
   });
 
   it('and the timezone is named, because the server is on UTC', () => {

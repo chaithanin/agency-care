@@ -184,6 +184,20 @@ $ENV_VARS += ",RESPONDIO_HIDDEN=true"
 # silently dropped by the next deploy. Change the number here to change it durably.
 $ENV_VARS += ",DEAL_GRACE_DAYS=3"
 
+# The Meta ad accounts the Marketing Report reads (owner, 4 Nov 2026 - ids from the owner's own
+# notes; "Victoria = Marina Golden Bay" confirmed by the owner the same day).
+#
+# Ids, not secrets, so they belong here as a literal rather than in Secret Manager. The format is
+# `Label=actId` pairs and `parseAccounts` strips any `act_` prefix.
+#
+# THIS IS HALF THE CONFIGURATION. The sync needs META_ADS_TOKEN as well, and that secret
+# (agency-meta-ads-token) exists with no enabled version, so the connector stays off and the report
+# keeps serving its committed snapshot. Both have to be present before any figure moves.
+#
+# A fourth account, 922511892789220, is in the owner's notes with no label. It is deliberately NOT
+# here: a guessed label puts real spend under the wrong project and looks right doing it.
+$ENV_VARS += ",META_AD_ACCOUNTS=Victoria - Marina Golden Bay=4294362140876199;Harmonia=1540294691175804;Online Marketing 2023=746251493535165"
+
 # The Gemini model the three AI features call (owner, 2026-10-27). Pinned rather than left to the
 # code's default so the id production uses is visible in the file that defines the deployment,
 # instead of only in a fallback three services used to spell out one at a time.

@@ -53,8 +53,17 @@ export interface MetaAccount { label: string; id: string }
 
 /** `Victoria=act_123,Harmonia=456` → [{label,id}]. The `act_` prefix is optional and stripped. */
 export function parseAccounts(raw: string | undefined): MetaAccount[] {
+  /*
+    Pairs may be separated by `;` as well as `,`.
+
+    `,` alone cannot survive the journey. deploy.ps1 passes every variable in one
+    `--set-env-vars $ENV_VARS` string, which gcloud also splits on commas — so a comma inside this
+    value ends the variable early and the rest becomes a variable named `Harmonia=154...`. Nothing
+    errors: the connector reads one account with a mangled label and the report looks exactly like
+    it does when nothing is configured at all.
+  */
   return (raw ?? '')
-    .split(',')
+    .split(/[;,]/)
     .map((part) => part.trim())
     .filter(Boolean)
     .map((part) => {
