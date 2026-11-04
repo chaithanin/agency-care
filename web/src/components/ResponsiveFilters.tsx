@@ -8,10 +8,33 @@ import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
  * (wrap your existing sidebar/filter box). Below md they move into a bottom sheet opened by a
  * "Filters" button that shows how many filters are active — so filtering is never lost on mobile.
  *
- *   <ResponsiveFilters activeCount={activeFilters}>
+ *   <ResponsiveFilters activeCount={countActive(search, from, to, sellers)}>
  *     …the same filter controls as before…
  *   </ResponsiveFilters>
  */
+
+/**
+ * How many of these filters are actually set.
+ *
+ * Callers were writing `[a, b, c].filter(Boolean).length`, which is right until one of the values
+ * is a list. An empty array is TRUTHY in JavaScript, so a multi-select with nothing picked counted
+ * as a filter: the Appointments list showed a badge of 1 on a page with no filters applied, and
+ * pressing "Clear all" — which sets that state back to `[]` — left the badge at 1. Two call sites
+ * in that one file disagreed about it, one guarding with `.length ? 'x' : ''` and one not.
+ *
+ * So the rule lives here instead of in each caller: empty is empty, whatever shape it arrives in.
+ * A `0` counts as not set, which is what every filter in this application means by it — none of
+ * them treat zero as a value to filter on.
+ */
+export function countActive(...values: unknown[]): number {
+  return values.filter((v) => {
+    if (v == null || v === false || v === '' || v === 0) return false;
+    if (typeof v === 'string') return v.trim().length > 0;
+    if (Array.isArray(v)) return v.length > 0;
+    if (v instanceof Set || v instanceof Map) return v.size > 0;
+    return true;
+  }).length;
+}
 export default function ResponsiveFilters({ children, activeCount = 0, onClear, title = 'Filters' }: {
   children: ReactNode;
   activeCount?: number;

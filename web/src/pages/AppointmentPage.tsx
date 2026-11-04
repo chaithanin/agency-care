@@ -33,7 +33,7 @@ import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import ReasonDialog from '../components/ReasonDialog';
-import ResponsiveFilters from '../components/ResponsiveFilters';
+import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import GalleryAppointmentDialog from '../components/GalleryAppointmentDialog';
@@ -886,7 +886,7 @@ export default function AppointmentPage() {
             <Stack spacing={1.5}>
               {/* Filter Controls */}
               <ResponsiveFilters
-                activeCount={[filterSearch, filterFrom, filterTo, filterSellers.length ? 'x' : '', filterCategory].filter(Boolean).length}
+                activeCount={countActive(filterSearch, filterFrom, filterTo, filterSellers, filterCategory)}
                 onClear={() => { setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSellers([]); setFilterCategory(''); }}
               >
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
@@ -1101,7 +1101,7 @@ export default function AppointmentPage() {
         <Box>
           <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
             <ResponsiveFilters
-              activeCount={[filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategory].filter(Boolean).length}
+              activeCount={countActive(filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategory)}
               onClear={() => { setFilterStatus(''); setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSellers([]); setFilterAgency(''); setFilterCategory(''); }}
             >
             <Stack spacing={1.5}>

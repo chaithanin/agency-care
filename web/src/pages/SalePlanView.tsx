@@ -16,7 +16,7 @@ import AddIcon from '@mui/icons-material/Add';
 import { api, errMsg } from '../api/client';
 import ActivityDetailDialog from '../components/ActivityDetailDialog';
 import { statusColor, statusLabel, statusIcon } from '../utils/status';
-import ResponsiveFilters from '../components/ResponsiveFilters';
+import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters';
 import { formatDate } from '../utils/format';
 import { ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
@@ -199,7 +199,7 @@ export default function SalePlanView() {
           </ToggleButtonGroup>
           <Box sx={{ flexGrow: 1 }} />
           <ResponsiveFilters
-            activeCount={[fType, fKey, fStatus, fCustomer, fOwner].filter((s) => s.size > 0).length}
+            activeCount={countActive(fType, fKey, fStatus, fCustomer, fOwner)}
             onClear={() => { setFType(new Set()); setFKey(new Set()); setFStatus(new Set()); setFCustomer(new Set()); setFOwner(new Set()); }}
           >
             <MultiFilter label="Type" options={ALL_TYPE} selected={fType} onChange={setFType} />
