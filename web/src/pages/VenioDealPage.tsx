@@ -64,11 +64,16 @@ export default function VenioDealPage() {
   // สร้าง task/workflow บน deal (docx 80) — resolve agency จาก customerCode
   const [wfDeal, setWfDeal] = useState<Deal | null>(null);
   const [agencyByCode, setAgencyByCode] = useState<Record<string, string>>({});
+  type AgencyPicker = { items: { id: string; code: string }[]; total: number; truncated: boolean };
   useEffect(() => {
-    api.get<{ id: string; code: string }[]>('/agencies', { params: { take: 5000 } })
+    // `/agencies/picker` rather than `/agencies`: this needs code → id and nothing else, and the
+    // full list reads a 121-column row plus a join per agency. The `take: 5000` that used to be
+    // here was read by nothing — the server takes `limit`, and capped at 500 — so this was quietly
+    // asking for every row anyway.
+    api.get<AgencyPicker>('/agencies/picker')
       .then((r) => {
         const m: Record<string, string> = {};
-        for (const a of (r.data ?? [])) if (a.code) m[a.code.trim().toUpperCase()] = a.id;
+        for (const a of (r.data?.items ?? [])) if (a.code) m[a.code.trim().toUpperCase()] = a.id;
         setAgencyByCode(m);
       }).catch(() => {});
   }, []);

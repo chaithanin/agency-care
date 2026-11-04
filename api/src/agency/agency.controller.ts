@@ -161,6 +161,25 @@ export class AgencyController {
     return this.service.options(q);
   }
 
+  /**
+   * The agencies this viewer may pick from — id, code, name.
+   *
+   * For a dropdown. `GET /agencies` was being used for this and is the slowest endpoint anyone
+   * waits on (1.04s at p95, against 0.07s for everything else) because it reads a 121-column row
+   * and an assignments join per agency. `GET /agencies/options` above is NOT the alternative: it
+   * caps at 30 rows and applies no visibility rule, either of which would have lost rows silently.
+   *
+   * Returns `{ items, total, truncated }` rather than a bare array, so a caller can tell the
+   * difference between "that is all of them" and "that is as many as you were given".
+   *
+   * MUST stay above `@Get(':id')`, or Nest matches 'picker' as an agency id — the same trap the
+   * comment on `options` records.
+   */
+  @Get('picker')
+  picker(@CurrentUser() user: RequestUser, @Query('q') q?: string) {
+    return this.service.picker(user, q);
+  }
+
   @Roles('admin', 'closer')
   @Get('score/:id')
   calcScore(@Param('id') id: string) {

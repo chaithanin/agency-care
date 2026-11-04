@@ -2,6 +2,14 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
+
+/**
+ * The most rows `picker` will return. High enough that nothing is cut at today's ~790 agencies,
+ * low enough that one request cannot ask the database for an unbounded list. When it does bite,
+ * the response says `truncated: true` — a cap nobody is told about is the failure this endpoint
+ * exists to avoid.
+ */
+export const AGENCY_PICKER_MAX = 2000;
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -116,6 +124,94 @@ export class AgencyService {
     }));
   }
 
+  /**
+   * Which agencies this viewer may see, as a `where.assignments` clause — or null for everything.
+   *
+   * RBAC: sales → own assignments, closer → the team's, manager/super_admin/admin → everything.
+   * The rule itself lives in common/work-visibility.ts; this turns it into a Prisma filter.
+   *
+   * It is a method rather than two copies because of what the copies cost last time. This logic
+   * was once the NARROWEST of four hand-written versions: it tested `role === 'closer'` only
+   * (missing a closer by position), read `Employee.teamId` only (missing `Team.leaderId`, so a
+   * closer who LEADS a team they are not filed under saw only their own agencies here while the
+   * Visit Matrix showed them the whole team), and resolved the employee by `userId` alone. A
+   * second endpoint answering the same question is exactly how that happened, so `picker` calls
+   * this and does not re-derive it.
+   *
+   * The no-team fallback is own-assignments rather than an error: `list` answers with a bare array
+   * that `agency-mobile/app/(tabs)/agencies.tsx` also reads, so there is nowhere in the response
+   * to put a reason. It is logged instead — an unplaced closer seeing a short list is the silent
+   * failure, and one line is what makes it findable. `forLog` names the caller so the line says
+   * which endpoint the person was looking at.
+   */
+  private async viewerScope(
+    user: RequestUser,
+    forLog: string,
+  ): Promise<Prisma.AgencyWhereInput['assignments'] | null> {
+    const level = await this.visibility.levelFor(user);
+    if (level === 'company') return null;
+
+    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+    const scope = level === 'team' ? await this.visibility.teamEmployeeIds(user) : null;
+    if (scope) return { some: { isActive: true, employeeId: { in: scope } } };
+
+    if (level === 'team') {
+      this.logger.warn(
+        `${forLog}: ${user.id} leads no team — showing only their own agencies. Set a team on their employee record.`,
+      );
+    }
+    // '__none__' keeps an account with no employee record seeing an empty list rather than all
+    return { some: { isActive: true, employeeId: emp?.id ?? '__none__' } };
+  }
+
+  /**
+   * The agencies this viewer may pick from: id, code, name, and nothing else.
+   *
+   * `GET /agencies` is what the pickers were using, and it is the slowest endpoint a person
+   * actually waits on — 1.04s at the 95th percentile against 0.07s for everything else, because
+   * it reads a 121-column row plus an assignments-and-employee join for every agency. A dropdown
+   * that renders `code — name` was paying all of it.
+   *
+   * `GET /agencies/options` could not be used instead, for two reasons that are invisible from the
+   * name and would both have lost rows in silence:
+   *
+   *   · it is a type-ahead, capped at **30 rows** in the service, so a dropdown meant to hold
+   *     every agency would quietly have shown thirty;
+   *   · it applies **no visibility rule at all**, so a salesperson would have started seeing every
+   *     agency in the company in a list that is supposed to be theirs.
+   *
+   * Hence this: the same visibility rule as `list` (shared, above), the three fields a picker
+   * renders, and a cap that reports itself.
+   *
+   * `truncated` exists because a silent cap is the bug this endpoint was written to avoid. At
+   * ~790 agencies nothing is cut today; when something is, the caller is told rather than left to
+   * notice that a name is missing from a dropdown.
+   */
+  async picker(user: RequestUser, q?: string) {
+    const where: Prisma.AgencyWhereInput = {};
+    const scoped = await this.viewerScope(user, 'agency picker');
+    if (scoped) where.assignments = scoped;
+
+    const term = String(q ?? '').trim();
+    if (term) {
+      where.OR = [
+        { name: { contains: term, mode: 'insensitive' } },
+        { code: { contains: term, mode: 'insensitive' } },
+      ];
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.agency.findMany({
+        where,
+        orderBy: { code: 'asc' },
+        take: AGENCY_PICKER_MAX,
+        select: { id: true, code: true, name: true },
+      }),
+      this.prisma.agency.count({ where }),
+    ]);
+    return { items, total, truncated: total > items.length };
+  }
+
   async list(user: RequestUser, params: { zone?: string; status?: string; q?: string; limit?: number }) {
     const where: Prisma.AgencyWhereInput = {};
     if (params.zone) where.zone = params.zone;
@@ -127,36 +223,8 @@ export class AgencyService {
       ];
     }
 
-    /**
-     * RBAC: sales → own assignments, closer → the team's, manager/super_admin/admin → everything.
-     * One shared rule — common/work-visibility.ts.
-     *
-     * This was the NARROWEST of the four copies: it tested `role === 'closer'` only (missing a
-     * closer by position), read `Employee.teamId` only (missing `Team.leaderId`, so a closer who
-     * LEADS a team they are not filed under saw only their own agencies here while the Visit Matrix
-     * showed them the whole team), and resolved the employee by `userId` alone.
-     *
-     * The no-team fallback is kept as own-assignments rather than made an error: this endpoint
-     * answers with a bare array that `agency-mobile/app/(tabs)/agencies.tsx` also reads, so there is
-     * nowhere in the response to put a reason. It is logged instead — an unplaced closer seeing a
-     * short list is the silent failure, and one line is what makes it findable.
-     */
-    const level = await this.visibility.levelFor(user);
-    if (level !== 'company') {
-      const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
-      const scope = level === 'team' ? await this.visibility.teamEmployeeIds(user) : null;
-      if (scope) {
-        where.assignments = { some: { isActive: true, employeeId: { in: scope } } };
-      } else {
-        if (level === 'team') {
-          this.logger.warn(
-            `agency list: ${user.id} leads no team — showing only their own agencies. Set a team on their employee record.`,
-          );
-        }
-        // '__none__' keeps an account with no employee record seeing an empty list rather than all
-        where.assignments = { some: { isActive: true, employeeId: emp?.id ?? '__none__' } };
-      }
-    }
+    const scoped = await this.viewerScope(user, 'agency list');
+    if (scoped) where.assignments = scoped;
     // Closer เห็นของทั้งทีม — ต้องแยกได้ว่าอันไหนของตัวเอง อันไหนของลูกทีม
     const meEmp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
     const myEmployeeId = meEmp?.id ?? null;

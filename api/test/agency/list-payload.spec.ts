@@ -92,14 +92,46 @@ describe('nobody reads the dropped fields from the list', () => {
    */
   const pickerConsumers: [string[], string][] = [
     [['pages', 'VisitsPage.tsx'], "api.get<Opt[]>('/agencies'"],
-    [['pages', 'VenioDealPage.tsx'], "api.get<{ id: string; code: string }[]>('/agencies'"],
     [['components', 'AddVisitDialog.tsx'], "api.get<Opt[]>('/agencies'"],
-    [['components', 'broadcast', 'BroadcastWizard.tsx'], "api.get<{ id: string; code: string; name?: string }[]>('/agencies'"],
   ];
 
   it.each(pickerConsumers.map(([p, n]) => [p[p.length - 1], p, n] as [string, string[], string]))(
     '%s asks for a narrow shape, so it cannot read the dropped fields', (_name, parts, needle) => {
       expect(WEB(...parts)).toContain(needle);
+    },
+  );
+
+  /**
+   * Three callers left the list endpoint entirely rather than typing their way around it.
+   *
+   * `GET /agencies/picker` returns id, code and name under the same visibility rule, so they get
+   * the two fields they render without the 121-column row and the assignments join behind it.
+   * They were the three passing `params: { take: 5000 }`, which the controller never read — it
+   * takes `limit` — so they had been asking for every row and receiving it by accident.
+   *
+   * Pinned here because the guarantee this file is about — "it cannot read a dropped field" — now
+   * holds for a stronger reason: the field is not in the response at all. Listing them keeps that
+   * visible instead of their simply disappearing from the file.
+   */
+  const movedToPicker: [string[], string][] = [
+    [['pages', 'VenioDealPage.tsx'], "api.get<AgencyPicker>('/agencies/picker')"],
+    [['components', 'inventory', 'DistributionTab.tsx'], "api.get<{ items: Agency[] }>('/agencies/picker')"],
+    [['components', 'broadcast', 'BroadcastWizard.tsx'], "'/agencies/picker'"],
+  ];
+
+  it.each(movedToPicker.map(([p, n]) => [p[p.length - 1], p, n] as [string, string[], string]))(
+    '%s uses the picker endpoint, not the full list', (_name, parts, needle) => {
+      const src = WEB(...parts);
+      expect(src).toContain(needle);
+      // and no longer asks the list endpoint for a capped page it never got.
+      // Comments stripped first: the call sites explain the old `take: 5000` in prose directly
+      // above the new call, and a plain `toContain` matches that explanation and fails on it.
+      const code = src
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .split('\n')
+        .filter((l) => !l.trim().startsWith('//'))
+        .join('\n');
+      expect(code).not.toContain('take: 5000');
     },
   );
 
