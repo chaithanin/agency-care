@@ -84,6 +84,29 @@ describe('deploy.ps1 is what stamps it, and it cannot stamp a lie', () => {
     expect(DEPLOY).toMatch(/-dirty/);
   });
 
+  it('asks only about the paths the service is BUILT from', () => {
+    // Unqualified, `git status --porcelain` counts the whole repository. The first stamped deploy
+    // came out -dirty from a submodule pointer and some stray zips, none of which change what the
+    // service does. A flag that is always on is not read, which is the state it was added to fix.
+    expect(DEPLOY).toMatch(/\$DIRTY = \(& git status --porcelain -- \$BUILD_PATHS/);
+  });
+
+  it('counts every part of the workspace the image is built from', () => {
+    // If a path that shapes the service is missing here, a real change to it ships silently as
+    // clean — the failure that matters, and the opposite of the noisy one above.
+    const block = DEPLOY.slice(DEPLOY.indexOf('$BUILD_PATHS = @('));
+    const list = block.slice(0, block.indexOf(')'));
+    for (const p of ['api', 'web', 'shared', 'package.json', 'pnpm-lock.yaml',
+      'pnpm-workspace.yaml', 'Dockerfile', 'startup.sh', 'deploy.ps1', '.gcloudignore']) {
+      expect(list).toContain(`"${p}"`);
+    }
+  });
+
+  it('PRINTS what made it dirty, so the flag can be acted on', () => {
+    // "-dirty" with nothing else told the reader a problem exists and not where.
+    expect(DEPLOY).toMatch(/build inputs differ from HEAD/);
+  });
+
   it('carries no comma, which would truncate every variable after it', () => {
     // deploy.ps1 passes all of ENV_VARS as ONE --set-env-vars string and gcloud splits it on
     // commas. A sha is hex and "-dirty" has none, so this is a guard against the value growing
