@@ -269,13 +269,37 @@ $ENV_VARS += ",GEMINI_RELAY_URL=https://gemini-relay-1027220843311.asia-southeas
 # "-dirty" is the half that matters. Deploying from a tree with uncommitted changes is normal here;
 # what is not acceptable is a revision that NAMES a commit it was not built from. A stamp that can
 # lie is worse than no stamp, because it is believed.
+#
+# It asks about BUILD_PATHS and not the whole repository, which is the difference between a flag
+# that means something and one that is always on. The first stamped deploy came out "-dirty" from a
+# modified agency-mobile submodule pointer, two stray .zip files, two loose .ps1 scripts and an
+# untracked booking/ - none of which change what the service does, and none of which clean
+# themselves up. A flag that is always set is read as noise and then not read at all, which leaves
+# it no better than the absent marker it replaced.
+#
+# These are the paths the running service is built from: the pnpm workspace (shared, api, web) with
+# its manifests and lockfile, the image recipe, the entrypoint, this script because it decides the
+# revision's environment, and .gcloudignore because it decides what is uploaded at all. Something
+# changed here changes the service; something changed outside it does not. Keep this list in step
+# with the Dockerfile - it uses COPY . ., so the honest question is not "what is copied" but "what
+# can alter behaviour".
+$BUILD_PATHS = @(
+  "api", "web", "shared",
+  "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
+  "Dockerfile", "startup.sh", "deploy.ps1", ".gcloudignore"
+)
 $SHA = (& git rev-parse --short=12 HEAD 2>$null)
 if ($LASTEXITCODE -ne 0 -or -not $SHA) {
   $SHA = "unknown"
 } else {
   $SHA = $SHA.Trim()
-  $DIRTY = (& git status --porcelain 2>$null)
-  if ($DIRTY) { $SHA = "$SHA-dirty" }
+  $DIRTY = (& git status --porcelain -- $BUILD_PATHS 2>$null)
+  if ($DIRTY) {
+    $SHA = "$SHA-dirty"
+    Write-Host ""
+    Write-Host "==> build inputs differ from HEAD - this revision is stamped -dirty:" -ForegroundColor Yellow
+    $DIRTY -split "`n" | Where-Object { $_ } | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow }
+  }
 }
 $ENV_VARS += ",COMMIT_SHA=$SHA"
 Write-Host ""
