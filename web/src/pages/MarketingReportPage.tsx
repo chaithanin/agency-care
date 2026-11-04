@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useMemo, useState } from 'react';
 import {
-  Accordion, AccordionDetails, AccordionSummary, Alert, AlertTitle, Box, Button, Chip, Collapse,
+  Accordion, AccordionDetails, AccordionSummary, Alert, AlertTitle, Box, Button, Chip,
+  CircularProgress, Collapse,
   Divider, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, TableSortLabel, TextField, ToggleButton, ToggleButtonGroup,
   Typography, useMediaQuery, useTheme,
@@ -10,6 +11,7 @@ import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import ArrowDropUpRoundedIcon from '@mui/icons-material/ArrowDropUpRounded';
 import ArrowDropDownRoundedIcon from '@mui/icons-material/ArrowDropDownRounded';
 import RemoveRoundedIcon from '@mui/icons-material/RemoveRounded';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import {
   Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip as RTooltip,
   XAxis, YAxis,
@@ -21,7 +23,7 @@ import ResponsiveFilters from '../components/ResponsiveFilters';
 import { CardSkeleton } from '../components/Skeletons';
 import { formatDate } from '../utils/format';
 import {
-  AdRow, AdsSnapshot, CampaignRow, DateRange, PRESETS, Preset,
+  AdRow, AdsSnapshot, CampaignRow, Connection, DateRange, PRESETS, Preset,
   adInsight, adRows, alerts, byAccount, byCampaign, byGoal, costPerFbRealLead, dayByDay,
   daysBetween, GLOSSARY, inRange, int, leadTotals, leadsByPlatform, leadsByProject, pct,
   priorRange, rangeFor, summarySentence, thb, thb2, totals,
@@ -196,6 +198,19 @@ export default function MarketingReportPage() {
   const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({ key: 'spend', asc: false });
   const [showTable, setShowTable] = useState(false);
 
+  /**
+   * Why the figures are what they are.
+   *
+   * The page could already say "this is a snapshot"; it could not say WHY, so the only answer to
+   * "the numbers look old" was to ask someone. `connection()` knows: whether the connector is
+   * wired at all, which accounts it would read, and — when Meta has refused a token — what it
+   * said. The endpoint is manager-and-above, so a 403 is an ordinary answer here, not an error:
+   * the reader simply does not get the diagnosis panel.
+   */
+  const [conn, setConn] = useState<Connection | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
   const load = () => {
     setLoading(true);
     setError('');
@@ -203,8 +218,35 @@ export default function MarketingReportPage() {
       .then((r) => setSnap(r.data))
       .catch((e) => setError(errMsg(e)))
       .finally(() => setLoading(false));
+    api.get<Connection>('/marketing-report/connection')
+      .then((r) => setConn(r.data))
+      .catch(() => setConn(null));
   };
   useEffect(load, []);
+
+  /**
+   * Pull now, instead of waiting for 08:00, 12:00 or 15:00.
+   *
+   * Admin and super_admin only, which is the endpoint's own rule — it spends Meta API quota and
+   * writes the table every reader then sees. A refusal is reported as it comes back rather than
+   * being swallowed, because "nothing happened" is the one outcome this button must never give.
+   */
+  const refresh = async () => {
+    setSyncing(true);
+    setSyncMsg(null);
+    try {
+      const { data } = await api.post<{ ok?: boolean; rows?: number; message?: string }>('/marketing-report/sync');
+      setSyncMsg({
+        ok: data?.ok !== false,
+        text: data?.message ?? (data?.rows != null ? `Pulled ${data.rows} rows from Meta.` : 'Pulled from Meta.'),
+      });
+      load();
+    } catch (e) {
+      setSyncMsg({ ok: false, text: errMsg(e) });
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const view = useMemo(() => {
     if (!snap) return null;
@@ -265,12 +307,36 @@ export default function MarketingReportPage() {
 
   return (
     <Stack spacing={2} sx={{ minWidth: 0 }}>
-      <Box>
-        <Typography variant="h5" fontWeight={700}>Marketing Report</Typography>
-        <Typography variant="body2" color="text.secondary">
-          Meta Ads · {snap.accounts.length} accounts · all figures in {snap.currency}
-        </Typography>
-      </Box>
+      <Stack direction="row" spacing={2} alignItems="flex-start" flexWrap="wrap" useFlexGap>
+        <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+          <Typography variant="h5" fontWeight={700}>Marketing Report</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Meta Ads · {snap.accounts.length} accounts · all figures in {snap.currency}
+          </Typography>
+        </Box>
+        {/*
+          Only shown to someone who can actually use it: `connection` is manager-and-above and
+          answers 403 for everyone else, so `conn` stays null and no button appears. A button that
+          always refuses is worse than no button.
+        */}
+        {conn && (
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={syncing ? <CircularProgress size={16} /> : <RefreshIcon />}
+            disabled={syncing}
+            onClick={refresh}
+          >
+            {syncing ? 'Pulling…' : 'Refresh now'}
+          </Button>
+        )}
+      </Stack>
+
+      {syncMsg && (
+        <Alert severity={syncMsg.ok ? 'success' : 'warning'} onClose={() => setSyncMsg(null)}>
+          {syncMsg.text}
+        </Alert>
+      )}
 
       {/* The one thing a reader must know before reading anything else. */}
       {snap.live ? (
@@ -287,9 +353,17 @@ export default function MarketingReportPage() {
           <AlertTitle>These figures are a snapshot</AlertTitle>
           Captured from {snap.source} on {formatDate(snap.capturedAt)}, covering{' '}
           {snap.dataFrom ? formatDate(snap.dataFrom) : '—'} to {snap.dataThrough ? formatDate(snap.dataThrough) : '—'}.
-          The Meta connection is built but not switched on yet, so the periods below are counted
-          back from <strong>{formatDate(view.anchor)}</strong> — the last day of data — and not from
-          today.
+          The periods below are counted back from <strong>{formatDate(view.anchor)}</strong> — the
+          last day of data — and not from today.
+          {conn && (
+            <Box component="span" sx={{ display: 'block', mt: 1 }}>
+              {conn.tokenRejected
+                ? <>Meta refused the token: <strong>{conn.reason ?? 'no reason given'}</strong>. A new token takes effect on the next deploy.</>
+                : !conn.connected
+                  ? <>The connector is not switched on: <strong>META_ADS_TOKEN and META_AD_ACCOUNTS have to be set on the service.</strong> Until both are, the 08:00, 12:00 and 15:00 syncs return without reading anything.</>
+                  : <>Connected to {conn.accounts.length} account{conn.accounts.length === 1 ? '' : 's'} ({conn.accounts.join(', ')}), but no rows have been written yet — try Refresh now.</>}
+            </Box>
+          )}
         </Alert>
       )}
 

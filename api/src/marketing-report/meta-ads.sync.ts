@@ -33,18 +33,23 @@ export class MetaAdsSync {
   }
 
   /**
-   * Every hour on the hour, 09:00 to 18:00 Bangkok (owner, 31 Oct 2026: "ทำตอน 9.00-18.00
-   * ชั่วโมงละครั้ง"). Ten runs a working day, replacing a single 06:40 run.
+   * 08:00, 12:00 and 15:00 Bangkok (owner, 4 Nov 2026: "update ข้อมูล 8.00 /12.00/15.00").
    *
-   * Once before office hours answered "what did yesterday cost"; hourly answers "what is today
-   * costing", which is the question somebody adjusting a campaign at noon actually has. Outside
-   * those hours nothing is spent worth re-reading, so the night is left alone.
+   * It was hourly 09:00–18:00 (owner, 31 Oct), and before that a single 06:40 run. Three fixed
+   * times are the shape of a working day rather than a polling loop: before it starts, at the
+   * midday checkpoint, and in time to act on the afternoon. Seven fewer calls a day against the
+   * Meta API for the same three answers anyone was actually reading.
    *
-   * It stays cheap because each run is `accounts x 2 levels x 2 calls` — about a dozen requests an
-   * hour at three accounts — and it is an upsert over a re-read window, so a run that overlaps the
-   * previous one writes the same rows rather than duplicating them.
+   * It stays cheap because each run is `accounts x 2 levels x 2 calls` — about a dozen requests at
+   * three accounts — and it is an upsert over a re-read window, so a run that overlaps the previous
+   * one writes the same rows rather than duplicating them.
+   *
+   * NONE OF THIS RUNS TODAY. `META_ADS_TOKEN` has no value: the secret `agency-meta-ads-token`
+   * exists with no enabled version and is not attached to the service, so `client.connected` is
+   * false and every run returns on the next line. The page says so, and the Refresh button on it
+   * says so too. Changing the hours does not change that — the token does.
    */
-  @Cron('0 9-18 * * *', { timeZone: 'Asia/Bangkok' })
+  @Cron('0 8,12,15 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async scheduled() {
     if (!this.client.connected) {
