@@ -46,7 +46,9 @@ import { motionProps } from '../components/ui/chartMotion';
  *
  * Four honest differences, each of them stated on the page rather than hidden:
  *
- *  1. **The figures are a snapshot**, copied in on the capture date. Nothing here refreshes them.
+ *  1. **The figures are a snapshot**, copied in on the capture date. Nothing here refreshes them,
+ *     so the page links out to the live boards instead — see `SOURCE_LINKS` for why linking is the
+ *     only option and not a shortcut.
  *     See `api/src/marketing-report/marketing-report.service.ts` for what making them live needs.
  *  2. **Periods are relative to the last day of data**, not to today — otherwise "Today" would be
  *     empty and "Last 30 days" would end in blank days, which reads as broken rather than stale.
@@ -91,6 +93,70 @@ type SortKey = typeof TABLE_COLUMNS[number]['key'];
  * holds every row. Nothing on this page sums the cards, which is the trap a capped list sets.
  */
 const CARD_LIMIT = 12;
+
+/**
+ * The dashboards these figures come from, linked rather than copied (owner, 4 Nov 2026).
+ *
+ * We tried to read them instead. The GTG Ads Pulse page keeps its numbers in its own artifact
+ * database — `ads`, `adrows`, `adinfo`, `leads`, `tags`, read straight out of the page's source —
+ * and that database is not reachable from here: the artifacts belong to another organization,
+ * which does not let people it has invited read artifact data from outside the web app. Granting
+ * this account full editor rights on one of them changed nothing, which is how we know it is the
+ * organization's rule and not the sharing on any single page. The dashboard has no export button
+ * either. So the snapshot cannot be refreshed automatically from this source at all — only the
+ * Meta API can do that, or a person pasting an export.
+ *
+ * Linking is therefore not a shortcut taken instead of reading them. It is the whole of what is
+ * possible, and it beats a figure copied in October and left to age: one click reaches today's.
+ *
+ * Only the first of the three is the source of the figures ON this page. Saying so on each link
+ * matters — otherwise a reader goes to the Content Studio looking for ad spend and finds a
+ * content plan, and reports the page as broken.
+ */
+const SOURCE_LINKS = [
+  { label: 'GTG Ads Pulse', url: 'https://claude.ai/artifact/RHyRuSHRjGcMzAqpWJ4n6Q' },
+  { label: 'Freya Online Manager', url: 'https://claude.ai/artifact/X6rNjb5UqjgKVVbGQuosEa' },
+  { label: 'GTG Freya Content Studio', url: 'https://claude.ai/artifact/TWjjDWCaANcguSbnvDYDvq' },
+] as const;
+
+/**
+ * The three links, inside the banner that already says these figures are a copy.
+ *
+ * They had a panel of their own first, with a sentence describing each board. On a phone that was
+ * 547px of cards and it pushed the section tabs from 493px down to 1,056 — undoing the whole point
+ * of the tabs one change earlier. Cause and remedy belong in one block anyway: the banner says the
+ * figures are a snapshot, and this says where today's are.
+ *
+ * The one distinction worth a line is which board the figures on THIS page come from. Without it a
+ * reader opens the Content Studio looking for ad spend, finds a content plan, and reports the page
+ * as broken. The per-board descriptions were cut; that one sentence does the work.
+ */
+function SourceLinks() {
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+        {SOURCE_LINKS.map((s) => (
+          <Button
+            key={s.url}
+            size="small"
+            variant="outlined"
+            endIcon={<OpenInNewRoundedIcon />}
+            href={s.url}
+            target="_blank"
+            rel="noopener"
+          >
+            {s.label}
+          </Button>
+        ))}
+      </Stack>
+      <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>
+        GTG Ads Pulse is the board the figures above are copied from; the other two are the online
+        team&apos;s own. All three are owned by another team — if one says not found, ask its owner
+        for access rather than reporting this page.
+      </Typography>
+    </Box>
+  );
+}
 
 /** A percentage change, drawn so that "cheaper" is green even though the number went down. */
 function Delta({ current, prior, lowerIsBetter = false }: { current: number; prior: number; lowerIsBetter?: boolean }) {
@@ -789,6 +855,7 @@ export default function MarketingReportPage() {
           Periods are counted back from <strong>{formatDate(view.anchor)}</strong>, the last day of
           data. <strong>The leads register below is still a snapshot</strong> — it comes from the
           team's own sheet, not from Meta, so no connection to Meta refreshes it.
+          <SourceLinks />
         </Alert>
       ) : (
         <Alert severity="info">
@@ -806,6 +873,7 @@ export default function MarketingReportPage() {
                   : <>Connected to {conn.accounts.length} account{conn.accounts.length === 1 ? '' : 's'} ({conn.accounts.join(', ')}), but no rows have been written yet — try Refresh now.</>}
             </Box>
           )}
+          <SourceLinks />
         </Alert>
       )}
 
