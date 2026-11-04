@@ -260,7 +260,21 @@ export function AppThemeProvider({ children }: ThemeProviderProps) {
           head: {
             color: g.muted, fontWeight: 700, fontSize: 12,
             letterSpacing: '0.04em', textTransform: 'uppercase',
+            // Transparent so a heading sits on the glass of the Paper under it, not on a slab of
+            // its own. That is right for a header that scrolls away with its rows.
             backgroundColor: 'transparent',
+            /**
+             * A header that does NOT scroll away needs something behind it.
+             *
+             * `stickyHeader` pins the row and the rows then pass underneath, so with no background
+             * the figures slide through the column names and both become unreadable. MUI's own
+             * default paints these cells; the transparent rule above was overriding it, in every
+             * sticky table in the application at once — 16 of them, the Dashboard's four and the
+             * Deals, Agencies, Customers, Team and Sale Status tables among them. The selector is
+             * narrow on purpose: it only reaches cells that are pinned, which are exactly the ones
+             * this broke. `float` rather than `paper` so the band reads as sitting above the rows.
+             */
+            '&.MuiTableCell-stickyHeader': { backgroundColor: g.float },
           },
         },
       },
