@@ -25,3 +25,18 @@ agency-care/
 # excluding it broke the build with 'Cannot find module ./booking/booking.module'.
 /booking/
 /*.zip
+
+# The mobile app. 449MB on disk; 24MB of it survives the node_modules and dist
+# rules above and was being uploaded to Cloud Build on every single deploy.
+# Nothing here needs it: it is not a pnpm workspace package (api, web, shared
+# are), the Dockerfile never names it, and the only mentions of it anywhere in
+# api/src are comments about what the mobile client reads.
+/agency-mobile/
+
+# Operator scripts. They run on a laptop against gcloud, never inside the
+# image - the Dockerfile builds and the entrypoint is startup.sh, neither of
+# which touches a .ps1. They are excluded less for their size than for what
+# they say: they name secrets and spell out the project's layout, and that does
+# not belong in a production container. deploy.ps1 goes with them; the test
+# that reads it runs against a repo checkout in CI, not against the image.
+/*.ps1
