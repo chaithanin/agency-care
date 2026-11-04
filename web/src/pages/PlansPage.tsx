@@ -33,7 +33,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
-import ResponsiveFilters from '../components/ResponsiveFilters';
+import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { isAboveSales } from '../auth/roleAccess';
@@ -504,7 +504,7 @@ export default function PlansPage() {
       {/* ─── Filters ─── */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <ResponsiveFilters
-          activeCount={[searchText.trim(), filterEmployees.length ? 'x' : '', filterAction, filterStatus].filter(Boolean).length}
+          activeCount={countActive(searchText, filterEmployees, filterAction, filterStatus)}
           onClear={() => { setSearchText(''); setFilterEmployees([]); setFilterAction(''); setFilterStatus(''); }}
         >
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
