@@ -10,7 +10,23 @@ COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
 COPY shared/package.json ./shared/
 COPY api/package.json ./api/
 COPY web/package.json ./web/
-RUN pnpm install --no-frozen-lockfile
+# Install EXACTLY what the lockfile says, same as CI does.
+#
+# This was --no-frozen-lockfile, which meant the image that ships was the one place in the project
+# that did not hold the lockfile. CI has installed with --frozen-lockfile since it landed on
+# 2026-10-26, so the lockfile is already known to be in sync on every commit that can reach this
+# Dockerfile; the image simply was not asking. The two had drifted apart silently.
+#
+# What the old flag allowed: pnpm re-resolves anything the lockfile does not pin, so two builds of
+# ONE commit could produce different dependency trees and nothing would say so. The build log for
+# the 5 Nov deploy shows the shape of it — "resolved 920, reused 0", every package fetched fresh,
+# and one transient "GET registry.npmjs.org/@prisma%2Fdebug error (unknown). Will retry" that
+# recovered. A resolution that came back different instead of failing would have been accepted.
+#
+# --frozen-lockfile makes that a build failure rather than a silent difference. It costs nothing
+# when the lockfile is current, and when it is not, the fix is to commit the lockfile — which the
+# same check in CI would already have demanded before the branch could be merged.
+RUN pnpm install --frozen-lockfile
 
 # copy source ทั้งหมด
 COPY . .

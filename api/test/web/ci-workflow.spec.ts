@@ -14,6 +14,19 @@ import * as path from 'path';
 const repo = (...p: string[]) => path.join(__dirname, '..', '..', '..', ...p);
 const WF_PATH = repo('.github', 'workflows', 'ci.yml');
 
+/**
+ * The instructions in a `#`-commented file, without the commentary about them.
+ *
+ * Needed because a comment explaining a rule contains the words of the rule, so a sweep over the
+ * whole file reports on whichever of the two appears first. Both of these files carry long
+ * explanatory comments on purpose, which makes that a certainty here rather than a risk.
+ */
+const stripComments = (text: string): string =>
+  text
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('#'))
+    .join('\n');
+
 describe('the workflow exists and runs the real checks', () => {
   const wf = fs.readFileSync(WF_PATH, 'utf8');
 
@@ -61,6 +74,41 @@ describe('the workflow exists and runs the real checks', () => {
     expect(wf).toMatch(/--frozen-lockfile/);
     const pinned = JSON.parse(fs.readFileSync(repo('package.json'), 'utf8')).packageManager;
     expect(wf).toContain(pinned.replace('pnpm@', 'version: '));
+  });
+
+  it('AND SO DOES THE IMAGE THAT SHIPS — the assertion above was only ever about CI', () => {
+    // The gap this closes, found on 2026-11-05 by reading a deploy log: CI installed with
+    // --frozen-lockfile and the Dockerfile installed with --no-frozen-lockfile. So the lockfile was
+    // enforced on the code under review and NOT on the image built from it — the one artifact that
+    // reaches users. Two builds of one commit could resolve different trees with nothing to say so.
+    //
+    // Both halves matter. The positive is the rule; the negative is the regression guard, because
+    // the tempting way out of a frozen-lockfile build failure is to put the `no-` back rather than
+    // commit the lockfile, and that would restore the exact hole without touching this line.
+    //
+    // Read the INSTRUCTIONS, not the comments. The first version of this test failed the moment it
+    // was written, because the Dockerfile comment explaining the change says the words
+    // "no-frozen-lockfile" out loud. A test that greps a whole file cannot tell the rule from the
+    // prose about the rule, and the one it reports on is whichever came first in the file. The
+    // secrets sweep below drops comment lines for the same reason.
+    const df = stripComments(fs.readFileSync(repo('Dockerfile'), 'utf8'));
+    expect(df).toContain('pnpm install --frozen-lockfile');
+    expect(df).not.toContain('--no-frozen-lockfile');
+    // ...and the stripping left the instructions behind, rather than passing on an empty string
+    expect(df).toMatch(/^FROM node:/m);
+  });
+
+  it('builds the image with the pnpm major the lockfile was written by', () => {
+    // --frozen-lockfile only means something if the pnpm reading the lockfile is the pnpm that
+    // wrote it: a different major rejects or reinterprets lockfileVersion, which turns the check
+    // above from a guarantee into a build failure nobody expected. This is the third copy of the
+    // version (package.json, ci.yml, Dockerfile) and the only one that was unpinned by a test.
+    const df = stripComments(fs.readFileSync(repo('Dockerfile'), 'utf8'));
+    const pinned = JSON.parse(fs.readFileSync(repo('package.json'), 'utf8')).packageManager;
+    const installs = df.split('\n').filter((l) => l.includes('npm install -g pnpm'));
+    // Both stages install it, and a stage left behind on an older major is the thing to catch
+    expect(installs.length).toBeGreaterThanOrEqual(2);
+    for (const line of installs) expect(line).toContain(pinned);
   });
 });
 
