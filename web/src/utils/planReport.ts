@@ -2,6 +2,8 @@
 // Opens an HTML report window (A4 landscape) and prints/saves as PDF
 // Text is selectable/searchable (not a screenshot)
 
+import { businessToday } from './today';
+
 export interface PlanReportRow {
   planDate: string;
   status: string;
@@ -116,7 +118,7 @@ export function openPlanReport(rows: PlanReportRow[], opts: ReportOptions): bool
       </table>`;
   }
 
-  const todayFmt = fmtDate(new Date().toISOString().slice(0, 10));
+  const todayFmt = fmtDate(businessToday());
   const html = `<!DOCTYPE html><html><head>
     <meta charset="utf-8"/>
     <title>Agency Care Visit Plan</title>

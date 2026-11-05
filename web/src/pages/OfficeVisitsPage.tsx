@@ -13,6 +13,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import { statusColor } from '../utils/status';
 import { formatDate, formatDateTime } from '../utils/format';
+import { businessDaysAgo, businessToday } from '../utils/today';
 import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -29,8 +30,8 @@ import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, 
 import { Link as RouterLink } from 'react-router-dom';
 import { nextPlanStatusLabel } from '../api/officeVisits';
 
-const today = () => new Date().toISOString().slice(0, 10);
-const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+const today = () => businessToday();
+const daysAgo = (n: number) => businessDaysAgo(n);
 
 interface UserOpt { id: string; name: string }
 

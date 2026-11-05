@@ -1,5 +1,7 @@
 // Site Visit Report as a PDF-style document (not a screenshot)
 
+import { businessToday } from './today';
+
 export interface SiteVisitReportRow {
   planDate: string;
   status: string;
@@ -87,7 +89,7 @@ export function openSiteVisitReport(rows: SiteVisitReportRow[], subtitle: string
     </tr>`;
   }).join('');
 
-  const todayFmt = fmtDate(new Date().toISOString().slice(0, 10));
+  const todayFmt = fmtDate(businessToday());
   const doneCount = sorted.filter((r) => r.status === 'done').length;
   const html = `<!DOCTYPE html><html><head>
     <meta charset="utf-8"/>

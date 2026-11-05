@@ -18,6 +18,7 @@ import MonthCalendar from '../components/MonthCalendar';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import { formatDate, formatMoney } from '../utils/format';
+import { businessMonth } from '../utils/today';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 
@@ -61,7 +62,7 @@ export default function BookingPage() {
   // Booking date range (owner, 2026-10-02). Both ends are optional; either one narrows the list.
   // Calendar view (owner, stage 2) — reservation expiries by day, from the same rows as the list.
   const [bkView, setBkView] = useState<'list' | 'calendar'>('list');
-  const [bkMonth, setBkMonth] = useState(() => new Date().toLocaleDateString('sv-SE').slice(0, 7));
+  const [bkMonth, setBkMonth] = useState(() => businessMonth());
   const [bkFrom, setBkFrom] = useState('');
   const [bkTo, setBkTo] = useState('');
   // stage เดียวกับหน้า Deals

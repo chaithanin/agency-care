@@ -18,6 +18,7 @@ import TablePager from '../components/TablePager';
 import { usePagination } from '../hooks/usePagination';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatMoneyShort } from '../utils/format';
+import { businessToday } from '../utils/today';
 import { exportAgencyListPdf } from '../utils/exportAgencyPdf';
 import AddAgencyDialog from '../components/AddAgencyDialog';
 
@@ -81,7 +82,7 @@ const ACTIVITY_FILTERS: { value: string; label: string }[] = [
 type SortKey = 'code' | 'name' | 'customersBrought' | 'dealsClosed' | 'closedValue';
 
 /** This month to today, the same default window the reports use. */
-const todayStr = () => new Date().toLocaleDateString('sv-SE');
+const todayStr = () => businessToday();
 const firstOfMonthStr = () => `${todayStr().slice(0, 7)}-01`;
 
 // Office presence categorisation (from Agency.officeType). null = not yet set.

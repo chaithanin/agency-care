@@ -24,6 +24,7 @@ import { ListSkeleton } from '../components/Skeletons';
 import { OFFICE_PURPOSES } from '../constants/purposes';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { formatDate, formatDateTime } from '../utils/format';
+import { businessToday, monthRange, shiftYmd } from '../utils/today';
 import { can } from '../auth/roleAccess';
 
 type ActType = 'plan' | 'call' | 'line' | 'visit' | 'visit_us' | 'bring_customer' | 'event' | 'other';
@@ -145,8 +146,8 @@ const TAG_OPTIONS: { key: string; label: string; color: 'error' | 'warning' | 'i
 interface MatrixResp { employee: { id: string; name: string; code: string }; days: Day[]; agencies: Agency[]; marks: Mark[] }
 interface Emp { id: string; name: string; code: string; position?: string }
 
-// "วันนี้" ตามเวลาไทย (GMT+7) — ต้องไม่ใช้ toISOString() ซึ่งเป็น UTC ไม่งั้นวันจะตัดตอน 7 โมงเช้า
-function todayStr() { return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' }); }
+// Today where the business is. Not `toISOString()`, which is UTC and cuts the day at 07:00 here.
+const todayStr = () => businessToday();
 
 function getGps(): Promise<{ latitude: number; longitude: number } | null> {
   return new Promise((resolve) => {
@@ -1304,8 +1305,10 @@ function SubstituteDialog({
 function RescheduleDialog({
   agency, date, employeeId, onClose, onDone,
 }: { agency: Agency; date: string; employeeId?: string; onClose: () => void; onDone: () => void }) {
-  const minDate = (() => { const d = new Date(date); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); })();
-  const maxDate = (() => { const d = new Date(date); return new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().slice(0, 10); })();
+  // The old pair built local Dates and read them as UTC: on a device in Bangkok `maxDate` came
+  // back as the 29th of a 30-day month, so the last day of the month could not be picked at all.
+  const minDate = shiftYmd(date, 1);
+  const maxDate = monthRange(date).to;
   const [toDate, setToDate] = useState(minDate);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');

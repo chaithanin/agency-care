@@ -25,6 +25,7 @@ import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
 import { openStyledReport, activityReportColumns, ACTIVITY_REPORT_TITLE } from '../utils/saleReports';
 import { ddmmyy } from '../utils/exportName';
+import { businessDaysAgo, businessToday } from '../utils/today';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate } from '../utils/format';
 import { confirmAction } from '../components/confirm';
@@ -101,9 +102,9 @@ const actualOf = (p: Plan) => {
   return to && to !== from ? `${from} – ${to}` : from;
 };
 
-const todayStr = () => new Date().toISOString().slice(0, 10);
+const todayStr = () => businessToday();
 // default filter = today + the past 2 days (today − 2 days → today) to keep the initial pull small / avoid lag
-const defaultFromStr = () => new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+const defaultFromStr = () => businessDaysAgo(2);
 
 export default function PlansPage() {
   const [cardFor, setCardFor] = useState<string | null>(null);

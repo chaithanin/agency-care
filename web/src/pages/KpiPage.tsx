@@ -38,6 +38,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import { openKpiReport } from '../utils/saleReports';
 import { api, errMsg } from '../api/client';
 import { PdfExportButton } from '../utils/pdf';
+import { businessMonth, businessToday, monthRange } from '../utils/today';
 import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
 import { ddmmyy } from '../utils/exportName';
@@ -63,12 +64,10 @@ const periodLabel = (p: string) => formatDate(`${p}-01T00:00:00`, { month: 'shor
 
 // ─── Period helpers ───────────────────────────────────────────────────────────
 
+// The six months up to this one, on the business calendar. The old version took the device's month
+// and read it back as UTC, which is the previous month for the first seven hours of a Thai day.
 const buildPeriods = () =>
-  Array.from({ length: 6 }, (_, i) => {
-    const d = new Date();
-    d.setMonth(d.getMonth() - i);
-    return d.toISOString().slice(0, 7); // YYYY-MM
-  });
+  Array.from({ length: 6 }, (_, i) => monthRange(businessToday(), -i).from.slice(0, 7));
 
 /**
  * The last day of a yyyy-mm, as yyyy-mm-dd.
@@ -482,7 +481,7 @@ function TeamKpiTable({
             {drillView === 'calendar' ? (
               <MonthCalendar
                 // The figure belongs to one month, so the calendar opens on it rather than today.
-                month={drillArgs?.r.period ?? new Date().toLocaleDateString('sv-SE').slice(0, 7)}
+                month={drillArgs?.r.period ?? businessMonth()}
                 onMonthChange={() => undefined}
                 items={drillRows.map((d, i) => ({
                   id: `${d.date}-${i}`,

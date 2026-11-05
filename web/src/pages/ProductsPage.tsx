@@ -18,6 +18,7 @@ import HistoryIcon from '@mui/icons-material/History';
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
 import { formatDate, formatMoney } from '../utils/format';
+import { businessToday } from '../utils/today';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
@@ -47,7 +48,7 @@ function QuotationDialog({ open, onClose, products }: { open: boolean; onClose: 
   const [customerTel, setCustomerTel] = useState('');
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<QuoteLine[]>([]);
-  const [quoteNo] = useState(() => `QT-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(Math.random() * 9000) + 1000}`);
+  const [quoteNo] = useState(() => `QT-${businessToday().replace(/-/g, '')}-${Math.floor(Math.random() * 9000) + 1000}`);
   const [quotationHistory, setQuotationHistory] = useState<QuotationRecord[]>([]);
 
   // Load quotation history on mount

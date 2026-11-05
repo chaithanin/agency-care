@@ -21,6 +21,7 @@ import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoneyShort } from '../utils/format';
+import { businessMonth, businessToday } from '../utils/today';
 import CountUp from '../components/ui/CountUp';
 import { CROSSHAIR, motionProps, usePrefersReducedMotion } from '../components/ui/chartMotion';
 
@@ -86,8 +87,8 @@ interface DashData {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-const todayStr = () => new Date().toISOString().slice(0, 10);
-const firstOfMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
+const todayStr = () => businessToday();
+const firstOfMonth = () => `${businessMonth()}-01`;
 const fmt = (n: number) => n.toLocaleString('en-US');
 // chart tooltip only — on-screen values use formatMoneyShort
 const fmtBaht = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(0)}K` : String(n);
