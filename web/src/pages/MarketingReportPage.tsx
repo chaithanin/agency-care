@@ -25,11 +25,12 @@ import HubTabs, { type HubTab } from '../components/HubTabs';
 import { CardSkeleton } from '../components/Skeletons';
 import { formatDate } from '../utils/format';
 import {
-  AdRow, AdsSnapshot, CampaignRow, Connection, DateRange, PRESETS, Preset,
+  AdRow, AdsSnapshot, CampaignRow, Connection, DASH, DEFAULT_PRESET, DateRange, PRESETS, Preset,
   adInsight, adRows, alerts, byAccount, byCampaign, byGoal, costPerFbRealLead, dayByDay,
-  daysBetween, GLOSSARY, inRange, int, leadTotals, leadsByPlatform, leadsByProject, pct,
-  priorRange, rangeFor, summarySentence, thb, thb2, totals,
+  daysBetween, GLOSSARY, inRange, int, leadTotals, leadsByPlatform, leadsByProject, money,
+  partialDay, percent, priorRange, rangeFor, sortRows, summarySentence, thb, thb2, totals,
 } from '../utils/marketingReport';
+import { businessToday } from '../utils/today';
 import { motionProps } from '../components/ui/chartMotion';
 
 /**
@@ -76,9 +77,12 @@ const TABLE_COLUMNS = [
   { key: 'status', label: 'Status', numeric: false },
   { key: 'spend', label: 'Spend', numeric: true },
   { key: 'impressions', label: 'Impressions', numeric: true },
-  { key: 'reach', label: 'Reach', numeric: true },
+  // 'Reach (days)' rather than 'Reach': the column adds each day's unique viewers, which is not
+  // the campaign's unique reach for the period. See the Overview tile and `Totals.reachSum`.
+  { key: 'reachSum', label: 'Reach (days)', numeric: true },
   { key: 'linkClicks', label: 'Link clicks', numeric: true },
   { key: 'ctr', label: 'CTR', numeric: true },
+  { key: 'cpc', label: 'CPC', numeric: true },
   { key: 'cpm', label: 'CPM', numeric: true },
   { key: 'results', label: 'Results', numeric: true },
   { key: 'cpr', label: 'Cost / result', numeric: true },
@@ -159,8 +163,20 @@ function SourceLinks() {
 }
 
 /** A percentage change, drawn so that "cheaper" is green even though the number went down. */
-function Delta({ current, prior, lowerIsBetter = false }: { current: number; prior: number; lowerIsBetter?: boolean }) {
-  if (!prior) return <Typography variant="caption" color="text.disabled">no prior period</Typography>;
+/**
+ * The change against the period before, or a plain statement that there is none.
+ *
+ * Both figures are nullable because the metrics are (see `Totals`). The spec is explicit about the
+ * two cases (§3): a previous value of zero must read as N/A rather than as an infinite rise, and a
+ * figure that cannot be worked out has no change to show. Both land on the same sentence here, and
+ * neither produces a percentage.
+ */
+function Delta({ current, prior, lowerIsBetter = false }: {
+  current: number | null; prior: number | null; lowerIsBetter?: boolean;
+}) {
+  if (!prior || current == null) {
+    return <Typography variant="caption" color="text.disabled">no prior period</Typography>;
+  }
   const change = ((current - prior) / prior) * 100;
   const flat = Math.abs(change) < 0.5;
   const up = change > 0;
@@ -260,7 +276,7 @@ function AdCard({ row }: { row: AdRow }) {
         </Box>
         <Box>
           <Typography variant="caption" color="text.secondary" display="block">Per result</Typography>
-          <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>{row.results ? thb2(row.cpr) : '—'}</Typography>
+          <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>{money(row.cpr)}</Typography>
         </Box>
       </Stack>
       <Typography variant="caption" sx={{ color: toneColor, display: 'block', mt: 1 }}>{sentence}</Typography>
@@ -277,7 +293,7 @@ export default function MarketingReportPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
-  const [preset, setPreset] = useState<Preset>('30');
+  const [preset, setPreset] = useState<Preset>(DEFAULT_PRESET);
   const [custom, setCustom] = useState<DateRange>({ from: '', to: '' });
   const [account, setAccount] = useState('all');
   const [metric, setMetric] = useState<Metric>('spend');
@@ -366,6 +382,16 @@ export default function MarketingReportPage() {
 
     return {
       anchor, range, prior, accounts,
+      /**
+       * The day in this range that is still being spent, if any (spec §13, §19).
+       *
+       * Normally null: the periods hang off the last day of DATA, so while the report runs on the
+       * committed snapshot nothing reaches today. It becomes a real case the day the Meta sync is
+       * live and somebody picks Today or This month — and then the figure beside the one for the
+       * previous period is a part-day against a whole one, which the spec forbids presenting
+       * without saying so.
+       */
+      partial: partialDay(range, businessToday()),
       current, before, campaigns,
       totals: currentTotals,
       priorTotals: totals(before),
@@ -385,25 +411,19 @@ export default function MarketingReportPage() {
 
   const sortedCampaigns = useMemo(() => {
     if (!view) return [];
-    const rows = [...view.campaigns];
-    const { key, asc } = sort;
-    rows.sort((a, b) => {
-      const av = a[key as keyof CampaignRow];
-      const bv = b[key as keyof CampaignRow];
-      const cmp = typeof av === 'number' && typeof bv === 'number'
-        ? av - bv
-        : String(av ?? '').localeCompare(String(bv ?? ''));
-      return asc ? cmp : -cmp;
-    });
-    return rows;
+    // `sortRows` keeps a figure with no answer at the bottom either way round, and keeps numbers
+    // off the lexical path — see the note on it for what nullable metrics did to the old sort.
+    return sortRows(view.campaigns, sort.key as keyof CampaignRow, sort.asc);
   }, [view, sort]);
 
   if (error) return <LoadError what="the marketing report" error={error} onRetry={load} />;
   if (loading || !snap || !view) return <CardSkeleton count={6} height={96} />;
 
   const { totals: A, priorTotals: P } = view;
-  const money = metric !== 'results';
-  const activeFilters = (preset === '30' ? 0 : 1) + (account === 'all' ? 0 : 1);
+  // `isMoney`, not `money`: `money()` is the shared N/A-aware baht formatter imported above, and a
+  // local called `money` shadowed it — silently, since a boolean is a legal thing to have in scope.
+  const isMoney = metric !== 'results';
+  const activeFilters = (preset === DEFAULT_PRESET ? 0 : 1) + (account === 'all' ? 0 : 1);
 
 
   /**
@@ -458,7 +478,7 @@ export default function MarketingReportPage() {
             <Tile label="Messages + leads" value={int(A.primary)} hint="Real enquiries: chats started plus form leads">
               <Delta current={A.primary} prior={P.primary} />
             </Tile>
-            <Tile label="Cost per message / lead" value={A.primary ? thb2(A.cpp) : '—'} hint="Lower is better">
+            <Tile label="Cost per message / lead" value={money(A.cpp)} hint="Lower is better">
               <Delta current={A.cpp} prior={P.cpp} lowerIsBetter />
             </Tile>
           </Stack>
@@ -466,14 +486,27 @@ export default function MarketingReportPage() {
             <Tile label="Messages started" value={int(A.msgs)}><Delta current={A.msgs} prior={P.msgs} /></Tile>
             <Tile label="All results" value={int(A.results)}><Delta current={A.results} prior={P.results} /></Tile>
             <Tile label="Form leads" value={int(A.leads)}>
-              {A.leads
-                ? <Typography variant="caption" color="text.disabled">Cost per lead {thb2(A.cpl)}</Typography>
+              {A.cpl != null
+                ? <Typography variant="caption" color="text.disabled">Cost per lead {money(A.cpl)}</Typography>
                 : <Delta current={A.leads} prior={P.leads} />}
             </Tile>
-            <Tile label="Reach" value={int(A.reach)}><Delta current={A.reach} prior={P.reach} /></Tile>
+            {/*
+              Reach is the one tile whose LABEL carries the rule. Adding each day's unique viewers
+              does not give the period's unique viewers, and the figure is bigger than the truth —
+              so it says which figure it is instead of being quietly wrong (spec §7). A single-day
+              period is the exception, because then there is nothing to double-count.
+            */}
+            <Tile
+              label={A.reachIsUnique ? 'Reach' : 'Reach (daily total)'}
+              value={int(A.reachSum)}
+              hint={A.reachIsUnique ? undefined : 'Days added up — a repeat viewer counts twice'}
+            >
+              <Delta current={A.reachSum} prior={P.reachSum} />
+            </Tile>
             <Tile label="Link clicks" value={int(A.linkClicks)}><Delta current={A.linkClicks} prior={P.linkClicks} /></Tile>
-            <Tile label="Link CTR" value={pct(A.ctr)}><Delta current={A.ctr} prior={P.ctr} /></Tile>
-            <Tile label="CPM (per 1,000 views)" value={thb2(A.cpm)}><Delta current={A.cpm} prior={P.cpm} lowerIsBetter /></Tile>
+            <Tile label="Link CTR" value={percent(A.ctr)}><Delta current={A.ctr} prior={P.ctr} /></Tile>
+            <Tile label="CPC (per link click)" value={money(A.cpc)}><Delta current={A.cpc} prior={P.cpc} lowerIsBetter /></Tile>
+            <Tile label="CPM (per 1,000 views)" value={money(A.cpm)}><Delta current={A.cpm} prior={P.cpm} lowerIsBetter /></Tile>
             <Tile label="Active campaigns" value={int(A.campaigns)} hint={`${A.days} day${A.days === 1 ? '' : 's'} with spend`} />
           </Stack>
         </Stack>
@@ -510,10 +543,10 @@ export default function MarketingReportPage() {
                   <XAxis dataKey="date" tick={{ fontSize: 11 }} tickFormatter={(d: string) => d.slice(5)} minTickGap={16} />
                   <YAxis
                     tick={{ fontSize: 11 }} width={64}
-                    tickFormatter={(v: number) => (money ? thb(v) : int(v))}
+                    tickFormatter={(v: number) => (isMoney ? thb(v) : int(v))}
                   />
                   <RTooltip
-                    formatter={(v) => (typeof v === 'number' ? (money ? thb2(v) : int(v)) : '—')}
+                    formatter={(v) => (typeof v === 'number' ? (isMoney ? thb2(v) : int(v)) : DASH)}
                     labelFormatter={(d) => formatDate(String(d))}
                   />
                   {metric === 'spend'
@@ -596,10 +629,16 @@ export default function MarketingReportPage() {
             <Tile label="Real leads" value={int(view.leadTotals.real)} hint="Buy, rent, agent, project info, appointment" />
             <Tile label="Spam / no reply" value={int(view.leadTotals.spam)} hint="Accidental form / no reply / closed not a lead" />
             <Tile label="Not a buyer" value={int(view.leadTotals.other)} hint="HR, vendors, tests, after-sales" />
+            {/*
+              Unclassified is its own number, not folded into "Not a buyer" (spec §3). A row the
+              register left blank is a gap in the register, which somebody can go and fill; calling
+              it "not a buyer" is a conclusion nobody reached.
+            */}
+            <Tile label="Unclassified" value={int(view.leadTotals.unknown)} hint="No lead type recorded in the register" />
             <Tile label="Facebook real leads" value={int(view.leadTotals.fbReal)} hint="Real leads where platform = Facebook" />
             <Tile
               label="Cost per FB real lead"
-              value={view.cplFb ? thb2(view.cplFb) : '—'}
+              value={money(view.cplFb)}
               hint="All ad spend in this period ÷ Facebook real leads"
             />
           </Stack>
@@ -630,6 +669,7 @@ export default function MarketingReportPage() {
                         <TableCell align="right">Real</TableCell>
                         <TableCell align="right">Spam / no reply</TableCell>
                         <TableCell align="right">Other</TableCell>
+                        <TableCell align="right">Unclassified</TableCell>
                         <TableCell align="right">Facebook real</TableCell>
                       </TableRow>
                     </TableHead>
@@ -641,6 +681,7 @@ export default function MarketingReportPage() {
                           <TableCell align="right">{int(r.real)}</TableCell>
                           <TableCell align="right">{int(r.spam)}</TableCell>
                           <TableCell align="right">{int(r.other)}</TableCell>
+                          <TableCell align="right">{int(r.unknown)}</TableCell>
                           <TableCell align="right">{int(r.fbReal)}</TableCell>
                         </TableRow>
                       ))}
@@ -654,6 +695,12 @@ export default function MarketingReportPage() {
             The register does not record which campaign a contact came from, so cost per Facebook real
             lead divides ALL ad spend in the period by Facebook real leads. It answers "what did an
             enquiry cost us", not "what did this campaign's leads cost".
+          </Typography>
+          <Typography variant="caption" color="text.disabled" display="block" sx={{ mt: 0.5 }}>
+            Real, spam, other and unclassified are a <b>business classification</b> of the register's
+            own lead type and status, applied in that order: other first, then spam, then real, then
+            unclassified for a row with no lead type. "Real" means classified real by that rule — not
+            a verified buyer. The rule is written out under What the numbers mean.
           </Typography>
         </Panel>
       ),
@@ -718,7 +765,7 @@ export default function MarketingReportPage() {
                 </Typography>
                 <Typography variant="h6" sx={{ fontVariantNumeric: 'tabular-nums', mt: 0.5 }}>{thb(c.spend)}</Typography>
                 <Typography variant="caption" color="text.secondary">
-                  {c.results ? `${int(c.results)} results at ${thb2(c.cpr)} each` : `Spent ${thb(c.spend)}, no results yet`}
+                  {c.cpr != null ? `${int(c.results)} results at ${money(c.cpr)} each` : `Spent ${thb(c.spend)}, no results yet`}
                   {' · '}{c.days} active day{c.days === 1 ? '' : 's'}
                 </Typography>
               </Paper>
@@ -775,12 +822,13 @@ export default function MarketingReportPage() {
                     <TableCell>{c.status === 'ACTIVE' ? 'Running' : 'Off'}</TableCell>
                     <TableCell align="right">{thb(c.spend)}</TableCell>
                     <TableCell align="right">{int(c.impressions)}</TableCell>
-                    <TableCell align="right">{int(c.reach)}</TableCell>
+                    <TableCell align="right">{int(c.reachSum)}</TableCell>
                     <TableCell align="right">{int(c.linkClicks)}</TableCell>
-                    <TableCell align="right">{pct(c.ctr)}</TableCell>
-                    <TableCell align="right">{thb2(c.cpm)}</TableCell>
+                    <TableCell align="right">{percent(c.ctr)}</TableCell>
+                    <TableCell align="right">{money(c.cpc)}</TableCell>
+                    <TableCell align="right">{money(c.cpm)}</TableCell>
                     <TableCell align="right">{int(c.results)}</TableCell>
-                    <TableCell align="right">{c.results ? thb2(c.cpr) : '—'}</TableCell>
+                    <TableCell align="right">{money(c.cpr)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -877,7 +925,7 @@ export default function MarketingReportPage() {
         </Alert>
       )}
 
-      <ResponsiveFilters activeCount={activeFilters} onClear={() => { setPreset('30'); setAccount('all'); }}>
+      <ResponsiveFilters activeCount={activeFilters} onClear={() => { setPreset(DEFAULT_PRESET); setCustom({ from: '', to: '' }); setAccount('all'); }}>
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Stack spacing={1.5}>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
@@ -906,6 +954,14 @@ export default function MarketingReportPage() {
               <Typography variant="caption" color="text.secondary">
                 {formatDate(view.range.from)} – {formatDate(view.range.to)} · {view.days} day{view.days === 1 ? '' : 's'}
               </Typography>
+              {view.partial && (
+                <Chip
+                  size="small"
+                  color="warning"
+                  variant="outlined"
+                  label="Intra-day figures — not final end-of-day totals"
+                />
+              )}
             </Stack>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
               <Typography variant="caption" color="text.secondary" sx={{ minWidth: 60 }}>Account</Typography>

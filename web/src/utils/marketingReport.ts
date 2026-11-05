@@ -9,6 +9,32 @@
  *
  * Nothing in this file touches React, the clock or the network, which is the point: `marketing-report.spec.ts`
  * pins the arithmetic against hand-worked figures.
+ *
+ * ── Where that premise now has an exception (owner, 5 Nov 2026) ──────────────────────────────────
+ *
+ * The owner supplied a written specification for the GTG Command Center, and it states measurement
+ * rules of its own. Where it does, **the specification wins over the source dashboard's behaviour**,
+ * because the owner wrote it after seeing both. Four rules changed here, and each one changed a
+ * figure a reader could act on:
+ *
+ *   1. **A zero denominator returns `null`, not `0`** (spec §7, §19: "Return N/A when the
+ *      denominator is zero or required data is missing", "Missing data does not become zero").
+ *      `cpp` of `฿0.00` reads as free and means unmeasurable. The rule used to live at the call
+ *      sites — ten of them, six of which applied it and four of which forgot — so it moved into
+ *      `totals()`, where forgetting it is no longer possible.
+ *   2. **Daily reach is not summed into period reach** (spec §7: "Do not sum daily reach into
+ *      period unique reach"). Meta reports reach per day as unique-per-day; adding the days counts
+ *      a person once per day they were shown an ad. The field is now named `reachSum` and labelled
+ *      as the added-up figure it is. Period-unique reach needs a period-level call to Meta, which
+ *      is a credential away, so it is not offered rather than faked.
+ *   3. **CPC exists** (spec §7). Spend ÷ link clicks was the one listed metric with no field.
+ *   4. **A lead with no type is `unknown`, not `other`** (spec §3, §8). The register's own column
+ *      already carried `unknown`; `leadQuality()` folded it into `other` on the way through, so
+ *      the number the spec asks for by name could not be shown.
+ *
+ * `classifyLead()` implements the spec's precedence from the raw columns rather than trusting the
+ * register's pre-computed `quality`. That is safe because it was checked: the rule reproduces that
+ * column on **1,575 of 1,575** rows of the committed snapshot, and the test holds it to that.
  */
 
 export interface AdDayRow {
@@ -102,6 +128,16 @@ export interface AdsSnapshot {
 
 export const addDays = (iso: string, n: number): string => {
   const d = new Date(`${iso}T00:00:00Z`);
+  /*
+   * A non-finite shift, or an unparseable date, leaves `d` invalid — and `toISOString()` on an
+   * invalid Date does not return a sentinel, it THROWS `RangeError: Invalid time value`. Thrown
+   * from inside a render that is exactly a blank page.
+   *
+   * It was reachable: see the guard in `rangeFor`, which used to hand `parseInt('custom')` straight
+   * to this function. Returning the input unchanged keeps a bad argument from taking the page down
+   * with it; the caller that passed it is the thing to fix, and it is fixed.
+   */
+  if (!Number.isFinite(n) || Number.isNaN(d.getTime())) return iso;
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
@@ -124,6 +160,9 @@ export const PRESETS: { key: Preset; label: string }[] = [
 ];
 
 export interface DateRange { from: string; to: string }
+
+/** What the page opens on, and what an incomplete custom range falls back to. */
+export const DEFAULT_PRESET: Preset = '30';
 
 /**
  * What a preset means.
@@ -153,7 +192,24 @@ export function rangeFor(preset: Preset, anchor: string, allDates: string[] = []
     const sorted = [...allDates].sort();
     return { from: sorted[0] ?? anchor, to: sorted[sorted.length - 1] ?? anchor };
   }
+  /*
+   * ── 'custom' crashed the page (found 5 Nov 2026, pre-existing) ─────────────────────────────────
+   *
+   * Everything below assumes the preset NAMES A NUMBER OF DAYS — '7', '14', '30'. 'custom' does
+   * not, and it reached here: the page sets `preset` to 'custom' on the first keystroke in either
+   * date field, then asks for a range while the other field is still empty, because its own
+   * shortcut is `preset === 'custom' && custom.from && custom.to`. So `parseInt('custom', 10)` was
+   * NaN, `addDays(end, NaN)` produced an invalid Date, and `toISOString()` threw inside the render.
+   *
+   * The whole report went blank on one click into the From field — the first click of picking a
+   * custom period, which is the only reason those fields exist. Nothing logged it: a thrown render
+   * leaves an empty root and a user with no error message.
+   *
+   * A half-finished custom range has no window of its own, so it falls back to the page's own
+   * default rather than inventing one, and the fields keep working as the user fills them in.
+   */
   const n = parseInt(preset, 10);
+  if (!Number.isFinite(n)) return rangeFor(DEFAULT_PRESET, anchor, allDates);
   const end = addDays(anchor, -1);
   return { from: addDays(end, -(n - 1)), to: end };
 }
@@ -163,6 +219,21 @@ export function priorRange(range: DateRange): DateRange {
   const n = daysBetween(range.from, range.to);
   return { from: addDays(range.from, -n), to: addDays(range.from, -1) };
 }
+
+/**
+ * The day inside this range that is not over yet, or null when the range is wholly in the past.
+ *
+ * The spec forbids two things that follow from not knowing this (§13, §19): presenting a current-day
+ * figure without saying it is partial, and comparing a partial day against a whole one as though
+ * they were equivalent. Both are easy to do by accident here, because the report's periods hang off
+ * the last day of DATA rather than today — so the snapshot never touches today and the fault only
+ * appears once the Meta sync is live and somebody picks "Today" or "This month".
+ *
+ * `today` is a parameter, not `new Date()`: this file does not read the clock (see the header), and
+ * the caller already has `businessToday()`, which is Bangkok's day and not the laptop's.
+ */
+export const partialDay = (range: DateRange, today: string): string | null =>
+  range.from <= today && today <= range.to ? today : null;
 
 export const inRange = (row: { date: string }, range: DateRange): boolean =>
   row.date >= range.from && row.date <= range.to;
@@ -200,10 +271,27 @@ export const GUIDE: Partial<Record<ResultBucket, number>> = { rt_msg: 250, rt_le
 
 // ─── totals ──────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Every metric the spec lists, with `null` meaning "not measurable from this data".
+ *
+ * The nullable fields are nullable for one reason only — a zero denominator. `null` is not
+ * "missing"; it is "the question has no answer for this period", which is a different statement
+ * from zero and the spec requires the page to make it (§19: "Division by zero returns N/A").
+ */
 export interface Totals {
   spend: number;
   impressions: number;
-  reach: number;
+  /**
+   * Each day's reach, added up — **not** the number of people reached in the period.
+   *
+   * Meta reports reach as unique viewers *per day*, so somebody shown an ad on Monday and Tuesday
+   * is in both days' figures and is counted twice here. The name says `Sum` so that no caller can
+   * quietly present it as unique period reach (spec §7). When the period is a single day the sum
+   * and the unique figure are the same number; `reachIsUnique` says when that holds.
+   */
+  reachSum: number;
+  /** True only when the rows cover one day, which is the one case where `reachSum` IS unique reach. */
+  reachIsUnique: boolean;
   clicks: number;
   linkClicks: number;
   results: number;
@@ -217,14 +305,28 @@ export interface Totals {
   days: number;
   /** Distinct account|campaign pairs. */
   campaigns: number;
-  ctr: number;
-  cpm: number;
-  /** Cost per enquiry: spend ÷ primary. The headline number. */
-  cpp: number;
-  /** Cost per result of any kind. */
-  cpr: number;
-  cpl: number;
+  /** Link clicks ÷ impressions × 100, or null with no impressions. */
+  ctr: number | null;
+  /** Spend ÷ impressions × 1,000, or null with no impressions. */
+  cpm: number | null;
+  /** Spend ÷ link clicks, or null with no link clicks (spec §7). */
+  cpc: number | null;
+  /** Cost per enquiry: spend ÷ primary. The headline number. Null when there were no enquiries. */
+  cpp: number | null;
+  /** Cost per result of any kind, or null with no results. */
+  cpr: number | null;
+  /** Cost per form lead, or null with no form leads. */
+  cpl: number | null;
 }
+
+/**
+ * The spec's zero-denominator rule, in one expression.
+ *
+ * Everything nullable in `Totals` goes through this, so "a zero denominator means N/A" is a single
+ * line of code rather than a convention each call site has to remember.
+ */
+export const ratio = (numerator: number, denominator: number): number | null =>
+  denominator > 0 ? numerator / denominator : null;
 
 /**
  * Add up a set of day-rows.
@@ -262,14 +364,17 @@ export function totals(rows: AdDayRow[]): Totals {
 
   const primary = msgs + leads;
   return {
-    spend, impressions, reach, clicks, linkClicks, results, msgs, leads, primary,
+    spend, impressions, clicks, linkClicks, results, msgs, leads, primary,
+    reachSum: reach,
+    reachIsUnique: days.size === 1,
     days: days.size,
     campaigns: campaigns.size,
-    ctr: impressions ? (100 * linkClicks) / impressions : 0,
-    cpm: impressions ? (1000 * spend) / impressions : 0,
-    cpp: primary ? spend / primary : 0,
-    cpr: results ? spend / results : 0,
-    cpl: leads ? spend / leads : 0,
+    ctr: ratio(100 * linkClicks, impressions),
+    cpm: ratio(1000 * spend, impressions),
+    cpc: ratio(spend, linkClicks),
+    cpp: ratio(spend, primary),
+    cpr: ratio(spend, results),
+    cpl: ratio(spend, leads),
   };
 }
 
@@ -305,8 +410,9 @@ export function byAccount(rows: AdDayRow[], accounts: MarketingAccount[]): Share
     .map(({ key, label }) => {
       const t = totals(rows.filter((r) => r.account === key));
       return {
+        // `t.cpr` is already null when there were no results — the rule lives in `totals()` now.
         key, label, spend: t.spend, results: t.results,
-        cpr: t.results ? t.cpr : null, days: t.days,
+        cpr: t.cpr, days: t.days,
         share: all ? (100 * t.spend) / all : 0,
       };
     })
@@ -327,7 +433,7 @@ export function byGoal(rows: AdDayRow[]): ShareRow[] {
   return [...mix.entries()]
     .map(([key, o]) => ({
       key, label: RESULT_LABELS[key], spend: o.spend, results: o.results,
-      cpr: o.results ? o.spend / o.results : null, days: 0,
+      cpr: ratio(o.spend, o.results), days: 0,
       share: all ? (100 * o.spend) / all : 0,
     }))
     .sort((a, b) => b.spend - a.spend);
@@ -364,6 +470,37 @@ export function byCampaign(rows: AdDayRow[]): CampaignRow[] {
 }
 
 // ─── ads ─────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Sort rows by one column, with "no answer" always at the bottom.
+ *
+ * Extracted from the Campaigns table the day the cost metrics became nullable, because that change
+ * broke the comparator silently and `tsc` had nothing to say about it. The old one took its numeric
+ * branch only when BOTH values were numbers, so a single row with no cost per result sent that pair
+ * through `String(a).localeCompare(String(b))` — where "10" precedes "9" and `''` precedes
+ * everything. Worse than the wrong order: mixing a numeric and a lexical branch inside one sort
+ * makes the comparator inconsistent, and an inconsistent comparator does not give a wrong order, it
+ * gives an arbitrary one that can differ between browsers.
+ *
+ * A figure that cannot be worked out is not "lowest" — it is not on the scale at all — so it goes
+ * last whichever way the column is pointing. Only the rows that HAVE a value reverse.
+ */
+export function sortRows<T>(rows: T[], key: keyof T, asc: boolean): T[] {
+  const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
+  return [...rows].sort((a, b) => {
+    const av = a[key];
+    const bv = b[key];
+    const an = num(av);
+    const bn = num(bv);
+    if (an === null && bn === null) {
+      const cmp = String(av ?? '').localeCompare(String(bv ?? ''));
+      return asc ? cmp : -cmp;
+    }
+    if (an === null) return 1;
+    if (bn === null) return -1;
+    return asc ? an - bn : bn - an;
+  });
+}
 
 export type AdGroup = 'on' | 'warn' | 'off';
 
@@ -457,6 +594,17 @@ export const thb2 = (v: number) => `฿${nf2(v)}`;
 export const pct = (v: number) => `${nf2(v)}%`;
 export const int = nf0;
 
+/**
+ * What a figure with no answer looks like (spec §2: "Use — / Data unavailable").
+ *
+ * One character, and one place that decides it. `money(null)` and `percent(null)` are the only way
+ * a nullable metric should reach a screen: a call site that writes `thb2(x)` on a `number | null`
+ * no longer compiles, which is the reason the nullable types are worth their cost.
+ */
+export const DASH = '—';
+export const money = (v: number | null | undefined) => (v == null ? DASH : thb2(v));
+export const percent = (v: number | null | undefined) => (v == null ? DASH : pct(v));
+
 /** The sentence under an ad: what its numbers say, and what to do about it. */
 export function adInsight(row: Pick<AdRow, 'results' | 'spend' | 'impressions' | 'ctr' | 'cpr' | 'resultType' | 'pending'> & { last?: string }): [Tone, string] {
   if (row.pending) {
@@ -465,19 +613,22 @@ export function adInsight(row: Pick<AdRow, 'results' | 'spend' | 'impressions' |
   const bucket = resultBucket(row.resultType);
   const guide = GUIDE[bucket];
   const goal = RESULT_LABELS[bucket].toLowerCase();
+  // A null cpr or ctr cannot be above or below anything. Spelling that out keeps the comparisons
+  // honest instead of leaning on `null > 250` evaluating to false by coercion.
+  const { cpr, ctr } = row;
   if (row.results === 0 && row.spend >= 300) {
     return ['bad', `Spent ${thb(row.spend)} and ${int(row.impressions)} views, but no results. Pause it or change the creative.`];
   }
-  if (guide && row.results > 0 && row.ctr >= 2 && row.cpr > guide) {
-    return ['bad', `Many clicks (CTR ${pct(row.ctr)}, ${int(row.impressions)} views) but only ${int(row.results)} ${goal}. Possible cause — people drop off in the form or chat.`];
+  if (guide && cpr != null && ctr != null && row.results > 0 && ctr >= 2 && cpr > guide) {
+    return ['bad', `Many clicks (CTR ${pct(ctr)}, ${int(row.impressions)} views) but only ${int(row.results)} ${goal}. Possible cause — people drop off in the form or chat.`];
   }
-  if (guide && row.results >= 3 && row.cpr < guide * 0.6) {
-    return ['good', `Good value: ${int(row.results)} results at ${thb2(row.cpr)} each. Keep it running.`];
+  if (guide && cpr != null && row.results >= 3 && cpr < guide * 0.6) {
+    return ['good', `Good value: ${int(row.results)} results at ${thb2(cpr)} each. Keep it running.`];
   }
-  if (guide && row.results >= 3 && row.cpr > guide) {
-    return ['bad', `Paying ${thb2(row.cpr)} per result, above the ${thb(guide)} guide. Review the audience or offer.`];
+  if (guide && cpr != null && row.results >= 3 && cpr > guide) {
+    return ['bad', `Paying ${thb2(cpr)} per result, above the ${thb(guide)} guide. Review the audience or offer.`];
   }
-  return ['', `${int(row.results)} results at ${row.results ? thb2(row.cpr) : '—'} each · CTR ${pct(row.ctr)} · ${int(row.impressions)} views.`];
+  return ['', `${int(row.results)} results at ${money(cpr)} each · CTR ${percent(ctr)} · ${int(row.impressions)} views.`];
 }
 
 // ─── alerts ──────────────────────────────────────────────────────────────────────────────────────
@@ -521,7 +672,7 @@ export function alerts(
       });
     }
     const guide = GUIDE[resultBucket(c.resultType)];
-    if (guide && c.results >= 3 && c.cpr > guide) {
+    if (guide && c.cpr != null && c.results >= 3 && c.cpr > guide) {
       out.push({
         tone: 'warn',
         title: 'Expensive results',
@@ -555,22 +706,99 @@ export function alerts(
 
 // ─── leads register ──────────────────────────────────────────────────────────────────────────────
 
-export type LeadQuality = 'real' | 'spam' | 'other';
+export type LeadQuality = 'real' | 'spam' | 'other' | 'unknown';
+
+const norm = (v?: string | null) => String(v ?? '').trim().toLowerCase();
 
 /**
- * How the register's own `q` column is read. Anything that is neither real nor spam is "other" —
- * the register uses it for HR, vendors, tests and after-sales, which are contacts but not buyers.
+ * Lead types that are a contact but not an enquiry about property (spec §8, OTHER).
+ *
+ * `contact after-sales sevice` is in the list twice, spelled both ways, because the register
+ * contains the typo and the spec names both spellings. Normalising the typo away would be a
+ * silent edit of somebody else's data; matching it is cheaper and it cannot be wrong.
  */
-export const leadQuality = (row: LeadRow): LeadQuality =>
-  row.quality === 'real' ? 'real' : row.quality === 'spam' ? 'spam' : 'other';
+const OTHER_TYPES = new Set([
+  'test',
+  'juristic/hr office',
+  'selling products and services',
+  'job application',
+  'contact after-sales sevice',
+  'contact after-sales service',
+]);
 
-export interface LeadTotals { all: number; real: number; spam: number; other: number; fbReal: number }
+/** Lead types that are not a person wanting anything (spec §8, SPAM). */
+const SPAM_TYPES = new Set(['spam and accidental registration', 'no reply']);
+
+/** A status that makes a row spam whatever its type says (spec §8, SPAM). */
+const SPAM_STATUS = 'closed (not a lead)';
+
+/**
+ * The owner's classification rule, in the owner's precedence: OTHER, then SPAM, then REAL, then
+ * UNKNOWN (spec §8).
+ *
+ * **The order is the rule.** `Job Application` with status `Closed (not a lead)` is OTHER, because
+ * OTHER is tested first; swap the first two tests and it becomes SPAM. Both are defensible and
+ * only one is what the owner wrote, which is exactly why there is a test for the order itself.
+ *
+ * It reads the raw `type` and `status` columns rather than the register's pre-computed `quality`,
+ * so the same rule will classify rows that arrive from a sheet import with no such column. That is
+ * safe because it was measured, not assumed: it agrees with the register's own column on 1,575 of
+ * 1,575 snapshot rows (`marketing-lead-rules.spec.ts`).
+ *
+ * "Real" means *classified real by this rule* — it is a business classification, not a verified
+ * buyer, and the page says so where it shows the number.
+ */
+export function classifyLead(row: Pick<LeadRow, 'type' | 'status'>): LeadQuality {
+  const type = norm(row.type);
+  if (OTHER_TYPES.has(type)) return 'other';
+  if (SPAM_TYPES.has(type) || norm(row.status) === SPAM_STATUS) return 'spam';
+  if (type) return 'real';
+  return 'unknown';
+}
+
+/** @deprecated kept as the name the page already calls; `classifyLead` is the rule. */
+export const leadQuality = (row: LeadRow): LeadQuality => classifyLead(row);
+
+/**
+ * The spec's project aliases (§8). Anything not listed is kept as written — "Retain other projects
+ * without inventing mappings", which is why there is no fuzzy matching here.
+ *
+ * Every alias is a no-op on today's snapshot: the register already spells all ten of its projects
+ * canonically. They are here for the sheet import that has not happened yet, where `MGB` and
+ * `LoveIt` are what people actually type, and a test pins the no-op so that a future change to
+ * this table cannot quietly re-bucket history.
+ */
+const PROJECT_ALIASES = new Map<string, string>([
+  ['love it', 'Love it'],
+  ['loveit', 'Love it'],
+  ['marina golden bay', 'Marina Golden Bay'],
+  ['mgb', 'Marina Golden Bay'],
+  ['harmonia', 'Harmonia'],
+  ['harmonia city garden', 'Harmonia'],
+  ['global top group', 'Global Top Group'],
+  ['gtg', 'Global Top Group'],
+]);
+
+export function normalizeProject(project?: string | null): string {
+  const raw = String(project ?? '').trim();
+  return PROJECT_ALIASES.get(raw.toLowerCase()) ?? raw;
+}
+
+export interface LeadTotals {
+  all: number;
+  real: number;
+  spam: number;
+  other: number;
+  /** Rows the register left with no lead type. The spec asks for this number by name (§3). */
+  unknown: number;
+  fbReal: number;
+}
 
 export function leadTotals(leads: LeadRow[]): LeadTotals {
-  const t: LeadTotals = { all: 0, real: 0, spam: 0, other: 0, fbReal: 0 };
+  const t: LeadTotals = { all: 0, real: 0, spam: 0, other: 0, unknown: 0, fbReal: 0 };
   for (const l of leads) {
     t.all += 1;
-    const q = leadQuality(l);
+    const q = classifyLead(l);
     t[q] += 1;
     if (q === 'real' && l.platform === 'Facebook') t.fbReal += 1;
   }
@@ -582,7 +810,7 @@ export interface LeadProjectRow extends LeadTotals { project: string }
 export function leadsByProject(leads: LeadRow[]): LeadProjectRow[] {
   const by = new Map<string, LeadRow[]>();
   for (const l of leads) {
-    const key = l.project || '(not stated)';
+    const key = normalizeProject(l.project) || '(not stated)';
     const arr = by.get(key);
     if (arr) arr.push(l); else by.set(key, [l]);
   }
@@ -603,7 +831,7 @@ export function leadsByPlatform(leads: LeadRow[]): LeadPlatformRow[] {
   return [...by.entries()]
     .map(([platform, rows]) => ({
       platform, all: rows.length,
-      real: rows.filter((r) => leadQuality(r) === 'real').length,
+      real: rows.filter((r) => classifyLead(r) === 'real').length,
       share: leads.length ? (100 * rows.length) / leads.length : 0,
     }))
     .sort((a, b) => b.all - a.all);
@@ -634,7 +862,7 @@ export function summarySentence(current: Totals, prior: Totals): string {
   }
   return `In this period you spent ${thb(current.spend)} across ${current.campaigns} campaign${plural}`
     + ` and got ${int(current.primary)} enquiries (messages + form leads) at `
-    + `${current.primary ? thb2(current.cpp) : '—'} each${comparison}.`;
+    + `${money(current.cpp)} each${comparison}.`;
 }
 
 export const GLOSSARY: [string, string][] = [
@@ -642,9 +870,20 @@ export const GLOSSARY: [string, string][] = [
   ['Results', 'What the campaign was set to get: a message started, a form lead, a video watched or a post engagement.'],
   ['Cost per result', 'Spend ÷ results. The main number to watch; lower is better.'],
   ['Impressions', 'How many times the ads were shown (one person can count several times).'],
-  ['Reach', 'How many Meta accounts saw the ads at least once.'],
+  ['Reach (daily total)', 'Each day\'s unique viewers added together. Somebody shown an ad on three '
+    + 'days counts three times, so this is larger than the number of people reached. Meta can give '
+    + 'the unique figure for a whole period, but only over its API — so it is not shown rather than '
+    + 'guessed. On a single-day period the two are the same number.'],
   ['Link clicks', 'Clicks that left Facebook/Instagram to the page or chat.'],
   ['Link CTR', 'Link clicks ÷ impressions. Around 1% is typical for real estate.'],
+  ['CPC', 'Spend ÷ link clicks — what one click out to the page or chat cost.'],
   ['CPM', 'Cost per 1,000 impressions — how expensive it is to be seen.'],
+  ['Real / spam / other / unknown', 'A business classification of the leads register, by lead type '
+    + 'and status, applied in that order: other (HR, vendors, job applications, after-sales), then '
+    + 'spam (accidental registration, no reply, or closed as not a lead), then real, then unknown '
+    + 'for a row with no lead type at all. "Real" means classified real by this rule — not a '
+    + 'verified buyer.'],
+  ['— (dash)', 'The figure cannot be worked out from this period\'s data: a cost with nothing to '
+    + 'divide by, or a metric the source does not report. It does not mean zero.'],
   ['Prior period', 'The same number of days immediately before the selected period.'],
 ];
