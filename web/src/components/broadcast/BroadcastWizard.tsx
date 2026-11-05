@@ -82,8 +82,11 @@ export default function BroadcastWizard({
   useEffect(() => {
     if (!open) return;
     setStep(0); setErr(''); setRecipients(null);
-    api.get<{ id: string; code: string; name?: string }[]>('/agencies', { params: { take: 5000 } })
-      .then((r) => setAgencies(r.data ?? [])).catch(() => setAgencies([]));
+    // Audience picking needs id, code and name. `/agencies/picker` is scoped the same way
+    // `/agencies` was, so who appears here does not change — it just stops reading 121 columns
+    // and a join per agency to populate a list of names.
+    api.get<{ items: { id: string; code: string; name?: string }[] }>('/agencies/picker')
+      .then((r) => setAgencies(r.data?.items ?? [])).catch(() => setAgencies([]));
   }, [open]);
 
   const query: AudienceQuery = useMemo(

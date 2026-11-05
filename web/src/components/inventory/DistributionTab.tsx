@@ -103,7 +103,9 @@ function RecordDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
   const guard = useUnsavedGuard(files.length > 0 || JSON.stringify(form) !== initialForm);
 
   useEffect(() => {
-    api.get<Agency[]>('/agencies', { params: { take: 5000 } }).then((r) => setAgencies(r.data ?? [])).catch(() => {});
+    // The dropdown renders `name · code`, so the picker's three fields are the whole need; the
+    // full `/agencies` reads a 121-column row and a join per agency to answer the same question.
+    api.get<{ items: Agency[] }>('/agencies/picker').then((r) => setAgencies(r.data?.items ?? [])).catch(() => {});
     inventory.locations().then(setLocations).catch(() => {});
     inventory.overview().then((o) => setItems(o.items)).catch(() => {});
   }, []);
