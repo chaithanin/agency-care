@@ -126,9 +126,40 @@ describe('totals, worked by hand', () => {
     expect(t.primary).toBe(5);
   });
 
-  it('divides by zero nowhere', () => {
+  /**
+   * This used to assert `[0, 0, 0, 0, 0]`, and zero was the wrong answer.
+   *
+   * It satisfied the thing the test was named for — nothing here produces NaN or Infinity — while
+   * telling the reader of the page that a period with no results cost ฿0.00 per result. The owner's
+   * Command Center spec settles it (§7, §19): a zero denominator is N/A, and missing data does not
+   * become zero. `null` is how that reaches the screen as a dash.
+   */
+  it('a zero denominator is null — not zero, which would read as free', () => {
     const t = totals([]);
-    expect([t.ctr, t.cpm, t.cpr, t.cpp, t.cpl]).toEqual([0, 0, 0, 0, 0]);
+    expect([t.ctr, t.cpm, t.cpc, t.cpr, t.cpp, t.cpl]).toEqual([null, null, null, null, null, null]);
+  });
+
+  it('and spend with nothing to show for it still has no cost per result', () => {
+    const t = totals([row({ spend: 500, impressions: 0, linkClicks: 0, results: 0 })]);
+    expect(t.spend).toBe(500);
+    expect(t.cpr).toBeNull();
+    expect(t.cpc).toBeNull();
+    expect(t.cpm).toBeNull();
+  });
+
+  it('CPC is spend over LINK clicks, not over all clicks', () => {
+    const t = totals([row({ spend: 300, clicks: 60, linkClicks: 20 })]);
+    expect(t.cpc).toBe(15);
+  });
+
+  it('reach is the days added up, and says so unless the period is one day', () => {
+    const oneDay = totals([row({ date: '2026-10-01', reach: 400 })]);
+    expect([oneDay.reachSum, oneDay.reachIsUnique]).toEqual([400, true]);
+
+    // Two days of 400 is NOT 800 people — it is at most 800 and at least 400. The field name and
+    // this flag are what stop the page calling it "Reach" (spec §7).
+    const twoDays = totals([row({ date: '2026-10-01', reach: 400 }), row({ date: '2026-10-02', reach: 400 })]);
+    expect([twoDays.reachSum, twoDays.reachIsUnique]).toEqual([800, false]);
   });
 });
 
@@ -290,21 +321,27 @@ describe('the leads register', () => {
     type: 'Project information', status: '', closed: '', called: 'No', quality: 'real', ...over,
   });
 
-  it('splits real, spam and everything else — and anything unclassified is not counted as real', () => {
+  /**
+   * These used to be driven by the register's pre-computed `quality` column. They are driven by
+   * `type` and `status` now, because that is what the owner's spec classifies from (§8) and it is
+   * the only thing a sheet import will have. `marketing-lead-rules.spec.ts` holds the rule itself,
+   * including the check that it reproduces the old column exactly; these keep testing the counting.
+   */
+  it('splits real, spam, other and unclassified — four buckets, not three', () => {
     const t = leadTotals([
-      lead({ quality: 'real' }),
-      lead({ quality: 'spam' }),
-      lead({ quality: '' }),
-      lead({ quality: 'whatever' }),
+      lead({ type: 'Buy' }),                            // real
+      lead({ type: 'No reply' }),                       // spam
+      lead({ type: 'Job Application' }),                // other
+      lead({ type: '' }),                               // unclassified
     ]);
-    expect(t).toEqual({ all: 4, real: 1, spam: 1, other: 2, fbReal: 1 });
+    expect(t).toEqual({ all: 4, real: 1, spam: 1, other: 1, unknown: 1, fbReal: 1 });
   });
 
   it('Facebook real leads means both at once', () => {
     const t = leadTotals([
-      lead({ platform: 'Facebook', quality: 'real' }),
-      lead({ platform: 'Facebook', quality: 'spam' }),
-      lead({ platform: 'Line', quality: 'real' }),
+      lead({ platform: 'Facebook', type: 'Buy' }),
+      lead({ platform: 'Facebook', type: 'No reply' }),
+      lead({ platform: 'Line', type: 'Buy' }),
     ]);
     expect(t.real).toBe(2);
     expect(t.fbReal).toBe(1);
