@@ -713,8 +713,12 @@ export class VisitWorkflowService {
    * visit→opportunity / opportunity→booking / request help / escalated
    */
   async kpi(from?: string, to?: string) {
+    // A missing bound falls back to the one that WAS given, and only then to today. The old line
+    // defaulted each side to today independently, so `?to=2026-10-01` on its own asked for
+    // today → 1 October: a backwards range, which used to return an empty dashboard and would now
+    // be refused as one. Half a range means that one day, which is what the board above does too.
     const today = bangkokToday();
-    const range = dayRangeFilter(from ?? today, to ?? today, 'The KPI date range')!;
+    const range = dayRangeFilter(from ?? to ?? today, to ?? from ?? today, 'The KPI date range')!;
 
     const plans = await this.prisma.visitPlan.findMany({
       where: { planDate: range },

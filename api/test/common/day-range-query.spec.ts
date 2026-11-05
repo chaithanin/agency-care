@@ -91,6 +91,105 @@ describe('dayRangeFilter: the one rule for a day range off a query string', () =
       expect(m).toContain('yyyy-mm-dd');
     }
   });
+
+  /**
+   * Both dates real, the range still impossible (2026-11-05).
+   *
+   * Measured before this was written: `dayRangeFilter('2026-12-01', '2026-01-01')` returned
+   * `{ gte: 2026-12-01T00:00:00Z, lt: 2026-01-02T00:00:00Z }` and threw nothing. Prisma turns that
+   * into `col >= '2026-12-01' AND col < '2026-01-02'`, which no row can satisfy, so the endpoint
+   * answered 200 with an EMPTY list and nothing said why. All 22 call sites take both bounds off a
+   * query string, so every list and report endpoint in the app had it.
+   */
+  describe('a range that runs backwards', () => {
+    it('CONTROL — both bounds are real dates, so the existing checks pass them', () => {
+      // Without this the test below could be passing for the wrong reason: a malformed date, which
+      // was already refused. The failure being fixed needs BOTH dates to be valid.
+      expect(isDayString('2026-12-01')).toBe(true);
+      expect(isDayString('2026-01-01')).toBe(true);
+    });
+
+    it('is refused, where it used to come back as an empty answer', () => {
+      expect(() => dayRangeFilter('2026-12-01', '2026-01-01')).toThrow(BadRequestException);
+    });
+
+    it('names both dates, so the message says what to change', () => {
+      try {
+        dayRangeFilter('2026-12-01', '2026-01-01', 'The visit date range');
+        throw new Error('should have thrown');
+      } catch (e) {
+        const m = (e as BadRequestException).message;
+        expect(m).toContain('The visit date range');
+        expect(m).toContain('2026-12-01');
+        expect(m).toContain('2026-01-01');
+      }
+    });
+
+    it('is refused when it runs backwards by only ONE day', () => {
+      // The boundary that `>` instead of `>=` would miss: from is the day after to, so `gte` and
+      // `lt` land on the same instant — a range of exactly nothing.
+      const gte = Date.parse('2026-11-06T00:00:00.000Z');
+      const lt = Date.parse('2026-11-05T00:00:00.000Z') + 86_400_000;
+      expect(gte).toBe(lt);
+      expect(() => dayRangeFilter('2026-11-06', '2026-11-05')).toThrow(BadRequestException);
+    });
+
+    it('still accepts a single day, which is the neighbouring case and must not break', () => {
+      const r = dayRangeFilter('2026-11-05', '2026-11-05')!;
+      expect(r.gte!.toISOString()).toBe('2026-11-05T00:00:00.000Z');
+      expect(r.lt!.toISOString()).toBe('2026-11-06T00:00:00.000Z');
+    });
+
+    it('does not swap the bounds — the caller is told, not second-guessed', () => {
+      // Swapping would answer a question nobody asked and leave the filter box wrong for next time.
+      let thrown = false;
+      try { dayRangeFilter('2026-12-01', '2026-01-01'); } catch { thrown = true; }
+      expect(thrown).toBe(true);
+    });
+
+    it('a one-sided range cannot be backwards, and is left alone', () => {
+      expect(Object.keys(dayRangeFilter('2026-12-01', undefined)!)).toEqual(['gte']);
+      expect(Object.keys(dayRangeFilter(undefined, '2026-01-01')!)).toEqual(['lt']);
+    });
+  });
+});
+
+describe('the visit KPI dashboard cannot build a backwards range out of its own defaults', () => {
+  /**
+   * `kpi(from, to)` defaulted each side to today INDEPENDENTLY, so `?to=` on its own asked for
+   * today → that date. Before this change that was an empty dashboard; after it, it would have
+   * been a 400 raised by a default the caller never supplied. A missing bound now falls back to the
+   * one that was given, which makes half a range mean that one day.
+   */
+  it('only `to` given — the range is that day, not today → backwards', async () => {
+    const { db, calls } = spyDb();
+    await wf(db).kpi(undefined, '2026-10-01');
+    const where = calls.find((c) => c.model === 'visitPlan.findMany')!.args.where;
+    expect(where.planDate.gte.toISOString()).toBe('2026-10-01T00:00:00.000Z');
+    expect(where.planDate.lt.toISOString()).toBe('2026-10-02T00:00:00.000Z');
+  });
+
+  it('only `from` given — same, and the day is the one asked for', async () => {
+    const { db, calls } = spyDb();
+    await wf(db).kpi('2026-10-01', undefined);
+    const where = calls.find((c) => c.model === 'visitPlan.findMany')!.args.where;
+    expect(where.planDate.gte.toISOString()).toBe('2026-10-01T00:00:00.000Z');
+    expect(where.planDate.lt.toISOString()).toBe('2026-10-02T00:00:00.000Z');
+  });
+
+  it('a real range still passes through as itself', async () => {
+    const { db, calls } = spyDb();
+    await wf(db).kpi('2026-10-01', '2026-10-31');
+    const where = calls.find((c) => c.model === 'visitPlan.findMany')!.args.where;
+    expect(where.planDate.gte.toISOString()).toBe('2026-10-01T00:00:00.000Z');
+    expect(where.planDate.lt.toISOString()).toBe('2026-11-01T00:00:00.000Z');
+  });
+
+  it('and a backwards range the CALLER asked for is still refused', async () => {
+    const { db, calls } = spyDb();
+    await expect(wf(db).kpi('2026-10-31', '2026-10-01')).rejects.toThrow(BadRequestException);
+    expect(calls).toHaveLength(0);
+  });
 });
 
 const wf = (db: any) =>
