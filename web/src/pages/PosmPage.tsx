@@ -15,6 +15,7 @@ import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { ddmmyy } from '../utils/exportName';
 import { formatDate } from '../utils/format';
+import { businessDateAnchor, businessToday, ymdOf } from '../utils/today';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
@@ -42,8 +43,10 @@ interface AgRow {
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-const todayStr = () => new Date().toISOString().slice(0, 10);
-const monthAgoStr = () => { const d = new Date(); d.setMonth(d.getMonth() - 1); return d.toISOString().slice(0, 10); };
+const todayStr = () => businessToday();
+// Same day one month back, counted on the business calendar. The old line mixed two zones in one
+// expression: local `setMonth` on a local `Date`, then read back as UTC.
+const monthAgoStr = () => { const d = businessDateAnchor(); d.setUTCMonth(d.getUTCMonth() - 1); return ymdOf(d); };
 
 const CATEGORY_LABEL: Record<string, string> = {
   display: 'Display', printed: 'Printed', gift: 'Gift', general: 'General',

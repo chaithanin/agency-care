@@ -16,6 +16,7 @@ import { api, errMsg } from '../api/client';
 import { exportTableToPdf } from '../utils/exportPdf';
 import { statusColor } from '../utils/status';
 import { formatDateTime } from '../utils/format';
+import { businessToday } from '../utils/today';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
@@ -83,7 +84,7 @@ export default function LineHealthPage() {
     const csv = '﻿' + [head.join(','), ...lines].join('\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-    a.download = `line-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `line-report-${businessToday()}.csv`;
     a.click(); URL.revokeObjectURL(a.href);
   };
 

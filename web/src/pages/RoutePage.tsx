@@ -16,6 +16,7 @@ import {
 import DirectionsIcon from '@mui/icons-material/Directions';
 import { api, errMsg } from '../api/client';
 import { statusColor } from '../utils/status';
+import { businessToday } from '../utils/today';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { useT } from '../i18n';
@@ -34,7 +35,7 @@ interface RoutePlan {
   mapsUrl: string | null;
 }
 
-const todayStr = () => new Date().toISOString().slice(0, 10);
+const todayStr = () => businessToday();
 
 export default function RoutePage() {
   const { t } = useT();

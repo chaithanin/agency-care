@@ -1,6 +1,8 @@
 // Activity Calendar report as a PDF-style document
 // Opens an HTML report window and prints/saves as PDF (not a screenshot)
 
+import { businessToday } from './today';
+
 export interface ActivityReportRow {
   date: string;
   startTime?: string;
@@ -57,7 +59,7 @@ export function openActivityReport(rows: ActivityReportRow[], opts: Opts): boole
       <td style="${col}text-align:center">${esc(statusTH[r.status] ?? r.status)}</td>
     </tr>`).join('');
 
-  const todayFmt = fmtDate(new Date().toISOString().slice(0, 10));
+  const todayFmt = fmtDate(businessToday());
   const html = `<!DOCTYPE html><html><head>
     <meta charset="utf-8"/>
     <title>Agency Care Activity Report</title>

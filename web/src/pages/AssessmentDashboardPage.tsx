@@ -26,6 +26,7 @@ import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { TableSkeleton } from '../components/Skeletons';
 import { exportCsv } from '../utils/csvExport';
+import { businessMonth, businessToday } from '../utils/today';
 
 interface Category { key: string; label: string }
 
@@ -42,11 +43,8 @@ interface Dashboard {
   byCategory: CategoryRow[];
 }
 
-const firstOfMonth = () => {
-  const d = new Date();
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString().slice(0, 10);
-};
-const today = () => new Date().toISOString().slice(0, 10);
+const firstOfMonth = () => `${businessMonth()}-01`;
+const today = () => businessToday();
 
 /** The average and the count, never apart. `null` reads as "no ratings", never as zero. */
 function Score({ average, count, big = false }: { average: number | null; count: number; big?: boolean }) {

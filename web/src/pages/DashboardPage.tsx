@@ -17,6 +17,7 @@ import { toast } from '../components/toast';
 import DashboardAppointments from '../components/DashboardAppointments';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
+import { businessDaysAgo, businessToday } from '../utils/today';
 import CountUp from '../components/ui/CountUp';
 
 /** How the counting numbers on this page read. They take the raw value, not a formatted string. */
@@ -52,8 +53,7 @@ interface PlanReport {
   report?: { purposes: string[]; visitType?: string | null; summary?: string | null; conversation?: string | null; problems?: string | null; actionPlan?: string | null; interestLevel?: string | null; newLeads?: number | null; nextVisitDate?: string | null; recipientName?: string | null } | null;
 }
 
-const todayStr = () => new Date().toISOString().slice(0, 10);
-const addDays = (s: string, n: number) => { const d = new Date(s); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const todayStr = () => businessToday();
 const fmtDate = (s: string) => formatDate(s);
 const fmtShort = (s: string) => formatDate(s, { day: '2-digit', month: 'short' });
 
@@ -62,7 +62,7 @@ function rangeTitle(from: string, to: string): string {
   const t = todayStr();
   if (from === to) {
     if (from === t) return "Today's Overview";
-    if (from === addDays(t, -1)) return "Yesterday's Overview";
+    if (from === businessDaysAgo(1)) return "Yesterday's Overview";
     return `Overview · ${fmtDate(from)}`;
   }
   return `Overview · ${fmtShort(from)} – ${fmtDate(to)}`;

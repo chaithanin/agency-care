@@ -28,6 +28,7 @@ import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import PeopleAltIcon from '@mui/icons-material/PeopleAlt';
 import { api, errMsg } from '../api/client';
 import { leadRegistration } from '../utils/leadRegistration';
+import { businessMonth } from '../utils/today';
 import MonthCalendar from '../components/MonthCalendar';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import ViewListIcon from '@mui/icons-material/ViewList';
@@ -278,7 +279,7 @@ export default function CustomerManagementPage() {
   const [regFilter, setRegFilter] = useState<'all' | 'incomplete'>('all');
   // Calendar view (owner, stage 2) — follow-ups laid out by day, from the same rows as the list.
   const [ccView, setCcView] = useState<'list' | 'calendar'>('list');
-  const [ccMonth, setCcMonth] = useState(() => new Date().toLocaleDateString('sv-SE').slice(0, 7));
+  const [ccMonth, setCcMonth] = useState(() => businessMonth());
   const rows = (data?.items ?? []).filter(
     (r) => regFilter === 'all' || (!isAgencyRow(r) && !leadRegistration(r).complete),
   );

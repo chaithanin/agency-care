@@ -6,6 +6,7 @@ import {
 import { api, errMsg } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
 import { statusColor } from '../utils/status';
+import { businessDaysAgo, businessToday } from '../utils/today';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, ListSkeleton } from '../components/Skeletons';
@@ -31,8 +32,8 @@ const OUTCOME_LABEL: Record<string, string> = {
   cannot_contact: '⚫ Cannot Contact', need_manager: '🟣 Need Manager',
 };
 
-const today = () => new Date().toLocaleDateString('sv-SE');
-const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toLocaleDateString('sv-SE');
+const today = () => businessToday();
+const daysAgo = (n: number) => businessDaysAgo(n);
 
 function barColor(pct: number) {
   if (pct >= 100) return 'success';

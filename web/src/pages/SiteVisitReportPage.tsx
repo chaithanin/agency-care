@@ -52,6 +52,7 @@ import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
 import { openSiteVisitReport } from '../utils/siteVisitReport';
 import { ddmmyy } from '../utils/exportName';
+import { businessToday, monthRange } from '../utils/today';
 import { statusColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
@@ -136,7 +137,7 @@ const VISIT_TYPE_KEYS: Record<string, string> = {
   agency_brings_client: 'svr.visitTypeAgencyBringsClient',
 };
 
-const todayStr = () => new Date().toISOString().slice(0, 10);
+const todayStr = () => businessToday();
 // actionType ในฐานข้อมูลปนกันระหว่าง enum ('visit', 'call') กับ label ('Visit Agency Office', 'Call Agency')
 const normAction = (a?: string | null) => (a ?? '').trim().toLowerCase().replace(/[\s_]+/g, ' ');
 const ACTIVITY_LABEL: Record<string, string> = {
@@ -185,19 +186,8 @@ function NotApplicable({ expected }: { expected: boolean }) {
 const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '-';
 const fmtTime = (d?: string) => d ? new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '-';
 
-const thisMonthRange = () => {
-  const now = new Date();
-  const from = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-  const to = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
-  return { from, to };
-};
-
-const lastMonthRange = () => {
-  const now = new Date();
-  const from = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString().slice(0, 10);
-  const to = new Date(now.getFullYear(), now.getMonth(), 0).toISOString().slice(0, 10);
-  return { from, to };
-};
+const thisMonthRange = () => monthRange(businessToday());
+const lastMonthRange = () => monthRange(businessToday(), -1);
 
 // ─── CSV Export ───────────────────────────────────────────────────────────────
 function exportCsv(rows: ReportRow[]) {

@@ -19,6 +19,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate } from '../utils/format';
+import { businessToday, monthRange, shiftYmd } from '../utils/today';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { toast } from '../components/toast';
@@ -67,8 +68,7 @@ interface MyDay {
   refusedReason?: string;
 }
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
-const dayShift = (n: number) => iso(new Date(Date.now() + n * 86400000));
+const dayShift = (n: number) => shiftYmd(businessToday(), n);
 
 function Stat({ label, value, target, onClick }: { label: string; value: number; target?: number; onClick?: () => void }) {
   return (
@@ -186,7 +186,7 @@ export default function MyDayPage() {
       )}
 
       <Grid container spacing={1.5} mb={2}>
-        <Grid item xs={4}><Stat label={t('my.visitMonth')} value={data.month.visitDone} target={data.month.visitTarget} onClick={() => { const n = new Date(); const f = iso(new Date(n.getFullYear(), n.getMonth(), 1)); const to = iso(new Date(n.getFullYear(), n.getMonth() + 1, 0)); nav(`/my-visits?from=${f}&to=${to}`); }} /></Grid>
+        <Grid item xs={4}><Stat label={t('my.visitMonth')} value={data.month.visitDone} target={data.month.visitTarget} onClick={() => { const { from: f, to } = monthRange(businessToday()); nav(`/my-visits?from=${f}&to=${to}`); }} /></Grid>
         <Grid item xs={4}><Stat label={t('my.agencyDuty')} value={data.month.assigned} onClick={() => nav('/agencies')} /></Grid>
         <Grid item xs={4}><Stat label={t('my.newTarget')} value={data.month.newAgencyTarget} onClick={() => nav('/agencies')} /></Grid>
       </Grid>

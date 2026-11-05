@@ -54,6 +54,7 @@ import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { exportTableToPdf } from '../utils/exportPdf';
+import { businessDaysAgo, businessToday } from '../utils/today';
 import { openSaleActivitySummary, openMonthlyLogReport, openAgencyPerformanceReport, openAgencyActivityReport } from '../utils/saleReports';
 import { exportCsv } from '../utils/csvExport';
 import SalesDashboardTab from './SalesDashboardTab';
@@ -146,8 +147,8 @@ interface AgRow {
 interface AgPerfData { from: string; to: string; rows: AgRow[] }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-const todayStr = () => new Date().toISOString().slice(0, 10);
-const weekAgoStr = () => { const d = new Date(); d.setDate(d.getDate() - 6); return d.toISOString().slice(0, 10); };
+const todayStr = () => businessToday();
+const weekAgoStr = () => businessDaysAgo(6);
 const firstOfMonth = () => todayStr().slice(0, 8) + '01';
 const fmtDate = (d?: string | null) => formatDate(d);
 const monthName = (y: number, m: number) => formatDate(new Date(y, m - 1, 1), { month: 'long', year: 'numeric' });

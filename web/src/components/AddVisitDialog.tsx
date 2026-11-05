@@ -10,6 +10,7 @@ import {
   visitsApi, type VisitField, type VisitPhoto, type VisitType,
 } from '../api/visits';
 import { toast } from './toast';
+import { businessNowInput } from '../utils/today';
 
 // Phase 4 — Add Visit, where the fields follow the type.
 //
@@ -57,7 +58,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
   useEffect(() => {
     if (!open) return;
     setVisitType('agency_visit');
-    setVisitAt(new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 16));
+    setVisitAt(businessNowInput());
     setSaleId(''); setAgent(null); setCustomerName(''); setProject(null); setUnitNo('');
     setTopics([]); setNote(''); setFeedback(''); setNextAction(''); setNextVisitDate(''); setPhotos([]);
 

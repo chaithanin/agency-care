@@ -19,6 +19,7 @@ import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import { exportCsv } from '../utils/csvExport';
 import { exportTableToPdf } from '../utils/exportPdf';
+import { businessMonth } from '../utils/today';
 import LoadError from '../components/LoadError';
 import PeriodSnapshot from '../components/PeriodSnapshot';
 import { CardSkeleton } from '../components/Skeletons';
@@ -92,7 +93,7 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
               <Box sx={{ mb: 1 }}>
                 <MonthCalendar
                   // The cell belongs to one period, so the calendar opens on it rather than today.
-                  month={/^\d{4}-\d{2}/.test(period) ? period.slice(0, 7) : new Date().toLocaleDateString('sv-SE').slice(0, 7)}
+                  month={/^\d{4}-\d{2}/.test(period) ? period.slice(0, 7) : businessMonth()}
                   onMonthChange={() => undefined}
                   items={visits.map((vv) => ({
                     id: vv.id,

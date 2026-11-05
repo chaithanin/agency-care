@@ -6,6 +6,7 @@ import {
 import { api, errMsg } from '../../api/client';
 import { BIG, PRIORITY, WORKLOAD } from './mgmt';
 import { formatDate } from '../../utils/format';
+import { businessToday, shiftYmd } from '../../utils/today';
 import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
 
 interface Category { key: string; label: string; checklist: string[] }
@@ -46,10 +47,9 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
   }, [open]);
 
   const dateFor = (kind: string) => {
-    const t = new Date(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }));
-    if (kind === 'today') return t.toISOString().slice(0, 10);
-    if (kind === 'tomorrow') { t.setDate(t.getDate() + 1); return t.toISOString().slice(0, 10); }
-    if (kind === '3days') { t.setDate(t.getDate() + 3); return t.toISOString().slice(0, 10); }
+    if (kind === 'today') return businessToday();
+    if (kind === 'tomorrow') return shiftYmd(businessToday(), 1);
+    if (kind === '3days') return shiftYmd(businessToday(), 3);
     return '';
   };
   const finalDue = due.kind === 'custom' ? due.date : dateFor(due.kind);

@@ -27,6 +27,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
 import { formatDate } from '../utils/format';
+import { businessDaysAgo, businessToday, businessYmd, monthRange } from '../utils/today';
 import QuickAccess from '../components/QuickAccess';
 import { useAuth } from '../auth/AuthContext';
 import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
@@ -48,14 +49,10 @@ const PRIORITY_COLOR: Record<string, string> = { normal: '#0369A1', important: '
 const initials = (name: string) =>
   name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');
 
-const ymd = (d: Date) => d.toLocaleDateString('sv-SE');
 const RANGE_PRESETS: { label: string; get: () => { from: string; to: string } }[] = [
-  { label: 'Today', get: () => ({ from: ymd(new Date()), to: ymd(new Date()) }) },
-  { label: '7 days', get: () => ({ from: ymd(new Date(Date.now() - 6 * 86400000)), to: ymd(new Date()) }) },
-  { label: 'This month', get: () => {
-    const n = new Date();
-    return { from: ymd(new Date(n.getFullYear(), n.getMonth(), 1)), to: ymd(new Date(n.getFullYear(), n.getMonth() + 1, 0)) };
-  } },
+  { label: 'Today', get: () => ({ from: businessToday(), to: businessToday() }) },
+  { label: '7 days', get: () => ({ from: businessDaysAgo(6), to: businessToday() }) },
+  { label: 'This month', get: () => monthRange(businessToday()) },
 ];
 const FEED_FILTERS = ['All', 'Announcement', 'Activity', 'Task', 'General Note', 'Expense', 'Case', 'Deal'];
 
@@ -280,7 +277,7 @@ export default function HomePage() {
               : feedView === 'calendar' ? (
                 <FeedCalendar
                   posts={shownFeed}
-                  month={feedFrom || feedTo || ymd(new Date())}
+                  month={feedFrom || feedTo || businessToday()}
                   onPickDay={(d) => { setFeedFrom(d); setFeedTo(d); setFeedView('list'); }}
                 />
               )
@@ -411,7 +408,7 @@ function FeedCalendar({ posts, month, onPickDay }: {
   const byDay = new Map<string, any[]>();
   for (const p of posts) {
     if (!p.occurredAt) continue;
-    const k = new Date(p.occurredAt).toLocaleDateString('sv-SE');
+    const k = businessYmd(p.occurredAt);
     byDay.set(k, [...(byDay.get(k) ?? []), p]);
   }
 
@@ -424,7 +421,7 @@ function FeedCalendar({ posts, month, onPickDay }: {
     ...Array.from({ length: startPad }, () => null),
     ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
   ];
-  const today = new Date().toLocaleDateString('sv-SE');
+  const today = businessToday();
   const monthTotal = [...byDay.entries()]
     .filter(([k]) => k.startsWith(`${year}-${String(mon + 1).padStart(2, '0')}`))
     .reduce((s, [, v]) => s + v.length, 0);

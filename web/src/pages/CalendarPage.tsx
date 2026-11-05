@@ -24,7 +24,7 @@ import { exportElementToPdf } from '../utils/pdf';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
-import { businessToday } from '../utils/today';
+import { businessToday, shiftYmd } from '../utils/today';
 
 interface DayVisit {
   agencyName: string; status: string; employeeName: string;
@@ -643,7 +643,7 @@ function TimelineView({ date, setDate }: { date: string; setDate: (d: string) =>
       .catch((e) => { setEvents([]); setError(errMsg(e)); })
       .finally(() => setLoading(false));
   }, [date, reload]);
-  const shiftDay = (n: number) => { const d = new Date(date + 'T00:00:00'); d.setDate(d.getDate() + n); setDate(d.toISOString().slice(0, 10)); };
+  const shiftDay = (n: number) => setDate(shiftYmd(date, n));
   const timed = events.filter((e) => e.startTime).sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
   const allDay = events.filter((e) => !e.startTime);
   const HOURS = Array.from({ length: 14 }, (_, i) => i + 7); // 07:00–20:00
