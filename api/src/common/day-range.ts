@@ -141,6 +141,27 @@ export function dayRangeFilter(
   if ((from && !gte) || (to && !lt)) {
     throw new BadRequestException(`${label} must be real calendar dates in yyyy-mm-dd form.`);
   }
+  /**
+   * A range that runs backwards is refused, not answered (2026-11-05).
+   *
+   * Both dates can be real and the range still be impossible. `?from=2026-12-01&to=2026-01-01`
+   * built `{ gte: 2026-12-01, lt: 2026-01-02 }` — measured, this is what the function returned —
+   * and Prisma turns that into `col >= '2026-12-01' AND col < '2026-01-02'`, which no row can
+   * satisfy. So the request came back 200 with an EMPTY list and nothing anywhere saying why.
+   *
+   * An empty answer is the most expensive wrong answer this app can give, because it reads as a
+   * fact about the business: no visits that month, no leads that week, nobody owing anything. The
+   * malformed-date case above is already a 400 for exactly this reason; an inverted range is the
+   * same mistake one step later, and it was the one case that fell through.
+   *
+   * No swapping. Swapping answers a question the caller did not ask and hides the mistake in the
+   * filter box they are about to use again. Nothing legitimately asks for a backwards range: both
+   * bounds come off a query string at all 22 call sites, and the one place that used to build one
+   * by defaulting a missing bound (the visit KPI dashboard) is fixed in the same change.
+   */
+  if (gte && lt && gte.getTime() >= lt.getTime()) {
+    throw new BadRequestException(`${label} starts after it ends — ${from} is later than ${to}.`);
+  }
   return { ...(gte ? { gte } : {}), ...(lt ? { lt } : {}) };
 }
 

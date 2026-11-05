@@ -17,11 +17,17 @@ COPY web/package.json ./web/
 # 2026-10-26, so the lockfile is already known to be in sync on every commit that can reach this
 # Dockerfile; the image simply was not asking. The two had drifted apart silently.
 #
-# What the old flag allowed: pnpm re-resolves anything the lockfile does not pin, so two builds of
-# ONE commit could produce different dependency trees and nothing would say so. The build log for
-# the 5 Nov deploy shows the shape of it — "resolved 920, reused 0", every package fetched fresh,
-# and one transient "GET registry.npmjs.org/@prisma%2Fdebug error (unknown). Will retry" that
-# recovered. A resolution that came back different instead of failing would have been accepted.
+# What the old flag allowed, stated correctly on the second attempt: NOT that pnpm was re-resolving
+# every build. Both builds log "Lockfile is up to date, resolution step is skipped" — the one with
+# the flag and the one without — so resolution was already being skipped. The first version of this
+# comment cited "resolved 920, reused 0" as evidence of re-resolution, and that was wrong: "reused
+# 0" means nothing came from the pnpm STORE CACHE, which is simply what a fresh container looks
+# like.
+#
+# What it allowed is narrower and still worth closing: on the day the lockfile is NOT current, the
+# old flag let the build resolve around it and carry on silently, where this one stops. That day
+# arrives via a merge that touches a dependency, and the cost of finding out from a drifted image
+# instead of a failed build is the whole reason to ask.
 #
 # --frozen-lockfile makes that a build failure rather than a silent difference. It costs nothing
 # when the lockfile is current, and when it is not, the fix is to commit the lockfile — which the
