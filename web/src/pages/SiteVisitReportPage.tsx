@@ -556,8 +556,14 @@ export default function SiteVisitReportPage() {
   const isAdmin = can(user, ADMIN_ROLES);
   const isCloser = can(user, ['closer']);
   const isManager = isAboveSales(user);
-  /** The server will return only this person's own visits — so say so instead of showing a blank. */
-  const ownVisitsOnly = seesOnlyOwnVisits(user?.role);
+  /**
+   * The server will return only this person's own visits — so say so instead of showing a blank.
+   *
+   * Guarded on `user` because AuthContext starts at `null` while `/auth/me` is in flight. Without
+   * it, `user?.role` is undefined on the first paint, undefined is not a manager role, and every
+   * reader — managers included — got a flash of a notice that was wrong for them.
+   */
+  const ownVisitsOnly = !!user && seesOnlyOwnVisits(user.role);
   const isMobile = useMediaQuery('(max-width:600px)');
 
   // Dashboard summary

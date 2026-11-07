@@ -1,5 +1,9 @@
 import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
+// The rule itself, imported and run — not just read as text. `visitScope.ts` is plain TypeScript
+// with no React or MUI import precisely so this is possible; the api jest config resolves
+// `.ts`/`.js`/`.json` only, so logic kept in a `.tsx` component would be unreachable from here.
+import { VISIT_MANAGER_ROLES as WEB_ROLES, visitScopeOf, seesOnlyOwnVisits } from '../../../web/src/auth/visitScope';
 
 /**
  * A visit report that shows only your own rows says so — and the rule it says it from is the
@@ -91,6 +95,32 @@ const SHOWS_NOTICE: Record<string, string> = {
 };
 
 describe('the visit reports say when they are showing only your own rows', () => {
+  describe('the rule, run rather than read', () => {
+    it('gives the four manager roles the company-wide answer', () => {
+      for (const role of WEB_ROLES) expect(visitScopeOf(role)).toBe('company');
+    });
+
+    it('scopes every other role to itself — including the one that caused this', () => {
+      // `sales` is the case from 2026-11-07: a closer by position whose login role was sales.
+      for (const role of ['sales', 'staff', 'read_only', 'hr', 'marketing', 'support']) {
+        expect(visitScopeOf(role)).toBe('self');
+      }
+    });
+
+    it('treats an unknown or absent role as scoped, never as company-wide', () => {
+      // The safe direction: a role added to the enum later is narrow until somebody places it.
+      for (const role of [undefined, null, '', 'agency_user', 'brand_new_role']) {
+        expect(visitScopeOf(role)).toBe('self');
+      }
+    });
+
+    it('CONTROL — the two helpers agree, so a render site cannot pick the wrong one', () => {
+      for (const role of [...WEB_ROLES, 'sales', 'hr', undefined]) {
+        expect(seesOnlyOwnVisits(role)).toBe(visitScopeOf(role) === 'self');
+      }
+    });
+  });
+
   describe('one rule, two files — the web copy cannot drift from the server', () => {
     it('CONTROL — the server declaration was actually found and parsed', () => {
       // Without this, a renamed constant makes both sides parse to [] and the comparison passes.
@@ -148,7 +178,16 @@ describe('the visit reports say when they are showing only your own rows', () =>
         const file = repo('web', 'src', 'pages', page);
         if (!existsSync(file)) return true;
         const src = readFileSync(file, 'utf8');
-        return !src.includes('ScopeNotice') || !src.includes('seesOnlyOwnVisits(user?.role)');
+        // `<ScopeNotice`, not `ScopeNotice`. The first version of this check looked for the bare
+        // name, and a break-test proved it worthless: deleting the render line left the import
+        // behind, the string still matched, and all twelve tests passed with no notice on the
+        // page. Measuring an import instead of a render is the same mistake as measuring a comment
+        // instead of the rule it describes.
+        // `!!user &&` is part of the assertion, not noise: AuthContext starts at null, and the
+        // first version of this change read `user?.role`, so undefined fell through to "self" and
+        // every reader got a flash of the notice before /auth/me answered.
+        return !src.includes('<ScopeNotice')
+          || !src.includes('!!user && seesOnlyOwnVisits(user.role)');
       });
       expect(missing).toEqual([]);
     });

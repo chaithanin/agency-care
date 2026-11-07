@@ -42,8 +42,13 @@ const RESULTS = ['success', 'follow_up', 'no_interest', 'cannot_contact', 'need_
 
 export default function VisitSummaryReportPage() {
   const { user } = useAuth();
-  /** The server will return only this person's own visits — and their KPI tiles count the same rows. */
-  const ownVisitsOnly = seesOnlyOwnVisits(user?.role);
+  /**
+   * The server will return only this person's own visits — and their KPI tiles count the same rows.
+   *
+   * Guarded on `user`: AuthContext starts at `null`, so without it the first paint would show this
+   * notice to everybody, managers included, until `/auth/me` came back.
+   */
+  const ownVisitsOnly = !!user && seesOnlyOwnVisits(user.role);
   const [rows, setRows] = useState<Row[]>([]);
   const [kpi, setKpi] = useState<Kpi | null>(null);
   const [emps, setEmps] = useState<EmpOpt[]>([]);
