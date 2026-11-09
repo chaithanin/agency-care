@@ -47,7 +47,13 @@ export interface PerformanceAgency {
 }
 
 export interface PerformanceTable {
+  /** The year columns actually shown — the selection, or every year when nothing was selected. */
   years: number[];
+  /**
+   * Every year present in the data, selected or not, so the picker can still offer a year the
+   * current view has filtered out. Computed before the filter for exactly that reason.
+   */
+  availableYears: number[];
   agencies: PerformanceAgency[];
   grandTotal: { byYear: Record<number, number>; total: number };
   /** Deals that have an agency but no `bookingDate`, so they sit in no year column. */
@@ -73,14 +79,32 @@ export const NO_AGENCY_LABEL = 'No agency recorded';
 export function buildPerformanceTable(
   rows: readonly PerformanceRow[],
   undated = 0,
+  selectedYears?: readonly number[] | null,
 ): PerformanceTable {
   const byAgency = new Map<string, PerformanceAgency>();
   const grandByYear: Record<number, number> = {};
   const years = new Set<number>();
 
+  /**
+   * Taken from ALL rows, before any filtering — the picker must keep offering a year the current
+   * view has hidden, or choosing 2025 alone would make every other year unreachable.
+   */
+  const availableYears = [...new Set(rows.filter((r) => Number(r.deals) > 0).map((r) => r.year))]
+    .sort((a, b) => a - b);
+
+  /**
+   * An empty selection means "all", not "none".
+   *
+   * A request for years that hold no deals is honoured literally and yields an empty table, which
+   * is the truthful answer. Falling back to "all" there would answer a different question from the
+   * one asked and the reader would have no way to tell.
+   */
+  const wanted = selectedYears && selectedYears.length ? new Set(selectedYears) : null;
+
   for (const r of rows) {
     const deals = Number(r.deals) || 0;
     if (deals <= 0) continue;
+    if (wanted && !wanted.has(r.year)) continue;
     const key = r.agencyId ?? '\u0000none';
     let agency = byAgency.get(key);
     if (!agency) {
@@ -105,7 +129,10 @@ export function buildPerformanceTable(
   );
 
   return {
+    // Only years that actually carry deals in the selection become columns: a chosen year with
+    // nothing in it would draw an empty column that reads as a data fault rather than a quiet year.
     years: [...years].sort((a, b) => a - b),
+    availableYears,
     agencies,
     grandTotal: {
       byYear: grandByYear,

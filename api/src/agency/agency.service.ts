@@ -1726,7 +1726,20 @@ export class AgencyService {
    * No `dataScope` filter, deliberately: legacy Venio deals are most of 2023 and 2024.
    * `deleted_at IS NULL` is NOT optional — a deleted deal must not count for anybody.
    */
-  async performance() {
+  async performance(years?: string) {
+    /**
+     * Years are filtered in the RULES, not in this query, on purpose.
+     *
+     * The picker has to keep offering a year the current view has hidden, and it can only know
+     * which years exist if something has seen them all. The full aggregate is at most
+     * (agencies x years) rows — a few thousand — so one unfiltered scan is cheaper than the
+     * second query it would take to list the years separately, and the two can never disagree.
+     */
+    const selected = (years ?? '')
+      .split(',')
+      .map((y) => Number.parseInt(y.trim(), 10))
+      .filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2999);
+
     const [rows, undated] = await Promise.all([
       this.prisma.$queryRaw<Array<{ agencyId: string | null; agencyName: string | null; year: number; deals: bigint }>>`
         SELECT b.agency_id                                  AS "agencyId",
@@ -1745,6 +1758,7 @@ export class AgencyService {
     return buildPerformanceTable(
       rows.map((r) => ({ ...r, deals: Number(r.deals) })),
       undated,
+      selected,
     );
   }
 }
