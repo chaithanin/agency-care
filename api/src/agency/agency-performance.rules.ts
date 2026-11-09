@@ -56,8 +56,23 @@ export interface PerformanceTable {
   availableYears: number[];
   agencies: PerformanceAgency[];
   grandTotal: { byYear: Record<number, number>; total: number };
-  /** Deals that have an agency but no `bookingDate`, so they sit in no year column. */
+  /** Deals with no date of any kind, so they sit in no year column. */
   undated: number;
+  /**
+   * Deals placed in a year by the Venio mirror's EXPECTED CLOSE DATE rather than a real deal date.
+   *
+   * Said out loud because it is a proxy, not a fact. The Venio import writes a booking without
+   * `bookingDate` — it records the stage, the value and the seller and simply drops the day the
+   * deal was made (`deals.service.ts`, the `toCreate.push` in the venio branch). The excel import
+   * does set it, from the sheet's "Deal Date" column, which is why some years look complete and
+   * others are empty.
+   *
+   * So for a Venio-imported deal there is no deal date anywhere in this database, and the only
+   * date left is the expected close date on `venio_deals`. Using it puts the deal in roughly the
+   * right year; presenting that silently as its deal date would not be honest, hence this count
+   * and the note the page prints beside it.
+   */
+  byProxyDate: number;
   definition: string;
 }
 
@@ -80,6 +95,7 @@ export function buildPerformanceTable(
   rows: readonly PerformanceRow[],
   undated = 0,
   selectedYears?: readonly number[] | null,
+  byProxyDate = 0,
 ): PerformanceTable {
   const byAgency = new Map<string, PerformanceAgency>();
   const grandByYear: Record<number, number> = {};
@@ -139,6 +155,7 @@ export function buildPerformanceTable(
       total: agencies.reduce((s, a) => s + a.total, 0),
     },
     undated,
+    byProxyDate,
     definition: AGENCY_PERFORMANCE_DEFINITION,
   };
 }

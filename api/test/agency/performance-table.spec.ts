@@ -108,6 +108,23 @@ describe('Agency Performance table', () => {
     it('CONTROL — undated defaults to 0 rather than undefined, so the view can always print it', () => {
       expect(buildPerformanceTable(SAMPLE).undated).toBe(0);
     });
+
+    it('deals placed by a PROXY date are counted separately from dated ones', () => {
+      // The owner asked on 2026-11-09 why earlier years were empty. The Venio import writes a
+      // booking with no `bookingDate` at all, so nothing could place those deals in a year; the
+      // mirror's expected close date is the only date left. It is a proxy, so the page has to be
+      // able to say how many rows lean on it — a proxy nobody is told about reads as a measurement.
+      const t2 = buildPerformanceTable(SAMPLE, 3, null, 640);
+      expect(t2.byProxyDate).toBe(640);
+      expect(t2.undated).toBe(3);
+      // and the proxy count never inflates a total on its own — those rows are already in the grid
+      expect(t2.grandTotal.total).toBe(t.grandTotal.total);
+    });
+
+    it('CONTROL — byProxyDate defaults to 0 and is independent of the year choice', () => {
+      expect(buildPerformanceTable(SAMPLE).byProxyDate).toBe(0);
+      expect(buildPerformanceTable(SAMPLE, 0, [2024], 12).byProxyDate).toBe(12);
+    });
   });
 
   it('ignores rows that count nothing, without inventing an agency for them', () => {
