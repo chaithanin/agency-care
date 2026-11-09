@@ -1,0 +1,117 @@
+/**
+ * Agency Performance — deals introduced by each agency, by year.
+ *
+ * Asked for on 2026-11-09 against a spreadsheet the owner already keeps: agency down the side,
+ * 2023-2026 across the top, a Grand Total column and a Grand Total row.
+ *
+ * ── The three decisions this encodes (owner, 2026-11-09) ─────────────────────
+ *
+ * Each had a defensible alternative, and each changes every number on the page, so they are
+ * written here rather than left implicit in a query:
+ *
+ *  1. A cell counts **every deal the agency introduced**, won or not. The module already holds a
+ *     narrower rule — `SOLD_UNITS_DEFINITION` counts only deals that reached a won stage — and
+ *     this is deliberately NOT that. Both are legitimate; they answer different questions, and
+ *     the figures will differ, so each states which it is. Reusing the won-only rule here would
+ *     have quietly turned "who brings us business" into "who closes".
+ *  2. The year comes from **`bookingDate`**, the day the deal was made — not `createdAt`, which
+ *     for an imported deal is the day of the IMPORT and would pile several years onto whichever
+ *     year the migration ran.
+ *  3. Legacy (Venio-imported) deals are **included**. The Deals board filters `dataScope: legacy`
+ *     out on purpose, so this report deliberately disagrees with the board. Without them 2023 and
+ *     2024 are nearly empty — most of the history this report exists to show.
+ *
+ * ── What must never be dropped ───────────────────────────────────────────────
+ *
+ * A deal with no agency, and a deal with no `bookingDate`, both have nowhere obvious to go. The
+ * tempting thing is to leave them out of the query, and then the Grand Total is quietly not the
+ * total of anything. Instead: a deal with no agency gets its own row, and deals with no date are
+ * counted and reported as `undated` so the reader can see the report is not claiming to cover
+ * them. Same discipline as the row caps `TruncatedNotice` announces on the list screens.
+ */
+
+/** One row of the aggregate, as the database returns it. */
+export interface PerformanceRow {
+  agencyId: string | null;
+  agencyName: string | null;
+  year: number;
+  deals: number;
+}
+
+export interface PerformanceAgency {
+  agencyId: string | null;
+  name: string;
+  /** Deals per year. A year with none is absent, not zero — the view renders the blank. */
+  byYear: Record<number, number>;
+  total: number;
+}
+
+export interface PerformanceTable {
+  years: number[];
+  agencies: PerformanceAgency[];
+  grandTotal: { byYear: Record<number, number>; total: number };
+  /** Deals that have an agency but no `bookingDate`, so they sit in no year column. */
+  undated: number;
+  definition: string;
+}
+
+/** Said on the page, because a figure nobody can define is a figure nobody can check. */
+export const AGENCY_PERFORMANCE_DEFINITION =
+  'Every deal introduced by this agency, counted in the year of its booking date — '
+  + 'whatever stage it reached, including deals imported from Venio. '
+  + 'This is not the sold-unit figure, which counts only deals that were won.';
+
+/** The label for deals whose agency field is empty. Never dropped — see the note above. */
+export const NO_AGENCY_LABEL = 'No agency recorded';
+
+/**
+ * Shape the aggregate into the table.
+ *
+ * Years come from the data rather than from a parameter: a report that hard-codes 2023-2026 is
+ * wrong on 1 January, and silently — the new year's deals would simply not appear.
+ */
+export function buildPerformanceTable(
+  rows: readonly PerformanceRow[],
+  undated = 0,
+): PerformanceTable {
+  const byAgency = new Map<string, PerformanceAgency>();
+  const grandByYear: Record<number, number> = {};
+  const years = new Set<number>();
+
+  for (const r of rows) {
+    const deals = Number(r.deals) || 0;
+    if (deals <= 0) continue;
+    const key = r.agencyId ?? '\u0000none';
+    let agency = byAgency.get(key);
+    if (!agency) {
+      agency = {
+        agencyId: r.agencyId,
+        name: r.agencyName?.trim() || NO_AGENCY_LABEL,
+        byYear: {},
+        total: 0,
+      };
+      byAgency.set(key, agency);
+    }
+    agency.byYear[r.year] = (agency.byYear[r.year] ?? 0) + deals;
+    agency.total += deals;
+    grandByYear[r.year] = (grandByYear[r.year] ?? 0) + deals;
+    years.add(r.year);
+  }
+
+  const agencies = [...byAgency.values()].sort(
+    // Biggest first, as the owner's sheet is sorted. Name breaks ties so the order is stable
+    // between requests — an unstable sort makes two screenshots of the same data disagree.
+    (a, b) => b.total - a.total || a.name.localeCompare(b.name),
+  );
+
+  return {
+    years: [...years].sort((a, b) => a - b),
+    agencies,
+    grandTotal: {
+      byYear: grandByYear,
+      total: agencies.reduce((s, a) => s + a.total, 0),
+    },
+    undated,
+    definition: AGENCY_PERFORMANCE_DEFINITION,
+  };
+}

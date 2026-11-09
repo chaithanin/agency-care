@@ -18,6 +18,7 @@ import {
   describePeriod, locationView, soldUnitsSummary,
 } from './sold-units.rules';
 import { totalsByAgency, totalsFor } from './commission-totals';
+import { buildPerformanceTable } from './agency-performance.rules';
 import { missingAgencyProfile } from './agency-profile.util';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
@@ -1710,5 +1711,40 @@ export class AgencyService {
 <p>For questions, contact your Seller: <b>${assigneeName}</b></p>
 <p>Thank you for being part of the Chaithanin family 🙏</p>`;
     return this.notif.sendEmailFor('agency_welcome_email', agency.email, `Welcome ${agency.name} to the Chaithanin Agency Network!`, html);
+  }
+
+  /**
+   * Agency Performance — deals introduced per agency, per year.
+   *
+   * The three decisions behind the numbers live in `agency-performance.rules.ts`; this method is
+   * only the query that feeds them.
+   *
+   * Aggregated in the DATABASE, not in Node. Fetching one row per deal and counting here would
+   * work today and quietly stop working as the history grows — and this report exists precisely to
+   * read years of history. One grouped scan returns at most (agencies x years) rows.
+   *
+   * No `dataScope` filter, deliberately: legacy Venio deals are most of 2023 and 2024.
+   * `deleted_at IS NULL` is NOT optional — a deleted deal must not count for anybody.
+   */
+  async performance() {
+    const [rows, undated] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ agencyId: string | null; agencyName: string | null; year: number; deals: bigint }>>`
+        SELECT b.agency_id                                  AS "agencyId",
+               a.name                                       AS "agencyName",
+               EXTRACT(YEAR FROM b.booking_date)::int       AS "year",
+               COUNT(*)                                     AS "deals"
+          FROM bookings b
+          LEFT JOIN agencies a ON a.id = b.agency_id
+         WHERE b.deleted_at IS NULL
+           AND b.booking_date IS NOT NULL
+      GROUP BY b.agency_id, a.name, EXTRACT(YEAR FROM b.booking_date)
+      `,
+      // Counted, not hidden: these deals exist and this report cannot place them in a year.
+      this.prisma.booking.count({ where: { deletedAt: null, bookingDate: null } }),
+    ]);
+    return buildPerformanceTable(
+      rows.map((r) => ({ ...r, deals: Number(r.deals) })),
+      undated,
+    );
   }
 }

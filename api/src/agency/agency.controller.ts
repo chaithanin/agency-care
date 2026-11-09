@@ -180,6 +180,22 @@ export class AgencyController {
     return this.service.picker(user, q);
   }
 
+  /**
+   * Agency Performance — deals introduced per agency, per year.
+   *
+   * MUST stay above `@Get(':id')`, like `options` and `picker` above it, or Nest matches
+   * 'performance' as an agency id and the report answers 404 for a name that plainly exists.
+   *
+   * Management-only, and narrow on purpose: this is every agency's figures side by side, which is
+   * a different thing from the scoped agency list a seller reads. Widening it is an owner
+   * decision, not a default.
+   */
+  @Roles('manager', 'super_admin', 'admin')
+  @Get('performance')
+  performance() {
+    return this.service.performance();
+  }
+
   @Roles('admin', 'closer')
   @Get('score/:id')
   calcScore(@Param('id') id: string) {
