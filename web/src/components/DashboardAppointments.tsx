@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Box, Button, Chip, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow,
+  Box, Button, ButtonBase, Chip, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow,
   ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import { Add, EventNote, Insights } from '@mui/icons-material';
@@ -10,6 +10,9 @@ import {
   ARRIVAL_LABEL, DISPLAY_STATUS, DisplayStatus, GalleryAppointment, GalleryStats, GalleryToday, MEETING_MODES,
   Rate, bkkDate, bkkTime, canArriveNow, galleryApi, meetingModeColor, meetingModeLabel, sourceLabel,
 } from '../api/galleryAppointments';
+// Separate module on purpose — see the note in todayTiles.ts: it must stay importable from a test
+// that cannot load the axios client.
+import { TILE_LABEL, tileMatches, type TodayTile } from '../api/todayTiles';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 import { formatDateTime } from '../utils/format';
@@ -25,12 +28,39 @@ function StatusChip({ s }: { s: DisplayStatus }) {
 }
 
 /** One figure: the number, what it is, and (optionally) a colour for the state it stands for. */
-function Figure({ label, value, color, hint }: { label: string; value: number | string; color?: string; hint?: string }) {
-  return (
-    <Box sx={{ px: 1.5, py: 1, borderRadius: 1.5, bgcolor: 'action.hover', minWidth: 92 }} title={hint}>
+/**
+ * One figure on the Dashboard.
+ *
+ * With `onClick` it becomes a button that filters the table below to the rows that figure counted.
+ * Without one it stays a plain box — the tiles that cannot be filtered must not LOOK filterable,
+ * because a tile that highlights on hover and then does nothing reads as a broken page.
+ */
+function Figure({ label, value, color, hint, onClick, active }: {
+  label: string; value: number | string; color?: string; hint?: string;
+  onClick?: () => void; active?: boolean;
+}) {
+  const body = (
+    <>
       <Typography sx={{ fontSize: 22, fontWeight: 700, lineHeight: 1.1, color: color ?? 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
       <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>{label}</Typography>
-    </Box>
+    </>
+  );
+  const sx = {
+    px: 1.5, py: 1, borderRadius: 1.5, minWidth: 92, textAlign: 'left' as const,
+    bgcolor: active ? 'action.selected' : 'action.hover',
+    border: '1px solid', borderColor: active ? 'primary.main' : 'transparent',
+  };
+  if (!onClick) return <Box sx={sx} title={hint}>{body}</Box>;
+  return (
+    <ButtonBase
+      onClick={onClick}
+      aria-pressed={!!active}
+      aria-label={`Show ${label} appointments`}
+      title={hint}
+      sx={{ ...sx, display: 'block', '&:hover': { bgcolor: 'action.selected' } }}
+    >
+      {body}
+    </ButtonBase>
   );
 }
 
@@ -74,6 +104,16 @@ export default function DashboardAppointments({ search = '' }: { search?: string
   const [openId, setOpenId] = useState<string | null>(null);
   const [arriving, setArriving] = useState<GalleryAppointment | null>(null);
   const [booking, setBooking] = useState(false);
+  /**
+   * Which figure the table below is showing, or null for all of today.
+   *
+   * Filtering the table rather than navigating somewhere: `figures` and `items` arrive in the same
+   * payload, and the server stamps each item with the same `display` it counted by — so the rows a
+   * tile reveals are, by construction, the rows that tile counted. A link to another screen would
+   * have had to re-derive the set from a different query, and the first time the two disagreed
+   * nobody could have said which was right.
+   */
+  const [tile, setTile] = useState<TodayTile | null>(null);
 
   const loadToday = useCallback(() => {
     setTodayErr(null);
@@ -96,12 +136,15 @@ export default function DashboardAppointments({ search = '' }: { search?: string
 
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const items = useMemo(() => (today?.items ?? []).filter((a) => {
+    if (tile && !tileMatches(tile, a.display)) return false;
     if (!words.length) return true;
     const hay = `${who(a)} ${a.sale?.name ?? ''} ${a.apptNo} ${meetingModeLabel(a.meetingMode)}`.toLowerCase();
     return words.every((w) => hay.includes(w));
-  }), [today, search]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [today, search, tile]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const f = today?.figures;
+  /** Clicking the active tile again clears it — the same control turns the filter off. */
+  const pickTile = (t: TodayTile) => setTile((cur) => (cur === t ? null : t));
   const srcMax = stats ? Math.max(stats.bySource.agency, stats.bySource.online, stats.bySource.call) : 0;
   const modeMax = stats ? Math.max(...MEETING_MODES.map((m) => stats.byMode[m.key] ?? 0)) : 0;
   const saleMax = stats ? Math.max(0, ...stats.bySale.map((s) => s.booked)) : 0;
@@ -124,14 +167,32 @@ export default function DashboardAppointments({ search = '' }: { search?: string
           : (
             <>
               <Stack direction="row" gap={1} flexWrap="wrap" mb={1.5}>
-                <Figure label="Booked" value={f!.booked} />
-                <Figure label="Arrived" value={f!.arrived} color={DISPLAY_STATUS.arrived.color} />
-                <Figure label="Still to come" value={f!.toCome} color={DISPLAY_STATUS.upcoming.color} />
-                <Figure label="Late" value={f!.late} color={f!.late ? DISPLAY_STATUS.late.color : undefined} hint="Start time passed, not arrived yet — a label only; nothing is marked automatically" />
-                <Figure label="No-show" value={f!.noShow} />
-                <Figure label="Cancelled" value={f!.cancelled} />
+                <Figure label="Booked" value={f!.booked} onClick={() => pickTile('booked')} active={tile === 'booked'} />
+                <Figure label="Arrived" value={f!.arrived} color={DISPLAY_STATUS.arrived.color} onClick={() => pickTile('arrived')} active={tile === 'arrived'} />
+                <Figure label="Still to come" value={f!.toCome} color={DISPLAY_STATUS.upcoming.color} onClick={() => pickTile('toCome')} active={tile === 'toCome'} />
+                <Figure label="Late" value={f!.late} color={f!.late ? DISPLAY_STATUS.late.color : undefined} hint="Start time passed, not arrived yet — a label only; nothing is marked automatically" onClick={() => pickTile('late')} active={tile === 'late'} />
+                <Figure label="No-show" value={f!.noShow} onClick={() => pickTile('noShow')} active={tile === 'noShow'} />
+                <Figure label="Cancelled" value={f!.cancelled} onClick={() => pickTile('cancelled')} active={tile === 'cancelled'} />
+                {/* No onClick: these were booked for today and moved AWAY, so they are not in
+                    `items` and a click could only ever empty the table. Left as a plain figure
+                    rather than a control that does nothing. */}
                 <Figure label="Moved to another day" value={f!.movedAway} hint="First booked for today, then postponed" />
               </Stack>
+
+              {/* Says what the table is showing, and how to get back. Without it a filtered table
+                  is indistinguishable from a quiet day — the same failure the scope notice on the
+                  visit reports exists for. */}
+              {tile && (
+                <Stack direction="row" alignItems="center" gap={1} mb={1.5} flexWrap="wrap">
+                  <Chip
+                    size="small"
+                    color="primary"
+                    label={`Showing: ${TILE_LABEL[tile]}`}
+                    onDelete={() => setTile(null)}
+                  />
+                  <Button size="small" onClick={() => setTile(null)}>Show all of today</Button>
+                </Stack>
+              )}
               <Box sx={{ maxHeight: 360, overflow: 'auto' }}>
                 <Table size="small" stickyHeader sx={{ minWidth: 720 }}>
                   <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper' } }}>
@@ -141,7 +202,12 @@ export default function DashboardAppointments({ search = '' }: { search?: string
                   <TableBody>
                     {items.length === 0 ? (
                       <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>
-                        {words.length
+                        {/* A filtered-empty table is not the same fact as an empty day, and must
+                            not borrow its wording — "No appointments today" under an active
+                            filter is simply false. */}
+                        {tile
+                          ? <EmptyState title={`No ${TILE_LABEL[tile].toLowerCase()} appointments today`} message="Pick another figure above, or Show all of today." />
+                          : words.length
                           ? <EmptyState title="No matching appointments" message="Try different search words, or clear the search." />
                           : <EmptyState title="No appointments today" message="Book one with New appointment — it shows here on its day." />}
                       </TableCell></TableRow>
