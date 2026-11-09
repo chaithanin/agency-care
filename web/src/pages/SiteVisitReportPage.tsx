@@ -64,6 +64,10 @@ import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import { ADMIN_ROLES, can, isAboveSales } from '../auth/roleAccess';
+// Deliberately NOT routed through `can()` — this describes the scope the SERVER applied, and the
+// server reads the permanent role alone. See the note in auth/visitScope.ts.
+import { seesOnlyOwnVisits } from '../auth/visitScope';
+import ScopeNotice from '../components/ScopeNotice';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface DashboardSummary {
@@ -552,6 +556,14 @@ export default function SiteVisitReportPage() {
   const isAdmin = can(user, ADMIN_ROLES);
   const isCloser = can(user, ['closer']);
   const isManager = isAboveSales(user);
+  /**
+   * The server will return only this person's own visits — so say so instead of showing a blank.
+   *
+   * Guarded on `user` because AuthContext starts at `null` while `/auth/me` is in flight. Without
+   * it, `user?.role` is undefined on the first paint, undefined is not a manager role, and every
+   * reader — managers included — got a flash of a notice that was wrong for them.
+   */
+  const ownVisitsOnly = !!user && seesOnlyOwnVisits(user.role);
   const isMobile = useMediaQuery('(max-width:600px)');
 
   // Dashboard summary
@@ -681,8 +693,17 @@ export default function SiteVisitReportPage() {
     <EmptyState title={`No visit matches “${query}”`}
       message="The search looks at the agency, the sale and closer, the activity and the note or summary. It searches the visits already loaded - widen the date range to load more." />
   );
+  // A person the server scopes to `self` is shown only the visits they carried out THEMSELVES, and
+  // a closer carries out none — their team's sales do. So the table is empty whatever the dates
+  // say, and "pick another date" sends them to turn a dial that cannot change the answer. That is
+  // what this screen told a closer on 2026-11-07 while the real cause was a Role field.
   const emptyState = hasNarrowingFilters
     ? <EmptyState title="No matching visits" message="Try clearing some filters or widening the date range." />
+    : ownVisitsOnly
+    ? <EmptyState
+        title="No visits of your own"
+        message="This report shows only the visits you carried out yourself, so the date range is not what is limiting it. Managers and closers see everyone's — if you lead a team, ask an admin to check the Role on your user account, which is a separate field from your Position."
+      />
     : <EmptyState title={t('svr.noData')} message="No visits in this date range. Pick another date, or use This Month in the filters." />;
 
   return (
@@ -734,6 +755,10 @@ export default function SiteVisitReportPage() {
           )}
         </Stack>
       </Stack>
+
+      {/* Above the dashboard tiles on purpose: those tiles are counted from the same scoped rows,
+          so a reader who misses this reads "3 visits" as a company figure. */}
+      {ownVisitsOnly && <ScopeNotice what="visits" />}
 
       {/* ── Section 1: Dashboard Summary ── */}
       <Paper sx={{ p: 2.5, mb: 3, borderRadius: 3 }}>

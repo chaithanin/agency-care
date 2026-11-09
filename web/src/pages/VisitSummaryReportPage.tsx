@@ -15,6 +15,11 @@ import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import ResponsiveFilters from '../components/ResponsiveFilters';
+import { useAuth } from '../auth/AuthContext';
+// The permanent role, never `can()` — see the note in auth/visitScope.ts. Both the rows AND the
+// KPI widgets on this page come from endpoints that scope on it (summaryReport, complianceKpi).
+import { seesOnlyOwnVisits } from '../auth/visitScope';
+import ScopeNotice from '../components/ScopeNotice';
 
 type Row = {
   planId: string; visitDate: string; agency: string; agencyCode: string; sales: string;
@@ -36,6 +41,14 @@ const daysAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n
 const RESULTS = ['success', 'follow_up', 'no_interest', 'cannot_contact', 'need_manager', 'agency_closed', 'customer_not_available', 'cancelled_by_agency'];
 
 export default function VisitSummaryReportPage() {
+  const { user } = useAuth();
+  /**
+   * The server will return only this person's own visits — and their KPI tiles count the same rows.
+   *
+   * Guarded on `user`: AuthContext starts at `null`, so without it the first paint would show this
+   * notice to everybody, managers included, until `/auth/me` came back.
+   */
+  const ownVisitsOnly = !!user && seesOnlyOwnVisits(user.role);
   const [rows, setRows] = useState<Row[]>([]);
   const [kpi, setKpi] = useState<Kpi | null>(null);
   const [emps, setEmps] = useState<EmpOpt[]>([]);
@@ -86,6 +99,10 @@ export default function VisitSummaryReportPage() {
   return (
     <Box sx={{ p: 2 }}>
       <Typography variant="h5" fontWeight={700} sx={{ mb: 2 }}>Visit Summary Report</Typography>
+
+      {/* Before the KPI tiles, which are counted from the same scoped rows — a reader who misses
+          this reads "Completed: 0" as a company figure rather than as their own. */}
+      {ownVisitsOnly && <ScopeNotice what="visits" />}
 
       {/* KPI widgets */}
       {kpi && (
@@ -150,7 +167,12 @@ export default function VisitSummaryReportPage() {
                 ))}
                 {!loading && rows.length === 0 && (
                   <TableRow><TableCell colSpan={8}>
-                    <EmptyState title="No matching visits" message="Try widening the date range or clearing the Sales, Result or search filters." />
+                    {ownVisitsOnly
+                      ? <EmptyState
+                          title="No visits of your own"
+                          message="This report shows only the visits you carried out yourself, so widening the dates will not add any. Managers and closers see everyone's — if you lead a team, ask an admin to check the Role on your user account, which is a separate field from your Position."
+                        />
+                      : <EmptyState title="No matching visits" message="Try widening the date range or clearing the Sales, Result or search filters." />}
                   </TableCell></TableRow>
                 )}
               </TableBody>
