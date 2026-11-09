@@ -192,8 +192,9 @@ export class AgencyController {
    */
   @Roles('manager', 'super_admin', 'admin')
   @Get('performance')
-  performance() {
-    return this.service.performance();
+  performance(@Query('years') years?: string) {
+    // `?years=2024,2025` picks the columns. Absent or empty means every year in the data.
+    return this.service.performance(years);
   }
 
   @Roles('admin', 'closer')

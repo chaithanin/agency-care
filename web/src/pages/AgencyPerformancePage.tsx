@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, Table, TableBody, TableCell, TableContainer,
-  TableHead, TableRow, Button, Alert,
+  TableHead, TableRow, Button, Alert, ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
 import { api, errMsg } from '../api/client';
@@ -31,6 +31,7 @@ interface Agency {
 
 interface Performance {
   years: number[];
+  availableYears: number[];
   agencies: Agency[];
   grandTotal: { byYear: Record<string, number>; total: number };
   undated: number;
@@ -43,16 +44,30 @@ const cell = (n?: number) => (n ? n.toLocaleString('en-US') : '');
 export default function AgencyPerformancePage() {
   const [data, setData] = useState<Performance | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Empty means every year — the same convention the endpoint uses, so neither side translates. */
+  const [picked, setPicked] = useState<number[]>([]);
+  /**
+   * The full list of years, kept across reloads.
+   *
+   * The response carries `availableYears`, but holding only the latest response would make the
+   * picker flicker to a skeleton on every change and, worse, a selection that returns no rows
+   * would leave nothing to click to get back out of it.
+   */
+  const [allYears, setAllYears] = useState<number[]>([]);
 
-  const load = useCallback(() => {
+  const load = useCallback((years: number[]) => {
     setData(null);
     setError(null);
-    api.get<Performance>('/agencies/performance')
-      .then((r) => setData(r.data))
+    const q = years.length ? `?years=${years.join(',')}` : '';
+    api.get<Performance>(`/agencies/performance${q}`)
+      .then((r) => {
+        setData(r.data);
+        if (r.data.availableYears?.length) setAllYears(r.data.availableYears);
+      })
       .catch((e) => setError(errMsg(e)));
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(picked); }, [load, picked]);
 
   const exportCsv = () => {
     if (!data) return;
@@ -75,27 +90,75 @@ export default function AgencyPerformancePage() {
     URL.revokeObjectURL(url);
   };
 
-  if (error) return <LoadError what="the agency performance figures" error={error} onRetry={load} />;
-  if (!data) return <TableSkeleton rows={10} />;
-  if (!data.agencies.length) {
-    return <EmptyState title="No deals to report yet" message="Figures appear once deals carry a booking date." />;
-  }
-
   return (
     <Box>
       <Stack direction="row" alignItems="center" gap={1} mb={1.5} flexWrap="wrap">
+        {/* Just the name (owner, 2026-11-09). It used to carry the span of the years on show,
+            which repeated what the picker directly below already says and rewrote itself on every
+            click — a heading that moves is a heading people stop reading. */}
         <Typography variant="subtitle1" fontWeight={700}>
-          Agency Performance {data.years[0]}–{data.years[data.years.length - 1]}
+          Agency Performance
         </Typography>
         <Box flex={1} />
-        <Button size="small" startIcon={<DownloadIcon />} onClick={exportCsv}>Export CSV</Button>
+        <Button size="small" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!data?.agencies.length}>
+          Export CSV
+        </Button>
       </Stack>
 
       {/* The definition travels with the figure — the same rule sold-unit counts follow. Without
           it, "80" is a number somebody will act on without knowing whether it counts closed deals. */}
-      <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>
-        {data.definition}
-      </Typography>
+      {/* The server owns the wording as well as the numbers, so there is no second copy here to
+          drift from it. While it loads there is simply no definition yet, which is honest. */}
+      {data && (
+        <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>
+          {data.definition}
+        </Typography>
+      )}
+
+      {/*
+        The picker renders OUTSIDE the loading and empty branches, deliberately.
+
+        Put it inside and a selection that returns no rows replaces itself with an empty state,
+        leaving nothing on screen to click to get back out of it — the reader would have to reload
+        the page. It also stops the whole control flickering to a skeleton on every change.
+
+        Nothing selected means every year, which is the same convention the endpoint uses, so
+        neither side has to translate the other's idea of "all".
+      */}
+      {allYears.length > 1 && (
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mb={2}>
+          <Typography variant="caption" color="text.secondary" fontWeight={700}>YEARS</Typography>
+          <ToggleButtonGroup
+            size="small"
+            value={picked}
+            onChange={(_, v: number[]) => setPicked(v)}
+            aria-label="Years to show"
+            sx={{ flexWrap: 'wrap', gap: 0.5, '& .MuiToggleButton-root': { border: '1px solid', borderColor: 'divider', borderRadius: '999px !important', px: 1.75, py: 0.3, textTransform: 'none' } }}
+          >
+            {allYears.map((y) => (
+              <ToggleButton key={y} value={y} aria-label={`Show ${y}`}>{y}</ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+          <Button size="small" onClick={() => setPicked([])} disabled={!picked.length}>All years</Button>
+          {picked.length > 0 && (
+            <Typography variant="caption" color="text.secondary">
+              Totals below cover {picked.length === 1 ? 'this year' : 'these years'} only
+            </Typography>
+          )}
+        </Stack>
+      )}
+
+      {error ? <LoadError what="the agency performance figures" error={error} onRetry={() => load(picked)} />
+        : !data ? <TableSkeleton rows={10} />
+        : !data.agencies.length ? (
+          <EmptyState
+            title={picked.length ? 'No deals in the selected year(s)' : 'No deals to report yet'}
+            message={picked.length
+              ? 'Pick another year, or choose All years.'
+              : 'Figures appear once deals carry a booking date.'}
+          />
+        ) : (
+        <>
 
       {/* Said out loud rather than left out of the total. These deals exist; this report cannot
           place them in a year, and a reader who is not told will take the Grand Total for the lot. */}
@@ -145,6 +208,8 @@ export default function AgencyPerformancePage() {
           </TableBody>
         </Table>
       </TableContainer>
+        </>
+      )}
     </Box>
   );
 }
