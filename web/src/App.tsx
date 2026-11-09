@@ -203,7 +203,29 @@ export default function App() {
             <Route path="/agency-care/promotions/:id/edit" element={<AgencyPromotionFormPage />} />
             <Route path="/agency-care/promotions/:id/print" element={<AgencyPromotionPrintPage />} />
             <Route path="/agency-location-verification" element={<AgencyLocationVerificationPage />} />
-            <Route path="/office-visits" element={<Navigate to="/plans?tab=office" replace />} />
+            {/* Folded into the Activity Plan page's Office tab — but the fold must CARRY the
+                query, which a bare <Navigate to="/plans?tab=office"> could not.
+
+                `eventHref` sends an office-visit entry to `/office-visits?open=<id>`, and
+                OfficeVisitsPage reads `?open=` and fetches that one visit. The old redirect threw
+                the parameter away, so clicking a single activity in the agency timeline landed on
+                the FULL list with nothing opened — "it takes us to all activities together".
+
+                Only this branch was affected. The non-manager branch below renders
+                OfficeVisitsPage directly and always honoured `?open=`, so the same click behaved
+                differently depending on who made it. That branch must keep its own route: `/plans`
+                is declared only here, so redirecting a salesperson there would reach no route. */}
+            <Route
+              path="/office-visits"
+              element={(
+                <FoldedRoute
+                  to="/plans"
+                  preset={{ tab: 'office' }}
+                  carry={['open', 'from', 'to']}
+                  legacy={<OfficeVisitsPage />}
+                />
+              )}
+            />
             <Route path="/help-requests" element={<HelpRequestsPage />} />
             <Route path="/news" element={<NewsFeedPage />} />
             <Route path="/promotions" element={<PromotionsPage />} />
