@@ -128,6 +128,61 @@ describe('Agency Performance table', () => {
     expect(next.years).toEqual([2027]);
   });
 
+  describe('choosing which years to show', () => {
+    const only2024 = buildPerformanceTable(SAMPLE, 0, [2024]);
+
+    it('shows only the chosen columns', () => {
+      expect(only2024.years).toEqual([2024]);
+    });
+
+    it('and the totals cover ONLY those years — the row must add up across the page', () => {
+      // The decision that makes the table honest. A Grand Total still counting hidden years would
+      // not equal the cells beside it, and the reader has no way to discover why.
+      const siam = only2024.agencies.find((a) => a.agencyId === 'a1')!;
+      expect(siam.total).toBe(80);
+      expect(only2024.grandTotal.total).toBe(80 + 20 + 18);
+      for (const a of only2024.agencies) {
+        expect(a.total).toBe(only2024.years.reduce((s, y) => s + (a.byYear[y] ?? 0), 0));
+      }
+    });
+
+    it('re-sorts by the selected years, so the order matches what is on screen', () => {
+      // Over all years Walk In-Marina (49) beats Yuanfeng (18). In 2024 alone it is 20 vs 18, and
+      // in 2023 alone Yuanfeng has nothing at all. An order frozen on the unfiltered totals would
+      // put a row with a smaller visible number above a bigger one.
+      const y2023 = buildPerformanceTable(SAMPLE, 0, [2023]);
+      expect(y2023.agencies.map((a) => a.name)).toEqual([
+        'Walk In-Marina Show room (Agency)', // 11
+        'Siam Luxury Group Co., Ltd. (Agency)', // 7
+      ]);
+    });
+
+    it('CONTROL — availableYears still lists every year, including the hidden ones', () => {
+      // Otherwise choosing 2024 would make 2023, 2025 and 2026 unreachable from the picker.
+      expect(only2024.availableYears).toEqual([2023, 2024, 2025, 2026]);
+    });
+
+    it('an empty selection means ALL years, not none', () => {
+      expect(buildPerformanceTable(SAMPLE, 0, []).years).toEqual(t.years);
+      expect(buildPerformanceTable(SAMPLE, 0, null).grandTotal.total).toBe(t.grandTotal.total);
+    });
+
+    it('a year with no deals gives an empty table, not a silent fallback to all years', () => {
+      // Answering a different question from the one asked is worse than answering nothing: the
+      // reader would see every year's figures under a label saying 2019.
+      const none = buildPerformanceTable(SAMPLE, 0, [2019]);
+      expect(none.agencies).toEqual([]);
+      expect(none.years).toEqual([]);
+      expect(none.grandTotal.total).toBe(0);
+      // and the picker still has somewhere to go back to
+      expect(none.availableYears).toEqual([2023, 2024, 2025, 2026]);
+    });
+
+    it('undated is not touched by the year choice — it belongs to no year by definition', () => {
+      expect(buildPerformanceTable(SAMPLE, 31, [2024]).undated).toBe(31);
+    });
+  });
+
   describe('the definition travels with the figure', () => {
     it('says it counts every deal, and says it is NOT the sold-unit figure', () => {
       expect(AGENCY_PERFORMANCE_DEFINITION).toMatch(/every deal/i);
