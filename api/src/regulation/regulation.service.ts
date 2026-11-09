@@ -319,8 +319,20 @@ export class RegulationService {
     let audienceTotal = 0;
     for (const r of regs) { if (r.versions[0]) audienceTotal += (await this.audienceUserIds(r)).length; }
     const acked = acks.filter((a) => a.ackedAt).length;
+    /**
+     * Three of these count PEOPLE and one counts DOCUMENTS, which is why `audienceTotal` is
+     * returned rather than kept here.
+     *
+     * The owner read this dashboard on 2026-11-08 as "the data is not showing": one document, yet
+     * 12 pending and 16 completed sitting beside it in identical cards. The arithmetic was right —
+     * 16 + 12 = 28 people in that one document's audience — but with no denominator on screen the
+     * only sensible reading is that 28 documents exist and 27 of them are missing from the list.
+     *
+     * The page now prints "16 of 28 people", so the unit is on screen instead of in this file.
+     */
     return {
       totalDocuments: regs.length,
+      audienceTotal,
       completed: acked,
       pendingAcknowledgement: Math.max(0, audienceTotal - acked),
       complianceRate: audienceTotal ? Math.round((acked / audienceTotal) * 100) : 0,

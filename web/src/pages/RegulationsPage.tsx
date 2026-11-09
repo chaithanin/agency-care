@@ -43,7 +43,18 @@ export default function RegulationsPage() {
 
   const [sp, setSp] = useSearchParams();
   const [rows, setRows] = useState<RegRow[]>([]);
-  const [dash, setDash] = useState<any>(null);
+  /**
+   * Typed rather than `any`, because the mix of units is the whole trap here: ONE of these counts
+   * documents and three count people. See the cards below and the note in regulation.service.ts.
+   */
+  const [dash, setDash] = useState<{
+    totalDocuments: number;
+    /** People who owe an acknowledgement on the current version, summed over documents. */
+    audienceTotal: number;
+    completed: number;
+    pendingAcknowledgement: number;
+    complianceRate: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -88,10 +99,29 @@ export default function RegulationsPage() {
       {/* Management dashboard */}
       {canAuthor && dash && (
         <Stack direction="row" spacing={1.5} mb={2} flexWrap="wrap" useFlexGap>
-          <Kpi label="Total Documents" value={dash.totalDocuments} />
-          <Kpi label="Pending Acknowledgement" value={dash.pendingAcknowledgement} color="warning.main" />
-          <Kpi label="Completed" value={dash.completed} color="success.main" />
-          <Kpi label="Compliance Rate" value={`${dash.complianceRate}%`} color="info.main" />
+          {/* Every label names its UNIT, because these four cards do not all count the same thing.
+              Read on 2026-11-08 as "the data is not showing": 1 document beside 12 pending and 16
+              completed, in identical cards, reads as 28 documents of which 27 have gone missing.
+              The numbers were right all along — 28 is the number of PEOPLE that one document is
+              waiting on. Printing the denominator is what makes that readable. */}
+          <Kpi label="Documents" value={dash.totalDocuments} hint="active, with a published version" />
+          <Kpi
+            label="People still to acknowledge"
+            value={dash.pendingAcknowledgement}
+            color="warning.main"
+            hint="not documents — people"
+          />
+          <Kpi
+            label="People who acknowledged"
+            value={`${dash.completed} of ${dash.audienceTotal}`}
+            color="success.main"
+          />
+          <Kpi
+            label="Compliance rate"
+            value={`${dash.complianceRate}%`}
+            color="info.main"
+            hint={`${dash.completed} of ${dash.audienceTotal} people`}
+          />
         </Stack>
       )}
 
@@ -158,11 +188,13 @@ export default function RegulationsPage() {
   );
 }
 
-function Kpi({ label, value, color }: { label: string; value: number | string; color?: string }) {
+function Kpi({ label, value, color, hint }: { label: string; value: number | string; color?: string; hint?: string }) {
   return (
     <Paper sx={{ p: 1.5, flex: '1 1 160px', minWidth: 140 }}>
       <Typography variant="h5" fontWeight={800} color={color}>{value}</Typography>
-      <Typography variant="caption" color="text.secondary">{label}</Typography>
+      <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
+      {/* The basis, where the figure alone could be read against the wrong unit. */}
+      {hint && <Typography variant="caption" color="text.disabled" display="block">{hint}</Typography>}
     </Paper>
   );
 }
