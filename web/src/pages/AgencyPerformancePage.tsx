@@ -35,6 +35,8 @@ interface Performance {
   agencies: Agency[];
   grandTotal: { byYear: Record<string, number>; total: number };
   undated: number;
+  /** Placed by the Venio mirror's expected close date because the import recorded no deal date. */
+  byProxyDate: number;
   definition: string;
 }
 
@@ -162,9 +164,21 @@ export default function AgencyPerformancePage() {
 
       {/* Said out loud rather than left out of the total. These deals exist; this report cannot
           place them in a year, and a reader who is not told will take the Grand Total for the lot. */}
+      {/* A proxy the reader has to know about. Those deals came in from Venio, which did not record
+          the day the deal was made, so they are placed by the day they were expected to close.
+          Close enough to be useful, not the same thing, and silence here would make it look like a
+          measured fact. */}
+      {data.byProxyDate > 0 && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          <b>{data.byProxyDate.toLocaleString('en-US')} deal(s) are placed by their expected close
+          date</b>, not by a deal date — the Venio import did not record one. Their year is close
+          but not exact. Re-importing with a deal date would fix it at the source.
+        </Alert>
+      )}
+
       {data.undated > 0 && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          <b>{data.undated.toLocaleString('en-US')} deal(s) carry no booking date</b>, so they sit in
+          <b>{data.undated.toLocaleString('en-US')} deal(s) carry no date at all</b>, so they sit in
           no year column and are not in any total below.
         </Alert>
       )}

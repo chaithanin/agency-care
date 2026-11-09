@@ -1740,25 +1740,53 @@ export class AgencyService {
       .map((y) => Number.parseInt(y.trim(), 10))
       .filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2999);
 
-    const [rows, undated] = await Promise.all([
+    /**
+     * `booking_date`, falling back to the Venio mirror's expected close date.
+     *
+     * The owner asked on 2026-11-09 why the earlier years were empty. The reason is in the import,
+     * not in this report: the Venio branch of `deals.service.importFromVenio` writes a booking with
+     * the stage, the value and the seller and **no `booking_date` at all**, while the excel import
+     * sets it from the sheet's "Deal Date". So Venio-imported history has no deal date anywhere in
+     * this database and nothing could place it in a year.
+     *
+     * `venio_deals.expected_close_date` is the only date left for those rows. It is a PROXY — the
+     * day the deal was expected to close, not the day it was made — so the rows that rely on it
+     * are counted separately and the page says so. A proxy presented as a fact is the failure this
+     * whole report was written to avoid.
+     *
+     * The real fix is to re-import with a deal date; this makes the history visible meanwhile.
+     */
+    const [rows, counts] = await Promise.all([
       this.prisma.$queryRaw<Array<{ agencyId: string | null; agencyName: string | null; year: number; deals: bigint }>>`
-        SELECT b.agency_id                                  AS "agencyId",
-               a.name                                       AS "agencyName",
-               EXTRACT(YEAR FROM b.booking_date)::int       AS "year",
-               COUNT(*)                                     AS "deals"
+        SELECT b.agency_id                                                            AS "agencyId",
+               a.name                                                                 AS "agencyName",
+               EXTRACT(YEAR FROM COALESCE(b.booking_date, vd.expected_close_date))::int AS "year",
+               COUNT(*)                                                               AS "deals"
           FROM bookings b
           LEFT JOIN agencies a ON a.id = b.agency_id
+          LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
          WHERE b.deleted_at IS NULL
-           AND b.booking_date IS NOT NULL
-      GROUP BY b.agency_id, a.name, EXTRACT(YEAR FROM b.booking_date)
+           AND COALESCE(b.booking_date, vd.expected_close_date) IS NOT NULL
+      GROUP BY b.agency_id, a.name, EXTRACT(YEAR FROM COALESCE(b.booking_date, vd.expected_close_date))
       `,
-      // Counted, not hidden: these deals exist and this report cannot place them in a year.
-      this.prisma.booking.count({ where: { deletedAt: null, bookingDate: null } }),
+      // Both numbers in one pass, so they cannot disagree with the table above.
+      this.prisma.$queryRaw<Array<{ undated: bigint; byProxy: bigint }>>`
+        SELECT COUNT(*) FILTER (
+                 WHERE b.booking_date IS NULL AND vd.expected_close_date IS NULL
+               ) AS "undated",
+               COUNT(*) FILTER (
+                 WHERE b.booking_date IS NULL AND vd.expected_close_date IS NOT NULL
+               ) AS "byProxy"
+          FROM bookings b
+          LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
+         WHERE b.deleted_at IS NULL
+      `,
     ]);
     return buildPerformanceTable(
       rows.map((r) => ({ ...r, deals: Number(r.deals) })),
-      undated,
+      Number(counts[0]?.undated ?? 0),
       selected,
+      Number(counts[0]?.byProxy ?? 0),
     );
   }
 }
