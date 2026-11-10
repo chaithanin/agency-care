@@ -846,6 +846,45 @@ export class VisitService {
     return this.pendingReports(empId);
   }
 
+  /**
+   * The field staff whose work this caller may look at — the ONE list that both the
+   * "Pending Reports" figure and the list behind it are built from.
+   *
+   * It follows the module's own rule (`visit-access.isSelfScoped`), not a new one: a manager,
+   * admin or closer sees every active field visitor, and everybody else sees themselves. That is
+   * the same question `buildRoleFilter` answers for plans, asked about people instead.
+   */
+  private async visibleFieldStaff(user: RequestUser): Promise<{ id: string; name: string }[]> {
+    if (isSelfScoped({ role: user.role, employeeId: user.employeeId })) {
+      const me = await this.requireEmployee(user.id);
+      return [{ id: me.id, name: (me as { name?: string }).name ?? 'You' }];
+    }
+    return this.prisma.employee.findMany({
+      where: { isActive: true, userId: { not: null }, position: { in: [...FIELD_VISIT_POSITIONS] as never } },
+      select: { id: true, name: true },
+    });
+  }
+
+  /**
+   * Every pending report the caller may see, as ROWS — the same thing the figure counts.
+   *
+   * The figure used to be a loop that summed `pendingReports(s.id).length` and threw the rows
+   * away, so clicking it could only ever open a list built by a second query. That is how a card
+   * reading 3 opens a list of 7: two computations, no way to tell which is lying. Here the count
+   * is `(await pendingReportsVisible(user)).length` and the list is the same array.
+   */
+  async pendingReportsVisible(user: RequestUser) {
+    const staff = await this.visibleFieldStaff(user);
+    const out: Array<{ employeeId: string; employeeName: string; planId: string; agency: string; planDate: Date; missing: string[] }> = [];
+    for (const s of staff) {
+      for (const p of await this.pendingReports(s.id)) {
+        out.push({ employeeId: s.id, employeeName: s.name, ...p });
+      }
+    }
+    // Oldest first: the report that has been waiting longest is the one to chase.
+    return out.sort((a, b) => a.planDate.getTime() - b.planDate.getTime());
+  }
+
   // ── Visit Summary Report (เฟส 4) ──
   async summaryReport(user: RequestUser, f: { from?: string; to?: string; employeeId?: string; agencyId?: string; result?: string; q?: string }) {
     const roleFilter = await this.buildRoleFilter(user);
@@ -916,16 +955,26 @@ export class VisitService {
     const plansWithoutReport = visited.length - completed;
 
     // สรุปข้ามทีม: ใครยังไม่มีแผน / มี report ค้าง
-    const sales = await this.prisma.employee.findMany({
-      where: { isActive: true, userId: { not: null }, position: { in: [...FIELD_VISIT_POSITIONS] as never } },
-      select: { id: true },
-    });
-    let noPlan = 0, pendingTotal = 0;
+    /**
+     * One staff list for both figures, and the SAME one the drill-down list uses.
+     *
+     * This used to query every active field visitor regardless of the caller, while `todayPlans`
+     * above it went through `buildRoleFilter`. So one row of cards mixed two scopes: "Today's
+     * Plan" and "Completed" were yours, "Pending Reports" and "No Plan Today" were the whole
+     * company's, with nothing on screen saying so. Same shape as the Rules & Regulations cards
+     * that counted documents beside people.
+     *
+     * Narrowing is the safe direction: a manager, admin or closer sees exactly what they saw
+     * before, and a self-scoped account now sees its own figure instead of the company's.
+     */
+    const sales = await this.visibleFieldStaff(user);
+    const pendingRows = await this.pendingReportsVisible(user);
+    let noPlan = 0;
     for (const s of sales) {
       const has = await this.prisma.visitPlan.count({ where: { employeeId: s.id, planDate } });
       if (!has) noPlan++;
-      pendingTotal += (await this.pendingReports(s.id)).length;
     }
+    const pendingTotal = pendingRows.length;
 
     return {
       date: planDate.toISOString().slice(0, 10),
