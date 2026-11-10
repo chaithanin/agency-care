@@ -873,6 +873,33 @@ export class VisitService {
    * reading 3 opens a list of 7: two computations, no way to tell which is lying. Here the count
    * is `(await pendingReportsVisible(user)).length` and the list is the same array.
    */
+  /**
+   * The field staff with no plan for a day — the rows behind "No Plan Today".
+   *
+   * Same list as the figure, for the same reason as `pendingReportsVisible`: the figure used to be
+   * a counter in a loop that kept nothing, so any list would have been a second query.
+   *
+   * One `groupBy` instead of one `count` per person. The old loop issued a query per salesperson
+   * on every dashboard load; with the staff list growing that is a cost nobody would notice until
+   * it was large, and the answer is the same either way.
+   */
+  async noPlanTodayVisible(user: RequestUser, date?: string) {
+    const staff = await this.visibleFieldStaff(user);
+    if (!staff.length) return [];
+    const day = date ? new Date(date) : new Date();
+    const planDate = new Date(day.toISOString().slice(0, 10));
+    const withPlan = await this.prisma.visitPlan.groupBy({
+      by: ['employeeId'],
+      where: { planDate, employeeId: { in: staff.map((s) => s.id) } },
+      _count: { _all: true },
+    });
+    const has = new Set(withPlan.map((g) => g.employeeId));
+    return staff
+      .filter((s) => !has.has(s.id))
+      .map((s) => ({ employeeId: s.id, employeeName: s.name }))
+      .sort((a, b) => a.employeeName.localeCompare(b.employeeName));
+  }
+
   async pendingReportsVisible(user: RequestUser) {
     const staff = await this.visibleFieldStaff(user);
     const out: Array<{ employeeId: string; employeeName: string; planId: string; agency: string; planDate: Date; missing: string[] }> = [];
@@ -967,14 +994,12 @@ export class VisitService {
      * Narrowing is the safe direction: a manager, admin or closer sees exactly what they saw
      * before, and a self-scoped account now sees its own figure instead of the company's.
      */
-    const sales = await this.visibleFieldStaff(user);
-    const pendingRows = await this.pendingReportsVisible(user);
-    let noPlan = 0;
-    for (const s of sales) {
-      const has = await this.prisma.visitPlan.count({ where: { employeeId: s.id, planDate } });
-      if (!has) noPlan++;
-    }
+    const [pendingRows, noPlanRows] = await Promise.all([
+      this.pendingReportsVisible(user),
+      this.noPlanTodayVisible(user, planDate.toISOString().slice(0, 10)),
+    ]);
     const pendingTotal = pendingRows.length;
+    const noPlan = noPlanRows.length;
 
     return {
       date: planDate.toISOString().slice(0, 10),
