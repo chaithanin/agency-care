@@ -145,6 +145,37 @@ describe('Pending Reports — the figure and its rows', () => {
     });
   });
 
+  describe('Plans w/o Report — the same treatment again', () => {
+    it('the card number equals the number of rows behind it', async () => {
+      // p1 is checked in and empty, p2 is checked in and finished. One is unfinished.
+      const svc = serviceWith([emptyPlan('p1', 'e1'), fullPlan('p2', 'e1')], STAFF);
+      const [kpi, rows] = await Promise.all([
+        svc.complianceKpi(MANAGER),
+        svc.plansWithoutReportVisible(MANAGER),
+      ]);
+      expect(kpi.plansWithoutReport).toBe(rows.length);
+      expect(rows.map((r) => r.planId)).toEqual(['p1']);
+    });
+
+    it('CONTROL — a finished report is NOT listed, so the rule is doing work', async () => {
+      const svc = serviceWith([fullPlan('p2', 'e1')], STAFF);
+      expect(await svc.plansWithoutReportVisible(MANAGER)).toEqual([]);
+    });
+
+    it('and completed is the rest of the visits, so the three numbers reconcile', async () => {
+      const svc = serviceWith([emptyPlan('p1', 'e1'), fullPlan('p2', 'e1'), fullPlan('p3', 'e2')], STAFF);
+      const kpi = await svc.complianceKpi(MANAGER);
+      expect(kpi.completed + kpi.plansWithoutReport).toBe(3); // every checked-in plan, counted once
+    });
+
+    it('each row says what is still missing, so the list can be acted on', async () => {
+      const svc = serviceWith([emptyPlan('p1', 'e1')], STAFF);
+      const [row] = await svc.plansWithoutReportVisible(MANAGER);
+      expect(row.missing).toEqual(expect.arrayContaining(['Meeting Summary', 'Next Action']));
+      expect(row.employeeName).toBeDefined();
+    });
+  });
+
   it('CONTROL — both figures on that card now come from the same staff list', async () => {
     // The scope fix: `noPlanToday` is counted over exactly the people `pendingReports` is counted
     // over. Before, one was role-scoped and the other was the whole company.
