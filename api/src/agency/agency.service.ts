@@ -19,6 +19,9 @@ import {
 } from './sold-units.rules';
 import { totalsByAgency, totalsFor } from './commission-totals';
 import { buildPerformanceTable } from './agency-performance.rules';
+// Bangkok's today, not the database's. Postgres `CURRENT_DATE` is UTC here and would move the
+// cut-off by seven hours — the boundary class this project keeps hitting.
+import { bangkokToday } from '../common/day-range';
 import { missingAgencyProfile } from './agency-profile.util';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
@@ -1755,7 +1758,18 @@ export class AgencyService {
      * whole report was written to avoid.
      *
      * The real fix is to re-import with a deal date; this makes the history visible meanwhile.
+     *
+     * ── Nothing dated in the future becomes a column ────────────────────────
+     *
+     * The owner saw a **2027** column holding one deal on 2026-11-09. A performance report covers
+     * work that has happened; a future year is either a typo in a booking date or, more often, the
+     * expected close date of a deal that is still OPEN — which says when somebody hopes it will
+     * close and nothing at all about when it was introduced. Either way it invents a year.
+     *
+     * Cut off at today in Bangkok rather than the database's own idea of today, which is UTC and
+     * would move the boundary by seven hours. Counted as `future` and reported, not dropped.
      */
+    const today = bangkokToday();
     const [rows, counts] = await Promise.all([
       this.prisma.$queryRaw<Array<{ agencyId: string | null; agencyName: string | null; year: number; deals: bigint }>>`
         SELECT b.agency_id                                                            AS "agencyId",
@@ -1767,16 +1781,24 @@ export class AgencyService {
           LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
          WHERE b.deleted_at IS NULL
            AND COALESCE(b.booking_date, vd.expected_close_date) IS NOT NULL
+           AND COALESCE(b.booking_date, vd.expected_close_date)::date <= ${today}::date
       GROUP BY b.agency_id, a.name, EXTRACT(YEAR FROM COALESCE(b.booking_date, vd.expected_close_date))
       `,
-      // Both numbers in one pass, so they cannot disagree with the table above.
-      this.prisma.$queryRaw<Array<{ undated: bigint; byProxy: bigint }>>`
+      // All three in one pass over the same rows, so they cannot disagree with the table above.
+      // `byProxy` and `future` deliberately overlap: an open deal counts in both, because both
+      // facts are true of it and each note answers a different question.
+      this.prisma.$queryRaw<Array<{ undated: bigint; byProxy: bigint; future: bigint }>>`
         SELECT COUNT(*) FILTER (
                  WHERE b.booking_date IS NULL AND vd.expected_close_date IS NULL
                ) AS "undated",
                COUNT(*) FILTER (
-                 WHERE b.booking_date IS NULL AND vd.expected_close_date IS NOT NULL
-               ) AS "byProxy"
+                 WHERE b.booking_date IS NULL
+                   AND vd.expected_close_date IS NOT NULL
+                   AND vd.expected_close_date::date <= ${today}::date
+               ) AS "byProxy",
+               COUNT(*) FILTER (
+                 WHERE COALESCE(b.booking_date, vd.expected_close_date)::date > ${today}::date
+               ) AS "future"
           FROM bookings b
           LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
          WHERE b.deleted_at IS NULL
@@ -1787,6 +1809,7 @@ export class AgencyService {
       Number(counts[0]?.undated ?? 0),
       selected,
       Number(counts[0]?.byProxy ?? 0),
+      Number(counts[0]?.future ?? 0),
     );
   }
 }

@@ -125,6 +125,22 @@ describe('Agency Performance table', () => {
       expect(buildPerformanceTable(SAMPLE).byProxyDate).toBe(0);
       expect(buildPerformanceTable(SAMPLE, 0, [2024], 12).byProxyDate).toBe(12);
     });
+
+    it('deals dated after today are reported, and never become a year column', () => {
+      // Read in 2026, the live report drew a 2027 column holding one deal: an open deal carrying
+      // the date it was EXPECTED to close. A performance report covers work already done, so a
+      // future year is an invented column — the SQL excludes them and this number says how many.
+      const t2 = buildPerformanceTable(SAMPLE, 0, null, 0, 1);
+      expect(t2.future).toBe(1);
+      expect(t2.years).not.toContain(2027);
+      expect(t2.grandTotal.total).toBe(t.grandTotal.total);
+    });
+
+    it('CONTROL — future defaults to 0, and the three notes are independent numbers', () => {
+      expect(buildPerformanceTable(SAMPLE).future).toBe(0);
+      const t3 = buildPerformanceTable(SAMPLE, 7, null, 12, 1);
+      expect([t3.undated, t3.byProxyDate, t3.future]).toEqual([7, 12, 1]);
+    });
   });
 
   it('ignores rows that count nothing, without inventing an agency for them', () => {

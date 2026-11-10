@@ -73,6 +73,17 @@ export interface PerformanceTable {
    * and the note the page prints beside it.
    */
   byProxyDate: number;
+  /**
+   * Deals whose only date is in the FUTURE, so they are in no year column.
+   *
+   * A performance report covers work that has happened. A future year column is either a typo in a
+   * booking date or — more often — the expected close date of a deal that is still open, which says
+   * when somebody hopes it will close and nothing at all about when it was introduced. Either way
+   * it invents a year: the owner saw a 2027 column holding one deal on 2026-11-09.
+   *
+   * Counted and reported rather than dropped, like {@link PerformanceTable.undated}.
+   */
+  future: number;
   definition: string;
 }
 
@@ -96,6 +107,7 @@ export function buildPerformanceTable(
   undated = 0,
   selectedYears?: readonly number[] | null,
   byProxyDate = 0,
+  future = 0,
 ): PerformanceTable {
   const byAgency = new Map<string, PerformanceAgency>();
   const grandByYear: Record<number, number> = {};
@@ -156,6 +168,7 @@ export function buildPerformanceTable(
     },
     undated,
     byProxyDate,
+    future,
     definition: AGENCY_PERFORMANCE_DEFINITION,
   };
 }

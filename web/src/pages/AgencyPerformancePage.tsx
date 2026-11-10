@@ -37,6 +37,8 @@ interface Performance {
   undated: number;
   /** Placed by the Venio mirror's expected close date because the import recorded no deal date. */
   byProxyDate: number;
+  /** Dated after today, so in no year column — a performance report covers what has happened. */
+  future: number;
   definition: string;
 }
 
@@ -173,6 +175,17 @@ export default function AgencyPerformancePage() {
           <b>{data.byProxyDate.toLocaleString('en-US')} deal(s) are placed by their expected close
           date</b>, not by a deal date — the Venio import did not record one. Their year is close
           but not exact. Re-importing with a deal date would fix it at the source.
+        </Alert>
+      )}
+
+      {/* A future year is not a performance figure. Before this, one deal expected to close in
+          2027 drew a 2027 column on a report read in 2026 — a column for a year that has not
+          happened, which reads as a data fault rather than as one open deal. */}
+      {data.future > 0 && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          <b>{data.future.toLocaleString('en-US')} deal(s) are dated after today</b> — usually a
+          deal still open, carrying the date it is expected to close. This report covers work
+          already done, so they are in no year column.
         </Alert>
       )}
 

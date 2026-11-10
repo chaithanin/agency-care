@@ -75,6 +75,21 @@ describe('Agency Performance raw SQL', () => {
     expect(sql).toMatch(/FILTER\s*\(\s*WHERE[^)]*booking_date IS NULL[^)]*expected_close_date IS NOT NULL/);
   });
 
+  it('cuts the year columns off at TODAY, and at Bangkok s today, not the database s', () => {
+    // A performance report covers work already done. Postgres CURRENT_DATE is UTC on this
+    // instance, which would move the boundary by seven hours — the day-boundary class this
+    // project keeps hitting — so the cut-off is passed in from `bangkokToday()`.
+    expect(service).toContain('bangkokToday');
+    expect(sql).toContain('const today = bangkokToday()');
+    expect(sql).toMatch(/COALESCE\(b\.booking_date, vd\.expected_close_date\)::date <= \$\{today\}::date/);
+    expect(sql).not.toContain('CURRENT_DATE');
+  });
+
+  it('counts the future rows it excluded, so they are reported rather than dropped', () => {
+    expect(sql).toContain('"future"');
+    expect(sql).toMatch(/FILTER\s*\(\s*WHERE\s*\n?\s*COALESCE\([^)]*\)::date > \$\{today\}::date/);
+  });
+
   it('still has no dataScope filter — legacy deals are the point of the report', () => {
     expect(sql).not.toContain('data_scope');
   });
