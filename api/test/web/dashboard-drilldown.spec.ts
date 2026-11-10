@@ -76,6 +76,10 @@ const MUST_STAY_WIRED = [
   'pages/IncompleteDealsPage.tsx:Tile',
   // Group B, first one built: the figure and its rows are now one service call.
   'pages/VisitSummaryReportPage.tsx:Kpi',
+  // The other half of the Today card. Filters the table under it rather than linking to /plans,
+  // which initialises its own range to today MINUS TWO DAYS and ignores ?from=/?to= — so the link
+  // would have opened roughly three times the rows the figure counted.
+  'components/DashboardTodayVisits.tsx:VisitFigure',
 ];
 
 describe('dashboard figures can open the data behind them', () => {

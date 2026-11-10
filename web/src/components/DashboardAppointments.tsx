@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Box, Button, ButtonBase, Chip, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow,
+  Box, Button, ButtonBase, Chip, Divider, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow,
   ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import { Add, EventNote, Insights } from '@mui/icons-material';
@@ -21,6 +21,7 @@ import LoadError from './LoadError';
 import GalleryAppointmentDetail from './GalleryAppointmentDetail';
 import GalleryAppointmentDialog from './GalleryAppointmentDialog';
 import GalleryArrivalDialog from './GalleryArrivalDialog';
+import DashboardTodayVisits from './DashboardTodayVisits';
 
 function StatusChip({ s }: { s: DisplayStatus }) {
   const c = DISPLAY_STATUS[s];
@@ -156,10 +157,26 @@ export default function DashboardAppointments({ search = '' }: { search?: string
       <Paper sx={{ p: 2, mt: 2 }}>
         <Stack direction="row" alignItems="center" gap={1} mb={1.5} flexWrap="wrap">
           <EventNote fontSize="small" color="primary" />
-          <Typography variant="subtitle1" fontWeight={700}>Today&apos;s Appointments ({items.length})</Typography>
+          {/*
+            "Today", not "Today's Appointments" (owner, 2026-11-10).
+            The heading now has to cover two entities. The owner read this card at (0) and took it
+            for a permission bug; it was not — for a company-level role the appointment query
+            applies no filter at all, so (0) was the honest count of a table this team barely uses
+            (its own 30-day block read "3 Booked"). Their daily work is visit plans, which the
+            block below counts. The title names what the card covers; each half keeps its OWN
+            count, because one number summing appointments and visits would be a figure whose unit
+            is two different things and which no list could then open honestly.
+          */}
+          <Typography variant="subtitle1" fontWeight={700}>Today</Typography>
           <Box flex={1} />
           <Button size="small" component={Link} to="/appointments?view=list">All appointments</Button>
           {canWrite && <Button size="small" variant="contained" startIcon={<Add />} onClick={() => setBooking(true)}>New appointment</Button>}
+        </Stack>
+
+        <Stack direction="row" alignItems="center" gap={1} mb={1}>
+          <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>
+            APPOINTMENTS ({items.length})
+          </Typography>
         </Stack>
 
         {todayErr ? <LoadError compact what="today's appointments" error={todayErr} onRetry={loadToday} />
@@ -233,6 +250,11 @@ export default function DashboardAppointments({ search = '' }: { search?: string
               </Box>
             </>
           )}
+
+        {/* The other half of "today". Its own fetch, its own figures, its own count — see the
+            heading comment above and the note at the top of `api/todayVisits.ts`. */}
+        <Divider sx={{ my: 2 }} />
+        <DashboardTodayVisits search={search} />
       </Paper>
 
       {/* ── Period ── */}
