@@ -204,6 +204,7 @@ model User {
   chatMemberships          ChatMember[]
   chatMessagesSent         ChatMessage[] @relation("ChatMessageSender")
   chatAttachmentsUploaded  ChatAttachment[] @relation("ChatAttachmentUploader")
+  feedComments             FeedComment[]
 }
 
 // ============================================================
@@ -5637,4 +5638,28 @@ model Tag {
 
   @@index([isActive, sortOrder])
   @@map("tags")
+}
+
+/// A comment on an Activity Feed item (owner, 2026-11-10: comment on a feed item and notify its owner).
+///
+/// `feedId` is the feed's OWN id - the prefixed string the feed hands out ("au-<auditId>",
+/// "ci-<checkinId>", "vr-", "bk-", "ov-", "dep-", "task-", "ann-"). It is deliberately NOT a
+/// foreign key: a feed item is a VIEW over eight different tables, so there is no one table to
+/// point at. The prefix is what `feedDetail` already dispatches on, so storing it whole keeps a
+/// comment attached to exactly the item a reader clicked.
+///
+/// Consequence, stated rather than discovered later: if the underlying record is hard-deleted its
+/// comments are orphaned rather than cascaded. They stop being reachable because the feed item
+/// stops existing - the same thing that happens to the item itself.
+model FeedComment {
+  id        String   @id @default(uuid())
+  feedId    String   @map("feed_id")
+  userId    String   @map("user_id")
+  message   String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([feedId, createdAt])
+  @@map("feed_comments")
 }

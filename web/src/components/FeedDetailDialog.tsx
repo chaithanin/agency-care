@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Avatar, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
-  DialogTitle, Divider, IconButton, Stack, Tooltip, Typography,
+  DialogTitle, Divider, IconButton, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
@@ -143,6 +143,9 @@ export default function FeedDetailDialog({ feedId, onClose }: { feedId: string |
             {changes.length === 0 && context.length === 0 && !data.remark && (
               <Typography variant="body2" color="text.secondary">No further detail was recorded for this entry.</Typography>
             )}
+
+            <Divider sx={{ my: 2 }} />
+            <FeedComments feedId={feedId} />
           </>
         )}
       </DialogContent>
@@ -157,5 +160,97 @@ export default function FeedDetailDialog({ feedId, onClose }: { feedId: string |
         <Button onClick={onClose}>Close</Button>
       </DialogActions>
     </Dialog>
+  );
+}
+
+interface Comment {
+  id: string; message: string; createdAt: string;
+  userId: string | null; userName: string; userPhoto: string | null;
+}
+
+/**
+ * Comments on one feed item, and the box to add one (owner, 2026-11-10).
+ *
+ * ── Why the result of posting is shown, not assumed ─────────────────────────
+ *
+ * The point of this feature is that the person whose work it is finds out. There are three
+ * ordinary reasons nobody is told — you commented on your own item, the item has no person on the
+ * record (a deposit carries none), or an administrator has the notification switched off — and all
+ * three are invisible from here. So the server returns `notified` and this says which happened.
+ * Showing "Sent" regardless would be a claim the reader cannot check and is sometimes false.
+ */
+function FeedComments({ feedId }: { feedId: string }) {
+  const [rows, setRows] = useState<Comment[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    setErr(null);
+    api.get<Comment[]>(`/home/feed/${feedId}/comments`)
+      .then((r) => setRows(r.data))
+      .catch((e) => setErr(errMsg(e)));
+  }, [feedId]);
+  useEffect(() => { load(); }, [load]);
+
+  const send = async () => {
+    const msg = text.trim();
+    if (!msg) return;
+    setBusy(true); setNote(null);
+    try {
+      const { data } = await api.post<{ id: string; notified: boolean }>(
+        `/home/feed/${feedId}/comments`, { message: msg },
+      );
+      setText('');
+      setNote(data.notified
+        ? 'Posted — the owner of this activity has been notified.'
+        : 'Posted. Nobody was notified: this is your own activity, it has no owner on record, or the notification is switched off.');
+      load();
+    } catch (e) { setErr(errMsg(e)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Box>
+      <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>
+        COMMENTS{rows ? ` (${rows.length})` : ''}
+      </Typography>
+
+      {err ? <LoadError compact what="the comments" error={err} onRetry={load} />
+        : !rows ? <Box sx={{ py: 1 }}><CircularProgress size={18} /></Box>
+        : (
+          <Stack spacing={1.25} sx={{ mt: 1 }}>
+            {rows.length === 0 && (
+              <Typography variant="body2" color="text.secondary">
+                No comments yet. The first one notifies whoever this activity belongs to.
+              </Typography>
+            )}
+            {rows.map((c) => (
+              <Stack key={c.id} direction="row" spacing={1.25} alignItems="flex-start">
+                <Avatar src={c.userPhoto ?? undefined} sx={{ width: 28, height: 28, fontSize: 13 }}>
+                  {c.userName.slice(0, 1)}
+                </Avatar>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="body2" fontWeight={600} component="span">{c.userName}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>{fmtDT(c.createdAt)}</Typography>
+                  <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{c.message}</Typography>
+                </Box>
+              </Stack>
+            ))}
+          </Stack>
+        )}
+
+      <Stack direction="row" spacing={1} sx={{ mt: 1.5 }} alignItems="flex-start">
+        <TextField
+          size="small" fullWidth multiline maxRows={4} placeholder="Write a comment…"
+          value={text} onChange={(e) => setText(e.target.value)} disabled={busy}
+          // Enter sends, Shift+Enter makes a new line — the shape every chat box in this app uses.
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
+        />
+        <Button variant="contained" onClick={() => void send()} disabled={busy || !text.trim()}>Send</Button>
+      </Stack>
+      {note && <Alert severity={note.startsWith('Posted —') ? 'success' : 'info'} sx={{ mt: 1 }} onClose={() => setNote(null)}>{note}</Alert>}
+    </Box>
   );
 }
