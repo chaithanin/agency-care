@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert, AlertTitle, Box, Chip, LinearProgress, Paper, Stack, Table, TableBody, TableCell,
@@ -9,6 +9,7 @@ import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import { CardSkeleton } from '../components/Skeletons';
 import { formatDate } from '../utils/format';
+import DrillDown from '../components/DrillDown';
 
 /**
  * Incomplete Deals — who has to fix what, before the grace period runs out (owner, 2026-10-29).
@@ -63,18 +64,32 @@ const daysUntil = (iso: string | null): number | null => {
   return Math.ceil(ms / 86_400_000);
 };
 
-function Tile({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: 'warn' | 'bad' }) {
+/**
+ * `onClick` is only passed where the figure's rows are provably on this page.
+ *
+ * "Sellers affected" is `data.sellers.length` and the table far below renders `data.sellers` —
+ * one array, so the number and the rows cannot disagree. The other four tiles on this page count
+ * things with no row list at all: "Blanks to fill" is a number of empty FIELDS, and nothing
+ * anywhere lists blanks. Those keep no affordance, which is DrillDown's `undefined` path.
+ */
+function Tile({ label, value, hint, tone, onClick }: {
+  label: string; value: string; hint?: string; tone?: 'warn' | 'bad'; onClick?: () => void;
+}) {
   const color = tone === 'bad' ? 'error.main' : tone === 'warn' ? 'warning.main' : 'text.primary';
   return (
-    <Paper variant="outlined" sx={{ p: 2, flex: '1 1 200px', minWidth: 0 }}>
-      <Typography variant="caption" color="text.secondary" display="block" noWrap>{label}</Typography>
-      <Typography variant="h5" sx={{ fontVariantNumeric: 'tabular-nums', my: 0.25, color }}>{value}</Typography>
-      {hint && <Typography variant="caption" color="text.disabled" display="block">{hint}</Typography>}
-    </Paper>
+    <DrillDown onClick={onClick} label={onClick ? `Go to ${label}` : undefined}>
+      <Paper variant="outlined" sx={{ p: 2, flex: '1 1 200px', minWidth: 0 }}>
+        <Typography variant="caption" color="text.secondary" display="block" noWrap>{label}</Typography>
+        <Typography variant="h5" sx={{ fontVariantNumeric: 'tabular-nums', my: 0.25, color }}>{value}</Typography>
+        {hint && <Typography variant="caption" color="text.disabled" display="block">{hint}</Typography>}
+      </Paper>
+    </DrillDown>
   );
 }
 
 export default function IncompleteDealsPage() {
+  // The sellers table is far below the tiles; "Sellers affected" takes the reader to it.
+  const sellersRef = useRef<HTMLDivElement>(null);
   const nav = useNavigate();
   const [data, setData] = useState<Summary | null>(null);
   const [error, setError] = useState('');
@@ -138,7 +153,11 @@ export default function IncompleteDealsPage() {
           value={String(s.totalBlanks)}
           hint={s.incomplete ? `${(s.totalBlanks / s.incomplete).toFixed(1)} per incomplete deal` : undefined}
         />
-        <Tile label="Sellers affected" value={String(data.sellers.length)} />
+        <Tile
+          label="Sellers affected"
+          value={String(data.sellers.length)}
+          onClick={() => sellersRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+        />
       </Stack>
 
       {s.unassigned > 0 && (
@@ -259,7 +278,7 @@ export default function IncompleteDealsPage() {
       </Paper>
 
       <Paper variant="outlined" sx={{ p: 2 }}>
-        <Typography variant="subtitle1" fontWeight={600}>Who has to fix it</Typography>
+        <Typography ref={sellersRef} variant="subtitle1" fontWeight={600}>Who has to fix it</Typography>
         <Typography variant="caption" color="text.secondary">
           Click a row to open that seller's incomplete deals on the board
         </Typography>

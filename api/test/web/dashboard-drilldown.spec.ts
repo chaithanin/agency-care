@@ -61,7 +61,7 @@ function sweep() {
  * Falling means a figure learned where its rows live. Rising means somebody drew a new number
  * that cannot be opened — which is the thing the owner asked to stop happening.
  */
-const DEAD_CEILING = 45; // 47 → 46 (leads registration) → 45 (pending reports)
+const DEAD_CEILING = 44; // 47 → 46 leads registration → 45 incomplete deals → 44 pending reports
 
 /** Wired on purpose and must stay wired. A floor, not the whole list. */
 const MUST_STAY_WIRED = [
@@ -72,6 +72,8 @@ const MUST_STAY_WIRED = [
   'pages/OmnichannelOverviewPage.tsx:Metric',
   // Batch 1: drives the filter that was already on the page, so the list cannot disagree with it.
   'pages/LeadsRegistrationReportPage.tsx:Kpi',
+  // Batch 1: "Sellers affected" is data.sellers.length and the table below renders data.sellers.
+  'pages/IncompleteDealsPage.tsx:Tile',
   // Group B, first one built: the figure and its rows are now one service call.
   'pages/VisitSummaryReportPage.tsx:Kpi',
 ];
