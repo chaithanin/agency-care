@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { activityLabel, activityReportTitle } from '../common/activity-label';
@@ -8,6 +8,8 @@ import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rule
 import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
 import { checkinGpsLabel, officeVisitPurposeLabel, photoUrls } from './feed.rules';
 import { SELLING_POSITIONS } from '../common/positions';
+import { NotificationService } from '../notification/notification.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 const DAY = 86400000;
 
@@ -20,7 +22,11 @@ const OPEN_TASK_EXCLUDED: TaskStatus[] = ['done', 'cancelled'];
 
 @Injectable()
 export class HomeService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notif: NotificationService,
+    private realtime: RealtimeGateway,
+  ) {}
 
   private async resolveEmployee(userId: string) {
     return this.prisma.employee.findFirst({ where: { userId }, select: { id: true, name: true, teamId: true } });
@@ -997,5 +1003,133 @@ export class HomeService {
     const found = await loaders[prefix]?.().catch(() => null);
     if (found) return found;
     throw new NotFoundException('No extra detail for this item');
+  }
+
+  // ── Comments on a feed item (owner, 2026-11-10) ──────────────────────────────
+
+  /**
+   * Who owns a feed item — the person whose work it is, as a USER id.
+   *
+   * A feed item is not a post: nobody wrote it. It is a record of something somebody did, so the
+   * "owner" is the actor, and each kind keeps that person in a different column. Resolved here in
+   * one place rather than threaded through the eight loaders, which return the shape the dialog
+   * renders and have no business also answering "who should be told".
+   *
+   * Returns null when there is genuinely nobody to notify, and that is a real state, not an error:
+   *
+   *   - `dep` (deposits) carries no person on the record at all
+   *   - an Employee may have `userId = null` — someone with no login account
+   *   - the record may have been deleted since the feed item was built
+   *
+   * Callers must treat null as "save the comment, tell nobody, and SAY so" rather than pretending
+   * a notification went out. A comment that silently reaches no one is the failure this feature
+   * exists to prevent.
+   */
+  private async feedOwnerUserId(feedId: string): Promise<string | null> {
+    const [prefix, ...rest] = String(feedId).split('-');
+    const id = rest.join('-');
+    if (!id) return null;
+    const q = async <T>(fn: () => Promise<T>): Promise<T | null> => fn().catch(() => null);
+
+    switch (prefix) {
+      case 'au': {
+        const a = await q(() => this.prisma.auditLog.findUnique({ where: { id }, select: { userId: true } }));
+        return a?.userId ?? null;
+      }
+      case 'ci': {
+        const c = await q(() => this.prisma.visitCheckin.findUnique({
+          where: { id }, select: { employee: { select: { userId: true } } },
+        }));
+        return c?.employee?.userId ?? null;
+      }
+      case 'vr': {
+        const r = await q(() => this.prisma.visitReport.findUnique({
+          where: { id }, select: { visitPlan: { select: { employee: { select: { userId: true } } } } },
+        }));
+        return r?.visitPlan?.employee?.userId ?? null;
+      }
+      case 'ov': {
+        // `saleId` and `createdById` on OfficeVisit are USER ids already (the schema says so, and
+        // the loader above resolves saleId straight against `user`), so no employee hop here.
+        const o = await q(() => this.prisma.officeVisit.findUnique({
+          where: { id }, select: { saleId: true, createdById: true },
+        }));
+        return o?.saleId ?? o?.createdById ?? null;
+      }
+      case 'bk': {
+        const b = await q(() => this.prisma.booking.findUnique({
+          where: { id }, select: { saleId: true, createdById: true },
+        }));
+        return b?.saleId ?? b?.createdById ?? null;
+      }
+      case 'task': {
+        // `Task.assignedToId` is an EMPLOYEE id, not a user id — the one place in this switch
+        // where the obvious field is the wrong type.
+        const t = await q(() => this.prisma.task.findUnique({
+          where: { id }, select: { assignedTo: { select: { userId: true } }, createdById: true },
+        }));
+        return t?.assignedTo?.userId ?? t?.createdById ?? null;
+      }
+      case 'ann': {
+        const n = await q(() => this.prisma.announcement.findUnique({ where: { id }, select: { authorId: true } }));
+        return n?.authorId ?? null;
+      }
+      default:
+        return null; // `dep` and anything new: no person on the record
+    }
+  }
+
+  /** The comments on one feed item, oldest first — the order a conversation reads in. */
+  async feedComments(feedId: string) {
+    const rows = await this.prisma.feedComment.findMany({
+      where: { feedId },
+      orderBy: { createdAt: 'asc' },
+      take: 200,
+      select: {
+        id: true, message: true, createdAt: true,
+        user: { select: { id: true, name: true, photoUrl: true } },
+      },
+    });
+    return rows.map((c) => ({
+      id: c.id, message: c.message, createdAt: c.createdAt,
+      userId: c.user?.id ?? null, userName: c.user?.name ?? 'Unknown', userPhoto: c.user?.photoUrl ?? null,
+    }));
+  }
+
+  /**
+   * Add a comment and tell the item's owner.
+   *
+   * Returns `notified`, which the screen shows, because the three reasons nobody was told are all
+   * ordinary and all invisible otherwise: you commented on your own item, the item has no owner on
+   * the record, or an administrator has the notification switched off. Reporting "sent" in those
+   * cases would be a lie the reader cannot check.
+   */
+  async addFeedComment(user: RequestUser, feedId: string, message: string) {
+    const text = (message ?? '').trim();
+    if (!text) throw new BadRequestException('A message is required');
+    if (text.length > 2000) throw new BadRequestException('A comment is at most 2000 characters');
+    // The item has to exist. Without this, a typo'd id quietly accumulates comments on a feed
+    // item nobody can ever open.
+    await this.feedDetail(feedId);
+
+    const row = await this.prisma.feedComment.create({
+      data: { feedId, userId: user.id, message: text },
+    });
+
+    const ownerId = await this.feedOwnerUserId(feedId);
+    let notified = false;
+    if (ownerId && ownerId !== user.id) {
+      const sent = await this.notif.createInAppFor(
+        'feed_comment',
+        ownerId,
+        'New comment on your activity',
+        `${user.name ?? 'Someone'}: ${text.slice(0, 140)}`,
+        'feed_comment',
+        `/?feed=${encodeURIComponent(feedId)}`,
+      );
+      notified = !!sent;
+    }
+    this.realtime.emitChange('feed-comments', { feedId });
+    return { id: row.id, notified };
   }
 }

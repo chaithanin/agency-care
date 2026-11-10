@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { HomeService } from './home.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
@@ -19,6 +19,28 @@ export class HomeController {
   @Get('feed/:id')
   feedDetail(@Param('id') id: string) {
     return this.svc.feedDetail(id);
+  }
+
+  /** The comments on one feed item, oldest first. */
+  @Get('feed/:id/comments')
+  feedComments(@Param('id') id: string) {
+    return this.svc.feedComments(id);
+  }
+
+  /**
+   * Add a comment and notify the item's owner.
+   *
+   * No `@Roles`: a comment is written AS the caller and notifies the owner of the item they are
+   * already allowed to see — the handler receives the caller and the service uses them, which is
+   * the thing that actually matters here.
+   */
+  @Post('feed/:id/comments')
+  addFeedComment(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+    @Body() body: { message?: string },
+  ) {
+    return this.svc.addFeedComment(user, id, body?.message ?? '');
   }
 
   @Get('performance-week')

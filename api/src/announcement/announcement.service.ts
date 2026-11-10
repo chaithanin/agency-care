@@ -315,7 +315,33 @@ export class AnnouncementService {
       data: { announcementId: id, userId: user.id, kind, message: message?.trim() ?? null },
     });
     this.realtime.emitChange('announcements', { id });
-    return { ok: true, active: true };
+
+    /**
+     * Tell the author somebody replied (owner, 2026-11-10).
+     *
+     * Comments have existed here since this shipped and notified NOBODY — the row was written,
+     * realtime was emitted, and the author was never told, so a comment only reached them if they
+     * happened to reopen the announcement.
+     *
+     * `notified` comes back so the screen can say what happened: commenting on your own
+     * announcement tells no one, and an administrator can have the switch off.
+     */
+    let notified = false;
+    if (kind === 'comment') {
+      const a = await this.prisma.announcement.findUnique({ where: { id }, select: { authorId: true, title: true } });
+      if (a?.authorId && a.authorId !== user.id) {
+        const sent = await this.notif.createInAppFor(
+          'announcement_comment',
+          a.authorId,
+          'New comment on your announcement',
+          `${user.name ?? 'Someone'} on "${a.title}": ${(message ?? '').trim().slice(0, 140)}`,
+          'announcement',
+          `/news?id=${id}`,
+        );
+        notified = !!sent;
+      }
+    }
+    return { ok: true, active: true, notified };
   }
 
   /** สถิติ: read / unread / read rate + likes / comments / downloads */

@@ -189,10 +189,18 @@ export const NOTIFICATIONS: NotificationDef[] = [
   // Staff messaging each other inside Agency Care. The switch here is the administrator's; each
   // person can also mute a single conversation from the conversation itself, and that is a
   // separate decision — either one off means no bell entry.
+  // A comment on an Activity Feed item. Filed under Internal Chat because that is what it is —
+  // one colleague writing to another inside Agency Care — and because the one entry already here
+  // is the same shape. In-app ONLY, like chat: a feed comment is a nudge, not something worth
+  // spending a LINE message on (the free plan's monthly allowance ran out on 10 Nov 2026).
+  auto({ key: 'feed_comment', section: 'Internal Chat', label: 'Comment on Your Activity', when: 'When somebody comments on something you did', to: 'The person whose activity it is', channels: ['In-app'], description: 'The bell entry when a colleague comments on your item in the Activity Feed. Nobody is told when you comment on your own item, and an item with no person on the record (a deposit) has nobody to tell — the screen says so rather than implying a message went out.' }),
   auto({ key: 'chat_message', section: 'Internal Chat', label: 'New Employee Chat Message', when: 'When a colleague writes to you', to: 'The other members of the conversation', channels: ['In-app'], description: 'The bell entry for a message in Chat. It never carries the message to LINE or email — internal chat stays inside Agency Care.' }),
 
   // ── Announcements & Broadcasts ──────────────────────────────────────────────
   manual({ key: 'announcement_published', section: 'Announcements & Broadcasts', label: 'Announcement', when: 'When someone publishes one (now or scheduled)', to: 'Announcement audience', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Sent when a person publishes it' }),
+  // Announcements have had comments since they shipped and notified NOBODY: `interact()` wrote
+  // the row, emitted realtime and returned, so an author never learned anyone had replied.
+  auto({ key: 'announcement_comment', section: 'Announcements & Broadcasts', label: 'Comment on Your Announcement', when: 'When somebody comments on one you published', to: 'The announcement author', channels: ['In-app'], description: 'The bell entry when a reader comments on an announcement you wrote. Commenting on your own announcement tells nobody.' }),
   manual({ key: 'broadcast', section: 'Announcements & Broadcasts', label: 'Broadcast', when: 'When someone sends one (now, scheduled or recurring)', to: 'Chosen employees or agencies', channels: ['LINE'], description: 'LINE broadcast from the Broadcast page' }),
   manual({ key: 'admin_run_now', section: 'Announcements & Broadcasts', label: 'Admin "Run Now" Buttons', when: 'When an admin presses Run / Send now', to: 'As the notification it runs', channels: ['LINE', 'In-app', 'Email'], description: 'The manual triggers on the Notification Center page' }),
 

@@ -4835,5 +4835,29 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     `).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "assistant_questions_asked_at" ON "assistant_questions"("asked_at")`).catch(() => {});
     this.logger.log('Assistant questions table ready');
+
+    /**
+     * Comments on an Activity Feed item (owner, 2026-11-10).
+     *
+     * `feed_id` holds the feed's own prefixed id ("au-…", "ci-…", "vr-…", "bk-…", "ov-…", "dep-…",
+     * "task-…", "ann-…") and is deliberately NOT a foreign key: a feed item is a view over eight
+     * different tables, so there is no single table to reference. See the note on the model.
+     *
+     * The index is (feed_id, created_at) because every read is "this item's comments, oldest
+     * first" — without it, opening one feed item scans every comment ever written.
+     */
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "feed_comments" (
+        "id"         TEXT PRIMARY KEY,
+        "feed_id"    TEXT NOT NULL,
+        "user_id"    TEXT NOT NULL,
+        "message"    TEXT NOT NULL,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "feed_comments_feed_created_idx" ON "feed_comments"("feed_id", "created_at")`,
+    ).catch(() => {});
+    this.logger.log('Feed comments table ready');
   }
 }
