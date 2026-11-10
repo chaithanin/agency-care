@@ -91,7 +91,10 @@ const SHOWS_NOTICE: Record<string, string> = {
   getReportList: 'SiteVisitReportPage.tsx',
   reportDashboard: 'SiteVisitReportPage.tsx',
   summaryReport: 'VisitSummaryReportPage.tsx',
-  complianceKpi: 'VisitSummaryReportPage.tsx',
+  // `complianceKpi` no longer calls buildRoleFilter itself: the filter moved into the fetch it
+  // belongs to, which the compliance figures AND the "Plans w/o Report" list now share. The sweep
+  // follows the scoping, so it follows it here.
+  todayVisitBreakdown: 'VisitSummaryReportPage.tsx',
 };
 
 describe('the visit reports say when they are showing only your own rows', () => {

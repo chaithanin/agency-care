@@ -459,6 +459,18 @@ export class VisitController {
     return this.service.pendingReportsVisible(user);
   }
 
+  /** The people behind the "No Plan Today" figure — the same list that figure is counted from. */
+  @Get('no-plan-today/visible')
+  noPlanTodayVisible(@CurrentUser() user: RequestUser, @Query('date') date?: string) {
+    return this.service.noPlanTodayVisible(user, date);
+  }
+
+  /** The visits behind the "Plans w/o Report" figure — same breakdown that figure is counted from. */
+  @Get('plans-without-report/visible')
+  plansWithoutReportVisible(@CurrentUser() user: RequestUser, @Query('date') date?: string) {
+    return this.service.plansWithoutReportVisible(user, date);
+  }
+
   // Dry-run ของ notification rules (เฟส 3) — ดูว่าจะแจ้งใครบ้างโดยไม่ส่งจริง
   @Get('compliance-preview')
   @Roles('manager', 'super_admin', 'admin')
