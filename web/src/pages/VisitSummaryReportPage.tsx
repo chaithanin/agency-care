@@ -58,6 +58,7 @@ export default function VisitSummaryReportPage() {
   // The rows behind "Pending Reports" — same function the figure is counted from.
   const [pendingOpen, setPendingOpen] = useState(false);
   const [noPlanOpen, setNoPlanOpen] = useState(false);
+  const [noReportOpen, setNoReportOpen] = useState(false);
   const [emps, setEmps] = useState<EmpOpt[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -120,7 +121,7 @@ export default function VisitSummaryReportPage() {
             onClick={() => setPendingOpen(true)} />
           <Kpi label="No Plan Today" value={kpi.noPlanToday} color={kpi.noPlanToday ? "warning.main" : "text.primary"}
             onClick={() => setNoPlanOpen(true)} />
-          <Kpi label="Plans w/o Report" value={kpi.plansWithoutReport} color={kpi.plansWithoutReport ? 'warning.main' : 'text.primary'} />
+          <Kpi label="Plans w/o Report" value={kpi.plansWithoutReport} color={kpi.plansWithoutReport ? "warning.main" : "text.primary"} onClick={() => setNoReportOpen(true)} />
           <Kpi label="Report Completion" value={`${kpi.reportCompletionPct}%`} color="primary.main" />
         </Box>
       )}
@@ -227,6 +228,24 @@ export default function VisitSummaryReportPage() {
         )}
       />
 
+      <FigureRowsDialog<NoReportRow>
+        open={noReportOpen}
+        onClose={() => setNoReportOpen(false)}
+        title="Plans without a report"
+        what="today's unfinished reports"
+        endpoint="/visits/plans-without-report/visible"
+        empty={{ title: 'All reported', message: "Every visit checked into today has its report finished." }}
+        head={<><TableCell>Salesperson</TableCell><TableCell>Agency</TableCell><TableCell>Still missing</TableCell></>}
+        row={(r) => (
+          <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
+            onClick={() => { setNoReportOpen(false); navigate(`/visits/${r.planId}`); }}>
+            <TableCell>{r.employeeName}</TableCell>
+            <TableCell>{r.agency}</TableCell>
+            <TableCell>{r.missing.join(', ')}</TableCell>
+          </TableRow>
+        )}
+      />
+
       {/* Off-screen full-column table used only for PDF export — every field, full wrapped text */}
       <Box sx={{ position: 'absolute', left: -99999, top: 0, width: 1600, bgcolor: '#fff' }} aria-hidden>
         <Box id="visit-summary-print" sx={{ p: 2, bgcolor: '#fff' }}>
@@ -311,6 +330,7 @@ interface PendingRow {
  * been a second query and the two could drift apart with nobody able to say which was right.
  */
 interface NoPlanRow { employeeId: string; employeeName: string }
+interface NoReportRow { planId: string; agency: string; employeeName: string; missing: string[] }
 
 /**
  * The rows behind one figure on this card.
