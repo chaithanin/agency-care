@@ -104,6 +104,61 @@ export class GalleryAppointmentService {
     return due.map((r, i) => ({ message: alarmMessage(views[i], now), recipients: alarmRecipients(r) }));
   }
 
+  /**
+   * Which of today's appointments this person may see on the Dashboard (owner, 2026-11-10:
+   * "เอาข้อมูลมาแสดงด้วย ตาม role เลเวลสูงสามารถมองเห็นเลเวลตำกว่าได้").
+   *
+   * ── What was actually wrong ─────────────────────────────────────────────
+   *
+   * The Dashboard read "Today's Appointments (0)" and the natural reading is that a filter is
+   * hiding things. It was not: `today()` had NO role filter at all — `assertInternal` only keeps
+   * external accounts out — and every internal account saw the same rows. The block was empty
+   * because it asked for `meetingMode: { not: null }`, which is ONLY gallery appointments. The
+   * ordinary appointments the team actually books have no meeting mode and could never appear.
+   *
+   * So the request has two halves and only one of them was a permission: show the other
+   * appointments, and scope them by level.
+   *
+   * ── Why this only ever widens ───────────────────────────────────────────
+   *
+   * Gallery appointments are a shared resource and every internal account can see them today —
+   * `appointment.controller` says so explicitly, with `{ meetingMode: { not: null } }` as its own
+   * OR-branch beside the per-person ones. Applying the ladder to everything would TAKE AWAY a view
+   * salespeople already have, which nobody asked for. So they stay open, and the ladder decides
+   * only the appointments that were never shared:
+   *
+   *   company (manager/super_admin/admin)  every appointment
+   *   team    (closer, by role OR position) their team's, plus their own
+   *   self    everyone else                 their own
+   *
+   * Returns `null` for "no restriction", so a company-level caller adds no clause at all rather
+   * than an OR over every user id in the business.
+   */
+  private async visibleTodayOr(user: RequestUser): Promise<Prisma.AppointmentWhereInput[] | null> {
+    const level = await this.visibility.levelFor(user);
+    if (level === 'company') return null;
+
+    let ids = [user.id];
+    if (level === 'team') {
+      const scope = await this.visibility.teamScope(user.id);
+      // `null` is "no team on the employee record", which is a configuration fault and NOT the
+      // same as a team of one — see common/work-visibility.ts. Falling back to own records is the
+      // safe direction; saying so in the log is how it gets found instead of looking like a quiet
+      // day on somebody's dashboard.
+      if (scope) ids = scope;
+      else this.logger.warn(`Dashboard appointments: ${user.id} is a team lead with no team set — showing own only`);
+    }
+
+    return [
+      // Unchanged: the gallery is shared, and narrowing it would remove a view people have.
+      { meetingMode: { not: null } },
+      { saleId: { in: ids } },
+      { closerId: { in: ids } },
+      { createdById: { in: ids } },
+      { coSaleIds: { hasSome: ids } },
+    ];
+  }
+
   private assertWriter(user: RequestUser) {
     assertInternal(user, 'Appointments');
     if (!canWrite(user.role)) throw new ForbiddenException('A read-only account cannot change appointments.');
@@ -476,16 +531,20 @@ export class GalleryAppointmentService {
     const day = bangkokDate();
     const dayStart = new Date(`${day}T00:00:00.000Z`);
     const dayEnd = new Date(`${day}T23:59:59.999Z`);
+    // No longer `meetingMode: { not: null }`: that counted gallery appointments only, which is why
+    // this block read (0) while the team had a full day booked. See visibleTodayOr().
+    const visible = await this.visibleTodayOr(user);
+    const scoped = visible ? { OR: visible } : {};
     const [rows, movedAway] = await Promise.all([
       this.prisma.appointment.findMany({
-        where: { meetingMode: { not: null }, deletedAt: null, apptDate: { gte: dayStart, lte: dayEnd } },
+        where: { ...scoped, deletedAt: null, apptDate: { gte: dayStart, lte: dayEnd } },
         include: ROW_INCLUDE,
         orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
       }),
       // first booked for today, postponed to another day
       this.prisma.appointment.count({
         where: {
-          meetingMode: { not: null }, deletedAt: null,
+          ...scoped, deletedAt: null,
           originalDate: { gte: dayStart, lte: dayEnd },
           NOT: { apptDate: { gte: dayStart, lte: dayEnd } },
         },
@@ -504,9 +563,20 @@ export class GalleryAppointmentService {
   async stats(user: RequestUser, q: { from?: string; to?: string }) {
     assertInternal(user, 'Appointments');
     const range = statsRange(q.from, q.to);
+    /**
+     * The SAME set as the Today block above it, on purpose.
+     *
+     * These two sit one under the other on one page and answer the same question over different
+     * periods. Leaving this one on gallery-only while Today counted every appointment would print
+     * "Today 12" above "last 30 days: 3 booked" — two numbers that cannot both be right, with
+     * nothing on screen to say they are measuring different things. The 30-day figures and the
+     * funnel below them will move as a result, and they should: they were a slice all along.
+     */
+    const visible = await this.visibleTodayOr(user);
+    const scoped = visible ? { OR: visible } : {};
     const rows = await this.prisma.appointment.findMany({
       where: {
-        meetingMode: { not: null }, deletedAt: null,
+        ...scoped, deletedAt: null,
         // `statsRange` has already defaulted and clamped, so this cannot be refused — but it goes
         // through the shared rule anyway, so the period here is the same half-open shape as the list.
         apptDate: dayRangeFilter(range.from, range.to),
