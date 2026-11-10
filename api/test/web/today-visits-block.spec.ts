@@ -164,6 +164,40 @@ describe('Dashboard → Today → the visits block', () => {
       expect(src).toContain('<DashboardTodayVisits');
     });
 
+    it('the appointments half is HIDDEN behind one named switch, and it is off', () => {
+      // owner, 2026-11-10: "ซ่อนไว้ยังไม่ต้องแสดง" — hidden, not deleted, so it comes back by
+      // flipping one line.
+      //
+      // This test exists because the order assertions below read SOURCE TEXT, and source text
+      // survives being wrapped in a false condition: when the block was first hidden, all 916
+      // tests still passed while no user could see it. A suite that cannot tell "rendered" from
+      // "present in the file" is the exact failure this file's header warns about.
+      const src = strip(readFileSync(CARD, 'utf8'));
+      expect(src).toContain('const SHOW_TODAY_APPOINTMENTS = false;');
+      // the gate WRAPS the render, rather than merely existing somewhere in the file
+      expect(src).toContain('{SHOW_TODAY_APPOINTMENTS && <>');
+    });
+
+    it('and hidden means NOT FETCHED — no request whose answer nobody can see', () => {
+      const src = strip(readFileSync(CARD, 'utf8'));
+      const at = src.indexOf('const loadToday =');
+      expect(at).toBeGreaterThan(-1);
+      expect(src.slice(at, at + 260)).toContain('if (!SHOW_TODAY_APPOINTMENTS) return;');
+    });
+
+    it('CONTROL — the 30-day block is a SEPARATE Paper and is not gated', () => {
+      // The owner asked for the Today half only. If the switch ever swallowed the period block
+      // too, every appointment figure on the page would vanish together.
+      const src = strip(readFileSync(CARD, 'utf8'));
+      const gate = src.indexOf('{SHOW_TODAY_APPOINTMENTS && <>');
+      const gateEnd = src.indexOf('</>}', gate);
+      const period = src.indexOf('Appointments — last ');
+      expect(gate).toBeGreaterThan(-1);
+      expect(gateEnd).toBeGreaterThan(gate);
+      expect(period).toBeGreaterThan(gateEnd); // outside the gated region
+      expect(src).toContain('galleryApi.stats('); // and its own fetch is untouched
+    });
+
     it('VISITS comes FIRST, above the appointments half (owner, 2026-11-10)', () => {
       // Measured over thirty days this company books THREE appointments, so that half reads (0)
       // on about twenty-seven days in thirty — correctly. Opening the card with a correct zero
