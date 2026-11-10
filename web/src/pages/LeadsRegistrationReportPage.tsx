@@ -16,6 +16,7 @@ import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import DrillDown from '../components/DrillDown';
 
 interface Lead {
   id: string; name: string; phone?: string; mobile?: string; email?: string;
@@ -137,9 +138,12 @@ export default function LeadsRegistrationReportPage() {
         <Box id="leads-reg-print" sx={{ bgcolor: 'background.paper' }}>
           {/* Summary cards */}
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', sm: 'repeat(4,1fr)' }, gap: 1.5, mb: 2 }}>
-            <Kpi label="Total leads" value={String(summary.total)} />
-            <Kpi label="Fully registered" value={String(summary.complete)} sub={`${pct}%`} color="success.main" />
-            <Kpi label="Incomplete" value={String(summary.incomplete)} color={summary.incomplete ? 'warning.main' : 'text.primary'} />
+            <Kpi label="Total leads" value={String(summary.total)}
+              onClick={() => setFilter('all')} active={filter === 'all'} />
+            <Kpi label="Fully registered" value={String(summary.complete)} sub={`${pct}%`} color="success.main"
+              onClick={() => setFilter('complete')} active={filter === 'complete'} />
+            <Kpi label="Incomplete" value={String(summary.incomplete)} color={summary.incomplete ? 'warning.main' : 'text.primary'}
+              onClick={() => setFilter('incomplete')} active={filter === 'incomplete'} />
             <Kpi label="Registration rate" value={`${pct}%`} />
           </Box>
 
@@ -224,12 +228,25 @@ export default function LeadsRegistrationReportPage() {
   );
 }
 
-function Kpi({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
+/**
+ * `onClick` rather than `to`: the rows this figure counted are already on the page.
+ *
+ * `summary` is a useMemo over the same `rows` the table renders, and the filter below already
+ * splits them the same three ways — its buttons are even labelled with these very numbers. So a
+ * click sets that filter and the list cannot disagree with the figure: they are one computation.
+ * Navigating somewhere instead would have had to re-derive the set from another query, which is
+ * how a tile reading 3 opens a list of 7. See components/DrillDown.tsx.
+ */
+function Kpi({ label, value, sub, color, onClick, active }: {
+  label: string; value: string; sub?: string; color?: string; onClick?: () => void; active?: boolean;
+}) {
   return (
-    <Paper variant="outlined" sx={{ p: 1.5 }}>
-      <Typography fontSize={11} color="text.secondary">{label}</Typography>
-      <Typography fontSize={24} fontWeight={800} sx={{ color: color ?? 'text.primary', lineHeight: 1.2 }}>{value}</Typography>
-      {sub && <Typography fontSize={11} color="text.secondary">{sub}</Typography>}
-    </Paper>
+    <DrillDown onClick={onClick} active={active} label={onClick ? `Show ${label}` : undefined}>
+      <Paper variant="outlined" sx={{ p: 1.5 }}>
+        <Typography fontSize={11} color="text.secondary">{label}</Typography>
+        <Typography fontSize={24} fontWeight={800} sx={{ color: color ?? 'text.primary', lineHeight: 1.2 }}>{value}</Typography>
+        {sub && <Typography fontSize={11} color="text.secondary">{sub}</Typography>}
+      </Paper>
+    </DrillDown>
   );
 }
