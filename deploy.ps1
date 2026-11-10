@@ -490,4 +490,12 @@ Write-Host ""
 Write-Host "3) Only then switch traffic, pinned to that revision (never --to-latest):" -ForegroundColor Cyan
 Write-Host "   gcloud run services update-traffic $SERVICE --project $PROJECT --region $REGION --to-revisions $REV=100 --remove-tags $TAG"
 Write-Host ""
-Write-Host "To roll back: the same command with the previous revision name." -ForegroundColor DarkGray
+# Deliberately NOT "the same command with the previous revision name" any more. That
+# sentence was true and it is how production was rolled back by accident on 2026-11-10:
+# a ready-made traffic command sitting in the scrollback, one Enter away, with nothing
+# asking and nothing saying what was about to stop being served. rollback.ps1 reads the
+# live state first and will not move anything until the revision name is typed out.
+Write-Host "To roll back, do NOT re-run the line above with another revision name:" -ForegroundColor DarkGray
+Write-Host "   .\rollback.ps1              # proposes the previous revision, asks before moving anything" -ForegroundColor DarkGray
+Write-Host "   .\rollback.ps1 -To <rev>    # roll back to one you name" -ForegroundColor DarkGray
+Write-Host "   .\rollback.ps1 -DryRun      # show what it would do and change nothing" -ForegroundColor DarkGray
