@@ -59,6 +59,8 @@ export default function VisitSummaryReportPage() {
   const [pendingOpen, setPendingOpen] = useState(false);
   const [noPlanOpen, setNoPlanOpen] = useState(false);
   const [noReportOpen, setNoReportOpen] = useState(false);
+  const [todayPlanOpen, setTodayPlanOpen] = useState(false);
+  const [completedOpen, setCompletedOpen] = useState(false);
   const [emps, setEmps] = useState<EmpOpt[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -115,8 +117,13 @@ export default function VisitSummaryReportPage() {
       {/* KPI widgets */}
       {kpi && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', md: 'repeat(6,1fr)' }, gap: 1, mb: 2 }}>
-          <Kpi label="Today's Plan" value={kpi.todayPlan} />
-          <Kpi label="Completed" value={kpi.completed} color="success.main" />
+          {/* Both of these open the SAME array their figure was counted from — `todayPlan` is
+              `plans.length` and `completed` is `visited.length - incomplete.length`, which is
+              exactly the `complete` array `/completed-visits/visible` returns. See
+              todayVisitBreakdown() in visit.service.ts. */}
+          <Kpi label="Today's Plan" value={kpi.todayPlan} onClick={() => setTodayPlanOpen(true)} />
+          <Kpi label="Completed" value={kpi.completed} color="success.main"
+            onClick={() => setCompletedOpen(true)} />
           <Kpi label="Pending Reports" value={kpi.pendingReports} color={kpi.pendingReports ? 'error.main' : 'text.primary'}
             onClick={() => setPendingOpen(true)} />
           <Kpi label="No Plan Today" value={kpi.noPlanToday} color={kpi.noPlanToday ? "warning.main" : "text.primary"}
@@ -202,6 +209,7 @@ export default function VisitSummaryReportPage() {
         endpoint="/visits/pending-reports/visible"
         empty={{ title: 'Nothing pending', message: 'Every visit that has been checked into has its report filled in.' }}
         head={<><TableCell>Date</TableCell><TableCell>Salesperson</TableCell><TableCell>Agency</TableCell><TableCell>Still missing</TableCell></>}
+        cols={4}
         row={(r) => (
           <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
             onClick={() => { setPendingOpen(false); navigate(`/visits/${r.planId}`); }}>
@@ -221,9 +229,47 @@ export default function VisitSummaryReportPage() {
         endpoint="/visits/no-plan-today/visible"
         empty={{ title: 'Everybody has a plan', message: 'Every active field visitor has at least one plan for today.' }}
         head={<><TableCell>Salesperson</TableCell></>}
+        cols={1}
         row={(r) => (
           <TableRow key={r.employeeId} hover>
             <TableCell>{r.employeeName}</TableCell>
+          </TableRow>
+        )}
+      />
+
+      <FigureRowsDialog<PlanRow>
+        open={todayPlanOpen}
+        onClose={() => setTodayPlanOpen(false)}
+        title="Today's plans"
+        what="today's plans"
+        endpoint="/visits/today-plans/visible"
+        empty={{ title: 'No plans today', message: 'Nothing is planned for today yet.' }}
+        head={<><TableCell>Salesperson</TableCell><TableCell>Agency</TableCell><TableCell>Visited</TableCell></>}
+        cols={3}
+        row={(r) => (
+          <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
+            onClick={() => { setTodayPlanOpen(false); navigate(`/visits/${r.planId}`); }}>
+            <TableCell>{r.employeeName}</TableCell>
+            <TableCell>{r.agency}</TableCell>
+            <TableCell>{r.checkedIn ? 'Checked in' : 'Not yet'}</TableCell>
+          </TableRow>
+        )}
+      />
+
+      <FigureRowsDialog<PlanRow>
+        open={completedOpen}
+        onClose={() => setCompletedOpen(false)}
+        title="Completed today"
+        what="today's completed visits"
+        endpoint="/visits/completed-visits/visible"
+        empty={{ title: 'Nothing completed yet', message: 'No visit today has both been checked into and had its report finished.' }}
+        head={<><TableCell>Salesperson</TableCell><TableCell>Agency</TableCell></>}
+        cols={2}
+        row={(r) => (
+          <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
+            onClick={() => { setCompletedOpen(false); navigate(`/visits/${r.planId}`); }}>
+            <TableCell>{r.employeeName}</TableCell>
+            <TableCell>{r.agency}</TableCell>
           </TableRow>
         )}
       />
@@ -236,6 +282,7 @@ export default function VisitSummaryReportPage() {
         endpoint="/visits/plans-without-report/visible"
         empty={{ title: 'All reported', message: "Every visit checked into today has its report finished." }}
         head={<><TableCell>Salesperson</TableCell><TableCell>Agency</TableCell><TableCell>Still missing</TableCell></>}
+        cols={3}
         row={(r) => (
           <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
             onClick={() => { setNoReportOpen(false); navigate(`/visits/${r.planId}`); }}>
@@ -331,6 +378,7 @@ interface PendingRow {
  */
 interface NoPlanRow { employeeId: string; employeeName: string }
 interface NoReportRow { planId: string; agency: string; employeeName: string; missing: string[] }
+interface PlanRow { planId: string; agency: string; employeeName: string; checkedIn: boolean }
 
 /**
  * The rows behind one figure on this card.
@@ -343,10 +391,12 @@ interface NoReportRow { planId: string; agency: string; employeeName: string; mi
  * equals the number on the card that opened it — the whole reason these figures could be made
  * clickable at all.
  */
-function FigureRowsDialog<T>({ open, title, what, endpoint, empty, head, row, onClose }: {
+function FigureRowsDialog<T>({ open, title, what, endpoint, empty, head, cols, row, onClose }: {
   open: boolean; title: string; what: string; endpoint: string;
   empty: { title: string; message: string };
   head: React.ReactNode;
+  /** How many cells `head` renders, so the loading skeleton lines up with the real columns. */
+  cols: number;
   row: (r: T) => React.ReactNode;
   onClose: () => void;
 }) {
@@ -367,12 +417,16 @@ function FigureRowsDialog<T>({ open, title, what, endpoint, empty, head, row, on
       <DialogTitle>{title}{rows ? ` (${rows.length})` : ''}</DialogTitle>
       <DialogContent dividers>
         {err ? <LoadError what={what} error={err} onRetry={() => setReload((n) => n + 1)} />
-          : !rows ? <TableSkeleton rows={5} />
-          : rows.length === 0 ? <EmptyState title={empty.title} message={empty.message} />
+          : rows?.length === 0 ? <EmptyState title={empty.title} message={empty.message} />
           : (
+            /* The skeleton goes INSIDE the table, under the real header — `TableSkeleton` emits
+               bare <TableRow>s and says so on itself ("Render inside <TableBody>"). Rendered
+               loose in the DialogContent they were <tr> elements with no table around them, which
+               React warns about and the browser drops: every one of these dialogs flashed an
+               empty box instead of a skeleton while it loaded. */
             <Table size="small">
               <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper' } }}>{head}</TableRow></TableHead>
-              <TableBody>{rows.map(row)}</TableBody>
+              <TableBody>{rows ? rows.map(row) : <TableSkeleton rows={5} cols={cols} />}</TableBody>
             </Table>
           )}
       </DialogContent>

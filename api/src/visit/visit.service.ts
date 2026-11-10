@@ -916,7 +916,66 @@ export class VisitService {
       // guided templates; not required here.
       !!p.report?.summary?.trim() && !!p.nextActionType
       && (['routine_visit', 'call_appointment'].includes(templateFor(p)) || !!p.outcome);
-    return { plans, visited, incomplete: visited.filter((p) => !isComplete(p)) };
+    return {
+      plans,
+      visited,
+      complete: visited.filter(isComplete),
+      incomplete: visited.filter((p) => !isComplete(p)),
+    };
+  }
+
+  /**
+   * One plan, as a row a reader can act on. Shared by the two lists that show plans as plans
+   * ("Today's Plan" and "Completed") so they cannot name the same plan differently.
+   *
+   * The other two figures on that card deliberately do NOT come through here, and saying so is
+   * the point: "No Plan Today" lists PEOPLE, not plans, and "Plans w/o Report" carries a
+   * `missing` field naming which parts of the report are still blank. Forcing all four through
+   * one shape would mean a row type with fields that are empty for two of the four callers.
+   */
+  private planRow(p: {
+    id: string;
+    agency?: { name: string } | null;
+    employee?: { name?: string } | null;
+    checkin?: unknown;
+  }) {
+    return {
+      planId: p.id,
+      agency: p.agency?.name ?? '—',
+      employeeName: p.employee?.name ?? '—',
+      checkedIn: !!p.checkin,
+    };
+  }
+
+  /**
+   * The rows behind "Today's Plan" — every plan for the day, visited or not.
+   *
+   * `complianceKpi` reports that figure as `todayPlans.length` off the same breakdown, so this
+   * list is the identical array. Do not add a filter here without moving the figure with it.
+   */
+  async todayPlansVisible(user: RequestUser, date?: string) {
+    const day = date ? new Date(date) : new Date();
+    const { plans } = await this.todayVisitBreakdown(user, new Date(day.toISOString().slice(0, 10)));
+    return plans.map((p) => this.planRow(p));
+  }
+
+  /**
+   * The rows behind "Completed" — checked into today AND the report finished.
+   *
+   * The card computes that figure as `visited.length - incomplete.length`, which is this exact
+   * array: `complete` and `incomplete` partition `visited`. So the figure and this list are one
+   * computation, which is the only reason the tile could be made clickable.
+   *
+   * ⚠ "Completed" here means `isComplete`, NOT the stricter `pendingReports()` rule — see the
+   * warning on {@link todayVisitBreakdown}. A plan with a summary, a next action and an outcome
+   * but no `conversation` is Completed on this tile and still Pending on the one beside it. That
+   * divergence is pre-existing and flagged for the owner; this list follows the tile it opens,
+   * because a list that disagreed with its own figure would be the worse bug.
+   */
+  async completedVisitsVisible(user: RequestUser, date?: string) {
+    const day = date ? new Date(date) : new Date();
+    const { complete } = await this.todayVisitBreakdown(user, new Date(day.toISOString().slice(0, 10)));
+    return complete.map((p) => this.planRow(p));
   }
 
   /**

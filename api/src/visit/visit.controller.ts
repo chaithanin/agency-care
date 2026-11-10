@@ -471,6 +471,18 @@ export class VisitController {
     return this.service.plansWithoutReportVisible(user, date);
   }
 
+  /** The rows behind "Today's Plan" — every plan for the day, visited or not. */
+  @Get('today-plans/visible')
+  todayPlansVisible(@CurrentUser() user: RequestUser, @Query('date') date?: string) {
+    return this.service.todayPlansVisible(user, date);
+  }
+
+  /** The rows behind "Completed" — visited today with the report finished. */
+  @Get('completed-visits/visible')
+  completedVisitsVisible(@CurrentUser() user: RequestUser, @Query('date') date?: string) {
+    return this.service.completedVisitsVisible(user, date);
+  }
+
   // Dry-run ของ notification rules (เฟส 3) — ดูว่าจะแจ้งใครบ้างโดยไม่ส่งจริง
   @Get('compliance-preview')
   @Roles('manager', 'super_admin', 'admin')
