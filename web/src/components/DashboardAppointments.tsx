@@ -94,6 +94,30 @@ const PERIODS = [
  * Dashboard → Today's Appointments (gallery appointments), today's figures, and the figures for a
  * period. Anyone internal can book or record an arrival from here; the row opens the appointment.
  */
+/**
+ * Is the appointments half of the "Today" card shown? (owner, 2026-11-10: "เอา APPOINTMENTS (0)
+ * ออกเลย" / "ซ่อนไว้ยังไม่ต้องแสดง".)
+ *
+ * HIDDEN, NOT DELETED, and the distinction is the owner's: "ยังไม่ต้องแสดง" is "not yet", so the
+ * block has to come back by flipping this one line rather than by writing it again.
+ *
+ * Why it is off: measured over thirty days this company books THREE appointments. Their day is in
+ * visit plans, which the block above holds. So this half read (0) on roughly twenty-seven days in
+ * thirty — correctly — and a correct zero taking up half the card is what got it reported as "no
+ * rows" twice, first as a permission bug and then as a missing list.
+ *
+ * What is given up while it is off, said out loud rather than discovered later:
+ *   - on the ~3 days a month that DO have an appointment, it is not on the dashboard
+ *   - "New appointment" and "All appointments" are gone from here; booking is /appointments
+ *   - the arrival button on a row goes with them, so arrivals are recorded on /appointments
+ * The 30-day block below is a separate Paper and is NOT affected — the figures, funnel and
+ * breakdowns still read every appointment.
+ *
+ * Turning it back on is this line and nothing else: the fetch, the realtime refresh and the
+ * render all read it.
+ */
+const SHOW_TODAY_APPOINTMENTS = false;
+
 export default function DashboardAppointments({ search = '' }: { search?: string }) {
   const { user } = useAuth();
   const canWrite = !!user?.role && !['read_only', 'agency_user'].includes(user.role);
@@ -117,6 +141,10 @@ export default function DashboardAppointments({ search = '' }: { search?: string
   const [tile, setTile] = useState<TodayTile | null>(null);
 
   const loadToday = useCallback(() => {
+    // Hidden means not fetched. Rendering nothing but still calling the endpoint on every
+    // dashboard open — and again on every `appointments` realtime event — would be a request
+    // whose answer nobody can see.
+    if (!SHOW_TODAY_APPOINTMENTS) return;
     setTodayErr(null);
     galleryApi.today().then(setToday).catch((e) => setTodayErr(errMsg(e)));
   }, []);
@@ -184,6 +212,7 @@ export default function DashboardAppointments({ search = '' }: { search?: string
         */}
         <DashboardTodayVisits search={search} />
 
+        {SHOW_TODAY_APPOINTMENTS && <>
         <Divider sx={{ my: 2 }} />
 
         <Stack direction="row" alignItems="center" gap={1} mb={1} flexWrap="wrap">
@@ -269,6 +298,7 @@ export default function DashboardAppointments({ search = '' }: { search?: string
               </Box>
             </>
           )}
+        </>}
 
       </Paper>
 
