@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import {
   Box, Typography, Paper, Stack, TextField, MenuItem, Button, Chip,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+  Dialog, DialogTitle, DialogContent, DialogActions,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
@@ -20,6 +21,8 @@ import { useAuth } from '../auth/AuthContext';
 // KPI widgets on this page come from endpoints that scope on it (summaryReport, complianceKpi).
 import { seesOnlyOwnVisits } from '../auth/visitScope';
 import ScopeNotice from '../components/ScopeNotice';
+import DrillDown from '../components/DrillDown';
+import { useNavigate } from 'react-router-dom';
 
 type Row = {
   planId: string; visitDate: string; agency: string; agencyCode: string; sales: string;
@@ -51,6 +54,9 @@ export default function VisitSummaryReportPage() {
   const ownVisitsOnly = !!user && seesOnlyOwnVisits(user.role);
   const [rows, setRows] = useState<Row[]>([]);
   const [kpi, setKpi] = useState<Kpi | null>(null);
+  const navigate = useNavigate();
+  // The rows behind "Pending Reports" — same function the figure is counted from.
+  const [pendingOpen, setPendingOpen] = useState(false);
   const [emps, setEmps] = useState<EmpOpt[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -109,7 +115,8 @@ export default function VisitSummaryReportPage() {
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', md: 'repeat(6,1fr)' }, gap: 1, mb: 2 }}>
           <Kpi label="Today's Plan" value={kpi.todayPlan} />
           <Kpi label="Completed" value={kpi.completed} color="success.main" />
-          <Kpi label="Pending Reports" value={kpi.pendingReports} color={kpi.pendingReports ? 'error.main' : 'text.primary'} />
+          <Kpi label="Pending Reports" value={kpi.pendingReports} color={kpi.pendingReports ? 'error.main' : 'text.primary'}
+            onClick={() => setPendingOpen(true)} />
           <Kpi label="No Plan Today" value={kpi.noPlanToday} color={kpi.noPlanToday ? 'warning.main' : 'text.primary'} />
           <Kpi label="Plans w/o Report" value={kpi.plansWithoutReport} color={kpi.plansWithoutReport ? 'warning.main' : 'text.primary'} />
           <Kpi label="Report Completion" value={`${kpi.reportCompletionPct}%`} color="primary.main" />
@@ -182,6 +189,14 @@ export default function VisitSummaryReportPage() {
         </>
       )}
 
+      {/* The rows behind the "Pending Reports" figure. Opened by that figure and counted from the
+          same endpoint, so the number in its title always equals the number on the card. */}
+      <PendingReportsDialog
+        open={pendingOpen}
+        onClose={() => setPendingOpen(false)}
+        onPick={(planId) => { setPendingOpen(false); navigate(`/visits/${planId}`); }}
+      />
+
       {/* Off-screen full-column table used only for PDF export — every field, full wrapped text */}
       <Box sx={{ position: 'absolute', left: -99999, top: 0, width: 1600, bgcolor: '#fff' }} aria-hidden>
         <Box id="visit-summary-print" sx={{ p: 2, bgcolor: '#fff' }}>
@@ -238,11 +253,74 @@ export default function VisitSummaryReportPage() {
   );
 }
 
-function Kpi({ label, value, color }: { label: string; value: number | string; color?: string }) {
+/** `onClick` only where the rows behind the figure can be shown — see components/DrillDown.tsx. */
+function Kpi({ label, value, color, onClick }: {
+  label: string; value: number | string; color?: string; onClick?: () => void;
+}) {
   return (
-    <Paper variant="outlined" sx={{ p: 1.25 }}>
-      <Typography fontSize={11} color="text.secondary" noWrap>{label}</Typography>
-      <Typography fontSize={22} fontWeight={700} sx={{ color: color ?? 'text.primary', lineHeight: 1.2 }}>{value}</Typography>
-    </Paper>
+    <DrillDown onClick={onClick} label={onClick ? `Open ${label}` : undefined}>
+      <Paper variant="outlined" sx={{ p: 1.25 }}>
+        <Typography fontSize={11} color="text.secondary" noWrap>{label}</Typography>
+        <Typography fontSize={22} fontWeight={700} sx={{ color: color ?? 'text.primary', lineHeight: 1.2 }}>{value}</Typography>
+      </Paper>
+    </DrillDown>
+  );
+}
+
+interface PendingRow {
+  employeeId: string; employeeName: string; planId: string;
+  agency: string; planDate: string; missing: string[];
+}
+
+/**
+ * The rows behind "Pending Reports".
+ *
+ * Fetched from `/visits/pending-reports/visible`, which the FIGURE is also counted from — one
+ * function, so the dialog cannot show a different number from the card that opened it. Before
+ * this, the figure was a loop that summed the rows and threw them away, so any list would have
+ * been a second query and the two could drift apart with nobody able to say which was right.
+ */
+function PendingReportsDialog({ open, onClose, onPick }: {
+  open: boolean; onClose: () => void; onPick: (planId: string) => void;
+}) {
+  const [rows, setRows] = useState<PendingRow[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setRows(null); setErr(null);
+    api.get<PendingRow[]>('/visits/pending-reports/visible')
+      .then((r) => setRows(r.data))
+      .catch((e) => setErr(errMsg(e)));
+  }, [open]);
+
+  return (
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
+      <DialogTitle>Pending reports{rows ? ` (${rows.length})` : ''}</DialogTitle>
+      <DialogContent dividers>
+        {err ? <LoadError what="the pending reports" error={err} onRetry={() => setRows(null)} />
+          : !rows ? <TableSkeleton rows={5} />
+          : rows.length === 0 ? <EmptyState title="Nothing pending" message="Every visit that has been checked into has its report filled in." />
+          : (
+            <Table size="small">
+              <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper' } }}>
+                <TableCell>Date</TableCell><TableCell>Salesperson</TableCell>
+                <TableCell>Agency</TableCell><TableCell>Still missing</TableCell>
+              </TableRow></TableHead>
+              <TableBody>
+                {rows.map((r) => (
+                  <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }} onClick={() => onPick(r.planId)}>
+                    <TableCell>{formatDate(r.planDate)}</TableCell>
+                    <TableCell>{r.employeeName}</TableCell>
+                    <TableCell>{r.agency}</TableCell>
+                    <TableCell>{r.missing.join(', ')}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
   );
 }

@@ -1,0 +1,124 @@
+import { VisitService } from '../../src/visit/visit.service';
+import { PrismaService } from '../../src/prisma/prisma.service';
+import { RequestUser } from '../../src/common/current-user.decorator';
+
+/**
+ * The "Pending Reports" figure and the list behind it are ONE computation (2026-11-10).
+ *
+ * The owner asked for dashboards where clicking a figure shows its data. This figure could not
+ * honestly be wired before: `complianceKpi` looped over every salesperson summing
+ * `pendingReports(id).length` and threw the rows away, so any list would have had to be a second
+ * query. Two computations over the same idea is how a card reading 3 opens a list of 7, and the
+ * reader cannot tell which of them is lying because both look official.
+ *
+ * Now the count IS `(await pendingReportsVisible(user)).length`. This test is that sentence,
+ * asserted: the same service, the same stubbed database, both numbers read in one go.
+ *
+ * It also pins the scope fix. `complianceKpi` used to narrow `todayPlan` and `completed` by role
+ * while counting `pendingReports` and `noPlanToday` across the whole company — one row of cards,
+ * two different scopes, nothing on screen saying so. Both halves now use the same staff list.
+ */
+
+const AGENCY = { name: 'Blue Horizon' };
+
+/** A checked-in plan with nothing filled in — four missing fields, so it is pending. */
+const emptyPlan = (id: string, employeeId: string) => ({
+  id,
+  employeeId,
+  planDate: new Date('2026-11-09T00:00:00.000Z'),
+  status: 'done',
+  outcome: null,
+  nextActionType: null,
+  workflowTemplate: 'site_visit',
+  report: { summary: '', conversation: '' },
+  checkin: { latitude: 1, longitude: 1, photos: [] },
+  workPhotos: [],
+  agency: AGENCY,
+});
+
+/** A plan with everything filled in — never pending, so the counts are not trivially "all rows". */
+const fullPlan = (id: string, employeeId: string) => ({
+  ...emptyPlan(id, employeeId),
+  outcome: 'met',
+  nextActionType: 'follow_up',
+  report: { summary: 'Talked through the new units', conversation: 'Interested in B tower' },
+});
+
+function serviceWith(plans: ReturnType<typeof emptyPlan>[], staff: { id: string; name: string }[]) {
+  const prisma = {
+    visitPlan: {
+      findMany: jest.fn(({ where }: { where: { employeeId?: string } }) =>
+        Promise.resolve(where?.employeeId ? plans.filter((p) => p.employeeId === where.employeeId) : plans)),
+      count: jest.fn().mockResolvedValue(1), // everybody has a plan today, so noPlanToday is 0
+    },
+    employee: { findMany: jest.fn().mockResolvedValue(staff) },
+    conversationLog: { groupBy: jest.fn().mockResolvedValue([]) },
+  } as unknown as PrismaService;
+
+  return new VisitService(
+    prisma,
+    { get: (_k: string, d: unknown) => d } as never,
+    null as never,
+    null as never,
+  );
+}
+
+/** A manager: `isSelfScoped` is false, so the staff list is every active field visitor. */
+const MANAGER = { id: 'u-mgr', role: 'manager', employeeId: 'e-mgr' } as unknown as RequestUser;
+const STAFF = [{ id: 'e1', name: 'Nicky' }, { id: 'e2', name: 'Palm' }];
+
+describe('Pending Reports — the figure and its rows', () => {
+  it('CONTROL — the fixture really does contain pending AND complete plans', async () => {
+    // Without this the equality below could hold at 0 = 0 and prove nothing at all.
+    const svc = serviceWith([emptyPlan('p1', 'e1'), fullPlan('p2', 'e1')], STAFF);
+    const rows = await svc.pendingReportsVisible(MANAGER);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.map((r) => r.planId)).not.toContain('p2');
+  });
+
+  it('the card number equals the number of rows behind it', async () => {
+    const plans = [emptyPlan('p1', 'e1'), fullPlan('p2', 'e1'), emptyPlan('p3', 'e2')];
+    const svc = serviceWith(plans, STAFF);
+    const [kpi, rows] = await Promise.all([
+      svc.complianceKpi(MANAGER),
+      svc.pendingReportsVisible(MANAGER),
+    ]);
+    expect(kpi.pendingReports).toBe(rows.length);
+    expect(kpi.pendingReports).toBe(2); // p1 and p3, not p2
+  });
+
+  it('and it still equals it when nothing is pending', async () => {
+    const svc = serviceWith([fullPlan('p2', 'e1')], STAFF);
+    const [kpi, rows] = await Promise.all([
+      svc.complianceKpi(MANAGER),
+      svc.pendingReportsVisible(MANAGER),
+    ]);
+    expect(kpi.pendingReports).toBe(0);
+    expect(rows).toEqual([]);
+  });
+
+  it('every row names the person who owes it, so the list can be acted on', async () => {
+    const svc = serviceWith([emptyPlan('p1', 'e1'), emptyPlan('p3', 'e2')], STAFF);
+    const rows = await svc.pendingReportsVisible(MANAGER);
+    expect(rows.map((r) => r.employeeName).sort()).toEqual(['Nicky', 'Palm']);
+    for (const r of rows) expect(r.missing.length).toBeGreaterThan(0);
+  });
+
+  it('oldest first — the report that has waited longest is the one to chase', async () => {
+    const older = { ...emptyPlan('old', 'e1'), planDate: new Date('2026-11-01T00:00:00.000Z') };
+    const svc = serviceWith([emptyPlan('new', 'e1'), older], STAFF);
+    const rows = await svc.pendingReportsVisible(MANAGER);
+    expect(rows.map((r) => r.planId)).toEqual(['old', 'new']);
+  });
+
+  it('CONTROL — both figures on that card now come from the same staff list', async () => {
+    // The scope fix: `noPlanToday` is counted over exactly the people `pendingReports` is counted
+    // over. Before, one was role-scoped and the other was the whole company.
+    const svc = serviceWith([emptyPlan('p1', 'e1')], STAFF);
+    const employees = (svc as unknown as { prisma: { employee: { findMany: jest.Mock } } }).prisma.employee.findMany;
+    await svc.complianceKpi(MANAGER);
+    expect(employees).toHaveBeenCalled();
+    const wheres = employees.mock.calls.map((c) => JSON.stringify(c[0]?.where));
+    expect(new Set(wheres).size).toBe(1); // one query shape, not two different populations
+  });
+});

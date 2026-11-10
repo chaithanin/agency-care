@@ -446,6 +446,19 @@ export class VisitController {
     return this.service.pendingReportsForUser(user, employeeId);
   }
 
+  /**
+   * The rows behind the "Pending Reports" figure on the Visit Summary dashboard.
+   *
+   * MUST stay above nothing in particular — there is no `:id` route on this controller to be
+   * swallowed by — but it is deliberately a SEPARATE path from `pending-reports` above, which
+   * answers for one employee. This one answers for everybody the caller may see, which is the
+   * set the figure counts. Same function, so the card and this list cannot disagree.
+   */
+  @Get('pending-reports/visible')
+  pendingReportsVisible(@CurrentUser() user: RequestUser) {
+    return this.service.pendingReportsVisible(user);
+  }
+
   // Dry-run ของ notification rules (เฟส 3) — ดูว่าจะแจ้งใครบ้างโดยไม่ส่งจริง
   @Get('compliance-preview')
   @Roles('manager', 'super_admin', 'admin')
