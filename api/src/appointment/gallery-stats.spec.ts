@@ -113,23 +113,44 @@ describe('the Dashboard endpoints', () => {
   // This service now takes the shared "whose work may I see" rule. These specs all act as one
   // person looking at their own data, so the stub resolves every target to the caller - the same
   // answer the real rule gives a plain salesperson. See common/work-visibility.ts.
-  const selfOnlyVisibility = { resolveTarget: async (u: { id: string }) => ({ userId: u.id }) } as never;
+  //
+  // `levelFor` and `teamScope` were added on 2026-11-10 when the Dashboard's Today block started
+  // including ordinary appointments as well as gallery ones. `self` is what the real rule returns
+  // for this staff user, so these specs keep testing the narrowest case.
+  const selfOnlyVisibility = {
+    resolveTarget: async (u: { id: string }) => ({ userId: u.id }),
+    levelFor: async () => 'self',
+    teamScope: async () => null,
+  } as never;
   const svc = (m: any) => new GalleryAppointmentService(m, { log: jest.fn() } as never, { emitChange: jest.fn() } as never, { emit: jest.fn() } as never, selfOnlyVisibility);
 
-  it("today lists every gallery appointment of the day — for everyone, not only one's own", async () => {
+  /**
+   * The intent of this test is unchanged and is the reason it is still here: the Dashboard must
+   * NOT be narrowed to the caller's own gallery appointments. What changed on 2026-11-10 is the
+   * shape — the block used to ask for `meetingMode: { not: null }` at the top level, which is also
+   * why it read (0) for a team that books ordinary appointments. Gallery is now one branch of an
+   * OR, still open to everybody, with the caller's own non-gallery appointments beside it.
+   */
+  it("today still shows every gallery appointment of the day — for everyone, not only one's own", async () => {
     const m = db();
     await svc(m).today(USER);
     const where = m.appointment.findMany.mock.calls[0][0].where;
-    expect(where).toMatchObject({ meetingMode: { not: null }, deletedAt: null });
-    expect(where.OR).toBeUndefined();
+    expect(where).toMatchObject({ deletedAt: null });
+    // The branch that keeps the gallery shared. Losing it would take a view away from every seller.
+    expect(where.OR).toEqual(expect.arrayContaining([{ meetingMode: { not: null } }]));
+    // and the caller's own appointments are what the ladder added, not a replacement
+    expect(JSON.stringify(where.OR)).toContain('u1'); // USER.id — the const is cast to `never` above
     expect(m.appointment.count.mock.calls[0][0].where).toHaveProperty('originalDate'); // moved to another day
   });
 
-  it('stats read only gallery appointments in the period, and leave legacy deals out', async () => {
+  it('stats cover the same set as Today, and leave legacy deals out', async () => {
     const m = db();
     m.appointment.findMany.mockResolvedValue([{ id: 'a1', apptNo: 'APT-1', status: 'checked_in', leadId: 'L1', source: 'agency', directChannel: null, meetingMode: 'marina_office', saleId: 's1', startTime: now, checkInAt: now, postponeCount: 0 }]);
     const r = await svc(m).stats(USER, { from: '2026-09-01', to: '2026-09-22' });
-    expect(m.appointment.findMany.mock.calls[0][0].where).toMatchObject({ meetingMode: { not: null }, deletedAt: null });
+    // Same shape as Today above: the two blocks sit on one page and must count the same thing.
+    expect(m.appointment.findMany.mock.calls[0][0].where).toMatchObject({ deletedAt: null });
+    expect(m.appointment.findMany.mock.calls[0][0].where.OR)
+      .toEqual(expect.arrayContaining([{ meetingMode: { not: null } }]));
     expect(m.booking.findMany.mock.calls[0][0].where).toMatchObject({ leadId: { in: ['L1'] }, deletedAt: null, dataScope: { not: 'legacy' } });
     expect(r).toMatchObject({ from: '2026-09-01', to: '2026-09-22', booked: 1, arrived: 1 });
   });
