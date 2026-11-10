@@ -56,6 +56,7 @@ import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 import CountUp from '../components/ui/CountUp';
 import { Donut } from '../components/ui/chartMotion';
 import { useTheme as useMuiTheme } from '@mui/material/styles';
+import DrillDown from '../components/DrillDown';
 
 const kpiInt = (n: number) => Math.round(n).toLocaleString('en-US');
 
@@ -140,6 +141,7 @@ function MetricCard({
   pct,
   suffix = '',
   compare,
+  to,
 }: {
   label: string;
   actual: number | string;
@@ -148,9 +150,12 @@ function MetricCard({
   suffix?: string;
   /** The same figure in the compared period, and which way is better for it. */
   compare?: { before: number | null | undefined; now: number | null | undefined; good: 'up' | 'down' | 'none'; label: string };
+  /** Where this figure's rows live. Optional — see components/DrillDown.tsx. */
+  to?: string;
 }) {
   const color = pct !== undefined ? progressColor(pct) : undefined;
   return (
+    <DrillDown to={to} label={to ? `Open ${label}` : undefined}>
     <Card variant="outlined" sx={{ height: '100%' }}>
       <CardContent>
         <Typography variant="caption" color="text.secondary" gutterBottom>
@@ -192,6 +197,7 @@ function MetricCard({
         )}
       </CardContent>
     </Card>
+    </DrillDown>
   );
 }
 

@@ -27,6 +27,7 @@ import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { TableSkeleton } from '../components/Skeletons';
 import { exportCsv } from '../utils/csvExport';
 import { businessMonth, businessToday } from '../utils/today';
+import DrillDown from '../components/DrillDown';
 
 interface Category { key: string; label: string }
 
@@ -62,15 +63,18 @@ function Score({ average, count, big = false }: { average: number | null; count:
   );
 }
 
-function Tile({ icon, label, children }: { icon: React.ReactNode; label: string; children: React.ReactNode }) {
+/** `to` optional — a tile with nowhere honest to go keeps its old, unclickable look. */
+function Tile({ icon, label, children, to }: { icon: React.ReactNode; label: string; children: React.ReactNode; to?: string }) {
   return (
-    <Paper sx={{ p: 2, borderRadius: 2, height: '100%' }}>
-      <Stack direction="row" spacing={1} alignItems="center" mb={0.5}>
-        {icon}
-        <Typography variant="caption" color="text.secondary">{label}</Typography>
-      </Stack>
-      {children}
-    </Paper>
+    <DrillDown to={to} label={to ? `Open ${label}` : undefined}>
+      <Paper sx={{ p: 2, borderRadius: 2, height: '100%' }}>
+        <Stack direction="row" spacing={1} alignItems="center" mb={0.5}>
+          {icon}
+          <Typography variant="caption" color="text.secondary">{label}</Typography>
+        </Stack>
+        {children}
+      </Paper>
+    </DrillDown>
   );
 }
 

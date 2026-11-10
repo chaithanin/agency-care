@@ -24,6 +24,7 @@ import { formatDate, formatMoneyShort } from '../utils/format';
 import { businessMonth, businessToday } from '../utils/today';
 import CountUp from '../components/ui/CountUp';
 import { CROSSHAIR, motionProps, usePrefersReducedMotion } from '../components/ui/chartMotion';
+import DrillDown from '../components/DrillDown';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -105,17 +106,20 @@ const STATUS_BG: Record<string, string> = {
  * string, which is why these tiles could never animate: a string cannot be interpolated. `index`
  * is the tile's place in the row, so the seven of them arrive as a run rather than a block.
  */
-function KpiCard({ label, value, sub, format = fmt, index = 0 }: {
-  label: string; value: number; sub?: string; format?: (n: number) => string; index?: number;
+/** `to` optional — a card with nowhere honest to go keeps its old, unclickable look. */
+function KpiCard({ label, value, sub, format = fmt, index = 0, to }: {
+  label: string; value: number; sub?: string; format?: (n: number) => string; index?: number; to?: string;
 }) {
   return (
-    <Paper sx={{ p: 2, textAlign: 'center', borderRadius: 2, height: '100%' }}>
-      <Typography variant="h4" fontWeight={800} color="primary.main">
-        <CountUp value={value} format={format} index={index} />
-      </Typography>
-      <Typography variant="body2" fontWeight={600} mt={0.5}>{label}</Typography>
-      {sub && <Typography variant="caption" color="text.secondary">{sub}</Typography>}
-    </Paper>
+    <DrillDown to={to} label={to ? `Open ${label}` : undefined}>
+      <Paper sx={{ p: 2, textAlign: 'center', borderRadius: 2, height: '100%' }}>
+        <Typography variant="h4" fontWeight={800} color="primary.main">
+          <CountUp value={value} format={format} index={index} />
+        </Typography>
+        <Typography variant="body2" fontWeight={600} mt={0.5}>{label}</Typography>
+        {sub && <Typography variant="caption" color="text.secondary">{sub}</Typography>}
+      </Paper>
+    </DrillDown>
   );
 }
 

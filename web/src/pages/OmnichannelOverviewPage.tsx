@@ -22,6 +22,7 @@ import {
   DATE_PRESETS, OmniData, SERIES, TONE, agoText, fmtDateTime, humanSeconds, isoDaysAgo, isoToday,
 } from '../components/omnichannel/types';
 import { motionProps } from '../components/ui/chartMotion';
+import DrillDown from '../components/DrillDown';
 
 /**
  * Which direction is good news, per headline figure.
@@ -665,11 +666,17 @@ function Section({ title, subtitle, children }: { title: string; subtitle?: stri
   );
 }
 
-function Metric({ label, value, color }: { label: string; value: string; color?: string }) {
+/**
+ * `to` is optional on purpose: a figure with nowhere honest to go renders exactly as before, with
+ * no hover and no pointer. See components/DrillDown.tsx.
+ */
+function Metric({ label, value, color, to }: { label: string; value: string; color?: string; to?: string }) {
   return (
-    <Box>
-      <Typography variant="h6" fontWeight={800} sx={{ color: color ?? 'text.primary' }}>{value}</Typography>
-      <Typography variant="caption" color="text.secondary">{label}</Typography>
-    </Box>
+    <DrillDown to={to} label={to ? `Open ${label}` : undefined}>
+      <Box>
+        <Typography variant="h6" fontWeight={800} sx={{ color: color ?? 'text.primary' }}>{value}</Typography>
+        <Typography variant="caption" color="text.secondary">{label}</Typography>
+      </Box>
+    </DrillDown>
   );
 }
