@@ -57,6 +57,8 @@ export default function VisitSummaryReportPage() {
   const navigate = useNavigate();
   // The rows behind "Pending Reports" — same function the figure is counted from.
   const [pendingOpen, setPendingOpen] = useState(false);
+  const [noPlanOpen, setNoPlanOpen] = useState(false);
+  const [noReportOpen, setNoReportOpen] = useState(false);
   const [emps, setEmps] = useState<EmpOpt[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -117,8 +119,9 @@ export default function VisitSummaryReportPage() {
           <Kpi label="Completed" value={kpi.completed} color="success.main" />
           <Kpi label="Pending Reports" value={kpi.pendingReports} color={kpi.pendingReports ? 'error.main' : 'text.primary'}
             onClick={() => setPendingOpen(true)} />
-          <Kpi label="No Plan Today" value={kpi.noPlanToday} color={kpi.noPlanToday ? 'warning.main' : 'text.primary'} />
-          <Kpi label="Plans w/o Report" value={kpi.plansWithoutReport} color={kpi.plansWithoutReport ? 'warning.main' : 'text.primary'} />
+          <Kpi label="No Plan Today" value={kpi.noPlanToday} color={kpi.noPlanToday ? "warning.main" : "text.primary"}
+            onClick={() => setNoPlanOpen(true)} />
+          <Kpi label="Plans w/o Report" value={kpi.plansWithoutReport} color={kpi.plansWithoutReport ? "warning.main" : "text.primary"} onClick={() => setNoReportOpen(true)} />
           <Kpi label="Report Completion" value={`${kpi.reportCompletionPct}%`} color="primary.main" />
         </Box>
       )}
@@ -189,12 +192,58 @@ export default function VisitSummaryReportPage() {
         </>
       )}
 
-      {/* The rows behind the "Pending Reports" figure. Opened by that figure and counted from the
-          same endpoint, so the number in its title always equals the number on the card. */}
-      <PendingReportsDialog
+      {/* The rows behind each figure. Each is counted from the endpoint it opens, so the number
+          in the dialog title always equals the number on the card that opened it. */}
+      <FigureRowsDialog<PendingRow>
         open={pendingOpen}
         onClose={() => setPendingOpen(false)}
-        onPick={(planId) => { setPendingOpen(false); navigate(`/visits/${planId}`); }}
+        title="Pending reports"
+        what="the pending reports"
+        endpoint="/visits/pending-reports/visible"
+        empty={{ title: 'Nothing pending', message: 'Every visit that has been checked into has its report filled in.' }}
+        head={<><TableCell>Date</TableCell><TableCell>Salesperson</TableCell><TableCell>Agency</TableCell><TableCell>Still missing</TableCell></>}
+        row={(r) => (
+          <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
+            onClick={() => { setPendingOpen(false); navigate(`/visits/${r.planId}`); }}>
+            <TableCell>{formatDate(r.planDate)}</TableCell>
+            <TableCell>{r.employeeName}</TableCell>
+            <TableCell>{r.agency}</TableCell>
+            <TableCell>{r.missing.join(', ')}</TableCell>
+          </TableRow>
+        )}
+      />
+
+      <FigureRowsDialog<NoPlanRow>
+        open={noPlanOpen}
+        onClose={() => setNoPlanOpen(false)}
+        title="No plan today"
+        what="the people with no plan"
+        endpoint="/visits/no-plan-today/visible"
+        empty={{ title: 'Everybody has a plan', message: 'Every active field visitor has at least one plan for today.' }}
+        head={<><TableCell>Salesperson</TableCell></>}
+        row={(r) => (
+          <TableRow key={r.employeeId} hover>
+            <TableCell>{r.employeeName}</TableCell>
+          </TableRow>
+        )}
+      />
+
+      <FigureRowsDialog<NoReportRow>
+        open={noReportOpen}
+        onClose={() => setNoReportOpen(false)}
+        title="Plans without a report"
+        what="today's unfinished reports"
+        endpoint="/visits/plans-without-report/visible"
+        empty={{ title: 'All reported', message: "Every visit checked into today has its report finished." }}
+        head={<><TableCell>Salesperson</TableCell><TableCell>Agency</TableCell><TableCell>Still missing</TableCell></>}
+        row={(r) => (
+          <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
+            onClick={() => { setNoReportOpen(false); navigate(`/visits/${r.planId}`); }}>
+            <TableCell>{r.employeeName}</TableCell>
+            <TableCell>{r.agency}</TableCell>
+            <TableCell>{r.missing.join(', ')}</TableCell>
+          </TableRow>
+        )}
       />
 
       {/* Off-screen full-column table used only for PDF export — every field, full wrapped text */}
@@ -280,43 +329,50 @@ interface PendingRow {
  * this, the figure was a loop that summed the rows and threw them away, so any list would have
  * been a second query and the two could drift apart with nobody able to say which was right.
  */
-function PendingReportsDialog({ open, onClose, onPick }: {
-  open: boolean; onClose: () => void; onPick: (planId: string) => void;
+interface NoPlanRow { employeeId: string; employeeName: string }
+interface NoReportRow { planId: string; agency: string; employeeName: string; missing: string[] }
+
+/**
+ * The rows behind one figure on this card.
+ *
+ * ONE dialog for both figures rather than one each. Two near-identical components is how this
+ * codebase ended up with eight stat cards and no way to state a rule about any of them, so the
+ * second use is where the sharing has to happen, not the fifth.
+ *
+ * `endpoint` is the same call the figure is counted from, so the number in the title always
+ * equals the number on the card that opened it — the whole reason these figures could be made
+ * clickable at all.
+ */
+function FigureRowsDialog<T>({ open, title, what, endpoint, empty, head, row, onClose }: {
+  open: boolean; title: string; what: string; endpoint: string;
+  empty: { title: string; message: string };
+  head: React.ReactNode;
+  row: (r: T) => React.ReactNode;
+  onClose: () => void;
 }) {
-  const [rows, setRows] = useState<PendingRow[] | null>(null);
+  const [rows, setRows] = useState<T[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!open) return;
     setRows(null); setErr(null);
-    api.get<PendingRow[]>('/visits/pending-reports/visible')
+    api.get<T[]>(endpoint)
       .then((r) => setRows(r.data))
       .catch((e) => setErr(errMsg(e)));
-  }, [open]);
+  }, [open, endpoint, reload]);
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
-      <DialogTitle>Pending reports{rows ? ` (${rows.length})` : ''}</DialogTitle>
+      <DialogTitle>{title}{rows ? ` (${rows.length})` : ''}</DialogTitle>
       <DialogContent dividers>
-        {err ? <LoadError what="the pending reports" error={err} onRetry={() => setRows(null)} />
+        {err ? <LoadError what={what} error={err} onRetry={() => setReload((n) => n + 1)} />
           : !rows ? <TableSkeleton rows={5} />
-          : rows.length === 0 ? <EmptyState title="Nothing pending" message="Every visit that has been checked into has its report filled in." />
+          : rows.length === 0 ? <EmptyState title={empty.title} message={empty.message} />
           : (
             <Table size="small">
-              <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper' } }}>
-                <TableCell>Date</TableCell><TableCell>Salesperson</TableCell>
-                <TableCell>Agency</TableCell><TableCell>Still missing</TableCell>
-              </TableRow></TableHead>
-              <TableBody>
-                {rows.map((r) => (
-                  <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }} onClick={() => onPick(r.planId)}>
-                    <TableCell>{formatDate(r.planDate)}</TableCell>
-                    <TableCell>{r.employeeName}</TableCell>
-                    <TableCell>{r.agency}</TableCell>
-                    <TableCell>{r.missing.join(', ')}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
+              <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper' } }}>{head}</TableRow></TableHead>
+              <TableBody>{rows.map(row)}</TableBody>
             </Table>
           )}
       </DialogContent>

@@ -873,6 +873,89 @@ export class VisitService {
    * reading 3 opens a list of 7: two computations, no way to tell which is lying. Here the count
    * is `(await pendingReportsVisible(user)).length` and the list is the same array.
    */
+  /**
+   * The field staff with no plan for a day — the rows behind "No Plan Today".
+   *
+   * Same list as the figure, for the same reason as `pendingReportsVisible`: the figure used to be
+   * a counter in a loop that kept nothing, so any list would have been a second query.
+   *
+   * One `groupBy` instead of one `count` per person. The old loop issued a query per salesperson
+   * on every dashboard load; with the staff list growing that is a cost nobody would notice until
+   * it was large, and the answer is the same either way.
+   */
+  /**
+   * One day's plans, split the way the compliance card reads them — the single place that decides
+   * what "the report is finished" means for those figures.
+   *
+   * `complianceKpi` and the "Plans w/o Report" list both go through here, so the figure and the
+   * rows behind it cannot drift: same where-clause, same predicate, one definition.
+   *
+   * ⚠ This is NOT the same rule as `pendingReports()` further down, and the difference is real:
+   * that one also flags a missing `conversation`, this one does not. A plan with a summary, a next
+   * action and an outcome but no conversation therefore counts as COMPLETE here and PENDING there
+   * — two figures on the same card row disagreeing about one plan. Left alone deliberately rather
+   * than quietly unified: the two serve different jobs (today's compliance vs a rolling backlog)
+   * and picking one would move numbers the owner reads. Flagged for a decision.
+   */
+  private async todayVisitBreakdown(user: RequestUser, planDate: Date) {
+    const roleFilter = await this.buildRoleFilter(user);
+    const plans = await this.prisma.visitPlan.findMany({
+      where: { ...roleFilter, planDate },
+      include: {
+        report: { select: { summary: true, conversation: true } },
+        checkin: { select: { latitude: true, photos: { select: { id: true } } } },
+        workPhotos: { select: { id: true } },
+        agency: { select: { name: true } },
+        employee: { select: { name: true } },
+      },
+    });
+    const visited = plans.filter((p) => p.checkin);
+    const isComplete = (p: (typeof plans)[number]) =>
+      // Photo/GPS ไม่บังคับแล้ว — นับครบเมื่อมีเนื้อหา report
+      // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for the
+      // guided templates; not required here.
+      !!p.report?.summary?.trim() && !!p.nextActionType
+      && (['routine_visit', 'call_appointment'].includes(templateFor(p)) || !!p.outcome);
+    return { plans, visited, incomplete: visited.filter((p) => !isComplete(p)) };
+  }
+
+  /**
+   * The rows behind "Plans w/o Report": today's visits that were checked into and whose report is
+   * still unfinished. Counted and listed from {@link todayVisitBreakdown}, so they are one number.
+   */
+  async plansWithoutReportVisible(user: RequestUser, date?: string) {
+    const day = date ? new Date(date) : new Date();
+    const planDate = new Date(day.toISOString().slice(0, 10));
+    const { incomplete } = await this.todayVisitBreakdown(user, planDate);
+    return incomplete.map((p) => ({
+      planId: p.id,
+      agency: p.agency?.name ?? '—',
+      employeeName: (p.employee as { name?: string } | null)?.name ?? '—',
+      missing: [
+        !p.report?.summary?.trim() ? 'Meeting Summary' : null,
+        !p.nextActionType ? 'Next Action' : null,
+        !['routine_visit', 'call_appointment'].includes(templateFor(p)) && !p.outcome ? 'Result' : null,
+      ].filter(Boolean) as string[],
+    }));
+  }
+
+  async noPlanTodayVisible(user: RequestUser, date?: string) {
+    const staff = await this.visibleFieldStaff(user);
+    if (!staff.length) return [];
+    const day = date ? new Date(date) : new Date();
+    const planDate = new Date(day.toISOString().slice(0, 10));
+    const withPlan = await this.prisma.visitPlan.groupBy({
+      by: ['employeeId'],
+      where: { planDate, employeeId: { in: staff.map((s) => s.id) } },
+      _count: { _all: true },
+    });
+    const has = new Set(withPlan.map((g) => g.employeeId));
+    return staff
+      .filter((s) => !has.has(s.id))
+      .map((s) => ({ employeeId: s.id, employeeName: s.name }))
+      .sort((a, b) => a.employeeName.localeCompare(b.employeeName));
+  }
+
   async pendingReportsVisible(user: RequestUser) {
     const staff = await this.visibleFieldStaff(user);
     const out: Array<{ employeeId: string; employeeName: string; planId: string; agency: string; planDate: Date; missing: string[] }> = [];
@@ -934,25 +1017,16 @@ export class VisitService {
 
   /** Dashboard KPI (เฟส 4) — Planned vs Completed, Pending Reports, No Plan, Completion % */
   async complianceKpi(user: RequestUser, date?: string) {
-    const roleFilter = await this.buildRoleFilter(user);
+    // The role filter moved into todayVisitBreakdown with the fetch it belongs to. Left here it
+    // was dead — a value nobody read that still issued its own employee lookup on every call.
     const day = date ? new Date(date) : new Date();
     const planDate = new Date(day.toISOString().slice(0, 10));
 
-    const todayPlans = await this.prisma.visitPlan.findMany({
-      where: { ...roleFilter, planDate },
-      include: {
-        report: { select: { summary: true, conversation: true } },
-        checkin: { select: { latitude: true, photos: { select: { id: true } } } },
-        workPhotos: { select: { id: true } },
-      },
-    });
-    const visited = todayPlans.filter((p) => p.checkin);
-    const isComplete = (p: (typeof todayPlans)[number]) =>
-      // Photo/GPS ไม่บังคับแล้ว — นับครบเมื่อมีเนื้อหา report
-      // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for the guided templates; not required here.
-      !!p.report?.summary?.trim() && !!p.nextActionType && (['routine_visit', 'call_appointment'].includes(templateFor(p)) || !!p.outcome);
-    const completed = visited.filter(isComplete).length;
-    const plansWithoutReport = visited.length - completed;
+    // One breakdown, shared with the "Plans w/o Report" list so the figure and its rows are the
+    // same computation — see todayVisitBreakdown().
+    const { plans: todayPlans, visited, incomplete } = await this.todayVisitBreakdown(user, planDate);
+    const plansWithoutReport = incomplete.length;
+    const completed = visited.length - plansWithoutReport;
 
     // สรุปข้ามทีม: ใครยังไม่มีแผน / มี report ค้าง
     /**
@@ -967,14 +1041,12 @@ export class VisitService {
      * Narrowing is the safe direction: a manager, admin or closer sees exactly what they saw
      * before, and a self-scoped account now sees its own figure instead of the company's.
      */
-    const sales = await this.visibleFieldStaff(user);
-    const pendingRows = await this.pendingReportsVisible(user);
-    let noPlan = 0;
-    for (const s of sales) {
-      const has = await this.prisma.visitPlan.count({ where: { employeeId: s.id, planDate } });
-      if (!has) noPlan++;
-    }
+    const [pendingRows, noPlanRows] = await Promise.all([
+      this.pendingReportsVisible(user),
+      this.noPlanTodayVisible(user, planDate.toISOString().slice(0, 10)),
+    ]);
     const pendingTotal = pendingRows.length;
+    const noPlan = noPlanRows.length;
 
     return {
       date: planDate.toISOString().slice(0, 10),
