@@ -168,15 +168,34 @@ export default function DashboardAppointments({ search = '' }: { search?: string
             is two different things and which no list could then open honestly.
           */}
           <Typography variant="subtitle1" fontWeight={700}>Today</Typography>
-          <Box flex={1} />
-          <Button size="small" component={Link} to="/appointments?view=list">All appointments</Button>
-          {canWrite && <Button size="small" variant="contained" startIcon={<Add />} onClick={() => setBooking(true)}>New appointment</Button>}
         </Stack>
 
-        <Stack direction="row" alignItems="center" gap={1} mb={1}>
+        {/*
+          VISITS FIRST (owner, 2026-11-10).
+
+          The appointments half used to open this card and the owner reported it as "no rows" twice.
+          It was not a fault: measured over thirty days this company books THREE appointments, so on
+          roughly twenty-seven days in thirty that half reads (0) and the 0 is correct. Their daily
+          work is visit plans, which is what the block below the fold was holding.
+
+          So the first thing on the card is now the half that has the day's work in it, and the
+          appointments half keeps its place underneath — honest either way, but no longer opening
+          with a correct zero that reads as a broken page.
+        */}
+        <DashboardTodayVisits search={search} />
+
+        <Divider sx={{ my: 2 }} />
+
+        <Stack direction="row" alignItems="center" gap={1} mb={1} flexWrap="wrap">
           <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>
             APPOINTMENTS ({items.length})
           </Typography>
+          {/* These two act on appointments only, so they travel with that half rather than sitting
+              in the card header, where they would now hang above the visits block and read as
+              controls for it. */}
+          <Box flex={1} />
+          <Button size="small" component={Link} to="/appointments?view=list">All appointments</Button>
+          {canWrite && <Button size="small" variant="contained" startIcon={<Add />} onClick={() => setBooking(true)}>New appointment</Button>}
         </Stack>
 
         {todayErr ? <LoadError compact what="today's appointments" error={todayErr} onRetry={loadToday} />
@@ -251,10 +270,6 @@ export default function DashboardAppointments({ search = '' }: { search?: string
             </>
           )}
 
-        {/* The other half of "today". Its own fetch, its own figures, its own count — see the
-            heading comment above and the note at the top of `api/todayVisits.ts`. */}
-        <Divider sx={{ my: 2 }} />
-        <DashboardTodayVisits search={search} />
       </Paper>
 
       {/* ── Period ── */}

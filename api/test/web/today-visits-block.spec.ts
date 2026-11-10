@@ -164,6 +164,28 @@ describe('Dashboard → Today → the visits block', () => {
       expect(src).toContain('<DashboardTodayVisits');
     });
 
+    it('VISITS comes FIRST, above the appointments half (owner, 2026-11-10)', () => {
+      // Measured over thirty days this company books THREE appointments, so that half reads (0)
+      // on about twenty-seven days in thirty — correctly. Opening the card with a correct zero
+      // is what made it get reported as "no rows" twice. The day's actual work goes first.
+      const src = strip(readFileSync(CARD, 'utf8'));
+      const visits = src.indexOf('<DashboardTodayVisits');
+      const appts = src.indexOf('APPOINTMENTS ({items.length})');
+      expect(visits).toBeGreaterThan(-1);
+      expect(appts).toBeGreaterThan(-1);
+      expect(visits).toBeLessThan(appts);
+    });
+
+    it('and the appointment-only buttons travel with the appointments half', () => {
+      // Left in the card header they would hang above the visits block and read as controls for
+      // it — "New appointment" over a list of visit plans.
+      const src = strip(readFileSync(CARD, 'utf8'));
+      const appts = src.indexOf('APPOINTMENTS ({items.length})');
+      for (const btn of ['All appointments', 'New appointment']) {
+        expect(src.indexOf(btn)).toBeGreaterThan(appts);
+      }
+    });
+
     it('each half still carries its own count, so neither number means two entities', () => {
       const src = strip(readFileSync(CARD, 'utf8'));
       expect(src).toContain('APPOINTMENTS ({items.length})');
