@@ -727,7 +727,11 @@ export class HomeService {
             Type: vp.actionType ?? '—',
             ...(vp.note ? { Note: vp.note } : {}),
           };
-          link = '/plans';
+          // The plan itself, not the list it lives in (owner, 2026-11-10: "เมื่อคลิก open แล้ว
+          // ให้ไปรายการนั้นเลย ไม่เข้าไปที่หน้ารวม"). `/plans` is worse than it looks: it opens
+          // on its own range of today MINUS TWO DAYS, so a plan from last week was not merely
+          // unhighlighted, it was not on the page at all.
+          link = `/visits/${a.entityId}`;
         }
       } else if (a.entity === 'agency' && a.entityId) {
         const ag = await this.prisma.agency.findUnique({
@@ -735,7 +739,9 @@ export class HomeService {
         }).catch(() => null);
         if (ag) {
           context = { Agency: ag.name, Code: ag.code, Phone: ag.phone ?? '—', Zone: ag.zone ?? '—' };
-          link = `/agencies?search=${encodeURIComponent(ag.name)}`;
+          // By id, not by name search. Two agencies can share a name, and a search lands on a
+          // filtered list that still has to be read and clicked.
+          link = `/agencies/${a.entityId}`;
         }
       } else if (meta.agencyName || meta.customerName) {
         context = { Name: meta.agencyName ?? meta.customerName };
@@ -764,7 +770,7 @@ export class HomeService {
           select: { title: true, description: true, status: true, dueDate: true, createdAt: true,
             agency: { select: { name: true } }, assignedTo: { select: { name: true } } },
         });
-        return t && { kind: 'task', title: t.title, occurredAt: t.createdAt, link: '/tasks',
+        return t && { kind: 'task', title: t.title, occurredAt: t.createdAt, link: `/management/tasks/${id}`,
           context: { Status: t.status ?? '—', Due: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : '—',
             Agency: t.agency?.name ?? '—', 'Assigned to': t.assignedTo?.name ?? '—',
             ...(t.description ? { Details: t.description } : {}) } };
@@ -773,7 +779,7 @@ export class HomeService {
         const n = await this.prisma.announcement.findUnique({
           where: { id }, select: { title: true, summary: true, content: true, createdAt: true, priority: true },
         });
-        return n && { kind: 'announcement', title: n.title, occurredAt: n.createdAt, link: '/news',
+        return n && { kind: 'announcement', title: n.title, occurredAt: n.createdAt, link: `/news?id=${id}`,
           context: { Priority: n.priority ?? '—', ...((n.summary || n.content) ? { Message: (n.summary || n.content) as string } : {}) } };
       },
       ov: async () => {
@@ -798,7 +804,7 @@ export class HomeService {
           actor: ovSale?.name,
           actorPhoto: ovSale?.photoUrl ?? null,
           occurredAt: o.visitAt,
-          link: '/office-visits',
+          link: `/office-visits?open=${id}`,
           context: {
             ...(o.visitNo ? { 'Visit no.': o.visitNo } : {}),
             Customer: o.customerName ?? '—',
@@ -826,7 +832,7 @@ export class HomeService {
             withinRadius: true, gpsStatus: true, isMockGps: true,
             contactName: true, contactPosition: true, contactPhone: true,
             employee: { select: { name: true, user: { select: { photoUrl: true } } } },
-            visitPlan: { select: { planDate: true, status: true, actionType: true,
+            visitPlan: { select: { id: true, planDate: true, status: true, actionType: true,
               agency: { select: { name: true, code: true } } } },
             photos: { select: { url: true }, orderBy: { takenAt: 'asc' } } },
         });
@@ -838,7 +844,7 @@ export class HomeService {
           actor: c.employee?.name,
           actorPhoto: c.employee?.user?.photoUrl ?? null,
           occurredAt: c.checkinAt,
-          link: '/plans',
+          link: c.visitPlan?.id ? `/visits/${c.visitPlan.id}` : '/plans',
           context: {
             Agency: c.visitPlan?.agency?.name ?? '—',
             ...(c.visitPlan?.agency?.code ? { 'Agency code': c.visitPlan.agency.code } : {}),
@@ -862,7 +868,7 @@ export class HomeService {
           select: { createdAt: true, summary: true, conversation: true, problems: true, actionPlan: true,
             recipientName: true, interestLevel: true, newLeads: true, nextVisitDate: true,
             purposes: true, visitType: true,
-            visitPlan: { select: { planDate: true, status: true, workflowTemplate: true, actionType: true,
+            visitPlan: { select: { id: true, planDate: true, status: true, workflowTemplate: true, actionType: true,
               agency: { select: { name: true, code: true } },
               employee: { select: { name: true, user: { select: { photoUrl: true } } } } } } },
         });
@@ -874,7 +880,7 @@ export class HomeService {
           actor: r.visitPlan?.employee?.name,
           actorPhoto: r.visitPlan?.employee?.user?.photoUrl ?? null,
           occurredAt: r.createdAt,
-          link: '/plans',
+          link: r.visitPlan?.id ? `/visits/${r.visitPlan.id}` : '/plans',
           context: {
             Agency: r.visitPlan?.agency?.name ?? '—',
             ...(r.visitPlan?.agency?.code ? { 'Agency code': r.visitPlan.agency.code } : {}),
@@ -920,7 +926,7 @@ export class HomeService {
           actor: bkSale?.name,
           actorPhoto: bkSale?.photoUrl ?? null,
           occurredAt: b.createdAt,
-          link: '/deals',
+          link: `/deals?open=${id}`,
           context: {
             ...(b.bookingNo ? { 'Booking no.': b.bookingNo } : {}),
             ...(b.dealName ? { Deal: b.dealName } : {}),
@@ -963,6 +969,9 @@ export class HomeService {
           kind: 'deposit',
           title: `Deposit · ${d.depositStatus}`,
           occurredAt: d.createdAt,
+          // The only one still pointing at a list, and deliberately: `DepositTrackingPage` has
+          // no detail route and reads no `?open=`, so there is nothing to link to. Inventing a
+          // URL that the page ignores would look fixed and behave exactly as it does now.
           link: '/deposits',
           context: {
             Agency: d.lead?.agencyName ?? '—',
