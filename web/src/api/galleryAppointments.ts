@@ -1,4 +1,5 @@
 import { api } from './client';
+import { meetingTypeColor, meetingTypeLabel } from './appointmentKinds';
 
 // Gallery Appointments — bookings for an Agency or a Direct Customer to meet us at Marina Office, in
 // an Online Meeting, or on a Project Visit. The keys match the API (api/src/appointment/gallery.rules.ts)
@@ -17,6 +18,21 @@ export function meetingModeLabel(m?: string | null): string {
 }
 export function meetingModeColor(m?: string | null): string {
   return MEETING_MODES.find((x) => x.key === m)?.color ?? '#2563EB';
+}
+
+/**
+ * The kind chip for a list that shows BOTH kinds of appointment — My Day and the Dashboard's Today
+ * card, since `myDay()` and `today()` stopped filtering on `meetingMode`.
+ *
+ * `meetingModeLabel(null)` is '' by design (it is asked for a gallery mode and there is none), so a
+ * list that calls it for every row prints a coloured chip with no word in it on the old-form rows.
+ * These two put the old form's own description there instead.
+ */
+export function apptKindLabel(a: { meetingMode?: string | null; meetingType?: string | null }): string {
+  return a.meetingMode ? meetingModeLabel(a.meetingMode) : meetingTypeLabel(a.meetingType);
+}
+export function apptKindColor(a: { meetingMode?: string | null; meetingType?: string | null }): string {
+  return a.meetingMode ? meetingModeColor(a.meetingMode) : meetingTypeColor(a.meetingType);
 }
 
 /** "Agency" or "Direct · Online · Facebook" — who is coming, in one line. */
@@ -46,6 +62,14 @@ export const ARRIVAL_LABEL: Record<string, string> = {
   online_meeting: 'Meeting started',
   project_visit: 'Visit started',
 };
+/**
+ * What the Arrived button says for this row. Only ever shown where `canArriveNow` already said yes,
+ * which means `meetingMode` is set — but the lists hold old-form rows too, so it is asked safely
+ * rather than indexed with a value that can be null.
+ */
+export function arrivalLabel(a: { meetingMode?: string | null }): string {
+  return (a.meetingMode ? ARRIVAL_LABEL[a.meetingMode] : undefined) ?? 'Customer arrived';
+}
 
 export interface GalleryAppointment {
   id: string;
@@ -54,7 +78,15 @@ export interface GalleryAppointment {
   arrivedAt: string | null;
   /** The office visit "Arrived" created — its report is completed on My Day. */
   visit: { id: string; visitNo: string; reportDone: boolean; undoable: boolean } | null;
-  meetingMode: MeetingMode;
+  /**
+   * NULL for an appointment from the old U/V/C/B form. The lists that show both kinds (My Day, the
+   * Dashboard's Today card) receive those rows, so this is nullable on purpose — widening it is
+   * what makes TypeScript point at every place that assumed a gallery row.
+   */
+  meetingMode: MeetingMode | null;
+  /** The old form's own description of the row, used for its chip when meetingMode is null. */
+  apptType: string;
+  meetingType: string;
   source: 'agency' | 'direct';
   directChannel: 'online' | 'call' | null;
   onlineChannel: string | null;
@@ -168,8 +200,17 @@ export interface GalleryStats {
 }
 
 /** Arrival can be recorded on the appointment's own day, while it is still open. */
-export function canArriveNow(a: Pick<GalleryAppointment, 'status' | 'apptDate'>): boolean {
-  return ['pending', 'confirmed'].includes(a.status) && a.apptDate === bkkDate();
+/**
+ * Whether the Arrived button may be offered at all.
+ *
+ * `meetingMode` is part of the gate, not just the status and the date: arriving posts to
+ * /gallery-appointments/:id/arrive, which refuses an appointment from the old U/V/C/B form with
+ * "This is an appointment from the old form. Open it from the Appointments page." Those rows reach
+ * these lists now — the Dashboard's Today card since #315, My Day since this change — so a gate on
+ * status alone would offer a button whose only possible outcome is that error.
+ */
+export function canArriveNow(a: Pick<GalleryAppointment, 'status' | 'apptDate' | 'meetingMode'>): boolean {
+  return !!a.meetingMode && ['pending', 'confirmed'].includes(a.status) && a.apptDate === bkkDate();
 }
 
 /** HH:mm, Bangkok wall clock. */

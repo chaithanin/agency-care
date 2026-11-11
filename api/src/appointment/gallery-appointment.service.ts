@@ -495,8 +495,23 @@ export class GalleryAppointmentService {
   }
 
   /**
-   * My Day — today's gallery appointments (Bangkok) for one person: the ones they booked or work on.
+   * My Day — today's appointments (Bangkok) for one person: the ones they booked or work on.
    * Cancelled appointments are left out. A manager may look at someone else's (?saleId=).
+   *
+   * ── Why this is not `meetingMode: { not: null }` (owner, 2026-11-11) ──────
+   *
+   * It was, and that made the heading a false statement. "Today's Appointments (0)" sat above an
+   * empty state reading "Appointments you booked or are assigned to show here on their day" while
+   * the person had appointments booked for that day — they were simply from the old U/V/C/B form,
+   * which has no meeting mode and so could never appear. Exactly the bug the Dashboard card had
+   * before #315, one page over.
+   *
+   * This only ever widens the PERSON's own day: the OR below is unchanged, so nobody sees anybody
+   * else's appointments who could not already. What it does change is that rows with no meeting
+   * mode now reach the list, and every gallery action refuses those — see `canArriveNow` and
+   * `isGalleryAppointment` in web/src/api/galleryAppointments.ts, which keep the Arrived button and
+   * the gallery dialog off them. The view carries `apptType`/`meetingType` so the row can say what
+   * kind it is instead of showing an empty chip.
    */
   async myDay(user: RequestUser, saleId?: string) {
     assertInternal(user, 'Appointments');
@@ -507,7 +522,6 @@ export class GalleryAppointmentService {
     const today = bangkokDate();
     const rows = await this.prisma.appointment.findMany({
       where: {
-        meetingMode: { not: null },
         deletedAt: null,
         status: { not: 'cancelled' },
         apptDate: { gte: new Date(`${today}T00:00:00.000Z`), lte: new Date(`${today}T23:59:59.999Z`) },
@@ -797,6 +811,11 @@ export class GalleryAppointmentService {
           })()
         : null,
       meetingMode: r.meetingMode,
+      // Both carried for the rows with NO meeting mode: an appointment from the old U/V/C/B form
+      // reaches My Day now, and `meetingModeLabel(null)` is the empty string — a coloured chip with
+      // no word in it. These two are what that row is labelled by instead.
+      apptType: r.apptType,
+      meetingType: r.meetingType,
       source: r.source,
       directChannel: r.directChannel,
       onlineChannel: r.onlineChannel,

@@ -8,7 +8,7 @@ import { api, errMsg } from '../api/client';
 import { PURPOSES } from '../api/officeVisits';
 import { channelLabel } from '../constants/channels';
 import {
-  ARRIVAL_LABEL, GalleryAppointment, GalleryEvent, bkkDate, bkkTime, canArriveNow, galleryApi, meetingModeColor,
+  GalleryAppointment, GalleryEvent, arrivalLabel, bkkDate, bkkTime, canArriveNow, galleryApi, meetingModeColor,
   meetingModeLabel, sourceLabel,
 } from '../api/galleryAppointments';
 import GalleryArrivalDialog from './GalleryArrivalDialog';
@@ -52,7 +52,11 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 export function GalleryStatusChip({ status }: { status: string }) {
-  const s = GALLERY_STATUS[status] ?? { label: status, color: '#6B7280', bg: '#F9FAFB' };
+  // The fallback used to print the raw key. It is reached by the statuses only the old U/V/C/B form
+  // sets (waiting_confirmation, rescheduled), and those rows are now listed on My Day and the
+  // Dashboard — so an unknown key is written out as words rather than as `waiting_confirmation`.
+  const s = GALLERY_STATUS[status]
+    ?? { label: status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), color: '#6B7280', bg: '#F9FAFB' };
   return <Chip size="small" label={s.label} sx={{ bgcolor: s.bg, color: s.color, fontWeight: 600, border: `1px solid ${s.color}40` }} />;
 }
 
@@ -139,7 +143,7 @@ export default function GalleryAppointmentDetail({
 
               {a.visit && (
                 <Alert severity="success" sx={{ py: 0.5 }}>
-                  <strong>{ARRIVAL_LABEL[a.meetingMode] ?? 'Arrived'}</strong>{a.arrivedAt ? ` at ${bkkTime(a.arrivedAt)}` : ''} · office visit {a.visit.visitNo} ·{' '}
+                  <strong>{arrivalLabel(a)}</strong>{a.arrivedAt ? ` at ${bkkTime(a.arrivedAt)}` : ''} · office visit {a.visit.visitNo} ·{' '}
                   {a.visit.reportDone ? 'report completed' : 'report waiting on My Day'}
                 </Alert>
               )}
@@ -193,7 +197,7 @@ export default function GalleryAppointmentDetail({
           <DialogActions sx={{ flexWrap: 'wrap', gap: 0.5, px: 2, py: 1.5 }}>
             {canArriveNow(a) && (
               <Button size="small" variant="contained" color="success" onClick={() => setArriveOpen(true)} disabled={busy}>
-                {ARRIVAL_LABEL[a.meetingMode] ?? 'Customer arrived'}
+                {arrivalLabel(a)}
               </Button>
             )}
             <Button size="small" startIcon={<Edit />} onClick={() => setEditOpen(true)} disabled={busy}>Edit</Button>

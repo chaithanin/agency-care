@@ -60,7 +60,9 @@ function fromAppointment(a: GalleryAppointment): Form {
     onlineChannelOther: oc && !ONLINE_CHANNEL_KEYS.has(oc) ? oc : '',
     lead: a.lead ? { id: a.lead.id, name: a.lead.name ?? a.customerName ?? 'Lead' } : null,
     customerName: a.customerName ?? '', customerKind: a.customerKind ?? '',
-    meetingMode: a.meetingMode, projectIds: a.projects.map((p) => p.id), purposes: a.purposes,
+    // '' is this form's "nothing chosen"; a row with no meeting mode is not editable here anyway
+    // (galleryApi.get refuses it), so the empty option is the honest mapping rather than a cast.
+    meetingMode: a.meetingMode ?? '', projectIds: a.projects.map((p) => p.id), purposes: a.purposes,
     apptDate: a.apptDate, startTime: bkkTime(a.startTime), endTime: bkkTime(a.endTime),
     saleId: a.sale?.id ?? '', closerId: a.closer?.id ?? '', coSaleIds: a.coSales.map((c) => c.id), notes: a.notes ?? '',
   };
