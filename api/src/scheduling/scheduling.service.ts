@@ -5,7 +5,13 @@ import { Cron } from '@nestjs/schedule';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseDayUTC, requireDayUTC } from '../common/day-range';
-import { businessDay } from '../common/day-range';
+import { businessDay, businessDayStart, businessInstantRange } from '../common/day-range';
+
+/** The same days as the instants they span in Bangkok, named so `ym()` can spread them. */
+const instants = (gte: Date, lt: Date) => {
+  const r = businessInstantRange({ gte, lt });
+  return { instantGte: r.gte, instantLt: r.lt };
+};
 import { CatchCron } from '../common/catch-cron';
 import { WorkVisibilityService } from '../common/work-visibility';
 import {
@@ -52,6 +58,23 @@ export class SchedulingService {
    * boxes on Seller Performance were on screen but never reached here, so the figures never moved).
    * `y`/`m` still come back because the monthly TARGETS are stored per month: a custom range takes
    * the targets of the month it starts in, which is the only month it can mean.
+   *
+   * TWO pairs come back, and picking the wrong one is the bug this shape exists to prevent
+   * (owner, 2026-11-11):
+   *
+   *   `gte`/`lt`                 UTC midnights — for DATE-ONLY columns (`planDate`, `dueDate`,
+   *                              `apptDate`, `workCalendar.date`). Those are stored at UTC midnight
+   *                              with no instant attached, so the thing to compare them with is the
+   *                              date itself. Most callers here want this and were already right.
+   *   `instantGte`/`instantLt`   the real instants the same days span in Bangkok — for TIMESTAMP
+   *                              columns (`createdAt`, `visitAt`, `updatedAt`). `newAgencyStatus`
+   *                              was bounding `agency.createdAt` with the date-only pair, so an
+   *                              agency added between 00:00 and 07:00 Bangkok counted towards the
+   *                              PREVIOUS month — seven hours of every day filed under the wrong
+   *                              month, silently, in a figure measured against a target.
+   *
+   * See `businessDay()` in common/day-range.ts, which draws the same distinction for today and
+   * explains why using one for the other is invisible rather than loud.
    */
   private ym(year?: number, month?: number, from?: string, to?: string) {
 
@@ -59,14 +82,14 @@ export class SchedulingService {
     const t = parseDayUTC(to);
     if (f && t && t >= f) {
       const lt = new Date(t.getTime() + 86400000); // `to` is inclusive
-      return { y: f.getUTCFullYear(), m: f.getUTCMonth() + 1, gte: f, lt };
+      return { y: f.getUTCFullYear(), m: f.getUTCMonth() + 1, gte: f, lt, ...instants(f, lt) };
     }
     const n = new Date();
     const y = year ?? n.getUTCFullYear();
     const m = month ?? n.getUTCMonth() + 1;
     const gte = new Date(Date.UTC(y, m - 1, 1));
     const lt = new Date(Date.UTC(y, m, 1));
-    return { y, m, gte, lt };
+    return { y, m, gte, lt, ...instants(gte, lt) };
   }
 
   // ===== กฎ 9 + 6: Team Dashboard =====
@@ -166,14 +189,19 @@ export class SchedulingService {
 
   // ===== กฎ 5: เซลส์เพิ่ม agency ใหม่ครบเป้าไหม =====
   async newAgencyStatus(year?: number, month?: number) {
-    const { y, m, gte, lt } = this.ym(year, month);
+    const { y, m, instantGte, instantLt } = this.ym(year, month);
     const sales = await this.prisma.employee.findMany({
       where: { position: 'sales', isActive: true },
       select: { id: true, name: true, code: true },
     });
     const added = await this.prisma.agency.groupBy({
       by: ['addedById'],
-      where: { createdAt: { gte, lt }, addedById: { not: null } },
+      // `createdAt` is a timestamp, so it takes the INSTANT pair. With the date-only pair an agency
+      // added at 03:00 Bangkok on 1 November carried `created_at = 2026-10-31T20:00Z`, fell below a
+      // `gte: 2026-11-01T00:00Z` bound, and counted towards October — against October's target,
+      // which was already closed. Only the 00:00–07:00 Bangkok window is affected; the rest of the
+      // day lands in the same month either way, which is why this has never looked wrong.
+      where: { createdAt: { gte: instantGte, lt: instantLt }, addedById: { not: null } },
       _count: { _all: true },
     });
     const addedMap = new Map(added.map((a) => [a.addedById!, a._count._all]));
@@ -259,14 +287,32 @@ export class SchedulingService {
     const emp = await this.prisma.employee.findUnique({ where: { userId: effectiveUserId } });
     if (!emp) return { error: 'This account is not linked to an employee' };
     // Date RANGE (From–To). Default = yesterday → tomorrow. A legacy single `date` maps to a 1-day range.
-    const dayUTC = (s?: string) => { const d = new Date(s as string); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); };
+    // `parseDayUTC` rather than `new Date(s)`: the round trip it does is what refuses '2026-02-30',
+    // which plain parsing turns into 2 March and answers a range two days wider than the one asked
+    // for. An unreadable day falls back to the default rather than reaching Prisma as Invalid Date,
+    // which has no exception filter in front of it and surfaces as a bare 500.
+    const dayUTC = (s?: string) => parseDayUTC(s);
     // The centre of the default window is the THAI date, not the UTC one: before 07:00 in Thailand
     // those are different days, and the calendar would open on yesterday.
     const todayUTC = businessDay().dateKey;
     const DAY = 86400000;
-    const rangeFrom = fromStr ? dayUTC(fromStr) : dateStr ? dayUTC(dateStr) : new Date(todayUTC.getTime() - DAY);
-    const rangeToDay = toStr ? dayUTC(toStr) : dateStr ? dayUTC(dateStr) : new Date(todayUTC.getTime() + DAY);
-    const rangeToEnd = new Date(rangeToDay.getTime() + DAY - 1); // end of the "to" day (for datetime columns)
+    const rangeFrom = dayUTC(fromStr) ?? dayUTC(dateStr) ?? new Date(todayUTC.getTime() - DAY);
+    const rangeToDay = dayUTC(toStr) ?? dayUTC(dateStr) ?? new Date(todayUTC.getTime() + DAY);
+    /**
+     * The same two days as INSTANTS, for the timestamp columns below (owner, 2026-11-11).
+     *
+     * This used to be `rangeToDay + DAY - 1`, a 23:59:59.999 UTC boundary, and it was wrong twice
+     * over. It was UTC, so an Office Visit written up at 06:30 Bangkok carried `updated_at` on the
+     * previous UTC day and fell outside the range for the day the person did the work — which is
+     * the exact complaint the comment below this says was fixed on 2026-10-27 ("I filled this in
+     * and it doesn't appear anywhere"). That fix added `updatedAt` as a second way in; it did not
+     * make either of them land on the right day for early-morning work. And `lte: …999` is the
+     * boundary `day-range.ts` warns about: half-open `lt` is the shape that cannot lose anything.
+     */
+    const rangeInstants = {
+      gte: businessDayStart(rangeFrom),
+      lt: businessDayStart(new Date(rangeToDay.getTime() + DAY)),
+    };
     const { y, m, gte, lt } = this.ym();
     const [plansInRange, standby, plan, doneCount, plannedCount, assigned, officeVisitRows] = await Promise.all([
       this.prisma.visitPlan.findMany({
@@ -303,8 +349,8 @@ export class SchedulingService {
               AND: [{
                 OR: [
                   { status: { not: 'completed' } },
-                  { status: 'completed', visitAt: { gte: rangeFrom, lte: rangeToEnd } },
-                  { status: 'completed', updatedAt: { gte: rangeFrom, lte: rangeToEnd } },
+                  { status: 'completed', visitAt: rangeInstants },
+                  { status: 'completed', updatedAt: rangeInstants },
                 ],
               }],
             },
@@ -435,7 +481,7 @@ export class SchedulingService {
 
   // ===== Seller Performance Dashboard (ตาม mockup) =====
   async sellerPerformance(employeeId?: string, year?: number, month?: number, from?: string, to?: string, employeeIds?: string[]) {
-    const { y, m, gte, lt } = this.ym(year, month, from, to);
+    const { y, m, gte, lt, instantGte, instantLt } = this.ym(year, month, from, to);
     const sellers = await this.prisma.employee.findMany({
       where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } },
       select: { id: true, name: true, code: true, position: true, inTraining: true, team: { select: { name: true } }, user: { select: { photoUrl: true } } },
@@ -448,7 +494,9 @@ export class SchedulingService {
     const [doneByEmp, assignByEmp, addedByEmp, plans] = await Promise.all([
       this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { status: 'done', planDate: { gte, lt } }, _count: { _all: true } }),
       this.prisma.agencyAssignment.groupBy({ by: ['employeeId'], where: { isActive: true }, _count: { _all: true } }),
-      this.prisma.agency.groupBy({ by: ['addedById'], where: { createdAt: { gte, lt }, addedById: { not: null } }, _count: { _all: true } }),
+      // Timestamp column → the instant pair, same as `newAgencyStatus`. This is the leaderboard's
+      // "agencies added" figure and the two were counting the same thing over different windows.
+      this.prisma.agency.groupBy({ by: ['addedById'], where: { createdAt: { gte: instantGte, lt: instantLt }, addedById: { not: null } }, _count: { _all: true } }),
       this.prisma.monthlyPlan.findMany({ where: { year: y, month: m } }),
     ]);
     const doneMap = new Map(doneByEmp.map((d) => [d.employeeId, d._count._all]));
