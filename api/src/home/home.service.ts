@@ -7,6 +7,7 @@ import { dayRangeFilter, endOfDayExclusive, parseDayUTC } from '../common/day-ra
 import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rules';
 import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
 import { checkinGpsLabel, officeVisitPurposeLabel, photoUrls } from './feed.rules';
+import { labelFromKey, prettyValue } from './pretty-value';
 import { SELLING_POSITIONS } from '../common/positions';
 import { NotificationService } from '../notification/notification.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -659,20 +660,20 @@ export class HomeService {
   }
 
   // ── รายละเอียดของรายการใน Activity Feed ────────────────────────────────
-  /** ทำค่าให้อ่านออก — ค่าว่าง/วันที่/บูลีน ไม่ควรโชว์ดิบ ๆ */
+  /**
+   * ทำค่าให้อ่านออก — ค่าว่าง/วันที่/บูลีน ไม่ควรโชว์ดิบ ๆ
+   *
+   * Objects and arrays used to end in `JSON.stringify`, which is what put
+   * `{"brochure":false,"contract":true,...}` on screen for a checklist change. See
+   * `pretty-value.ts` for why the formatting lives in its own module and takes no label registry.
+   */
   private pretty(v: unknown): string {
-    if (v === null || v === undefined || v === '') return '—';
-    if (typeof v === 'boolean') return v ? 'Yes' : 'No';
-    if (v instanceof Date) return v.toISOString().slice(0, 16).replace('T', ' ');
-    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) return v.slice(0, 16).replace('T', ' ');
-    if (typeof v === 'object') return JSON.stringify(v);
-    return String(v);
+    return prettyValue(v);
   }
 
   /** แยกชื่อฟิลด์ให้อ่านง่าย: nextActionType → Next action type */
   private fieldLabel(f: string): string {
-    return f.replace(/([A-Z])/g, ' $1').replace(/[_-]+/g, ' ')
-      .replace(/^./, (c) => c.toUpperCase()).trim();
+    return labelFromKey(f);
   }
 
   /**
