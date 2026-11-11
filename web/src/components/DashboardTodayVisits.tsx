@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
   Box, Button, ButtonBase, Chip, LinearProgress, Stack, Table, TableBody, TableCell, TableHead, TableRow, Tooltip,
   Typography,
@@ -9,6 +9,7 @@ import {
   TodayVisitRow, VISIT_TILE_LABEL, VisitTile, hasWriteUp, visitCategoryLabel, visitClock, visitFigures,
   visitTileMatches,
 } from '../api/todayVisits';
+import { visitTileDrillDown } from '../api/planQuery';
 import { businessToday } from '../utils/today';
 import { useRealtime } from '../realtime/realtime';
 import EmptyState from './EmptyState';
@@ -29,14 +30,25 @@ import LoadError from './LoadError';
  * component does no filtering of its own — a second copy of a visibility rule is this codebase's
  * most frequent defect.
  *
- * ── Why the figures filter in place instead of linking out ──────────────────
+ * ── The figures filter in place, and now also open out ─────────────────────
  *
- * The obvious destination for "12 visits today" is `/plans`, and it would be wrong: PlansPage
- * initialises its own date range to today MINUS TWO DAYS and ignores `?from=`/`?to=` entirely, so
- * the link would open roughly three times the rows the figure counted. Rather than ship a figure
- * whose destination disagrees with it, the rows live here, counted from the same array — and each
- * row opens the one plan, which is exact. (PlansPage not reading its dates from the URL is a real
- * gap; it is left alone here because fixing it is a change to another screen.)
+ * They used not to open anywhere. The note here said why: `PlansPage` seeded its range to today
+ * MINUS TWO DAYS and ignored `?from=`/`?to=`, so a link from a one-day figure opened roughly three
+ * times the rows it counted. That gap is closed (owner, 2026-11-11) — `PlansPage` reads the range
+ * from the URL — so the card keeps its in-place filtering AND offers a way out to the full screen.
+ *
+ * Clicking a figure still filters here rather than navigating: that behaviour works and nobody
+ * asked for it to change. The link is additive, one control under the figures.
+ *
+ * ── Not every tile can be linked exactly, and the card says which ──────────
+ *
+ * `/plans` sends ONE status to the server, so only a tile whose bucket is a single status opens on
+ * exactly the rows it counted — `done` today. `toGo` is four statuses, `off` is three, and
+ * `reported` is not a status at all ("completed AND written up"). For those the link opens the
+ * whole day and SAYS SO, in its label and its tooltip. A figure reading 3 that silently opens 12 is
+ * the failure this block refused to ship before; saying it out loud is not the same failure.
+ * `visitTileDrillDown` works this out from `VISIT_TILE_STATUSES`, so widening a bucket makes the
+ * link inexact by itself instead of leaving a stale claim here.
  */
 export default function DashboardTodayVisits({ search = '' }: { search?: string }) {
   const navigate = useNavigate();
@@ -66,6 +78,9 @@ export default function DashboardTodayVisits({ search = '' }: { search?: string 
 
   /** Clicking the active tile again clears it — the same control turns the filter off. */
   const pick = (t: VisitTile) => setTile((cur) => (cur === t ? null : t));
+
+  /** Where "open this on the full screen" goes, and whether it lands on exactly these rows. */
+  const drill = visitTileDrillDown(tile, businessToday());
 
   return (
     <Box>
@@ -99,12 +114,26 @@ export default function DashboardTodayVisits({ search = '' }: { search?: string 
               )}
             </Stack>
 
-            {tile && (
-              <Stack direction="row" alignItems="center" gap={1} mb={1.5} flexWrap="wrap">
-                <Chip size="small" color="primary" label={`Showing: ${VISIT_TILE_LABEL[tile]}`} onDelete={() => setTile(null)} />
-                <Button size="small" onClick={() => setTile(null)}>Show all of today</Button>
-              </Stack>
-            )}
+            <Stack direction="row" alignItems="center" gap={1} mb={1.5} flexWrap="wrap">
+              {tile && (
+                <>
+                  <Chip size="small" color="primary" label={`Showing: ${VISIT_TILE_LABEL[tile]}`} onDelete={() => setTile(null)} />
+                  <Button size="small" onClick={() => setTile(null)}>Show all of today</Button>
+                </>
+              )}
+              {/*
+                The way out to the full screen. `businessToday()` and not the browser's date, for
+                the same reason the fetch above uses it: `planDate` is compared as a Bangkok
+                calendar day, so a UTC "today" sends the link to the wrong day before 07:00 local.
+              */}
+              <Tooltip title={drill.exact
+                ? 'Opens the same rows on Activity Plan'
+                : `Activity Plan filters by one status at a time, and ${VISIT_TILE_LABEL[tile!].toLowerCase()} is not one — the list there opens on the whole day`}>
+                <Button size="small" component={RouterLink} to={drill.href} sx={{ ml: tile ? 0 : 'auto' }}>
+                  {drill.label}
+                </Button>
+              </Tooltip>
+            </Stack>
 
             <Box sx={{ maxHeight: 360, overflow: 'auto' }}>
               <Table size="small" stickyHeader sx={{ minWidth: 640 }}>

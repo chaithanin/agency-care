@@ -9,7 +9,7 @@ import {
 } from '@mui/material';
 import { Download, Phone, SwapHoriz, DeleteOutline } from '@mui/icons-material';
 import AddIcon from '@mui/icons-material/Add';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import SearchIcon from '@mui/icons-material/Search';
@@ -26,6 +26,8 @@ import { useAuth } from '../auth/AuthContext';
 import { openStyledReport, activityReportColumns, ACTIVITY_REPORT_TITLE } from '../utils/saleReports';
 import { ddmmyy } from '../utils/exportName';
 import { businessDaysAgo, businessToday } from '../utils/today';
+import { planQueryFromUrl, planQueryToParams } from '../api/planQuery';
+import { VISIT_STATUS_NAMES } from '../api/todayVisits';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate } from '../utils/format';
 import { confirmAction } from '../components/confirm';
@@ -169,19 +171,31 @@ export default function PlansPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // ─── Filters ─────────────────────────────────────────────────────────────────
-  const [dateFrom, setDateFrom] = useState(defaultFromStr());
+  /**
+   * The filters come from the URL (owner, 2026-11-11), so `/plans?from=…&to=…` opens the days it
+   * names. They used to be seeded from the defaults alone and the query string was ignored, which
+   * is why the Dashboard's visits figures had no destination: a link from a one-day figure landed on
+   * a three-day window. See `api/planQuery.ts` for what a malformed or backwards range does.
+   *
+   * Read ONCE, in the initialiser. Re-reading on every render would fight the sync effect below:
+   * that effect rewrites the URL from the state, so a two-way binding would turn one keystroke into
+   * a loop. The URL is the way in; after that the controls own the values.
+   */
+  const [params, setParams] = useSearchParams();
+  const [q0] = useState(() => planQueryFromUrl(params, { from: defaultFromStr(), to: todayStr() }));
+  const [dateFrom, setDateFrom] = useState(q0.from);
   // Calendar view (owner, stage 2). Starts on the month the date filter starts in, so opening it
   // shows the period already being looked at rather than jumping to today.
   const navigate = useNavigate();
   const [planView, setPlanView] = useState<'list' | 'calendar'>('list');
-  const [planMonth, setPlanMonth] = useState(() => defaultFromStr().slice(0, 7));
-  const [dateTo, setDateTo] = useState(todayStr());
+  const [planMonth, setPlanMonth] = useState(() => q0.from.slice(0, 7));
+  const [dateTo, setDateTo] = useState(q0.to);
   // Several sellers at once (owner, 2026-10-02 - stage 2), the most repeated ask in management's
   // document. An empty list means everyone, exactly as the single empty value did.
-  const [filterEmployees, setFilterEmployees] = useState<string[]>([]);
-  const [filterAction, setFilterAction] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-  const [searchText, setSearchText] = useState('');
+  const [filterEmployees, setFilterEmployees] = useState<string[]>(q0.employeeIds);
+  const [filterAction, setFilterAction] = useState(q0.actionType);
+  const [filterStatus, setFilterStatus] = useState(q0.status);
+  const [searchText, setSearchText] = useState(q0.search);
 
   // ค้นหาหลายคำ (ทุกคำต้องเจอ) ครอบคลุม agency/เซลล์/note/action/status
   const sWords = searchText.toLowerCase().split(/\s+/).filter(Boolean);
@@ -318,6 +332,29 @@ export default function PlansPage() {
   useEffect(() => { loadPlans(); }, [dateFrom, dateTo, filterEmployees, filterAction, filterStatus]);
   // real-time: refetch เมื่อแผน/การเยี่ยมเปลี่ยนจากเครื่องอื่น
   useRealtime(['plans', 'visits', 'matrix'], loadPlans);
+
+  /**
+   * Keep the URL saying what is on screen, so the link in the address bar is the list being looked
+   * at and can be sent to someone.
+   *
+   * `replace`, not push: a date picker emits a value per keystroke and pushing would bury the
+   * previous page under a dozen history entries — the same choice `VisitsPage` made, and the
+   * opposite of `ActivityPlanPage`'s tab, which is one deliberate click and does push.
+   *
+   * The updater form takes the CURRENT params rather than a closure over them, and
+   * `planQueryToParams` only touches the keys it owns, so `?tab=` and anything else a caller
+   * attached survive a keystroke.
+   */
+  useEffect(() => {
+    setParams(
+      (prev) => planQueryToParams(
+        { from: dateFrom, to: dateTo, status: filterStatus, actionType: filterAction, employeeIds: filterEmployees, search: searchText },
+        prev,
+      ),
+      { replace: true },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateFrom, dateTo, filterStatus, filterAction, filterEmployees, searchText]);
 
   const create = async () => {
     setError('');
@@ -549,7 +586,15 @@ export default function PlansPage() {
             <InputLabel>{t('c.status')}</InputLabel>
             <Select value={filterStatus} label={t('c.status')} onChange={(e) => setFilterStatus(e.target.value)}>
               <MenuItem value="">{t('pl.allStatuses')}</MenuItem>
-              {['pending','confirmed','done','rescheduled','cancelled'].map((s) => (
+              {/*
+                All eight `VisitStatus` members, from the one list the card and the URL also use.
+                It used to be a hand-written five, which left `waiting_confirmation`, `on_route` and
+                `postponed` impossible to filter for although rows hold them — and, now that
+                `?status=` is read from the URL, would have handed this Select a value it has no
+                option for: MUI then renders the control blank while the filter is applied, so the
+                list is filtered by something the screen does not name.
+              */}
+              {VISIT_STATUS_NAMES.map((s) => (
                 <MenuItem key={s} value={s}>{s}</MenuItem>
               ))}
             </Select>
