@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { RequestUser } from '../common/current-user.decorator';
+import { appointmentReadOr } from './appointment-access';
 import { assertInternal } from '../common/deal-visibility';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { OutboxService } from '../notification-outbox/outbox.service';
@@ -135,28 +136,12 @@ export class GalleryAppointmentService {
    * than an OR over every user id in the business.
    */
   private async visibleTodayOr(user: RequestUser): Promise<Prisma.AppointmentWhereInput[] | null> {
-    const level = await this.visibility.levelFor(user);
-    if (level === 'company') return null;
-
-    let ids = [user.id];
-    if (level === 'team') {
-      const scope = await this.visibility.teamScope(user.id);
-      // `null` is "no team on the employee record", which is a configuration fault and NOT the
-      // same as a team of one — see common/work-visibility.ts. Falling back to own records is the
-      // safe direction; saying so in the log is how it gets found instead of looking like a quiet
-      // day on somebody's dashboard.
-      if (scope) ids = scope;
-      else this.logger.warn(`Dashboard appointments: ${user.id} is a team lead with no team set — showing own only`);
-    }
-
-    return [
-      // Unchanged: the gallery is shared, and narrowing it would remove a view people have.
-      { meetingMode: { not: null } },
-      { saleId: { in: ids } },
-      { closerId: { in: ids } },
-      { createdById: { in: ids } },
-      { coSaleIds: { hasSome: ids } },
-    ];
+    // The ladder itself moved to `appointment-access.ts` (2026-11-11) so that `GET /appointments/:id`
+    // could gate on THE SAME rule rather than a third copy of it. The body is unchanged; what used
+    // to be a `logger.warn` in the middle of it is passed in, because the message names the
+    // Dashboard and the other caller is not the Dashboard.
+    return appointmentReadOr(this.visibility, user, (userId) =>
+      this.logger.warn(`Dashboard appointments: ${userId} is a team lead with no team set — showing own only`));
   }
 
   private assertWriter(user: RequestUser) {

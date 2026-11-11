@@ -25,9 +25,17 @@ function make(appt: Record<string, unknown> | null) {
     user: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const matrix = { syncFromAppointment: jest.fn().mockResolvedValue(undefined) };
-  const ctrl = new AppointmentController(db, { emitChange: jest.fn() } as never, { log: jest.fn() } as never, matrix as never);
-  return { ctrl, db, matrix };
+  // `self` by default: the narrowest level, so a test that forgets to set one cannot pass by
+  // accident on a caller who is allowed to see everything.
+  const visibility: any = {
+    levelFor: jest.fn().mockResolvedValue('self'),
+    teamScope: jest.fn().mockResolvedValue(null),
+  };
+  const ctrl = new AppointmentController(db, { emitChange: jest.fn() } as never, { log: jest.fn() } as never, matrix as never, visibility);
+  return { ctrl, db, matrix, visibility };
 }
+
+const USER = { id: 'u1', role: 'sales' } as never;
 
 describe('old appointment endpoints', () => {
   it('refuse a gallery appointment on every action that would change it', async () => {
@@ -63,6 +71,78 @@ describe('old appointment endpoints', () => {
     expect(data.source).toBeUndefined();
     expect(data.coSaleIds).toBeUndefined();
     expect(data.notes).toBe('x');
+  });
+});
+
+/**
+ * `GET /appointments/:id` is scoped by who is asking (2026-11-11).
+ *
+ * It took no caller at all and returned the report, the attachments and the agency's phone to
+ * anyone signed in who could name an id. Nothing linked to it until #323 gave it a caller.
+ */
+describe('reading one appointment', () => {
+  const whereOf = (db: any) => db.appointment.findFirst.mock.calls.at(-1)[0].where;
+
+  it('asks the database for a row this person may see, not for the row and then permission', async () => {
+    const { ctrl, db } = make(OLD);
+    await ctrl.findOne('a1', USER);
+    const where = whereOf(db);
+    expect(where.id).toBe('a1');
+    expect(where.deletedAt).toBeNull();
+    expect(where.OR).toEqual([
+      { meetingMode: { not: null } },
+      { saleId: { in: ['u1'] } },
+      { closerId: { in: ['u1'] } },
+      { createdById: { in: ['u1'] } },
+      { coSaleIds: { hasSome: ['u1'] } },
+    ]);
+  });
+
+  it('answers NOT FOUND, not FORBIDDEN, for an appointment outside that scope', async () => {
+    // A 403 would confirm the id is real, which is the one fact an id-guesser is after. The filter
+    // is in the WHERE, so "not yours" and "not there" are the same answer.
+    const { ctrl } = make(null);
+    await expect(ctrl.findOne('someone-elses-id', USER)).rejects.toThrow('Appointment not found');
+  });
+
+  it('adds no clause at all for a company-level caller', async () => {
+    const { ctrl, db, visibility } = make(OLD);
+    visibility.levelFor.mockResolvedValue('company');
+    await ctrl.findOne('a1', USER);
+    expect(whereOf(db).OR).toBeUndefined();
+    // Control: the same call DOES add one at the default level, so this is about 'company' and not
+    // about a handler that stopped filtering.
+    const second = make(OLD);
+    await second.ctrl.findOne('a1', USER);
+    expect(whereOf(second.db).OR).toBeDefined();
+  });
+
+  it("widens to the closer's team, which is why the write rule could not be reused here", async () => {
+    const { ctrl, db, visibility } = make(OLD);
+    visibility.levelFor.mockResolvedValue('team');
+    visibility.teamScope.mockResolvedValue(['u1', 'u2', 'u3']);
+    await ctrl.findOne('a1', USER);
+    expect(whereOf(db).OR).toContainEqual({ saleId: { in: ['u1', 'u2', 'u3'] } });
+    // `@Patch(':id')` allows only createdById/saleId === the caller. A closer sees a teammate's
+    // appointment on My Day, so that rule would have turned a visible row into a dead link.
+  });
+
+  it('a team lead with no team set falls back to their own, never to everyone', async () => {
+    const { ctrl, db, visibility } = make(OLD);
+    visibility.levelFor.mockResolvedValue('team');
+    visibility.teamScope.mockResolvedValue(null); // configuration fault
+    await ctrl.findOne('a1', USER);
+    const or = whereOf(db).OR;
+    expect(or).toBeDefined();
+    expect(or).toContainEqual({ saleId: { in: ['u1'] } });
+  });
+
+  it('leaves gallery appointments open to every internal account', async () => {
+    // They are a shared resource — anyone may receive the customer — and narrowing them would take
+    // away a view people already have.
+    const { ctrl, db } = make(GALLERY);
+    await ctrl.findOne('g1', USER);
+    expect(whereOf(db).OR[0]).toEqual({ meetingMode: { not: null } });
   });
 });
 

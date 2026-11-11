@@ -9,6 +9,9 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
 import { AgencyMatrixService } from '../agency-matrix/agency-matrix.service';
 import { bangkokToday, dayStringOr } from '../common/day-range';
+import { WorkVisibilityService } from '../common/work-visibility';
+import type { RequestUser } from '../common/current-user.decorator';
+import { appointmentReadOr } from './appointment-access';
 
 // สี event ของ task ตาม priority (ตรงกับ PRIORITY_OPTIONS ฝั่ง web)
 function taskPriorityColor(priority?: string): string {
@@ -50,6 +53,8 @@ export class AppointmentController {
     private readonly realtime: RealtimeGateway,
     private readonly audit: AuditService,
     private readonly matrix: AgencyMatrixService,
+    /** The one place that decides whose work a person may see — see common/work-visibility.ts. */
+    private readonly visibility: WorkVisibilityService,
   ) {}
 
   /**
@@ -792,10 +797,28 @@ export class AppointmentController {
     }));
   }
 
+  /**
+   * One appointment, scoped by who is asking (2026-11-11).
+   *
+   * This took no caller at all until today — no `@CurrentUser`, no `@Roles`, only the
+   * controller-level `JwtAuthGuard` — and returned the report, the attachments and the agency's
+   * phone number to any signed-in account that could name an id. Nothing linked to it until #323
+   * gave it a caller, which is why it went unnoticed.
+   *
+   * The rule is `appointmentReadOr`, the SAME ladder My Day and the Dashboard list by. See that
+   * file for why the `@Patch(':id')` rule below would have been the wrong one to copy: it is about
+   * writing, it is narrower than the lists that link here, and using it would have turned a row a
+   * closer can see into a dead link.
+   *
+   * Applied as a WHERE rather than a throw after the fetch, so an appointment the caller may not
+   * see is indistinguishable from one that does not exist. A 403 here would confirm the id is
+   * real, which is the one fact an id-guesser is after.
+   */
   @Get(':id')
-  async findOne(@Param('id') id: string) {
+  async findOne(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    const visible = await appointmentReadOr(this.visibility, user);
     const appt = await this.db.appointment.findFirst({
-      where: { id, deletedAt: null },
+      where: { id, deletedAt: null, ...(visible ? { OR: visible } : {}) },
       include: {
         agency: { select: { id: true, name: true, code: true, phone: true } },
         sale: { select: { id: true, name: true } },
