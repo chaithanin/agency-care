@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Box, Button, ButtonBase, Chip, Divider, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow,
   ToggleButton, ToggleButtonGroup, Typography,
@@ -7,9 +7,11 @@ import {
 import { Add, EventNote, Insights } from '@mui/icons-material';
 import { errMsg } from '../api/client';
 import {
-  ARRIVAL_LABEL, DISPLAY_STATUS, DisplayStatus, GalleryAppointment, GalleryStats, GalleryToday, MEETING_MODES,
-  Rate, bkkDate, bkkTime, canArriveNow, galleryApi, meetingModeColor, meetingModeLabel, sourceLabel,
+  DISPLAY_STATUS, DisplayStatus, GalleryAppointment, GalleryStats, GalleryToday, MEETING_MODES,
+  Rate, apptKindColor, apptKindLabel, arrivalLabel, bkkDate, bkkTime, canArriveNow, galleryApi,
+  sourceLabel,
 } from '../api/galleryAppointments';
+import { apptWho, isGalleryAppointment, oldAppointmentLink } from '../api/appointmentKinds';
 // Separate module on purpose — see the note in todayTiles.ts: it must stay importable from a test
 // that cannot load the axios client.
 import { TILE_LABEL, tileMatches, type TodayTile } from '../api/todayTiles';
@@ -120,6 +122,7 @@ const SHOW_TODAY_APPOINTMENTS = false;
 
 export default function DashboardAppointments({ search = '' }: { search?: string }) {
   const { user } = useAuth();
+  const nav = useNavigate();
   const canWrite = !!user?.role && !['read_only', 'agency_user'].includes(user.role);
   const [today, setToday] = useState<GalleryToday | null>(null);
   const [todayErr, setTodayErr] = useState<string | null>(null);
@@ -158,16 +161,13 @@ export default function DashboardAppointments({ search = '' }: { search?: string
   useEffect(() => { setStats(null); loadStats(); }, [loadStats]);
   useRealtime(['appointments'], () => { loadToday(); loadStats(); });
 
-  const who = (a: GalleryAppointment) =>
-    a.source === 'agency'
-      ? `${a.agency?.name ?? 'Agency'}${a.bringsCustomer === 'yes' ? ` + ${a.customerName ?? 'customer'}` : ''}`
-      : a.customerName ?? a.lead?.name ?? 'Direct customer';
-
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const items = useMemo(() => (today?.items ?? []).filter((a) => {
     if (tile && !tileMatches(tile, a.display)) return false;
     if (!words.length) return true;
-    const hay = `${who(a)} ${a.sale?.name ?? ''} ${a.apptNo} ${meetingModeLabel(a.meetingMode)}`.toLowerCase();
+    // `apptKindLabel`, not `meetingModeLabel`: the latter is '' for an old-form row, so searching
+    // for the kind of meeting would skip exactly those rows while still listing them unsearched.
+    const hay = `${apptWho(a)} ${a.sale?.name ?? ''} ${a.apptNo} ${apptKindLabel(a)}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   }), [today, search, tile]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -277,17 +277,23 @@ export default function DashboardAppointments({ search = '' }: { search?: string
                           : <EmptyState title="No appointments today" message="Book one with New appointment — it shows here on its day." />}
                       </TableCell></TableRow>
                     ) : items.map((a) => (
-                      <TableRow key={a.id} hover sx={{ cursor: 'pointer', opacity: a.display === 'cancelled' ? 0.6 : 1 }} onClick={() => setOpenId(a.id)}>
+                      // An old-form appointment cannot be opened in the gallery dialog — it reads
+                      // /gallery-appointments/:id, which refuses it — so that row goes to the
+                      // Appointments page, which knows both kinds. This table has held those rows
+                      // since #315 widened today(); until now every one of them opened a dialog
+                      // that could only show an error.
+                      <TableRow key={a.id} hover sx={{ cursor: 'pointer', opacity: a.display === 'cancelled' ? 0.6 : 1 }}
+                        onClick={() => (isGalleryAppointment(a) ? setOpenId(a.id) : nav(oldAppointmentLink(a.id)))}>
                         <TableCell sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{bkkTime(a.startTime)}</TableCell>
-                        <TableCell>{who(a)}</TableCell>
+                        <TableCell>{apptWho(a)}</TableCell>
                         <TableCell>{sourceLabel(a)}</TableCell>
-                        <TableCell><Chip size="small" label={meetingModeLabel(a.meetingMode)} sx={{ bgcolor: meetingModeColor(a.meetingMode), color: '#fff', fontWeight: 600 }} /></TableCell>
+                        <TableCell><Chip size="small" label={apptKindLabel(a)} sx={{ bgcolor: apptKindColor(a), color: '#fff', fontWeight: 600 }} /></TableCell>
                         <TableCell>{a.sale?.name ?? '—'}{a.coSales.length ? ` +${a.coSales.length}` : ''}</TableCell>
                         <TableCell><StatusChip s={a.display} /></TableCell>
                         <TableCell align="right" onClick={(e) => e.stopPropagation()}>
                           {canWrite && canArriveNow(a) && (
                             <Button size="small" variant="outlined" color="success" onClick={() => setArriving(a)}>
-                              {ARRIVAL_LABEL[a.meetingMode] ?? 'Arrived'}
+                              {arrivalLabel(a)}
                             </Button>
                           )}
                         </TableCell>

@@ -39,60 +39,14 @@ import { useDraft } from '../hooks/useDraft';
 import GalleryAppointmentDialog from '../components/GalleryAppointmentDialog';
 import GalleryAppointmentDetail, { GalleryStatusChip } from '../components/GalleryAppointmentDetail';
 import { meetingModeColor, meetingModeLabel } from '../api/galleryAppointments';
+// MEETING_TYPES used to be declared here. It moved so that My Day and the Dashboard's Today card
+// can label an old-form appointment with the same words this page's picker offers, instead of each
+// list keeping its own copy of the list and drifting from it.
+import { MEETING_TYPES } from '../api/appointmentKinds';
 import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const MEETING_TYPES = [
-  { key: 'project_presentation', label: 'Project Presentation', color: '#2563EB' },
-  { key: 'training', label: 'Training', color: '#D97706' },
-  { key: 'follow_up', label: 'Follow-up', color: '#EA580C' },
-  { key: 'contract', label: 'Contract', color: '#DC2626' },
-  { key: 'marketing', label: 'Marketing', color: '#7C3AED' },
-  { key: 'campaign', label: 'Campaign', color: '#9333EA' },
-  { key: 'complaint', label: 'Complaint', color: '#BE123C' },
-  { key: 'orientation', label: 'Orientation', color: '#0891B2' },
-  { key: 'make_payment', label: 'Make a Payment', color: '#059669' },
-  { key: 'sign_reservation', label: 'Sign Reservation', color: '#0D9488' },
-  { key: 'sign_contract', label: 'Sign Contract', color: '#B91C1C' },
-  { key: 'submit_document', label: 'Submit Document', color: '#4F46E5' },
-  { key: 'getting_information', label: 'Getting Information', color: '#0284C7' },
-  // ── Same items as /plans (Add a plan → Job Type) so selections match ──
-  { key: 'AG Bring Customer', label: 'AG Bring Customer', color: '#475569' },
-  { key: 'Agency Sign VIP', label: 'Agency Sign VIP', color: '#475569' },
-  { key: 'Call Agency', label: 'Call Agency', color: '#475569' },
-  { key: 'Call for NEW PROJECT', label: 'Call for NEW PROJECT', color: '#475569' },
-  { key: 'Come Open house', label: 'Come Open house', color: '#475569' },
-  { key: 'Come to Party', label: 'Come to Party', color: '#475569' },
-  { key: 'Customer Registration by Agency Record', label: 'Customer Registration by Agency Record', color: '#475569' },
-  { key: 'Follow-up Deposit', label: 'Follow-up Deposit', color: '#475569' },
-  { key: 'Follow-up Holding Unit', label: 'Follow-up Holding Unit', color: '#475569' },
-  { key: 'Follow-up Reservation', label: 'Follow-up Reservation', color: '#475569' },
-  { key: 'Found New Agency', label: 'Found New Agency', color: '#475569' },
-  { key: 'Impress Villa', label: 'Impress Villa', color: '#475569' },
-  { key: 'Internal Training', label: 'Internal Training', color: '#475569' },
-  { key: 'Invitation to opening house', label: 'Invitation to opening house', color: '#475569' },
-  { key: 'Invitation to Party', label: 'Invitation to Party', color: '#475569' },
-  { key: 'Make Photo&VDO', label: 'Make Photo&VDO', color: '#475569' },
-  { key: 'Managment Internal Meeting', label: 'Managment Internal Meeting', color: '#475569' },
-  { key: 'Meet Management', label: 'Meet Management', color: '#475569' },
-  { key: 'Meeting for new Projects', label: 'Meeting for new Projects', color: '#475569' },
-  { key: 'Old Customer', label: 'Old Customer', color: '#475569' },
-  { key: 'Online Customer', label: 'Online Customer', color: '#475569' },
-  { key: 'Orientation New Agency Only', label: 'Orientation New Agency Only', color: '#475569' },
-  { key: 'Pick up-Drop Customer', label: 'Pick up-Drop Customer', color: '#475569' },
-  { key: 'Repeat Customer', label: 'Repeat Customer', color: '#475569' },
-  { key: 'Sale Support - Admin', label: 'Sale Support - Admin', color: '#475569' },
-  { key: 'Sales Team Morning Meetings Points', label: 'Sales Team Morning Meetings Points', color: '#475569' },
-  { key: 'Show units', label: 'Show units', color: '#475569' },
-  { key: 'Sign Agency Agreement', label: 'Sign Agency Agreement', color: '#475569' },
-  { key: 'VDO Call / Meeting', label: 'VDO Call / Meeting', color: '#475569' },
-  { key: 'Visit Agency Office', label: 'Visit Agency Office', color: '#475569' },
-  { key: 'Visit Booth', label: 'Visit Booth', color: '#475569' },
-  { key: 'Walk In Agency', label: 'Walk In Agency', color: '#475569' },
-  { key: 'Walk In Customer', label: 'Walk In Customer', color: '#475569' },
-  { key: 'other', label: 'Other', color: '#64748B' },
-];
 
 const MEETING_ROOMS = ['Meeting Room A', 'Meeting Room B', 'Meeting Room C', 'Showroom 1', 'Showroom 2', 'Showroom Area', 'Theater', 'Lobby Marina', 'Showroom LoveIt'];
 
@@ -262,17 +216,37 @@ export default function AppointmentPage() {
   // Gallery appointments (meetingMode set) open their own dialog — history, postpone, cancel with reason.
   const [galleryNewOpen, setGalleryNewOpen] = useState(false);
   const [galleryDetailId, setGalleryDetailId] = useState<string | null>(null);
-  // Notifications (alarm, booked, postponed, cancelled) link to /appointments?appointment=<id>
+  // Notifications (alarm, booked, postponed, cancelled) link to /appointments?appointment=<id>,
+  // and so do the two lists that hold BOTH kinds of row — My Day and the Dashboard's Today card.
   const linkedAppointment = searchParams.get('appointment');
-  useEffect(() => { if (linkedAppointment) setGalleryDetailId(linkedAppointment); }, [linkedAppointment]);
-  const closeGalleryDetail = () => {
-    setGalleryDetailId(null);
+  const dropLinkParam = () => {
     if (linkedAppointment) setSearchParams((p) => { p.delete('appointment'); return p; }, { replace: true });
   };
+  const closeGalleryDetail = () => { setGalleryDetailId(null); dropLinkParam(); };
+  const closeOldDetail = () => { setDetailId(null); setDetail(null); dropLinkParam(); };
   const openAppointment = (id: string, meetingMode?: string | null) => {
     if (meetingMode) { setGalleryDetailId(id); return; }
     setDetailId(id); setDetail(null);
   };
+  /**
+   * A link carries an id and nothing else, so the kind has to be looked up before a dialog is
+   * chosen. `GET /appointments/:id` answers for both kinds and returns `meetingMode`; the gallery
+   * one would refuse an old-form row with "This is an appointment from the old form."
+   *
+   * This used to open the gallery dialog unconditionally, so every link to an old-form appointment
+   * opened a dialog that could only show that error. Nothing linked to one until the lists started
+   * holding both kinds — which is exactly what this round added.
+   */
+  useEffect(() => {
+    if (!linkedAppointment) return;
+    let cancelled = false;
+    api.get(`/appointments/${linkedAppointment}`)
+      .then((r) => { if (!cancelled) openAppointment(linkedAppointment, r.data?.meetingMode); })
+      // The id may be gone or unreadable; the gallery dialog reports that case properly already.
+      .catch(() => { if (!cancelled) setGalleryDetailId(linkedAppointment); });
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedAppointment]);
   const openRow = (a: { id: string; sourceType?: string; meetingMode?: string | null }) => {
     if (a.sourceType === 'site_visit') { routerNav(`/visits/${a.id}`); return; }
     openAppointment(a.id, a.meetingMode);
@@ -1339,14 +1313,14 @@ export default function AppointmentPage() {
 
       {/* ── DETAIL DIALOG ── */}
       {detailId && (
-        <Dialog open maxWidth="sm" fullWidth onClose={() => { setDetailId(null); setDetail(null); }}>
+        <Dialog open maxWidth="sm" fullWidth onClose={closeOldDetail}>
           <DialogTitle>
             <Box display="flex" justifyContent="space-between" alignItems="center">
               <Box display="flex" alignItems="center" gap={1}>
                 <Typography fontWeight={700}>{detail?.apptNo ?? '...'}</Typography>
                 {detail && <StatusChip s={detail.status} />}
               </Box>
-              <IconButton aria-label="Close" onClick={() => { setDetailId(null); setDetail(null); }}><Close /></IconButton>
+              <IconButton aria-label="Close" onClick={closeOldDetail}><Close /></IconButton>
             </Box>
           </DialogTitle>
           {!detail ? (

@@ -239,8 +239,28 @@ describe('My Day list', () => {
     const m = db();
     await svc(m).myDay(SALES);
     const where = m.appointment.findMany.mock.calls[0][0].where;
-    expect(where).toMatchObject({ meetingMode: { not: null }, deletedAt: null, status: { not: 'cancelled' } });
+    expect(where).toMatchObject({ deletedAt: null, status: { not: 'cancelled' } });
     expect(where.OR).toEqual([{ createdById: 'recept' }, { saleId: 'recept' }, { closerId: 'recept' }, { coSaleIds: { has: 'recept' } }]);
+  });
+
+  /**
+   * It asked for `meetingMode: { not: null }` until 2026-11-11, and that is what this now pins the
+   * absence of.
+   *
+   * Only gallery appointments reached the list, so a person with an appointment booked from the old
+   * U/V/C/B form read "Today's Appointments (0)" above the words "Appointments you booked or are
+   * assigned to show here on their day" — a heading and an empty state that were both false for
+   * them. Same bug the Dashboard card had before #315.
+   *
+   * The clause above is what keeps this from being a widening of ACCESS: the OR is unchanged, so
+   * the extra rows are all the caller's own.
+   */
+  it('including the ones from the old form, which is what it was missing', async () => {
+    const m = db();
+    await svc(m).myDay(SALES);
+    const where = m.appointment.findMany.mock.calls[0][0].where;
+    expect(where.meetingMode).toBeUndefined();
+    expect(Object.keys(where).sort()).toEqual(['OR', 'apptDate', 'deletedAt', 'status']);
   });
 
   it("who may look at someone else's — the shared rule, not a copy of it", async () => {

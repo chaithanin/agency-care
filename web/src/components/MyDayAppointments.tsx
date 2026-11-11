@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Box, Button, Chip, List, ListItem, ListItemButton, ListItemText, Paper, Stack, Typography } from '@mui/material';
 import { errMsg } from '../api/client';
 import {
-  ARRIVAL_LABEL, GalleryAppointment, bkkTime, canArriveNow, galleryApi, meetingModeColor, meetingModeLabel,
+  GalleryAppointment, apptKindColor, apptKindLabel, arrivalLabel, bkkTime, canArriveNow, galleryApi,
 } from '../api/galleryAppointments';
+import { apptWho, isGalleryAppointment, oldAppointmentLink } from '../api/appointmentKinds';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 import EmptyState from './EmptyState';
@@ -12,12 +14,25 @@ import GalleryAppointmentDetail, { GalleryStatusChip } from './GalleryAppointmen
 import GalleryArrivalDialog from './GalleryArrivalDialog';
 
 /**
- * My Day → Today's Appointments: the gallery appointments I booked or work on today. Cancelled ones
- * are not listed. Pressing "Customer arrived" creates the office visit, whose report then appears in
+ * My Day → Today's Appointments: every appointment I booked or work on today. Cancelled ones are
+ * not listed. Pressing "Customer arrived" creates the office visit, whose report then appears in
  * the Office Visit Reports section below — for the salesperson and every co-sale.
+ *
+ * ── Both kinds, since 2026-11-11 ────────────────────────────────────────────
+ *
+ * This list was gallery-only, which made its own heading false: it read "Today's Appointments (0)"
+ * above "Appointments you booked or are assigned to show here on their day" while the person had
+ * appointments booked for that day from the old U/V/C/B form. Those rows are here now, and the
+ * three gallery-only things are kept off them:
+ *
+ *   the kind chip   `apptKindLabel`, because meetingModeLabel(null) is '' — a chip with no word
+ *   the Arrived button  `canArriveNow` gates on meetingMode; /arrive refuses an old-form row
+ *   the row's click     the gallery dialog reads /gallery-appointments/:id, which refuses it too,
+ *                       so it opens on the Appointments page instead
  */
 export default function MyDayAppointments({ saleId, onArrived }: { saleId?: string; onArrived?: () => void }) {
   const { user } = useAuth();
+  const nav = useNavigate();
   const canWrite = !!user?.role && !['read_only', 'agency_user'].includes(user.role);
   const [rows, setRows] = useState<GalleryAppointment[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -30,11 +45,6 @@ export default function MyDayAppointments({ saleId, onArrived }: { saleId?: stri
   }, [saleId]);
   useEffect(() => { setRows(null); load(); }, [load]);
   useRealtime(['appointments'], load);
-
-  const who = (a: GalleryAppointment) =>
-    a.source === 'agency'
-      ? `${a.agency?.name ?? 'Agency'}${a.bringsCustomer === 'yes' ? ` + ${a.customerName ?? 'customer'}` : ''}`
-      : a.customerName ?? a.lead?.name ?? 'Direct customer';
 
   return (
     <Paper sx={{ mb: 2 }}>
@@ -53,19 +63,21 @@ export default function MyDayAppointments({ saleId, onArrived }: { saleId?: stri
             <ListItem key={a.id} divider disablePadding
               secondaryAction={canWrite && canArriveNow(a) ? (
                 <Button size="small" variant="contained" color="success" onClick={() => setArriving(a)}>
-                  {ARRIVAL_LABEL[a.meetingMode] ?? 'Arrived'}
+                  {arrivalLabel(a)}
                 </Button>
               ) : undefined}>
-              <ListItemButton onClick={() => setOpenId(a.id)} sx={{ pr: canWrite && canArriveNow(a) ? 20 : 2 }}>
+              <ListItemButton
+                onClick={() => (isGalleryAppointment(a) ? setOpenId(a.id) : nav(oldAppointmentLink(a.id)))}
+                sx={{ pr: canWrite && canArriveNow(a) ? 20 : 2 }}>
                 <Box sx={{ minWidth: 56, mr: 1.5, textAlign: 'center' }}>
                   <Typography fontWeight={700} sx={{ fontVariantNumeric: 'tabular-nums' }}>{bkkTime(a.startTime)}</Typography>
                 </Box>
                 <ListItemText
-                  primary={who(a)}
+                  primary={apptWho(a)}
                   secondary={
                     <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap component="span">
-                      <Chip component="span" size="small" label={meetingModeLabel(a.meetingMode)}
-                        sx={{ bgcolor: meetingModeColor(a.meetingMode), color: '#fff', height: 20, fontSize: 11 }} />
+                      <Chip component="span" size="small" label={apptKindLabel(a)}
+                        sx={{ bgcolor: apptKindColor(a), color: '#fff', height: 20, fontSize: 11 }} />
                       <GalleryStatusChip status={a.status} />
                       {a.sale && <span>{a.sale.name}</span>}
                     </Stack>

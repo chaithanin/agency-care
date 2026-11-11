@@ -4,7 +4,7 @@ import {
   ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import { errMsg } from '../api/client';
-import { ARRIVAL_LABEL, GalleryAppointment, bkkTime, galleryApi, meetingModeLabel } from '../api/galleryAppointments';
+import { GalleryAppointment, arrivalLabel, bkkTime, galleryApi, meetingModeLabel } from '../api/galleryAppointments';
 import { toast } from './toast';
 
 /**
@@ -32,7 +32,7 @@ export default function GalleryArrivalDialog({
 
   if (!appt) return null;
   const agency = appt.source === 'agency';
-  const label = ARRIVAL_LABEL[appt.meetingMode] ?? 'Customer arrived';
+  const label = arrivalLabel(appt);
   const needsKind = !agency || brings === 'yes';
 
   const confirm = async () => {
