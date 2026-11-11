@@ -258,3 +258,37 @@ export function businessDay(now: Date = new Date()): {
   const start = new Date(dateKey.getTime() - offset);
   return { ymd, dateKey, start, endExclusive: new Date(start.getTime() + 86_400_000) };
 }
+
+/**
+ * The instant a business day BEGINS, for any date-only key — not just today (2026-11-11).
+ *
+ * `businessDay()` answers this for the current date and nothing else, so a report asking about a
+ * chosen month or a chosen From–To range had no way to get the instants and used UTC midnight
+ * instead. That is correct for a `@db.Date` column and wrong for a timestamp, and the two kinds sit
+ * side by side in the same query object: `scheduling.service.ts` bounded `planDate` (date-only,
+ * right) and `createdAt`/`visitAt`/`updatedAt` (timestamps, seven hours out) from one pair of
+ * values.
+ *
+ * Takes the UTC-midnight key a range is already expressed in and returns the instant, so a
+ * half-open `[gte, lt)` in date keys converts to a half-open range in instants by calling this on
+ * each end — which is why there is one function here and not a day version plus a month version.
+ *
+ * The offset is read at NOON of that day, exactly as `businessDay()` does: midnight is the instant
+ * a DST transition would land on, and Thailand not having one today is not a reason to write code
+ * that would be wrong if it did.
+ */
+export function businessDayStart(dateKey: Date, timeZone: string = BUSINESS_TIME_ZONE): Date {
+  const ymd = dateKey.toISOString().slice(0, 10);
+  const offset = zoneOffsetMs(new Date(`${ymd}T12:00:00.000Z`), timeZone);
+  return new Date(dateKey.getTime() - offset);
+}
+
+/**
+ * A half-open range of date keys as the half-open range of INSTANTS it spans in the business zone.
+ *
+ * `{ gte, lt }` in, `{ gte, lt }` out, so a caller swaps one for the other at the point where it
+ * knows which kind of column it is filtering, and the shape of the filter never changes.
+ */
+export function businessInstantRange(range: { gte: Date; lt: Date }): { gte: Date; lt: Date } {
+  return { gte: businessDayStart(range.gte), lt: businessDayStart(range.lt) };
+}

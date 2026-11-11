@@ -27,13 +27,13 @@ describe('a report written today stays visible on My Day', () => {
   })();
 
   it('a completed visit qualifies by the day it was WRITTEN UP, not only the day it happened', () => {
-    expect(block).toMatch(/status: 'completed', updatedAt: \{ gte: rangeFrom, lte: rangeToEnd \}/);
+    expect(block).toMatch(/status: 'completed', updatedAt: rangeInstants/);
   });
 
   it('without dropping the original rule — the visit date still qualifies on its own', () => {
     // the two are alternatives, not a narrowing: a visit that happened in range must still show
     // even if nobody has touched it since
-    expect(block).toMatch(/status: 'completed', visitAt: \{ gte: rangeFrom, lte: rangeToEnd \}/);
+    expect(block).toMatch(/status: 'completed', visitAt: rangeInstants/);
   });
 
   it('and pending visits still show whatever their date', () => {
@@ -41,11 +41,27 @@ describe('a report written today stays visible on My Day', () => {
     expect(block).toMatch(/status: \{ not: 'completed' \}/);
   });
 
-  it('compares against the END of the "to" day, not midnight', () => {
-    // `visitAt`/`updatedAt` are timestamps: `lte` midnight silently drops the whole last day —
-    // the boundary class this codebase has already met and swept once
-    expect(svc).toMatch(/const rangeToEnd = new Date\(rangeToDay\.getTime\(\) \+ DAY - 1\)/);
-    expect(block).not.toMatch(/updatedAt: \{ gte: rangeFrom, lte: rangeToDay \}/);
+  /**
+   * This used to assert the literal `rangeToEnd = rangeToDay + DAY - 1`, which was the 2026-10-27
+   * shape. That expression is gone (2026-11-11) and the rule it stood for is now stronger, so the
+   * assertion moved to the rule rather than being deleted:
+   *
+   *   then  `lte` the last millisecond of the "to" day, in UTC
+   *   now   `lt`  the next BUSINESS midnight — half-open, and in Bangkok
+   *
+   * The old form lost the whole last day if anyone ever wrote `lte: rangeToDay`, which is what it
+   * was guarding. It did not cover the other half: being UTC, it also lost work done between 00:00
+   * and 07:00 Bangkok — including the very case this file exists for, a report written early in the
+   * morning and then not findable on the day it was written.
+   */
+  it('covers the whole "to" day, half-open and in the business zone', () => {
+    expect(svc).toMatch(/lt: businessDayStart\(new Date\(rangeToDay\.getTime\(\) \+ DAY\)\)/);
+    expect(svc).toMatch(/gte: businessDayStart\(rangeFrom\)/);
+    // The old boundary and the old UTC pair must both be gone — paired with the positives above, so
+    // a slice that stopped matching anything cannot make these pass on their own.
+    expect(svc).not.toMatch(/rangeToEnd/);
+    expect(block).not.toMatch(/updatedAt: \{ gte: rangeFrom/);
+    expect(block).not.toMatch(/visitAt: \{ gte: rangeFrom/);
   });
 });
 
