@@ -56,6 +56,30 @@ const OFF = ['cancelled', 'rescheduled', 'postponed'] as const;
 
 export type VisitTile = 'done' | 'reported' | 'toGo' | 'off';
 
+/**
+ * Every member of the `VisitStatus` enum, as the three buckets above already name them.
+ *
+ * Composed, never written out again: this vocabulary already exists in `schema.prisma` and in the
+ * server's own `VISIT_STATUS_VALUES`, and a third hand-written copy on the web side is how `/plans`
+ * would start sending a status the server refuses — which does not fail loudly, it returns an empty
+ * list. `visit-plan-status-vocabulary.spec.ts` holds the three in agreement.
+ */
+export const VISIT_STATUS_NAMES: readonly string[] = [...TO_GO, ...DONE, ...OFF];
+
+/**
+ * The statuses behind each tile, or null where the tile is not a status at all.
+ *
+ * `reported` is "completed AND has a write-up", which no `where.status` can express — so it is null
+ * rather than `DONE`, and a caller building a link has to notice. Used by `visitTileDrillDown` to
+ * work out on its own whether `/plans` can represent a tile, instead of a second list saying which.
+ */
+export const VISIT_TILE_STATUSES: Record<VisitTile, readonly string[] | null> = {
+  done: DONE,
+  reported: null,
+  toGo: TO_GO,
+  off: OFF,
+};
+
 export const VISIT_TILE_LABEL: Record<VisitTile, string> = {
   done: 'Completed',
   reported: 'Written up',
