@@ -7,6 +7,7 @@ import { PrService } from '../pr/pr.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
 import { CatchCron } from '../common/catch-cron';
+import { describeError } from '../common/swallow';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
 import {
   NUDGE_CRON, graceDays, incompleteDays, missingDealFields, nudgeBody, nudgeDue,
@@ -560,16 +561,62 @@ export class ReminderService {
     }
   }
 
-  // 5b. Appointment reminders: 1 day / 2 hours / 30 minutes before
+  /**
+   * One row in notification_logs, so a LINE send that failed can be READ afterwards.
+   *
+   * `recipientId` is an **Employee** id (the FK says so and it is required) while the appointment
+   * carries Users — the same shape of trap as `Task.assignedToId`. Getting it wrong would not fail
+   * loudly either: the foreign key would throw, `@CatchCron()` would swallow it, and the whole run
+   * would stop without sending anything.
+   *
+   * `.catch` so that failing to WRITE the log can never stop the sending, which is the convention
+   * the two sibling writers use (smart-notification.service `log()`, plan-escalation.service).
+   */
+  private async logLineSend(p: {
+    notifType: string; recipientId: string; role: string; body: string;
+    status: 'sent' | 'failed'; errorMsg?: string;
+  }) {
+    await this.prisma.notificationLog.create({
+      data: {
+        notifType: p.notifType, channel: 'line', recipientId: p.recipientId, role: p.role,
+        messageBody: p.body, status: p.status,
+        sentAt: p.status === 'sent' ? new Date() : undefined,
+        errorMsg: p.errorMsg,
+      },
+    }).catch((e) => this.logger.warn(`notification log write failed: ${describeError(e)}`));
+  }
+
+  /**
+   * 5b. Appointment reminders: 1 day / 2 hours / 30 minutes before.
+   *
+   * ── Two things this used to get wrong (2026-11-11) ──────────────────────
+   *
+   * 1. `pushSmart` returns a boolean and the result was thrown away
+   *    (`.catch(() => {})` only covers a throw), then the `reminder_*_sent` flag was written
+   *    UNCONDITIONALLY. So a reminder that was never delivered was recorded as sent, and because
+   *    the flag is one-way it was never tried again. During the LINE quota outage (146 `monthly
+   *    limit` rejections in 7 days, early Nov) every reminder in that period was marked sent and
+   *    silently lost.
+   *
+   * 2. Nothing was written to `notification_logs`, which is the table the LINE Checker's own
+   *    report reads. The page built to answer "did the LINE messages go out?" could not show
+   *    these at all — not because of a bug in the page, but because no row ever existed.
+   *
+   * The flag is now set only when there was nobody to send to, or when at least one push actually
+   * succeeded. Retrying is bounded by the window itself, not by a counter: the cron runs every 15
+   * minutes and the widest window (the 1-day one) is 2 hours, so a persistently failing reminder is
+   * attempted at most 8 times and then the window closes on its own. That is the intended
+   * behaviour — a transient failure gets another chance, a real outage does not loop forever.
+   */
   @Cron('*/15 * * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async appointmentReminders() {
     if (!(await notifEnabled(this.prisma, 'confirm_appointment'))) return;
     const now = new Date();
     const windows = [
-      { field: 'reminder1dSent' as const, sentFlag: 'reminder_1d_sent', minMs: 23 * 60 * 60 * 1000, maxMs: 25 * 60 * 60 * 1000, label: '1 day' },
-      { field: 'reminder2hSent' as const, sentFlag: 'reminder_2h_sent', minMs: 1.75 * 60 * 60 * 1000, maxMs: 2.25 * 60 * 60 * 1000, label: '2 hours' },
-      { field: 'reminder30mSent' as const, sentFlag: 'reminder_30m_sent', minMs: 20 * 60 * 1000, maxMs: 45 * 60 * 1000, label: '30 minutes' },
+      { field: 'reminder1dSent' as const, notifType: 'appointment_reminder_1d', minMs: 23 * 60 * 60 * 1000, maxMs: 25 * 60 * 60 * 1000, label: '1 day' },
+      { field: 'reminder2hSent' as const, notifType: 'appointment_reminder_2h', minMs: 1.75 * 60 * 60 * 1000, maxMs: 2.25 * 60 * 60 * 1000, label: '2 hours' },
+      { field: 'reminder30mSent' as const, notifType: 'appointment_reminder_30m', minMs: 20 * 60 * 1000, maxMs: 45 * 60 * 1000, label: '30 minutes' },
     ];
 
     for (const w of windows) {
@@ -585,8 +632,10 @@ export class ReminderService {
         },
         include: {
           agency: { select: { name: true } },
-          sale: { include: { employee: { select: { lineUserId: true } } } },
-          closer: { include: { employee: { select: { lineUserId: true } } } },
+          // `employee.id` is what notification_logs needs; only lineUserId was selected before,
+          // which is why there was nothing to write a log row against.
+          sale: { include: { employee: { select: { id: true, lineUserId: true } } } },
+          closer: { include: { employee: { select: { id: true, lineUserId: true } } } },
         },
       });
 
@@ -595,18 +644,39 @@ export class ReminderService {
         const dateStr = a.apptDate.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' });
         const msg = `📅 แจ้งเตือนนัดหมาย (อีก ${w.label})\n${dateStr} ${startStr}\n🏢 ${a.agency?.name ?? a.customerName ?? 'Direct customer'}\n${a.meetingRoom ? `📍 ${a.meetingRoom}\n` : ''}🔗 ดูรายละเอียด: /appointments`;
 
-        const lineIds: string[] = [];
-        if (a.sale?.employee?.lineUserId) lineIds.push(a.sale.employee.lineUserId);
-        if (a.closer?.employee?.lineUserId) lineIds.push(a.closer.employee.lineUserId);
-
-        for (const lid of lineIds) {
-          await this.line.pushSmart(lid, msg).catch(() => {});
+        // Deduplicated by employee id: one person can be both the sale and the closer on an
+        // appointment, and sending them the same reminder twice also spends the quota twice.
+        const targets = new Map<string, { lineUserId: string; role: string }>();
+        for (const u of [a.sale, a.closer]) {
+          if (u?.employee?.lineUserId) {
+            targets.set(u.employee.id, { lineUserId: u.employee.lineUserId, role: u.role ?? '' });
+          }
         }
 
-        await this.prisma.appointment.update({
-          where: { id: a.id },
-          data: { [w.field]: true },
-        });
+        let delivered = 0;
+        for (const [employeeId, t] of targets) {
+          const ok = await this.line.pushSmart(t.lineUserId, msg).catch(() => false);
+          if (ok) delivered++;
+          await this.logLineSend({
+            notifType: w.notifType, recipientId: employeeId, role: t.role, body: msg,
+            status: ok ? 'sent' : 'failed',
+            // The reason LINE gave (429 + the quota hint, the master switch being off, a network
+            // error). Read once and cleared by takeLastError, so it cannot attach to a later send.
+            errorMsg: ok ? undefined : (this.line.takeLastError(t.lineUserId) ?? 'LINE push failed'),
+          });
+        }
+
+        // Nobody to send to is a finished reminder, not a failed one: leaving the flag false would
+        // re-select the appointment every 15 minutes for the whole window and write a log row each
+        // time, for a person who has no LINE account to reach.
+        if (targets.size === 0 || delivered > 0) {
+          await this.prisma.appointment.update({
+            where: { id: a.id },
+            data: { [w.field]: true },
+          });
+        } else {
+          this.logger.warn(`appointment reminder ${w.notifType} for ${a.id}: all ${targets.size} push(es) failed — leaving it to be retried inside the window`);
+        }
       }
     }
   }
