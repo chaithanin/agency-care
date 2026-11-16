@@ -87,7 +87,9 @@ describe('every timestamp comparison in the report service is exclusive now', ()
   });
 
   it('derives the exclusive end through the shared helper', () => {
-    expect(SRC).toContain("import { endOfDayExclusive } from '../common/day-range';");
+    // The import gained `businessDayStart` on 2026-11-16, so this asserts the symbol rather than
+    // the whole line — pinning the line made the test fail on an unrelated addition to it.
+    expect(SRC).toMatch(/import \{[^}]*\bendOfDayExclusive\b[^}]*\} from '\.\.\/common\/day-range';/);
     expect(SRC).toContain('const dayAfter = (iso: string) => endOfDayExclusive(iso)');
   });
 
