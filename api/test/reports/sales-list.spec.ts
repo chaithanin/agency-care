@@ -176,9 +176,23 @@ describe('it cannot disagree with Closed Deals', () => {
     expect(rules).not.toContain('sellingPrice ?? 0) -');
   });
 
-  it('the closing date ends at the exclusive next midnight, so the last day counts', () => {
-    // `stageChangedAt` is a real timestamp: `lte: midnight` would drop everything closed that day
-    expect(SERVICE).toContain('stageChangedAt: { gte: new Date(from), lt: dayAfter(to) }');
+  /**
+   * This pinned the literal `{ gte: new Date(from), lt: dayAfter(to) }` until 2026-11-16. That
+   * expression is gone and the rule it stood for is now stronger, so the assertion moved to the
+   * rule rather than being deleted:
+   *
+   *   then  half-open on the next UTC midnight — the last day counts
+   *   now   half-open on the next BANGKOK midnight — the last day counts, and so does a deal
+   *         closed before 07:00, which used to land in the previous day
+   */
+  it('the closing date covers the whole last day, in the business zone', () => {
+    expect(SERVICE).toContain('stageChangedAt: businessRange(from, to)');
+    expect(SERVICE).toContain('const businessRange = (from: string, to: string) => ({');
+    expect(SERVICE).toContain('lt: businessDayStart(dayAfter(to)),');
+    // Paired with the positives above: the old UTC literal must be gone, and `lte` on a timestamp
+    // was never acceptable here.
+    expect(SERVICE).not.toContain('stageChangedAt: { gte: new Date(from), lt: dayAfter(to) }');
+    expect(SERVICE).not.toContain('stageChangedAt: { gte, lte }');
   });
 
   it('and the page says what the figures are, since the card above counts something else', () => {

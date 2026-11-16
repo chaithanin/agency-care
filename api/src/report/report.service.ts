@@ -3,7 +3,7 @@ import { SELLING_POSITIONS, FIELD_VISIT_POSITIONS } from '../common/positions';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReadTally } from '../common/partial-read';
 import { RequestUser } from '../common/current-user.decorator';
-import { endOfDayExclusive } from '../common/day-range';
+import { businessDayStart, endOfDayExclusive } from '../common/day-range';
 import { AGENCY_FILES_OMIT } from '../common/agency-bulk-omit';
 import {
   physicalVisitWhere, isPhysicalVisitDone, isCallTextDone, isVisitAgencyDone, CALL_TEXT_TEMPLATE,
@@ -41,6 +41,29 @@ import {
  * does not make these endpoints validate their input; that is a separate change.
  */
 const dayAfter = (iso: string) => endOfDayExclusive(iso) ?? new Date(new Date(iso).getTime() + 86_400_000);
+
+/**
+ * The same From–To days, as the INSTANTS they span in Bangkok — for TIMESTAMP columns only
+ * (owner, 2026-11-16, continuing #327).
+ *
+ * Every range in this file was built from UTC midnights and handed to both kinds of column. That is
+ * right for a `@db.Date` column, which stores a calendar day with no instant attached, and seven
+ * hours wrong for a timestamp: Bangkok is UTC+7, so anything recorded between 00:00 and 06:59 local
+ * carries a UTC timestamp on the PREVIOUS day and was counted against the day before. Silently —
+ * the row exists, it is simply in the wrong bucket, and no total ever looked short.
+ *
+ * Half-open already, and that part was correct: `dayAfter` is the next midnight, not `lte` on one.
+ * Only the zone moves.
+ *
+ * ⚠️ Not every bound in a method wants this. `planDate`, `apptDate`, `bookingDate`, `depositDate`,
+ * `periodDate`, `dailySchedule.date` and `holdingUnit.startDate` are all `@db.Date` and must keep
+ * the midnight pair — bounding a calendar day by 17:00Z instants is the same bug pointing the other
+ * way. Each call site below says which kind it is feeding.
+ */
+export const businessRange = (from: string, to: string) => ({
+  gte: businessDayStart(new Date(from)),
+  lt: businessDayStart(dayAfter(to)),
+});
 
 const ACT_LABEL: Record<string, string> = {
   visit_agency: 'Visit Agency Office',
@@ -228,7 +251,8 @@ export class ReportService {
 
     // Walk-in / Office visits per employee (sale records a customer coming to the office)
     const ovis = await this.prisma.officeVisit.findMany({
-      where: { deletedAt: null, visitAt: { gte: new Date(from), lt: dayAfter(to) } },
+      // `visitAt` is a timestamp -> the instant pair.
+      where: { deletedAt: null, visitAt: businessRange(from, to) },
       select: { saleId: true },
     }).catch(reads.emptyOn('office visits'));
     const ovSaleIds = [...new Set((ovis as any[]).map((o) => o.saleId).filter(Boolean) as string[])];
@@ -261,7 +285,7 @@ export class ReportService {
     const tasks = await this.prisma.task.findMany({
       where: {
         status: 'done',
-        doneAt: { gte: new Date(from), lt: dayAfter(to) },
+        doneAt: businessRange(from, to),   // timestamp
         ...(rf.employeeId ? { assignedToId: rf.employeeId } : {}),
       },
       select: { assignedToId: true, tag: true },
@@ -371,9 +395,13 @@ export class ReportService {
   async activityDetail(user: RequestUser, from: string, to: string, employeeId?: string) {
     const reads = new ReadTally(this.logger, 'Activity detail');
     const rf = await this.roleFilter(user);
+    // `fromD`/`toD` are the calendar-day pair, for `planDate`, `apptDate`, `dailySchedule.date`,
+    // `bookingDate` and `depositDate` — all `@db.Date`, all correct as midnights.
     const fromD = new Date(from);
     const toD = new Date(to);
-    const toExcl = dayAfter(to);   // last day in full, for the timestamp columns below
+    // `visitAt` and `createdAt` are timestamps and take the Bangkok instants instead. One method,
+    // two kinds of column, which is exactly how the seven-hour gap survived here unnoticed.
+    const tsRange = businessRange(from, to);
 
     // field visits
     const plans = await this.prisma.visitPlan.findMany({
@@ -517,7 +545,7 @@ export class ReportService {
     const officeVisits = await this.prisma.officeVisit.findMany({
       where: {
         deletedAt: null,
-        visitAt: { gte: fromD, lt: toExcl },
+        visitAt: tsRange,
         ...(rf.employeeId && user.activeRole === 'sales' ? { saleId: user.id } : {}),
       },
       orderBy: { visitAt: 'asc' },
@@ -558,7 +586,7 @@ export class ReportService {
         dataScope: { not: 'legacy' },
         OR: [
           { bookingDate: { gte: fromD, lte: toD } },
-          { AND: [{ bookingDate: null }, { createdAt: { gte: fromD, lt: toExcl } }] },
+          { AND: [{ bookingDate: null }, { createdAt: tsRange }] },
         ],
         ...(rf.employeeId && user.activeRole === 'sales' ? { saleId: user.id } : {}),
       },
@@ -590,7 +618,7 @@ export class ReportService {
       where: {
         OR: [
           { depositDate: { gte: fromD, lte: toD } },
-          { AND: [{ depositDate: null }, { createdAt: { gte: fromD, lt: toExcl } }] },
+          { AND: [{ depositDate: null }, { createdAt: tsRange }] },
         ],
       },
       include: { lead: { select: { agencyName: true } } },
@@ -711,7 +739,7 @@ export class ReportService {
 
     // POSM totals per agency
     const posmRows = await this.prisma.posmTransaction.findMany({
-      where: { createdAt: { gte: new Date(from), lt: dayAfter(to) } },
+      where: { createdAt: businessRange(from, to) },   // timestamp
       include: {
         posmItem: { select: { name: true, unit: true } },
         visitPlan: { select: { agencyId: true } },
@@ -1056,9 +1084,10 @@ export class ReportService {
   async sellerPerformanceDashboard(from: string, to: string, visitTarget = 2, ohTarget = 2, callTarget = 7) {
     const gte = new Date(from);
     const lte = new Date(to);
-    // `doneAt` is a real timestamp, so it needs the exclusive next midnight; `planDate` and
-    // `periodDate` are date-only columns stored at midnight and `lte` includes their whole day.
-    const ltExcl = dayAfter(to);
+    // `planDate` and `periodDate` are date-only columns stored at midnight, and `lte` includes
+    // their whole day — they keep `gte`/`lte` above. `doneAt`, `visitAt`, `stageChangedAt` and
+    // `startedAt` are real timestamps and take the Bangkok instants.
+    const tsRange = businessRange(from, to);
 
     // All sales employees.
     //
@@ -1099,7 +1128,7 @@ export class ReportService {
     const tasks = await this.prisma.task.findMany({
       where: {
         status: 'done',
-        doneAt: { gte, lt: ltExcl },
+        doneAt: tsRange,
         tag: { in: ['call', 'orientation', 'customer', 'followup_hold'] },
       },
       select: { assignedToId: true, tag: true },
@@ -1124,20 +1153,20 @@ export class ReportService {
 
     const [officeVisits, wonBookings, calls] = await Promise.all([
       this.prisma.officeVisit.findMany({
-        where: { visitAt: { gte, lt: ltExcl }, deletedAt: null },
+        where: { visitAt: tsRange, deletedAt: null },
         select: { agencyId: true, broughtCustomer: true, saleId: true, saleIds: true },
       }),
       this.prisma.booking.findMany({
         where: {
           deletedAt: null,
           status: { in: wonKeys.length ? wonKeys : ['completed'] },
-          stageChangedAt: { gte, lt: ltExcl },
+          stageChangedAt: tsRange,
         },
         take: 3000,
       }),
       // rows with no `startedAt` carry no time, so they cannot be placed in a period at all
       this.prisma.callHistory.findMany({
-        where: { startedAt: { gte, lt: ltExcl } },
+        where: { startedAt: tsRange },
         select: { employeeId: true, direction: true, status: true, toNumber: true, fromNumber: true, startedAt: true },
       }),
     ]);
@@ -1356,9 +1385,9 @@ export class ReportService {
     // token, never from a `saleId` the page sent — that is the whole of this endpoint's security.
     const ownScope = !isManager ? (user.employeeId ?? '__none__') : null;
 
-    const gte = q.from ? new Date(q.from) : undefined;
-    const ltExcl = q.to ? dayAfter(q.to) : undefined;
-    const inRange = gte && ltExcl ? { gte, lt: ltExcl } : undefined;
+    // `occurredAt` and `stageChangedAt` are both timestamps, so the whole range is the Bangkok
+    // instant pair. Nothing date-only is bounded in this method.
+    const inRange = q.from && q.to ? businessRange(q.from, q.to) : undefined;
 
     const [sellers, assignments, agencies, stages] = await Promise.all([
       this.prisma.employee.findMany({
@@ -1459,15 +1488,15 @@ export class ReportService {
    * sale — so this page cannot disagree with CRM 360 or Closed Deals.
    */
   async agencyContribution(from: string, to: string) {
-    const gte = new Date(from);
-    const ltExcl = dayAfter(to);
+    // `visitAt` and `stageChangedAt` are timestamps; nothing date-only is bounded here.
+    const tsRange = businessRange(from, to);
 
     const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }))
       .map((s) => s.key);
 
     const [visits, wonBookings] = await Promise.all([
       this.prisma.officeVisit.findMany({
-        where: { visitAt: { gte, lt: ltExcl }, deletedAt: null, agencyId: { not: null } },
+        where: { visitAt: tsRange, deletedAt: null, agencyId: { not: null } },
         select: { agencyId: true, broughtCustomer: true, visitAt: true },
       }),
       this.prisma.booking.findMany({
@@ -1475,7 +1504,7 @@ export class ReportService {
           deletedAt: null,
           agencyId: { not: null },
           status: { in: wonKeys.length ? wonKeys : ['completed'] },
-          stageChangedAt: { gte, lt: ltExcl },
+          stageChangedAt: tsRange,
         },
         take: 5000,
       }),
@@ -1498,6 +1527,11 @@ export class ReportService {
    * for all three already existed — this method only reads them.
    */
   async periodSnapshot(from: string, to: string): Promise<PeriodSnapshot> {
+    // `visitAt` and `stageChangedAt` are timestamps and take the instant pair.
+    const tsRange = businessRange(from, to);
+    // ⚠️ `gte`/`ltExcl` STAY as midnights, for `holdingUnit.startDate` further down — that column
+    // is `@db.Date`, and it is compared in memory rather than in a query, so converting it would
+    // have moved which holdings count as "started in period" with nothing on screen to show it.
     const gte = new Date(from);
     const ltExcl = dayAfter(to);
     const now = new Date();
@@ -1507,7 +1541,7 @@ export class ReportService {
 
     const [visits, wonBookings, holdings] = await Promise.all([
       this.prisma.officeVisit.findMany({
-        where: { visitAt: { gte, lt: ltExcl }, deletedAt: null },
+        where: { visitAt: tsRange, deletedAt: null },
         select: {
           leadId: true, customerName: true, customerPhone: true, customerKind: true,
           agencyId: true, broughtCustomer: true,
@@ -1517,7 +1551,7 @@ export class ReportService {
         where: {
           deletedAt: null,
           status: { in: wonKeys.length ? wonKeys : ['completed'] },
-          stageChangedAt: { gte, lt: ltExcl },
+          stageChangedAt: tsRange,
         },
         take: 5000,
       }),
@@ -1568,7 +1602,7 @@ export class ReportService {
       where: {
         deletedAt: null,
         status: { in: wonKeys.length ? wonKeys : ['completed'] },
-        stageChangedAt: { gte: new Date(from), lt: dayAfter(to) },
+        stageChangedAt: businessRange(from, to),   // timestamp
       },
       orderBy: { stageChangedAt: 'desc' },
       take: 3000,
