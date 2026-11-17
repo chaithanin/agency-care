@@ -192,7 +192,20 @@ export class CustomerLeadService {
     // ── Merge Agencies as customer rows (sync with the Agency Activity Report) ──
     // Agencies without an active seller assignment become "unassigned" here, so /customers
     // and /reports show the same set. Only when the primary tab is All or Agency.
-    const includeAgencies = !params.primaryType || params.primaryType === 'all' || params.primaryType === 'agency';
+    //
+    // NOT when the caller asked for one agency's own records (owner, 2026-11-17).
+    //
+    // The `where` above belongs to the customerLead query alone; this block appends rows AFTER
+    // it and had no idea a filter had been applied. On an agency's Leads & Deals tab that meant
+    // its 8 real leads arrived correctly and were then buried under 61 other agencies - measured
+    // on production against Asset Management Property (C000758): 69 rows returned, 61 of them
+    // belonging to somebody else. The tab reads as "this agency's leads", so it was not merely
+    // noisy, it was wrong.
+    //
+    // Skipped rather than narrowed to that one agency: the tab asks for the agency's LEADS AND
+    // DEALS, and the agency itself is not one of them - it is the page you are already on.
+    const includeAgencies = !params.agencyId
+      && (!params.primaryType || params.primaryType === 'all' || params.primaryType === 'agency');
     if (includeAgencies && params.scope !== 'me' && params.scope !== 'team') {
       const seenAgencyIds = new Set(rows.map((r) => r.agencyId).filter(Boolean));
       const seenNames = new Set(rows.map((r) => (r.name ?? '').trim().toLowerCase()).filter(Boolean));
