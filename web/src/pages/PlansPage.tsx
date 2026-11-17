@@ -31,6 +31,8 @@ import { VISIT_STATUS_NAMES } from '../api/todayVisits';
 import { statusColor, statusLabel } from '../utils/status';
 import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
 import { tasksForSellers } from '../api/planTasks';
+import { PLAN_CATEGORY_OPTIONS, SpreadLayout, SpreadRow, layoutToRows, perDayFor, rowsToItems } from '../api/planSpread';
+import PlanSpreadReview from '../components/PlanSpreadReview';
 import { formatDate } from '../utils/format';
 import { confirmAction } from '../components/confirm';
 import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
@@ -260,6 +262,12 @@ export default function PlansPage() {
   const [bulkAgencySearch, setBulkAgencySearch] = useState('');
   const [bulkSelected, setBulkSelected] = useState<string[]>([]);
   const [bulkForm, setBulkForm] = useState({ employeeId: '', date: todayStr(), actionType: '', priority: 'medium', note: '' });
+  // Laying the chosen agencies out over days (owner, 2026-11-17). `perDay` blank = all of them on
+  // the date above, which is what this dialog has always done. `bulkRows` is the layout once it
+  // has been asked for: null means the person is still choosing, an array means they are reviewing.
+  const [bulkPlan, setBulkPlan] = useState({ perDay: '', skipWeekends: true, category: '', content: '' });
+  const [bulkLayout, setBulkLayout] = useState<SpreadLayout | null>(null);
+  const [bulkRows, setBulkRows] = useState<SpreadRow[] | null>(null);
   const [bulkLoading, setBulkLoading] = useState(false);
   const [bulkMsg, setBulkMsg] = useState('');
 
@@ -269,18 +277,49 @@ export default function PlansPage() {
     return a.name.toLowerCase().includes(q) || a.code.toLowerCase().includes(q);
   });
 
-  const doBulkCreate = async () => {
+  const closeBulk = () => { setBulkOpen(false); setBulkMsg(''); setBulkSelected([]); setBulkRows(null); setBulkLayout(null); };
+
+  /**
+   * Ask the server how these agencies fall across days. Nothing is created.
+   *
+   * The server does the layout because it knows the days the seller is off; doing it here would
+   * show a week that the save then refuses.
+   */
+  const reviewBulk = async () => {
     if (!bulkForm.employeeId) { setBulkMsg('Choose the seller for these plans'); return; }
-    if (!bulkForm.date) { setBulkMsg('Choose the plan date'); return; }
+    if (!bulkForm.date) { setBulkMsg('Choose the first day of the plan'); return; }
     if (!bulkSelected.length) { setBulkMsg('Select at least one agency'); return; }
+    const perDay = perDayFor(bulkPlan.perDay, bulkSelected.length);
+    if (perDay === null) { setBulkMsg('Agencies per day must be a whole number, 1 or more'); return; }
     setBulkLoading(true); setBulkMsg('');
     try {
-      const { employeeId, date, actionType, priority, note } = bulkForm;
-      const { data } = await api.post('/visits/plans/bulk', {
-        agencyIds: bulkSelected, employeeId, planDate: date, actionType, priority, note,
+      const { data } = await api.post<SpreadLayout>('/visits/plans/bulk/preview', {
+        employeeId: bulkForm.employeeId, startDate: bulkForm.date, perDay,
+        agencyIds: bulkSelected,
+        // Only meaningful when the plan runs over more than one day; a single chosen date is the
+        // choice of the person planning and is not second-guessed for falling on a Saturday.
+        skipWeekends: bulkPlan.perDay.trim() !== '' && bulkPlan.skipWeekends,
       });
-      setBulkMsg(`Created ${data.created} plans successfully`);
-      setBulkSelected([]);
+      setBulkLayout(data);
+      setBulkRows(layoutToRows(data, { category: bulkPlan.category, note: bulkPlan.content }));
+    } catch (e) { setBulkMsg(errMsg(e)); }
+    finally { setBulkLoading(false); }
+  };
+
+  const doBulkCreate = async () => {
+    if (!bulkRows?.length) return;
+    setBulkLoading(true); setBulkMsg('');
+    try {
+      const { employeeId, actionType, priority } = bulkForm;
+      const { data } = await api.post('/visits/plans/bulk', {
+        employeeId, actionType, priority,
+        // Each row carries its own day, category and content. Rows already planned are left in:
+        // the server skips and COUNTS them, so the message below can say so.
+        items: rowsToItems(bulkRows),
+      });
+      const skipped = data?.skippedExisting ? ` (${data.skippedExisting} already planned, skipped)` : '';
+      setBulkMsg(`Created ${data.created} plans successfully${skipped}`);
+      setBulkSelected([]); setBulkRows(null); setBulkLayout(null);
       if (data?.pendingWarning) setPendingBlock({ message: data.pendingWarning.message, pending: data.pendingWarning.pending ?? [] });
       loadPlans();
     } catch (e: any) {
@@ -1007,11 +1046,20 @@ export default function PlansPage() {
       </Paper>
 
       {/* ─── Bulk Create Dialog ─── */}
-      <Dialog open={bulkOpen} onClose={() => { setBulkOpen(false); setBulkMsg(''); setBulkSelected([]); }} maxWidth="md" fullWidth>
+      <Dialog open={bulkOpen} onClose={closeBulk} maxWidth="md" fullWidth>
         <DialogTitle>Add Plans for Multiple Agencies</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
             {bulkMsg && <Alert severity={bulkMsg.includes('successfully') ? 'success' : 'error'}>{bulkMsg}</Alert>}
+            {/* Step two: the layout, before anything exists. */}
+            {bulkRows && bulkLayout && (
+              <PlanSpreadReview
+                rows={bulkRows} layout={bulkLayout} onChange={setBulkRows}
+                agencyName={(aid) => { const a = agencies.find((x) => x.id === aid); return a ? `${a.code} ${a.name}` : aid; }}
+              />
+            )}
+            {/* Step one: who, when, how many a day, and which agencies. */}
+            {!bulkRows && (<>
             <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
               <FormControl size="small" required sx={{ flex: 1, minWidth: 180 }}>
                 <InputLabel>{t('c.seller')}</InputLabel>
@@ -1019,7 +1067,7 @@ export default function PlansPage() {
                   {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.code} {e.name}</MenuItem>)}
                 </Select>
               </FormControl>
-              <TextField size="small" type="date" label="Date" required value={bulkForm.date}
+              <TextField size="small" type="date" label={bulkPlan.perDay.trim() ? 'First day' : 'Date'} required value={bulkForm.date}
                 onChange={(e) => setBulkForm({ ...bulkForm, date: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ flex: 1, minWidth: 150 }} />
               <FormControl size="small" sx={{ flex: 1, minWidth: 160 }}>
                 <InputLabel>Purpose of Visit</InputLabel>
@@ -1034,6 +1082,26 @@ export default function PlansPage() {
                   {PRIORITIES.map((p) => <MenuItem key={p.value} value={p.value}>{p.label}</MenuItem>)}
                 </Select>
               </FormControl>
+            </Stack>
+            {/* How the chosen agencies are laid out, and what each plan starts with. Every one of
+                these can be changed per agency on the review step. */}
+            <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap alignItems="flex-start">
+              <TextField size="small" type="number" label="Agencies per day" value={bulkPlan.perDay}
+                onChange={(e) => setBulkPlan({ ...bulkPlan, perDay: e.target.value })}
+                inputProps={{ min: 1, max: 50 }} sx={{ width: 170 }}
+                helperText={bulkPlan.perDay.trim() ? 'Spread over the following days' : 'Blank = all on this date'} />
+              <FormControlLabel sx={{ mt: 0.25 }} disabled={!bulkPlan.perDay.trim()}
+                control={<Checkbox size="small" checked={bulkPlan.skipWeekends} onChange={(e) => setBulkPlan({ ...bulkPlan, skipWeekends: e.target.checked })} />}
+                label="Skip weekends" />
+              <TextField select size="small" label="Category" value={bulkPlan.category}
+                onChange={(e) => setBulkPlan({ ...bulkPlan, category: e.target.value })} sx={{ width: 170 }}
+                helperText="For every agency - change one on review">
+                <MenuItem value=""><em>Not set</em></MenuItem>
+                {PLAN_CATEGORY_OPTIONS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+              </TextField>
+              <TextField size="small" label="Plan content" value={bulkPlan.content} multiline maxRows={3}
+                onChange={(e) => setBulkPlan({ ...bulkPlan, content: e.target.value })} sx={{ flex: 1, minWidth: 220 }}
+                helperText="What the visit is for, as written - change one on review" />
             </Stack>
             <Divider>Select Agencies ({bulkSelected.length} selected)</Divider>
             <TextField size="small" placeholder="Search Agency..." value={bulkAgencySearch}
@@ -1067,13 +1135,23 @@ export default function PlansPage() {
                 </TableBody>
               </Table>
             </Paper>
+            </>)}
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setBulkOpen(false); setBulkMsg(''); setBulkSelected([]); }}>Close</Button>
-          <Button variant="contained" onClick={doBulkCreate} disabled={bulkLoading || !bulkSelected.length}>
-            {bulkLoading ? <CircularProgress size={18} /> : `Create ${bulkSelected.length} Plans`}
-          </Button>
+          <Button onClick={closeBulk}>Close</Button>
+          {bulkRows ? (
+            <>
+              <Button onClick={() => { setBulkRows(null); setBulkLayout(null); }} disabled={bulkLoading}>Back</Button>
+              <Button variant="contained" onClick={doBulkCreate} disabled={bulkLoading || !bulkRows.some((r) => !r.duplicate)}>
+                {bulkLoading ? <CircularProgress size={18} /> : `Create ${bulkRows.filter((r) => !r.duplicate).length} Plans`}
+              </Button>
+            </>
+          ) : (
+            <Button variant="contained" onClick={reviewBulk} disabled={bulkLoading || !bulkSelected.length}>
+              {bulkLoading ? <CircularProgress size={18} /> : `Review ${bulkSelected.length} Plans`}
+            </Button>
+          )}
         </DialogActions>
       </Dialog>
 

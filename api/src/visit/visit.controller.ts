@@ -104,9 +104,23 @@ export class VisitController {
     return result;
   }
 
+  /**
+   * What laying several agencies out over several days would produce. Writes nothing.
+   *
+   * Declared ABOVE `plans/bulk` and every `plans/:id/...` route: Nest matches in declaration
+   * order, and a literal path placed after a parameterised one is a route that never runs.
+   * The same roles as the create it previews - a preview somebody could not then save would be a
+   * button that leads nowhere.
+   */
+  @Roles('admin', 'closer')
+  @Post('plans/bulk/preview')
+  previewBulkPlans(@Body() dto: { employeeId?: string; startDate?: string; perDay?: number; agencyIds?: string[]; skipWeekends?: boolean }) {
+    return this.service.previewSpread(dto);
+  }
+
   @Roles('admin', 'closer')
   @Post('plans/bulk')
-  bulkCreatePlans(@CurrentUser('id') userId: string, @Body() dto: { agencyIds: string[]; employeeId: string; planDate: string; actionType?: string; requestDetails?: string; priority?: string; note?: string }) {
+  bulkCreatePlans(@CurrentUser('id') userId: string, @Body() dto: { agencyIds: string[]; employeeId: string; planDate: string; actionType?: string; requestDetails?: string; priority?: string; note?: string; items?: unknown[] }) {
     return this.service.bulkCreate(dto, userId);
   }
 

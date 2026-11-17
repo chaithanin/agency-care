@@ -16,6 +16,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
 import { templateFor, NEXT_ACTIONS, platformsFor, settleTerminalStatus, isReportGatedTemplate, requiresOutcome } from './visit-workflow.service';
 import { dayKey, dayOffError, dayOffIndex, isOffOn } from '../staff-schedule/day-off.rules';
+import { normalisePlanItems, spreadPlan, validDay } from './plan-spread.rules';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager } from './visit-access';
 import { dayRangeFilter } from '../common/day-range';
@@ -232,7 +233,14 @@ export class VisitService {
     requestDetails?: string;
     priority?: string;
     note?: string;
+    /**
+     * Per-agency rows: its own day, category and content. When present, this is the plan — the
+     * single `planDate` / `agencyIds` shape above is the older "everything on one day" form and is
+     * left working exactly as it was.
+     */
+    items?: unknown[];
   }, userId?: string) {
+    if (dto.items !== undefined) return this.bulkCreateItems({ employeeId: dto.employeeId, items: dto.items, priority: dto.priority, actionType: dto.actionType }, userId);
     if (!dto.agencyIds?.length) return { created: 0 };
     if (!dto.employeeId) throw new BadRequestException('Please select a seller');
     const pendingWarning = await this.checkPendingReports(dto.employeeId); // ⭐ เฟส 2 — เตือน report ค้าง (ไม่บล็อก)
@@ -258,6 +266,117 @@ export class VisitService {
     await this.auditPlan(userId, 'create', dto.employeeId, { after: { employeeId: dto.employeeId, agencyCount: dto.agencyIds.length, planDate: dto.planDate, actionType: dto.actionType ?? 'visit', created: result.count } });
     this.realtime.emitChange('plans', { employeeId: dto.employeeId });
     return { created: result.count, pendingWarning };
+  }
+
+  /**
+   * What laying these agencies out would produce — nothing is written.
+   *
+   * The days the seller is off come from the same table `assertNotOnDayOff` reads, so the layout
+   * shown is the layout the save will accept. If that table cannot be read the layout is still
+   * returned, with `offDaysKnown: false`, rather than failing: the save re-checks either way, and
+   * the person is told the preview could not account for days off instead of being shown a
+   * confident plan that might be refused.
+   */
+  async previewSpread(dto: { employeeId?: string; startDate?: string; perDay?: number; agencyIds?: string[]; skipWeekends?: boolean }) {
+    if (!dto.employeeId) throw new BadRequestException('Please select a seller');
+    const start = validDay(dto.startDate);
+    if (!start) throw new BadRequestException('Choose the first day of the plan');
+
+    let offDays: string[] = [];
+    let offDaysKnown = true;
+    try {
+      const rows = await this.prisma.staffSchedule.findMany({
+        where: { employeeId: dto.employeeId, type: 'day_off', date: { gte: new Date(`${start}T00:00:00.000Z`) } },
+        select: { date: true }, take: 800,
+      });
+      offDays = rows.map((r) => dayKey(r.date)).filter(Boolean);
+    } catch {
+      offDaysKnown = false;
+    }
+
+    let layout;
+    try {
+      layout = spreadPlan({
+        agencyIds: dto.agencyIds ?? [], startDay: start, perDay: Number(dto.perDay),
+        skipWeekends: !!dto.skipWeekends, offDays,
+      });
+    } catch (e) {
+      throw new BadRequestException((e as Error).message);
+    }
+
+    // Agencies this seller already has a plan for on the day they would land on. Shown, not
+    // removed: the person may well want a second visit, and it is their plan to decide.
+    const pairs = layout.days.flatMap((d) => d.agencyIds.map((agencyId) => ({ agencyId, day: d.day })));
+    const existing = pairs.length
+      ? await this.prisma.visitPlan.findMany({
+          where: {
+            employeeId: dto.employeeId,
+            agencyId: { in: [...new Set(pairs.map((x) => x.agencyId))] },
+            planDate: { in: layout.days.map((d) => new Date(`${d.day}T00:00:00.000Z`)) },
+            status: { not: 'cancelled' },
+          },
+          select: { agencyId: true, planDate: true },
+        }).catch(() => [])
+      : [];
+    const alreadyPlanned = existing
+      .map((x) => ({ agencyId: x.agencyId, day: dayKey(x.planDate) }))
+      .filter((x) => pairs.some((q) => q.agencyId === x.agencyId && q.day === x.day));
+    return { ...layout, offDaysKnown, alreadyPlanned };
+  }
+
+  /**
+   * Create the reviewed layout: one plan per row, each with its own day, category and content.
+   *
+   * Everything is checked again. The preview is a convenience and may be minutes old; a row that
+   * is not a real date fails the WHOLE request with the row named, because a plan for eleven
+   * agencies that quietly creates ten is worse than one that says what is wrong.
+   */
+  private async bulkCreateItems(dto: { employeeId: string; items: unknown[]; priority?: string; actionType?: string }, userId?: string) {
+    if (!dto.employeeId) throw new BadRequestException('Please select a seller');
+    const { items, problems } = normalisePlanItems(dto.items);
+    if (problems.length) throw new BadRequestException(problems.slice(0, 5).join('; '));
+    if (!items.length) return { created: 0, skippedExisting: 0 };
+
+    const pendingWarning = await this.checkPendingReports(dto.employeeId);
+    const who = await this.prisma.employee.findUnique({ where: { id: dto.employeeId }, select: { name: true } }).catch(() => null);
+    const dates = [...new Set(items.map((i) => i.planDate))].map((d) => new Date(`${d}T00:00:00.000Z`));
+    await this.assertNotOnDayOff(dto.employeeId, dates, who?.name ?? undefined);
+
+    // The same seller, agency and day already planned: skipped and COUNTED. There is no unique
+    // constraint on visit plans, so `skipDuplicates` would do nothing here, and pressing Create
+    // twice would otherwise double a week of visits.
+    const existing = await this.prisma.visitPlan.findMany({
+      where: {
+        employeeId: dto.employeeId, agencyId: { in: [...new Set(items.map((i) => i.agencyId))] },
+        planDate: { in: dates }, status: { not: 'cancelled' },
+      },
+      select: { agencyId: true, planDate: true },
+    });
+    const taken = new Set(existing.map((x) => `${x.agencyId}|${dayKey(x.planDate)}`));
+    const fresh = items.filter((i) => !taken.has(`${i.agencyId}|${i.planDate}`));
+
+    const result = fresh.length
+      ? await this.prisma.visitPlan.createMany({
+          data: fresh.map((i) => ({
+            agencyId: i.agencyId,
+            employeeId: dto.employeeId,
+            planDate: new Date(`${i.planDate}T00:00:00.000Z`),
+            actionType: i.actionType ?? dto.actionType ?? 'visit',
+            priority: i.priority ?? dto.priority ?? 'medium',
+            note: i.note,
+            workflowTemplate: i.workflowTemplate,
+            isRecurring: false,
+          })),
+        })
+      : { count: 0 };
+    await this.auditPlan(userId, 'create', dto.employeeId, {
+      after: {
+        employeeId: dto.employeeId, agencyCount: items.length, days: dates.length,
+        firstDay: items.map((i) => i.planDate).sort()[0], created: result.count, skippedExisting: items.length - fresh.length,
+      },
+    });
+    this.realtime.emitChange('plans', { employeeId: dto.employeeId });
+    return { created: result.count, skippedExisting: items.length - fresh.length, pendingWarning };
   }
 
   // list ตามช่วงวัน/เซลส์ — admin/manager/closer เห็นหมด, sales เห็นเฉพาะตัวเอง
