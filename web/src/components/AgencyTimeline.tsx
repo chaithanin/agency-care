@@ -13,6 +13,7 @@ import { ListSkeleton } from './Skeletons';
 import { Link as RouterLink } from 'react-router-dom';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { eventLabel, eventHref, plannedVsActual, TIMELINE_TYPES, type TimelineEvent } from '../utils/timelineEvents';
+import AuthImg from './AuthImg';
 
 interface Emp { id: string; name: string }
 
@@ -30,6 +31,8 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
   const [project, setProject] = useState('');
   const [projects, setProjects] = useState<string[]>([]);
   const [totalBeforeProject, setTotalBeforeProject] = useState(0);
+  // What the Venio entries cover and what they cannot - sent by the server with every answer.
+  const [venioBasis, setVenioBasis] = useState('');
 
   // names-only picker, callable by every signed-in user (`/employees` is admin/closer only)
   useEffect(() => { api.get<Emp[]>('/employees/options').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
@@ -43,10 +46,11 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
     if (types.length) params.type = types.join(',');
     if (employeeId) params.employeeId = employeeId;
     if (project) params.project = project;
-    api.get<{ events: TimelineEvent[]; projects?: string[]; totalBeforeProject?: number }>(`/agencies/${agencyId}/timeline`, { params })
+    api.get<{ events: TimelineEvent[]; projects?: string[]; totalBeforeProject?: number; venioBasis?: string }>(`/agencies/${agencyId}/timeline`, { params })
       .then((r) => {
         setEvents(r.data?.events ?? []);
         setProjects(r.data?.projects ?? []);
+        setVenioBasis(r.data?.venioBasis ?? '');
         setTotalBeforeProject(r.data?.totalBeforeProject ?? (r.data?.events?.length ?? 0));
       })
       .catch((e) => setErr(errMsg(e)))
@@ -106,6 +110,14 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
             color={types.includes(t.key) ? 'primary' : 'default'} onClick={() => toggleType(t.key)} />
         ))}
       </Stack>
+      {/* What "from Venio" covers, and what it cannot (owner, 2026-11-17). Always shown, not only
+          when the list is empty: an agency with ten Venio deals and no Venio photos would otherwise
+          look as though its photos had been lost in the move. */}
+      {venioBasis && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+          {venioBasis}
+        </Typography>
+      )}
 
       {loading ? (
         <ListSkeleton rows={5} />
@@ -127,6 +139,11 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
                * because a history is for scanning, not for viewing one photo at a time.
                */
               const photos = (e.metadata?.photos ?? []) as { id: string; url: string; caption?: string | null }[];
+              // Photos kept on a lead of this agency. They live in the private bucket, so there is
+              // no url to put in an <img>: each is fetched through the auth-gated proxy, which
+              // checks the reader may see that LEAD. Somebody who may see the agency and not the
+              // lead gets a placeholder, which is the rule of the record the picture belongs to.
+              const privatePhotos = (e.metadata?.privatePhotos ?? []) as { id: string; name?: string | null }[];
               // FR14 - the same record, reachable from here too. Null for the entry kinds that
               // have no detail view; those render exactly as they always have.
               const href = eventHref(e);
@@ -202,6 +219,22 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
                         {photos.length > 8 && (
                           <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
                             +{photos.length - 8}
+                          </Typography>
+                        )}
+                      </Stack>
+                    )}
+                    {privatePhotos.length > 0 && (
+                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+                        {privatePhotos.slice(0, 8).map((ph) => (
+                          <Box key={ph.id} title={ph.name || 'Photo from the customer record'}
+                            sx={{ width: 58, height: 58, borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <AuthImg path={`/customer-leads/records/${ph.id}/photo`} alt={ph.name || 'Photo from the customer record'}
+                              sx={{ width: 58, height: 58, objectFit: 'cover', display: 'block' }} />
+                          </Box>
+                        ))}
+                        {privatePhotos.length > 8 && (
+                          <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
+                            +{privatePhotos.length - 8}
                           </Typography>
                         )}
                       </Stack>
