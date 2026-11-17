@@ -17,6 +17,7 @@ import EditIcon from '@mui/icons-material/Edit';
 import HistoryIcon from '@mui/icons-material/History';
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded';
 import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
+import EventBusyRoundedIcon from '@mui/icons-material/EventBusyRounded';
 import PercentRoundedIcon from '@mui/icons-material/PercentRounded';
 import DescriptionRoundedIcon from '@mui/icons-material/DescriptionRounded';
 import PrintRoundedIcon from '@mui/icons-material/PrintRounded';
@@ -74,6 +75,7 @@ import DealCommissionPanel from '../components/DealCommissionPanel';
 import ConvertToSoldDialog from '../components/ConvertToSoldDialog';
 import AddTaskDialog from '../components/AddTaskDialog';
 import DealUnitsPicker from '../components/DealUnitsPicker';
+import SendToHoldingDialog from '../components/SendToHoldingDialog';
 import {
   MERGED_STAGE, SUB_STATUSES, SUB_STATUS_INITIAL, SUB_STATUS_LABEL, isSubStatus, needsSubStatus,
   type SubStatus,
@@ -1394,6 +1396,9 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
   // "Send to Booking" is Manager/Admin only (excludes Closer/Sales) — stricter than isManager.
   const canSendBooking = ['manager', 'admin', 'super_admin'].includes(user?.role ?? '');
   const isAgencySupport = user?.employee?.position === 'agency_support';
+  // An external agency login. Holdings are refused for these server-side
+  // (`visibilityFilter` returns 'none'), so the button is not offered either.
+  const isAgencyUser = user?.role === 'agency_user';
   const canEditConv = isManager || !isAgencySupport; // Management + Sales edit/delete; Agency Support view-only
   const [noteText, setNoteText] = useState('');
   const [editConvId, setEditConvId] = useState<string | null>(null);
@@ -1404,6 +1409,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
   // The door this dialog was missing (owner, 2026-11-17): a deal could only ever carry the ONE
   // auto task that the Next Follow-up date creates as a side effect.
   const [taskOpen, setTaskOpen] = useState(false);
+  const [holdOpen, setHoldOpen] = useState(false);
   const sendToBooking = async () => {
     setSending(true); setSendMsg('');
     try {
@@ -2111,6 +2117,14 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
             Add Task
           </Button>
         )}
+        {/* Send for Holding. An agency account is refused by the server; everyone else may, and
+            the duration rule (7/14, or a manager's custom with a reason) is checked there too. */}
+        {d && !d.soldAt && !isAgencyUser && (
+          <Button variant="outlined" color="warning" startIcon={<EventBusyRoundedIcon fontSize="small" />}
+            onClick={() => setHoldOpen(true)}>
+            Send for Holding
+          </Button>
+        )}
         {/* Phase 1 — a sale is created ONE way only: through the wizard. Never by moving a dropdown
             from Reservation to Sold. Hidden once the deal has already been converted. */}
         {d && !d.soldAt && (
@@ -2143,6 +2157,20 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         {d && <Button variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>}
       </DialogActions>
     </Dialog>
+    <SendToHoldingDialog
+      open={holdOpen}
+      deal={d ? {
+        id: d.id, leadId: data?.deal?.leadId ?? null, agencyId: data?.deal?.agencyId ?? null,
+        saleId: data?.deal?.saleId ?? null, closerId: data?.deal?.closerId ?? null,
+        customerName: d.customerName, customerPhone: d.customerPhone,
+        interestedProjects: d.interestedProjects ?? [], value: d.value, bookingNo: d.bookingNo,
+        // The units the deal has picked. The dialog turns the room field into a choice between
+        // them rather than something to be typed again - and typed differently.
+        unitIds: form.unitIds ?? [],
+      } : null}
+      onClose={() => setHoldOpen(false)}
+      onCreated={(no) => { toast.success(no ? `Holding ${no} created` : 'Holding created'); load(); }}
+    />
     <AddTaskDialog
       open={taskOpen}
       dealId={d?.id}
