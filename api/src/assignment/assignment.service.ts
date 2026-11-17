@@ -1,9 +1,9 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { isAssignerPosition } from '../common/positions';
 import { AgencyAssignmentEngine } from './agency-assignment.engine';
 import { AutoRescheduleService } from './auto-reschedule.service';
-import { OnboardingService } from '../onboarding/onboarding.service';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { AuditService } from '../audit/audit.service';
 
 @Injectable()
@@ -12,9 +12,11 @@ export class AssignmentService {
     private prisma: PrismaService,
     private agencyEngine: AgencyAssignmentEngine,
     private autoReschedule: AutoRescheduleService,
-    private onboarding: OnboardingService,
+    private onboarding: AgencyOnboardingService,
     private audit: AuditService,
   ) {}
+
+  private readonly logger = new Logger(AssignmentService.name);
 
   /**
    * Who may give an agency to somebody else (owner, 2026-10-27).
@@ -113,10 +115,16 @@ export class AssignmentService {
       agencyName: agency.name, employeeId, employeeName: employee.name,
     });
 
-    // agency ใหม่ (ยังไม่ active) → สร้าง Onboarding Task อัตโนมัติ (ตาม GTG workflow)
-    if (['new', 'prospect', 'onboarding'].includes(agency.pipelineStage)) {
-      await this.onboarding.start(agencyId, employeeId).catch(() => {});
-    }
+    // A seller was given an agency: an onboarding with nobody on it gets this seller, and a new
+    // agency without one gets its onboarding.
+    //
+    // This line used to call the OLD OnboardingService, which writes `agency_onboardings` - a
+    // table no screen reads - behind a `.catch(() => {})`, and only for stages the column does not
+    // default to. So it ran rarely, wrote somewhere invisible, and could not be seen failing.
+    // Which agencies count as new is now decided in one place, inside `onSellerAssigned`.
+    await this.onboarding.onSellerAssigned(agencyId, userId).catch((e) =>
+      this.logger.warn(`onboarding onSellerAssigned(${agencyId}) failed: ${(e as Error).message}`),
+    );
     return res;
   }
 

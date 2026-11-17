@@ -2,7 +2,10 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService, AuditActionType } from '../audit/audit.service';
-import { parseDayUTC } from '../common/day-range';
+import { bangkokToday, parseDayUTC } from '../common/day-range';
+import {
+  NEW_AGENCY_STAGES, ONBOARDING_AUTO_TASKS, autoStartSkip, autoTaskPlan, autoTaskTitle, dueDay, sellerFor,
+} from './onboarding-auto.rules';
 import {
   AGREEMENT_STAGES, AgreementStage, BANK_ACCOUNT_TYPES, CHECKLIST_ITEMS, CHECKLIST_KEYS,
   DOC_KEYS, ONBOARDING_DOCS, ONBOARDING_PHASES, MandatorySummary, OnboardingStatus,
@@ -390,6 +393,116 @@ export class AgencyOnboardingService {
   }
 
   // ── writes ───────────────────────────────────────────────────
+  // ── automatic start (owner, 2026-11-17) ──────────────────────────────────────
+  /**
+   * Put a new agency on the Onboarding page, give it its seller, and raise its tasks.
+   *
+   * The one entry point for every way an agency arrives — the form, a bulk upload, an approval,
+   * a seller being assigned. See onboarding-auto.rules.ts for the three half-built versions of
+   * this that existed before and why none of them reached the page.
+   *
+   * No `assertCan`: this is the SYSTEM reacting to an agency being created, not a person choosing
+   * to start an onboarding. A salesperson who adds an agency has no `reassign` right, and must
+   * not need one for the agency they just added to show up. Nothing maps a request onto this
+   * method — its callers are other services.
+   *
+   * Idempotent, and it never takes an onboarding away from anybody: an existing seller is kept,
+   * a finished onboarding is left alone.
+   */
+  async autoStart(agencyId: string, byUserId?: string | null): Promise<{ started: boolean; reason?: string }> {
+    const agency = await this.prisma.agency.findUnique({
+      where: { id: agencyId },
+      select: {
+        id: true, name: true, approvalStatus: true, dataScope: true, pipelineStage: true, addedById: true,
+        assignments: { where: { isActive: true }, select: { employeeId: true }, orderBy: { assignedAt: 'asc' }, take: 1 },
+      },
+    });
+    if (!agency) return { started: false, reason: 'not_found' };
+    const skip = autoStartSkip(agency);
+    if (skip) return { started: false, reason: skip };
+
+    const system: OnboardingActor = { userId: byUserId ?? '', role: 'system_admin' };
+    const seller = sellerFor(agency, agency.assignments.map((x) => x.employeeId));
+    const existing = await this.prisma.agencyOnboardingPhase.findUnique({ where: { agencyId } });
+
+    if (!existing) {
+      await this.prisma.agencyOnboardingPhase.create({
+        data: { agencyId, employeeId: seller, createdById: byUserId ?? null },
+      });
+      await this.logEvent(system, agencyId, 'started', 'Onboarding', null, 'New (automatic)').catch(() => {});
+    } else if (!existing.completedAt && !existing.employeeId && seller) {
+      // Fill an empty seat. Never replace somebody who is already there: a manager who chose the
+      // account manager by hand must not have it overwritten because an assignment row changed.
+      await this.prisma.agencyOnboardingPhase.update({ where: { agencyId }, data: { employeeId: seller } });
+      await this.logEvent(system, agencyId, 'assigned', 'Assigned Seller', null, seller).catch(() => {});
+    }
+    await this.syncAutoTasks(agencyId);
+    return { started: !existing };
+  }
+
+  /**
+   * A seller was just assigned to an agency (called by AssignmentService).
+   *
+   * This replaces a call to the OLD OnboardingService, which wrote a table no screen reads. The
+   * intent is kept and pointed at the live one: an agency that is new gets its onboarding, and an
+   * onboarding with nobody on it gets this seller.
+   *
+   * An agency with no onboarding and a stage that is not "new" is left alone — reassigning a
+   * five-year-old agency must not open an onboarding for it.
+   */
+  async onSellerAssigned(agencyId: string, byUserId?: string | null): Promise<void> {
+    const row = await this.prisma.agencyOnboardingPhase.findUnique({ where: { agencyId } });
+    if (row) { if (!row.completedAt) await this.autoStart(agencyId, byUserId); return; }
+    const agency = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { pipelineStage: true } });
+    if (agency && NEW_AGENCY_STAGES.includes(agency.pipelineStage)) await this.autoStart(agencyId, byUserId);
+  }
+
+  /**
+   * Keep an onboarding's automatic tasks in step with it: raise them once it has a seller, and
+   * move the open ones when the seller changes. Finishing the onboarding leaves them alone — see
+   * `autoTaskPlan` for why cancelling them would delete real work.
+   *
+   * The seller on the onboarding and the owner of its tasks are two fields meaning one thing.
+   * Every path that changes the first calls this, so they cannot drift.
+   */
+  async syncAutoTasks(agencyId: string): Promise<void> {
+    const row = await this.prisma.agencyOnboardingPhase.findUnique({ where: { agencyId } });
+    if (!row) return;
+    const existing = await this.prisma.task.findMany({
+      where: { onboardingId: agencyId, type: 'auto' },
+      select: { id: true, status: true, assignedToId: true },
+    });
+    const plan = autoTaskPlan(row, existing);
+
+    if (plan.move.length && row.employeeId) {
+      await this.prisma.task.updateMany({
+        where: { id: { in: plan.move } },
+        data: { assignedToId: row.employeeId, assigneeIds: [row.employeeId] },
+      });
+    }
+    if (plan.create && row.employeeId) {
+      const agency = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true } });
+      const today = bangkokToday();
+      await this.prisma.task.createMany({
+        data: ONBOARDING_AUTO_TASKS.map((spec) => ({
+          title: autoTaskTitle(spec, agency?.name ?? 'agency'),
+          tag: spec.tag,
+          priority: spec.priority,
+          dueDate: parseDayUTC(dueDay(today, spec.dueInDays)),
+          status: 'pending' as const,
+          type: 'auto' as const,
+          agencyId,
+          // What ties the work to the onboarding it is about. The approval flow used to raise
+          // these same four with an agency and nothing else, so they could not be listed on the
+          // onboarding or opened from it.
+          onboardingId: agencyId,
+          assignedToId: row.employeeId as string,
+          assigneeIds: [row.employeeId as string],
+        })),
+      });
+    }
+  }
+
   async start(actor: OnboardingActor, agencyId: string, employeeId?: string) {
     assertCan(actor, 'reassign', 'start an onboarding');
     const row = await this.ensureRow(agencyId, actor);
@@ -412,6 +525,9 @@ export class AgencyOnboardingService {
     await this.prisma.agencyOnboardingPhase.update({ where: { agencyId }, data: { employeeId } });
     // เปลี่ยนผู้ดูแลไม่รีเซ็ตตัวนับ Waiting Agency — บันทึกไว้ใน log อย่างเดียว
     await this.logEvent(actor, agencyId, 'assigned', 'Assigned Seller', before, after);
+    // The onboarding changed hands, so its open tasks go with it (and are raised now, if this is
+    // the first seller it has had).
+    await this.syncAutoTasks(agencyId);
     return this.detail(actor, agencyId);
   }
 
