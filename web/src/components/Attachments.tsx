@@ -27,7 +27,9 @@ export type AttachEntity =
   | 'expense' | 'document' | 'notification_template' | 'booking'
   | 'advertising_request'
   // FRS 2026-10-19 FR-05: the evidence behind a rating. A help request keeps its own uploader.
-  | 'sale_assessment';
+  | 'sale_assessment'
+  // A reusable set of terms — beside `promotion_template`, which is the set of offers.
+  | 'promotion_terms_template';
 
 interface AttachmentRow {
   id: string;
