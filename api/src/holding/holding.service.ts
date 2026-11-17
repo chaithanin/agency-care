@@ -16,6 +16,7 @@ import {
   ReportHolding, agencyReport, closerPerformance, expiryReport, isReportName, overview,
   refundReport, sellerPerformance,
 } from './reports.rules';
+import { holdingPeople, idsToResolve } from './holding-people.rules';
 
 /**
  * Holding Unit Management — phase 1: the record, the period, the list and the dashboard.
@@ -138,15 +139,29 @@ export class HoldingService {
     const expiresAt = expiryOf(dto.startDate, Number(dto.holdDays));
     if (!expiresAt) throw new BadRequestException('The holding period could not be worked out');
 
+    // The deal this holding was raised from, when there is one. It supplies two things: the
+    // holding amount, and who the holding belongs to.
+    const deal = dto.bookingId
+      ? await this.prisma.booking
+        .findUnique({ where: { id: dto.bookingId }, select: { bookingFee: true, saleId: true, closerId: true } })
+        .catch(() => null)
+      : null;
+
     // Prefilled from the deal, stored separately: the refund workflow must never rewrite the
     // booking's own fee (assumption 2 in holding.rules.ts).
-    let holdingAmount = dto.holdingAmount ?? null;
-    if (holdingAmount === null && dto.bookingId) {
-      const bk = await this.prisma.booking
-        .findUnique({ where: { id: dto.bookingId }, select: { bookingFee: true } })
-        .catch(() => null);
-      holdingAmount = bk?.bookingFee ?? null;
-    }
+    const holdingAmount = dto.holdingAmount ?? deal?.bookingFee ?? null;
+
+    // Seller, closer and manager are EMPLOYEE ids here; a deal's are USER ids. Whatever arrives is
+    // resolved to an employee before it is stored - see holding-people.rules.ts for what went
+    // wrong when it was not.
+    const wanted = idsToResolve(dto, deal);
+    const staff = wanted.length
+      ? await this.prisma.employee.findMany({
+          where: { OR: [{ id: { in: wanted } }, { userId: { in: wanted } }] },
+          select: { id: true, userId: true },
+        })
+      : [];
+    const people = holdingPeople(dto, deal, staff, actor.employeeId);
 
     const created = await this.prisma.holdingUnit.create({
       data: {
@@ -161,8 +176,8 @@ export class HoldingService {
         quotationAmount: dto.quotationAmount ?? null,
         agencyId: dto.agencyId ?? null, agencyContact: dto.agencyContact ?? null,
         agentName: dto.agentName ?? null, agentPhone: dto.agentPhone ?? null, agentEmail: dto.agentEmail ?? null,
-        sellerId: dto.sellerId ?? actor.employeeId ?? null,
-        closerId: dto.closerId ?? null, managerId: dto.managerId ?? null,
+        sellerId: people.sellerId,
+        closerId: people.closerId, managerId: people.managerId,
         createdById: actor.employeeId ?? null,
         startDate: start, holdDays: Number(dto.holdDays), expiresAt,
         durationReason: dto.durationReason ?? null,
@@ -174,7 +189,7 @@ export class HoldingService {
     // Section 4's three closing follow-ups, planned from the period the holding was given. They
     // are rows from the start rather than created later by a job, so a seller can see the plan the
     // moment the holding exists - and so the recurring schedule has something to yield to.
-    await this.planFollowUps(created.id, created.startDate, created.holdDays, dto.sellerId ?? actor.employeeId ?? null)
+    await this.planFollowUps(created.id, created.startDate, created.holdDays, people.sellerId)
       .catch(() => {});
     // `holding_assigned` (section 13). The switch for this has existed since phase 3 with nothing
     // sending it, which is worse than no switch: somebody turns it off and believes they changed

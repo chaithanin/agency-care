@@ -286,7 +286,9 @@ describe('the three assumptions are in the code, not just in a message', () => {
 
   it('2 — the holding amount is its own field, prefilled not shared', () => {
     expect(schema).toContain('holding_amount');
-    expect(service).toContain('bk?.bookingFee ?? null');
+    // typed amount first, the deal's booking fee second - the same read now also says who the
+    // holding belongs to, so the variable is `deal` rather than `bk`
+    expect(service).toContain('const holdingAmount = dto.holdingAmount ?? deal?.bookingFee ?? null;');
     // and nothing writes back into the booking
     expect(service).not.toContain('booking.update');
   });

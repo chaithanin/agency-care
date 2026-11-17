@@ -2161,7 +2161,6 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
       open={holdOpen}
       deal={d ? {
         id: d.id, leadId: data?.deal?.leadId ?? null, agencyId: data?.deal?.agencyId ?? null,
-        saleId: data?.deal?.saleId ?? null, closerId: data?.deal?.closerId ?? null,
         customerName: d.customerName, customerPhone: d.customerPhone,
         interestedProjects: d.interestedProjects ?? [], value: d.value, bookingNo: d.bookingNo,
         // The units the deal has picked. The dialog turns the room field into a choice between
