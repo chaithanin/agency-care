@@ -4,6 +4,7 @@ import { SellerLinkService } from './seller-link.service';
 import { DepartedDealsService } from './departed-deals.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
+import { CreateTaskDto } from '../task/dto/task.dto';
 
 @Controller('deals')
 export class DealsController {
@@ -242,6 +243,20 @@ export class DealsController {
   @Get(':id')
   detail(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.service.detail(user, id);
+  }
+
+  /**
+   * Raise a task from the deal dialog. It lands under "Related tasks" on this deal, on the
+   * assignee's calendar and My Day, and on the Activity Plan — all by the same `dueDate`, which is
+   * why the dialog insists on one.
+   *
+   * No `@Roles`: the deal's own read rule decides, in `createTask`. A role list here would be a
+   * SECOND rule about who may touch a deal, and this repository has been bitten by two rules
+   * deciding one thing before.
+   */
+  @Post(':id/tasks')
+  createTask(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: CreateTaskDto) {
+    return this.service.createTask(user, id, dto);
   }
 
   @Patch(':id/stage')

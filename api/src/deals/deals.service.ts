@@ -23,6 +23,8 @@ import { matchesMissingFilter, missingDealFields } from './deal-completeness';
 import { graceDays } from './deal-completeness';
 import { openDealWhere, openStageKeys, summariseIncomplete, waveDate } from './incomplete-deals';
 import { budgetAdvice, summariseBudgets } from './budget-backfill';
+import { TaskService } from '../task/task.service';
+import type { CreateTaskDto } from '../task/dto/task.dto';
 import {
   MANGO_MATCH_BASIS, MANGO_ONLY_BASIS, reconcile, windowOf,
 } from '../integrations/mango-re/deal-match.rules';
@@ -56,6 +58,10 @@ export class DealsService {
     // The shared tag vocabulary: canonicalises the labels a deal is saved with, and resolves a
     // search term to tag names. Optional for the same reason as `rates`.
     @Optional() private tags?: TagService,
+    // Raising a task from the deal dialog. Optional for the same reason as `rates`: dozens of bare
+    // unit tests build this service with a handful of fakes, and `createTask` is the only method
+    // that needs it.
+    @Optional() private taskSvc?: TaskService,
   ) {}
 
   private isManager(user: RequestUser) {
@@ -2191,6 +2197,50 @@ export class DealsService {
         },
       });
     }
+  }
+
+  /**
+   * Raise a task from the deal dialog (owner, 2026-11-17).
+   *
+   * Until now a deal could only ever have ONE task, and only by a side effect: typing a date into
+   * Next Follow-up made `syncFollowUpTask` create, move or cancel a single auto task. There was no
+   * way to add a second one, to give it to somebody else, or to write what it is actually for.
+   *
+   * It lives here rather than on `POST /tasks` because of the rule in task-origin.rules.ts: a
+   * request body may name a lead, a deposit or an onboarding, never a deal — "a client that could
+   * name a workflow instance could attach a task to somebody else's workflow". So the deal flow
+   * checks access to the deal first, then hands `dealId` to the task service as a server-set
+   * origin. The task service keeps its own rules about who may be assigned work.
+   *
+   * `type` is forced to `manual`. `syncFollowUpTask` looks for `type: 'auto'` when it moves or
+   * cancels the follow-up reminder, so a hand-made task that called itself `auto` would be
+   * silently rewritten — or cancelled — the next time somebody edited the follow-up date.
+   */
+  async createTask(user: RequestUser, dealId: string, dto: CreateTaskDto) {
+    if (!this.taskSvc) throw new BadRequestException('Tasks are not available');
+    const d = await this.prisma.booking.findUnique({ where: { id: dealId } });
+    if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
+    await this.assertDealAccess(user, d);
+
+    const created = await this.taskSvc.create(
+      user,
+      {
+        ...dto,
+        type: 'manual' as CreateTaskDto['type'],
+        // Filled from the deal, not trusted from the body: these are what make the task findable
+        // from the customer and the agency as well as from the deal.
+        customerLeadId: d.leadId ?? undefined,
+        agencyId: d.agencyId ?? undefined,
+        customerName: dto.customerName ?? d.customerName ?? undefined,
+      },
+      { dealId },
+    );
+    // A recurring request answers `{ created: n }` instead of one task, so the audit entry says
+    // which of the two happened rather than logging `undefined` for half of them.
+    await this.audit.log(user.id, 'update', 'deal', dealId, 'id' in created
+      ? { action: 'add_task', taskId: created.id, title: created.title }
+      : { action: 'add_task', created: created.created });
+    return created;
   }
 
   /**
