@@ -12,6 +12,7 @@ import { bangkokToday, dayStringOr } from '../common/day-range';
 import { WorkVisibilityService } from '../common/work-visibility';
 import type { RequestUser } from '../common/current-user.decorator';
 import { appointmentReadOr } from './appointment-access';
+import { nextPlanColor, nextPlanOnCalendar, nextPlanStatusLabel, NEXT_PLAN_DEFAULT_STATUS } from '../office-visit/next-plan.rules';
 
 // สี event ของ task ตาม priority (ตรงกับ PRIORITY_OPTIONS ฝั่ง web)
 function taskPriorityColor(priority?: string): string {
@@ -192,7 +193,18 @@ export class AppointmentController {
       // merge logic below stayed, so the code reads as though four sources arrive and three of them
       // were always empty. The calendar therefore showed nothing unless an Appointment row existed,
       // while the work this company actually records lives in visit plans and office visits.
-      const [appts, visits, officeVisits, tasks] = await Promise.all([
+      //
+      // A FIFTH source joined them on 2026-11-17, on the owner's report that "the next plan doesn't
+      // show in any calendar activity". It did not: `office_visits.next_visit_date` was written by
+      // the dialog and read by nothing — no calendar, no My Day, no plan list — and the column was
+      // never once used as a date filter anywhere in the API. The visit appeared on the day it
+      // HAPPENED (`visitAt`); the day it pointed at existed nowhere.
+      //
+      // These are a different set of rows from `officeVisits` above: a visit held in October can
+      // carry a next plan in November, and a November visit can point past the end of the range.
+      // The two queries therefore overlap only by accident, which is why the name maps below are
+      // built from both.
+      const [appts, visits, officeVisits, tasks, nextPlans] = await Promise.all([
         this.db.appointment.findMany({
           where: { apptDate: { gte: fromDate, lte: toDateEnd }, status: { not: 'cancelled' }, deletedAt: null },
           include: {
@@ -225,11 +237,28 @@ export class AppointmentController {
           include: { agency: { select: { id: true, name: true } }, assignedTo: { select: { userId: true, name: true } } },
           orderBy: { dueDate: 'asc' },
         }).catch(() => [] as any[]),
+        // Next plans falling in the range. `next_visit_date` is `@db.Date`, so it is stored at UTC
+        // midnight and takes the same gte/lte midnight pair as `apptDate` and `planDate` above —
+        // NOT the Bangkok instant pair the timestamp columns need (see common/day-range.ts).
+        this.db.officeVisit.findMany({
+          where: { deletedAt: null, nextVisitDate: { gte: fromDate, lte: toDateEnd } },
+          select: {
+            id: true, customerName: true, agencyId: true, saleId: true, visitAt: true,
+            nextVisitDate: true, nextPlanStatus: true, nextAction: true, purpose: true,
+          },
+          orderBy: { nextVisitDate: 'asc' },
+        }).catch(() => [] as {
+          id: string; customerName: string; agencyId: string | null; saleId: string | null; visitAt: Date;
+          nextVisitDate: Date | null; nextPlanStatus: string | null; nextAction: string | null; purpose: string;
+        }[]),
       ]);
 
       // resolve ชื่อ agency + sale ของ office visit (ไม่มี FK)
-      const ovAgIds = [...new Set(officeVisits.map((o) => o.agencyId).filter(Boolean) as string[])];
-      const ovSaleIds = [...new Set(officeVisits.map((o) => o.saleId).filter(Boolean) as string[])];
+      // Both office-visit sets feed these maps: a next plan whose own visit is outside the range
+      // would otherwise lose its agency and seller names, and so also escape the seller filter.
+      const ovRows = [...officeVisits, ...nextPlans];
+      const ovAgIds = [...new Set(ovRows.map((o) => o.agencyId).filter(Boolean) as string[])];
+      const ovSaleIds = [...new Set(ovRows.map((o) => o.saleId).filter(Boolean) as string[])];
       const [ovAgs, ovSales] = await Promise.all([
         ovAgIds.length ? this.db.agency.findMany({ where: { id: { in: ovAgIds } }, select: { id: true, name: true } }) : [],
         ovSaleIds.length ? this.db.user.findMany({ where: { id: { in: ovSaleIds } }, select: { id: true, name: true } }) : [],
@@ -260,6 +289,20 @@ export class AppointmentController {
         if (sellerMismatch(o.saleId)) return false;
         if (search) {
           const hay = `${o.customerName ?? ''} ${o.agencyId ? ovAgMap.get(o.agencyId) ?? '' : ''}`.toLowerCase();
+          if (!hay.includes(search.toLowerCase())) return false;
+        }
+        return true;
+      });
+
+      // A cancelled plan is dropped, the same way a cancelled appointment and a cancelled visit
+      // plan are dropped above; `done` is kept, because the calendar shows completed work too.
+      // The status is tested through the shared rule rather than compared here, so the registry in
+      // next-plan.rules.ts stays the only place that knows what the four words are.
+      const filteredNextPlans = nextPlans.filter((o) => {
+        if (!nextPlanOnCalendar(o)) return false;
+        if (sellerMismatch(o.saleId)) return false;
+        if (search) {
+          const hay = `${o.customerName ?? ''} ${o.agencyId ? ovAgMap.get(o.agencyId) ?? '' : ''} ${o.nextAction ?? ''}`.toLowerCase();
           if (!hay.includes(search.toLowerCase())) return false;
         }
         return true;
@@ -362,6 +405,36 @@ export class AppointmentController {
             saleName: tk.assignedTo?.name,
             color: taskPriorityColor((tk as { priority?: string }).priority),
           })),
+        // Next plans — the follow-up the sale wrote on an office visit, shown on the day it is DUE.
+        //
+        // The id is prefixed. Without that an office visit inside the range would emit two events
+        // carrying the SAME id — one on the day it happened, one on the day it points at — which
+        // collides as a React key and makes "which one did I click" undecidable. `visitId` carries
+        // the real id for opening the visit; nothing should route on the prefixed one.
+        ...filteredNextPlans.map((o) => ({
+          id: `np:${o.id}`,
+          visitId: o.id,
+          sourceType: 'next_plan',
+          title: `🔁 ${o.customerName || (o.agencyId ? ovAgMap.get(o.agencyId) : '') || 'Next plan'}`,
+          date: toBKKDate(o.nextVisitDate as Date),
+          // No start time: nobody enters one. It is an all-day item, like a visit plan or a task.
+          startTime: undefined as string | undefined,
+          endTime: undefined as string | undefined,
+          status: o.nextPlanStatus ?? NEXT_PLAN_DEFAULT_STATUS,
+          statusLabel: nextPlanStatusLabel(o.nextPlanStatus ?? NEXT_PLAN_DEFAULT_STATUS),
+          apptType: 'next_plan',
+          meetingType: o.purpose,
+          agencyId: o.agencyId ?? undefined,
+          agencyName: o.agencyId ? ovAgMap.get(o.agencyId) : undefined,
+          customerName: o.customerName,
+          saleId: o.saleId ?? undefined,
+          saleName: o.saleId ? ovSaleMap.get(o.saleId) : undefined,
+          // What the plan actually says, so the calendar is readable without opening the visit.
+          nextAction: o.nextAction ?? undefined,
+          // Where the plan was written, so "a follow-up from which visit?" has an answer on screen.
+          plannedOn: toBKKDate(o.visitAt),
+          color: nextPlanColor(o.nextPlanStatus),
+        })),
       ];
     } catch (error) {
       // This used to `return []`, which turned ANY failure in here into an empty calendar — the

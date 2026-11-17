@@ -129,13 +129,18 @@ function getWeekDays(date: Date): Date[] {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface CalendarEvent {
-  id: string; sourceType: 'appointment' | 'site_visit' | 'office_visit' | 'task';
+  id: string; sourceType: 'appointment' | 'site_visit' | 'office_visit' | 'task' | 'next_plan';
   title: string; date: string; startTime?: string; endTime?: string;
   status: string; apptType: string; meetingType?: string;
   meetingMode?: string | null; // set = gallery appointment (opens its own dialog)
   agencyId?: string | null; agencyName?: string | null; saleId?: string; saleName?: string;
   color: string; apptNo?: string; meetingRoom?: string;
   purpose?: string; customerName?: string; photoCount?: number;
+  // ── next_plan only ──
+  // The follow-up written on an office visit, shown on the day it is DUE rather than the day the
+  // visit happened. Its `id` is prefixed (`np:<visitId>`) so it cannot collide with the visit's own
+  // event on another day; `visitId` is the one to open.
+  visitId?: string; nextAction?: string; plannedOn?: string; statusLabel?: string;
 }
 interface Appointment {
   id: string; sourceType?: string; apptNo: string; status: string; apptType: string; meetingType: string;
@@ -257,6 +262,29 @@ export default function AppointmentPage() {
   // แก้ site-visit plan ในปฏิทินโดยตรง (สถานะ / เลื่อนวัน) — docx 114
   const [planEditId, setPlanEditId] = useState<string | null>(null);
   const [taskEdit, setTaskEdit] = useState<CalendarEvent | null>(null);
+
+  /**
+   * One place that knows what clicking a calendar event does.
+   *
+   * There were five copies of this decision — the month chip, the week cell, the day cell, the day
+   * detail's View button, and the list row — and they had drifted: the week and day cells handled
+   * two of the four sources and silently did nothing for the other two, and the day detail's `else`
+   * branch opened an APPOINTMENT detail for whatever id it was given. Adding a fifth source to four
+   * of those and missing the fifth is exactly how a feature ships half-working, so they collapse to
+   * this. A next plan opens the office visit it was written on — that is where the date, the status
+   * and the plan text are edited.
+   */
+  const openCalendarEvent = (ev: CalendarEvent, after?: () => void) => {
+    switch (ev.sourceType) {
+      case 'appointment': openAppointment(ev.id, ev.meetingMode); break;
+      case 'office_visit': openOfficeVisit(ev.id); break;
+      case 'next_plan': openOfficeVisit(ev.visitId ?? ev.id); break;
+      case 'site_visit': setPlanEditId(ev.id); break;
+      case 'task': setTaskEdit(ev); break;
+      default: return; // an unknown source does nothing rather than opening the wrong dialog
+    }
+    after?.();
+  };
 
   // ลบงาน (soft delete) — ระบบเก็บ log ว่าใครลบไว้ และงานจะหายจากทุกหน้า/รายงาน
   const [deleteTarget, setDeleteTarget] = useState<Appointment | null>(null);
@@ -575,7 +603,7 @@ export default function AppointmentPage() {
       }}
     >
       {ev.startTime && <span>{ev.startTime}</span>}
-      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { openAppointment(ev.id, ev.meetingMode); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } else if (ev.sourceType === 'site_visit') { setPlanEditId(ev.id); } else if (ev.sourceType === 'task') { setTaskEdit(ev); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
+      <span onClick={e => { e.stopPropagation(); openCalendarEvent(ev); }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.sourceType === 'next_plan' ? [ev.title, ev.statusLabel, ev.nextAction, ev.plannedOn ? `from visit ${ev.plannedOn}` : ''].filter(Boolean).join(' • ') : ev.title}>
         {ev.title}
       </span>
       {!!ev.photoCount && <span style={{ whiteSpace: 'nowrap' }} title={`${ev.photoCount} photos`}>📷{ev.photoCount}</span>}
@@ -1005,7 +1033,7 @@ export default function AppointmentPage() {
                           const topPx = ((sh - 7) * 2 + (sm >= 30 ? 1 : 0)) * SLOT_HEIGHT;
                           const hPx = Math.max(((eh - 7) * 2 + (em >= 30 ? 1 : 0) - ((sh - 7) * 2 + (sm >= 30 ? 1 : 0))) * SLOT_HEIGHT, SLOT_HEIGHT);
                           return (
-                            <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { openAppointment(ev.id, ev.meetingMode); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } }}
+                            <Box key={ev.id} onClick={() => openCalendarEvent(ev)}
                               sx={{ position: 'absolute', top: topPx, left: 2, right: 2, height: hPx, bgcolor: ev.color, color: '#fff', borderRadius: 0.5, p: 0.5, fontSize: 11, fontWeight: 600, overflow: 'hidden', cursor: 'pointer', '&:hover': { opacity: 0.85 }, zIndex: 1 }}>
                               {ev.startTime} {ev.title}
                             </Box>
@@ -1049,7 +1077,7 @@ export default function AppointmentPage() {
                       const topPx = ((sh - 7) * 2 + (sm >= 30 ? 1 : 0)) * SLOT_HEIGHT;
                       const hPx = Math.max(((eh - 7) * 2 + (em >= 30 ? 1 : 0) - ((sh - 7) * 2 + (sm >= 30 ? 1 : 0))) * SLOT_HEIGHT, SLOT_HEIGHT);
                       return (
-                        <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { openAppointment(ev.id, ev.meetingMode); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } }}
+                        <Box key={ev.id} onClick={() => openCalendarEvent(ev)}
                           sx={{ position: 'absolute', top: topPx, left: 4, right: 4, height: hPx, bgcolor: ev.color, color: '#fff', borderRadius: 0.5, p: 1, cursor: 'pointer', '&:hover': { opacity: 0.85 }, zIndex: 1 }}>
                           <Typography variant="body2" fontWeight={700}>{ev.title}</Typography>
                           <Typography variant="caption">{ev.startTime}–{ev.endTime}{ev.meetingRoom && ` · ${ev.meetingRoom}`}</Typography>
@@ -1560,14 +1588,35 @@ export default function AppointmentPage() {
                 <Paper key={ev.id} sx={{ p: 1.5, bgcolor: 'action.hover', borderLeft: `4px solid ${ev.color}` }}>
                   <Box display="flex" justifyContent="space-between" alignItems="start" gap={1}>
                     <Box flex={1}>
-                      <Typography variant="subtitle2" fontWeight={700}>{ev.sourceType === 'office_visit' ? `🏢 ${ev.customerName || ev.title}` : ev.agencyName}</Typography>
-                      <Typography variant="caption" color="text.secondary">{ev.startTime} • {ev.title}{ev.photoCount ? ` • 📷 ${ev.photoCount}` : ''}</Typography>
+                      <Typography variant="subtitle2" fontWeight={700}>
+                        {ev.sourceType === 'office_visit' ? `🏢 ${ev.customerName || ev.title}`
+                          : ev.sourceType === 'next_plan' ? `🔁 ${ev.customerName || ev.agencyName || 'Next plan'}`
+                          : ev.agencyName}
+                      </Typography>
+                      {/* A next plan has no clock time and `title` only repeats the name, so it says
+                          what the plan IS and which visit it came from instead of "undefined • 🔁 X". */}
+                      {ev.sourceType === 'next_plan' ? (
+                        <>
+                          <Typography variant="caption" color="text.secondary">
+                            {/* `T00:00:00` on purpose: a bare 'YYYY-MM-DD' parses as UTC midnight and
+                                would render as the day BEFORE in any zone west of UTC. */}
+                            {['Next plan', ev.statusLabel, ev.plannedOn ? `from visit ${formatDate(ev.plannedOn + 'T00:00:00')}` : ''].filter(Boolean).join(' • ')}
+                          </Typography>
+                          {ev.nextAction && <Typography variant="caption" display="block" color="text.secondary">📝 {ev.nextAction}</Typography>}
+                        </>
+                      ) : (
+                        <Typography variant="caption" color="text.secondary">{ev.startTime} • {ev.title}{ev.photoCount ? ` • 📷 ${ev.photoCount}` : ''}</Typography>
+                      )}
                       {ev.saleName && <Typography variant="caption" display="block" color="text.secondary">👤 {ev.saleName}</Typography>}
                     </Box>
                     <Button
                       size="small"
                       variant="outlined"
-                      onClick={() => { if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); setDayDetailOpen(false); } else { setDetailId(ev.id); setDayDetailOpen(false); setDetail(null); } }}
+                      onClick={() => {
+                        if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); }
+                        else { openCalendarEvent(ev); }
+                        setDayDetailOpen(false);
+                      }}
                     >
                       View
                     </Button>

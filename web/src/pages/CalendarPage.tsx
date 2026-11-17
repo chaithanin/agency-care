@@ -663,7 +663,9 @@ function TimelineView({ date, setDate }: { date: string; setDate: (d: string) =>
 
       {allDay.length > 0 && (
         <Paper variant="outlined" sx={{ p: 1, mb: 1.5, borderRadius: 2 }}>
-          <Typography variant="caption" fontWeight={700} color="text.secondary">All day · Site Visit ({allDay.length})</Typography>
+          {/* Said "Site Visit" when visit plans were the only timeless source. Tasks already landed
+              here too, and next plans join them, so it now says what the row actually is. */}
+          <Typography variant="caption" fontWeight={700} color="text.secondary">All day ({allDay.length})</Typography>
           <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap mt={0.5}>
             {allDay.map((e) => <Chip key={e.id} size="small" label={`${e.title}${e.saleName ? ' · ' + e.saleName : ''}`} sx={{ bgcolor: (e.color || '#999') + '22', color: e.color, fontWeight: 600 }} />)}
           </Stack>
