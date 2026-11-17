@@ -23,6 +23,9 @@ import { matchesMissingFilter, missingDealFields } from './deal-completeness';
 import { graceDays } from './deal-completeness';
 import { openDealWhere, openStageKeys, summariseIncomplete, waveDate } from './incomplete-deals';
 import { budgetAdvice, summariseBudgets } from './budget-backfill';
+import {
+  holdPlan, normaliseUnitIds, pickableUnitWhere, refusedPicks, unitCountFor,
+} from './unit-link.rules';
 import { TaskService } from '../task/task.service';
 import type { CreateTaskDto } from '../task/dto/task.dto';
 import {
@@ -1638,7 +1641,7 @@ export class DealsService {
         : Promise.resolve([]),
       deal.projectName
         ? this.prisma.unit.findMany({
-            where: { project: deal.projectName, OR: [{ status: 'available' }, { bookingId: id }] },
+            where: pickableUnitWhere(deal.projectName, id),
             select: { id: true, room: true, roomType: true, status: true, priceTC: true, bookingId: true },
             orderBy: { room: 'asc' }, take: 500,
           })
@@ -1730,6 +1733,11 @@ export class DealsService {
           soldAt: now,
           customerName: input.customerName ?? undefined,
           unitId: input.unitId ?? null,
+          // Kept in step with `unitId` so the deal's unit LIST and its sold unit cannot disagree.
+          // `unitId` is the single unit the deal was sold as and is written only here; `unitIds`
+          // is what the deal is for, and a sold unit missing from it would make the Leads dialog
+          // show no unit on a deal that plainly has one.
+          unitIds: input.unitId ? [input.unitId] : before.unitIds ?? [],
           unit: unit?.room ?? input.unitLabel ?? undefined,
           sellingPrice: input.sellingPrice ?? undefined,
           saleId: input.saleId ?? undefined,
@@ -1856,6 +1864,13 @@ export class DealsService {
         data: { primaryType: 'customer' },
       }).catch(() => null);
     }
+
+    // The stage is what decides whether this deal holds its units, so every move re-asks.
+    // Reaching Holding / Reservation takes the rooms off the market; falling back out of it, or
+    // being marked lost, gives them back. A unit already sold is never released - see holdPlan.
+    await this.syncUnitHold(id).catch((e) =>
+      this.logger.warn(`syncUnitHold(${id}) after stage move failed: ${(e as Error).message}`),
+    );
 
     // Phase 1 — status-change history. Insert only; a past row is never updated.
     await this.prisma.leadStatusHistory.create({
@@ -2081,7 +2096,34 @@ export class DealsService {
     set('rentMonths', dto.rentMonths === undefined ? undefined
       : dto.rentMonths == null || dto.rentMonths === '' ? null
         : Math.max(1, Math.floor(Number(dto.rentMonths) || 0)) || null);
-    set('unitCount', dto.unitCount === undefined ? undefined : Math.max(1, Number(dto.unitCount) || 1));
+    // Which units this deal is for. Validated against the SAME rule Convert to Sold Deal uses, so
+    // a unit cannot be pickable here and refused there; the refusal names the unit rather than
+    // failing the whole save with a generic message.
+    if (dto.unitIds !== undefined) {
+      const picked = normaliseUnitIds(dto.unitIds);
+      if (picked.length) {
+        const units = await this.prisma.unit.findMany({
+          where: { id: { in: picked } }, select: { id: true, status: true, bookingId: true, room: true },
+        });
+        const missing = picked.filter((pid) => !units.some((u) => u.id === pid));
+        if (missing.length) throw new BadRequestException(`${missing.length} of the chosen units no longer exist`);
+        const refused = refusedPicks(units, id);
+        if (refused.length) {
+          const name = (uid: string) => units.find((u) => u.id === uid)?.room ?? uid;
+          throw new BadRequestException(refused.map((r) => `${name(r.unitId)}: ${r.reason}`).join('; '));
+        }
+      }
+      set('unitIds', picked);
+    }
+    // The count follows the picked list once there is one (owner's call), so the number and the
+    // list cannot disagree in a report. With nothing picked it stays whatever was typed - every
+    // deal that predates this has a count and no units, and must not silently become 1.
+    {
+      const picked = dto.unitIds !== undefined ? normaliseUnitIds(dto.unitIds) : (before.unitIds ?? []);
+      const typed = dto.unitCount === undefined ? before.unitCount : Number(dto.unitCount);
+      const next = unitCountFor(picked, typed);
+      if (next !== before.unitCount) set('unitCount', next);
+    }
     // Tags go through the shared vocabulary on the way in, so "Walk-in" typed as "walk in " is
     // stored as the one canonical spelling and the same tag cannot land twice in two cases.
     if (dto.labels !== undefined) {
@@ -2139,6 +2181,15 @@ export class DealsService {
       );
     }
 
+    // The units this deal picked may now need holding or releasing. Only when the list changed:
+    // the stage path calls this too, and running it on every unrelated save would churn
+    // `updatedAt` on rows nobody touched.
+    if (changes.includes('unitIds')) {
+      await this.syncUnitHold(id).catch((e) =>
+        this.logger.warn(`syncUnitHold(${id}) failed: ${(e as Error).message}`),
+      );
+    }
+
     // Next Follow-up → สร้าง/อัปเดต Task อัตโนมัติ (สเปกข้อ 8)
     if (changes.includes('nextFollowUpAt')) {
       await this.syncFollowUpTask(user, updated).catch((e) =>
@@ -2153,6 +2204,82 @@ export class DealsService {
     });
     this.realtime.emitChange('deals', { id });
     return this.detail(user, id);
+  }
+
+  /**
+   * The units this deal can choose from, for the picker in the Leads dialog.
+   *
+   * The project comes from the deal unless one is named: a deal records the project it is for,
+   * and a deal interested in several (`interestedProjects`) has to be asked which, because a
+   * holding is for one unit in one project.
+   */
+  async unitOptions(user: RequestUser, id: string, project?: string) {
+    const deal = await this.prisma.booking.findUnique({ where: { id } });
+    if (!deal || deal.deletedAt) throw new NotFoundException('Deal not found');
+    await this.assertDealAccess(user, deal);
+    const want = (project ?? '').trim() || deal.projectName || (deal.interestedProjects ?? [])[0] || '';
+    // No project means no list, and the caller is told which projects it could ask about rather
+    // than being handed an empty array that reads as "this project has no units".
+    if (!want) return { project: null, projects: deal.interestedProjects ?? [], units: [] };
+    const units = await this.prisma.unit.findMany({
+      where: pickableUnitWhere(want, id),
+      select: { id: true, room: true, building: true, floor: true, roomType: true, size: true, status: true, priceTC: true, bookingId: true },
+      orderBy: [{ building: 'asc' }, { floor: 'asc' }, { room: 'asc' }], take: 1000,
+    });
+    const projects = [...new Set([deal.projectName, ...(deal.interestedProjects ?? [])].filter(Boolean))] as string[];
+    return { project: want, projects, units };
+  }
+
+  /**
+   * Take or release the exclusive hold on the units this deal picked.
+   *
+   * Picking a unit is not exclusive: at an early stage a deal is merely working on it, and two
+   * salespeople exploring the same room is normal. The hold - `Unit.bookingId` plus a status that
+   * takes the room off the available list - is taken when the deal reaches Holding / Reservation,
+   * which is the point at which a customer is told the unit is theirs.
+   *
+   * Called from every path that can change either side of that: editing the picked list, moving
+   * the stage, and deleting the deal. It is idempotent, and `holdPlan` returns empty lists when
+   * nothing needs to move, so calling it twice costs two reads and no writes.
+   */
+  async syncUnitHold(dealId: string) {
+    const deal = await this.prisma.booking.findUnique({
+      where: { id: dealId },
+      select: { id: true, status: true, unitIds: true, deletedAt: true },
+    });
+    if (!deal) return;
+    const stage = await this.prisma.dealStage.findUnique({ where: { key: deal.status }, select: { isWon: true } });
+    // Every unit this deal holds today, plus the ones it now points at. Both are needed: the plan
+    // is a difference, and a unit that was dropped from the list is only findable from the first.
+    const held = await this.prisma.unit.findMany({
+      where: { bookingId: dealId }, select: { id: true, status: true, bookingId: true },
+    });
+    const plan = holdPlan(
+      { id: deal.id, status: deal.status, isWon: stage?.isWon ?? false, deletedAt: deal.deletedAt },
+      deal.unitIds ?? [],
+      held,
+    );
+    if (plan.release.length) {
+      // Scoped to this deal's own holds. Without `bookingId` in the filter a release would be
+      // able to free a room another deal is holding.
+      await this.prisma.unit.updateMany({
+        where: { id: { in: plan.release }, bookingId: dealId, status: { not: 'sold' } },
+        data: { status: 'available', bookingId: null },
+      });
+    }
+    if (plan.hold.length) {
+      // `bookingId: null` in the filter is the race guard: between the read above and this write
+      // somebody else may have taken the room, and the update must then do nothing rather than
+      // steal it. A short count is reported, not swallowed.
+      const res = await this.prisma.unit.updateMany({
+        where: { id: { in: plan.hold }, OR: [{ bookingId: null }, { bookingId: dealId }] },
+        data: { status: 'reserved', bookingId: dealId },
+      });
+      if (res.count !== plan.hold.length) {
+        this.logger.warn(`syncUnitHold(${dealId}): held ${res.count} of ${plan.hold.length} units — the rest were taken`);
+      }
+    }
+    if (plan.hold.length || plan.release.length) this.realtime.emitChange('units', { dealId });
   }
 
   /**
@@ -2260,6 +2387,11 @@ export class DealsService {
       where: { id },
       data: { deletedAt: new Date(), deletedById: user.id },
     });
+    // A deleted deal holds nothing. Without this a soft-deleted card keeps a room off the
+    // available list with no screen anywhere showing why it is unavailable.
+    await this.syncUnitHold(id).catch((e) =>
+      this.logger.warn(`syncUnitHold(${id}) after delete failed: ${(e as Error).message}`),
+    );
     // Deleted dealแล้ว → ยกเลิก follow-up task ที่ค้าง ไม่งั้นเหลือ task เตือนดีลที่ไม่มีอยู่แล้ว
     await this.prisma.task
       .updateMany({
