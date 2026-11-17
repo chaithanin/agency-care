@@ -11,6 +11,7 @@ import ArchiveRoundedIcon from '@mui/icons-material/ArchiveRounded';
 import UnarchiveRoundedIcon from '@mui/icons-material/UnarchiveRounded';
 import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import { api, errMsg } from '../api/client';
+import Attachments from './Attachments';
 import { TableSkeleton } from './Skeletons';
 import { confirmAction } from './confirm';
 
@@ -209,6 +210,17 @@ export default function PromotionTermsTemplates({ admin }: { admin: boolean }) {
               control={<Switch checked={form.isDefault} onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} />}
               label="Use these for every new promotion"
             />
+            {/* Files on a set of terms (owner, 2026-11-17) — the SHARED attachments, the same ones
+                the offers template next to this already uses. A set has to exist before a file can
+                hang off it, so this appears once it is saved; saying so beats an Attach button
+                that fails. Never printed on a promotion: the terms are what gets printed. */}
+            {editing?.id ? (
+              <Attachments entity="promotion_terms_template" id={editing.id} label="Photos and files" dense />
+            ) : (
+              <Typography variant="caption" color="text.disabled">
+                Save the terms first, then reopen them to attach photos and files.
+              </Typography>
+            )}
             {form.isDefault && rows?.some((r) => r.isDefault && r.id !== editing?.id) && (
               <Alert severity="info">
                 Only one set can be the default — the one that holds it now will stop being it.

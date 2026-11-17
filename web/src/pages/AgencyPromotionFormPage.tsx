@@ -15,6 +15,7 @@ import SendIcon from '@mui/icons-material/Send';
 import DescriptionIcon from '@mui/icons-material/Description';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { api, errMsg } from '../api/client';
+import Attachments from '../components/Attachments';
 import PromotionLetter from '../components/promotion/PromotionLetter';
 import {
   type AgencyPromotion, type DocumentBranding, type PromotionOffer,
@@ -730,6 +731,24 @@ export default function AgencyPromotionFormPage() {
               placeholder={'• First condition\n• Second condition'}
               helperText="One condition per line — each becomes a bullet on the document"
             />
+          </Section>
+
+          {/* ── Files ──
+              The promotion's files are the shared attachments, and until now the only place to
+              reach them was the detail page - so the form somebody is actually filling in gave no
+              sign a file could be kept with it (owner, 2026-11-17). On an existing promotion they
+              are right here. On a new one there is nothing to hang a file off yet, and saving
+              lands on the page that has them, so the form says that instead of offering a button
+              that cannot work. */}
+          <Section title="Photos and Files" subtitle="Kept with this promotion for the record — never printed on the document">
+            {isEdit && id ? (
+              <Attachments entity="agency_promotion" id={id} label="Files" dense />
+            ) : (
+              <Typography variant="body2" color="text.secondary">
+                Save as a draft first. The saved promotion opens with its Files section, where the
+                artwork, the signed page or a screenshot of what was sent can be attached.
+              </Typography>
+            )}
           </Section>
 
           {/* ── 7. Internal notes ── */}

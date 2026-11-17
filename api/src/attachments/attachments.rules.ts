@@ -29,6 +29,12 @@ export const ATTACHABLE = [
   'booking',              // a deal: the reservation form, the contract, the customer's papers
   'advertising_request',  // FR16 - the artwork, the quote, the proof of posting
   'sale_assessment',      // FRS 2026-10-19 FR-05 - the evidence behind a rating
+  // A reusable SET OF TERMS (owner, 2026-11-17). Distinct from `promotion_template` above, which
+  // is the reusable set of offers: the two live side by side on one page and only the offers one
+  // could carry a file, so the policy page a set of terms came from had nowhere to be kept.
+  // Manager-only, like the other two promotion records - it falls through to the final refusal in
+  // `assertCanTouch`, which is right for master data that belongs to nobody in particular.
+  'promotion_terms_template',
   // NOT help_request: it already has its own uploader with an auth-checked download, and two ways
   // to attach a file to one record is worse than one. What it was missing - WHO attached the file
   // and WHEN (FR-05) - is now stamped on its own attachment entries instead.
