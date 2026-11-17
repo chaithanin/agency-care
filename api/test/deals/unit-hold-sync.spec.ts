@@ -121,7 +121,37 @@ describe('releasing it', () => {
       held: [held({ id: 'b' }), held({ id: 'c' })],
     });
     await s2.syncUnitHold('d1');
-    expect(u2[0].where.status).toEqual({ not: 'sold' });
+    expect(u2[0].where.status).toBe('reserved');
+  });
+
+  it('NEVER frees a unit booked from the Bookings page', async () => {
+    // The Bookings page points a unit at its deal with status `booked` and leaves `unitIds`
+    // empty. Moving that deal's stage used to free the room. Every stage, and a delete.
+    for (const deal of [
+      { id: 'd1', status: 'open', unitIds: [], deletedAt: null },
+      { id: 'd1', status: 'holding_reservation', unitIds: [], deletedAt: null },
+      { id: 'd1', status: 'holding_reservation', unitIds: [], deletedAt: new Date() },
+    ]) {
+      const { service, updates } = make({ deal, held: [held({ status: 'booked' })] });
+      await service.syncUnitHold('d1');
+      expect(updates).toHaveLength(0);
+    }
+    // Control: reserved by this mechanism, the same move does free it.
+    const { service, updates } = make({
+      deal: { id: 'd1', status: 'open', unitIds: [], deletedAt: null }, held: [held()],
+    });
+    await service.syncUnitHold('d1');
+    expect(updates).toHaveLength(1);
+  });
+
+  it('a booked unit beside a reserved one: only the reserved one is named in the release', async () => {
+    const { service, updates } = make({
+      deal: { id: 'd1', status: 'open', unitIds: [], deletedAt: null },
+      held: [held({ id: 'booked-one', status: 'booked' }), held({ id: 'reserved-one' })],
+    });
+    await service.syncUnitHold('d1');
+    expect(updates).toHaveLength(1);
+    expect(updates[0].where.id.in).toEqual(['reserved-one']);
   });
 
   it('a deleted deal gives its units back', async () => {
