@@ -41,7 +41,9 @@ export function eventLabel(e: TimelineEvent): { title: string; detail: string; c
     case 'task':
       return { title: `Task [${m.status ?? ''}]`, detail: [m.title, m.tag].filter(Boolean).join(' · '), color: '#5d4037' };
     case 'lead':
-      return { title: `Lead${m.primaryType ? ' · ' + m.primaryType : ''}`, detail: [m.name, m.dealStages?.length && m.dealStages.join(', ')].filter(Boolean).join(' · '), color: '#c2185b' };
+      // `fromVenio` marks a lead carried over from Venio. They were always on this timeline; they
+      // just did not say so.
+      return { title: `Lead${m.primaryType ? ' · ' + m.primaryType : ''}${m.fromVenio ? ' · from Venio' : ''}`, detail: [m.name, m.venioDealNo && `Venio ${m.venioDealNo}`, m.dealStages?.length && m.dealStages.join(', ')].filter(Boolean).join(' · '), color: '#c2185b' };
     case 'booking':
       return { title: `Booking [${m.status ?? ''}]`, detail: [m.project, m.unit && `Unit ${m.unit}`, m.customer && `Customer ${m.customer}`].filter(Boolean).join(' · '), color: '#ed6c02' };
     case 'deposit':
@@ -60,6 +62,24 @@ export function eventLabel(e: TimelineEvent): { title: string; detail: string; c
         color: '#d81b60',
       };
     }
+    case 'venio_deal':
+      // Says which date the entry sits on. A Venio deal has no date of its own except the
+      // expected close; without one it is placed on the day it was synced, and reading that as
+      // "the day the deal happened" would be wrong.
+      return {
+        title: `Venio deal${m.stage ? ' \u00b7 ' + m.stage : ''}`,
+        detail: [
+          m.dealNo, m.name, Number(m.value) > 0 ? `THB ${Number(m.value).toLocaleString()}` : '',
+          m.dateBasis === 'expected_close' ? 'dated by expected close' : 'dated by sync \u2014 Venio sent no deal date',
+        ].filter(Boolean).join(' \u00b7 '),
+        color: '#6d4c41',
+      };
+    case 'photo':
+      return {
+        title: `${m.photoCount ?? 0} ${Number(m.photoCount) === 1 ? 'photo' : 'photos'}`,
+        detail: [m.leadName, 'from the customer record'].filter(Boolean).join(' \u00b7 '),
+        color: '#546e7a',
+      };
     case 'office_visit':
       return { title: 'Office visit', detail: [OV_PURPOSE_EN[m.purpose] ?? m.purpose, m.customerName, m.photoCount ? `${m.photoCount} photo(s)` : ''].filter(Boolean).join(' · '), color: '#00897b' };
     default:
@@ -99,6 +119,11 @@ export function eventHref(e: TimelineEvent): string | null {
       const visitId = id(m.visitId);
       return visitId ? `/office-visits?open=${encodeURIComponent(visitId)}` : null;
     }
+    case 'photo': {
+      // The customer record the pictures belong to, where they can be added to and removed.
+      const leadId = id(m.leadId);
+      return leadId ? `/customers/${encodeURIComponent(leadId)}` : null;
+    }
     case 'promotion': {
       // FR15 - the issued promotion, where its own attachments already work.
       const promotionId = id(m.promotionId);
@@ -137,4 +162,8 @@ export const TIMELINE_TYPES: { key: string; label: string }[] = [
   { key: 'deposit', label: 'Deposit' },
   { key: 'office_visit', label: 'Office visit' },
   { key: 'promotion', label: 'Promotion' },
+  // Owner, 2026-11-17. The only Venio data held here is the deal table; and the photos kept on
+  // the leads of this agency, which the history named the lead for and never showed.
+  { key: 'venio_deal', label: 'Venio deal' },
+  { key: 'photo', label: 'Photos' },
 ];

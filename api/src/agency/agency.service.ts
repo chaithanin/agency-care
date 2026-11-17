@@ -14,6 +14,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
+import { VENIO_TIMELINE_BASIS, leadIsFromVenio, leadPhotoEvents, officeVisitPhotos, venioDealEvent } from './timeline-extra.rules';
 import { agencyNamesEverUsed } from './agency-names.rules';
 import {
   describePeriod, locationView, soldUnitsSummary,
@@ -971,7 +972,7 @@ export class AgencyService {
   async getTimeline(agencyId: string, filters?: { from?: string; to?: string; type?: string; employeeId?: string; project?: string }, user?: RequestUser) {
     await this.assertAgencyAccess(agencyId, user);
     const [agency, visits, auditEntries, assignments, bookings, officeVisits, promotions] = await Promise.all([
-      this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true, createdAt: true } }),
+      this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true, code: true, createdAt: true } }),
       this.prisma.visitPlan.findMany({
         where: { agencyId },
         include: {
@@ -1239,7 +1240,10 @@ export class AgencyService {
           metadata: {
             project: o.projectId ? ovProjectMap.get(o.projectId) ?? null : null,
             visitId: o.id, purpose: o.purpose, customerName: o.customerName,
-            note: o.note, result: o.result, status: o.status, photoCount, photos: o.photos,
+            note: o.note, result: o.result, status: o.status, photoCount,
+            // With ids: stored as `[{ url, name }]`, they were passed through as they were and the
+            // page keyed every thumbnail `undefined`.
+            photos: officeVisitPhotos(o.id, o.photos),
           },
         });
       }
@@ -1262,7 +1266,7 @@ export class AgencyService {
         orderBy: { createdAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
       this.prisma.customerLead.findMany({
-        where: { agencyId }, select: { id: true, name: true, primaryType: true, leadType: true, phone: true, createdAt: true, dealStages: true }, orderBy: { createdAt: 'desc' }, take: 50,
+        where: { agencyId }, select: { id: true, name: true, primaryType: true, leadType: true, phone: true, createdAt: true, dealStages: true, dataScope: true, venioDealNo: true }, orderBy: { createdAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
     ]);
 
@@ -1305,9 +1309,41 @@ export class AgencyService {
     for (const l of leads as any[]) {
       events.push({
         type: 'lead', date: l.createdAt.toISOString(), icon: 'lead',
-        description: `🎯 Lead · ${l.name}${l.leadType ? ` (${l.leadType})` : ''} [${l.primaryType}]${l.dealStages?.length ? ' · ' + l.dealStages.join(', ') : ''}`,
-        metadata: { leadId: l.id, name: l.name, primaryType: l.primaryType, leadType: l.leadType, phone: l.phone, dealStages: l.dealStages },
+        description: `🎯 Lead · ${l.name}${l.leadType ? ` (${l.leadType})` : ''} [${l.primaryType}]${l.dealStages?.length ? ' · ' + l.dealStages.join(', ') : ''}${leadIsFromVenio(l) ? ' · from Venio' : ''}`,
+        // Leads imported from Venio were always listed here, as ordinary leads with nothing to say
+        // where they came from - which is why an agency could show 50 leads on its history and 8
+        // on its customer list (the list leaves imported rows out).
+        metadata: { leadId: l.id, name: l.name, primaryType: l.primaryType, leadType: l.leadType, phone: l.phone, dealStages: l.dealStages, fromVenio: leadIsFromVenio(l), venioDealNo: l.venioDealNo ?? null },
       });
+    }
+
+    // -- Venio deals, and the photos kept on this agency's leads (owner, 2026-11-17) --
+    //
+    // Both are read here rather than in the big Promise.all above: they depend on the agency's
+    // code and on its leads' ids. Each is best-effort - a history page must not fail because one
+    // of thirteen sources could not be read - but a failure is LOGGED, since a source swallowed
+    // in silence looks exactly like an agency with nothing in it.
+    const venioDeals = await this.prisma.venioDeal.findMany({
+      // By id, and by code as well: `agencyId` is resolved from the code at sync time and is
+      // empty for a deal synced before its agency existed here.
+      where: { OR: [{ agencyId }, ...(agency?.code ? [{ agencyCode: agency.code }] : [])] },
+      orderBy: { createdAt: 'desc' }, take: 200,
+    }).catch((e) => { this.logger.warn(`timeline(${agencyId}): venio deals unreadable: ${(e as Error).message}`); return []; });
+    for (const d of venioDeals) events.push(venioDealEvent(d) as TimelineEvent);
+
+    // Every lead of this agency, not only the fifty newest shown as entries above: a photo belongs
+    // on the history however old the lead it was taken for.
+    const agencyLeads = await this.prisma.customerLead.findMany({
+      where: { agencyId }, select: { id: true, name: true }, take: 2000,
+    }).catch(() => [] as { id: string; name: string }[]);
+    if (agencyLeads.length) {
+      const photoRows = await this.prisma.customerRecord.findMany({
+        where: { kind: 'photo', customerLeadId: { in: agencyLeads.map((l) => l.id) } },
+        select: { id: true, customerLeadId: true, createdAt: true, data: true },
+        orderBy: { createdAt: 'desc' }, take: 600,
+      }).catch((e) => { this.logger.warn(`timeline(${agencyId}): lead photos unreadable: ${(e as Error).message}`); return []; });
+      const names = new Map(agencyLeads.map((l) => [l.id, l.name]));
+      for (const ev of leadPhotoEvents(photoRows, names)) events.push(ev as TimelineEvent);
     }
 
     // ── Filters (date range / type / responsible) ──
@@ -1354,6 +1390,11 @@ export class AgencyService {
       totalBeforeProject: beforeProject,
       /** Every project on this agency's timeline, for the picker. Unaffected by the filter. */
       projects: projectsOnTimeline,
+      /**
+       * What the Venio entries cover and what they cannot. Sent with every answer, so a history
+       * with no Venio photos or chats is not read as an agency that had none.
+       */
+      venioBasis: VENIO_TIMELINE_BASIS,
     };
   }
 
