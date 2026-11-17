@@ -94,7 +94,9 @@ describe('input no layout can be made from is refused, not returned as empty', (
     for (const perDay of [0, -1, 2.5, Number.NaN]) {
       expect(() => spreadPlan({ agencyIds: ids(2), startDay: '2026-11-16', perDay })).toThrow(/per day/i);
     }
-    expect(() => spreadPlan({ agencyIds: ids(2), startDay: '2026-11-16', perDay: MAX_PER_DAY + 1 })).toThrow(/No more than/);
+    // ...while SPREADING: more agencies than fit in that one day. (With only two selected, 51 a
+    // day is simply "both on the first day" - see 'all on one day' below.)
+    expect(() => spreadPlan({ agencyIds: ids(MAX_PER_DAY + 2), startDay: '2026-11-16', perDay: MAX_PER_DAY + 1 })).toThrow(/No more than 50 agencies in one day/);
   });
 
   it('too many agencies for one request', () => {
@@ -405,5 +407,82 @@ describe('the preview', () => {
     await expect(svc.previewSpread({ employeeId: 'emp1', startDate: 'soon', perDay: 2, agencyIds: ['a1'] })).rejects.toThrow(/first day/i);
     await expect(svc.previewSpread({ employeeId: 'emp1', startDate: '2026-11-16', perDay: 0, agencyIds: ['a1'] })).rejects.toThrow(/per day/i);
     await expect(svc.previewSpread({ startDate: '2026-11-16', perDay: 2, agencyIds: ['a1'] })).rejects.toThrow(/select a seller/i);
+  });
+});
+
+// ─── all on one day (review of #341, 2026-11-17) ──────────────────────────────
+
+describe('all on one day', () => {
+  /**
+   * "Blank = all on this date" is what the field has always said, and before #341 that created
+   * however many plans were ticked. #341 put a 50-a-day limit on EVERY request, and the dialog
+   * sends the number selected when the field is blank - so sixty agencies with a blank field got
+   * "No more than 50 agencies in one day" and could not get past Review.
+   *
+   * The limit is for a slip made while spreading. One day is not a spread.
+   */
+  it('sixty agencies, field left blank: sixty on the chosen date', () => {
+    const res = spreadPlan({ agencyIds: ids(60), startDay: '2026-11-16', perDay: null });
+    expect(res.days).toHaveLength(1);
+    expect(res.days[0]).toEqual({ day: '2026-11-16', agencyIds: ids(60) });
+    expect(res.total).toBe(60);
+  });
+
+  it('the same request from a page that has not been reloaded - the number selected', () => {
+    // The bundle that shipped #341 sends `perDay: 60` for a blank field. It must work without
+    // anybody refreshing their tab.
+    const res = spreadPlan({ agencyIds: ids(60), startDay: '2026-11-16', perDay: 60 });
+    expect(res.days).toHaveLength(1);
+    expect(res.days[0].agencyIds).toHaveLength(60);
+  });
+
+  it('a number above how many there are is one day too, whatever the number', () => {
+    expect(spreadPlan({ agencyIds: ids(3), startDay: '2026-11-16', perDay: 500 }).days).toEqual([
+      { day: '2026-11-16', agencyIds: ids(3) },
+    ]);
+  });
+
+  it('the per-day limit still stops a slip made while SPREADING', () => {
+    // Control for the three above: 60 a day over 100 agencies is a spread, and is refused.
+    expect(() => spreadPlan({ agencyIds: ids(100), startDay: '2026-11-16', perDay: 60 })).toThrow(/No more than 50 agencies in one day/);
+    // exactly at the limit is fine
+    expect(spreadPlan({ agencyIds: ids(100), startDay: '2026-11-16', perDay: MAX_PER_DAY }).days).toHaveLength(2);
+  });
+
+  it('the plan-size limit applies to one day as to any other', () => {
+    expect(() => spreadPlan({ agencyIds: ids(MAX_SPREAD_AGENCIES + 1), startDay: '2026-11-16', perDay: null })).toThrow(/No more than 300 agencies in one plan/);
+    expect(spreadPlan({ agencyIds: ids(MAX_SPREAD_AGENCIES), startDay: '2026-11-16', perDay: null }).days[0].agencyIds).toHaveLength(MAX_SPREAD_AGENCIES);
+  });
+
+  it('blank is not zero: a typed 0 is still refused', () => {
+    expect(() => spreadPlan({ agencyIds: ids(3), startDay: '2026-11-16', perDay: 0 })).toThrow(/per day/i);
+    expect(spreadPlan({ agencyIds: ids(3), startDay: '2026-11-16', perDay: null }).days).toHaveLength(1);
+  });
+
+  it('nothing selected is an empty layout, not an error', () => {
+    expect(spreadPlan({ agencyIds: [], startDay: '2026-11-16', perDay: null })).toEqual({ days: [], skipped: [], total: 0 });
+  });
+
+  it('a day off still moves the one day, and says so', () => {
+    const res = spreadPlan({ agencyIds: ids(60), startDay: '2026-11-16', perDay: null, offDays: ['2026-11-16'] });
+    expect(res.skipped).toEqual([{ day: '2026-11-16', reason: 'day_off' }]);
+    expect(res.days).toEqual([{ day: '2026-11-17', agencyIds: ids(60) }]);
+  });
+
+  it('through the preview route: absent, null and empty all mean one day', async () => {
+    for (const perDay of [undefined, null, '' as unknown as number]) {
+      const { svc } = makeSvc();
+      const res = await svc.previewSpread({ employeeId: 'emp1', startDate: '2026-11-16', perDay, agencyIds: ids(60) });
+      expect(res.days).toHaveLength(1);
+      expect(res.days[0].agencyIds).toHaveLength(60);
+    }
+  });
+
+  it('through the preview route: what the dialog sends today for a blank field', async () => {
+    const { svc } = makeSvc();
+    const perDay = perDayFor('', 60);
+    expect(perDay).toBe(60);
+    const res = await svc.previewSpread({ employeeId: 'emp1', startDate: '2026-11-16', perDay: perDay as number, agencyIds: ids(60) });
+    expect(res.days).toHaveLength(1);
   });
 });

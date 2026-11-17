@@ -66,7 +66,8 @@ export function isWeekend(day: string): boolean {
 export interface SpreadInput {
   agencyIds: string[];
   startDay: string;
-  perDay: number;
+  /** How many a day. `null` means all of them on the first day - what a blank field has always meant. */
+  perDay: number | null;
   skipWeekends?: boolean;
   /** Days the seller is off. A plan is never laid on one of these. */
   offDays?: ReadonlySet<string> | readonly string[];
@@ -93,12 +94,29 @@ export interface SpreadResult {
 export function spreadPlan(input: SpreadInput): SpreadResult {
   const start = validDay(input.startDay);
   if (!start) throw new Error('Choose the first day of the plan');
-  if (!Number.isInteger(input.perDay) || input.perDay < 1) throw new Error('Agencies per day must be a whole number, 1 or more');
-  if (input.perDay > MAX_PER_DAY) throw new Error(`No more than ${MAX_PER_DAY} agencies in one day`);
+  if (input.perDay !== null && (!Number.isInteger(input.perDay) || input.perDay < 1)) {
+    throw new Error('Agencies per day must be a whole number, 1 or more');
+  }
 
   // The same agency ticked twice is one visit, not two on different days.
   const ids = [...new Set((input.agencyIds ?? []).filter((x): x is string => typeof x === 'string' && !!x.trim()))];
   if (ids.length > MAX_SPREAD_AGENCIES) throw new Error(`No more than ${MAX_SPREAD_AGENCIES} agencies in one plan`);
+
+  // ── One day, or spread over several? ──
+  //
+  // The per-day limit exists to catch a slip while SPREADING: 500 typed for 5. It was first
+  // applied to every request, and the dialog sends "the number selected" when the field is left
+  // blank ("Blank = all on this date"). So sixty agencies with the field blank - which had always
+  // created sixty plans on one date - was refused with "No more than 50 agencies in one day", and
+  // the dialog could not get past Review.
+  //
+  // Everything on one day is not a spread and is not limited here: it is what the person asked
+  // for by leaving the field blank, and the plan-size limit above still applies. That is said two
+  // ways and both are honoured - `null`, and a number at or above how many there are (which is
+  // what a page that has not been reloaded still sends).
+  const oneDay = input.perDay === null || input.perDay >= ids.length;
+  if (!oneDay && (input.perDay as number) > MAX_PER_DAY) throw new Error(`No more than ${MAX_PER_DAY} agencies in one day`);
+  const perDay = oneDay ? Math.max(ids.length, 1) : (input.perDay as number);
 
   const off = input.offDays instanceof Set ? input.offDays : new Set(input.offDays ?? []);
   const days: SpreadDay[] = [];
@@ -111,8 +129,8 @@ export function spreadPlan(input: SpreadInput): SpreadResult {
     // is the more specific reason, and "weekend" would hide that the seller is away.
     if (off.has(day)) { skipped.push({ day, reason: 'day_off' }); continue; }
     if (input.skipWeekends && isWeekend(day)) { skipped.push({ day, reason: 'weekend' }); continue; }
-    days.push({ day, agencyIds: ids.slice(cursor, cursor + input.perDay) });
-    cursor += input.perDay;
+    days.push({ day, agencyIds: ids.slice(cursor, cursor + perDay) });
+    cursor += perDay;
   }
   return { days, skipped, total: ids.length };
 }

@@ -114,7 +114,7 @@ export class VisitController {
    */
   @Roles('admin', 'closer')
   @Post('plans/bulk/preview')
-  previewBulkPlans(@Body() dto: { employeeId?: string; startDate?: string; perDay?: number; agencyIds?: string[]; skipWeekends?: boolean }) {
+  previewBulkPlans(@Body() dto: { employeeId?: string; startDate?: string; perDay?: number | null; agencyIds?: string[]; skipWeekends?: boolean }) {
     return this.service.previewSpread(dto);
   }
 
