@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { AssignmentPlanStatus, VisitStatus, TaskType, TaskStatus } from '@prisma/client';
@@ -10,10 +11,16 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { ApprovePlanDto, GeneratePlanDto, SaveVersionDto, SubmitPlanDto } from './assignment-plan.dto';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 
 @Injectable()
 export class AssignmentPlanService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    // Publishing a plan hands agencies to sellers in bulk. Optional so a bare unit test can build
+    // the service without it.
+    @Optional() private onboarding?: AgencyOnboardingService,
+  ) {}
 
   // ─── แยกปี/เดือนจาก period แบบทนทาน (รองรับ suffix เช่น "2026-07A", "2026-07-1") ──
   private parsePeriod(period: string): { year: number; month: number } {
@@ -560,6 +567,9 @@ export class AssignmentPlanService {
       });
     });
 
+    // After the transaction, not inside it: the onboarding is a consequence of the assignments
+    // having been written, and must not be able to roll them back.
+    await this.onboarding?.onSellersAssigned(agencyIds, user.id);
     return { published: true, applied: items.length, visitPlansCreated: visitPlanData.length };
   }
 

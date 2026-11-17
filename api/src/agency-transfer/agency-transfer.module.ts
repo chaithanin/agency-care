@@ -5,9 +5,10 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { AuditModule } from '../audit/audit.module';
 import { RealtimeModule } from '../realtime/realtime.module';
 import { NotificationModule } from '../notification/notification.module';
+import { AgencyOnboardingModule } from '../agency-onboarding/agency-onboarding.module';
 
 @Module({
-  imports: [PrismaModule, AuditModule, RealtimeModule, NotificationModule],
+  imports: [PrismaModule, AuditModule, RealtimeModule, NotificationModule, AgencyOnboardingModule],
   controllers: [AgencyTransferController],
   providers: [AgencyTransferService],
 })

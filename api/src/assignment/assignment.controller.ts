@@ -35,8 +35,8 @@ export class AssignmentController {
 
   // bulk import owner mapping (จาก Excel) — assign หลาย agency→seller พร้อม set CustomerLead owner
   @Post('bulk')
-  bulkAssign(@Body() body: { items: { agencyId: string; employeeId: string }[] }) {
-    return this.service.bulkAssign(body.items ?? []);
+  bulkAssign(@CurrentUser() user: RequestUser, @Body() body: { items: { agencyId: string; employeeId: string }[] }) {
+    return this.service.bulkAssign(body.items ?? [], user?.id);
   }
 
   @Roles('admin', 'closer', 'sales', 'staff')

@@ -72,8 +72,9 @@ export class AssignmentService {
 
   // มอบหมาย agency ให้ employee (upsert: ถ้าเคยมีแล้ว set active)
   // bulk assign agency→seller (จาก Excel import) + ตั้ง owner ให้ CustomerLead ที่ผูก agency นั้น
-  async bulkAssign(items: { agencyId: string; employeeId: string }[]) {
+  async bulkAssign(items: { agencyId: string; employeeId: string }[], userId?: string) {
     let assigned = 0, ownersSet = 0;
+    const assignedIds: string[] = [];
     for (const it of items) {
       if (!it.agencyId || !it.employeeId) continue;
       try {
@@ -85,6 +86,7 @@ export class AssignmentService {
         // ร้านที่ map ให้เซล = ร้าน priority → ตั้ง focus (จัดตารางงานก่อน)
         await this.prisma.agency.update({ where: { id: it.agencyId }, data: { isFocus: true } }).catch(() => {});
         assigned++;
+        assignedIds.push(it.agencyId);
         const r = await this.prisma.customerLead.updateMany({
           where: { agencyId: it.agencyId },
           data: { ownerIds: [it.employeeId] },
@@ -92,6 +94,10 @@ export class AssignmentService {
         ownersSet += r.count;
       } catch { /* skip failed */ }
     }
+    // This is the spreadsheet path - the one the owner's "new agencies come to Onboarding with
+    // their seller" is about. `assign` below has always told the onboarding; this did not, so an
+    // uploaded agency kept an onboarding with nobody on it and no tasks.
+    await this.onboarding.onSellersAssigned(assignedIds, userId);
     return { assigned, ownersSet };
   }
 

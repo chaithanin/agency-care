@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { IsArray, IsString, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PrismaService } from '../prisma/prisma.service';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 
 class AssignPair {
   @IsString()
@@ -21,7 +22,12 @@ export class ApplyAssignmentDto {
 
 @Injectable()
 export class AutoAssignService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    // Both writes below hand agencies to sellers in bulk. Optional so a bare unit test can build
+    // the service without it.
+    @Optional() private onboarding?: AgencyOnboardingService,
+  ) {}
 
   // เสนอการแบ่ง agency — เฉพาะ Sales (ไม่รวม Closer), จำกัด maxPerSales/คน (Phase 5: 30)
   async propose(maxPerSales?: number) {
@@ -113,6 +119,7 @@ export class AutoAssignService {
         data: { isActive: true, assignedAt: new Date() },
       });
     }
+    await this.onboarding?.onSellersAssigned(agencyIds);
     return { applied: pairs.length };
   }
 
@@ -139,6 +146,7 @@ export class AutoAssignService {
       where: { employeeId, agencyId: { in: ids } },
       data: { isActive: true, assignedAt: new Date() },
     });
+    await this.onboarding?.onSellersAssigned(ids);
     return { employeeId, count: ids.length };
   }
 
