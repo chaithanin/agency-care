@@ -1,0 +1,173 @@
+/**
+ * Laying several agencies out over several days — pure rules (owner, 2026-11-17: "add option to
+ * choses few agency together in 1 time for agency plan, and you can control the plan to assign
+ * every day the visit will have 3 or 4 agency or you can choses how many per day, - and you can
+ * add and customizes every agency category for the plan, and add content of the plan as wrriten").
+ *
+ * ── What was there ──────────────────────────────────────────────────────────
+ *
+ * "Add Multiple Agencies" already created many plans in one go — all on ONE date, all with the
+ * same purpose and the same note. Planning a week of visits meant opening it once per day and
+ * picking that day's three or four agencies by hand each time.
+ *
+ * ── Why this is not the auto-scheduler coming back ──────────────────────────
+ *
+ * On 2026-07-14 the owner decided the system must NOT generate or schedule visit plans by itself,
+ * and `generateMonth` / `generateFortnight` were made deliberate no-ops. That decision stands and
+ * nothing here touches it. The difference is who chooses:
+ *
+ *     the scheduler that was switched off      this
+ *     ─────────────────────────────────        ──────────────────────────────────
+ *     picked the agencies itself               a person ticks the agencies
+ *     picked the dates itself                  a person picks the first day and how many per day
+ *     ran on a timer                           runs when a person presses Create
+ *     nobody saw the result until it existed   the layout is shown, and editable, before it is saved
+ *
+ * It is arithmetic on a person's own choices: agency 1-3 on the first day, 4-6 on the next. No
+ * Prisma and no clock in here — the service supplies the days the seller is off.
+ */
+
+/** Past this a single request stops being a plan somebody reviewed and becomes an import. */
+export const MAX_SPREAD_AGENCIES = 300;
+export const MAX_PER_DAY = 50;
+/** How far ahead the layout may run before it gives up, so a bad input cannot loop for years. */
+const MAX_DAYS_SCANNED = 730;
+
+export const PLAN_CATEGORIES = ['routine_visit', 'call_appointment'] as const;
+export type PlanCategory = (typeof PLAN_CATEGORIES)[number];
+export const PLAN_PRIORITIES = ['high', 'medium', 'low'] as const;
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A real calendar day, or null. '2026-02-30' is not one, however well-formed it looks. */
+export function validDay(v: unknown): string | null {
+  if (typeof v !== 'string' || !ISO_DAY.test(v)) return null;
+  const d = new Date(`${v}T00:00:00.000Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) return null;
+  return v;
+}
+
+const addDays = (day: string, n: number) => {
+  const d = new Date(`${day}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+/**
+ * Saturday or Sunday. Asked of the day STRING: which weekday a calendar date is does not depend
+ * on a time zone, and going through a local Date is how the 17th becomes a Sunday in one office
+ * and a Monday in another.
+ */
+export function isWeekend(day: string): boolean {
+  const dow = new Date(`${day}T00:00:00.000Z`).getUTCDay();
+  return dow === 0 || dow === 6;
+}
+
+export interface SpreadInput {
+  agencyIds: string[];
+  startDay: string;
+  perDay: number;
+  skipWeekends?: boolean;
+  /** Days the seller is off. A plan is never laid on one of these. */
+  offDays?: ReadonlySet<string> | readonly string[];
+}
+
+export interface SpreadDay { day: string; agencyIds: string[] }
+export interface SkippedDay { day: string; reason: 'weekend' | 'day_off' }
+export interface SpreadResult {
+  days: SpreadDay[];
+  /** Days passed over, and why — shown to the person, so a gap in the week is explained. */
+  skipped: SkippedDay[];
+  total: number;
+}
+
+/**
+ * Put the chosen agencies onto days, `perDay` at a time, in the order they were chosen.
+ *
+ * The order is kept on purpose. It is the only ordering the person expressed, and a layout that
+ * reshuffled their list would have to be read line by line to be trusted.
+ *
+ * Throws on input no layout can be made from. Returning an empty result for a bad start day or a
+ * zero per-day would read as "there is nothing to plan".
+ */
+export function spreadPlan(input: SpreadInput): SpreadResult {
+  const start = validDay(input.startDay);
+  if (!start) throw new Error('Choose the first day of the plan');
+  if (!Number.isInteger(input.perDay) || input.perDay < 1) throw new Error('Agencies per day must be a whole number, 1 or more');
+  if (input.perDay > MAX_PER_DAY) throw new Error(`No more than ${MAX_PER_DAY} agencies in one day`);
+
+  // The same agency ticked twice is one visit, not two on different days.
+  const ids = [...new Set((input.agencyIds ?? []).filter((x): x is string => typeof x === 'string' && !!x.trim()))];
+  if (ids.length > MAX_SPREAD_AGENCIES) throw new Error(`No more than ${MAX_SPREAD_AGENCIES} agencies in one plan`);
+
+  const off = input.offDays instanceof Set ? input.offDays : new Set(input.offDays ?? []);
+  const days: SpreadDay[] = [];
+  const skipped: SkippedDay[] = [];
+  let cursor = 0;
+  for (let i = 0; cursor < ids.length; i++) {
+    if (i >= MAX_DAYS_SCANNED) throw new Error('This plan does not fit in the next two years — check the days off');
+    const day = addDays(start, i);
+    // A day off is reported as that even when it falls on a weekend the person asked to skip: it
+    // is the more specific reason, and "weekend" would hide that the seller is away.
+    if (off.has(day)) { skipped.push({ day, reason: 'day_off' }); continue; }
+    if (input.skipWeekends && isWeekend(day)) { skipped.push({ day, reason: 'weekend' }); continue; }
+    days.push({ day, agencyIds: ids.slice(cursor, cursor + input.perDay) });
+    cursor += input.perDay;
+  }
+  return { days, skipped, total: ids.length };
+}
+
+export interface PlanItem {
+  agencyId: string;
+  planDate: string;
+  workflowTemplate?: PlanCategory;
+  priority?: (typeof PLAN_PRIORITIES)[number];
+  /** The content of the plan, as written. */
+  note?: string;
+  actionType?: string;
+}
+
+const text = (v: unknown, max: number): string | undefined => {
+  if (typeof v !== 'string') return undefined;
+  const s = v.trim();
+  return s ? s.slice(0, max) : undefined;
+};
+
+/**
+ * The rows to create, from what the client sent after the person reviewed the layout.
+ *
+ * Every row is checked again here. The preview is a convenience; the save is where it counts, and
+ * a client that edited a date into nonsense must be told so rather than have that row silently
+ * dropped — a plan for eleven agencies that quietly creates ten is the worst outcome available.
+ */
+export function normalisePlanItems(value: unknown): { items: PlanItem[]; problems: string[] } {
+  const problems: string[] = [];
+  if (!Array.isArray(value)) return { items: [], problems: ['No plans were sent'] };
+  if (value.length > MAX_SPREAD_AGENCIES) return { items: [], problems: [`No more than ${MAX_SPREAD_AGENCIES} plans in one request`] };
+  const items: PlanItem[] = [];
+  const seen = new Set<string>();
+  value.forEach((raw, i) => {
+    const r = (raw ?? {}) as Record<string, unknown>;
+    const agencyId = text(r.agencyId, 64);
+    const planDate = validDay(r.planDate);
+    if (!agencyId) { problems.push(`Row ${i + 1}: no agency`); return; }
+    if (!planDate) { problems.push(`Row ${i + 1}: "${String(r.planDate ?? '')}" is not a date`); return; }
+    // One agency on one day once. Two rows for the same pair is a double-click, not two visits.
+    const key = `${agencyId}|${planDate}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const cat = text(r.workflowTemplate, 40);
+    const pri = text(r.priority, 10);
+    items.push({
+      agencyId,
+      planDate,
+      // An unknown category is left unset rather than stored: the list page keys its Category
+      // column off this, and a value it has never heard of renders as nothing at all.
+      ...(cat && (PLAN_CATEGORIES as readonly string[]).includes(cat) ? { workflowTemplate: cat as PlanCategory } : {}),
+      ...(pri && (PLAN_PRIORITIES as readonly string[]).includes(pri) ? { priority: pri as PlanItem['priority'] } : {}),
+      ...(text(r.note, 4000) ? { note: text(r.note, 4000) } : {}),
+      ...(text(r.actionType, 60) ? { actionType: text(r.actionType, 60) } : {}),
+    });
+  });
+  return { items, problems };
+}
