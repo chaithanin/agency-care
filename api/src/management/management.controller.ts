@@ -31,6 +31,21 @@ export class ManagementController {
   @Get('tasks/:id')
   get(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.get(user, id); }
 
+  /** The conversation on a task. Same read rule as the task itself. */
+  @Get('tasks/:id/comments')
+  comments(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.comments(user, id); }
+
+  @Post('tasks/:id/comments')
+  addComment(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { body?: string }) {
+    return this.svc.addComment(user, id, body?.body ?? '');
+  }
+
+  /** Nudge the assignee. The nudge is written into the thread, not only sent. */
+  @Post('tasks/:id/remind')
+  remind(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { note?: string }) {
+    return this.svc.remind(user, id, body?.note);
+  }
+
   @Post('tasks')
   assign(@CurrentUser() user: RequestUser, @Body() body: any) { return this.svc.assign(user, body); }
 

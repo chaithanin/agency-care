@@ -77,6 +77,16 @@ export interface AgencyTask {
   dueDate?: string | null;
   doneAt?: string | null;
   assignedTo?: { name?: string } | null;
+  // What the task is, who it is about and when it was raised. All of these were already on the
+  // row the endpoint returns; the tab simply did not ask for them, so it could say when a task
+  // was due and nothing about what it was.
+  description?: string | null;
+  priority?: string | null;
+  tag?: string | null;
+  customerName?: string | null;
+  customerLeadId?: string | null;
+  dealId?: string | null;
+  createdAt?: string | null;
 }
 
 export interface TaskBuckets {

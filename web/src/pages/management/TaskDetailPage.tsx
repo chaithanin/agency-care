@@ -11,6 +11,7 @@ import { BIG, PRIORITY, dueText, shownStatus } from './mgmt';
 import { formatDate, formatDateTime } from '../../utils/format';
 import LoadError from '../../components/LoadError';
 import PageBreadcrumbs from '../../components/PageBreadcrumbs';
+import TaskComments from '../../components/TaskComments';
 import { ADMIN_ROLES, can } from '../../auth/roleAccess';
 
 interface Detail {
@@ -345,6 +346,15 @@ export default function TaskDetailPage() {
           </Stack>
         </Paper>
       )}
+
+      {/* The conversation on this task. Below the actions on purpose: what to DO with the task
+          comes first, and the talking about it is what you scroll to. */}
+      {t && <TaskComments
+        taskId={t.id}
+        canRemind={t.status !== 'done' && t.status !== 'cancelled'}
+        assigneeName={t.assignee ?? null}
+        onChanged={load}
+      />}
 
       {/* ส่งกลับให้แก้ไข — ต้องมีเหตุผล */}
       <Dialog open={rejectOpen} onClose={() => setRejectOpen(false)} maxWidth="sm" fullWidth>

@@ -332,6 +332,21 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(
       `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "unit_ids" TEXT[] NOT NULL DEFAULT '{}'`,
     ).catch(() => {});
+    // Conversation on a task (owner, 2026-11-17). Nothing on a task could carry a sentence from
+    // one person to another before this - only a rejection reason and one manager comment.
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "task_comments" (
+        "id" TEXT NOT NULL,
+        "task_id" TEXT NOT NULL,
+        "author_id" TEXT NOT NULL,
+        "body" TEXT NOT NULL,
+        "reminder" BOOLEAN NOT NULL DEFAULT false,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "task_comments_pkey" PRIMARY KEY ("id")
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "task_comments_task_id_created_at_idx" ON "task_comments"("task_id","created_at")`,
+    ).catch(() => {});
     await this.$executeRawUnsafe(
       `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "location_link" TEXT`,
     ).catch(() => {});
