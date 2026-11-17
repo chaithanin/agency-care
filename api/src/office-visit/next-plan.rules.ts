@@ -48,3 +48,40 @@ export function nextPlanStatusLabel(v?: string | null): string {
   if (!v) return '—';
   return NEXT_PLAN_STATUS_LABEL[v] ?? v;
 }
+
+/**
+ * Calendar colours. The next plan is a SEPARATE event from the visit it was written on — the visit
+ * sits on the day it happened, the plan sits on the day it is due — so it needs a palette of its
+ * own that none of the four existing sources already uses (office visit purposes, site-visit green,
+ * task priorities).
+ *
+ * `done` is grey rather than green on purpose: a finished plan is history on the calendar, and
+ * green already means "site visit" there.
+ */
+export const NEXT_PLAN_STATUS_COLOR: Record<NextPlanStatus, string> = {
+  planned: '#F59E0B',
+  in_progress: '#6366F1',
+  done: '#94A3B8',
+  cancelled: '#CBD5E1',
+};
+
+/** A plan with a date but no status set is a plan: the date IS the intent. */
+export const NEXT_PLAN_DEFAULT_STATUS: NextPlanStatus = 'planned';
+
+export function nextPlanColor(v?: string | null): string {
+  return NEXT_PLAN_STATUS_COLOR[(v ?? NEXT_PLAN_DEFAULT_STATUS) as NextPlanStatus]
+    ?? NEXT_PLAN_STATUS_COLOR[NEXT_PLAN_DEFAULT_STATUS];
+}
+
+/**
+ * Does this next plan belong on the calendar?
+ *
+ * Cancelled is dropped, exactly as a cancelled appointment and a cancelled visit plan are dropped
+ * by the same endpoint — it was called off, so it is not work anybody still has to do. `done` is
+ * KEPT: the calendar shows completed office visits and completed tasks too, and a month that
+ * silently loses its finished follow-ups reads as a month where nobody followed anything up.
+ */
+export function nextPlanOnCalendar(v: { nextVisitDate?: Date | null; nextPlanStatus?: string | null }): boolean {
+  if (!v.nextVisitDate) return false;
+  return normaliseNextPlanStatus(v.nextPlanStatus) !== 'cancelled';
+}
