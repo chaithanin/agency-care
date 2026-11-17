@@ -49,8 +49,43 @@ export const ONBOARDING_AUTO_TASKS: readonly AutoTaskSpec[] = [
   { key: 'orientation', title: 'Schedule customer Orientation', tag: 'orientation', priority: 'medium', dueInDays: 21 },
 ];
 
+/** What every automatic onboarding task's title starts with - now, and before they were linked. */
+export const AUTO_TASK_TITLE_PREFIX = '[Onboarding]';
+
 export const autoTaskTitle = (spec: AutoTaskSpec, agencyName: string) =>
-  `[Onboarding] ${spec.title} — ${agencyName}`;
+  `${AUTO_TASK_TITLE_PREFIX} ${spec.title} — ${agencyName}`;
+
+/**
+ * Which tasks are an agency's automatic onboarding tasks, as a Prisma `where`.
+ *
+ * Two shapes, because they were written by two versions of the code:
+ *
+ *     since 2026-11-17   linked: `onboardingId` = the agency
+ *     before             raised by `approveAgency` with an agency and NOTHING else
+ *
+ * The first version of the "has this onboarding had its tasks?" question asked only for the
+ * linked shape. To it, every agency approved before that day had never had its tasks - so the
+ * next time its seller changed, it was given a second set of four with fresh due dates. Found in
+ * review the day it shipped.
+ *
+ * The older shape is recognised by what it is: automatic, on this agency, unlinked, and titled
+ * the way these four have always been titled. `type: 'auto'` alone is not enough - the assignment
+ * plan raises automatic "Visit Scheduled" tasks on agencies too.
+ */
+export function autoTaskWhere(agencyId: string) {
+  return {
+    type: 'auto' as const,
+    OR: [
+      { onboardingId: agencyId },
+      { agencyId, onboardingId: null, title: { startsWith: AUTO_TASK_TITLE_PREFIX } },
+    ],
+  };
+}
+
+/** The ones still in the older shape - to be linked, so the onboarding can list and open them. */
+export function unlinkedAutoTaskIds(existing: { id: string; onboardingId?: string | null }[]): string[] {
+  return existing.filter((t) => !t.onboardingId).map((t) => t.id);
+}
 
 /**
  * The due DAY for a task, as a day string.
@@ -107,6 +142,25 @@ export function sellerFor(
 
 /** The stages that mean "this agency is new", for a seller assigned to one made before this rule. */
 export const NEW_AGENCY_STAGES = ['new', 'prospect', 'onboarding'];
+
+/**
+ * Does a seller arriving on this agency call for the onboarding to be (re)looked at?
+ *
+ *   an OPEN onboarding    yes - it may have an empty seat to fill, or tasks to raise
+ *   a FINISHED one        no
+ *   none, and new         yes - it gets one
+ *   none, and not new     no - reassigning a five-year-old agency must not open an onboarding
+ *
+ * One rule for one agency and for five hundred. The single-agency path used to carry this inline,
+ * which is how every bulk path came to be without it.
+ */
+export function needsAutoStart(
+  row: { completedAt?: Date | string | null } | null | undefined,
+  pipelineStage: string | null | undefined,
+): boolean {
+  if (row) return !row.completedAt;
+  return NEW_AGENCY_STAGES.includes(String(pipelineStage ?? ''));
+}
 
 export interface AutoTaskRow {
   id: string;

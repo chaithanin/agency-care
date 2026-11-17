@@ -1,10 +1,11 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService, AuditActionType } from '../audit/audit.service';
 import { bangkokToday, parseDayUTC } from '../common/day-range';
 import {
-  NEW_AGENCY_STAGES, ONBOARDING_AUTO_TASKS, autoStartSkip, autoTaskPlan, autoTaskTitle, dueDay, sellerFor,
+  NEW_AGENCY_STAGES, ONBOARDING_AUTO_TASKS, autoStartSkip, autoTaskPlan, autoTaskTitle, autoTaskWhere, dueDay,
+  needsAutoStart, sellerFor, unlinkedAutoTaskIds,
 } from './onboarding-auto.rules';
 import {
   AGREEMENT_STAGES, AgreementStage, BANK_ACCOUNT_TYPES, CHECKLIST_ITEMS, CHECKLIST_KEYS,
@@ -42,6 +43,8 @@ const str = (v: unknown) => (v === undefined || v === null || String(v).trim() =
 
 @Injectable()
 export class AgencyOnboardingService {
+  private readonly logger = new Logger(AgencyOnboardingService.name);
+
   constructor(private prisma: PrismaService, private audit: AuditService) {}
 
   // ── actor ────────────────────────────────────────────────────
@@ -452,9 +455,52 @@ export class AgencyOnboardingService {
    */
   async onSellerAssigned(agencyId: string, byUserId?: string | null): Promise<void> {
     const row = await this.prisma.agencyOnboardingPhase.findUnique({ where: { agencyId } });
-    if (row) { if (!row.completedAt) await this.autoStart(agencyId, byUserId); return; }
-    const agency = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { pipelineStage: true } });
-    if (agency && NEW_AGENCY_STAGES.includes(agency.pipelineStage)) await this.autoStart(agencyId, byUserId);
+    const agency = row ? null : await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { pipelineStage: true } });
+    if (needsAutoStart(row, agency?.pipelineStage)) await this.autoStart(agencyId, byUserId);
+  }
+
+  /**
+   * Sellers were just assigned to MANY agencies - a bulk assign from a spreadsheet, the automatic
+   * split, a published assignment plan.
+   *
+   * The same question as `onSellerAssigned`, asked once for all of them: two queries find the
+   * agencies it applies to, and only those are started. Most agencies in a bulk assignment are
+   * established ones with a finished onboarding or none; looking each up alone would be two
+   * queries apiece to do nothing.
+   *
+   * This exists because every bulk path was without it. An agency uploaded from a spreadsheet got
+   * an onboarding with nobody on it (there was no seller yet), and the bulk assign that followed
+   * never came back to fill the seat - the owner's upload flow stopped one step short of "auto
+   * assigned their seller". Two onboardings on production were in that state the day it was found.
+   *
+   * Never throws: by the time this runs the assignments have been written.
+   */
+  async onSellersAssigned(agencyIds: string[], byUserId?: string | null): Promise<number> {
+    const ids = [...new Set(agencyIds.filter(Boolean))];
+    if (!ids.length) return 0;
+    try {
+      const rows = await this.prisma.agencyOnboardingPhase.findMany({
+        where: { agencyId: { in: ids } }, select: { agencyId: true, completedAt: true },
+      });
+      const rowOf = new Map(rows.map((r) => [r.agencyId, r]));
+      const without = ids.filter((id) => !rowOf.has(id));
+      const stages = without.length
+        ? await this.prisma.agency.findMany({
+            where: { id: { in: without }, pipelineStage: { in: NEW_AGENCY_STAGES } }, select: { id: true, pipelineStage: true },
+          })
+        : [];
+      const stageOf = new Map(stages.map((a) => [a.id, a.pipelineStage]));
+      const need = ids.filter((id) => needsAutoStart(rowOf.get(id), stageOf.get(id)));
+      for (const id of need) {
+        await this.autoStart(id, byUserId).catch((e) =>
+          this.logger.warn(`onboarding autoStart(${id}) after a bulk assignment failed: ${(e as Error).message}`),
+        );
+      }
+      return need.length;
+    } catch (e) {
+      this.logger.warn(`onboarding onSellersAssigned failed for ${ids.length} agencies: ${(e as Error).message}`);
+      return 0;
+    }
   }
 
   /**
@@ -468,10 +514,17 @@ export class AgencyOnboardingService {
   async syncAutoTasks(agencyId: string): Promise<void> {
     const row = await this.prisma.agencyOnboardingPhase.findUnique({ where: { agencyId } });
     if (!row) return;
+    // Linked ones AND the ones approval raised before they were linked - see `autoTaskWhere`.
     const existing = await this.prisma.task.findMany({
-      where: { onboardingId: agencyId, type: 'auto' },
-      select: { id: true, status: true, assignedToId: true },
+      where: autoTaskWhere(agencyId),
+      select: { id: true, status: true, assignedToId: true, onboardingId: true },
     });
+    // The older ones are linked now that they have been found: the onboarding can then list and
+    // open them, and the next call recognises them by the link rather than by their title.
+    const unlinked = unlinkedAutoTaskIds(existing);
+    if (unlinked.length) {
+      await this.prisma.task.updateMany({ where: { id: { in: unlinked } }, data: { onboardingId: agencyId } });
+    }
     const plan = autoTaskPlan(row, existing);
 
     if (plan.move.length && row.employeeId) {

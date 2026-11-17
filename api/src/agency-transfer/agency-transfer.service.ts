@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 
 /**
  * ขอโอน/ดึง agency จากคนอื่น (Pull Agency) — Sales ขอ, Manager อนุมัติ
@@ -16,6 +17,9 @@ export class AgencyTransferService {
     private audit: AuditService,
     private realtime: RealtimeGateway,
     private notify: NotificationService,
+    // An approved transfer gives an agency a seller. Optional so a bare unit test can build the
+    // service without it.
+    @Optional() private onboarding?: AgencyOnboardingService,
   ) {}
 
   private isManager(user: RequestUser) {
@@ -117,6 +121,9 @@ export class AgencyTransferService {
         where: { id }, data: { status: 'approved', decidedById: user.id, decidedAt: new Date(), decisionNote: note ?? null },
       });
     });
+    // An open onboarding with nobody on it gets the new seller. One that already has somebody is
+    // left as it is - that rule is `autoStart`'s, and a transfer does not override it.
+    await this.onboarding?.onSellersAssigned([req.agencyId], user.id);
     await this.audit.log(user.id, 'update', 'agency_transfer', id, { decision: 'approved', kind: req.kind }).catch(() => {});
     this.realtime.emitChange('agency-transfers', { id });
     this.realtime.emitChange('agencies', {});

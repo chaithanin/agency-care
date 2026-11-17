@@ -173,7 +173,7 @@ describe('autoStart', () => {
   });
 
   it('running it twice does not make a second onboarding or a second set of tasks', async () => {
-    const existing = [{ id: 't1', status: 'pending', assignedToId: 'emp-seller' }];
+    const existing = [{ id: 't1', status: 'pending', assignedToId: 'emp-seller', onboardingId: 'ag1' }];
     const { svc, state } = make({ row: { agencyId: 'ag1', employeeId: 'emp-seller', completedAt: null }, tasks: existing });
     expect(await svc.autoStart('ag1')).toEqual({ started: false });
     expect(state.createdRows).toHaveLength(0);
@@ -241,7 +241,10 @@ describe('the tasks follow the onboarding', () => {
   it('reassigning moves the open ones to the new seller', async () => {
     const { svc, state } = make({
       row: { agencyId: 'ag1', employeeId: 'emp-new', completedAt: null },
-      tasks: [{ id: 't1', status: 'pending', assignedToId: 'emp-old' }, { id: 't2', status: 'done', assignedToId: 'emp-old' }],
+      tasks: [
+        { id: 't1', status: 'pending', assignedToId: 'emp-old', onboardingId: 'ag1' },
+        { id: 't2', status: 'done', assignedToId: 'emp-old', onboardingId: 'ag1' },
+      ],
     });
     await svc.syncAutoTasks('ag1');
     expect(state.moved).toHaveLength(1);
