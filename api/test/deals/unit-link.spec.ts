@@ -1,5 +1,5 @@
 import {
-  HOLDING_STAGES, holdPlan, holdsUnits, normaliseUnitIds, refusedPicks, unitCountFor,
+  HOLDING_STAGES, HOLD_STATUS, holdPlan, holdsUnits, normaliseUnitIds, refusedPicks, unitCountFor,
   unitCountIsDerived,
 } from '../../src/deals/unit-link.rules';
 import { unitBlockedBy } from '../../src/deals/sold-deal.rules';
@@ -147,6 +147,33 @@ describe('the hold plan', () => {
     const held = [unit({ id: 'a', bookingId: 'd1', status: 'sold' })];
     expect(holdPlan({ id: 'd1', status: 'open' }, [], held).release).toEqual([]);
     expect(holdPlan({ id: 'd1', status: 'open' }, [], held).hold).toEqual([]);
+  });
+
+  it('NEVER releases a unit booked from the Bookings page', () => {
+    // Found in review the day this shipped. The Bookings page points a unit at its deal with
+    // status `booked` and never writes `unitIds`, so to the first version of this rule it looked
+    // exactly like "held by this deal and no longer picked". Dragging that card on the board
+    // returned a booked room to the available list. Two units on production matched.
+    const booked = [unit({ id: 'a', bookingId: 'd1', status: 'booked' })];
+    for (const status of ['open', 'second_follow_up', 'holding_reservation']) {
+      expect(holdPlan({ id: 'd1', status }, [], booked)).toEqual({ hold: [], release: [] });
+    }
+    expect(holdPlan({ id: 'd1', status: 'holding_reservation', deletedAt: new Date() }, [], booked).release).toEqual([]);
+    // Control: the same unit, reserved by this mechanism, IS released by the same moves. Without
+    // this the test above would pass for a rule that never released anything.
+    const reserved = [unit({ id: 'a', bookingId: 'd1', status: 'reserved' })];
+    expect(holdPlan({ id: 'd1', status: 'open' }, [], reserved).release).toEqual(['a']);
+  });
+
+  it('releases only what it wrote, whatever else a unit might be marked', () => {
+    // The rule is "status is the one this mechanism writes", not "status is not sold": a status
+    // nobody has thought of yet is somebody else's and stays where it is.
+    for (const status of ['booked', 'sold', 'Sold', 'transferred', 'available', '', null]) {
+      const held = [unit({ id: 'a', bookingId: 'd1', status: status as string })];
+      expect(holdPlan({ id: 'd1', status: 'open' }, [], held).release).toEqual([]);
+    }
+    expect(HOLD_STATUS).toBe('reserved');
+    expect(holdPlan({ id: 'd1', status: 'open' }, [], [unit({ id: 'a', bookingId: 'd1', status: 'Reserved' })]).release).toEqual(['a']);
   });
 
   it('never releases a unit another deal holds, even if this deal once picked it', () => {

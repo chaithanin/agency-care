@@ -45,6 +45,19 @@ import { UnitState, unitBlockedBy } from './sold-deal.rules';
  */
 export const HOLDING_STAGES = [MERGED_STAGE, 'completed'];
 
+/**
+ * The status this mechanism writes when it takes a unit, and the ONLY one it may undo.
+ *
+ * `Unit.bookingId` is not ours alone. The Bookings page writes it too, with status `booked`, and
+ * never touches `unitIds`. The first version of the release rule read "every unit pointing at
+ * this deal that is not sold and not in the picked list" - which described a Bookings-page room
+ * exactly, so dragging that deal's card on the board handed a booked room back to the available
+ * list. Found in review on the day it shipped; two units on production matched.
+ *
+ * A hold is identified by what it wrote, not by what it happens to point at.
+ */
+export const HOLD_STATUS = 'reserved';
+
 export interface DealStageState {
   status: string;
   /** A won stage holds regardless of its key — stage keys are configurable per deployment. */
@@ -114,10 +127,11 @@ export function refusedPicks(units: UnitState[], dealId: string): PickRefusal[] 
 /**
  * The hold to write when a deal's stage or unit list changes.
  *
- * `release` is deliberately NOT "every unit pointing at this deal". A unit already marked `sold`
- * must never be freed by a stage move: the sale happened, and handing the room back to the
- * available list because somebody dragged a card is the kind of fault that is discovered by a
- * second customer being shown it.
+ * `release` is deliberately NOT "every unit pointing at this deal". Only a unit this mechanism
+ * reserved (`HOLD_STATUS`) is given back. A `sold` unit must never be freed by a stage move: the
+ * sale happened. Neither must a `booked` one: that is the Bookings page's doing, and its own
+ * Cancel is what releases it. Handing either back to the available list because somebody dragged
+ * a card is the kind of fault that is discovered by a second customer being shown the room.
  */
 export function holdPlan(
   deal: DealStageState & { id: string },
@@ -129,7 +143,7 @@ export function holdPlan(
   return {
     hold: shouldHold.filter((id) => !mine.some((u) => u.id === id)),
     release: mine
-      .filter((u) => String(u.status ?? '').toLowerCase() !== 'sold')
+      .filter((u) => String(u.status ?? '').toLowerCase() === HOLD_STATUS)
       .filter((u) => !shouldHold.includes(u.id))
       .map((u) => u.id),
   };

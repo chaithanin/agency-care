@@ -24,7 +24,7 @@ import { graceDays } from './deal-completeness';
 import { openDealWhere, openStageKeys, summariseIncomplete, waveDate } from './incomplete-deals';
 import { budgetAdvice, summariseBudgets } from './budget-backfill';
 import {
-  holdPlan, normaliseUnitIds, pickableUnitWhere, refusedPicks, unitCountFor,
+  HOLD_STATUS, holdPlan, normaliseUnitIds, pickableUnitWhere, refusedPicks, unitCountFor,
 } from './unit-link.rules';
 import { TaskService } from '../task/task.service';
 import type { CreateTaskDto } from '../task/dto/task.dto';
@@ -2260,10 +2260,11 @@ export class DealsService {
       held,
     );
     if (plan.release.length) {
-      // Scoped to this deal's own holds. Without `bookingId` in the filter a release would be
-      // able to free a room another deal is holding.
+      // Scoped to this deal's own holds, twice over. Without `bookingId` in the filter a release
+      // could free a room another deal is holding; without `status` it could free one that was
+      // sold, or booked from the Bookings page, between the read above and this write.
       await this.prisma.unit.updateMany({
-        where: { id: { in: plan.release }, bookingId: dealId, status: { not: 'sold' } },
+        where: { id: { in: plan.release }, bookingId: dealId, status: HOLD_STATUS },
         data: { status: 'available', bookingId: null },
       });
     }
@@ -2273,7 +2274,7 @@ export class DealsService {
       // steal it. A short count is reported, not swallowed.
       const res = await this.prisma.unit.updateMany({
         where: { id: { in: plan.hold }, OR: [{ bookingId: null }, { bookingId: dealId }] },
-        data: { status: 'reserved', bookingId: dealId },
+        data: { status: HOLD_STATUS, bookingId: dealId },
       });
       if (res.count !== plan.hold.length) {
         this.logger.warn(`syncUnitHold(${dealId}): held ${res.count} of ${plan.hold.length} units — the rest were taken`);
