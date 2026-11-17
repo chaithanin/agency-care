@@ -128,6 +128,41 @@ export function refusedPicks(units: UnitState[], dealId: string): PickRefusal[] 
 }
 
 /**
+ * The picks a save is ADDING - the only ones it is asked about.
+ *
+ * `refusedPicks` used to be run over the whole list on every save, and the deal dialog sends the
+ * whole list on every save. So a unit this deal picked early, which another deal later took,
+ * made every edit of this deal fail - a note could not be changed - and the picker, which lists
+ * what the deal MAY take, could not even show the unit for it to be removed.
+ *
+ * A pick already on the deal is a fact about the deal, not a request. It stays until somebody
+ * removes it, and the picker says what has become of it (`pickState`).
+ */
+export function addedPicks(picked: string[], before: string[] | null | undefined): string[] {
+  const had = before ?? [];
+  return picked.filter((id) => !had.includes(id));
+}
+
+export type PickState = 'held' | 'free' | 'taken' | 'gone';
+
+/**
+ * What is true, for this deal, of a unit it lists.
+ *
+ *   held    the unit points at this deal
+ *   free    nobody has it; this deal would get it on reaching Holding / Reservation
+ *   taken   another deal has it, or it is marked sold / booked / reserved by something else
+ *   gone    the unit row no longer exists
+ *
+ * `taken` is decided by `unitBlockedBy`, the same rule that refuses a new pick - so the picker
+ * cannot call a unit fine that the save would refuse, or the other way round.
+ */
+export function pickState(unit: UnitState | null | undefined, dealId: string): PickState {
+  if (!unit) return 'gone';
+  if (unit.bookingId === dealId) return 'held';
+  return unitBlockedBy(unit, dealId) ? 'taken' : 'free';
+}
+
+/**
  * The hold to write when a deal's stage or unit list changes.
  *
  * `release` is deliberately NOT "every unit pointing at this deal". Only a unit this mechanism

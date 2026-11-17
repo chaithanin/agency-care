@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Autocomplete, Box, Chip, CircularProgress, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import { formatMoney } from '../utils/format';
+import {
+  PickableUnit, chosenUnits, holdSummary, knownUnits, nextUnitIds, optionsFor, pickProblem, unitLabel,
+} from '../utils/unitPicks';
 
 /**
  * Which units a deal is for.
@@ -17,19 +20,12 @@ import { formatMoney } from '../utils/format';
  * reaches Holding / Reservation, and released when it falls back out or is lost — the owner's
  * choice, 2026-11-17. The panel says which of the two state the deal is in rather than letting
  * people assume the stronger one.
+ *
+ * Every unit the deal lists is drawn, whichever project is on screen and whatever has happened to
+ * it since - see utils/unitPicks.ts for the two faults that came from drawing less.
  */
 
-export interface PickableUnit {
-  id: string;
-  room: string;
-  building?: string | null;
-  floor?: string | null;
-  roomType?: string | null;
-  size?: string | null;
-  status: string;
-  priceTC?: number | null;
-  bookingId?: string | null;
-}
+export type { PickableUnit };
 
 interface Props {
   dealId: string;
@@ -40,23 +36,33 @@ interface Props {
   disabled?: boolean;
 }
 
-const label = (u: PickableUnit) =>
-  [u.building, u.floor, u.room].filter(Boolean).join(' · ') + (u.roomType ? ` (${u.roomType})` : '');
+interface UnitsAnswer {
+  project: string | null;
+  projects: string[];
+  units: PickableUnit[];
+  /** The deal's own list, each with what is true of it for this deal. */
+  picked?: PickableUnit[];
+}
 
 export default function DealUnitsPicker({ dealId, value, onChange, held, disabled }: Props) {
   const [units, setUnits] = useState<PickableUnit[]>([]);
+  const [picked, setPicked] = useState<PickableUnit[]>([]);
   const [projects, setProjects] = useState<string[]>([]);
   const [project, setProject] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // Every unit any project has listed since the dialog opened. A unit chosen in project X has to
+  // stay drawable after the selector moves to project Y, and X's list is gone by then.
+  const seen = useRef<Map<string, PickableUnit>>(new Map());
 
   const load = useCallback((wanted?: string) => {
     setLoading(true); setError('');
-    api.get<{ project: string | null; projects: string[]; units: PickableUnit[] }>(
-      `/deals/${dealId}/units`, { params: wanted ? { project: wanted } : {} },
-    )
+    api.get<UnitsAnswer>(`/deals/${dealId}/units`, { params: wanted ? { project: wanted } : {} })
       .then((r) => {
-        setUnits(r.data?.units ?? []);
+        const listed = (r.data?.units ?? []).map((u) => ({ ...u, project: u.project ?? r.data?.project ?? null }));
+        for (const u of listed) seen.current.set(u.id, u);
+        setUnits(listed);
+        setPicked(r.data?.picked ?? []);
         setProjects(r.data?.projects ?? []);
         if (r.data?.project) setProject(r.data.project);
       })
@@ -66,12 +72,14 @@ export default function DealUnitsPicker({ dealId, value, onChange, held, disable
       .finally(() => setLoading(false));
   }, [dealId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { seen.current = new Map(); load(); }, [load]);
 
-  const chosen = units.filter((u) => value.includes(u.id));
-  // A unit the deal holds from a project that is not the one on screen is still part of the deal.
-  // Showing only what this project returned would make it look as though the pick had been lost.
-  const unknownCount = value.length - chosen.length;
+  const known = useMemo(() => knownUnits(picked, [...seen.current.values()]), [picked, units]); // eslint-disable-line react-hooks/exhaustive-deps
+  const chosen = chosenUnits(value, known);
+  const summary = holdSummary(held, chosen);
+  // Ids nothing is known about yet. Kept on every change (nextUnitIds) and counted here so the
+  // person is told they exist rather than seeing a shorter list than the deal has.
+  const undrawn = value.length - chosen.length;
 
   return (
     <Stack spacing={1}>
@@ -80,14 +88,12 @@ export default function DealUnitsPicker({ dealId, value, onChange, held, disable
         {loading && <CircularProgress size={14} />}
         <Chip
           size="small"
-          color={held ? 'warning' : 'default'}
+          color={!held ? 'default' : summary.ok ? 'warning' : 'error'}
           variant={held ? 'filled' : 'outlined'}
-          label={held ? 'Held for this deal' : 'Not held yet'}
+          label={!held ? 'Not held yet' : summary.ok ? 'Held for this deal' : 'Not all held'}
         />
-        <Typography variant="caption" color="text.secondary">
-          {held
-            ? 'This deal has reached Holding / Reservation, so these units are off the available list.'
-            : 'Units are held once the deal reaches Holding / Reservation.'}
+        <Typography variant="caption" color={summary.ok ? 'text.secondary' : 'error'}>
+          {summary.text}
         </Typography>
       </Stack>
 
@@ -98,7 +104,7 @@ export default function DealUnitsPicker({ dealId, value, onChange, held, disable
           select size="small" label="Project" value={project} disabled={disabled}
           onChange={(e) => { setProject(e.target.value); load(e.target.value); }}
           sx={{ maxWidth: 280 }}
-          helperText="This deal is interested in more than one"
+          helperText="This deal is interested in more than one — units already chosen stay chosen"
         >
           {projects.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
         </TextField>
@@ -106,16 +112,28 @@ export default function DealUnitsPicker({ dealId, value, onChange, held, disable
 
       <Autocomplete
         multiple
+        filterSelectedOptions
         disabled={disabled}
-        options={units}
+        options={optionsFor(units, chosen)}
         value={chosen}
-        getOptionLabel={label}
+        getOptionLabel={(u) => unitLabel(u, project)}
         isOptionEqualToValue={(a, b) => a.id === b.id}
-        onChange={(_, next) => onChange(next.map((u) => u.id))}
+        onChange={(_, next) => onChange(nextUnitIds(value, next, known))}
+        renderTags={(tags, getTagProps) => tags.map((u, index) => {
+          const problem = pickProblem(u);
+          const { key, ...tagProps } = getTagProps({ index });
+          return (
+            <Chip
+              key={key} size="small" {...tagProps}
+              color={problem ? 'error' : 'default'}
+              label={problem ? `${unitLabel(u, project)} — ${problem}` : unitLabel(u, project)}
+            />
+          );
+        })}
         renderOption={(props, u) => (
           <Box component="li" {...props} key={u.id}>
             <Stack direction="row" spacing={1} alignItems="baseline" sx={{ width: '100%' }}>
-              <Typography variant="body2" fontWeight={600}>{label(u)}</Typography>
+              <Typography variant="body2" fontWeight={600}>{unitLabel(u, project)}</Typography>
               {u.size && <Typography variant="caption" color="text.secondary">{u.size}</Typography>}
               <Box sx={{ flex: 1 }} />
               {u.priceTC != null && <Typography variant="caption">{formatMoney(u.priceTC)}</Typography>}
@@ -130,10 +148,9 @@ export default function DealUnitsPicker({ dealId, value, onChange, held, disable
         )}
       />
 
-      {unknownCount > 0 && (
+      {undrawn > 0 && !loading && (
         <Typography variant="caption" color="text.secondary">
-          {unknownCount} more unit{unknownCount === 1 ? '' : 's'} on this deal {unknownCount === 1 ? 'is' : 'are'} in
-          another project — switch the project above to see {unknownCount === 1 ? 'it' : 'them'}.
+          {undrawn} more unit{undrawn === 1 ? '' : 's'} on this deal could not be loaded and {undrawn === 1 ? 'is' : 'are'} kept as {undrawn === 1 ? 'it is' : 'they are'}.
         </Typography>
       )}
     </Stack>
