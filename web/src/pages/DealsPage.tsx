@@ -16,6 +16,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import EditIcon from '@mui/icons-material/Edit';
 import HistoryIcon from '@mui/icons-material/History';
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded';
+import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
 import PercentRoundedIcon from '@mui/icons-material/PercentRounded';
 import DescriptionRoundedIcon from '@mui/icons-material/DescriptionRounded';
 import PrintRoundedIcon from '@mui/icons-material/PrintRounded';
@@ -71,6 +72,7 @@ import SubStatusDialog from '../components/SubStatusDialog';
 import DealPaymentsPanel from '../components/DealPaymentsPanel';
 import DealCommissionPanel from '../components/DealCommissionPanel';
 import ConvertToSoldDialog from '../components/ConvertToSoldDialog';
+import AddTaskDialog from '../components/AddTaskDialog';
 import {
   MERGED_STAGE, SUB_STATUSES, SUB_STATUS_INITIAL, SUB_STATUS_LABEL, isSubStatus, needsSubStatus,
   type SubStatus,
@@ -1397,6 +1399,9 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
   const [busyRec, setBusyRec] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState('');
+  // The door this dialog was missing (owner, 2026-11-17): a deal could only ever carry the ONE
+  // auto task that the Next Follow-up date creates as a side effect.
+  const [taskOpen, setTaskOpen] = useState(false);
   const sendToBooking = async () => {
     setSending(true); setSendMsg('');
     try {
@@ -2071,6 +2076,14 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         {sendMsg && (
           <Typography variant="caption" sx={{ mr: 'auto' }} color={sendMsg.startsWith('✓') ? 'success.main' : 'text.secondary'}>{sendMsg}</Typography>
         )}
+        {/* Raise a task against this deal. Unlike the Next Follow-up date — which keeps a single
+            auto task and rewrites it — these are ordinary tasks: as many as the work needs, each
+            assignable to somebody else. */}
+        {d && (
+          <Button variant="outlined" startIcon={<AddTaskRoundedIcon fontSize="small" />} onClick={() => setTaskOpen(true)}>
+            Add Task
+          </Button>
+        )}
         {/* Phase 1 — a sale is created ONE way only: through the wizard. Never by moving a dropdown
             from Reservation to Sold. Hidden once the deal has already been converted. */}
         {d && !d.soldAt && (
@@ -2103,6 +2116,16 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         {d && <Button variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>}
       </DialogActions>
     </Dialog>
+    <AddTaskDialog
+      open={taskOpen}
+      dealId={d?.id}
+      originLabel={d?.customerName ?? d?.bookingNo ?? undefined}
+      defaultTitle={d?.customerName ? `Follow up: ${d.customerName}` : ''}
+      onClose={() => setTaskOpen(false)}
+      // `load()` so the new task appears under Related tasks straight away — the panel it lands in
+      // is on screen behind this dialog, and a list that does not change reads as a failed save.
+      onCreated={() => { toast.success('Task added'); load(); }}
+    />
     {/* The printable sheet and the stylesheet that reveals it. Rendered OUTSIDE the Dialog on
         purpose: MUI puts a dialog in a portal with its own stacking and transforms, and a
         `position: absolute` print layout inside one lands in the wrong place or gets clipped. */}

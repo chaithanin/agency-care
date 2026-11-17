@@ -22,6 +22,15 @@ export interface TaskOriginProps {
   customerLeadId?: string;
   depositId?: string;
   onboardingId?: string;
+  /**
+   * A deal, which does NOT travel in the body of `POST /tasks`.
+   *
+   * `task-origin.rules.ts` accepts only lead, deposit and onboarding from a client, because a body
+   * that could name a deal could attach a task to somebody else's. So a task raised from a deal
+   * goes to the deal's own route instead, which checks access first and then sets the link. The
+   * dialog looks the same either way; only the address changes.
+   */
+  dealId?: string;
   /** What the dialog says it is attaching the task to, e.g. the lead's name. */
   originLabel?: string;
 }
@@ -40,7 +49,7 @@ const PRIORITIES = ['low', 'medium', 'high'];
 
 export default function AddTaskDialog({
   open, onClose, onCreated, defaultTitle, originLabel,
-  customerLeadId, depositId, onboardingId,
+  customerLeadId, depositId, onboardingId, dealId,
 }: Props) {
   const [title, setTitle] = useState(defaultTitle ?? '');
   const [assignedToId, setAssignedToId] = useState('');
@@ -64,12 +73,14 @@ export default function AddTaskDialog({
     if (!title.trim()) return;
     setSaving(true); setError('');
     try {
-      await api.post('/tasks', {
+      // The deal route fills in the lead, the agency and the customer name from the deal itself,
+      // so they are not sent twice and cannot disagree with it.
+      await api.post(dealId ? `/deals/${dealId}/tasks` : '/tasks', {
         title: title.trim(),
         dueDate: dueDate || undefined,
         priority,
         assignedToId: assignedToId || undefined,
-        customerLeadId, depositId, onboardingId,
+        ...(dealId ? {} : { customerLeadId, depositId, onboardingId }),
       });
       onCreated?.();
       onClose();

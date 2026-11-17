@@ -99,7 +99,17 @@ export class TaskService {
     return emp;
   }
 
-  async create(user: RequestUser, dto: CreateTaskDto) {
+  /**
+   * `owned` carries the origin ids that a REQUEST BODY may not set.
+   *
+   * `pickClientOrigins` deliberately accepts only lead, deposit and onboarding: a client that could
+   * name a deal or a workflow instance could attach a task to somebody else's record. A task raised
+   * from the deal dialog still has to carry `dealId`, or it never appears under "Related tasks" on
+   * the deal it was raised from — so the deal flow passes it here, AFTER it has checked that the
+   * caller may see that deal. This parameter is reachable only from server code; nothing maps a
+   * request body onto it.
+   */
+  async create(user: RequestUser, dto: CreateTaskDto, owned: { dealId?: string } = {}) {
     const callerEmp = await this.callerEmployee(user.id);
     const assignedToId = dto.assignedToId ?? callerEmp.id;
 
@@ -129,6 +139,9 @@ export class TaskService {
       // FR10 - the record this task was raised from. Only these three come from the client;
       // deal, visit, workflow and agency links are set by the flows that own them.
       ...pickClientOrigins(dto),
+      // After the client's, so a body that somehow carried one of these cannot win over the flow
+      // that is entitled to set it.
+      ...owned,
       isRecurring: dto.isRecurring ?? false,
       recurringFreq: dto.recurringFreq,
       recurringUntil: dto.recurringUntil ? new Date(dto.recurringUntil) : undefined,

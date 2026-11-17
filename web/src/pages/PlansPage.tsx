@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useMemo } from 'react';
 import { toast } from '../components/toast';
 import {
   Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
@@ -29,6 +29,8 @@ import { businessDaysAgo, businessToday } from '../utils/today';
 import { planQueryFromUrl, planQueryToParams } from '../api/planQuery';
 import { VISIT_STATUS_NAMES } from '../api/todayVisits';
 import { statusColor, statusLabel } from '../utils/status';
+import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
+import { tasksForSellers } from '../api/planTasks';
 import { formatDate } from '../utils/format';
 import { confirmAction } from '../components/confirm';
 import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
@@ -71,6 +73,26 @@ interface Plan {
   report?: { id: string; summary?: string | null } | null;
   /** Whole days past the plan date, worked out by the server. 0 = not late, or already settled. */
   overdueDays?: number;
+}
+
+/**
+ * A task as `GET /tasks` returns it. Only the fields this page shows, plus the origin ids it needs
+ * to link back - the endpoint returns every scalar column, so no server change was needed for this.
+ */
+interface PlanTask {
+  id: string;
+  title: string;
+  status: string;
+  priority?: string | null;
+  dueDate: string | null;
+  tag?: string | null;
+  customerName?: string | null;
+  assigneeIds?: string[];
+  assignedTo?: { id: string; name: string; code?: string } | null;
+  agency?: { id: string; name: string } | null;
+  /** Where it was raised from. `dealId` is what the deal dialog's Add Task button sets. */
+  dealId?: string | null;
+  customerLeadId?: string | null;
 }
 
 interface Suggestion {
@@ -288,6 +310,34 @@ export default function PlansPage() {
       .finally(() => setLoading(false));
   };
 
+  /**
+   * Tasks due in the same period (owner, 2026-11-17).
+   *
+   * FR10 says a created task "appears once in the assignee's schedule, activity plan and calendar".
+   * Two of those three were true: the calendar merges tasks by `dueDate` and My Day lists them.
+   * The activity plan did not read tasks at all, so a follow-up raised from a deal was invisible on
+   * the page a salesperson uses to lay out their week.
+   *
+   * It is a SEPARATE list, not rows mixed into the visit-plan table. A task and a visit plan are
+   * different things with different columns and different actions, and merging them would make
+   * every count on this page ambiguous - "how many plans this week" is a question the table above
+   * already answers, and it must keep answering only that.
+   */
+  const [tasks, setTasks] = useState<PlanTask[]>([]);
+  const [tasksError, setTasksError] = useState<string | null>(null);
+  const loadTasks = () => {
+    setTasksError(null);
+    // `dueDate` is `@db.Date`, so the midnight gte/lte pair the endpoint uses covers whole days -
+    // the usual last-day trap does not apply here, and converting it to instants would break it.
+    api.get<PlanTask[]>('/tasks', { params: { from: dateFrom, to: dateTo } })
+      .then((r) => setTasks(Array.isArray(r.data) ? r.data : []))
+      .catch((e) => { setTasks([]); setTasksError(errMsg(e)); });
+  };
+
+  // The rule lives in api/planTasks.ts so it can be tested on its own — see the note there about
+  // the two id fields a task carries.
+  const visibleTasks = useMemo(() => tasksForSellers(tasks, filterEmployees), [tasks, filterEmployees]);
+
   // ─── #fix-wrong-category — correct a mis-filed Category without leaving the list ────────────
   // (owner, 2026-10-30, circled on a printed report: "+ fix wrong category".) A wrong Category only
   // becomes visible once the activity is written up, and the workflow page's selector locks on
@@ -330,6 +380,9 @@ export default function PlansPage() {
   }, [isManager]);
 
   useEffect(() => { loadPlans(); }, [dateFrom, dateTo, filterEmployees, filterAction, filterStatus]);
+  // Only the dates: the seller filter is applied in `visibleTasks`, and the action/status
+  // filters are about visit plans and mean nothing to a task.
+  useEffect(() => { loadTasks(); }, [dateFrom, dateTo]);
   // real-time: refetch เมื่อแผน/การเยี่ยมเปลี่ยนจากเครื่องอื่น
   useRealtime(['plans', 'visits', 'matrix'], loadPlans);
 
@@ -901,6 +954,56 @@ export default function PlansPage() {
             {filteredPlans.length}{filteredPlans.length !== plans.length ? ` / ${plans.length}` : ''} {t('pl.planCount')}
           </Typography>
         </Box>
+      </Paper>
+
+      {/* ─── Tasks due in this period ───────────────────────────────────────────────────────
+          A task is not a visit plan, so it gets its own list rather than rows in the table above:
+          the plan count must keep meaning plans. What it does share is the date range, so the two
+          halves of the page always describe the same week. */}
+      <Paper sx={{ mt: 2 }}>
+        <Box sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+          <AssignmentRoundedIcon fontSize="small" color="action" />
+          <Typography variant="subtitle2" fontWeight={700}>Tasks due in this period</Typography>
+          <Chip size="small" label={visibleTasks.length} />
+          {visibleTasks.length !== tasks.length && (
+            <Typography variant="caption" color="text.secondary">of {tasks.length} — filtered by the sellers above</Typography>
+          )}
+          <Box sx={{ flex: 1 }} />
+          <Button size="small" component={Link} to="/tasks">All tasks</Button>
+        </Box>
+
+        {tasksError && <LoadError what="tasks" error={tasksError} onRetry={loadTasks} />}
+
+        {!tasksError && visibleTasks.length === 0 && (
+          <Box sx={{ p: 2 }}>
+            <Typography variant="caption" color="text.secondary">
+              No tasks are due between {dateFrom} and {dateTo}. A task raised from a lead or a deal
+              appears here on its due date.
+            </Typography>
+          </Box>
+        )}
+
+        {!tasksError && visibleTasks.length > 0 && (
+          <Stack divider={<Divider />}>
+            {visibleTasks.map((tk) => (
+              <Box key={tk.id} sx={{ p: 1.2, display: 'flex', gap: 1.2, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Typography variant="caption" sx={{ minWidth: 92, fontVariantNumeric: 'tabular-nums' }} color="text.secondary">
+                  {tk.dueDate ? formatDate(tk.dueDate) : '—'}
+                </Typography>
+                <Typography variant="body2" fontWeight={600} sx={{ flex: 1, minWidth: 160 }}>
+                  {tk.title}
+                </Typography>
+                {tk.customerName && <Typography variant="caption" color="text.secondary">{tk.customerName}</Typography>}
+                {tk.assignedTo && <Chip size="small" variant="outlined" label={tk.assignedTo.name} />}
+                {tk.priority && <Chip size="small" label={tk.priority} color={statusColor(tk.priority)} />}
+                <Chip size="small" label={statusLabel(tk.status)} color={statusColor(tk.status)} />
+                {/* The path matches PATH.deal in api/src/task/task-origin.rules.ts, which is where
+                    "where does a task open" is decided. */}
+                {tk.dealId && <Button size="small" component={Link} to={`/deals?open=${tk.dealId}`}>Open deal</Button>}
+              </Box>
+            ))}
+          </Stack>
+        )}
       </Paper>
 
       {/* ─── Bulk Create Dialog ─── */}
