@@ -3018,7 +3018,11 @@ model Booking {
   closerId           String?   @map("closer_id") // User — 1 ดีลมีทั้ง sale + closer
   customerPhone      String?   @map("customer_phone")
   leadId             String?   @map("lead_id") // เชื่อม CustomerLead
-  unitCount          Int       @default(1) @map("unit_count")
+  unitCount          Int       @default(1) @map("unit_count") // derived from unitIds once any are picked
+  // The actual units this deal is for. Picking is NOT exclusive - the exclusive hold lives on
+  // `Unit.bookingId` and is taken when the deal reaches Holding / Reservation. See
+  // deals/unit-link.rules.ts for why the two are separate fields.
+  unitIds            String[]  @default([]) @map("unit_ids")
   interestedProjects String[]  @default([]) @map("interested_projects") // สนใจได้หลายโครงการ
   labels             String[]  @default([]) // FO / TC / TO
   probability        Float? // % โอกาสปิด (AI)
@@ -3066,6 +3070,8 @@ model Booking {
   funnelStage        String?   @map("funnel_stage")
   subStatus          String?   @map("sub_status") // holding | reservation
   // Sold Deal conversion (the wizard writes these; nothing else does)
+  // The single unit the deal was SOLD as. Written only by Convert to Sold Deal, and kept equal to
+  // `unitIds[0]` there, so the sold unit is always part of the list of units the deal is for.
   unitId             String?   @map("unit_id") // links to the Unit master so the deal can set it Sold
   contractDate       DateTime? @map("contract_date") @db.Date
   contractNo         String?   @map("contract_no")

@@ -73,6 +73,7 @@ import DealPaymentsPanel from '../components/DealPaymentsPanel';
 import DealCommissionPanel from '../components/DealCommissionPanel';
 import ConvertToSoldDialog from '../components/ConvertToSoldDialog';
 import AddTaskDialog from '../components/AddTaskDialog';
+import DealUnitsPicker from '../components/DealUnitsPicker';
 import {
   MERGED_STAGE, SUB_STATUSES, SUB_STATUS_INITIAL, SUB_STATUS_LABEL, isSubStatus, needsSubStatus,
   type SubStatus,
@@ -1335,6 +1336,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         dealType: (d as any).dealType === 'rental' ? 'rental' : 'sale',
         rentMonthly: (d as any).rentMonthly ?? '', rentMonths: (d as any).rentMonths ?? '',
         unitCount: d.unitCount ?? 1,
+        unitIds: (d as { unitIds?: string[] }).unitIds ?? [],
         saleId: d.saleId ?? '', closerId: d.closerId ?? '', agencyId: d.agencyId ?? '',
         // ASSIGN-MULTI: multi Sales/Closer come from the linked lead (Employee ids)
         ownerIds: (data.lead as any)?.ownerIds ?? [], closerIds: (data.lead as any)?.closerIds ?? [],
@@ -1492,7 +1494,11 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         dealType: form.dealType,
         rentMonthly: form.dealType === 'rental' ? form.rentMonthly : null,
         rentMonths: form.dealType === 'rental' ? form.rentMonths : null,
+        // The server derives `unitCount` from the picked units once there are any, so the two
+        // cannot disagree in a report. The typed number is still sent: it is what counts when no
+        // unit has been chosen, which is every deal that predates this field.
         unitCount: form.unitCount,
+        unitIds: form.unitIds ?? [],
         agencyStaffId: form.agencyStaffId || null, agentName: form.agentName || null,
         agentPhone: form.agentPhone || null,
         // Nationality + Language persist to the linked customer (server writes them to the CustomerLead)
@@ -1824,8 +1830,29 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                     onUse={(v) => setForm((s) => ({ ...s, commissionPct: v }))} />}
                 />
                 <TextField size="small" type="number" label="Cash Bonus" inputProps={{ min: 0 }} value={form.cashBonus} onChange={f('cashBonus')} sx={{ flex: 1 }} />
-                <TextField size="small" type="number" label="Unit" inputProps={{ min: 0 }} value={form.unitCount} onChange={f('unitCount')} sx={{ width: 90 }} />
+                {/* The count is the typed one only while no unit has been picked. Once units are
+                    chosen the server derives it from them (the owner's call), so the field goes
+                    read-only rather than showing a number that the next save will overwrite. */}
+                <TextField
+                  size="small" type="number" label="Unit" inputProps={{ min: 0 }}
+                  value={(form.unitIds?.length || 0) > 0 ? form.unitIds.length : form.unitCount}
+                  onChange={f('unitCount')}
+                  disabled={(form.unitIds?.length || 0) > 0}
+                  helperText={(form.unitIds?.length || 0) > 0 ? 'From the units below' : undefined}
+                  sx={{ width: 110 }}
+                />
               </Stack>
+
+              {/* Which units, not how many. Only on a saved deal: the picker asks the server what
+                  this deal may take, and a deal that does not exist yet cannot be asked about. */}
+              {d && (
+                <DealUnitsPicker
+                  dealId={d.id}
+                  value={form.unitIds ?? []}
+                  onChange={(ids) => setForm((p: typeof form) => ({ ...p, unitIds: ids }))}
+                  held={d.status === 'holding_reservation' || !!d.soldAt}
+                />
+              )}
 
               {/* Next Follow-up */}
               <TextField

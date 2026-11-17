@@ -254,6 +254,12 @@ export class DealsController {
    * SECOND rule about who may touch a deal, and this repository has been bitten by two rules
    * deciding one thing before.
    */
+  /** The units this deal may pick from. Scoped by the deal's own read rule, inside the service. */
+  @Get(':id/units')
+  unitOptions(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('project') project?: string) {
+    return this.service.unitOptions(user, id, project);
+  }
+
   @Post(':id/tasks')
   createTask(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: CreateTaskDto) {
     return this.service.createTask(user, id, dto);

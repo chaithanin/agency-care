@@ -326,6 +326,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(
       `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "is_focus" BOOLEAN NOT NULL DEFAULT false`,
     ).catch(() => {});
+    // Which units a deal is for (owner, 2026-11-17). Picking is not exclusive - the exclusive
+    // hold stays on `units.booking_id`, and deals/unit-link.rules.ts says why the two are apart.
+    // Empty array rather than NULL so every read gets a list and no caller has to guess.
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "unit_ids" TEXT[] NOT NULL DEFAULT '{}'`,
+    ).catch(() => {});
     await this.$executeRawUnsafe(
       `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "location_link" TEXT`,
     ).catch(() => {});
