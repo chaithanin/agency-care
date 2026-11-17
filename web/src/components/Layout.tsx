@@ -24,6 +24,7 @@ import {
   InputAdornment,
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import { canGoBack } from '../utils/canGoBack';
 import { searchFlatMenu, searchMenu, searchWords } from '../utils/menuSearch';
 
 /**
@@ -55,6 +56,7 @@ import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import { useTheme as useMuiTheme } from '@mui/material/styles';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
 import MenuRoundedIcon from '@mui/icons-material/MenuRounded';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import LearnMoreButton from './LearnMoreButton';
@@ -172,6 +174,21 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   const { t, lang } = useT();
   const loc = useLocation();
+  /**
+   * Is there a previous page to go back to, inside this app?
+   *
+   * React Router's BrowserRouter stores its position in `history.state.idx`, counting from 0 for
+   * the entry the tab was opened on. At 0 there is nothing of OURS behind: `navigate(-1)` would
+   * leave the application entirely, landing on whatever the person was looking at before - or on
+   * a blank tab. So the button is shown and disabled rather than quietly doing that.
+   *
+   * Recomputed per navigation (`loc.key` changes on every one, including replace), because
+   * `history.state` is mutated outside React and would otherwise be read once and never again.
+   * It survives a reload: the index is restored with the history entry, so arriving deep in a
+   * session and pressing F5 still leaves the button usable.
+   */
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const backAvailable = useMemo(() => canGoBack(window.history.state), [loc.key]);
   const { current: exportData } = useExport();
   const theme = useMuiTheme();
   const mdUp = useMediaQuery(theme.breakpoints.up('md'));
@@ -727,6 +744,23 @@ export default function Layout({ children }: { children: ReactNode }) {
             sx={{ px: { xs: 2, md: 3.5 }, pt: { xs: 2, md: 3 }, pb: 1.5, gap: 1 }}
           >
             <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minWidth: 0 }}>
+              {/* Back, on every page (owner, 2026-11-17). In the Layout rather than on each page:
+                  the pages that already have a back button send you to a FIXED list - "Back to
+                  agencies" - which is a different promise from "the page you came from", and they
+                  are left alone. The span is there because MUI's Tooltip needs a mounted child to
+                  hang off, and a disabled button fires no events. */}
+              <Tooltip title={backAvailable ? 'Back to the previous page' : 'No previous page in this session'}>
+                <span>
+                  <IconButton
+                    aria-label="Back to the previous page"
+                    disabled={!backAvailable}
+                    onClick={() => navigate(-1)}
+                    sx={{ color: 'text.primary' }}
+                  >
+                    <ArrowBackRoundedIcon />
+                  </IconButton>
+                </span>
+              </Tooltip>
               {!mdUp && (
                 <IconButton aria-label="Open navigation menu" onClick={() => setMobileOpen(true)} sx={{ color: 'text.primary' }}>
                   <MenuRoundedIcon />
