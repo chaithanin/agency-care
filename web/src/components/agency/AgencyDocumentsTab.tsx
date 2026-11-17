@@ -4,6 +4,7 @@ import {
   TableHead, TableRow, Tooltip, Typography,
 } from '@mui/material';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
 import { api, errMsg } from '../../api/client';
 import { formatDateTime } from '../../utils/format';
 import {
@@ -44,6 +45,29 @@ export default function AgencyDocumentsTab({ agency }: { agency: { id: string; a
     setBusy(doc.key);
     try {
       await openAuthedFile(`/agency-onboarding/${agencyId}/documents/${doc.key}/download`);
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(null); }
+  };
+
+  /**
+   * Upload the agency's paperwork from here.
+   *
+   * The route is the Onboarding one and always was: `recordUpload` calls `ensureRow`, so a file
+   * can be collected before anybody has started the onboarding - which is the case this tab
+   * reports at the top ("Onboarding has not been started"). Uploading one starts it.
+   *
+   * The file goes to the PRIVATE bucket, like every other onboarding document; identity papers
+   * and bank books must not get a public URL. Who may upload is the server's decision
+   * (`assertCan(actor, 'uploadDocument')`) and its refusal is shown rather than guessed at here.
+   */
+  const upload = async (doc: AgencyDoc, file: File) => {
+    setBusy(doc.key); setErr('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      await api.post(`/agency-onboarding/${agencyId}/documents/${doc.key}`, fd);
+      // Reloaded rather than patched in place: the upload clears any previous verification, and
+      // the row must stop claiming it is verified the moment the file behind it changed.
+      load();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(null); }
   };
 
@@ -132,12 +156,30 @@ export default function AgencyDocumentsTab({ agency }: { agency: { id: string; a
                     : <Typography variant="body2" color="text.secondary">—</Typography>}
                 </TableCell>
                 <TableCell align="right">
-                  <Tooltip title={d.hasFile ? (d.fileName || 'Open') : 'No file uploaded'}>
-                    <span>
-                      <Button size="small" startIcon={<OpenInNewIcon />} disabled={!d.hasFile || busy === d.key}
-                        onClick={() => open(d)}>Open</Button>
-                    </span>
-                  </Tooltip>
+                  <Stack direction="row" spacing={0.5} justifyContent="flex-end">
+                    <Tooltip title={d.hasFile ? (d.fileName || 'Open') : 'No file uploaded'}>
+                      <span>
+                        <Button size="small" startIcon={<OpenInNewIcon />} disabled={!d.hasFile || busy === d.key}
+                          onClick={() => open(d)}>Open</Button>
+                      </span>
+                    </Tooltip>
+                    {/* Uploading from here (owner, 2026-11-17). The endpoint has always accepted
+                        it and creates the onboarding row itself when there is none - `recordUpload`
+                        calls `ensureRow` - so the only thing missing was the button. The server
+                        decides who may: `assertCan(actor, 'uploadDocument')`, the same rule the
+                        Onboarding screen goes through. A refusal is shown, not hidden. */}
+                    <Tooltip title={d.hasFile ? 'Replace this file' : `Upload ${d.label}`}>
+                      <span>
+                        <Button size="small" variant="outlined" component="label"
+                          startIcon={busy === d.key ? <CircularProgress size={14} /> : <UploadFileRoundedIcon />}
+                          disabled={busy === d.key}>
+                          {d.hasFile ? 'Replace' : 'Upload'}
+                          <input hidden type="file" accept="application/pdf,image/*"
+                            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void upload(d, f); }} />
+                        </Button>
+                      </span>
+                    </Tooltip>
+                  </Stack>
                 </TableCell>
               </TableRow>
             ))}
