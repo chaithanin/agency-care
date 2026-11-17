@@ -277,7 +277,7 @@ export class VisitService {
    * the person is told the preview could not account for days off instead of being shown a
    * confident plan that might be refused.
    */
-  async previewSpread(dto: { employeeId?: string; startDate?: string; perDay?: number; agencyIds?: string[]; skipWeekends?: boolean }) {
+  async previewSpread(dto: { employeeId?: string; startDate?: string; perDay?: number | null; agencyIds?: string[]; skipWeekends?: boolean }) {
     if (!dto.employeeId) throw new BadRequestException('Please select a seller');
     const start = validDay(dto.startDate);
     if (!start) throw new BadRequestException('Choose the first day of the plan');
@@ -297,7 +297,10 @@ export class VisitService {
     let layout;
     try {
       layout = spreadPlan({
-        agencyIds: dto.agencyIds ?? [], startDay: start, perDay: Number(dto.perDay),
+        agencyIds: dto.agencyIds ?? [], startDay: start,
+        // Absent, null or empty is "all on the first day" - not zero, which `Number(null)` would
+        // make of it and which is then refused as "must be 1 or more".
+        perDay: dto.perDay === undefined || dto.perDay === null || (dto.perDay as unknown) === '' ? null : Number(dto.perDay),
         skipWeekends: !!dto.skipWeekends, offDays,
       });
     } catch (e) {
