@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
@@ -13,6 +13,7 @@ export const AGENCY_PICKER_MAX = 2000;
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { agencyNamesEverUsed } from './agency-names.rules';
 import {
   describePeriod, locationView, soldUnitsSummary,
@@ -55,6 +56,9 @@ export class AgencyService {
     private ctnOutbox: CtnOutboxService,
     private richMenu: LineRichMenuService,
     private visibility: WorkVisibilityService,
+    // Puts a new agency on the Onboarding page. Optional so the many specs that build this
+    // service with a handful of fakes keep working; every use is guarded.
+    @Optional() private onboardingAuto?: AgencyOnboardingService,
   ) {}
 
   private readonly logger = new Logger(AgencyService.name);
@@ -569,6 +573,12 @@ export class AgencyService {
       await this.prisma.agency.update({ where: { id: agency.id }, data: { agencyScore: score } });
     }
     this.notifyCtn('agency.created', agency);
+    // A new agency goes straight onto the Onboarding page (owner, 2026-11-17). A draft is skipped
+    // by the rule and starts at approval instead. Failure is logged, never thrown: the agency has
+    // been created, and a 500 here would report a failure for a save that succeeded.
+    await this.onboardingAuto?.autoStart(agency.id, userId).catch((e) =>
+      this.logger.warn(`onboarding autoStart(${agency.id}) failed: ${(e as Error).message}`),
+    );
     return agency;
   }
 
@@ -1397,8 +1407,13 @@ export class AgencyService {
           await this.prisma.agency.update({ where: { code }, data: updateData });
           updated++;
         } else {
-          await this.prisma.agency.create({ data });
+          const made = await this.prisma.agency.create({ data });
           created++;
+          // Only the rows this upload CREATED. An updated row is an agency the company already
+          // had, and re-uploading a spreadsheet must not open an onboarding for each of them.
+          await this.onboardingAuto?.autoStart(made.id).catch((e) =>
+            this.logger.warn(`onboarding autoStart(${made.id}) after upload failed: ${(e as Error).message}`),
+          );
         }
       } catch (e: any) {
         errors.push(`${code}: ${e.message}`);
@@ -1540,34 +1555,16 @@ export class AgencyService {
         metadata: { changes: [`approvalStatus: ${agency.approvalStatus} → approved`, 'pipelineStage → onboarding'] } },
     });
 
-    // สร้าง onboarding tasks อัตโนมัติ
-    const assigneeId = (agency.assignments[0]?.employee?.id ?? agency.addedBy?.id) ?? null;
-    if (assigneeId) {
-      const now = new Date();
-      const addDays = (d: number) => { const dt = new Date(now); dt.setDate(dt.getDate() + d); return dt; };
-      const onboardingTasks = [
-        { title: `[Onboarding] First introductory visit — ${agency.name}`, tag: 'visit', dueDate: addDays(7), priority: 'high' as const },
-        { title: `[Onboarding] Send project materials/catalog — ${agency.name}`, tag: 'delivery', dueDate: addDays(3), priority: 'medium' as const },
-        { title: `[Onboarding] Follow-up call 1 week after Approve — ${agency.name}`, tag: 'call', dueDate: addDays(14), priority: 'medium' as const },
-        { title: `[Onboarding] Schedule customer Orientation — ${agency.name}`, tag: 'orientation', dueDate: addDays(21), priority: 'medium' as const },
-      ];
-      await Promise.all(
-        onboardingTasks.map((task) =>
-          this.prisma.task.create({
-            data: {
-              title: task.title,
-              tag: task.tag,
-              priority: task.priority,
-              dueDate: task.dueDate,
-              status: 'pending',
-              type: 'auto',
-              agencyId: id,
-              assignedToId: assigneeId,
-            },
-          }),
-        ),
-      );
-    }
+    // Approval is the moment a submitted agency enters, so this is where its onboarding starts.
+    //
+    // This used to raise four tasks inline - with an `agencyId` and no `onboardingId`, and
+    // without creating the onboarding itself: four tasks about a record that did not exist, for
+    // an agency that never appeared on the Onboarding page. The same four are raised by
+    // `autoStart` now, linked to the onboarding, with the same owner rule (the assigned seller,
+    // else whoever added the agency) - see agency-onboarding/onboarding-auto.rules.ts.
+    await this.onboardingAuto?.autoStart(id, userId).catch((e) =>
+      this.logger.warn(`onboarding autoStart(${id}) after approval failed: ${(e as Error).message}`),
+    );
 
     // Phase 1: Welcome email + LINE greeting
     const assigneeEmployee = agency.assignments[0]?.employee ?? null;

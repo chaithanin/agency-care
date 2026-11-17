@@ -4,10 +4,10 @@ import { AssignmentController } from './assignment.controller';
 import { AgencyAssignmentEngine } from './agency-assignment.engine';
 import { AutoRescheduleService } from './auto-reschedule.service';
 import { AssignmentPlannerService } from './assignment-planner.service';
-import { OnboardingModule } from '../onboarding/onboarding.module';
+import { AgencyOnboardingModule } from '../agency-onboarding/agency-onboarding.module';
 
 @Module({
-  imports: [OnboardingModule],
+  imports: [AgencyOnboardingModule],
   controllers: [AssignmentController],
   providers: [AssignmentService, AgencyAssignmentEngine, AutoRescheduleService, AssignmentPlannerService],
   exports: [AssignmentService, AgencyAssignmentEngine, AutoRescheduleService, AssignmentPlannerService],
