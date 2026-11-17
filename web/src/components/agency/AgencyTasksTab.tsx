@@ -4,7 +4,7 @@ import {
 } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
-import { formatDate } from '../../utils/format';
+import { formatDate, formatDateTime } from '../../utils/format';
 import { businessToday } from '../../utils/today';
 import { AgencyTask, taskBuckets } from '../../utils/agencyProfile';
 import LoadError from '../LoadError';
@@ -15,7 +15,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 function Group({ title, rows, tone, onOpen }: {
-  title: string; rows: AgencyTask[]; tone?: 'error' | 'default'; onOpen: () => void;
+  title: string; rows: AgencyTask[]; tone?: 'error' | 'default'; onOpen: (taskId: string) => void;
 }) {
   if (!rows.length) return null;
   return (
@@ -29,20 +29,52 @@ function Group({ title, rows, tone, onOpen }: {
           <TableHead>
             <TableRow>
               <TableCell>Task</TableCell>
+              <TableCell>What to do</TableCell>
+              <TableCell>About</TableCell>
               <TableCell>Due</TableCell>
+              <TableCell>Raised</TableCell>
               <TableCell>Status</TableCell>
               <TableCell>Owner</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {rows.map((t) => (
-              <TableRow key={t.id} hover sx={{ cursor: 'pointer' }} onClick={onOpen}>
-                <TableCell sx={{ maxWidth: 420 }}>
-                  <Typography variant="body2" sx={{ wordBreak: 'break-word' }}>{t.title}</Typography>
+              <TableRow key={t.id} hover sx={{ cursor: 'pointer' }} onClick={() => onOpen(t.id)}>
+                <TableCell sx={{ maxWidth: 260 }}>
+                  <Typography variant="body2" fontWeight={600} sx={{ wordBreak: 'break-word' }}>{t.title}</Typography>
+                  {t.priority && t.priority !== 'medium' && (
+                    <Chip size="small" label={t.priority} color={t.priority === 'high' || t.priority === 'urgent' ? 'error' : 'default'}
+                      sx={{ height: 16, fontSize: 10, mt: 0.3 }} />
+                  )}
+                </TableCell>
+                {/* The task's own words. Truncated to two lines rather than cut mid-sentence by
+                    the cell, and the full text is on the title attribute. */}
+                <TableCell sx={{ maxWidth: 320 }}>
+                  {t.description ? (
+                    <Typography variant="caption" color="text.secondary" title={t.description}
+                      sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                      {t.description}
+                    </Typography>
+                  ) : <Typography variant="caption" color="text.disabled">—</Typography>}
+                </TableCell>
+                {/* Who the task is about, which is not the same as who it is for. */}
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  {t.customerName
+                    ? <Typography variant="body2">{t.customerName}</Typography>
+                    : <Typography variant="caption" color="text.disabled">—</Typography>}
+                  {t.tag && <Chip size="small" variant="outlined" label={t.tag} sx={{ height: 16, fontSize: 10, ml: 0.5 }} />}
                 </TableCell>
                 <TableCell>
                   <Typography variant="body2" color={tone === 'error' ? 'error' : undefined}>
                     {t.dueDate ? formatDate(t.dueDate) : '—'}
+                  </Typography>
+                </TableCell>
+                {/* A task has a due DATE and no time of day - `dueDate` is a date-only column. So
+                    the only clock on a task is when it was raised, and that is what this says
+                    rather than inventing a time the record does not have. */}
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  <Typography variant="caption" color="text.secondary">
+                    {t.createdAt ? formatDateTime(t.createdAt) : '—'}
                   </Typography>
                 </TableCell>
                 <TableCell>{STATUS_LABEL[t.status] ?? t.status}</TableCell>
@@ -80,7 +112,10 @@ export default function AgencyTasksTab({ agencyId }: { agencyId: string }) {
   if (!rows.length) return <Typography variant="body2" color="text.secondary">No tasks for this agency.</Typography>;
 
   const b = taskBuckets(rows, businessToday());
-  const open = () => navigate('/tasks');
+  // Opens THAT task, not the list of every task in the company (owner, 2026-11-17). The detail
+  // route finds any task by id - the tag filter that makes /management a manager's view applies
+  // to its lists and KPIs, never to `get`.
+  const open = (taskId: string) => navigate(`/management/tasks/${taskId}`);
 
   return (
     <Stack spacing={3}>

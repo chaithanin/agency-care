@@ -312,6 +312,91 @@ export class ManagementService {
    *   - ผู้สร้างงาน → ดูได้ (view เท่านั้น)
    *   - อื่น ๆ → Forbidden
    */
+  /**
+   * The conversation on a task.
+   *
+   * Read is gated by the same `assertTaskAccess(view)` the detail page uses - one rule about who
+   * may see a task, not a second one about who may see what is said on it.
+   */
+  async comments(user: RequestUser, taskId: string) {
+    const t = await this.prisma.task.findUnique({ where: { id: taskId } });
+    if (!t) throw new NotFoundException('Task not found');
+    await this.assertTaskAccess(user, t, 'view');
+    const rows = await this.prisma.taskComment.findMany({
+      where: { taskId }, orderBy: { createdAt: 'asc' }, take: 500,
+    });
+    const authors = await this.prisma.user.findMany({
+      where: { id: { in: [...new Set(rows.map((r) => r.authorId))] } }, select: { id: true, name: true },
+    });
+    const byId = new Map(authors.map((a) => [a.id, a.name]));
+    return rows.map((r) => ({
+      id: r.id, body: r.body, reminder: r.reminder, createdAt: r.createdAt,
+      authorId: r.authorId, authorName: byId.get(r.authorId) ?? null,
+      mine: r.authorId === user.id,
+    }));
+  }
+
+  /**
+   * Say something on a task, and tell the people who are not the one saying it.
+   *
+   * Everyone already in the thread is told, not only the assignee: a manager who asked a question
+   * yesterday wants the answer, and would otherwise have to keep reopening the page to find it.
+   * The author is never notified about their own words.
+   */
+  async addComment(user: RequestUser, taskId: string, body: string, opts: { reminder?: boolean } = {}) {
+    const text = (body ?? '').trim();
+    if (!text) throw new BadRequestException('Write something first');
+    if (text.length > 4000) throw new BadRequestException('That is too long for one comment');
+    const t = await this.prisma.task.findUnique({
+      where: { id: taskId },
+      include: { assignedTo: { select: { userId: true, name: true } } },
+    });
+    if (!t) throw new NotFoundException('Task not found');
+    await this.assertTaskAccess(user, t, 'view');
+
+    const created = await this.prisma.taskComment.create({
+      data: { taskId, authorId: user.id, body: text, reminder: !!opts.reminder },
+    });
+
+    // The assignee, plus anybody who has already spoken here. A Set because the two overlap as
+    // soon as the assignee replies, and nobody should be told twice.
+    const spoken = await this.prisma.taskComment.findMany({
+      where: { taskId }, select: { authorId: true }, distinct: ['authorId'], take: 50,
+    });
+    const audience = new Set<string>(spoken.map((s) => s.authorId));
+    if (t.assignedTo?.userId) audience.add(t.assignedTo.userId);
+    audience.delete(user.id);
+
+    const title = opts.reminder ? '⏰ Reminder on a task' : '💬 Comment on a task';
+    const preview = text.length > 140 ? `${text.slice(0, 140)}…` : text;
+    for (const userId of audience) {
+      await this.notify
+        .createInAppFor('task_nudge', userId, title, `${t.title} — ${preview}`, 'task_comment', `/management/tasks/${taskId}`)
+        .catch(() => {});
+    }
+    return { ...created, authorName: user.name ?? null, mine: true, notified: audience.size };
+  }
+
+  /**
+   * Nudge whoever the task belongs to.
+   *
+   * Written into the thread rather than sent and forgotten. A reminder nobody can see afterwards
+   * gets sent again by the next person who wonders, and the assignee has no way to show that they
+   * already answered it.
+   *
+   * A closed task cannot be nudged: there is nothing left to ask for, and the notification would
+   * read as a mistake.
+   */
+  async remind(user: RequestUser, taskId: string, note?: string) {
+    const t = await this.prisma.task.findUnique({ where: { id: taskId } });
+    if (!t) throw new NotFoundException('Task not found');
+    if (t.status === 'done' || t.status === 'cancelled') {
+      throw new BadRequestException('This task is already closed');
+    }
+    const text = (note ?? '').trim();
+    return this.addComment(user, taskId, text || 'Please update this task.', { reminder: true });
+  }
+
   private async assertTaskAccess(
     user: RequestUser,
     task: { assignedToId?: string | null; assigneeIds?: string[] | null; createdById?: string | null },

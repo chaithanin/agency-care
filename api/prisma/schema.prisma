@@ -3106,6 +3106,28 @@ model Booking {
 }
 
 // Unit master — ห้อง/ยูนิตในโครงการ (Available/Booked) นำเข้าจาก Google Sheet
+/// A line of conversation on a task.
+///
+/// Tasks could be assigned, started, submitted, approved and sent back, and at no point could
+/// the two people involved say anything to each other about one - the only words on a task were
+/// a rejection reason and a single `report.managerComment`. A manager asking "where is this?"
+/// had to leave the system to ask.
+///
+/// `reminder` marks the rows this system wrote on somebody's behalf (the Remind button), so a
+/// nudge is visible in the same thread as the talking rather than vanishing into a notification
+/// nobody else can see.
+model TaskComment {
+  id        String   @id @default(cuid())
+  taskId    String   @map("task_id")
+  authorId  String   @map("author_id") // User id
+  body      String
+  reminder  Boolean  @default(false) // written by the Remind button rather than typed
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([taskId, createdAt])
+  @@map("task_comments")
+}
+
 model Unit {
   id           String             @id @default(cuid())
   project      String
