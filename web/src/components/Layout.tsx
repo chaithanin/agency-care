@@ -25,6 +25,28 @@ import {
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import { searchFlatMenu, searchMenu, searchWords } from '../utils/menuSearch';
+
+/**
+ * Nine entries the owner asked to hide on 2026-11-17: Sold Deals, Holding Unit Information,
+ * Booking, Payments, Commission, Deposit Tracking, Sale Assessment, Complaint Management and
+ * Assessment Dashboard.
+ *
+ * The word used was "for now", so this is one constant rather than twelve deletions: flip it to
+ * `false` and every entry comes back exactly where it was, in both menus. It follows the
+ * precedent already in this file - respond.io is hidden with the same `hidden` flag rather than
+ * being removed.
+ *
+ * What it does NOT do, deliberately:
+ *   - the ROUTES still answer, as they do for the three entries taken out of the menu before
+ *     this; a bookmark or a link already sent still opens the page;
+ *   - the Payments and Commission panels INSIDE the deal dialog are untouched, and so are the
+ *     Reports group's own Payment and Commission entries, which point at the same two pages.
+ *     Those were not on the list, and widening it is the owner's call, not mine.
+ */
+const HIDDEN_FOR_NOW = true;
+
+/** One menu entry, in any of the three menus. */
+interface NavEntry { to: string; label: string; icon: ReactNode; adminOnly?: boolean; hidden?: boolean }
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import SchoolRoundedIcon from '@mui/icons-material/SchoolRounded';
@@ -250,18 +272,18 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
       // renamed: the board is the lead funnel, and a closed deal is a sold deal
       { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
-      { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon /> },
+      { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon />, hidden: HIDDEN_FOR_NOW },
       // Holding Unit Information (spec 2026-10-14): units held for a customer, with the deadline
       // and the holding payment. Under Sales, which is where the spec asks for it.
-      { to: '/holdings', label: 'Holding Unit Information', icon: <EventBusyRoundedIcon /> },
-      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
-      { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon /> },
-      { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true },
-      { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> },
-      { to: '/sale-assessments', label: 'Sale Assessment', icon: <StarRateRoundedIcon /> },
+      { to: '/holdings', label: 'Holding Unit Information', icon: <EventBusyRoundedIcon />, hidden: HIDDEN_FOR_NOW },
+      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon />, hidden: HIDDEN_FOR_NOW },
+      { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon />, hidden: HIDDEN_FOR_NOW },
+      { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true , hidden: HIDDEN_FOR_NOW },
+      { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> , hidden: HIDDEN_FOR_NOW },
+      { to: '/sale-assessments', label: 'Sale Assessment', icon: <StarRateRoundedIcon />, hidden: HIDDEN_FOR_NOW },
       // FRS 2026-10-19 §2: one page, filtered by type — not a second module for the same records
-      { to: '/help-requests?category=complaint', label: 'Complaint Management', icon: <ReportProblemRoundedIcon /> },
-      { to: '/assessment-dashboard', label: 'Assessment Dashboard', icon: <InsightsRoundedIcon /> },
+      { to: '/help-requests?category=complaint', label: 'Complaint Management', icon: <ReportProblemRoundedIcon />, hidden: HIDDEN_FOR_NOW },
+      { to: '/assessment-dashboard', label: 'Assessment Dashboard', icon: <InsightsRoundedIcon />, hidden: HIDDEN_FOR_NOW },
     ] },
     { key: 'agencies', label: 'Agency', items: [
       { to: '/agencies', label: 'Agencies', icon: <StorefrontRoundedIcon /> },
@@ -370,11 +392,11 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
-    { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon /> },
+    { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon />, hidden: HIDDEN_FOR_NOW },
     // A seller sees the holdings they are the seller or closer on; the server decides that.
-    { to: '/holdings', label: 'Holding Units', icon: <EventBusyRoundedIcon /> },
+    { to: '/holdings', label: 'Holding Units', icon: <EventBusyRoundedIcon />, hidden: HIDDEN_FOR_NOW },
     { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
-    { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
+    { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon />, hidden: HIDDEN_FOR_NOW },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
@@ -399,7 +421,20 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
   ];
   // flat list — used to look up the current page label (export) + render the sales/staff menu
-  const navItems = isManager ? managerGroups.flatMap((g) => g.items) : isStaff ? staffNav : salesNav;
+  // Asserted rather than inferred. The three arrays are object literals whose members carry
+  // different optional keys, so adding `hidden` to some of them produced a union TypeScript
+  // could not assign to itself. The same widening is why the lines below already read
+  // `it as { adminOnly?: boolean }`; naming the shape once is the smaller of the two evils.
+  const navItems: NavEntry[] = isManager ? managerGroups.flatMap((g) => g.items as NavEntry[]) : (isStaff ? staffNav : salesNav) as NavEntry[];
+  /**
+   * The flat sales/staff menu rendered `navItems` straight, so it applied NEITHER `adminOnly`
+   * NOR `hidden` - both of which the grouped manager menu has always applied. A `hidden` entry in
+   * the sales menu would simply have stayed on screen, which is how half a hide ships.
+   *
+   * `navItems` itself stays unfiltered: it is also what looks up the current page's label for the
+   * export header, and a hidden page still has a name.
+   */
+  const visibleNavItems = navItems.filter((it) => (!it.adminOnly || isAdmin) && !it.hidden);
 
   // Auto-open the group that contains the current page
   const activeGroupKey = managerGroups.find((g) => g.items.some((it) => it.to === loc.pathname))?.key;
@@ -446,7 +481,7 @@ export default function Layout({ children }: { children: ReactNode }) {
    */
   const menuHits = useMemo(() => {
     if (!searchWords(menuQuery).length) return null;
-    if (!isManager) return searchFlatMenu(navItems, menuQuery);
+    if (!isManager) return searchFlatMenu(visibleNavItems, menuQuery);
     const visible = managerGroups
       .filter((g) => (g as { visible?: boolean }).visible !== false)
       .map((g) => ({
@@ -586,7 +621,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 </Box>
               );
             })
-          : navItems.map((n) => renderNavItem(n))}
+          : visibleNavItems.map((n) => renderNavItem(n))}
       </List>
 
       {/* User card */}
