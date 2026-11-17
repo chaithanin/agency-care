@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ForbiddenException, BadRequestException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
@@ -10,6 +10,7 @@ import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
 import { normaliseNextPlanStatus } from './next-plan.rules';
 import { ambiguityMessage, dealToSync, syncAuditNote } from './deal-sync.rules';
+import { UnitHoldService } from '../deals/unit-hold.service';
 import { activityScope, closerFor } from './activity-scope';
 
 const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
@@ -27,6 +28,9 @@ export class OfficeVisitService {
     private readonly audit: AuditService,
     private readonly wf: WorkflowService,
     private readonly notify: NotificationService,
+    // Recording a visit can move the customer's deal to another stage (below). Optional so the
+    // bare unit tests need not supply it.
+    @Optional() private readonly unitHold?: UnitHoldService,
   ) {}
 
   /**
@@ -75,6 +79,8 @@ export class OfficeVisitService {
     }).catch(() => null);
     if (!res || res.count === 0) return null;
 
+    // The card moved, so what it holds may have to move with it.
+    await this.unitHold?.syncQuietly(target.dealId, 'office visit');
     this.realtime.emitChange('deals');
     if (before?.status !== stage) {
       // `update`, not a new action type: the audit action list is a closed union of seven and the

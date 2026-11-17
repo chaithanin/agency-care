@@ -1,8 +1,9 @@
-import { Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { Injectable, Optional, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MERGED_STAGE } from '../../common/report-status-stage';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { MangoClient } from './mango.client';
+import { UnitHoldService } from '../../deals/unit-hold.service';
 
 /**
  * Mango ERP → Agency Care sync (PREPARED, not connected).
@@ -13,7 +14,12 @@ import { MangoClient } from './mango.client';
  */
 @Injectable()
 export class MangoService {
-  constructor(private prisma: PrismaService, private realtime: RealtimeGateway, private mango: MangoClient) {}
+  constructor(
+    private prisma: PrismaService, private realtime: RealtimeGateway, private mango: MangoClient,
+    // The booking feed writes a stage onto existing deals (upsertBookings). Optional so a bare
+    // unit test can build the service without it.
+    @Optional() private unitHold?: UnitHoldService,
+  ) {}
 
   /** true once a sync token is configured (inbound push) */
   get connected(): boolean {
@@ -194,6 +200,7 @@ export class MangoService {
   // ── Bookings / Sales ─────────────────────────────────────────────────────────
   async upsertBookings(rows: Record<string, unknown>[]) {
     let created = 0, updated = 0, skipped = 0;
+    const restaged: string[] = []; // existing deals whose stage this feed just wrote
     for (const r of rows ?? []) {
       const externalId = this.str(r.externalId);
       if (!externalId) { skipped++; continue; }
@@ -206,13 +213,14 @@ export class MangoService {
         bookingFee: this.num(r.bookingFee), deposit: this.num(r.deposit), paymentMethod: this.str(r.paymentMethod),
       };
       const ex = await this.prisma.booking.findFirst({ where: { venioDealNo: externalId } });
-      if (ex) { await this.prisma.booking.update({ where: { id: ex.id }, data }); updated++; }
+      if (ex) { await this.prisma.booking.update({ where: { id: ex.id }, data }); restaged.push(ex.id); updated++; }
       else {
         const bookingNo = `MNG-${externalId}`;
         await this.prisma.booking.create({ data: { bookingNo, venioDealNo: externalId, source: 'mango', stageChangedAt: new Date(), ...data } as never }).catch(() => { skipped++; });
         created++;
       }
     }
+    await this.unitHold?.syncMany(restaged, 'Mango booking feed');
     this.realtime.emitChange('deals');
     return { created, updated, skipped };
   }

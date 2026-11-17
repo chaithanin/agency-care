@@ -12,6 +12,7 @@ import { StorageService, UploadFile } from '../storage/storage.service';
 import { CommissionService } from '../commission/commission.service';
 import { CommissionSettingsService } from '../commission/commission-settings.service';
 import { parseDayUTC } from '../common/day-range';
+import { UnitHoldService } from '../deals/unit-hold.service';
 
 // ลำดับ workflow: reserve → booking → deposit → contract → transfer → completed
 // Phase 1: 'reserve' merged into 'holding_reservation' (the sub status says which it is).
@@ -29,6 +30,9 @@ export class BookingService {
     private readonly commission: CommissionService,
     // optional only for bare unit tests; always present in the app
     @Optional() private readonly rates?: CommissionSettingsService,
+    // A booking IS a deal row, and this page moves its stage three ways (edit, advance, revert).
+    // Optional for the same reason as `rates`.
+    @Optional() private readonly unitHold?: UnitHoldService,
   ) {}
 
   // ── HR-00047: Price List PDF files (versioned) ──
@@ -206,6 +210,7 @@ export class BookingService {
       where: { id }, select: { sellingPrice: true, discount: true },
     });
     const b = await this.prisma.booking.update({ where: { id }, data: data as never });
+    if ('status' in data) await this.unitHold?.syncQuietly(id, 'booking edit');
     this.syncDeals(id);
     await this.audit.log(userId, 'update', 'booking', id, { changes: Object.keys(data) });
 
@@ -242,6 +247,7 @@ export class BookingService {
     if (idx >= STAGES.length - 1) throw new BadRequestException('Already at the final stage');
     const nextStage = STAGES[idx + 1];
     const updated = await this.prisma.booking.update({ where: { id }, data: { status: nextStage } });
+    await this.unitHold?.syncQuietly(id, 'booking advance');
     this.syncDeals(id);
     await this.audit.log(userId, 'update', 'booking', id, { changes: ['stage'], stage: nextStage });
     return updated;
@@ -257,6 +263,7 @@ export class BookingService {
     if (idx <= 0) throw new BadRequestException('Already at the first stage');
     const prevStage = STAGES[idx - 1];
     const updated = await this.prisma.booking.update({ where: { id }, data: { status: prevStage } });
+    await this.unitHold?.syncQuietly(id, 'booking revert');
     this.syncDeals(id);
     await this.audit.log(userId, 'update', 'booking', id, { changes: ['stage'], stage: prevStage, direction: 'back' });
     return updated;

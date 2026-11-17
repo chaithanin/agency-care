@@ -14,6 +14,7 @@ import { CatchCron } from '../common/catch-cron';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { TagService } from '../tag/tag.service';
 import { dayRangeFilter } from '../common/day-range';
+import { UnitHoldService } from '../deals/unit-hold.service';
 
 const DAY = 86400000;
 
@@ -82,6 +83,9 @@ export class CustomerLeadService {
     // The shared tag vocabulary: canonicalises the tags a lead is saved with, and resolves a search
     // term to tag names. Optional only so a bare unit test can build the service without it.
     @Optional() private readonly tags?: TagService,
+    // Changing a lead's Follow-up / Report Status moves its deals to the matching stage (see
+    // `update`). Optional for the same reason as `tags`.
+    @Optional() private readonly unitHold?: UnitHoldService,
   ) {}
 
   // Auto-sync from Venio daily at 03:00 Bangkok (deals → CustomerLead, idempotent upsert)
@@ -858,10 +862,17 @@ export class CustomerLeadService {
       if (stage) {
         // after the Holding/Reservation merge the stage alone is not enough — carry the sub status
         const sub = subStatusForReportStatus(rsValue);
+        const moving = { leadId: id, deletedAt: null, OR: [{ status: { not: stage } }, ...(sub ? [{ subStatus: { not: sub } }] : [])] };
+        // Which deals are about to move - `updateMany` does not say, and the unit hold has to be
+        // brought into step for each of them afterwards.
+        const movedIds = this.unitHold
+          ? (await this.prisma.booking.findMany({ where: moving, select: { id: true } }).catch(() => [])).map((d) => d.id)
+          : [];
         await this.prisma.booking.updateMany({
-          where: { leadId: id, deletedAt: null, OR: [{ status: { not: stage } }, ...(sub ? [{ subStatus: { not: sub } }] : [])] },
+          where: moving,
           data: { status: stage, funnelStage: stage, subStatus: sub, stageChangedAt: new Date() },
         }).catch(() => null);
+        await this.unitHold?.syncMany(movedIds, 'lead status change');
       }
     }
 
