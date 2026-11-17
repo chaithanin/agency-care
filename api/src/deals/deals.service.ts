@@ -24,7 +24,7 @@ import { graceDays } from './deal-completeness';
 import { openDealWhere, openStageKeys, summariseIncomplete, waveDate } from './incomplete-deals';
 import { budgetAdvice, summariseBudgets } from './budget-backfill';
 import {
-  normaliseUnitIds, pickableUnitWhere, refusedPicks, unitCountFor,
+  addedPicks, normaliseUnitIds, pickState, pickableUnitWhere, refusedPicks, unitCountFor,
 } from './unit-link.rules';
 import { UnitHoldService } from './unit-hold.service';
 import { TaskService } from '../task/task.service';
@@ -2132,11 +2132,15 @@ export class DealsService {
     // failing the whole save with a generic message.
     if (dto.unitIds !== undefined) {
       const picked = normaliseUnitIds(dto.unitIds);
-      if (picked.length) {
+      // Only what this save ADDS is asked about. The dialog sends the whole list every time, and a
+      // unit picked last week that another deal has since taken must not stop a note being edited
+      // today - see `addedPicks`.
+      const added = addedPicks(picked, before.unitIds);
+      if (added.length) {
         const units = await this.prisma.unit.findMany({
-          where: { id: { in: picked } }, select: { id: true, status: true, bookingId: true, room: true },
+          where: { id: { in: added } }, select: { id: true, status: true, bookingId: true, room: true },
         });
-        const missing = picked.filter((pid) => !units.some((u) => u.id === pid));
+        const missing = added.filter((pid) => !units.some((u) => u.id === pid));
         if (missing.length) throw new BadRequestException(`${missing.length} of the chosen units no longer exist`);
         const refused = refusedPicks(units, id);
         if (refused.length) {
@@ -2252,14 +2256,29 @@ export class DealsService {
     const want = (project ?? '').trim() || deal.projectName || (deal.interestedProjects ?? [])[0] || '';
     // No project means no list, and the caller is told which projects it could ask about rather
     // than being handed an empty array that reads as "this project has no units".
-    if (!want) return { project: null, projects: deal.interestedProjects ?? [], units: [] };
+    const UNIT = { id: true, project: true, room: true, building: true, floor: true, roomType: true, size: true, status: true, priceTC: true, bookingId: true } as const;
+    // The deal's own list, whatever project each unit is in and whatever has become of it. The
+    // list below is "what this deal MAY take" for one project; on its own it cannot show a pick
+    // in another project, or one another deal has since taken - and the picker stored only what
+    // it could show, so those picks were dropped on the next save, or could never be removed.
+    const pickedIds = deal.unitIds ?? [];
+    const pickedRows = pickedIds.length
+      ? await this.prisma.unit.findMany({ where: { id: { in: pickedIds } }, select: UNIT })
+      : [];
+    const picked = pickedIds.map((uid) => {
+      const u = pickedRows.find((r) => r.id === uid);
+      return u
+        ? { ...u, state: pickState(u, id) }
+        : { id: uid, room: '', project: null, status: 'gone', state: pickState(null, id) };
+    });
+    if (!want) return { project: null, projects: deal.interestedProjects ?? [], units: [], picked };
     const units = await this.prisma.unit.findMany({
       where: pickableUnitWhere(want, id),
-      select: { id: true, room: true, building: true, floor: true, roomType: true, size: true, status: true, priceTC: true, bookingId: true },
+      select: UNIT,
       orderBy: [{ building: 'asc' }, { floor: 'asc' }, { room: 'asc' }], take: 1000,
     });
     const projects = [...new Set([deal.projectName, ...(deal.interestedProjects ?? [])].filter(Boolean))] as string[];
-    return { project: want, projects, units };
+    return { project: want, projects, units, picked };
   }
 
   /**
