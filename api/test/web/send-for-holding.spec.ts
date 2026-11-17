@@ -58,9 +58,21 @@ describe('the dialog and the server agree about the duration', () => {
 
 describe('what the holding is created from', () => {
   it('carries the links that make it findable from the deal, the customer and the agency', () => {
-    for (const field of ['bookingId: deal.id', 'customerLeadId: deal.leadId', 'agencyId: deal.agencyId', 'sellerId: deal.saleId', 'closerId: deal.closerId']) {
+    for (const field of ['bookingId: deal.id', 'customerLeadId: deal.leadId', 'agencyId: deal.agencyId']) {
       expect(DIALOG).toContain(field);
     }
+  });
+
+  it('does NOT send the seller or the closer - the server reads them off the deal', () => {
+    // This file used to assert that the dialog sent `sellerId: deal.saleId`. That line was the
+    // bug: a deal's saleId is a login-account id and a holding's sellerId is a staff-record id.
+    // The assertion pinned the mistake in place; it is turned round rather than deleted.
+    const code = DIALOG.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
+    expect(code).not.toContain('sellerId');
+    expect(code).not.toContain('closerId');
+    expect(code).not.toContain('deal.saleId');
+    // Control: the link the server resolves them from is still sent.
+    expect(code).toContain('bookingId: deal.id');
   });
 
   it('sends the real unit id when the deal has picked one', () => {

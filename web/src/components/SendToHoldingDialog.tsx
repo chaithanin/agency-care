@@ -45,8 +45,6 @@ export interface HoldingDealSource {
   id: string;
   leadId?: string | null;
   agencyId?: string | null;
-  saleId?: string | null;
-  closerId?: string | null;
   customerName?: string | null;
   customerPhone?: string | null;
   interestedProjects?: string[];
@@ -169,8 +167,10 @@ export default function SendToHoldingDialog({ open, deal, onClose, onCreated }: 
         bookingId: deal.id,
         customerLeadId: deal.leadId ?? undefined,
         agencyId: deal.agencyId ?? undefined,
-        sellerId: deal.saleId ?? undefined,
-        closerId: deal.closerId ?? undefined,
+        // No seller or closer is sent. The deal's `saleId` and `closerId` are login-account ids
+        // and a holding stores staff-record ids; the first version sent one as the other and the
+        // seller could not open their own holding. The server reads both off the deal named by
+        // `bookingId` and resolves them, so there is nothing here to get wrong.
       });
       onCreated?.(created?.holdingNo ?? '');
       onClose();
