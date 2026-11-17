@@ -83,6 +83,7 @@ import { AdvertisingModule } from './advertising/advertising.module';
 import { LocationModule } from './location/location.module';
 import { BookingModule } from './booking/booking.module';
 import { DealsModule } from './deals/deals.module';
+import { UnitHoldModule } from './deals/unit-hold.module';
 import { Crm360Module } from './crm360/crm360.module';
 import { AcquisitionModule } from './acquisition/acquisition.module';
 import { DepositsModule } from './deposits/deposits.module';
@@ -219,6 +220,7 @@ import { MarketingReportModule } from './marketing-report/marketing-report.modul
     AdvertisingModule,
     LocationModule,
     BookingModule,
+    UnitHoldModule,
     DealsModule,
     Crm360Module,
     AcquisitionModule,

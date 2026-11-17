@@ -24,8 +24,9 @@ import { graceDays } from './deal-completeness';
 import { openDealWhere, openStageKeys, summariseIncomplete, waveDate } from './incomplete-deals';
 import { budgetAdvice, summariseBudgets } from './budget-backfill';
 import {
-  HOLD_STATUS, holdPlan, normaliseUnitIds, pickableUnitWhere, refusedPicks, unitCountFor,
+  normaliseUnitIds, pickableUnitWhere, refusedPicks, unitCountFor,
 } from './unit-link.rules';
+import { UnitHoldService } from './unit-hold.service';
 import { TaskService } from '../task/task.service';
 import type { CreateTaskDto } from '../task/dto/task.dto';
 import {
@@ -65,7 +66,14 @@ export class DealsService {
     // unit tests build this service with a handful of fakes, and `createTask` is the only method
     // that needs it.
     @Optional() private taskSvc?: TaskService,
+    // The unit hold. Global in the app; optional so the bare unit tests need not supply it - see
+    // `unitHolds()`, which builds one from the same database handle when it is absent.
+    @Optional() private unitHold?: UnitHoldService,
   ) {}
+
+  private unitHolds(): UnitHoldService {
+    return this.unitHold ?? new UnitHoldService(this.prisma, this.realtime);
+  }
 
   private isManager(user: RequestUser) {
     const roles = ['manager', 'super_admin', 'admin', 'closer'];
@@ -845,6 +853,9 @@ export class DealsService {
     const byNo = new Map(existing.map((b) => [b.venioDealNo!, b]));
 
     const toCreate: any[] = [];
+    // Existing deals this import wrote a stage onto. A re-import is one of the ten places a
+    // deal's stage changes; the unit hold is brought into step once the loop is done.
+    const restaged: string[] = [];
     let updated = 0, skipped = 0, unlinked = 0;
     const now = new Date();
     const batch = await this.prisma.importBatch.create({
@@ -879,6 +890,7 @@ export class DealsService {
             status, stageChangedAt: prev.status !== status ? now : undefined,
           },
         });
+        if (prev.status !== status) restaged.push(prev.id);
         updated++;
       } else {
         toCreate.push({
@@ -897,6 +909,7 @@ export class DealsService {
     if (toCreate.length) {
       await this.prisma.booking.createMany({ data: toCreate, skipDuplicates: true });
     }
+    await this.unitHolds().syncMany(restaged, 'Venio import');
     if (batch) await this.prisma.importBatch.update({ where: { id: batch.id }, data: { createdCount: toCreate.length, updatedCount: updated, skippedCount: skipped } }).catch(() => {});
     void this.audit.log(user.id, 'create', 'deal', undefined, {
       remark: `Imported deals from Venio (${opts.scope ?? 'all'})`,
@@ -942,6 +955,7 @@ export class DealsService {
     };
 
     const toCreate: any[] = [];
+    const restaged: string[] = []; // see importFromVenio
     let updated = 0, skipped = 0;
     const unresolvedAgencies = new Set<string>();
     const unresolvedEmployees = new Set<string>();
@@ -1006,6 +1020,7 @@ export class DealsService {
           where: { id: prev.id },
           data: { ...common, agencyId: agencyId ?? undefined, status },
         });
+        restaged.push(prev.id);
         updated++;
       } else {
         toCreate.push({
@@ -1019,6 +1034,7 @@ export class DealsService {
     }
 
     if (toCreate.length) await this.prisma.booking.createMany({ data: toCreate, skipDuplicates: true });
+    await this.unitHolds().syncMany(restaged, 'deal file import');
     if (batch) await this.prisma.importBatch.update({ where: { id: batch.id }, data: { createdCount: toCreate.length, updatedCount: updated, skippedCount: skipped } }).catch(() => {});
     void this.audit.log(user.id, 'create', 'deal', undefined, {
       remark: 'Imported deals from Venio DealSummary file',
@@ -1619,10 +1635,15 @@ export class DealsService {
     if (!this.isManager(user)) throw new NotFoundException('Only Management can restore deals');
     const deal = await this.prisma.booking.findUnique({ where: { id }, select: { id: true } });
     if (!deal) throw new NotFoundException('Deal not found');
-    return this.prisma.booking.update({
+    const restored = await this.prisma.booking.update({
       where: { id },
       data: { status: 'open', stageChangedAt: new Date(), lostReason: null },
     });
+    // Back to `open` from wherever it was - a won deal restored this way stops holding.
+    await this.syncUnitHold(id).catch((e) =>
+      this.logger.warn(`syncUnitHold(${id}) after restore failed: ${(e as Error).message}`),
+    );
+    return restored;
   }
 
 
@@ -1738,6 +1759,9 @@ export class DealsService {
           // is what the deal is for, and a sold unit missing from it would make the Leads dialog
           // show no unit on a deal that plainly has one.
           unitIds: input.unitId ? [input.unitId] : before.unitIds ?? [],
+          // The count follows the list here as it does on every other save. A deal that picked
+          // two rooms and was sold as one said "2 units" beside a one-unit list.
+          unitCount: unitCountFor(input.unitId ? [input.unitId] : before.unitIds ?? [], before.unitCount),
           unit: unit?.room ?? input.unitLabel ?? undefined,
           sellingPrice: input.sellingPrice ?? undefined,
           saleId: input.saleId ?? undefined,
@@ -1793,6 +1817,13 @@ export class DealsService {
       after: { stage, unitId: input.unitId ?? null, contractNo: input.contractNo ?? null },
       remark: `Converted to Sold Deal ${deal.bookingNo}`,
     });
+    // The deal now lists exactly the unit it was sold as. Anything else it was holding is no
+    // longer its to hold: a deal in Holding with A-1204 and A-1205, sold as A-1204, used to leave
+    // A-1205 reserved against a deal that did not list it - off the market with nothing on any
+    // screen to say why. The sold unit itself is `sold`, which a release never touches.
+    await this.syncUnitHold(id).catch((e) =>
+      this.logger.warn(`syncUnitHold(${id}) after conversion failed: ${(e as Error).message}`),
+    );
     this.realtime.emitChange('deals', { id });
     this.realtime.emitChange('units');
 
@@ -2181,10 +2212,11 @@ export class DealsService {
       );
     }
 
-    // The units this deal picked may now need holding or releasing. Only when the list changed:
-    // the stage path calls this too, and running it on every unrelated save would churn
-    // `updatedAt` on rows nobody touched.
-    if (changes.includes('unitIds')) {
+    // The units this deal picked may now need holding or releasing: when the list changed, AND
+    // when the stage did. This save moves the stage too - choosing a Follow-up / Report Status
+    // drops the card into the matching column a few lines up - and the first version looked only
+    // at the list, so a deal sent to Holding from this dialog held nothing.
+    if (changes.includes('unitIds') || changes.includes('status')) {
       await this.syncUnitHold(id).catch((e) =>
         this.logger.warn(`syncUnitHold(${id}) failed: ${(e as Error).message}`),
       );
@@ -2231,56 +2263,12 @@ export class DealsService {
   }
 
   /**
-   * Take or release the exclusive hold on the units this deal picked.
-   *
-   * Picking a unit is not exclusive: at an early stage a deal is merely working on it, and two
-   * salespeople exploring the same room is normal. The hold - `Unit.bookingId` plus a status that
-   * takes the room off the available list - is taken when the deal reaches Holding / Reservation,
-   * which is the point at which a customer is told the unit is theirs.
-   *
-   * Called from every path that can change either side of that: editing the picked list, moving
-   * the stage, and deleting the deal. It is idempotent, and `holdPlan` returns empty lists when
-   * nothing needs to move, so calling it twice costs two reads and no writes.
+   * Take or release the exclusive hold on the units this deal picked. The work is in
+   * UnitHoldService, which every other service that moves a deal's stage calls too; this is the
+   * name the paths inside this file use.
    */
   async syncUnitHold(dealId: string) {
-    const deal = await this.prisma.booking.findUnique({
-      where: { id: dealId },
-      select: { id: true, status: true, unitIds: true, deletedAt: true },
-    });
-    if (!deal) return;
-    const stage = await this.prisma.dealStage.findUnique({ where: { key: deal.status }, select: { isWon: true } });
-    // Every unit this deal holds today, plus the ones it now points at. Both are needed: the plan
-    // is a difference, and a unit that was dropped from the list is only findable from the first.
-    const held = await this.prisma.unit.findMany({
-      where: { bookingId: dealId }, select: { id: true, status: true, bookingId: true },
-    });
-    const plan = holdPlan(
-      { id: deal.id, status: deal.status, isWon: stage?.isWon ?? false, deletedAt: deal.deletedAt },
-      deal.unitIds ?? [],
-      held,
-    );
-    if (plan.release.length) {
-      // Scoped to this deal's own holds, twice over. Without `bookingId` in the filter a release
-      // could free a room another deal is holding; without `status` it could free one that was
-      // sold, or booked from the Bookings page, between the read above and this write.
-      await this.prisma.unit.updateMany({
-        where: { id: { in: plan.release }, bookingId: dealId, status: HOLD_STATUS },
-        data: { status: 'available', bookingId: null },
-      });
-    }
-    if (plan.hold.length) {
-      // `bookingId: null` in the filter is the race guard: between the read above and this write
-      // somebody else may have taken the room, and the update must then do nothing rather than
-      // steal it. A short count is reported, not swallowed.
-      const res = await this.prisma.unit.updateMany({
-        where: { id: { in: plan.hold }, OR: [{ bookingId: null }, { bookingId: dealId }] },
-        data: { status: HOLD_STATUS, bookingId: dealId },
-      });
-      if (res.count !== plan.hold.length) {
-        this.logger.warn(`syncUnitHold(${dealId}): held ${res.count} of ${plan.hold.length} units — the rest were taken`);
-      }
-    }
-    if (plan.hold.length || plan.release.length) this.realtime.emitChange('units', { dealId });
+    return this.unitHolds().sync(dealId);
   }
 
   /**

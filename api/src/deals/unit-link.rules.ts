@@ -58,6 +58,9 @@ export const HOLDING_STAGES = [MERGED_STAGE, 'completed'];
  */
 export const HOLD_STATUS = 'reserved';
 
+/** A unit nobody has. The only status a hold may be taken FROM, and what a release puts back. */
+export const AVAILABLE_STATUS = 'available';
+
 export interface DealStageState {
   status: string;
   /** A won stage holds regardless of its key — stage keys are configurable per deployment. */
@@ -159,5 +162,5 @@ export function holdPlan(
  * filter is how a unit appears in one picker and not the other.
  */
 export function pickableUnitWhere(project: string, dealId: string) {
-  return { project, OR: [{ status: 'available' }, { bookingId: dealId }] };
+  return { project, OR: [{ status: AVAILABLE_STATUS }, { bookingId: dealId }] };
 }
