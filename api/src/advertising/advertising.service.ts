@@ -64,9 +64,17 @@ export class AdvertisingService {
     }));
   }
 
-  async get(id: string) {
+  /**
+   * One request, for whoever wrote it or for management.
+   *
+   * The LIST has always been narrowed to your own (management sees all). This read was not: it
+   * took an id and answered anybody signed in - budget, fee, approval trail and all. The two now
+   * agree. A request that is not yours is "not found" rather than "forbidden": the answer to a
+   * guessed id should not confirm that the id exists.
+   */
+  async get(user: RequestUser, id: string) {
     const r = await this.prisma.advertisingRequest.findUnique({ where: { id } });
-    if (!r) throw new NotFoundException('Request not found');
+    if (!r || (!ownsAdRequest(user.id, r) && !this.isMgr(user))) throw new NotFoundException('Request not found');
     const agency = await this.prisma.agency.findUnique({ where: { id: r.agencyId }, select: { id: true, name: true, code: true, level: true, phone: true, email: true } }).catch(() => null);
     const entries = await this.prisma.advertisingEntry.findMany({ where: { requestId: id }, orderBy: { createdAt: 'asc' }, take: 500 }).catch(() => []);
     return { ...r, agency, stageLabel: STAGE_LABEL[r.stage] ?? r.stage, entries, summary: this.rollup(entries) };

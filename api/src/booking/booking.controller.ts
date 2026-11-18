@@ -91,7 +91,11 @@ export class BookingController {
     return this.service.unitPriceHistory(id);
   }
 
+  // The hot-deal star. The page shows it to these roles only and the server did not ask - the
+  // same gap the unit import had (#351). A promo flag changes what every salesperson is shown
+  // first, so it is not anybody's to set.
   @Patch('units/:id/promo')
+  @Roles(...PRICE_LIST_ROLES)
   setUnitPromo(@Param('id') id: string, @Body() body: { isPromo: boolean; promoNote?: string }) {
     return this.service.setUnitPromo(id, !!body.isPromo, body.promoNote);
   }
