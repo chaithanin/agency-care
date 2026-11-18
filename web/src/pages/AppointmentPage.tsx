@@ -5,7 +5,7 @@ import {
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Select, MenuItem,
   FormControl, InputLabel, Chip, CircularProgress, Alert, Stack, Divider,
   Table, TableHead, TableBody, TableRow, TableCell, Tooltip,
-  ToggleButton, ToggleButtonGroup, Autocomplete, Rating, useMediaQuery,
+  ToggleButton, ToggleButtonGroup, Autocomplete, Rating, useMediaQuery, Avatar,
 } from '@mui/material';
 import {
   Add, CalendarMonth, ViewList, Dashboard as DashboardIcon,
@@ -45,6 +45,9 @@ import { meetingModeColor, meetingModeLabel } from '../api/galleryAppointments';
 // can label an old-form appointment with the same words this page's picker offers, instead of each
 // list keeping its own copy of the list and drifting from it.
 import { MEETING_TYPES } from '../api/appointmentKinds';
+import StaffName from '../components/StaffName';
+import { initialsOf } from '../components/PersonChip';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -104,6 +107,11 @@ function apptWho(a: { agency?: { name?: string } | null; customerName?: string |
   return a.agency?.name ?? a.customerName ?? a.contactPerson ?? 'Direct customer';
 }
 const GALLERY_MODES = ['marina_office', 'online_meeting', 'project_visit'];
+// `sale.id` is a User id on an appointment, but on a merged site-visit row whose employee has no
+// login the server falls back to the EMPLOYEE id — so a site-visit row's face is looked up by name.
+function saleUserId(a: { sourceType?: string; sale?: { id: string } }) {
+  return a.sourceType === 'site_visit' ? undefined : a.sale?.id;
+}
 function getColor(apptType: string, meetingType?: string) {
   // gallery appointments store their meeting mode in apptType
   if (GALLERY_MODES.includes(apptType)) return meetingModeColor(apptType);
@@ -188,6 +196,7 @@ const blankForm = () => ({
 
 export default function AppointmentPage() {
   const { user } = useAuth();
+  const photos = useStaffPhotos();
   const isAdmin = can(user, ADMIN_ROLES);
   // ลบงานได้เฉพาะ Agency Support Manager ขึ้นไป — เช็คจาก role ถาวร (ไม่ใช่ activeRole) เหมือนฝั่ง API
   const canDeleteAppt = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '')
@@ -894,7 +903,7 @@ export default function AppointmentPage() {
                             {a.apptNo} · {MEETING_TYPES.find(m => m.key === a.meetingType)?.label ?? a.meetingType}
                             {a.meetingRoom && ` · ${a.meetingRoom}`}
                           </Typography>
-                          {a.sale && <Typography variant="caption" color="text.secondary">Sales: {a.sale.name}{a.closer && ` · Closer: ${a.closer.name}`}</Typography>}
+                          {a.sale && <Typography variant="caption" color="text.secondary">Sales: <StaffName name={a.sale.name} userId={saleUserId(a)} inline variant="caption" size={18} />{a.closer && <> · Closer: <StaffName name={a.closer.name} userId={a.closer.id} inline variant="caption" size={18} /></>}</Typography>}
                         </Box>
                         <RowStatus a={a} />
                         {canDeleteAppt && a.sourceType !== 'site_visit' && (
@@ -1270,7 +1279,7 @@ export default function AppointmentPage() {
                           <Chip label={categoryLabel(a)}
                             size="small" sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', fontWeight: 600 }} />
                           {a.meetingRoom && <Typography variant="caption" color="text.secondary">🚪 {a.meetingRoom}</Typography>}
-                          {a.sale?.name && <Typography variant="caption" color="text.secondary">👤 {a.sale.name}</Typography>}
+                          {a.sale?.name && <Typography variant="caption" color="text.secondary"><StaffName name={a.sale.name} userId={saleUserId(a)} inline variant="caption" size={18} /></Typography>}
                         </Stack>
                       </Paper>
                     ))}
@@ -1291,7 +1300,7 @@ export default function AppointmentPage() {
                       <TableRow key={a.id} hover sx={{ cursor: 'pointer' }} onClick={() => openRow(a)}>
                         <TableCell><Typography variant="body2">{formatDate(a.apptDate)}</Typography></TableCell>
                         <TableCell><Typography variant="body2">{a.startTime ? `${fmtTime(a.startTime)}–${fmtTime(a.endTime)}` : '—'}</Typography></TableCell>
-                        <TableCell><Typography variant="body2">{a.sale?.name ?? '—'}</Typography></TableCell>
+                        <TableCell><StaffName name={a.sale?.name} userId={saleUserId(a)} /></TableCell>
                         <TableCell>
                           <Typography variant="body2" fontWeight={600}>{apptWho(a)}</Typography>
                           <Typography variant="caption" color="text.secondary">{a.agency?.code ?? (a.meetingMode && !a.agency ? 'Direct customer' : '')}</Typography>
@@ -1357,12 +1366,12 @@ export default function AppointmentPage() {
               <Stack spacing={1}>
                 <Typography variant="body2" color="text.secondary">{ovDetail.visitNo} · {formatDateTime(ovDetail.visitAt)}</Typography>
                 {ovDetail.agencyName && <Typography variant="body2">🏢 {ovDetail.agencyName}</Typography>}
-                {ovDetail.saleName && <Typography variant="body2">👤 Sales: {ovDetail.saleName}</Typography>}
+                {ovDetail.saleName && <Typography variant="body2">Sales: <StaffName name={ovDetail.saleName} userId={ovDetail.saleId} inline /></Typography>}
                 {ovDetail.customerPhone && <Typography variant="body2">📞 {ovDetail.customerPhone}</Typography>}
                 {ovDetail.note && <Typography variant="body2">📝 {ovDetail.note}</Typography>}
                 {ovDetail.result && <Typography variant="body2">✅ Result: {ovDetail.result}</Typography>}
                 {ovDetail.nextAction && <Typography variant="body2">➡️ Next appointment: {ovDetail.nextAction}</Typography>}
-                <Typography variant="body2" color="text.secondary">Recorded by: {ovDetail.createdByName ?? '-'} · {ovDetail.status === 'completed' ? 'Completed' : 'Checked In'}</Typography>
+                <Typography variant="body2" color="text.secondary">Recorded by: {ovDetail.createdByName ? <StaffName name={ovDetail.createdByName} userId={ovDetail.createdById} inline size={20} /> : '-'} · {ovDetail.status === 'completed' ? 'Completed' : 'Checked In'}</Typography>
                 {ovDetail.photos?.length > 0 && (
                   <>
                     <Divider sx={{ my: 1 }} />
@@ -1453,8 +1462,10 @@ export default function AppointmentPage() {
                   <Box display="flex" gap={1} flexWrap="wrap">
                     <Chip label={MEETING_TYPES.find(m => m.key === detail.meetingType)?.label ?? detail.meetingType}
                       size="small" sx={{ bgcolor: getColor(detail.apptType, detail.meetingType), color: '#fff' }} />
-                    {detail.sale && <Chip label={`Sales: ${detail.sale.name}`} size="small" variant="outlined" />}
-                    {detail.closer && <Chip label={`Closer: ${detail.closer.name}`} size="small" variant="outlined" />}
+                    {detail.sale && <Chip label={`Sales: ${detail.sale.name}`} size="small" variant="outlined"
+                      avatar={<Avatar src={staffPhotoFor(photos, { userId: saleUserId(detail), name: detail.sale.name })} alt="">{initialsOf(detail.sale.name)}</Avatar>} />}
+                    {detail.closer && <Chip label={`Closer: ${detail.closer.name}`} size="small" variant="outlined"
+                      avatar={<Avatar src={staffPhotoFor(photos, { userId: detail.closer.id })} alt="">{initialsOf(detail.closer.name)}</Avatar>} />}
                   </Box>
                   {detail.purpose && <Typography variant="body2"><strong>Purpose:</strong> {detail.purpose}</Typography>}
                   {detail.checkInAt && (
@@ -1669,7 +1680,7 @@ export default function AppointmentPage() {
                       ) : (
                         <Typography variant="caption" color="text.secondary">{ev.startTime} • {ev.title}{ev.photoCount ? ` • 📷 ${ev.photoCount}` : ''}</Typography>
                       )}
-                      {ev.saleName && <Typography variant="caption" display="block" color="text.secondary">👤 {ev.saleName}</Typography>}
+                      {ev.saleName && <Typography variant="caption" display="block" color="text.secondary"><StaffName name={ev.saleName} userId={ev.saleId} inline variant="caption" size={18} /></Typography>}
                     </Box>
                     <Button
                       size="small"

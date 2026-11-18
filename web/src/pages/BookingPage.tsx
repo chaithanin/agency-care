@@ -12,6 +12,7 @@ import { api, errMsg } from '../api/client';
 import AgencyCard from '../components/AgencyCard';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import Attachments from '../components/Attachments';
 import MonthCalendar from '../components/MonthCalendar';
@@ -41,6 +42,8 @@ interface Booking {
   sellingPrice?: number | null; customerName?: string | null; saleName?: string | null; agentName?: string | null;
   bookingFee?: number | null; deposit?: number | null; bookingDate?: string | null; expireDate?: string | null;
   projectName?: string | null; agencyId?: string | null;
+  /** Booking.saleId - a USER id (booking.service names it from prisma.user). */
+  saleId?: string | null;
 }
 interface AgencyOpt { id: string; name: string; code: string }
 // `/users/options` returns id + name only; the role filter is applied server-side.
@@ -367,7 +370,7 @@ export default function BookingPage() {
                     <Typography variant="caption" color="text.secondary">Agency: <Box component="span" color="text.primary">{b.agencyName ?? '-'}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Unit: <Box component="span" color="text.primary">{unitStr}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Customer: <Box component="span" color="text.primary">{b.customerName ?? '-'}</Box></Typography>
-                    <Typography variant="caption" color="text.secondary">Sales: <Box component="span" color="text.primary">{b.saleName ?? '-'}</Box></Typography>
+                    <Typography variant="caption" color="text.secondary">Sales: {b.saleName ? <StaffName name={b.saleName} userId={b.saleId} inline variant="caption" size={16} color="text.primary" /> : <Box component="span" color="text.primary">-</Box>}</Typography>
                     <Typography variant="caption" color="text.secondary">Price: <Box component="span" color="text.primary">{fmtB(b.sellingPrice)}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Deposit: <Box component="span" color="text.primary">{fmtB(b.deposit)}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Expire: <Box component="span" color={b.expireDate && new Date(b.expireDate) < new Date() ? 'error.main' : 'text.primary'}>{b.expireDate ? formatDate(b.expireDate) : '-'}{b.expireDate && new Date(b.expireDate) < new Date() ? ' ⚠ Expired' : ''}</Box></Typography>
@@ -420,7 +423,7 @@ export default function BookingPage() {
                     <TableCell><Typography variant="body2" noWrap>{b.agentName ? `👤 ${b.agentName}` : '-'}</Typography></TableCell>
                     <TableCell><Typography variant="caption">{[b.building, b.floor, b.unit, b.roomType].filter(Boolean).join(' / ') || '-'}</Typography></TableCell>
                     <TableCell>{b.customerName ?? '-'}</TableCell>
-                    <TableCell>{b.saleName ?? '-'}</TableCell>
+                    <TableCell>{b.saleName ? <StaffName name={b.saleName} userId={b.saleId} /> : '-'}</TableCell>
                     <TableCell>{fmtB(b.sellingPrice)}</TableCell>
                     <TableCell>{fmtB(b.deposit)}</TableCell>
                     <TableCell><Chip size="small" label={STAGE_LABEL[b.status] ?? b.status} sx={{ bgcolor: STAGE_COLOR[b.status] ?? '#999', color: '#fff', fontWeight: 700 }} /></TableCell>

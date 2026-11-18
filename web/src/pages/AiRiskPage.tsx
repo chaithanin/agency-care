@@ -15,6 +15,7 @@ import { ExportPdfButton } from '../components/ExportPdfButton';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
+import StaffName from '../components/StaffName';
 
 type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
 
@@ -177,10 +178,7 @@ function SaleRow({ sale }: { sale: SaleRisk }) {
             <IconButton size="small" sx={{ p: 0 }} aria-label={open ? 'Hide performance details' : 'Show performance details'} aria-expanded={open}>
               {open ? <ExpandLessRoundedIcon fontSize="small" /> : <ExpandMoreRoundedIcon fontSize="small" />}
             </IconButton>
-            <Box>
-              <Typography variant="body2" fontWeight={600}>{sale.name}</Typography>
-              <Typography variant="caption" color="text.secondary">{sale.role}{sale.zone ? ` · ${sale.zone}` : ''}</Typography>
-            </Box>
+            <StaffName name={sale.name} employeeId={sale.employeeId} sub={`${sale.role}${sale.zone ? ` · ${sale.zone}` : ''}`} bold />
           </Stack>
         </TableCell>
         <TableCell><RiskChip level={sale.riskLevel} /></TableCell>
@@ -377,10 +375,7 @@ export default function AiRiskPage() {
                     {dashboard.topRiskSales.slice(0, 5).map(s => (
                       <Box key={s.employeeId} sx={{ p: 1.5, border: '1px solid', borderColor: RISK_COLOR[s.riskLevel] + '40', borderRadius: 2, bgcolor: RISK_BG[s.riskLevel] }}>
                         <Stack direction="row" alignItems="center" justifyContent="space-between">
-                          <Box>
-                            <Typography variant="body2" fontWeight={700}>{s.name}</Typography>
-                            <Typography variant="caption" color="text.secondary">{s.role}{s.zone ? ` · ${s.zone}` : ''}</Typography>
-                          </Box>
+                          <StaffName name={s.name} employeeId={s.employeeId} sub={`${s.role}${s.zone ? ` · ${s.zone}` : ''}`} bold />
                           <Stack direction="row" alignItems="center" spacing={1}>
                             <Typography variant="h6" fontWeight={800} sx={{ color: RISK_COLOR[s.riskLevel] }}>{s.performanceScore}</Typography>
                             <RiskChip level={s.riskLevel} />

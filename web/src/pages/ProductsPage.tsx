@@ -25,6 +25,7 @@ import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import StaffName from '../components/StaffName';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 interface QuoteLine { product: Product; qty: number; unitPrice: number; }
@@ -225,7 +226,7 @@ function QuotationDialog({ open, onClose, products }: { open: boolean; onClose: 
                         {formatDate(q.downloadedAt || q.createdAt)}
                       </TableCell>
                       <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.875rem' }}>{q.quoteNo}</TableCell>
-                      <TableCell>{q.sellerName}</TableCell>
+                      <TableCell><StaffName name={q.sellerName} /></TableCell>
                       <TableCell>{q.agencyName || '-'}</TableCell>
                       <TableCell>{q.customerName || '-'}</TableCell>
                       <TableCell align="center">

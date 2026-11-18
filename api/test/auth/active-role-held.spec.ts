@@ -39,7 +39,9 @@ describe('the approvals queue asks both roles', () => {
   const controller = read('approvals/approvals.controller.ts');
 
   it('uses the shared rule rather than the switched role', () => {
-    expect(controller).toMatch(/if \(!can\(req\.user, APPROVER_ROLES\)\)/);
+    // 2026-11-18: the gate became a value, because a request ADDRESSED to someone is theirs to
+    // decide whatever their role (test/approvals/approval-request-tags.spec.ts). Same shared rule.
+    expect(controller).toMatch(/const approver = can\(req\.user, APPROVER_ROLES\);/);
     expect(controller).not.toMatch(/req\.user\.activeRole \?\? req\.user\.role \?\? 'sales'/);
   });
 

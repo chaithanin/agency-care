@@ -65,9 +65,25 @@ import PeriodSnapshot from '../components/PeriodSnapshot';
 import IncompleteNotice from '../components/IncompleteNotice';
 import { CardSkeleton, ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import PersonChip from '../components/PersonChip';
+import StaffName from '../components/StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import { formatDate } from '../utils/format';
 import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
+
+/**
+ * A comma-joined list of staff names (the server joins an agency's assignees into one string), each
+ * with a face. By name only: the string carries no ids, and a name lookup finds a face only when
+ * exactly one person has that name.
+ */
+function StaffNames({ names, variant = 'body2' }: { names?: string | null; variant?: 'body2' | 'caption' }) {
+  const list = (names ?? '').split(',').map((n) => n.trim()).filter(Boolean);
+  if (!list.length) return <>-</>;
+  return (
+    <Box component="span" sx={{ display: 'inline-flex', flexWrap: 'wrap', columnGap: 1, rowGap: 0.5, verticalAlign: 'middle' }}>
+      {list.map((n, i) => <StaffName key={`${n}-${i}`} name={n} inline variant={variant} size={variant === 'caption' ? 18 : 20} />)}
+    </Box>
+  );
+}
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface AgActivityRow {
@@ -817,13 +833,13 @@ function AgencyDetailDialog({ agency, onClose }: { agency: AgActivityRow | null;
           </DialogTitle>
           <DialogContent dividers>
             <Grid container spacing={2}>
-              <Info label="Responsible" value={agency.assignedTo || '-'} />
+              <Info label="Responsible" value={<StaffNames names={agency.assignedTo} />} />
               <Info label="Contact Person" value={agency.contactPerson || '-'} />
               <Info label="Phone" value={agency.phone || '-'} />
               <Info label="Total Visits" value={agency.totalVisits} />
               <Info label="Completed Visits" value={agency.completedVisits} />
               <Info label="Leads" value={agency.leads} />
-              <Info label="Last Visit" value={agency.lastVisitDate ? `${fmtDate(agency.lastVisitDate)}${agency.lastVisitBy ? ` · ${agency.lastVisitBy}` : ''}` : '-'} />
+              <Info label="Last Visit" value={agency.lastVisitDate ? <>{fmtDate(agency.lastVisitDate)}{agency.lastVisitBy && <> · <StaffName name={agency.lastVisitBy} inline size={20} /></>}</> : '-'} />
               <Info label="Last Report" value={agency.lastReportDate ? fmtDate(agency.lastReportDate) : '-'} />
               <Info label="Last Sale" value={agency.lastSaleDate ? fmtDate(agency.lastSaleDate) : '-'} />
               <Info label="Agency Brings Client" value={yn(agency.bringCustomers)} />
@@ -910,6 +926,9 @@ function AgencyMiniDialog({ agencyId, name, onClose }: { agencyId: string | null
 
   const owner = info?.assignments?.map((a: any) => a.employee?.name).filter(Boolean).join(', ')
     || info?.ownerName || info?.managerName || '';
+  // The assignees are AgencyAssignment.employee rows — Employee ids. The fallbacks are free text.
+  const assignees: { id?: string; name: string }[] = (info?.assignments ?? [])
+    .map((a: any) => a.employee).filter((e: any) => e?.name);
   const Info = ({ label, value }: { label: string; value: ReactNode }) => (
     <Grid item xs={6} sm={4}>
       <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
@@ -936,7 +955,11 @@ function AgencyMiniDialog({ agencyId, name, onClose }: { agencyId: string | null
         ) : (
           <>
             <Grid container spacing={2}>
-              <Info label="Responsible" value={owner || '-'} />
+              <Info label="Responsible" value={assignees.length
+                ? <Box component="span" sx={{ display: 'inline-flex', flexWrap: 'wrap', columnGap: 1, rowGap: 0.5 }}>
+                    {assignees.map((e, i) => <StaffName key={e.id ?? i} name={e.name} employeeId={e.id} inline size={20} />)}
+                  </Box>
+                : (owner || '-')} />
               <Info label="Contact Person" value={info?.ownerName || info?.managerName || '-'} />
               <Info label="Phone" value={info?.phone || '-'} />
               <Info label="Email" value={info?.email || '-'} />
@@ -1112,7 +1135,7 @@ function AgencyActivityTab() {
                     </TableCell>
                     <TableCell><Typography variant="caption">{r.zone ?? '-'}</Typography></TableCell>
                     <TableCell sx={{ minWidth: 100 }}>
-                      <Typography variant="caption" noWrap>{r.assignedTo || '-'}</Typography>
+                      <Typography variant="caption" component="div"><StaffNames names={r.assignedTo} variant="caption" /></Typography>
                     </TableCell>
                     <TableCell sx={{ minWidth: 100 }}>
                       <Typography variant="caption">{r.contactPerson ?? '-'}</Typography>
@@ -1126,7 +1149,7 @@ function AgencyActivityTab() {
                     </TableCell>
                     <TableCell align="center">
                       <Typography variant="caption">{fmtDate(r.lastVisitDate)}</Typography>
-                      {r.lastVisitBy && <Typography variant="caption" color="text.secondary" display="block" noWrap>{r.lastVisitBy}</Typography>}
+                      {r.lastVisitBy && <Typography variant="caption" color="text.secondary" display="block" noWrap><StaffName name={r.lastVisitBy} inline variant="caption" size={18} /></Typography>}
                     </TableCell>
                     <TableCell align="center">
                       <Typography variant="caption">{r.lastReportDate ? fmtDate(r.lastReportDate) : '-'}</Typography>
@@ -1181,14 +1204,14 @@ function DailyTrackerTab() {
   const [error, setError] = useState('');
 
   // Cell detail balloon (popover)
-  const [pop, setPop] = useState<{ anchor: HTMLElement; empName: string; date: string } | null>(null);
+  const [pop, setPop] = useState<{ anchor: HTMLElement; empId: string; empName: string; date: string } | null>(null);
   const [popData, setPopData] = useState<DayDetail | null>(null);
   const [agencyView, setAgencyView] = useState<{ id: string; name: string } | null>(null);
   const [popLoading, setPopLoading] = useState(false);
   const [popError, setPopError] = useState('');
 
   const openCell = (e: MouseEvent<HTMLElement>, empId: string, empName: string, ds: string) => {
-    setPop({ anchor: e.currentTarget, empName, date: ds });
+    setPop({ anchor: e.currentTarget, empId, empName, date: ds });
     setPopData(null); setPopLoading(true); setPopError('');
     api.get('/reports/daily-tracker/detail', { params: { employeeId: empId, date: ds } })
       .then((r) => setPopData(r.data))
@@ -1420,7 +1443,7 @@ function DailyTrackerTab() {
       >
         {pop && (
           <Box>
-            <Typography variant="subtitle2" fontWeight={800}>{pop.empName}</Typography>
+            <StaffName name={pop.empName} employeeId={pop.empId} variant="subtitle2" bold />
             <Typography variant="caption" color="text.secondary">
               {fmtDate(pop.date)}{popData ? ` · ${popData.count} visit(s)` : ''}
             </Typography>
@@ -1513,7 +1536,7 @@ function DailyComplianceTab() {
           <TableBody>
             {rows.map((r) => (
               <TableRow key={r.name + r.position} hover>
-                <TableCell>{r.name} <Typography component="span" variant="caption" color="text.secondary">· {r.position}</Typography></TableCell>
+                <TableCell><StaffName name={r.name} sub={r.position} /></TableCell>
                 <TableCell align="center">{r.planned}</TableCell>
                 <TableCell align="center">{r.target}</TableCell>
                 <TableCell align="center">

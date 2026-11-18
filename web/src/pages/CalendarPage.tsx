@@ -18,6 +18,7 @@ import { formatDate } from '../utils/format';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
 import EmptyState from '../components/EmptyState';
+import StaffName from '../components/StaffName';
 import LoadError from '../components/LoadError';
 import { useRealtime } from '../realtime/realtime';
 import { exportElementToPdf } from '../utils/pdf';
@@ -630,7 +631,9 @@ export default function CalendarPage() {
 }
 
 // ─────────── Timeline view: time axis 08:00–20:00 (timed Appointments + all-day Site Visits) ───────────
-interface TlEvent { id: string; title: string; startTime?: string; endTime?: string; status: string; color: string; meetingRoom?: string; saleName?: string; sourceType?: string }
+interface TlEvent { id: string; title: string; startTime?: string; endTime?: string; status: string; color: string; meetingRoom?: string; saleId?: string; saleName?: string; sourceType?: string }
+// `saleId` is a User id on every kind of event /appointments/calendar returns (the server maps a
+// visit plan's and a task's employee to `employee.userId`).
 function TimelineView({ date, setDate }: { date: string; setDate: (d: string) => void }) {
   const [events, setEvents] = useState<TlEvent[]>([]);
   const [loading, setLoading] = useState(false);
@@ -667,7 +670,7 @@ function TimelineView({ date, setDate }: { date: string; setDate: (d: string) =>
               here too, and next plans join them, so it now says what the row actually is. */}
           <Typography variant="caption" fontWeight={700} color="text.secondary">All day ({allDay.length})</Typography>
           <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap mt={0.5}>
-            {allDay.map((e) => <Chip key={e.id} size="small" label={`${e.title}${e.saleName ? ' · ' + e.saleName : ''}`} sx={{ bgcolor: (e.color || '#999') + '22', color: e.color, fontWeight: 600 }} />)}
+            {allDay.map((e) => <Chip key={e.id} size="small" label={<>{e.title}{e.saleName && <> · <StaffName name={e.saleName} userId={e.saleId} inline variant="inherit" size={16} /></>}</>} sx={{ bgcolor: (e.color || '#999') + '22', color: e.color, fontWeight: 600 }} />)}
           </Stack>
         </Paper>
       )}
@@ -683,7 +686,11 @@ function TimelineView({ date, setDate }: { date: string; setDate: (d: string) =>
                 {inHour.map((e) => (
                   <Box key={e.id} sx={{ borderLeft: `3px solid ${e.color || '#999'}`, bgcolor: (e.color || '#999') + '14', px: 1, py: 0.5, borderRadius: 1 }}>
                     <Typography variant="caption" fontWeight={700}>{e.startTime}{e.endTime ? '–' + e.endTime : ''} · {e.title}</Typography>
-                    <Typography variant="caption" color="text.secondary" display="block">{[e.meetingRoom, e.saleName, e.status].filter(Boolean).join(' · ')}</Typography>
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      {e.meetingRoom && <>{e.meetingRoom} · </>}
+                      {e.saleName && <><StaffName name={e.saleName} userId={e.saleId} inline variant="caption" size={16} />{e.status ? ' · ' : ''}</>}
+                      {e.status}
+                    </Typography>
                   </Box>
                 ))}
               </Box>

@@ -4,6 +4,7 @@ import {
   DialogTitle, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
+import StaffName from './StaffName';
 
 /**
  * Raise a transfer or share request for ANY agency (FR04, 2026-10-12).
@@ -122,7 +123,10 @@ export default function NewTransferRequestDialog({
 
           {agency && (
             <Alert severity="info" variant="outlined">
-              Currently held by <strong>{agency.ownerName ?? 'nobody'}</strong>
+              {/* ownerId is the active assignment's Employee id (agency.service `options`) - an EMPLOYEE id. */}
+              Currently held by {agency.ownerName
+                ? <StaffName name={agency.ownerName} employeeId={agency.ownerId} inline variant="inherit" bold size={18} />
+                : <strong>nobody</strong>}
             </Alert>
           )}
 

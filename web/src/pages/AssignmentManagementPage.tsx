@@ -53,6 +53,7 @@ import { confirmAction } from '../components/confirm';
 import { ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type PlanStatus = 'draft' | 'pending_approval' | 'approved' | 'published' | 'active' | 'closed';
@@ -65,8 +66,9 @@ interface PlanSummary {
   totalAgencies: number;
   totalSales: number;
   createdAt: string;
-  createdBy: { name: string };
-  approvedBy?: { name: string } | null;
+  /** User relations (AssignmentPlan.createdBy / approvedBy) - USER ids. */
+  createdBy: { id?: string; name: string };
+  approvedBy?: { id?: string; name: string } | null;
   publishedAt?: string | null;
   versions: { id: string; versionNo: number; isCurrent: boolean; note?: string; createdAt: string }[];
 }
@@ -80,7 +82,7 @@ interface PlanItem {
 }
 
 interface PlanDetail extends PlanSummary {
-  versions: (PlanSummary['versions'][0] & { items: PlanItem[]; createdBy: { name: string } })[];
+  versions: (PlanSummary['versions'][0] & { items: PlanItem[]; createdBy: { id?: string; name: string } })[];
 }
 
 interface AssignmentHistory {
@@ -488,7 +490,8 @@ function PlanDetailPanel({
                   <TableCell>
                     <Chip size="small" label={item.agency.zone || '-'} variant="outlined" />
                   </TableCell>
-                  <TableCell>{item.employee.name}</TableCell>
+                  {/* PlanVersionItem.employee is an Employee relation - an EMPLOYEE id. */}
+                  <TableCell><StaffName name={item.employee.name} employeeId={item.employee.id} /></TableCell>
                   <TableCell>
                     <Chip
                       size="small"
@@ -572,7 +575,7 @@ function PlanDetailPanel({
                     <Typography variant="caption">{v.note || '-'}</Typography>
                   </TableCell>
                   <TableCell>
-                    <Typography variant="caption">{(v as any).createdBy?.name || '-'}</Typography>
+                    <StaffName name={(v as any).createdBy?.name} userId={(v as any).createdBy?.id} variant="caption" size={20} />
                   </TableCell>
                   <TableCell>
                     <Typography variant="caption">
@@ -920,7 +923,7 @@ export default function AssignmentManagementPage() {
                     {p.totalAgencies} Agency · {p.totalSales} {t('c.seller')} · v{p.versions.length}
                   </Typography>
                   <Typography variant="caption" display="block" color="text.secondary">
-                    {t('aa.createdBy')} {p.createdBy.name}
+                    {t('aa.createdBy')} <StaffName name={p.createdBy.name} userId={p.createdBy.id} inline variant="caption" size={16} color="text.secondary" />
                   </Typography>
                 </Box>
                 <Stack direction="row" spacing={0.5}>
@@ -964,7 +967,7 @@ export default function AssignmentManagementPage() {
                   </Box>
                   {detail.approvedBy && (
                     <Typography variant="caption" color="text.secondary">
-                      {t('aa.approvedBy')}: {detail.approvedBy.name}
+                      {t('aa.approvedBy')}: <StaffName name={detail.approvedBy.name} userId={detail.approvedBy.id} inline variant="caption" size={16} color="text.secondary" />
                     </Typography>
                   )}
                 </Stack>
@@ -1132,7 +1135,8 @@ export default function AssignmentManagementPage() {
                         {p.agencyCode} — {p.agencyName}
                       </TableCell>
                       <TableCell>{p.zone || '-'}</TableCell>
-                      <TableCell>{p.employeeName}</TableCell>
+                      {/* autoassign `propose` picks from prisma.employee - an EMPLOYEE id; '' = over quota, not a person. */}
+                      <TableCell>{p.employeeId ? <StaffName name={p.employeeName} employeeId={p.employeeId} /> : p.employeeName}</TableCell>
                       <TableCell>
                         {p.matchedZone ? (
                           <Chip size="small" color="success" label={t('aa.zoneMatchLabel')} />
@@ -1201,7 +1205,8 @@ export default function AssignmentManagementPage() {
                     <TableCell>{h.agency.zone || '-'}</TableCell>
                     <TableCell>{h.agency.province || '-'}</TableCell>
                     <TableCell>
-                      <Chip size="small" label={`${h.employee.code} ${h.employee.name}`} />
+                      {/* AgencyAssignment.employee - an EMPLOYEE id. */}
+                      <StaffName name={h.employee.name} employeeId={h.employee.id} sub={h.employee.code} />
                     </TableCell>
                   </TableRow>
                 ))}

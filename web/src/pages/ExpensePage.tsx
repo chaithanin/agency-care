@@ -20,6 +20,7 @@ import { toast } from '../components/toast';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import Attachments from '../components/Attachments';
+import StaffName from '../components/StaffName';
 import { activeDot, AreaGradient, CROSSHAIR, motionProps } from '../components/ui/chartMotion';
 
 const CATEGORIES = ['fuel','food','accommodation','other'];
@@ -27,7 +28,7 @@ const CAT_LABELS: Record<string,string> = { fuel:'Fuel', food:'Food', accommodat
 
 interface Expense {
   id: string; date: string; category: string; amount: number; description?: string;
-  status: string; employee: { name: string; code: string }; approvedBy?: { name: string }; approvedAt?: string;
+  status: string; employee: { id?: string; name: string; code: string }; approvedBy?: { id?: string; name: string }; approvedAt?: string;
   // Stored privately; read back through the auth-gated proxy, never as a public link.
   receiptUrl?: string | null; note?: string | null;
   // FR25 — which agency, what for, whose cost, in what currency, who decides. The names are
@@ -423,10 +424,7 @@ export default function ExpensePage() {
               {filteredItems.map(e => (
                 <Paper key={e.id} variant="outlined" sx={{ p: 1.5 }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                    <Box>
-                      <Typography variant="body2" fontWeight={700}>{e.employee?.name}</Typography>
-                      <Typography variant="caption" color="text.secondary">{e.employee?.code}</Typography>
-                    </Box>
+                    <StaffName name={e.employee?.name} employeeId={e.employee?.id} sub={e.employee?.code} bold />
                     <Chip label={statusLabel(e.status)} size="small" color={statusColor(e.status)} />
                   </Stack>
                   <Stack spacing={0.5} mt={1}>
@@ -477,8 +475,7 @@ export default function ExpensePage() {
                 <TableRow key={e.id} hover>
                   <TableCell sx={{ whiteSpace:'nowrap' }}>{formatDate(e.date)}</TableCell>
                   <TableCell>
-                    <Typography variant="body2">{e.employee?.name}</Typography>
-                    <Typography variant="caption" color="text.secondary">{e.employee?.code}</Typography>
+                    <StaffName name={e.employee?.name} employeeId={e.employee?.id} sub={e.employee?.code} />
                   </TableCell>
                   {/* FR25 — the name the server resolved, the id when it could not (that agency or
                       department is gone), a dash when the field was never filled. */}
@@ -491,7 +488,11 @@ export default function ExpensePage() {
                   <TableCell>
                     <Chip label={statusLabel(e.status)} size="small" color={statusColor(e.status)} />
                   </TableCell>
-                  <TableCell>{e.approverName ?? e.approvedBy?.name ?? '—'}</TableCell>
+                  <TableCell>
+                    {e.approverName
+                      ? <StaffName name={e.approverName} userId={e.approverId} />
+                      : <StaffName name={e.approvedBy?.name} userId={e.approvedBy?.id} />}
+                  </TableCell>
                   <TableCell>
                     <Tooltip title="Approval history">
                       <IconButton size="small" aria-label={`Approval history of the expense of ${money(Number(e.amount), e.currency)}`} onClick={() => openHistory(e)}>

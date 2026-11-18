@@ -504,6 +504,8 @@ const dict: Record<Lang, Record<string, string>> = {
     'task.recurringDaily': 'รายวัน', 'task.recurringWeekly': 'รายสัปดาห์',
     'task.recurringUntil': 'จนถึงวันที่', 'task.clearFilters': 'ล้างตัวกรอง',
     'task.searchAgency': 'ค้นหา Agency', 'task.searchCustomer': 'ค้นหาลูกค้า',
+    // used by pages but never defined, so the raw key showed on screen (2026-11-18)
+    'aa.filter': 'ตัวกรอง', 'c.filters': 'ตัวกรอง', 'c.reset': 'รีเซ็ต', 'c.clearFilters': 'ล้างตัวกรอง',
   },
   en: {
     'app.name': 'Agency Care',
@@ -1002,6 +1004,8 @@ const dict: Record<Lang, Record<string, string>> = {
     'task.recurringDaily': 'Daily', 'task.recurringWeekly': 'Weekly',
     'task.recurringUntil': 'Until Date', 'task.clearFilters': 'Clear Filters',
     'task.searchAgency': 'Search Agency', 'task.searchCustomer': 'Search Customer',
+    // used by pages but never defined, so the raw key showed on screen (2026-11-18)
+    'aa.filter': 'Filter', 'c.filters': 'Filters', 'c.reset': 'Reset', 'c.clearFilters': 'Clear filters',
   },
 };
 

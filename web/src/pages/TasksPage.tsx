@@ -13,8 +13,8 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
-import PersonIcon from '@mui/icons-material/Person';
 import EditIcon from '@mui/icons-material/Edit';
+import PersonIcon from '@mui/icons-material/Person';
 import SearchIcon from '@mui/icons-material/Search';
 import RepeatIcon from '@mui/icons-material/Repeat';
 import EventRepeatIcon from '@mui/icons-material/EventRepeat';
@@ -29,6 +29,7 @@ import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import Attachments from '../components/Attachments';
+import StaffName from '../components/StaffName';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -324,11 +325,11 @@ export default function TasksPage() {
           {/* Search filters */}
           <Paper sx={{ p: 2, mb: 2 }}>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
-              <TextField size="small" label={t('tk.searchAgency')} value={filterAgency}
+              <TextField size="small" label={t('task.searchAgency')} value={filterAgency}
                 onChange={(e) => setFilterAgency(e.target.value)}
                 InputProps={{ startAdornment: <SearchIcon sx={{ mr: 0.5, color: 'text.disabled', fontSize: 18 }} /> }}
                 sx={{ minWidth: 160 }} />
-              <TextField size="small" label={t('tk.searchCustomer')} value={filterCustomer}
+              <TextField size="small" label={t('task.searchCustomer')} value={filterCustomer}
                 onChange={(e) => setFilterCustomer(e.target.value)} sx={{ minWidth: 160 }} />
               {isManager && (
                 <FormControl size="small" sx={{ minWidth: 150 }}>
@@ -398,7 +399,8 @@ export default function TasksPage() {
                     {tk.description && <Typography variant="body2" color="text.secondary" mt={0.5}>{tk.description}</Typography>}
                     <Stack direction="row" spacing={2} mt={0.5} flexWrap="wrap">
                       <Typography variant="caption" color="text.secondary">
-                        {t('tk.assignTo')}: {tk.assignedTo.name}
+                        {/* the assignee's face before their name (owner, 2026-11-18). Task.assignedTo is an EMPLOYEE. */}
+                        {t('tk.assignTo')}: <StaffName inline variant="caption" size={20} name={tk.assignedTo?.name} employeeId={tk.assignedTo?.id} />
                         {/* งานที่แชร์กัน — บอกให้รู้ว่าไม่ได้รับผิดชอบคนเดียว */}
                         {(tk.assigneeIds?.length ?? 0) > 1 && ` +${tk.assigneeIds!.length - 1} more`}
                       </Typography>

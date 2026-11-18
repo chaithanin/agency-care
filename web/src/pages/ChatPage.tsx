@@ -480,7 +480,7 @@ export default function ChatPage() {
         {groupMode && <Box sx={{ px: 2, pb: 2 }}>
           <TextField size="small" fullWidth label="Group name" value={groupTitle} onChange={(e) => setGroupTitle(e.target.value)} sx={{ mb: 1 }} />
           <TextField size="small" fullWidth label="Find group members" value={peopleQuery} onChange={(e) => setPeopleQuery(e.target.value)} />
-          {people.map((p) => <ListItemButton key={p.id} dense selected={groupMembers.includes(p.id)} onClick={() => setGroupMembers((old) => old.includes(p.id) ? old.filter((id) => id !== p.id) : [...old, p.id])}><ListItemAvatar><Avatar>{initials(p.name)}</Avatar></ListItemAvatar><ListItemText primary={p.name} secondary={p.email} /></ListItemButton>)}
+          {people.map((p) => <ListItemButton key={p.id} dense selected={groupMembers.includes(p.id)} onClick={() => setGroupMembers((old) => old.includes(p.id) ? old.filter((id) => id !== p.id) : [...old, p.id])}><ListItemAvatar><Avatar src={p.photoUrl ?? undefined}>{initials(p.name)}</Avatar></ListItemAvatar><ListItemText primary={p.name} secondary={p.email} /></ListItemButton>)}
           <Typography variant="caption" color="text.secondary">{groupMembers.length} member(s) selected, plus you</Typography>
           <Button fullWidth sx={{ mt: 1 }} variant="contained" disabled={busy || groupMembers.length < 2 || !groupTitle.trim()} onClick={createGroup}>Create group</Button>
         </Box>}

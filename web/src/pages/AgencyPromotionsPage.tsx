@@ -28,6 +28,7 @@ import { statusColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import { TableSkeleton } from '../components/Skeletons';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { effectiveRole } from '../auth/roleAccess';
@@ -358,7 +359,8 @@ export default function AgencyPromotionsPage() {
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(p.startDate)}</TableCell>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(p.endDate)}</TableCell>
                     <TableCell><StatusChip status={p.status} daysLeft={p.daysLeft} /></TableCell>
-                    <TableCell>{p.createdBy?.name ?? '—'}</TableCell>
+                    {/* AgencyPromotion.createdBy is a User relation - a USER id. */}
+                    <TableCell><StaffName name={p.createdBy?.name} userId={p.createdBy?.id} /></TableCell>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(p.updatedAt)}</TableCell>
                     <TableCell align="right" sx={{ position: 'sticky', right: 0, bgcolor: 'background.paper' }}>
                       <Tooltip title="More actions">

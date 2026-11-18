@@ -29,6 +29,7 @@ import OfficeVisitDialog from '../components/OfficeVisitDialog';
 import { officeVisitsApi, OfficeVisit, purposeLabel } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 import MyDayAppointments from '../components/MyDayAppointments';
+import StaffName from '../components/StaffName';
 
 interface UserOpt { id: string; name: string }
 
@@ -52,7 +53,7 @@ interface OfficeVisitTask {
   status: string;
 }
 interface MyDay {
-  employee: { name: string; position: string };
+  employee: { id?: string; name: string; position: string };
   from: string;
   to: string;
   inOffice: boolean;
@@ -158,7 +159,7 @@ export default function MyDayPage() {
         <Box>
           <Typography variant="h5" fontWeight={700}>{t('page.myDay')}</Typography>
           <Typography variant="caption" color="text.secondary">
-            {data.employee.name} · {data.employee.position === 'closer' ? 'Closer' : 'Sales'}
+            <StaffName name={data.employee.name} employeeId={data.employee.id} inline variant="caption" size={18} /> · {data.employee.position === 'closer' ? 'Closer' : 'Sales'}
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>

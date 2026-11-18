@@ -24,6 +24,7 @@ import GalleryAppointmentDetail from './GalleryAppointmentDetail';
 import GalleryAppointmentDialog from './GalleryAppointmentDialog';
 import GalleryArrivalDialog from './GalleryArrivalDialog';
 import DashboardTodayVisits from './DashboardTodayVisits';
+import StaffName from './StaffName';
 
 function StatusChip({ s }: { s: DisplayStatus }) {
   const c = DISPLAY_STATUS[s];
@@ -288,7 +289,11 @@ export default function DashboardAppointments({ search = '' }: { search?: string
                         <TableCell>{apptWho(a)}</TableCell>
                         <TableCell>{sourceLabel(a)}</TableCell>
                         <TableCell><Chip size="small" label={apptKindLabel(a)} sx={{ bgcolor: apptKindColor(a), color: '#fff', fontWeight: 600 }} /></TableCell>
-                        <TableCell>{a.sale?.name ?? '—'}{a.coSales.length ? ` +${a.coSales.length}` : ''}</TableCell>
+                        <TableCell>
+                          {/* Appointment.sale is a LOGIN (gallery-appointment.service.ts) */}
+                          <StaffName name={a.sale?.name} userId={a.sale?.id} inline />
+                          {a.coSales.length ? ` +${a.coSales.length}` : ''}
+                        </TableCell>
                         <TableCell><StatusChip s={a.display} /></TableCell>
                         <TableCell align="right" onClick={(e) => e.stopPropagation()}>
                           {canWrite && canArriveNow(a) && (

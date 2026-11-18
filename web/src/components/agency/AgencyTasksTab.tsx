@@ -8,6 +8,7 @@ import { formatDate, formatDateTime } from '../../utils/format';
 import { businessToday } from '../../utils/today';
 import { AgencyTask, taskBuckets } from '../../utils/agencyProfile';
 import LoadError from '../LoadError';
+import StaffName from '../StaffName';
 
 const STATUS_LABEL: Record<string, string> = {
   pending: 'To do', in_progress: 'In progress', waiting: 'Waiting on someone',
@@ -78,7 +79,8 @@ function Group({ title, rows, tone, onOpen }: {
                   </Typography>
                 </TableCell>
                 <TableCell>{STATUS_LABEL[t.status] ?? t.status}</TableCell>
-                <TableCell>{t.assignedTo?.name ?? '—'}</TableCell>
+                {/* Task.assignedTo is an Employee relation - an EMPLOYEE id (task.service selects it). */}
+                <TableCell><StaffName name={t.assignedTo?.name} employeeId={(t.assignedTo as { id?: string } | null | undefined)?.id} /></TableCell>
               </TableRow>
             ))}
           </TableBody>

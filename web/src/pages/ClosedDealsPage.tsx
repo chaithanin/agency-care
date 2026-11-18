@@ -11,6 +11,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
 import PersonChip from '../components/PersonChip';
+import StaffName from '../components/StaffName';
 import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
@@ -358,7 +359,8 @@ export default function ClosedDealsPage() {
                   <TableCell>{r.projectName ?? '—'}</TableCell>
                   <TableCell>{r.room ?? '—'}</TableCell>
                   <TableCell>{r.customerName ?? '—'}</TableCell>
-                  <TableCell>{r.saleName ?? '—'}</TableCell>
+                  {/* Mango's own seller name - no Agency Care id, so name only. */}
+                  <TableCell><StaffName name={r.saleName} /></TableCell>
                   <TableCell align="right">{r.netAmount != null ? fmtMoney(r.netAmount) : '—'}</TableCell>
                   <TableCell>{fmtDate(r.contractDate)}</TableCell>
                   <TableCell>{fmtDate(r.transferDate)}</TableCell>

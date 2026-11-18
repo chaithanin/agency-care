@@ -38,6 +38,11 @@ export const ATTACHABLE = [
   // A marketing material request (2026-11-18): the agency's letter asking for it, and the signed
   // note or photo that proves it was handed over - without which it cannot be marked Delivered.
   'material_request',
+  // An approval request (2026-11-18): the quote, the photo, the paper behind what is being asked.
+  // Between the people on it only - see approvals/approval-request.rules.ts.
+  'approval_request',
+  // A leave request (2026-11-18): the medical certificate behind a sick leave, and the like.
+  'leave_request',
   // NOT help_request: it already has its own uploader with an auth-checked download, and two ways
   // to attach a file to one record is worse than one. What it was missing - WHO attached the file
   // and WHEN (FR-05) - is now stamped on its own attachment entries instead.

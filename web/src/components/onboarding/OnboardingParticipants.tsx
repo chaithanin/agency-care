@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
-  Alert, Autocomplete, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Autocomplete, Avatar, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
 import GroupAddIcon from '@mui/icons-material/GroupAdd';
 import { api, errMsg } from '../../api/client';
 import { OnbParticipant } from './types';
+import { initialsOf } from '../PersonChip';
+import { staffPhotoFor, useStaffPhotos } from '../../hooks/useStaffPhotos';
 
 /**
  * Who else took part in this onboarding (FR13, 2026-10-12).
@@ -34,6 +36,7 @@ export default function OnboardingParticipants({
   canEdit: boolean;
   onSaved: () => void;
 }) {
+  const photos = useStaffPhotos();
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<EmpOption[]>([]);
   const [options, setOptions] = useState<EmpOption[]>([]);
@@ -84,6 +87,10 @@ export default function OnboardingParticipants({
             size="small"
             variant="outlined"
             label={p.employee?.name ?? p.employeeId}
+            /* `employeeId` is the participant's EMPLOYEE id. */
+            avatar={p.employee?.name
+              ? <Avatar src={staffPhotoFor(photos, { employeeId: p.employeeId })} alt="">{initialsOf(p.employee.name)}</Avatar>
+              : undefined}
           />
         ))}
         {canEdit && (

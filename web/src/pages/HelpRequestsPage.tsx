@@ -31,13 +31,14 @@ import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import SearchField, { useTextFilter } from '../components/SearchField';
 import { toast } from '../components/toast';
+import StaffName from '../components/StaffName';
 
-interface HelpEvent { id: string; type: string; message?: string; actorName?: string; createdAt: string }
+interface HelpEvent { id: string; type: string; message?: string; actorId?: string | null; actorName?: string; createdAt: string }
 interface HelpAttachment { path: string; name: string; type?: string | null; size?: number | null }
 interface HelpRequest {
   id: string; requestNo: string; category: string; priority: string; status: string;
   subject: string; description?: string;
-  requesterName?: string; acceptedByName?: string | null; agencyName?: string | null;
+  requesterId?: string; requesterName?: string; acceptedByName?: string | null; agencyName?: string | null;
   slaDueAt?: string | null; createdAt: string; overdue?: boolean;
   attachments?: HelpAttachment[];
   events?: HelpEvent[];
@@ -278,7 +279,7 @@ export default function HelpRequestsPage() {
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
                   <Box sx={{ minWidth: 0 }}>
                     <Typography variant="body2" fontWeight={700} noWrap>{r.subject}</Typography>
-                    <Typography variant="caption" color="text.secondary">{r.requestNo} · {r.requesterName}{r.agencyName ? ` · ${r.agencyName}` : ''}</Typography>
+                    <Typography variant="caption" color="text.secondary">{r.requestNo} · <StaffName name={r.requesterName} userId={r.requesterId} inline variant="caption" size={18} />{r.agencyName ? ` · ${r.agencyName}` : ''}</Typography>
                   </Box>
                   <Chip size="small" color={statusColor(r.priority, 'priority')} label={r.priority} />
                 </Stack>
@@ -309,7 +310,7 @@ export default function HelpRequestsPage() {
                       <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 240 }}>{r.subject}</Typography>
                       {r.overdue && <Chip size="small" color="error" label="SLA overdue" sx={{ height: 16, fontSize: 9 }} />}
                     </TableCell>
-                    <TableCell><Typography variant="caption">{r.requesterName}</Typography></TableCell>
+                    <TableCell><StaffName name={r.requesterName} userId={r.requesterId} variant="caption" size={20} /></TableCell>
                     <TableCell><Typography variant="caption">{r.agencyName ?? '-'}</Typography></TableCell>
                     <TableCell><Typography variant="caption">{label(r.category)}</Typography></TableCell>
                     <TableCell align="center"><Chip size="small" color={statusColor(r.priority, 'priority')} label={r.priority} /></TableCell>
@@ -342,7 +343,7 @@ export default function HelpRequestsPage() {
                 <Chip size="small" color={statusColor(detail.status)} label={label(detail.status)} />
               </Stack>
               <Typography variant="caption" color="text.secondary">
-                {detail.requestNo} · {detail.requesterName}{detail.agencyName ? ` · ${detail.agencyName}` : ''} · {label(detail.category)}
+                {detail.requestNo} · <StaffName name={detail.requesterName} userId={detail.requesterId} inline variant="caption" size={18} />{detail.agencyName ? ` · ${detail.agencyName}` : ''} · {label(detail.category)}
               </Typography>
             </DialogTitle>
             <DialogContent dividers>
@@ -444,7 +445,7 @@ export default function HelpRequestsPage() {
                     </Typography>
                     <Box>
                       <Typography variant="body2">{ev.message || label(ev.type)}</Typography>
-                      {ev.actorName && <Typography variant="caption" color="text.disabled">{ev.actorName}</Typography>}
+                      {ev.actorName && <StaffName name={ev.actorName} userId={ev.actorId} variant="caption" color="text.disabled" size={18} />}
                     </Box>
                   </Stack>
                 ))}

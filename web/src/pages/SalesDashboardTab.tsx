@@ -13,6 +13,7 @@ import { api, errMsg } from '../api/client';
 import { exportCsv } from '../utils/csvExport';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import PersonChip from '../components/PersonChip';
+import StaffName from '../components/StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import DateRangeFilter from '../components/DateRangeFilter';
 import PeriodSnapshot from '../components/PeriodSnapshot';
@@ -798,7 +799,14 @@ export default function SalesDashboardTab() {
                 {(data?.agenciesWithCustomers ?? []).map((a, i) => (
                   <TableRow key={i} hover>
                     <TableCell sx={{ fontWeight: 600 }}>{a.agencyName}</TableCell>
-                    <TableCell align="center">{a.sellerName}</TableCell>
+                    {/* One comma-joined string of every seller on the agency's visits, or "—" — one face each. */}
+                    <TableCell align="center">
+                      <Stack spacing={0.5} alignItems="center">
+                        {a.sellerName.split(',').map((x) => x.trim()).filter((x) => x && x !== '—')
+                          .map((x, j) => <StaffName key={`${x}-${j}`} name={x} />)}
+                        {!a.sellerName.split(',').some((x) => x.trim() && x.trim() !== '—') && '—'}
+                      </Stack>
+                    </TableCell>
                     <TableCell align="center">
                       <Chip label={`${a.customerCount} customers`} size="small" color="primary" variant="outlined" />
                     </TableCell>
@@ -828,7 +836,7 @@ export default function SalesDashboardTab() {
               <TableBody>
                 {(data?.agentsBrought ?? []).map((a, i) => (
                   <TableRow key={i} hover>
-                    <TableCell sx={{ fontWeight: 600 }}>{a.sellerName}</TableCell>
+                    <TableCell><StaffName name={a.sellerName} employeeId={a.sellerId} bold /></TableCell>
                     <TableCell align="center">
                       <Chip label={a.agentCount} size="small" color="info" variant="outlined" />
                     </TableCell>

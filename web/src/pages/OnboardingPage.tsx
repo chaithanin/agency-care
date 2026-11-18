@@ -9,6 +9,7 @@ import { api, errMsg } from '../api/client';
 import { toast } from '../components/toast';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import { TableSkeleton } from '../components/Skeletons';
 import TablePager from '../components/TablePager';
 import { usePagination } from '../hooks/usePagination';
@@ -89,7 +90,8 @@ export default function OnboardingPage() {
                   <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => openDetail(r)}>
                     <TableCell><Typography variant="body2" fontWeight={600}>{r.agencyName}</Typography>
                       <Typography variant="caption" color="text.secondary">{r.agencyCode}</Typography></TableCell>
-                    <TableCell>{r.employeeName || '—'}</TableCell>
+                    {/* The row carries the name only (onboarding.service `list`), so the face is found by name. */}
+                    <TableCell><StaffName name={r.employeeName} /></TableCell>
                     <TableCell>
                       <Stack direction="row" alignItems="center" spacing={1}>
                         <LinearProgress variant="determinate" value={r.pct} color={r.pct === 100 ? 'success' : 'primary'} sx={{ flex: 1, height: 8, borderRadius: 4 }} />
@@ -113,7 +115,7 @@ export default function OnboardingPage() {
         <Box sx={{ p: 2 }}>
           <Stack direction="row" justifyContent="space-between" alignItems="center">
             <Box><Typography variant="h6" fontWeight={800}>{detailAg?.agencyName}</Typography>
-              <Typography variant="caption" color="text.secondary">{detailAg?.agencyCode} · {detailAg?.employeeName}</Typography></Box>
+              <Typography variant="caption" color="text.secondary">{detailAg?.agencyCode} · {detailAg?.employeeName ? <StaffName name={detailAg.employeeName} inline variant="caption" size={16} color="text.secondary" /> : null}</Typography></Box>
             <Tooltip title="Close">
               <IconButton size="small" aria-label="Close" onClick={() => setDetailAg(null)}><CloseIcon /></IconButton>
             </Tooltip>

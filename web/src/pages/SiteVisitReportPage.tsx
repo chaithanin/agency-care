@@ -59,6 +59,7 @@ import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
 import SearchField, { useTextFilter } from '../components/SearchField';
 import PersonChip from '../components/PersonChip';
+import StaffName from '../components/StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
@@ -93,7 +94,7 @@ interface ReportRow {
   communicationType?: string | null;
   communicationPlatform?: string | null;
   communicationPlatformOther?: string | null;
-  conversationLogs?: { id: string; topic?: string; details?: string; result?: string; nextAction?: string; authorName?: string; createdAt: string }[];
+  conversationLogs?: { id: string; topic?: string; details?: string; result?: string; nextAction?: string; authorId?: string; authorName?: string; createdAt: string }[];
   agency: { id: string; code: string; name: string; zone?: string; province?: string; level?: string; type?: string };
   employee: { id: string; code: string; name: string };
   closer?: { id: string; name: string; code: string } | null;
@@ -322,7 +323,7 @@ function VisitDetailDialog({ row, onClose }: { row: ReportRow | null; onClose: (
         <Box>
           <Typography fontWeight={800}>{row.agency.code} — {row.agency.name}</Typography>
           <Typography variant="caption" color="text.secondary">
-            {formatDate(row.planDate)} · {row.employee.name} · <Chip size="small" label={t(STATUS_LABEL_KEY[row.status] ?? row.status)} color={statusColor(row.status, 'plan')} />
+            {formatDate(row.planDate)} · <StaffName name={row.employee.name} employeeId={row.employee.id} inline variant="caption" size={18} /> · <Chip size="small" label={t(STATUS_LABEL_KEY[row.status] ?? row.status)} color={statusColor(row.status, 'plan')} />
           </Typography>
         </Box>
         <IconButton aria-label="Close" onClick={onClose}><Close /></IconButton>
@@ -1251,7 +1252,7 @@ function NoteDialog({ row, onClose }: { row: ReportRow | null; onClose: () => vo
         <Box>
           <Typography fontWeight={700}>Note / Summary</Typography>
           <Typography variant="caption" color="text.secondary">
-            {row.agency.name} · {row.employee.name} · {formatDate(row.planDate)}
+            {row.agency.name} · <StaffName name={row.employee.name} employeeId={row.employee.id} inline variant="caption" size={18} /> · {formatDate(row.planDate)}
           </Typography>
         </Box>
         <IconButton aria-label="Close" onClick={onClose} size="small"><Close /></IconButton>
@@ -1289,7 +1290,7 @@ function NoteDialog({ row, onClose }: { row: ReportRow | null; onClose: () => vo
                 {(row.conversationLogs ?? []).map((c) => (
                   <Paper key={c.id} variant="outlined" sx={{ p: 1 }}>
                     <Typography variant="caption" color="text.secondary">
-                      {c.authorName} · {formatDate(c.createdAt)}
+                      <StaffName name={c.authorName} userId={c.authorId} inline variant="caption" size={18} /> · {formatDate(c.createdAt)}
                     </Typography>
                     {c.topic && <Typography variant="body2" fontWeight={600}>{c.topic}</Typography>}
                     {c.details && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{c.details}</Typography>}

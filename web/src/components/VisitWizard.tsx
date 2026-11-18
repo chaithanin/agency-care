@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, Stepper, Step, StepLabel,
   Stack, TextField, MenuItem, Box, Typography, Chip, Autocomplete, CircularProgress, Alert, InputAdornment, Paper,
@@ -10,6 +10,7 @@ import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import StaffName from './StaffName';
 
 const VISIT_TYPES = ['Office Visit', 'Agency Visit', 'Customer Visit', 'Orientation', 'Training', 'Meeting', 'Site Visit', 'Marketing Visit', 'Collection Visit', 'Other'];
 const RESULTS = ['Interested', 'Not Interested', 'Follow-up needed', 'Booking soon', 'Closed Won', 'No Answer', 'Postponed'];
@@ -158,7 +159,10 @@ export default function VisitWizard({ onClose, onSaved }: { onClose: () => void;
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Typography fontWeight={700} noWrap>{lead.name}</Typography>
                     <Typography variant="caption" color="text.secondary" noWrap>
-                      {[lead.agencyName, lead.phone, lead.ownerName && `Owner: ${lead.ownerName}`].filter(Boolean).join(' · ') || '—'}
+                      {[lead.agencyName, lead.phone].filter(Boolean).join(' · ') || (lead.ownerName ? '' : '—')}
+                      {/* The owner may arrive as several comma-joined names, with no ids — one face each, by name. */}
+                      {lead.ownerName && <>{lead.agencyName || lead.phone ? ' · ' : ''}Owner: {lead.ownerName.split(',').map((n) => n.trim()).filter(Boolean)
+                        .map((n, i) => <Fragment key={`${n}-${i}`}>{i > 0 && ', '}<StaffName name={n} inline variant="caption" size={16} /></Fragment>)}</>}
                     </Typography>
                   </Box>
                   <Button size="small" onClick={() => setLead(null)}>Change</Button>

@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import EmptyState from '../components/EmptyState';
 import { CardSkeleton } from '../components/Skeletons';
 import { formatDate } from '../utils/format';
@@ -307,7 +308,8 @@ export default function IncompleteDealsPage() {
                       key={r.saleId} hover sx={{ cursor: 'pointer' }}
                       onClick={() => nav(`/deals?saleId=${r.saleId}&missing=any`)}
                     >
-                      <TableCell>{r.saleName}</TableCell>
+                      {/* saleId is Booking.saleId - a USER id (deals.service names it from prisma.user). */}
+                      <TableCell>{r.saleName === 'Unknown' ? r.saleName : <StaffName name={r.saleName} userId={r.saleId} />}</TableCell>
                       <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{r.deals}</TableCell>
                       <TableCell align="right">
                         <Tooltip title="The single deal that is short of the most fields">

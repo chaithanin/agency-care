@@ -12,6 +12,7 @@ import { ListSkeleton } from './Skeletons';
 import EmptyState from './EmptyState';
 import LoadError from './LoadError';
 import PersonChip from './PersonChip';
+import StaffName from './StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 
 function StatusChip({ v }: { v: string }) {
@@ -143,7 +144,7 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
                 )}
                 {deleted && (
                   <Typography variant="caption" color="error" display="block" sx={{ mt: 0.5 }}>
-                    Deleted{r.deletedByName ? ` by ${r.deletedByName}` : ''}{r.deleteReason ? ` — ${r.deleteReason}` : ''}
+                    Deleted{r.deletedByName && <> by <StaffName name={r.deletedByName} inline variant="caption" size={18} /></>}{r.deleteReason ? ` — ${r.deleteReason}` : ''}
                   </Typography>
                 )}
               </CardContent>
@@ -172,7 +173,7 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
               </Stack>
               {sel.deletedAt && (
                 <Alert severity="error" sx={{ py: 0.5 }}>
-                  Deleted{sel.deletedByName ? ` by ${sel.deletedByName}` : ''}{sel.deleteReason ? ` — ${sel.deleteReason}` : ''}
+                  Deleted{sel.deletedByName && <> by <StaffName name={sel.deletedByName} inline size={20} /></>}{sel.deleteReason ? ` — ${sel.deleteReason}` : ''}
                 </Alert>
               )}
               <Divider />

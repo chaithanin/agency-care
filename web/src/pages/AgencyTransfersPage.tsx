@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, Paper, Stack, Table, TableBody, TableCell,
+  Alert, Avatar, Box, Button, Chip, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
@@ -12,6 +12,9 @@ import LoadError from '../components/LoadError';
 import ReasonDialog from '../components/ReasonDialog';
 import NewTransferRequestDialog from '../components/NewTransferRequestDialog';
 import { TableSkeleton } from '../components/Skeletons';
+import StaffName from '../components/StaffName';
+import { initialsOf } from '../components/PersonChip';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import TablePager from '../components/TablePager';
 import { usePagination } from '../hooks/usePagination';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
@@ -29,6 +32,19 @@ interface Req {
 }
 
 const fmt = (d?: string | null) => formatDateTime(d);
+
+/**
+ * A from/to seller chip with the seller's face. The payload carries names only (agency-transfer.service
+ * `list`), so the face is looked up by name; "Unassigned" / "—" are not people and get no face.
+ */
+function SellerChip({ name, color, variant }: { name: string; color?: 'primary'; variant?: 'outlined' }) {
+  const photos = useStaffPhotos();
+  const person = name && name !== 'Unassigned' && name !== '—';
+  return (
+    <Chip size="small" variant={variant} color={color} label={name}
+      avatar={person ? <Avatar src={staffPhotoFor(photos, { name })} alt="">{initialsOf(name)}</Avatar> : undefined} />
+  );
+}
 
 /**
  * ขอโอน/ดึง Agency (Pull Agency) — Sales ขอ, Manager อนุมัติ
@@ -148,13 +164,13 @@ export default function AgencyTransfersPage() {
                   </TableCell>
                   <TableCell>
                     <Stack direction="row" spacing={0.5} alignItems="center">
-                      <Chip size="small" variant="outlined" label={r.fromName} />
+                      <SellerChip variant="outlined" name={r.fromName} />
                       <ArrowForwardIcon sx={{ fontSize: 14, color: 'text.secondary' }} />
-                      <Chip size="small" color="primary" label={r.toName} />
+                      <SellerChip color="primary" name={r.toName} />
                     </Stack>
                   </TableCell>
                   <TableCell><Chip size="small" label={r.kind === 'share' ? 'Share' : 'Transfer'} /></TableCell>
-                  <TableCell>{r.requestedByName}</TableCell>
+                  <TableCell><StaffName name={r.requestedByName === '—' ? null : r.requestedByName} /></TableCell>
                   <TableCell sx={{ maxWidth: 200 }}>
                     <Typography variant="caption" sx={{ whiteSpace: 'normal' }}>{r.reason || '—'}</Typography>
                   </TableCell>
@@ -162,7 +178,7 @@ export default function AgencyTransfersPage() {
                     <Chip size="small" color={statusColor(r.status)} label={statusLabel(r.status)} />
                     {r.decidedByName && (
                       <Typography variant="caption" color="text.secondary" display="block">
-                        by {r.decidedByName} · {fmt(r.decidedAt)}
+                        by <StaffName name={r.decidedByName === '—' ? null : r.decidedByName} inline variant="caption" size={16} color="text.secondary" /> · {fmt(r.decidedAt)}
                       </Typography>
                     )}
                   </TableCell>

@@ -18,6 +18,7 @@ import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import TablePager from '../components/TablePager';
 import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
@@ -41,6 +42,8 @@ interface UnitRequest {
   customerName?: string | null; nationality?: string | null; customerInThailand?: boolean | null;
   buyerType?: string | null; agencyName?: string | null; closerId?: string | null;
   requestedByName?: string | null; closerName?: string | null; closerNote?: string | null;
+  /** requestedById / closerId are USER ids (unit-request.service names both from prisma.user). */
+  requestedById?: string | null;
   appointmentAt?: string | null; followUpAt?: string | null; createdAt: string;
 }
 // `/users/options` returns id + name only; the role filter is applied server-side.
@@ -831,8 +834,8 @@ function RequestsPanel({ closers, canManage, currentUserId, onChange }: { closer
                   <TableCell>{r.project} / {r.room}</TableCell>
                   <TableCell><Typography variant="caption">{[r.customerName, r.nationality].filter(Boolean).join(', ') || '—'}{r.customerInThailand === false && ' 🌏'}</Typography></TableCell>
                   <TableCell>{r.agencyName || '—'}</TableCell>
-                  <TableCell>{r.requestedByName || '—'}</TableCell>
-                  <TableCell>{r.closerName || <Chip size="small" label="unassigned" sx={{ height: 18 }} />}</TableCell>
+                  <TableCell><StaffName name={r.requestedByName} userId={r.requestedById} /></TableCell>
+                  <TableCell>{r.closerName ? <StaffName name={r.closerName} userId={r.closerId} /> : <Chip size="small" label="unassigned" sx={{ height: 18 }} />}</TableCell>
                   <TableCell><Chip size="small" color={statusColor(r.status)} label={statusLabel(r.status)} sx={{ height: 20 }} /></TableCell>
                   <TableCell><Typography variant="caption">{r.appointmentAt ? formatDateTime(r.appointmentAt) : '—'}</Typography></TableCell>
                   <TableCell><Button size="small" onClick={() => setManage(r)}>Manage</Button></TableCell>
@@ -877,7 +880,7 @@ function ManageRequestDialog({ req, closers, canManage, currentUserId, onClose, 
         <Stack spacing={0.5} sx={{ mb: 2 }}>
           <Typography variant="body2"><b>Budget:</b> {req.budget || '—'} · <b>Type:</b> {req.wantType || '—'} · <b>Location:</b> {req.location || '—'}</Typography>
           <Typography variant="body2"><b>Customer:</b> {[req.customerName, req.nationality].filter(Boolean).join(', ') || '—'} {req.customerInThailand === false ? '(overseas → video call)' : ''}</Typography>
-          <Typography variant="body2"><b>Buyer:</b> {req.buyerType || '—'} · <b>Sales:</b> {req.requestedByName || '—'}</Typography>
+          <Typography variant="body2"><b>Buyer:</b> {req.buyerType || '—'} · <b>Sales:</b> {req.requestedByName ? <StaffName name={req.requestedByName} userId={req.requestedById} inline size={18} /> : '—'}</Typography>
         </Stack>
 
         {canManage && (

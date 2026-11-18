@@ -19,6 +19,7 @@ import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import StaffName from '../components/StaffName';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { isAboveSales } from '../auth/roleAccess';
@@ -340,8 +341,8 @@ export default function TrainingPage() {
                     <Typography variant="body2" fontWeight={600}>{t.trainingName}</Typography>
                     {t.description && <Typography variant="caption" color="text.secondary">{t.description}</Typography>}
                   </TableCell>
-                  <TableCell><Typography variant="body2">{t.employee?.name}</Typography><Typography variant="caption" color="text.secondary">{t.employee?.code}</Typography></TableCell>
-                  <TableCell><Typography variant="body2">{t.trainerName || empName(t.trainerId) || '—'}</Typography></TableCell>
+                  <TableCell><StaffName name={t.employee?.name} employeeId={t.employee?.id} sub={t.employee?.code} /></TableCell>
+                  <TableCell><StaffName name={t.trainerName || empName(t.trainerId)} employeeId={t.trainerId || undefined} /></TableCell>
                   <TableCell>
                     {(t.participantIds ?? []).length
                       ? <Tooltip title={(t.participantIds ?? []).map(empName).filter(Boolean).join(', ')}><Chip size="small" label={`${(t.participantIds ?? []).length} people`} /></Tooltip>

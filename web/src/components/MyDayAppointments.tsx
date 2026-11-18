@@ -10,6 +10,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 import EmptyState from './EmptyState';
 import LoadError from './LoadError';
+import StaffName from './StaffName';
 import GalleryAppointmentDetail, { GalleryStatusChip } from './GalleryAppointmentDetail';
 import GalleryArrivalDialog from './GalleryArrivalDialog';
 
@@ -79,7 +80,8 @@ export default function MyDayAppointments({ saleId, onArrived }: { saleId?: stri
                       <Chip component="span" size="small" label={apptKindLabel(a)}
                         sx={{ bgcolor: apptKindColor(a), color: '#fff', height: 20, fontSize: 11 }} />
                       <GalleryStatusChip status={a.status} />
-                      {a.sale && <span>{a.sale.name}</span>}
+                      {/* A gallery appointment's `sale` is Appointment.sale — a User. */}
+                      {a.sale && <StaffName name={a.sale.name} userId={a.sale.id} inline size={18} />}
                     </Stack>
                   }
                   secondaryTypographyProps={{ component: 'span' }}

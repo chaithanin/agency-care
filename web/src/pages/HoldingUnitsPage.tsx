@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   Grid, InputAdornment, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow,
@@ -18,6 +18,7 @@ import HoldingFollowUps from '../components/HoldingFollowUps';
 import HoldingRefundPanel from '../components/HoldingRefundPanel';
 import HoldingReports from '../components/HoldingReports';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import StaffName from '../components/StaffName';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import TablePager from '../components/TablePager';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
@@ -49,6 +50,15 @@ const statusColour = (s: string): 'success' | 'warning' | 'error' | 'default' =>
   if (s === 'refund_requested' || s === 'extended') return 'warning';
   return 'default';
 };
+
+/**
+ * A holding's seller / closer / manager, with their face. The ids are EMPLOYEE ids - the server
+ * names them from `prisma.employee` (holding.service `named`). Name when the server resolved one,
+ * the id when it could not (the employee is gone), a dash when the field was never filled.
+ */
+function HoldingPerson({ name, id, bold }: { name?: string | null; id?: string | null; bold?: boolean }) {
+  return name ? <StaffName name={name} employeeId={id} bold={bold} /> : <>{id ?? '—'}</>;
+}
 
 /** The remaining-days chip. 0 is today, which is the one a seller has to act on now. */
 function RemainingChip({ row }: { row: Holding }) {
@@ -271,8 +281,8 @@ export default function HoldingUnitsPage() {
                   {/* Name when the server resolved one, the id when it could not (the employee or
                       agency is gone), a dash when the field was never filled. Falling back to the
                       id keeps a row findable instead of showing an empty cell. */}
-                  <TableCell>{r.sellerName ?? r.sellerId ?? '—'}</TableCell>
-                  <TableCell>{r.closerName ?? r.closerId ?? '—'}</TableCell>
+                  <TableCell><HoldingPerson name={r.sellerName} id={r.sellerId} /></TableCell>
+                  <TableCell><HoldingPerson name={r.closerName} id={r.closerId} /></TableCell>
                   <TableCell>{r.agencyName ?? r.agencyId ?? '—'}</TableCell>
                   <TableCell>{r.agentName ?? '—'}</TableCell>
                   <TableCell align="right">{r.holdingAmount != null ? formatMoney(r.holdingAmount) : '—'}</TableCell>
@@ -287,7 +297,7 @@ export default function HoldingUnitsPage() {
                       label={r.effectiveStatus.replace(/_/g, ' ')} />
                   </TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.refundStatus.replace(/_/g, ' ')}</TableCell>
-                  <TableCell>{r.managerName ?? r.managerId ?? '—'}</TableCell>
+                  <TableCell><HoldingPerson name={r.managerName} id={r.managerId} /></TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(r.updatedAt)}</TableCell>
                 </TableRow>
               ))}
@@ -315,9 +325,9 @@ export default function HoldingUnitsPage() {
                   ['Quotation', open.quotationNo ? `${open.quotationNo} · ${open.quotationAmount != null ? formatMoney(open.quotationAmount) : ''}` : '—'],
                   ['Agency', open.agencyName ?? open.agencyId ?? '—'],
                   ['Agency contact', open.agencyContact ?? '—'],
-                  ['Seller', open.sellerName ?? open.sellerId ?? '—'],
-                  ['Closer', open.closerName ?? open.closerId ?? '—'],
-                  ['Manager', open.managerName ?? open.managerId ?? '—'],
+                  ['Seller', <HoldingPerson name={open.sellerName} id={open.sellerId} bold />],
+                  ['Closer', <HoldingPerson name={open.closerName} id={open.closerId} bold />],
+                  ['Manager', <HoldingPerson name={open.managerName} id={open.managerId} bold />],
                   ['Agent', [open.agentName, open.agentPhone, open.agentEmail].filter(Boolean).join(' · ') || '—'],
                   ['Holding amount', open.holdingAmount != null ? formatMoney(open.holdingAmount) : '—'],
                   ['Paid', open.paidAt ? `${formatDate(open.paidAt)} · ${open.paymentMethod ?? ''} ${open.paymentRef ?? ''}` : '—'],
@@ -325,10 +335,10 @@ export default function HoldingUnitsPage() {
                   ['Period', `${formatDate(open.startDate)} → ${open.lastDay ? formatDate(open.lastDay) : '—'} (${open.holdDays} days)`],
                   ['Custom duration reason', open.durationReason ?? '—'],
                   ['Selling price', open.sellingPrice != null ? formatMoney(open.sellingPrice) : '—'],
-                ] as [string, string][]).map(([k, v]) => (
+                ] as [string, ReactNode][]).map(([k, v]) => (
                   <Grid item xs={12} sm={6} key={k}>
                     <Typography variant="caption" color="text.secondary">{k}</Typography>
-                    <Typography variant="body2" fontWeight={700}>{v}</Typography>
+                    <Typography variant="body2" fontWeight={700} component="div">{v}</Typography>
                   </Grid>
                 ))}
               </Grid>

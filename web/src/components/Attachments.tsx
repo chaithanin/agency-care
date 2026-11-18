@@ -5,6 +5,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { api, errMsg } from '../api/client';
 import { toast } from './toast';
 import { confirmAction } from './confirm';
+import StaffName from './StaffName';
 
 /**
  * Files on a record (owner, 2026-10-02 — stage 2 of management's 137 requests).
@@ -31,13 +32,17 @@ export type AttachEntity =
   // A reusable set of terms — beside `promotion_template`, which is the set of offers.
   | 'promotion_terms_template'
   // A marketing material request: the agency's letter, and the proof it was handed over.
-  | 'material_request';
+  | 'material_request'
+  // An approval request and a leave request (2026-11-18) - see ATTACHABLE on the server.
+  | 'approval_request'
+  | 'leave_request';
 
 interface AttachmentRow {
   id: string;
   name: string;
   contentType?: string | null;
   size: number;
+  uploadedById?: string | null;
   uploadedByName?: string | null;
   createdAt: string;
 }
@@ -137,7 +142,7 @@ export default function Attachments({
                 <Typography variant="body2" component="span">{r.name}</Typography>
               </Link>
               <Typography variant="caption" color="text.disabled">
-                {prettySize(r.size)}{r.uploadedByName ? ` · ${r.uploadedByName}` : ''}
+                {prettySize(r.size)}{r.uploadedByName ? <> · <StaffName name={r.uploadedByName} userId={r.uploadedById} inline variant="caption" color="text.disabled" size={16} /></> : ''}
               </Typography>
               <Box sx={{ flexGrow: 1 }} />
               {!readOnly && (

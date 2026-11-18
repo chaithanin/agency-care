@@ -44,6 +44,7 @@ import { useAuth } from '../auth/AuthContext';
 import { ddmmyy } from '../utils/exportName';
 import EmptyState from '../components/EmptyState';
 import PersonChip from '../components/PersonChip';
+import StaffName from '../components/StaffName';
 import DeltaChip from '../components/DeltaChip';
 import { shiftPeriod, type CompareMode } from '../utils/comparePeriod';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
@@ -460,7 +461,7 @@ function TeamKpiTable({
     )}
 
     <Dialog open={!!drill} onClose={() => setDrill(null)} maxWidth="md" fullWidth>
-      <DialogTitle>{drill?.name} — {drill?.label} ({drillRows.length})</DialogTitle>
+      <DialogTitle><StaffName name={drill?.name} employeeId={drillArgs?.r.employeeId} inline variant="inherit" /> — {drill?.label} ({drillRows.length})</DialogTitle>
       <DialogContent dividers>
         {drillError && !drillLoading ? (
           <LoadError what="these records" error={drillError} compact onRetry={() => drillArgs && openDrill(drillArgs.r, drillArgs.type, drillArgs.label)} />

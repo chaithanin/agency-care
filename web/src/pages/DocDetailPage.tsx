@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Button, Chip, Grid, Divider, Alert, CircularProgress,
@@ -18,6 +18,8 @@ import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import Attachments from '../components/Attachments';
+import StaffName from '../components/StaffName';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 
 // 'pending_review' and 'signing' are not in utils/status.ts yet: review is moving along (like
@@ -66,7 +68,7 @@ interface DocDetail {
     priority?: string; status?: string; plannedTime?: string; actualTime?: string; result?: string;
     kpiName?: string; kpiTarget?: number; kpiActual?: number; activityName?: string; activityDone?: boolean; note?: string }>;
   signatures: Array<{ id: string; signerType: string; signedAt: string; signedBy: { id: string; name: string }; signatureData?: string; revokedAt?: string }>;
-  auditLogs: Array<{ id: string; action: string; detail?: Record<string,unknown>; createdAt: string; actor: { name: string } }>;
+  auditLogs: Array<{ id: string; action: string; detail?: Record<string,unknown>; createdAt: string; actor: { id?: string; name: string } }>;
   versions: Array<{ id: string; version: number; reason?: string; createdAt: string; createdBy: { name: string } }>;
 }
 
@@ -93,6 +95,7 @@ export default function DocDetailPage() {
   const isAdmin = can(user, ADMIN_ROLES);
   const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
 
+  const photos = useStaffPhotos();
   const [doc, setDoc] = useState<DocDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -228,19 +231,21 @@ export default function DocDetailPage() {
           <Paper sx={{ p: 2, mb: 2 }}>
             <Typography variant="subtitle2" fontWeight={700} mb={1}>Employee Information</Typography>
             <Grid container spacing={1}>
-              {[
+              {([
                 ['Code', doc.employee.code],
-                ['Name', doc.employee.name],
+                ['Name', <StaffName name={doc.employee.name} employeeId={doc.employee.id} />],
                 ['Position', doc.employee.position],
                 ['Team', doc.employee.team?.name ?? '—'],
                 ['Zone', doc.employee.zone ?? '—'],
-                ['Supervisor', doc.supervisor?.name ?? '—'],
-                ['Closer', doc.closer?.name ?? '—'],
-                ['Approved By', doc.approvedBy?.name ?? '—'],
-              ].map(([label, val]) => (
+                ['Supervisor', <StaffName name={doc.supervisor?.name} userId={doc.supervisor?.id} />],
+                ['Closer', <StaffName name={doc.closer?.name} userId={doc.closer?.id} />],
+                ['Approved By', <StaffName name={doc.approvedBy?.name} userId={doc.approvedBy?.id} />],
+              ] as [string, ReactNode][]).map(([label, val]) => (
                 <Grid item xs={6} sm={3} key={label}>
                   <Typography variant="caption" color="text.secondary">{label}</Typography>
-                  <Typography variant="body2" fontWeight={500}>{val}</Typography>
+                  {typeof val === 'string' || val == null
+                    ? <Typography variant="body2" fontWeight={500}>{val}</Typography>
+                    : val}
                 </Grid>
               ))}
             </Grid>
@@ -420,7 +425,9 @@ export default function DocDetailPage() {
                   {sig && (
                     <Box mt={1}>
                       {sig.signatureData && <img src={sig.signatureData} alt="signature" style={{ width: '100%', maxHeight: 60, objectFit: 'contain' }} />}
-                      <Typography variant="caption" color="text.secondary" display="block">{sig.signedBy.name} · {formatDate(sig.signedAt)}</Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        <StaffName name={sig.signedBy.name} userId={sig.signedBy.id} inline variant="caption" size={18} /> · {formatDate(sig.signedAt)}
+                      </Typography>
                     </Box>
                   )}
                 </Box>
@@ -457,7 +464,7 @@ export default function DocDetailPage() {
               {doc.auditLogs.map((log, i) => (
                 <Box key={log.id} display="flex" gap={1} mb={1.5} position="relative">
                   <Box sx={{ position: 'relative', zIndex: 1 }}>
-                    <Avatar sx={{ width: 22, height: 22, fontSize: 10, bgcolor: '#4F46E5' }}>{log.actor.name[0]}</Avatar>
+                    <Avatar src={staffPhotoFor(photos, { userId: log.actor.id, name: log.actor.name })} sx={{ width: 22, height: 22, fontSize: 10, bgcolor: '#4F46E5' }}>{log.actor.name[0]}</Avatar>
                     {i < doc.auditLogs.length - 1 && <Box sx={{ position: 'absolute', left: '50%', top: 22, bottom: -6, width: 1, bgcolor: '#E2E8F0', transform: 'translateX(-50%)' }} />}
                   </Box>
                   <Box flex={1}>

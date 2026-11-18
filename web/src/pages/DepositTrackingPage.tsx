@@ -19,6 +19,7 @@ import {
 import { api, errMsg } from '../api/client';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import TablePager from '../components/TablePager';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
@@ -272,7 +273,7 @@ export default function DepositTrackingPage() {
                   </Stack>
                   <Stack spacing={0.5} sx={{ mt: 1 }}>
                     <Typography variant="caption"><b>Contact:</b> {d.lead?.contactPerson ?? '—'}</Typography>
-                    <Typography variant="caption"><b>Sales Rep:</b> {d.lead?.assignedTo?.name ?? '—'}</Typography>
+                    <Typography variant="caption"><b>Sales Rep:</b> {d.lead?.assignedTo ? <StaffName name={d.lead.assignedTo.name} employeeId={d.lead.assignedTo.id} inline variant="caption" size={16} /> : '—'}</Typography>
                     <Typography variant="caption"><b>Deposit:</b> {fmtMoney(d.depositAmount)}</Typography>
                     <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
                       <Typography variant="caption"><b>Risk:</b></Typography>
@@ -322,7 +323,8 @@ export default function DepositTrackingPage() {
                     <TableRow key={d.id} hover>
                       <TableCell>{d.lead?.agencyName ?? '—'}</TableCell>
                       <TableCell>{d.lead?.contactPerson ?? '—'}</TableCell>
-                      <TableCell>{d.lead?.assignedTo?.name ?? '—'}</TableCell>
+                      {/* AgencyLead.assignedTo is an Employee relation - an EMPLOYEE id. */}
+                      <TableCell><StaffName name={d.lead?.assignedTo?.name} employeeId={d.lead?.assignedTo?.id} /></TableCell>
                       <TableCell align="right">{fmtMoney(d.depositAmount)}</TableCell>
                       <TableCell align="center">
                         <Chip size="small" label={statusLabel(d.depositStatus)} color={statusColor(d.depositStatus)} />

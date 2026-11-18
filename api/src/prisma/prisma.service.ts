@@ -650,6 +650,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     )`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "approval_requests_approver_idx" ON "approval_requests"("approver_id", "status")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "approval_requests_requester_idx" ON "approval_requests"("requester_id")`).catch(() => {});
+    // People tagged on a request (2026-11-18). Additive, with a default: rows written before it
+    // read as "nobody tagged", and the previous build ignores the column.
+    await this.$executeRawUnsafe(`ALTER TABLE "approval_requests" ADD COLUMN IF NOT EXISTS "cc_user_ids" TEXT[] NOT NULL DEFAULT '{}'`)
+      .catch((e) => this.logger.warn(`approval_requests.cc_user_ids: ${(e as Error).message}`));
     this.logger.log('ApprovalRequest table ready');
     await this.$executeRawUnsafe(
       `UPDATE "workflow_instances" SET "assignee_ids" = ARRAY["assigned_to_id"]

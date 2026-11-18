@@ -3458,6 +3458,8 @@ model ApprovalRequest {
   category     String? // budget|discount|leave_special|policy_exception|other
   requesterId  String    @map("requester_id") // User id คนขอ
   approverId   String    @map("approver_id") // User id ผู้อนุมัติที่ถูก tag
+  /// People tagged on the request (User ids): told about it and told its outcome; they do not decide.
+  ccUserIds    String[]  @default([]) @map("cc_user_ids")
   status       String    @default("pending") // pending|approved|rejected
   decisionNote String?   @map("decision_note")
   decidedAt    DateTime? @map("decided_at")
