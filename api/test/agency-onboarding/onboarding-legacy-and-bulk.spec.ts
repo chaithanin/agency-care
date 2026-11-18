@@ -362,3 +362,32 @@ describe('every path that gives an agency a seller tells the onboarding', () => 
     });
   });
 });
+
+// ─── a legacy agency whose onboarding a person opened (2026-11-18) ────────────
+
+describe('a bulk assignment reaches an onboarding opened by hand on a legacy agency', () => {
+  it('its empty seat is filled, the same as any other open onboarding', async () => {
+    const w = world({
+      agencies: [{ id: 'old', dataScope: 'legacy', pipelineStage: 'active', assignments: [{ employeeId: 'emp-a' }] }],
+      rows: [{ agencyId: 'old' }],
+    });
+    expect(await w.svc.onSellersAssigned(['old'], 'u-mgr')).toBe(1);
+    expect(w.row('old')).toMatchObject({ employeeId: 'emp-a' });
+    expect(w.tasks.filter((t) => t.onboardingId === 'old')).toHaveLength(4);
+  });
+
+  it('control: a legacy agency with no onboarding is not given one by being assigned', async () => {
+    const w = world({ agencies: [{ id: 'old', dataScope: 'legacy', pipelineStage: 'active', assignments: [{ employeeId: 'emp-a' }] }] });
+    expect(await w.svc.onSellersAssigned(['old'], 'u-mgr')).toBe(0);
+    expect(w.rows).toHaveLength(0);
+    expect(w.tasks).toHaveLength(0);
+  });
+
+  it('control: nor is a legacy agency at a NEW stage - the skip still decides who gets one opened', async () => {
+    // `needsAutoStart` says yes (no onboarding, stage new); `autoStartSkip` says legacy. The
+    // second has the last word about OPENING, and that half of it has not changed.
+    const w = world({ agencies: [{ id: 'old', dataScope: 'legacy', pipelineStage: 'new', assignments: [{ employeeId: 'emp-a' }] }] });
+    await w.svc.onSellersAssigned(['old'], 'u-mgr');
+    expect(w.rows).toHaveLength(0);
+  });
+});

@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  NEW_AGENCY_STAGES, ONBOARDING_AUTO_TASKS, autoStartSkip, autoTaskPlan, autoTaskTitle, dueDay,
+  NEW_AGENCY_STAGES, ONBOARDING_AUTO_TASKS, autoStartSkip, autoTaskPlan, autoTaskTitle, dueDay, skipStillApplies,
   sellerFor,
 } from '../../src/agency-onboarding/onboarding-auto.rules';
 import { AgencyOnboardingService } from '../../src/agency-onboarding/agency-onboarding.service';
@@ -304,5 +304,86 @@ describe('the callers', () => {
   it('choosing the seller by hand on the onboarding keeps its tasks with them too', () => {
     const i = ONB.indexOf('async assignSeller(');
     expect(ONB.slice(i, ONB.indexOf('\n  }', i))).toContain('await this.syncAutoTasks(agencyId);');
+  });
+});
+
+// ─── an onboarding a person opened (2026-11-18) ───────────────────────────────
+
+describe('a reason to skip is a reason not to OPEN one', () => {
+  /**
+   * `legacy` and `awaiting_approval` say the system should not open an onboarding. The same
+   * check ran for onboardings that were already open, so one started by hand on a legacy agency
+   * never had its seat filled when the agency was given a seller. Both open onboardings on
+   * production were in that state the day this was found.
+   */
+  const legacy = (over: Row = {}) => ({
+    id: 'ag1', name: 'Old Friend', approvalStatus: 'active', dataScope: 'legacy', pipelineStage: 'active',
+    addedById: null, assignments: [{ employeeId: 'emp-seller' }], ...over,
+  });
+
+  it('the rule: it stands with no onboarding and with a finished one, not with an open one', () => {
+    expect(skipStillApplies(null)).toBe(true);
+    expect(skipStillApplies(undefined)).toBe(true);
+    expect(skipStillApplies({ completedAt: new Date() })).toBe(true);
+    expect(skipStillApplies({ completedAt: null })).toBe(false);
+    expect(skipStillApplies({})).toBe(false);
+  });
+
+  it('a legacy agency with an OPEN, sellerless onboarding gets its seller and its tasks', async () => {
+    const { svc, state } = make({ agency: legacy(), row: { agencyId: 'ag1', employeeId: null, completedAt: null } });
+    expect(await svc.autoStart('ag1', 'u-mgr')).toEqual({ started: false });
+    expect(state.rowUpdates).toEqual([{ employeeId: 'emp-seller' }]);
+    expect(state.createdTasks).toHaveLength(4);
+    expect(state.createdRows).toHaveLength(0);
+  });
+
+  it('control: the same legacy agency with NO onboarding is still left alone', async () => {
+    const { svc, state } = make({ agency: legacy() });
+    expect(await svc.autoStart('ag1')).toEqual({ started: false, reason: 'legacy' });
+    expect(state.createdRows).toHaveLength(0);
+    expect(state.rowUpdates).toHaveLength(0);
+    expect(state.createdTasks).toHaveLength(0);
+  });
+
+  it('and with a FINISHED one, nothing is written and the reason is still given', async () => {
+    const { svc, state } = make({ agency: legacy(), row: { agencyId: 'ag1', employeeId: null, completedAt: new Date() } });
+    expect(await svc.autoStart('ag1')).toEqual({ started: false, reason: 'legacy' });
+    expect(state.rowUpdates).toHaveLength(0);
+    expect(state.createdTasks).toHaveLength(0);
+  });
+
+  it('a seller chosen by hand on it is not replaced', async () => {
+    const tasks = [{ id: 't1', status: 'pending', assignedToId: 'emp-chosen', onboardingId: 'ag1' }];
+    const { svc, state } = make({ agency: legacy(), row: { agencyId: 'ag1', employeeId: 'emp-chosen', completedAt: null }, tasks });
+    await svc.autoStart('ag1');
+    expect(state.rowUpdates).toHaveLength(0);
+    expect(state.moved).toHaveLength(0);
+  });
+
+  it('with no seller anywhere the seat stays empty - there is nobody to put in it', async () => {
+    // What is true of the two on production: no active assignment, and nobody recorded as
+    // having added the agency. They wait for a person, as before.
+    const { svc, state } = make({ agency: legacy({ assignments: [] }), row: { agencyId: 'ag1', employeeId: null, completedAt: null } });
+    await svc.autoStart('ag1');
+    expect(state.rowUpdates).toHaveLength(0);
+    expect(state.createdTasks).toHaveLength(0);
+  });
+
+  it('the same for an agency still awaiting approval whose onboarding somebody opened', async () => {
+    const draft = { id: 'ag1', name: 'D', approvalStatus: 'pending_approval', dataScope: 'operational', pipelineStage: 'new', addedById: null, assignments: [{ employeeId: 'emp-seller' }] };
+    const open = make({ agency: draft, row: { agencyId: 'ag1', employeeId: null, completedAt: null } });
+    await open.svc.autoStart('ag1');
+    expect(open.state.rowUpdates).toEqual([{ employeeId: 'emp-seller' }]);
+
+    const none = make({ agency: draft });
+    expect(await none.svc.autoStart('ag1')).toEqual({ started: false, reason: 'awaiting_approval' });
+    expect(none.state.createdRows).toHaveLength(0);
+  });
+
+  it('reached through "a seller was assigned" - the way it happens in the app', async () => {
+    const { svc, state } = make({ agency: legacy(), row: { agencyId: 'ag1', employeeId: null, completedAt: null } });
+    await svc.onSellerAssigned('ag1', 'u-mgr');
+    expect(state.rowUpdates).toEqual([{ employeeId: 'emp-seller' }]);
+    expect(state.createdTasks).toHaveLength(4);
   });
 });

@@ -5,7 +5,7 @@ import { AuditService, AuditActionType } from '../audit/audit.service';
 import { bangkokToday, parseDayUTC } from '../common/day-range';
 import {
   NEW_AGENCY_STAGES, ONBOARDING_AUTO_TASKS, autoStartSkip, autoTaskPlan, autoTaskTitle, autoTaskWhere, dueDay,
-  needsAutoStart, sellerFor, unlinkedAutoTaskIds,
+  needsAutoStart, sellerFor, skipStillApplies, unlinkedAutoTaskIds,
 } from './onboarding-auto.rules';
 import {
   AGREEMENT_STAGES, AgreementStage, BANK_ACCOUNT_TYPES, CHECKLIST_ITEMS, CHECKLIST_KEYS,
@@ -421,12 +421,13 @@ export class AgencyOnboardingService {
       },
     });
     if (!agency) return { started: false, reason: 'not_found' };
+    const existing = await this.prisma.agencyOnboardingPhase.findUnique({ where: { agencyId } });
+    // A reason not to OPEN an onboarding says nothing about one a person already opened.
     const skip = autoStartSkip(agency);
-    if (skip) return { started: false, reason: skip };
+    if (skip && skipStillApplies(existing)) return { started: false, reason: skip };
 
     const system: OnboardingActor = { userId: byUserId ?? '', role: 'system_admin' };
     const seller = sellerFor(agency, agency.assignments.map((x) => x.employeeId));
-    const existing = await this.prisma.agencyOnboardingPhase.findUnique({ where: { agencyId } });
 
     if (!existing) {
       await this.prisma.agencyOnboardingPhase.create({
