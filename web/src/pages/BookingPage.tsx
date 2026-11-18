@@ -106,6 +106,12 @@ export default function BookingPage() {
     if (!unitProject) { setAvailUnits([]); return; }
     api.get<Unit[]>('/bookings/units', { params: { project: unitProject, status: 'available' } }).then((r) => setAvailUnits(r.data)).catch(() => {});
   }, [unitProject]);
+  // After a save is refused because the unit was taken: the list on screen was read when the
+  // project was chosen, and is now known to be out of date.
+  const refreshAvailUnits = () => {
+    if (!unitProject) return;
+    api.get<Unit[]>('/bookings/units', { params: { project: unitProject, status: 'available' } }).then((r) => setAvailUnits(r.data)).catch(() => {});
+  };
   const pickUnit = (u: Unit | null) => {
     if (!u) { setForm((f) => ({ ...f, unitId: '' })); return; }
     setForm((f) => ({ ...f, unitId: u.id, projectName: u.project, building: u.building ?? '', floor: u.floor ?? '', unit: u.room, roomType: u.roomType ?? '', sellingPrice: u.priceFQ != null ? String(u.priceFQ) : (u.priceTC != null ? String(u.priceTC) : f.sellingPrice) }));
@@ -174,7 +180,10 @@ export default function BookingPage() {
       }
       if (!editId) draft.clear();
       setOpen(false); setEditId(null); setForm({ ...emptyForm }); load();
-    } catch (e) { setFormErr(errMsg(e)); } finally { setSaving(false); }
+    } catch (e) {
+      setFormErr(errMsg(e));
+      if (!editId && form.unitId) refreshAvailUnits();
+    } finally { setSaving(false); }
   };
   const openNew = () => {
     setFormErr(''); setFieldErr({}); setEditId(null); setForm({ ...emptyForm }); setBaseForm({ ...emptyForm });

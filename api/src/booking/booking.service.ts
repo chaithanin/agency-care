@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   QUOTA_BASIS, provenanceOf, quotaTotals, rollUpQuota,
@@ -14,7 +14,8 @@ import { CommissionSettingsService } from '../commission/commission-settings.ser
 import { parseDayUTC } from '../common/day-range';
 import { UnitHoldService } from '../deals/unit-hold.service';
 import {
-  AVAILABLE_STATUS, cancelReleaseWhere, feedStatusOf, feedUnitWrite, manualEditClearsLink,
+  AVAILABLE_STATUS, BOOKED_STATUS, UNIT_JUST_TAKEN, cancelReleaseWhere, feedStatusOf, feedUnitWrite, freeUnitWhere,
+  manualEditClearsLink, newBookingUnitRefusal,
 } from '../deals/unit-link.rules';
 
 // ลำดับ workflow: reserve → booking → deposit → contract → transfer → completed
@@ -141,47 +142,65 @@ export class BookingService {
   }
 
   async create(user: RequestUser, body: Record<string, unknown>) {
+    // A unit from the master list is asked about BEFORE anything is written, so a refusal
+    // leaves no booking behind and uses no booking number. See `newBookingUnitRefusal`.
+    const unitId = typeof body.unitId === 'string' ? body.unitId.trim() : '';
+    if (unitId) {
+      const unit = await this.prisma.unit.findUnique({
+        where: { id: unitId }, select: { id: true, status: true, bookingId: true },
+      });
+      const refusal = newBookingUnitRefusal(unit);
+      if (refusal) throw new BadRequestException(refusal);
+    }
     const bookingNo = await this.genBookingNo();
     const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
     // Commission PR 2: fill in the agency's rate (a rate sent with the booking wins)
     const prefill = (await this.rates?.prefillForAgency((body.agencyId as string) || null).catch(() => null)) ?? null;
-    const b = await this.prisma.booking.create({
-      data: {
-        bookingNo,
-        commissionPct: num(body.commissionPct) ?? prefill?.ratePct ?? null,
-        commissionPctPrefill: prefill?.ratePct ?? null,
-        commissionPctPrefillSource: prefill?.source ?? null,
-        // a booking is a Reservation: it lands on the merged stage carrying that sub status,
-        // so it still appears on the board and still counts as Reservation in every report
-        status: (body.status as string) || MERGED_STAGE,
-        funnelStage: (body.status as string) || MERGED_STAGE,
-        subStatus: body.status ? null : 'reservation',
-        agencyId: (body.agencyId as string) || null,
-        projectId: (body.projectId as string) || null,
-        projectName: (body.projectName as string) || null,
-        building: (body.building as string) || null,
-        floor: (body.floor as string) || null,
-        unit: (body.unit as string) || null,
-        roomType: (body.roomType as string) || null,
-        sellingPrice: num(body.sellingPrice),
-        discount: num(body.discount),
-        promotion: (body.promotion as string) || null,
-        customerName: (body.customerName as string) || null,
-        agentName: (body.agentName as string) || null, // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
-        saleId: (body.saleId as string) || user.id,
-        bookingFee: num(body.bookingFee),
-        deposit: num(body.deposit),
-        paymentMethod: (body.paymentMethod as string) || null,
-        bookingDate: body.bookingDate ? new Date(body.bookingDate as string) : null,
-        expireDate: body.expireDate ? new Date(body.expireDate as string) : null,
-        note: (body.note as string) || null,
-        createdById: user.id,
-      },
+    // The booking and the unit it takes are written together or not at all. The unit is taken
+    // only if it is STILL free: the check above read it a moment ago, and a moment is long enough
+    // for another booking to be saved. A write that changes no row means exactly that.
+    const b = await this.prisma.$transaction(async (tx) => {
+      const made = await tx.booking.create({
+        data: {
+          bookingNo,
+          commissionPct: num(body.commissionPct) ?? prefill?.ratePct ?? null,
+          commissionPctPrefill: prefill?.ratePct ?? null,
+          commissionPctPrefillSource: prefill?.source ?? null,
+          // a booking is a Reservation: it lands on the merged stage carrying that sub status,
+          // so it still appears on the board and still counts as Reservation in every report
+          status: (body.status as string) || MERGED_STAGE,
+          funnelStage: (body.status as string) || MERGED_STAGE,
+          subStatus: body.status ? null : 'reservation',
+          agencyId: (body.agencyId as string) || null,
+          projectId: (body.projectId as string) || null,
+          projectName: (body.projectName as string) || null,
+          building: (body.building as string) || null,
+          floor: (body.floor as string) || null,
+          unit: (body.unit as string) || null,
+          roomType: (body.roomType as string) || null,
+          sellingPrice: num(body.sellingPrice),
+          discount: num(body.discount),
+          promotion: (body.promotion as string) || null,
+          customerName: (body.customerName as string) || null,
+          agentName: (body.agentName as string) || null, // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
+          saleId: (body.saleId as string) || user.id,
+          bookingFee: num(body.bookingFee),
+          deposit: num(body.deposit),
+          paymentMethod: (body.paymentMethod as string) || null,
+          bookingDate: body.bookingDate ? new Date(body.bookingDate as string) : null,
+          expireDate: body.expireDate ? new Date(body.expireDate as string) : null,
+          note: (body.note as string) || null,
+          createdById: user.id,
+        },
+      });
+      if (unitId) {
+        const took = await tx.unit.updateMany({
+          where: freeUnitWhere(unitId), data: { status: BOOKED_STATUS, bookingId: made.id },
+        });
+        if (took.count !== 1) throw new ConflictException(UNIT_JUST_TAKEN);
+      }
+      return made;
     });
-    // ผูก + มาร์คห้องเป็น booked (ถ้าเลือกห้องจาก master)
-    if (body.unitId) {
-      await this.prisma.unit.update({ where: { id: body.unitId as string }, data: { status: 'booked', bookingId: b.id } }).catch(() => {});
-    }
     await this.audit.log(user.id, 'create', 'booking', b.id, {
       after: { agency: b.agencyId, project: b.projectId ?? b.projectName, stage: b.status },
     });
