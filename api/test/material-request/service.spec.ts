@@ -814,3 +814,38 @@ describe('what counts as delivery proof', () => {
     expect((await w.svc.get(MGR, 'r1')).proofCount).toBe(0);
   });
 });
+
+// ─── only stock at a location in use can be promised (review of 2026-11-18, finding 6) ─
+
+describe('stock at an archived location', () => {
+  const archived = () => ({ id: 'b9', itemId: 'i1', locationId: 'loc-closed', qty: 100 });
+  const ask = (qty: number) => stored({ id: 'r1', stage: 'pending', items: [{ itemId: 'i1', code: 'BRO-A', name: 'Brochure A', unit: 'pcs', qty }] });
+
+  it('is not counted as free when approving - it cannot be delivered from', async () => {
+    // 310 at active locations + 100 archived. 311 is more than can actually be handed over.
+    const w = world({ requests: [ask(311)], balances: [{ id: 'b1', itemId: 'i1', locationId: 'loc-main', qty: 300 }, { id: 'b3', itemId: 'i1', locationId: 'loc-show', qty: 10 }, archived()] });
+    await expect(w.svc.approve(MGR, 'r1')).rejects.toThrow(/311 asked, 310 free \(310 in stock\)/);
+    // control: what the active locations hold can be approved
+    const ok = world({ requests: [ask(310)], balances: [{ id: 'b1', itemId: 'i1', locationId: 'loc-main', qty: 300 }, { id: 'b3', itemId: 'i1', locationId: 'loc-show', qty: 10 }, archived()] });
+    await expect(ok.svc.approve(MGR, 'r1')).resolves.toMatchObject({ stage: 'approved' });
+  });
+
+  it('nor when spending - an issue at an active location is checked against active stock only', async () => {
+    // 310 active, 300 promised: 10 free. The 100 archived does not make 11 possible.
+    const w = world({ requests: [stored({ id: 'r2', requestNo: 'MR-r2', stage: 'approved', items: [{ itemId: 'i1', code: null, name: 'Brochure A', unit: 'pcs', qty: 300 }] })],
+      balances: [{ id: 'b1', itemId: 'i1', locationId: 'loc-main', qty: 300 }, { id: 'b3', itemId: 'i1', locationId: 'loc-show', qty: 10 }, archived()] });
+    await expect(w.inventory.post(SUP, { itemId: 'i1', locationId: 'loc-main', type: 'issue', qty: 11 })).rejects.toThrow(/Only 10 Brochure A free/);
+    await expect(w.inventory.post(SUP, { itemId: 'i1', locationId: 'loc-main', type: 'issue', qty: 10 })).resolves.toMatchObject({ balanceAfter: 290 });
+  });
+
+  it('taking stock OUT of an archived location takes nothing promised, and is not refused for it', async () => {
+    const w = world({ requests: [stored({ id: 'r2', requestNo: 'MR-r2', stage: 'approved', items: [{ itemId: 'i1', code: null, name: 'Brochure A', unit: 'pcs', qty: 310 }] })],
+      balances: [{ id: 'b1', itemId: 'i1', locationId: 'loc-main', qty: 300 }, { id: 'b3', itemId: 'i1', locationId: 'loc-show', qty: 10 }, archived()] });
+    await expect(w.inventory.post(SUP, { itemId: 'i1', locationId: 'loc-closed', type: 'issue', qty: 50 })).resolves.toMatchObject({ balanceAfter: 50 });
+  });
+
+  it('the request page shows active stock only', async () => {
+    const w = world({ requests: [ask(1)], balances: [{ id: 'b1', itemId: 'i1', locationId: 'loc-main', qty: 300 }, archived()] });
+    expect((await w.svc.get(MGR, 'r1')).availability![0]).toMatchObject({ inStock: 300 });
+  });
+});

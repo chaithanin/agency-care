@@ -313,8 +313,13 @@ export class InventoryService {
       .map((r) => ({ requestNo: r.requestNo, qty: storedItems(r.items).filter((i) => i.itemId === dto.itemId).reduce((n, i) => n + i.qty, 0) }))
       .filter((h) => h.qty > 0);
     if (!held.length) return;
+    // Promises are made against stock at ACTIVE locations (an archived one cannot be delivered
+    // from). So stock taken out of an archived location takes nothing promised, and is not
+    // asked; and the free figure is counted over active locations only.
+    const active = (await tx.stockLocation.findMany({ where: { isActive: true }, select: { id: true } })).map((l) => l.id);
+    if (!active.includes(dto.locationId)) return;
     const [agg, item] = await Promise.all([
-      tx.stockBalance.aggregate({ where: { itemId: dto.itemId }, _sum: { qty: true } }),
+      tx.stockBalance.aggregate({ where: { itemId: dto.itemId, locationId: { in: active } }, _sum: { qty: true } }),
       tx.posmItem.findUnique({ where: { id: dto.itemId }, select: { name: true } }),
     ]);
     const breach = promiseBreach(item?.name ?? 'of this item', Math.abs(dto.qty), agg._sum.qty ?? 0, held);

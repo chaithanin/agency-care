@@ -37,25 +37,27 @@ export class PosmService {
     user: RequestUser,
     itemId: string,
     legs: IssueLeg[],
-    type: 'issue' | 'receive',
+    type: 'issue' | 'receive' | 'adjustment',
     ref: { refType: string; refId?: string; note?: string },
   ) {
     const actor = await this.ledger.actorOf(user);
-    for (const leg of legs) {
-      await this.ledger.post(
-        actor,
-        {
+    // One transaction for every leg. A handout split across two locations used to be two
+    // separate commits, so a refusal on the second (stock promised to an approved material
+    // request, #359) left the first deducted against a handout that was then deleted.
+    await this.ledger.postTogether(actor, async (_tx, post) => {
+      for (const leg of legs) {
+        await post({
           itemId,
           locationId: leg.locationId,
           type,
-          qty: leg.qty,
+          // a correction is signed: the plan gives how much to take from each location
+          qty: type === 'adjustment' ? -leg.qty : leg.qty,
           note: ref.note,
           refType: ref.refType,
           refId: ref.refId,
-        },
-        { skipPermission: true },
-      );
-    }
+        });
+      }
+    }, { skipPermission: true });
   }
 
   // ---- master items ----
@@ -84,7 +86,10 @@ export class PosmService {
     if (viaLedger) {
       const plan = planAdjustment(locations, balances, delta, { itemLabel: item.name, unit: item.unit });
       if (!plan.ok) throw new BadRequestException(plan.error);
-      await this.postLegs(user, id, plan.legs, delta > 0 ? 'receive' : 'issue', {
+      // A write-down is a CORRECTION of the count, not stock leaving: it is posted as an
+      // adjustment, which promised stock does not block. It was posted as an issue, which since
+      // #359 refused a count correction whenever an approved request held the item.
+      await this.postLegs(user, id, plan.legs, delta > 0 ? 'receive' : 'adjustment', {
         refType: 'posm_adjust',
         note: 'Stock correction from the media list',
       });
