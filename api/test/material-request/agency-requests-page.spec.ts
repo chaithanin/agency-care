@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  KIND_LABEL, LIST_CAP, REQUEST_TABS, deliverProblem, isOpenRequest, linesToItems, materialFormProblem, materialStageTone,
+  KIND_LABEL, LIST_CAP, REQUEST_TABS, approvalProblem, deliverProblem, isOpenRequest, itemOptionLabel, linesToItems, materialFormProblem, materialStageTone,
   mergeRequests, monitorLine, pathForRequest, pathForTab, tabForPath,
 } from '../../../web/src/utils/agencyRequests';
 import { MATERIAL_STAGES, proofRefusal } from '../../src/material-request/material-request.rules';
@@ -262,5 +262,35 @@ describe('the pages', () => {
 
   it('the shared files component knows the new kind of record', () => {
     expect(WEB('components', 'Attachments.tsx')).toContain("| 'material_request'");
+  });
+});
+
+// ─── stock that is already promised (2026-11-18) ──────────────────────────────
+
+describe('what is free to ask for', () => {
+  it('the item picker shows free stock, and says how much is promised', () => {
+    expect(itemOptionLabel({ name: 'Brochure A', code: 'BRO-A', unit: 'pcs', stockQty: 300, promisedQty: 250, freeQty: 50 })).toBe('Brochure A (BRO-A) · 50 pcs free, 250 promised');
+    expect(itemOptionLabel({ name: 'Tote bag', code: 'BAG', unit: 'pcs', stockQty: 50, promisedQty: 0, freeQty: 50 })).toBe('Tote bag (BAG) · 50 pcs free');
+  });
+
+  it('against an older server that sends no free figure, it falls back to the stock', () => {
+    expect(itemOptionLabel({ name: 'Pen', stockQty: 12 })).toBe('Pen · 12 free');
+  });
+
+  it('Approve waits while a line is short, and says what would change it', () => {
+    expect(approvalProblem([{ short: false }, { short: false }])).toBe('');
+    expect(approvalProblem(null)).toBe('');
+    expect(approvalProblem(undefined)).toBe('');
+    expect(approvalProblem([{ short: true }, { short: false }])).toBe('Not enough free stock for 1 item. Receive stock, lower the quantity, or deliver or cancel another approved request first.');
+    expect(approvalProblem([{ short: true }, { short: true }])).toMatch(/^Not enough free stock for 2 items\./);
+  });
+
+  it('the request page shows the free column, the reason, and holds the button', () => {
+    const panel = readFileSync(join(__dirname, '../../../web/src/pages/MaterialRequestsPanel.tsx'), 'utf8');
+    expect(panel).toContain('<MenuItem key={it.id} value={it.id}>{itemOptionLabel(it)}</MenuItem>');
+    expect(panel).toContain('{freeOf.size > 0 && <TableCell align="right">Free stock</TableCell>}');
+    expect(panel).toContain("const cannotApprove = req.can.approve ? approvalProblem(req.availability) : '';");
+    expect(panel).toContain('disabled={busy || !!cannotApprove}');
+    expect(panel).toContain('{cannotApprove && <Alert severity="warning"');
   });
 });

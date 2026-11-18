@@ -1,8 +1,8 @@
 import {
   MATERIAL_STAGES, MATERIAL_STAGE_LABEL, MAX_ITEMS, MAX_QTY, MaterialAction,
   actionRefusal, allowedActions, canFulfil, canSeeMaterialRequest, canTouchMaterialFiles, cleanFields, cleanItems,
-  isMaterialManager, isMaterialStage, itemsSummary, materialRequestNo, proofRefusal, seesAllMaterialRequests,
-  shortageMessage, shortages, storedItems, withTrail,
+  ASKING_STAGES, freeStockLines, isMaterialManager, isMaterialStage, itemsSummary, materialRequestNo, promisedByItem, proofRefusal,
+  reservationMessage, seesAllMaterialRequests, shortageMessage, shortages, storedItems, withTrail,
 } from '../../src/material-request/material-request.rules';
 import { createdBy } from '../../src/common/created-by';
 import { ownsAdRequest } from '../../src/advertising/advertising-access';
@@ -304,5 +304,55 @@ describe('the trail', () => {
   it('starts from nothing when there is nothing', () => {
     expect(withTrail(null, entry)).toEqual([entry]);
     expect(withTrail('x', entry)).toEqual([entry]);
+  });
+});
+
+// ─── stock that is already promised (2026-11-18) ──────────────────────────────
+
+describe('an approval promises stock', () => {
+  /**
+   * Stock was checked once, at delivery. Two requests for the last box could both be approved,
+   * and the second agency was told yes and handed nothing. A reservation is "an approved request
+   * not yet delivered", read back from the requests - nothing is stored for it.
+   */
+  const line = (itemId: string, name: string, qty: number) => ({ itemId, code: null, name, unit: 'pcs', qty });
+  const items = [line('i1', 'Brochure A', 100), line('i2', 'Tote bag', 20)];
+
+  it('what is promised is the sum over approved requests, item by item', () => {
+    expect(promisedByItem([
+      { items: [line('i1', 'Brochure A', 250), line('i2', 'Tote bag', 5)] },
+      { items: [line('i1', 'Brochure A', 30)] },
+    ])).toEqual({ i1: 280, i2: 5 });
+    expect(promisedByItem([])).toEqual({});
+    // a row whose items cannot be read promises nothing, rather than breaking every approval
+    expect(promisedByItem([{ items: null }, { items: 'x' }])).toEqual({});
+  });
+
+  it('free is what is in stock less what is promised', () => {
+    expect(freeStockLines(items, { i1: 300, i2: 50 }, { i1: 250 })).toEqual([
+      { itemId: 'i1', name: 'Brochure A', unit: 'pcs', asked: 100, inStock: 300, promised: 250, free: 50, short: true },
+      { itemId: 'i2', name: 'Tote bag', unit: 'pcs', asked: 20, inStock: 50, promised: 0, free: 50, short: false },
+    ]);
+  });
+
+  it('exactly enough free is enough', () => {
+    expect(freeStockLines(items.slice(0, 1), { i1: 350 }, { i1: 250 })[0]).toMatchObject({ free: 100, short: false });
+    expect(freeStockLines(items.slice(0, 1), { i1: 349 }, { i1: 250 })[0]).toMatchObject({ free: 99, short: true });
+  });
+
+  it('more promised than there is leaves nothing free - never a negative number on the screen', () => {
+    expect(freeStockLines(items.slice(0, 1), { i1: 40 }, { i1: 90 })[0]).toMatchObject({ inStock: 40, promised: 90, free: 0, short: true });
+    expect(freeStockLines(items.slice(0, 1), {}, {})[0]).toMatchObject({ inStock: 0, promised: 0, free: 0, short: true });
+  });
+
+  it('the refusal names every short line with the numbers that make it short', () => {
+    const lines = freeStockLines([...items, line('i3', 'Pen', 10)], { i1: 300, i2: 50, i3: 4 }, { i1: 250 });
+    expect(reservationMessage(lines)).toBe(
+      'Not enough free stock to approve: Brochure A - 100 asked, 50 free (300 in stock, 250 promised to other approved requests); Pen - 10 asked, 4 free (4 in stock)',
+    );
+  });
+
+  it('a request is shown what is free only while it is still asking', () => {
+    expect(ASKING_STAGES).toEqual(['draft', 'pending', 'rejected']);
   });
 });

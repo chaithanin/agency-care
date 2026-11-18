@@ -295,6 +295,62 @@ export function proofRefusal(fileCount: number): string | null {
   return fileCount >= 1 ? null : 'Attach the delivery proof to the request first - a signed note or a photo';
 }
 
+// ─── stock that is already promised ───────────────────────────────────────────
+//
+// An approval is a promise of stock, and the first version did not count its promises: stock
+// was checked once, at the moment of delivery, at one location. Two requests for the last box
+// could both be approved, and the second agency was told yes and then handed nothing.
+//
+// Approval now RESERVES. Nothing is written for it - a reservation is simply "an approved
+// request that has not been delivered", read back from the requests themselves - so it cannot
+// drift from them: cancelling an approved request releases what it held, and delivering it
+// turns the promise into the deduction, both without a second number to keep in step.
+//
+// It is counted across ALL locations, because the location is only chosen at delivery.
+
+/** How much of each item is promised to approved requests that have not been delivered yet. */
+export function promisedByItem(approved: { items: unknown }[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of approved) for (const i of storedItems(r.items)) out[i.itemId] = (out[i.itemId] ?? 0) + i.qty;
+  return out;
+}
+
+export interface FreeStockLine {
+  itemId: string;
+  name: string;
+  unit: string | null;
+  asked: number;
+  /** On hand, every location together. */
+  inStock: number;
+  /** Promised to OTHER approved requests. */
+  promised: number;
+  /** What this request could still be given: in stock less what is promised, never below zero. */
+  free: number;
+  short: boolean;
+}
+
+/** For each line of a request: what is asked against what is still free to promise. */
+export function freeStockLines(
+  items: RequestItem[], inStock: Record<string, number>, promised: Record<string, number>,
+): FreeStockLine[] {
+  return items.map((i) => {
+    const stock = Math.max(0, inStock[i.itemId] ?? 0);
+    const held = Math.max(0, promised[i.itemId] ?? 0);
+    const free = Math.max(0, stock - held);
+    return { itemId: i.itemId, name: i.name, unit: i.unit, asked: i.qty, inStock: stock, promised: held, free, short: free < i.qty };
+  });
+}
+
+/** Why a request cannot be approved yet - every short line, with the numbers that make it short. */
+export function reservationMessage(lines: FreeStockLine[]): string {
+  const short = lines.filter((l) => l.short).map((l) =>
+    `${l.name} - ${l.asked} asked, ${l.free} free (${l.inStock} in stock${l.promised ? `, ${l.promised} promised to other approved requests` : ''})`);
+  return `Not enough free stock to approve: ${short.join('; ')}`;
+}
+
+/** The stages at which a request is still asking, and so is shown what is free. */
+export const ASKING_STAGES: readonly string[] = ['draft', 'pending', 'rejected'];
+
 export interface TrailEntry {
   action: 'submit' | 'approve' | 'reject' | 'deliver' | 'cancel';
   byId: string;

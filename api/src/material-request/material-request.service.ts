@@ -7,16 +7,19 @@ import { InventoryService } from '../inventory/inventory.service';
 import { SUPPORT_POSITIONS } from '../inventory/inventory.permissions';
 import { bangkokToday } from '../common/day-range';
 import {
-  MATERIAL_REQUEST_ENTITY, MATERIAL_STAGE_LABEL, MaterialAction, MaterialActor, RequestItem,
-  actionRefusal, allowedActions, canSeeMaterialRequest, cleanFields, cleanItems, isMaterialStage,
-  itemsSummary, materialRequestNo, proofRefusal, seesAllMaterialRequests, shortageMessage, shortages,
-  storedItems, withTrail,
+  ASKING_STAGES, FreeStockLine, MATERIAL_REQUEST_ENTITY, MATERIAL_STAGE_LABEL, MaterialAction, MaterialActor, RequestItem,
+  actionRefusal, allowedActions, canSeeMaterialRequest, cleanFields, cleanItems, freeStockLines, isMaterialStage,
+  itemsSummary, materialRequestNo, promisedByItem, proofRefusal, reservationMessage, seesAllMaterialRequests,
+  shortageMessage, shortages, storedItems, withTrail,
 } from './material-request.rules';
 
 /** The switch every notification from here is sent under (notification-gate/registry.ts). */
 export const MATERIAL_NOTIFY_KEY = 'material_request_updates';
 
 const MANAGER_ROLES = ['manager', 'super_admin', 'admin'];
+
+/** The slice of the database client the free-stock reading needs - the client itself, or a transaction. */
+type StockReader = Pick<PrismaService, 'stockBalance' | 'materialRequest'>;
 
 /**
  * Marketing Material Requests. The rules are in material-request.rules.ts; this is the reading
@@ -59,8 +62,15 @@ export class MaterialRequestService {
         select: { id: true, name: true, type: true, isDefault: true },
       }),
     ]);
+    // What is already promised to approved requests, so the form shows what can still be asked
+    // for rather than what is merely on the shelf.
+    const promised = promisedByItem(await this.prisma.materialRequest.findMany({ where: { stage: 'approved' }, select: { items: true } }));
     return {
-      items, locations,
+      items: items.map((i) => {
+        const held = promised[i.id] ?? 0;
+        return { ...i, promisedQty: held, freeQty: Math.max(0, i.stockQty - held) };
+      }),
+      locations,
       can: {
         seeAll: seesAllMaterialRequests(actor),
         approve: MANAGER_ROLES.includes(actor.role ?? ''),
@@ -132,6 +142,9 @@ export class MaterialRequestService {
     const nameOf = new Map(people.map((u) => [u.id, u.name]));
     return {
       ...r, items: storedItems(r.items), agency,
+      // While it is still asking: what each line could be given today. Not shown once approved -
+      // by then its own promise is part of "promised", and the figure would read as a shortage.
+      availability: ASKING_STAGES.includes(r.stage) ? await this.freeStock(storedItems(r.items), id).catch(() => null) : null,
       stageLabel: MATERIAL_STAGE_LABEL[r.stage] ?? r.stage,
       createdByName: r.createdById ? nameOf.get(r.createdById) ?? null : null,
       deliveredByName: r.deliveredById ? nameOf.get(r.deliveredById) ?? null : null,
@@ -155,6 +168,21 @@ export class MaterialRequestService {
       short,
       ok: short.length === 0,
     };
+  }
+
+  /**
+   * What each line of a request could be given: in stock everywhere, less what approved requests
+   * OTHER than this one have been promised. See `promisedByItem` for why nothing is stored.
+   */
+  private async freeStock(items: RequestItem[], requestId: string, db: StockReader = this.prisma): Promise<FreeStockLine[]> {
+    if (!items.length) return [];
+    const [balances, approved] = await Promise.all([
+      db.stockBalance.findMany({ where: { itemId: { in: items.map((i) => i.itemId) } }, select: { itemId: true, qty: true } }),
+      db.materialRequest.findMany({ where: { stage: 'approved', id: { not: requestId } }, select: { items: true } }),
+    ]);
+    const inStock: Record<string, number> = {};
+    for (const b of balances) inStock[b.itemId] = (inStock[b.itemId] ?? 0) + b.qty;
+    return freeStockLines(items, inStock, promisedByItem(approved));
   }
 
   private async onHand(items: RequestItem[], locationId: string): Promise<Record<string, number>> {
@@ -248,7 +276,20 @@ export class MaterialRequestService {
   async approve(actor: MaterialActor, id: string, note?: string) {
     const r = await this.load(actor, id);
     this.refuse('approve', actor, r);
-    await this.move(id, 'pending', { stage: 'approved', approvals: withTrail(r.approvals, this.stamp(actor, 'approve', note)) });
+    const items = storedItems(r.items);
+    // An approval promises stock, so it is refused when the stock is already promised - and two
+    // approvals must not each read "one box free" and both say yes. They take turns: the lock is
+    // held for this transaction only and released when it ends, whichever way it ends.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext('material_request_approval'))`);
+      const lines = await this.freeStock(items, id, tx as unknown as StockReader);
+      if (lines.some((l) => l.short)) throw new BadRequestException(reservationMessage(lines));
+      const took = await tx.materialRequest.updateMany({
+        where: { id, stage: 'pending' },
+        data: { stage: 'approved', approvals: withTrail(r.approvals, this.stamp(actor, 'approve', note)) as never },
+      });
+      if (took.count !== 1) throw new ConflictException('This request was changed a moment ago - reload it');
+    });
     // The requester hears that it was approved; whoever hands stock out hears that it is theirs to prepare.
     await this.tell([r.createdById, ...(await this.fulfilmentIds())], actor, `Material request ${r.requestNo} approved`, itemsSummary(storedItems(r.items)), id);
     return this.get(actor, id);

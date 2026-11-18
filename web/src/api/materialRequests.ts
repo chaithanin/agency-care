@@ -3,7 +3,14 @@ import type { MaterialListRow } from '../utils/agencyRequests';
 
 /** Marketing Material Requests - what `/material-requests` answers and takes. */
 
-export interface MaterialOptionItem { id: string; code: string; name: string; unit: string; category?: string; stockQty: number }
+export interface MaterialOptionItem {
+  id: string; code: string; name: string; unit: string; category?: string; stockQty: number;
+  /** Promised to approved requests that have not been delivered. */
+  promisedQty?: number;
+  /** What can still be asked for: in stock less promised. */
+  freeQty?: number;
+}
+export interface FreeStockLine { itemId: string; name: string; unit: string | null; asked: number; inStock: number; promised: number; free: number; short: boolean }
 export interface MaterialOptionLocation { id: string; name: string; type: string; isDefault: boolean }
 export interface MaterialOptions {
   items: MaterialOptionItem[];
@@ -30,6 +37,8 @@ export interface MaterialRequest extends MaterialListRow {
   receivedBy?: string | null;
   location?: { id: string; name: string } | null;
   fileCount: number;
+  /** While the request is still asking: what each line could be given today. Null once approved. */
+  availability?: FreeStockLine[] | null;
   can: { edit: boolean; submit: boolean; approve: boolean; reject: boolean; deliver: boolean; cancel: boolean };
 }
 
