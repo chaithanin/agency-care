@@ -126,6 +126,40 @@ export class UnitHoldService {
   }
 
   /**
+   * Write one feed row to one unit, deciding the status from the unit AS IT IS when written.
+   *
+   * The feeds read a unit, decided what its status may become (`feedWrite`), and then updated it
+   * by id. A hold or a booking that took the unit in between was written over: the feed's
+   * "available" landed on a reserved or booked unit with its link to the deal left in place -
+   * shown free, refused to every other deal, never released. The state #349 set out to prevent.
+   *
+   * Now the status part is written only if the unit still has the status and holder it was
+   * decided from. If it changed, the unit is read again and the decision made again; if it keeps
+   * changing, the rest of the row is written and the status is left as it is, counted as kept.
+   * `rest` is everything else the row sets (prices, size, note...), always written.
+   */
+  async applyFeedRow(
+    unit: UnitState & { id: string },
+    incoming: string | null,
+    rest: Record<string, unknown>,
+  ): Promise<{ kept: boolean }> {
+    let seen: UnitState & { id: string } = unit;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const write = await this.feedWrite(seen, incoming);
+      const took = await this.prisma.unit.updateMany({
+        where: { id: seen.id, status: seen.status ?? undefined, bookingId: seen.bookingId ?? null },
+        data: { ...rest, ...write.data } as never,
+      });
+      if (took.count === 1) return { kept: write.kept };
+      const now = await this.prisma.unit.findUnique({ where: { id: seen.id }, select: { id: true, status: true, bookingId: true } });
+      if (!now) return { kept: false };
+      seen = now;
+    }
+    await this.prisma.unit.update({ where: { id: seen.id }, data: rest as never });
+    return { kept: true };
+  }
+
+  /**
    * For callers whose own write has already stood: a failure here is logged, not thrown. The
    * alternative is a save that reports failure after it has written the deal.
    */

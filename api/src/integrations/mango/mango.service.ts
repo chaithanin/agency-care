@@ -163,9 +163,15 @@ export class MangoService {
       const incoming = feedStatusOf(r.status);
       if (ex) {
         const priceChanged = ex.priceTC !== data.priceTC || ex.priceFQ !== data.priceFQ || ex.priceTQ !== data.priceTQ;
-        const write = this.unitHold ? await this.unitHold.feedWrite(ex, incoming) : feedUnitWrite(ex, incoming, true);
-        if (write.kept) statusKept++;
-        await this.prisma.unit.update({ where: { id: ex.id }, data: { ...data, ...write.data, ...(externalId ? { externalId } : {}) } });
+        const rest = { ...data, ...(externalId ? { externalId } : {}) };
+        // Written against the unit as it is at the moment of writing - see `applyFeedRow`.
+        if (this.unitHold) {
+          if ((await this.unitHold.applyFeedRow(ex, incoming, rest)).kept) statusKept++;
+        } else {
+          const write = feedUnitWrite(ex, incoming, true);
+          if (write.kept) statusKept++;
+          await this.prisma.unit.update({ where: { id: ex.id }, data: { ...rest, ...write.data } });
+        }
         if (priceChanged) {
           await this.prisma.unitPriceHistory.create({ data: { unitId: ex.id, priceTC: data.priceTC, priceFQ: data.priceFQ, priceTQ: data.priceTQ, source: 'mango' } }).catch(() => {});
           priceChanges++;
