@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { TASK_TEXT } from './task-texts';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, TaskType } from '@prisma/client';
@@ -333,7 +334,7 @@ export class TaskService {
     await this.prisma.task.create({
       data: {
         title: 'Sales follow-up',
-        description: 'ติดตามผลหลังเข้าเยี่ยม ภายใน 3 วัน',
+        description: TASK_TEXT.visitFollowUp,
         dueDate: threeDaysLater,
         priority: 'medium',
         type: 'auto' as TaskType,
@@ -418,7 +419,7 @@ export class TaskService {
         await this.prisma.task.create({
           data: {
             title: `⚠️ Urgent: schedule a visit ${ag.name}`,
-            description: `Agency นี้ไม่ได้ถูกเข้าเยี่ยมมากกว่า 45 วัน แนะนำให้เข้าเยี่ยมภายในสัปดาห์นี้`,
+            description: TASK_TEXT.noVisit45Days,
             dueDate: (() => { const d = new Date(); d.setDate(d.getDate() + 7); return d; })(),
             priority: 'high',
             type: 'ai',

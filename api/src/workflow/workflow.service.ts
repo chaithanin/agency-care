@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { TASK_TEXT } from '../task/task-texts';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
@@ -207,7 +208,7 @@ export class WorkflowService {
     const task = await this.prisma.task.create({
       data: {
         title: step.title,
-        description: step.description ?? `Workflow: ${ctx.instanceName} — ขั้นที่ ${stepIdx + 1}`,
+        description: step.description ?? TASK_TEXT.workflowStep(ctx.instanceName, stepIdx + 1),
         dueDate: due,
         priority: (step.priority as never) ?? 'medium',
         status: 'pending',
