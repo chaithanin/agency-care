@@ -14,6 +14,17 @@ import { crossedLow, recipients, refKey } from '../notification-outbox/emit.rule
 
 const cuid = () => `c${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
 
+/** One stock move, as `post` and `postTogether` take it. */
+export interface PostMove {
+  itemId: string;
+  locationId: string;
+  type: StockTxnType;
+  qty: number;
+  note?: string;
+  refType?: string;
+  refId?: string;
+}
+
 @Injectable()
 export class InventoryService {
   constructor(private prisma: PrismaService, private outbox: OutboxService) {}
@@ -141,32 +152,73 @@ export class InventoryService {
    */
   async post(
     actor: InventoryActor,
-    dto: { itemId: string; locationId: string; type: StockTxnType; qty: number; note?: string; refType?: string; refId?: string },
+    dto: PostMove,
     opts: { skipPermission?: boolean } = {},
   ): Promise<{ id: string; balanceAfter: number }> {
     if (!opts.skipPermission) assertInventory(actor, 'postTransaction', 'change stock');
-    if (dto.type === 'transfer') throw new BadRequestException('Use the transfer endpoint for transfers');
-    const posted = await this.prisma.$transaction(async (tx) => {
-      const balId = await this.lockOrCreateBalance(tx, dto.itemId, dto.locationId);
-      const cur = await tx.stockBalance.findUnique({ where: { id: balId }, select: { qty: true } });
-      const move = resolveMove({ type: dto.type, qty: dto.qty, currentBalance: cur?.qty ?? 0 });
-      if (!move.ok) throw new BadRequestException(move.error);
-
-      const txnId = cuid();
-      await tx.stockTransaction.create({
-        data: {
-          id: txnId, itemId: dto.itemId, locationId: dto.locationId, type: dto.type,
-          qtyDelta: move.delta, balanceAfter: move.balanceAfter,
-          refType: dto.refType ?? 'manual', refId: dto.refId ?? null,
-          note: dto.note ?? null, createdById: actor.userId,
-        },
-      });
-      await tx.stockBalance.update({ where: { id: balId }, data: { qty: move.balanceAfter } });
-      await this.mirrorPosmStock(tx, dto.itemId);
-      return { id: txnId, balanceAfter: move.balanceAfter, delta: move.delta };
-    });
+    const posted = await this.prisma.$transaction((tx) => this.postWithin(tx, actor, dto));
     await this.notifyIfLow(dto.itemId, posted.delta, posted.id, actor.userId);
     return { id: posted.id, balanceAfter: posted.balanceAfter };
+  }
+
+  /**
+   * Several moves, and whatever else belongs with them, in ONE transaction.
+   *
+   * `post` opens a transaction of its own, so a caller with three items to hand out could only
+   * call it three times - and a shortage on the third left the first two deducted. The caller is
+   * given the transaction and a `post` bound to it instead: it writes its own rows through `tx`,
+   * deducts through `post`, and if anything throws, none of it happened.
+   *
+   * Still the one write path: every balance change goes through `postWithin`, here as in `post`.
+   * The low-stock notices go out after the commit, so a move that was rolled back never
+   * announces itself.
+   */
+  async postTogether<T>(
+    actor: InventoryActor,
+    fn: (
+      tx: Prisma.TransactionClient,
+      post: (dto: PostMove) => Promise<{ id: string; balanceAfter: number }>,
+    ) => Promise<T>,
+    opts: { skipPermission?: boolean } = {},
+  ): Promise<T> {
+    if (!opts.skipPermission) assertInventory(actor, 'postTransaction', 'change stock');
+    const moved: { itemId: string; delta: number; id: string }[] = [];
+    const result = await this.prisma.$transaction(
+      (tx) => fn(tx, async (dto) => {
+        const p = await this.postWithin(tx, actor, dto);
+        moved.push({ itemId: dto.itemId, delta: p.delta, id: p.id });
+        return { id: p.id, balanceAfter: p.balanceAfter };
+      }),
+      // A request may carry thirty items, each a lock, two reads and three writes. The default
+      // five seconds is for one move.
+      { maxWait: 5000, timeout: 20000 },
+    );
+    for (const m of moved) await this.notifyIfLow(m.itemId, m.delta, m.id, actor.userId);
+    return result;
+  }
+
+  /** One ledger row and its balance, inside a transaction the caller owns. */
+  private async postWithin(
+    tx: Prisma.TransactionClient, actor: InventoryActor, dto: PostMove,
+  ): Promise<{ id: string; balanceAfter: number; delta: number }> {
+    if (dto.type === 'transfer') throw new BadRequestException('Use the transfer endpoint for transfers');
+    const balId = await this.lockOrCreateBalance(tx, dto.itemId, dto.locationId);
+    const cur = await tx.stockBalance.findUnique({ where: { id: balId }, select: { qty: true } });
+    const move = resolveMove({ type: dto.type, qty: dto.qty, currentBalance: cur?.qty ?? 0 });
+    if (!move.ok) throw new BadRequestException(move.error);
+
+    const txnId = cuid();
+    await tx.stockTransaction.create({
+      data: {
+        id: txnId, itemId: dto.itemId, locationId: dto.locationId, type: dto.type,
+        qtyDelta: move.delta, balanceAfter: move.balanceAfter,
+        refType: dto.refType ?? 'manual', refId: dto.refId ?? null,
+        note: dto.note ?? null, createdById: actor.userId,
+      },
+    });
+    await tx.stockBalance.update({ where: { id: balId }, data: { qty: move.balanceAfter } });
+    await this.mirrorPosmStock(tx, dto.itemId);
+    return { id: txnId, balanceAfter: move.balanceAfter, delta: move.delta };
   }
 
   /**

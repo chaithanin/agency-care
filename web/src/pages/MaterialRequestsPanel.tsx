@@ -1,0 +1,440 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
+  Grid, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow,
+  TextField, Tooltip, Typography,
+} from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import Inventory2Icon from '@mui/icons-material/Inventory2Rounded';
+import { useNavigate, useParams } from 'react-router-dom';
+import { api, errMsg } from '../api/client';
+import {
+  materialRequestsApi, type MaterialOptions, type MaterialRequest, type StockCheck,
+} from '../api/materialRequests';
+import {
+  deliverProblem, linesToItems, materialFormProblem, materialStageTone, pathForRequest, pathForTab,
+  type FormLine, type MaterialListRow,
+} from '../utils/agencyRequests';
+import { statusColor } from '../utils/status';
+import { formatDate, formatDateTime } from '../utils/format';
+import Attachments from '../components/Attachments';
+import { toast } from '../components/toast';
+import { confirmAction } from '../components/confirm';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
+import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+
+/**
+ * Marketing Material Requests - the third tab of Agency Requests (2026-11-18).
+ *
+ * Built to read like the Advertising Support tab beside it: the same columns in the same order,
+ * a row that opens the request, documents on the request at every stage. Which buttons a request
+ * shows comes from the server (`can`), decided by the same function that would refuse the click -
+ * this file holds no copy of who may approve or deliver.
+ */
+
+const COLS = ['Request No.', 'Agency', 'Items', 'Needed by', 'Stage', 'Documents', 'Date'];
+const stageColor = (stage: string) => statusColor(materialStageTone(stage));
+
+export default function MaterialRequestsPanel() {
+  const { id: routeId } = useParams();
+  const nav = useNavigate();
+  const [rows, setRows] = useState<MaterialListRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [options, setOptions] = useState<MaterialOptions | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<MaterialRequest | null>(null);
+  const [detail, setDetail] = useState<MaterialRequest | null>(null);
+
+  const { query, setQuery, filter, active: searching } = useTextFilter<MaterialListRow>(
+    (r) => [r.requestNo, r.agency?.name, r.agency?.code, r.summary, r.purpose, r.stageLabel, r.stage],
+  );
+  const shown = filter(rows);
+  const pg = usePagination(shown, 'material-requests');
+
+  const load = () => {
+    setLoading(true);
+    return materialRequestsApi.list()
+      .then((r) => { setRows(r); setLoadErr(null); })
+      .catch((e) => setLoadErr(errMsg(e)))
+      .finally(() => setLoading(false));
+  };
+  const openDetail = (id: string) => materialRequestsApi.get(id).then(setDetail).catch((e) => toast.error(errMsg(e)));
+  useEffect(() => { load(); materialRequestsApi.options().then(setOptions).catch(() => {}); }, []);
+  useEffect(() => { if (routeId) openDetail(routeId); }, [routeId]);
+
+  const openNew = () => { setEditing(null); setFormOpen(true); };
+  const closeDetail = () => { setDetail(null); if (routeId) nav(pathForTab('materials')); };
+
+  return (
+    <Box>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
+        <SearchField value={query} onChange={setQuery} placeholder="Search request no., agency, item or stage" width={340} />
+        {searching && <Typography variant="caption" color="text.secondary">{shown.length} of {rows.length}</Typography>}
+        <Box flexGrow={1} />
+        <Button variant="contained" startIcon={<AddIcon />} onClick={openNew}>New Request</Button>
+      </Stack>
+
+      {loadErr ? <LoadError what="marketing material requests" error={loadErr} onRetry={load} /> : (
+        <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
+          <Table size="small">
+            <TableHead>
+              <TableRow>{COLS.map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow>
+            </TableHead>
+            <TableBody>
+              {loading && rows.length === 0 && <TableSkeleton rows={5} cols={COLS.length} />}
+              {!loading && rows.length === 0 && (
+                <TableRow><TableCell colSpan={COLS.length} sx={{ p: 0 }}>
+                  <EmptyState icon={<Inventory2Icon />} title="No marketing material requests yet"
+                    message="Create a request when an agency asks for leaflets, gifts or other materials."
+                    onCreate={openNew} createLabel="New Request" />
+                </TableCell></TableRow>
+              )}
+              {!loading && rows.length > 0 && shown.length === 0 && (
+                <NoMatchRow query={query} cols={COLS.length} what="request" onClear={() => setQuery('')} />
+              )}
+              {pg.pageRows.map((r) => (
+                <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => nav(pathForRequest('materials', r.id))}>
+                  <TableCell><b>{r.requestNo}</b></TableCell>
+                  <TableCell>{r.agency?.name ?? '—'}{r.agency?.code ? ` (${r.agency.code})` : ''}</TableCell>
+                  <TableCell>{r.summary || '—'}</TableCell>
+                  <TableCell>{r.neededBy ? formatDate(r.neededBy) : '—'}</TableCell>
+                  <TableCell><Chip size="small" color={stageColor(r.stage)} label={r.stageLabel ?? r.stage} /></TableCell>
+                  <TableCell>
+                    {r.fileCount
+                      ? <Chip size="small" variant="outlined" icon={<AttachFileIcon />} label={r.fileCount} aria-label={`${r.fileCount} ${r.fileCount === 1 ? 'document' : 'documents'}`} />
+                      : <Typography variant="caption" color="text.disabled">None</Typography>}
+                  </TableCell>
+                  <TableCell>{formatDate(r.createdAt)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <TablePager {...pg.pager} />
+        </Paper>
+      )}
+
+      {formOpen && (
+        <MaterialRequestForm initial={editing} options={options} onClose={() => setFormOpen(false)}
+          onSaved={(id) => { setFormOpen(false); load(); nav(pathForRequest('materials', id)); if (id === routeId) openDetail(id); }} />
+      )}
+      {detail && (
+        <MaterialRequestDetail req={detail} options={options} onClose={closeDetail}
+          onEdit={() => { setEditing(detail); setDetail(null); setFormOpen(true); }}
+          onChanged={() => { openDetail(detail.id); load(); }} />
+      )}
+    </Box>
+  );
+}
+
+// ── Create / edit ─────────────────────────────────────────────────────────────
+
+interface FormState { agencyId: string; purpose: string; neededBy: string; deliverTo: string; note: string; lines: FormLine[] }
+const BLANK: FormState = { agencyId: '', purpose: '', neededBy: '', deliverTo: '', note: '', lines: [{ itemId: '', qty: '' }] };
+
+function MaterialRequestForm({ initial, options, onClose, onSaved }: {
+  initial: MaterialRequest | null; options: MaterialOptions | null; onClose: () => void; onSaved: (id: string) => void;
+}) {
+  const first: FormState = initial ? {
+    agencyId: initial.agencyId, purpose: initial.purpose ?? '', neededBy: initial.neededBy ? String(initial.neededBy).slice(0, 10) : '',
+    deliverTo: initial.deliverTo ?? '', note: initial.note ?? '',
+    lines: initial.items.length ? initial.items.map((i) => ({ itemId: i.itemId, qty: String(i.qty) })) : BLANK.lines,
+  } : BLANK;
+  const [f, setF] = useState<FormState>(first);
+  const [start] = useState(() => JSON.stringify(first));
+  const guard = useUnsavedGuard(JSON.stringify(f) !== start);
+  const [agencyOpts, setAgencyOpts] = useState<{ id: string; name: string; code: string | null }[]>(
+    initial?.agency ? [{ id: initial.agency.id, name: initial.agency.name, code: initial.agency.code ?? null }] : [],
+  );
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const upd = <K extends keyof FormState>(k: K, v: FormState[K]) => setF((p) => ({ ...p, [k]: v }));
+  const setLine = (i: number, patch: Partial<FormLine>) => upd('lines', f.lines.map((l, n) => (n === i ? { ...l, ...patch } : l)));
+  const items = options?.items ?? [];
+  const itemOf = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+
+  // The same search the advertising form uses: typed, two characters or more, twenty answers.
+  const searchAgencies = (q: string) => {
+    if (q.trim().length < 2) return;
+    api.get(`/agencies?search=${encodeURIComponent(q.trim())}&limit=20`)
+      .then((r) => setAgencyOpts((r.data ?? []).map((a: { id: string; name: string; code?: string | null }) => ({ id: a.id, name: a.name, code: a.code ?? null }))))
+      .catch(() => {});
+  };
+
+  const save = async () => {
+    const problem = materialFormProblem(f);
+    if (problem) { setErr(problem); return; }
+    setBusy(true); setErr('');
+    const body = {
+      agencyId: f.agencyId, purpose: f.purpose, neededBy: f.neededBy || null, deliverTo: f.deliverTo, note: f.note,
+      items: linesToItems(f.lines),
+    };
+    try {
+      if (initial?.id) { await materialRequestsApi.update(initial.id, body); onSaved(initial.id); }
+      else { const made = await materialRequestsApi.create(body); onSaved(made.id); }
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={guard(onClose)} maxWidth="sm" fullWidth>
+      <DialogTitle>{initial?.id ? `Edit ${initial.requestNo}` : 'New Marketing Material Request'}</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Stack spacing={1.5}>
+          <Autocomplete size="small" options={agencyOpts} value={agencyOpts.find((a) => a.id === f.agencyId) ?? null}
+            getOptionLabel={(a) => `${a.name}${a.code ? ` (${a.code})` : ''}`} isOptionEqualToValue={(a, b) => a.id === b.id}
+            onInputChange={(_, q, reason) => { if (reason === 'input') searchAgencies(q); }}
+            onChange={(_, a) => upd('agencyId', a?.id ?? '')}
+            noOptionsText="Type at least 2 letters of the agency name or code"
+            renderInput={(p) => <TextField {...p} label="Agency" required />} />
+          <TextField size="small" label="What it is for" placeholder="Open house on 30 Nov, new branch, restock" value={f.purpose}
+            onChange={(e) => upd('purpose', e.target.value)} inputProps={{ maxLength: 200 }} />
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+            <TextField size="small" type="date" label="Needed by" InputLabelProps={{ shrink: true }} value={f.neededBy}
+              onChange={(e) => upd('neededBy', e.target.value)} sx={{ minWidth: 180 }} />
+            <TextField size="small" fullWidth label="Deliver to" placeholder="Address, contact person, or 'pick up at office'" value={f.deliverTo}
+              onChange={(e) => upd('deliverTo', e.target.value)} inputProps={{ maxLength: 500 }} />
+          </Stack>
+
+          <Divider textAlign="left"><Typography variant="caption">Items</Typography></Divider>
+          {!options && <Typography variant="caption" color="text.secondary">Loading the media list...</Typography>}
+          {options && items.length === 0 && (
+            <Alert severity="info">The media list is empty. Add items on the Marketing Materials page first.</Alert>
+          )}
+          {f.lines.map((l, i) => {
+            const chosen = itemOf.get(l.itemId);
+            return (
+              <Stack key={i} direction="row" spacing={1} alignItems="flex-start">
+                <TextField select size="small" fullWidth label={`Item ${i + 1}`} value={l.itemId} onChange={(e) => setLine(i, { itemId: e.target.value })}>
+                  {/* An item that has since left the media list still has to be shown on the request that names it. */}
+                  {l.itemId && !chosen && <MenuItem value={l.itemId}>{initial?.items.find((x) => x.itemId === l.itemId)?.name ?? 'Item no longer on the list'}</MenuItem>}
+                  {items.map((it) => (
+                    <MenuItem key={it.id} value={it.id}>{it.name} ({it.code}) · {it.stockQty} {it.unit} in stock</MenuItem>
+                  ))}
+                </TextField>
+                <TextField size="small" label="Qty" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value.replace(/[^\d]/g, '') })}
+                  inputProps={{ inputMode: 'numeric', 'aria-label': `Quantity for item ${i + 1}` }} sx={{ width: 110 }}
+                  helperText={chosen?.unit ?? ' '} />
+                <Tooltip title="Remove this line">
+                  <span>
+                    <IconButton size="small" sx={{ mt: 0.5 }} aria-label={`Remove item ${i + 1}`} disabled={f.lines.length === 1}
+                      onClick={() => upd('lines', f.lines.filter((_, n) => n !== i))}>
+                      <DeleteOutlineIcon fontSize="small" />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+              </Stack>
+            );
+          })}
+          <Box><Button size="small" startIcon={<AddIcon />} onClick={() => upd('lines', [...f.lines, { itemId: '', qty: '' }])}>Add item</Button></Box>
+
+          <TextField size="small" multiline minRows={2} label="Note" value={f.note} onChange={(e) => upd('note', e.target.value)} inputProps={{ maxLength: 2000 }} />
+
+          <Divider textAlign="left"><Typography variant="caption">Documents</Typography></Divider>
+          {initial?.id ? (
+            <Attachments entity="material_request" id={initial.id} label="The agency's request, delivery proof" dense />
+          ) : (
+            <Typography variant="caption" color="text.disabled">
+              Save the request first. It opens straight away, and documents are attached on it.
+            </Typography>
+          )}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={guard(onClose)}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={busy}>{initial?.id ? 'Save' : 'Save as draft'}</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// ── One request ───────────────────────────────────────────────────────────────
+
+function MaterialRequestDetail({ req, options, onClose, onEdit, onChanged }: {
+  req: MaterialRequest; options: MaterialOptions | null; onClose: () => void; onEdit: () => void; onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [reason, setReason] = useState('');
+  const [showReject, setShowReject] = useState(false);
+  const [delivering, setDelivering] = useState(false);
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try { await fn(); onChanged(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+  const cancel = async () => {
+    const ok = await confirmAction({
+      title: `Cancel ${req.requestNo}?`, message: 'The request is closed and nothing is handed over. This cannot be undone.',
+      confirmLabel: 'Cancel request', destructive: true,
+    });
+    if (ok) act(() => materialRequestsApi.cancel(req.id));
+  };
+
+  const Field = ({ label, value, wide }: { label: string; value: React.ReactNode; wide?: boolean }) => (
+    <Grid item xs={wide ? 12 : 6}>
+      <Typography variant="caption" color="text.secondary">{label}</Typography>
+      <Typography variant="body2" fontWeight={600} sx={{ whiteSpace: 'pre-wrap' }}>{value || '—'}</Typography>
+    </Grid>
+  );
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        {req.requestNo}
+        <Chip size="small" color={stageColor(req.stage)} label={req.stageLabel ?? req.stage} />
+      </DialogTitle>
+      <DialogContent dividers>
+        <Grid container spacing={1.5}>
+          <Field label="Agency" value={req.agency ? `${req.agency.name}${req.agency.code ? ` (${req.agency.code})` : ''}` : ''} />
+          <Field label="Requested by" value={req.createdByName} />
+          <Field label="What it is for" value={req.purpose} />
+          <Field label="Needed by" value={req.neededBy ? formatDate(req.neededBy) : ''} />
+          <Field label="Deliver to" value={req.deliverTo} wide />
+          {req.note && <Field label="Note" value={req.note} wide />}
+        </Grid>
+
+        <Divider sx={{ my: 2 }}><Typography variant="caption">Items</Typography></Divider>
+        <Table size="small">
+          <TableHead><TableRow><TableCell>Item</TableCell><TableCell>Code</TableCell><TableCell align="right">Quantity</TableCell></TableRow></TableHead>
+          <TableBody>
+            {req.items.map((i) => (
+              <TableRow key={i.itemId}>
+                <TableCell>{i.name}</TableCell>
+                <TableCell>{i.code ?? '—'}</TableCell>
+                <TableCell align="right">{i.qty} {i.unit ?? ''}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+
+        {req.stage === 'delivered' && (
+          <Alert severity="success" sx={{ mt: 2 }}>
+            Delivered {req.deliveredAt ? formatDateTime(req.deliveredAt) : ''}{req.location ? ` from ${req.location.name}` : ''}
+            {req.deliveredByName ? ` by ${req.deliveredByName}` : ''}{req.receivedBy ? ` · received by ${req.receivedBy}` : ''}.
+            Stock was deducted, and it is in the Distribution log.
+          </Alert>
+        )}
+        {req.stage === 'rejected' && req.rejectReason && <Alert severity="error" sx={{ mt: 2 }}>Not approved: {req.rejectReason}</Alert>}
+
+        <Divider sx={{ my: 2 }}><Typography variant="caption">Documents</Typography></Divider>
+        <Attachments entity="material_request" id={req.id} dense
+          label="The agency's request, delivery proof" onChanged={onChanged} />
+
+        <Divider sx={{ my: 2 }}><Typography variant="caption">History</Typography></Divider>
+        <Stack spacing={0.5}>
+          {(req.approvals ?? []).length === 0 && <Typography variant="caption" color="text.secondary">Not submitted yet.</Typography>}
+          {(req.approvals ?? []).map((a, i) => (
+            <Typography key={i} variant="caption">
+              <b>{a.action}</b> — {a.byName ?? 'somebody'} · {formatDateTime(a.at)}{a.note ? ` · ${a.note}` : ''}
+            </Typography>
+          ))}
+        </Stack>
+
+        {showReject && (
+          <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
+            <TextField size="small" fullWidth autoFocus placeholder="Why it is not approved" value={reason} onChange={(e) => setReason(e.target.value)} />
+            <Button size="small" color="error" variant="contained" disabled={busy || !reason.trim()}
+              onClick={() => act(() => materialRequestsApi.reject(req.id, reason))}>Send</Button>
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+        <Button onClick={onClose}>Close</Button>
+        <Box flexGrow={1} />
+        {req.can.cancel && <Button color="error" disabled={busy} onClick={cancel}>Cancel request</Button>}
+        {req.can.edit && <Button disabled={busy} onClick={onEdit}>Edit</Button>}
+        {req.can.submit && <Button variant="contained" disabled={busy} onClick={() => act(() => materialRequestsApi.submit(req.id))}>Submit for approval</Button>}
+        {req.can.reject && <Button color="error" disabled={busy} onClick={() => setShowReject((v) => !v)}>Reject</Button>}
+        {req.can.approve && <Button variant="contained" color="success" disabled={busy} onClick={() => act(() => materialRequestsApi.approve(req.id))}>Approve</Button>}
+        {req.can.deliver && <Button variant="contained" disabled={busy} onClick={() => setDelivering(true)}>Mark delivered</Button>}
+      </DialogActions>
+
+      {delivering && (
+        <DeliverDialog req={req} options={options} onClose={() => setDelivering(false)}
+          onDone={() => { setDelivering(false); onChanged(); }} />
+      )}
+    </Dialog>
+  );
+}
+
+// ── Handing it over ───────────────────────────────────────────────────────────
+
+function DeliverDialog({ req, options, onClose, onDone }: {
+  req: MaterialRequest; options: MaterialOptions | null; onClose: () => void; onDone: () => void;
+}) {
+  const locations = options?.locations ?? [];
+  const [locationId, setLocationId] = useState(() => locations.find((l) => l.isDefault)?.id ?? locations[0]?.id ?? '');
+  const [receivedBy, setReceivedBy] = useState('');
+  const [check, setCheck] = useState<StockCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  // What this location holds against what is asked for - shown before the button, because "not
+  // enough stock" after pressing it is an answer the person could have had first.
+  useEffect(() => {
+    setCheck(null);
+    if (!locationId) return;
+    let cancelled = false;
+    setChecking(true);
+    materialRequestsApi.stock(req.id, locationId)
+      .then((c) => { if (!cancelled) setCheck(c); })
+      .catch((e) => { if (!cancelled) setErr(errMsg(e)); })
+      .finally(() => { if (!cancelled) setChecking(false); });
+    return () => { cancelled = true; };
+  }, [req.id, locationId]);
+
+  const problem = deliverProblem({ locationId, fileCount: req.fileCount, short: check?.short.length ?? 0, checking: checking || (!!locationId && !check) });
+  const deliver = async () => {
+    setBusy(true); setErr('');
+    try { await materialRequestsApi.deliver(req.id, { locationId, receivedBy }); toast.success(`${req.requestNo} delivered - stock deducted`); onDone(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>Mark {req.requestNo} delivered</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+        <Alert severity="info" sx={{ mb: 1.5 }}>
+          Stock goes down at the location you choose, and each item is written to the Distribution log{req.agency?.name ? ` (agency: ${req.agency.name})` : ''}. This cannot be undone from here.
+        </Alert>
+        <Stack spacing={1.5}>
+          <TextField select size="small" label="Stock leaves from" value={locationId} onChange={(e) => setLocationId(e.target.value)} required>
+            {locations.length === 0 && <MenuItem value="" disabled>No stock locations yet</MenuItem>}
+            {locations.map((l) => <MenuItem key={l.id} value={l.id}>{l.name}</MenuItem>)}
+          </TextField>
+          <Table size="small">
+            <TableHead><TableRow><TableCell>Item</TableCell><TableCell align="right">Needed</TableCell><TableCell align="right">On hand here</TableCell></TableRow></TableHead>
+            <TableBody>
+              {(check?.lines ?? req.items.map((i) => ({ itemId: i.itemId, name: i.name, unit: i.unit, needed: i.qty, onHand: NaN }))).map((l) => {
+                const short = Number.isFinite(l.onHand) && l.onHand < l.needed;
+                return (
+                  <TableRow key={l.itemId}>
+                    <TableCell>{l.name}</TableCell>
+                    <TableCell align="right">{l.needed} {l.unit ?? ''}</TableCell>
+                    <TableCell align="right" sx={short ? { color: 'error.main', fontWeight: 700 } : undefined}>
+                      {Number.isFinite(l.onHand) ? `${l.onHand}${short ? ' - not enough' : ''}` : '…'}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+          <TextField size="small" label="Received by (at the agency)" value={receivedBy} onChange={(e) => setReceivedBy(e.target.value)} inputProps={{ maxLength: 200 }} />
+          {problem && <Alert severity="warning">{problem}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Not yet</Button>
+        <Button variant="contained" disabled={busy || !!problem} onClick={deliver}>Deliver and deduct stock</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}

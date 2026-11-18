@@ -178,6 +178,7 @@ export const NOTIFICATIONS: NotificationDef[] = [
   auto({ key: 'quota_unit_added', section: 'Promotions & Marketing', label: 'Unit Added to a Campaign', when: 'When a unit is added', to: 'Campaign audience', channels: ['In-app'], description: 'Selling quota change' }),
   auto({ key: 'quota_unit_moved', section: 'Promotions & Marketing', label: 'Unit Moved Between Campaigns', when: 'When a unit is moved', to: 'Campaign audience', channels: ['In-app'], description: 'Selling quota change' }),
   auto({ key: 'advertising_updates', section: 'Promotions & Marketing', label: 'Advertising Request Updates', when: 'Submitted · stage change · rejected', to: 'Creator · Managers', channels: ['In-app'], description: 'Advertising support request progress' }),
+  auto({ key: 'material_request_updates', section: 'Promotions & Marketing', label: 'Marketing Material Request Updates', when: 'Submitted · approved · rejected · delivered · cancelled', to: 'Creator · Managers · Agency Support', channels: ['In-app'], description: 'Marketing material request progress' }),
 
   // ── Training ────────────────────────────────────────────────────────────────
   auto({ key: 'course_assigned', section: 'Training', label: 'Course Assigned to Me', when: 'When a course is assigned', to: 'Learner', channels: ['In-app', 'LINE', 'Email'], description: 'A training course to complete' }),

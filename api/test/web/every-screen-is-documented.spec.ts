@@ -100,6 +100,7 @@ const BY_DESIGN: Record<string, string> = {
   '/models': 'a Settings hub tile (SettingsPage.tsx)',
   '/pipeline': 'a Settings hub tile (SettingsPage.tsx)',
   '/posm': 'a Settings hub tile, and a link from InventoryPage.tsx',
+  '/material-requests': 'the Marketing Materials tab of Agency Requests (/advertising, which is documented); its own address so a notification can open one request on the right tab',
   '/products': 'a Settings hub tile (SettingsPage.tsx)',
   '/route': 'a Settings hub tile (SettingsPage.tsx)',
   '/scheduling': 'a Settings hub tile (SettingsPage.tsx)',

@@ -17,7 +17,7 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const ChatPage = lazy(() => import('./pages/ChatPage'));
 const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
 const ActivityPlanPage = lazy(() => import('./pages/ActivityPlanPage'));
-const AdvertisingRequestsPage = lazy(() => import('./pages/AdvertisingRequestsPage'));
+const AgencyRequestsPage = lazy(() => import('./pages/AgencyRequestsPage'));
 const PosmPage = lazy(() => import('./pages/PosmPage'));
 const InventoryPage = lazy(() => import('./pages/InventoryPage'));
 const HoldingUnitsPage = lazy(() => import('./pages/HoldingUnitsPage'));
@@ -238,8 +238,11 @@ export default function App() {
             <Route path="/people/roles" element={<RolesPage />} />
             <Route path="/plans" element={<ActivityPlanPage />} />
             <Route path="/my-day" element={<MyDayPage />} />
-            <Route path="/advertising" element={<AdvertisingRequestsPage />} />
-            <Route path="/advertising/:id" element={<AdvertisingRequestsPage />} />
+            {/* Agency Requests: one page, three tabs. The tab is the URL - see tabForPath. */}
+            <Route path="/advertising" element={<AgencyRequestsPage />} />
+            <Route path="/advertising/:id" element={<AgencyRequestsPage />} />
+            <Route path="/material-requests" element={<AgencyRequestsPage />} />
+            <Route path="/material-requests/:id" element={<AgencyRequestsPage />} />
             <Route path="/posm" element={<PosmPage />} />
             <Route path="/inventory" element={<InventoryPage />} />
             <Route path="/holdings" element={<HoldingUnitsPage />} />

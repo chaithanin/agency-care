@@ -12,6 +12,8 @@ import {
 import { planAccess } from '../visit/visit-access';
 // One rule for whose an advertising request is, shared with AdvertisingService.
 import { ownsAdRequest } from '../advertising/advertising-access';
+// Who may see a marketing material request - the request's own rule, asked rather than copied.
+import { canTouchMaterialFiles } from '../material-request/material-request.rules';
 
 export interface AttachmentRow {
   id: string;
@@ -137,6 +139,20 @@ export class AttachmentsService {
       // Whoever wrote the request, at every stage: the quote goes on while it is a draft and the
       // proof of posting after it is approved. Managers are already through above.
       if (ownsAdRequest(actor.userId, request)) return;
+      throw new ForbiddenException('This request is not yours');
+    }
+    if (entity === 'material_request') {
+      const request = await this.db.materialRequest.findUnique({
+        where: { id: entityId }, select: { createdById: true },
+      });
+      if (!request) throw new NotFoundException('Request not found');
+      // Agency Support is a POSITION, not a role, and it is the position that hands the stock
+      // over - so it is the position that has the signed delivery note to attach. Deciding this
+      // from the role alone would refuse the proof from the one person holding it.
+      const employee = actor.employeeId
+        ? await this.db.employee.findUnique({ where: { id: actor.employeeId }, select: { position: true } }).catch(() => null)
+        : null;
+      if (canTouchMaterialFiles({ userId: actor.userId, role: actor.role, position: employee?.position }, request)) return;
       throw new ForbiddenException('This request is not yours');
     }
     // agency_promotion, promotion_template and notification_template are management records: they

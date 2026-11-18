@@ -35,6 +35,9 @@ export const ATTACHABLE = [
   // Manager-only, like the other two promotion records - it falls through to the final refusal in
   // `assertCanTouch`, which is right for master data that belongs to nobody in particular.
   'promotion_terms_template',
+  // A marketing material request (2026-11-18): the agency's letter asking for it, and the signed
+  // note or photo that proves it was handed over - without which it cannot be marked Delivered.
+  'material_request',
   // NOT help_request: it already has its own uploader with an auth-checked download, and two ways
   // to attach a file to one record is worse than one. What it was missing - WHO attached the file
   // and WHEN (FR-05) - is now stamped on its own attachment entries instead.

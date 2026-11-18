@@ -326,7 +326,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
       // Employee Chat lives under Overview, beside Home — it was listed here as well, so the same
       // entry appeared twice in one menu (owner's call, 2026-10-20: keep the Overview one).
-      { to: '/advertising', label: 'Advertising Requests', icon: <CampaignRoundedIcon /> },
+      { to: '/advertising', label: 'Agency Requests', icon: <CampaignRoundedIcon /> },
       { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
       { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
       { to: '/pr', label: 'PR Tracking', icon: <ReceiptLongRoundedIcon /> },

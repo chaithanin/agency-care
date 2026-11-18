@@ -1,0 +1,309 @@
+import { inventoryCan } from '../inventory/inventory.permissions';
+import { isDayString } from '../common/day-range';
+import { createdBy } from '../common/created-by';
+
+/**
+ * Marketing Material Requests - pure rules (asked for 2026-11-18: "similar style for marketing
+ * material request, so we can add up here all requests for agency for monitoring").
+ *
+ * ── What was there ──────────────────────────────────────────────────────────
+ *
+ * The stock of leaflets and gifts (the media list, a ledger per location) and a log of what was
+ * handed to which agency, with proof. Nothing in between: no record that an agency ASKED, of who
+ * said yes, or of a request still waiting. "Request for Marketing Materials" existed only as a
+ * reason for an office visit.
+ *
+ * ── The shape the owner chose ───────────────────────────────────────────────
+ *
+ *   one approval      draft -> pending -> approved -> delivered, with rejected and cancelled
+ *                     beside it. Any manager approves. Advertising has four steps up to the CEO;
+ *                     a box of leaflets does not need the CEO.
+ *   stock goes down   on Delivered, from a location chosen then, through the ledger that already
+ *                     exists - and the delivery shows in the Distribution log like any other.
+ *   one page          beside Advertising Support, under "Agency Requests".
+ *
+ * ── Two rules that are NOT re-written here ──────────────────────────────────
+ *
+ * Who may move stock is `inventoryCan.postTransaction` - managers and the Agency Support
+ * position. Delivering a request moves stock, so it asks that rule and no other: a second list of
+ * "who may deliver" is how somebody ends up able to do it from one screen and not the other.
+ *
+ * Whose a request is, is `createdBy` - the same function Advertising asks.
+ */
+
+export const MATERIAL_REQUEST_ENTITY = 'material_request';
+
+export const MATERIAL_STAGES = ['draft', 'pending', 'approved', 'rejected', 'delivered', 'cancelled'] as const;
+export type MaterialStage = (typeof MATERIAL_STAGES)[number];
+
+export const MATERIAL_STAGE_LABEL: Record<string, string> = {
+  draft: 'Draft',
+  pending: 'Waiting Approval',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  delivered: 'Delivered',
+  cancelled: 'Cancelled',
+};
+
+export function isMaterialStage(v: unknown): v is MaterialStage {
+  return typeof v === 'string' && (MATERIAL_STAGES as readonly string[]).includes(v);
+}
+
+/** The stages at which the request itself may still be rewritten and (re)submitted. */
+const EDITABLE: readonly string[] = ['draft', 'rejected'];
+/** The stages after which nothing more happens to a request. */
+const CLOSED: readonly string[] = ['delivered', 'cancelled'];
+
+export const MAX_ITEMS = 30;
+export const MAX_QTY = 100_000;
+
+export interface MaterialActor {
+  userId: string;
+  /** `user.role` - the permanent role. Never the active role: an admin working as sales stays an admin. */
+  role?: string | null;
+  /** Employee.position - Agency Support is a position, not a role. */
+  position?: string | null;
+  name?: string | null;
+}
+
+export const isMaterialManager = (a: MaterialActor) =>
+  a.role === 'manager' || a.role === 'super_admin' || a.role === 'admin';
+
+/** May this person hand stock out? The inventory's own rule, asked rather than copied. */
+export const canFulfil = (a: MaterialActor) =>
+  inventoryCan.postTransaction({ userId: a.userId, role: a.role ?? undefined, position: a.position });
+
+/**
+ * Who sees every request: management, who approve them, and whoever hands the stock out, who
+ * cannot prepare an approved request they are not allowed to open. Everybody else sees their own.
+ */
+export const seesAllMaterialRequests = (a: MaterialActor) => isMaterialManager(a) || canFulfil(a);
+
+export interface RequestOwnership { createdById?: string | null }
+
+export function canSeeMaterialRequest(a: MaterialActor, req: RequestOwnership | null | undefined): boolean {
+  return seesAllMaterialRequests(a) || createdBy(a.userId, req);
+}
+
+/**
+ * Files on a request: whoever may see it may read them, and the same people may add to them -
+ * the requester attaches the agency's letter, the person delivering attaches the signed note.
+ */
+export const canTouchMaterialFiles = canSeeMaterialRequest;
+
+export type MaterialAction = 'edit' | 'submit' | 'approve' | 'reject' | 'deliver' | 'cancel';
+
+/**
+ * Why this person may not do this to this request - or null when they may.
+ *
+ * One function for the server's refusal and for which buttons the page shows (`allowedActions`),
+ * so a button cannot be offered that the server will refuse, or hidden when it would be allowed.
+ */
+export function actionRefusal(
+  action: MaterialAction,
+  actor: MaterialActor,
+  req: RequestOwnership & { stage: string },
+): string | null {
+  const mine = createdBy(actor.userId, req);
+  const manager = isMaterialManager(actor);
+
+  if (action === 'edit' || action === 'submit') {
+    if (!EDITABLE.includes(req.stage)) {
+      return action === 'edit'
+        ? 'Only a draft or a rejected request can be changed'
+        : 'Only a draft or a rejected request can be submitted';
+    }
+    if (!mine && !manager) return 'This request is not yours';
+    return null;
+  }
+  if (action === 'approve' || action === 'reject') {
+    if (!manager) return `Only a manager can ${action} a request`;
+    if (req.stage !== 'pending') return `Only a request waiting for approval can be ${action === 'approve' ? 'approved' : 'rejected'}`;
+    return null;
+  }
+  if (action === 'deliver') {
+    if (!canFulfil(actor)) return 'Your role cannot hand out stock';
+    if (req.stage !== 'approved') return 'Only an approved request can be delivered';
+    return null;
+  }
+  // cancel
+  if (req.stage === 'delivered') return 'A delivered request cannot be cancelled - the stock has gone out';
+  if (req.stage === 'cancelled') return 'This request is already cancelled';
+  if (manager) return null;
+  if (!mine) return 'This request is not yours';
+  // The requester may withdraw what nobody has acted on. Once it is approved somebody may be
+  // packing it, and stopping that is a manager's call.
+  if (req.stage === 'approved') return 'Only a manager can cancel an approved request';
+  return null;
+}
+
+export function allowedActions(actor: MaterialActor, req: RequestOwnership & { stage: string }): Record<MaterialAction, boolean> {
+  const can = (a: MaterialAction) => actionRefusal(a, actor, req) === null;
+  return { edit: can('edit'), submit: can('submit'), approve: can('approve'), reject: can('reject'), deliver: can('deliver'), cancel: can('cancel') };
+}
+
+export const isClosedStage = (stage: string) => CLOSED.includes(stage);
+
+// ─── what is asked for ────────────────────────────────────────────────────────
+
+export interface CatalogueItem {
+  id: string;
+  code?: string | null;
+  name: string;
+  unit?: string | null;
+  isActive?: boolean | null;
+}
+
+/** One line of a request. Name, code and unit are copied in, so a renamed item does not rewrite history. */
+export interface RequestItem {
+  itemId: string;
+  code: string | null;
+  name: string;
+  unit: string | null;
+  qty: number;
+}
+
+/**
+ * The lines to store, from what the client sent, checked against the media list.
+ *
+ * The same item twice is one line with the quantities added: two lines would be two deductions
+ * from one balance, which works, and two rows in the distribution log for one thing handed over,
+ * which is wrong.
+ */
+export function cleanItems(raw: unknown, catalogue: CatalogueItem[]): { items: RequestItem[]; error: string | null } {
+  const fail = (error: string) => ({ items: [] as RequestItem[], error });
+  if (!Array.isArray(raw) || raw.length === 0) return fail('Add at least one item');
+  const byId = new Map(catalogue.map((c) => [c.id, c]));
+  const out: RequestItem[] = [];
+  for (const line of raw) {
+    const itemId = typeof line?.itemId === 'string' ? line.itemId.trim() : '';
+    const known = byId.get(itemId);
+    if (!known) return fail('Choose every item from the list');
+    if (known.isActive === false) return fail(`${known.name} is no longer on the media list`);
+    const qty = Number(line?.qty);
+    if (!Number.isInteger(qty) || qty < 1) return fail(`Quantity for ${known.name} must be a whole number, 1 or more`);
+    const existing = out.find((o) => o.itemId === itemId);
+    if (existing) existing.qty += qty;
+    else out.push({ itemId, code: known.code ?? null, name: known.name, unit: known.unit ?? null, qty });
+  }
+  const over = out.find((o) => o.qty > MAX_QTY);
+  if (over) return fail(`Quantity for ${over.name} is more than ${MAX_QTY.toLocaleString('en-US')}`);
+  if (out.length > MAX_ITEMS) return fail(`No more than ${MAX_ITEMS} different items in one request`);
+  return { items: out, error: null };
+}
+
+/** The stored lines, read back defensively: the column is JSON and old rows are whatever they are. */
+export function storedItems(v: unknown): RequestItem[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((l) => l && typeof l.itemId === 'string' && Number.isInteger(Number(l.qty)) && Number(l.qty) > 0)
+    .map((l) => ({
+      itemId: l.itemId, code: l.code ?? null, name: String(l.name ?? 'Item'), unit: l.unit ?? null, qty: Number(l.qty),
+    }));
+}
+
+/** "Brochure A x100, Tote bag x20 +2 more" - what the list shows in place of a campaign name. */
+export function itemsSummary(items: RequestItem[], show = 2): string {
+  if (!items.length) return '';
+  const head = items.slice(0, show).map((i) => `${i.name} x${i.qty}`).join(', ');
+  return items.length > show ? `${head} +${items.length - show} more` : head;
+}
+
+// ─── the other fields ─────────────────────────────────────────────────────────
+
+const text = (v: unknown, max: number): string | null => {
+  if (v === undefined || v === null) return null;
+  const s = String(v).trim();
+  return s ? s.slice(0, max) : null;
+};
+
+export interface CleanFields {
+  agencyId?: string;
+  purpose?: string | null;
+  deliverTo?: string | null;
+  note?: string | null;
+  neededBy?: Date | null;
+}
+
+/**
+ * The fields a client may set, and only those: an allowlist, so `stage`, `approvals` and
+ * `createdById` cannot arrive in a request body. Only keys that were sent are returned, so an
+ * edit that does not mention a field leaves it alone.
+ */
+export function cleanFields(dto: Record<string, unknown> | null | undefined): { data: CleanFields; error: string | null } {
+  const d = dto ?? {};
+  const data: CleanFields = {};
+  if ('agencyId' in d) {
+    const id = typeof d.agencyId === 'string' ? d.agencyId.trim() : '';
+    if (!id) return { data, error: 'Please choose an agency' };
+    data.agencyId = id;
+  }
+  if ('purpose' in d) data.purpose = text(d.purpose, 200);
+  if ('deliverTo' in d) data.deliverTo = text(d.deliverTo, 500);
+  if ('note' in d) data.note = text(d.note, 2000);
+  if ('neededBy' in d) {
+    const raw = d.neededBy === null || d.neededBy === undefined ? '' : String(d.neededBy).trim();
+    if (!raw) data.neededBy = null;
+    else {
+      // A day, not a moment: `2026-02-30` must be refused rather than stored as 2 March.
+      const day = raw.slice(0, 10);
+      if (!isDayString(day)) return { data, error: 'Needed-by date is not a real date' };
+      data.neededBy = new Date(`${day}T00:00:00.000Z`);
+    }
+  }
+  return { data, error: null };
+}
+
+/** MR-20261118-03. `day` is the business day as yyyy-mm-dd; `existing` is how many that day already has. */
+export function materialRequestNo(day: string, existing: number): string {
+  return `MR-${day.replace(/-/g, '')}-${String(existing + 1).padStart(2, '0')}`;
+}
+
+// ─── handing it over ──────────────────────────────────────────────────────────
+
+export interface Shortage {
+  itemId: string;
+  name: string;
+  unit: string | null;
+  needed: number;
+  onHand: number;
+}
+
+/**
+ * What the chosen location cannot cover. ALL of it, not the first: the person delivering needs to
+ * know everything that is missing before they walk to another storeroom.
+ */
+export function shortages(items: RequestItem[], onHand: Record<string, number>): Shortage[] {
+  return items
+    .map((i) => ({ itemId: i.itemId, name: i.name, unit: i.unit, needed: i.qty, onHand: Math.max(0, onHand[i.itemId] ?? 0) }))
+    .filter((s) => s.onHand < s.needed);
+}
+
+export function shortageMessage(short: Shortage[], locationName: string): string {
+  const lines = short.map((s) => `${s.name} needs ${s.needed}, ${s.onHand} on hand`);
+  return `Not enough stock at ${locationName}: ${lines.join('; ')}`;
+}
+
+/**
+ * A delivery needs proof on the request first.
+ *
+ * Carried over from the Distribution log, which has refused since it was built to record stock
+ * leaving for an agency without a signed note or a photo. A request that could be marked
+ * Delivered with nothing attached would be a way round that rule, through the front door.
+ */
+export function proofRefusal(fileCount: number): string | null {
+  return fileCount >= 1 ? null : 'Attach the delivery proof to the request first - a signed note or a photo';
+}
+
+export interface TrailEntry {
+  action: 'submit' | 'approve' | 'reject' | 'deliver' | 'cancel';
+  byId: string;
+  byName: string | null;
+  at: string;
+  note: string | null;
+}
+
+/** The approval trail with one more line. Never rewrites what is already there. */
+export function withTrail(existing: unknown, entry: TrailEntry): TrailEntry[] {
+  return [...(Array.isArray(existing) ? (existing as TrailEntry[]) : []), entry];
+}
