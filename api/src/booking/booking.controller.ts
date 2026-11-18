@@ -109,7 +109,10 @@ export class BookingController {
     return this.service.deleteUnit(id);
   }
 
+  // The page shows Import to these roles only, and the server did not ask: any signed-in account
+  // - an agency-side one included - could rewrite the price and status of every unit.
   @Post('units/import')
+  @Roles(...PRICE_LIST_ROLES)
   importUnits(@Body() body: { rows: Record<string, unknown>[] }, @CurrentUser('id') userId?: string) {
     return this.service.bulkImportUnits(body.rows ?? [], userId);
   }

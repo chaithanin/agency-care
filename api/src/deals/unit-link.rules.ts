@@ -210,11 +210,14 @@ export function pickableUnitWhere(project: string, dealId: string) {
 /** A unit that was sold. Nothing automatic may undo it. */
 export const SOLD_STATUS = 'sold';
 
+/** What the Bookings page writes when a booking is created with a unit from the master list. */
+export const BOOKED_STATUS = 'booked';
+
 /**
  * Weakest to strongest. Something that does not know who holds a unit - a feed, a pasted sheet -
  * may move a held unit UP this ladder and never down it.
  */
-export const STATUS_LADDER = [AVAILABLE_STATUS, HOLD_STATUS, 'booked', SOLD_STATUS];
+export const STATUS_LADDER = [AVAILABLE_STATUS, HOLD_STATUS, BOOKED_STATUS, SOLD_STATUS];
 
 const rung = (status: unknown) => STATUS_LADDER.indexOf(String(status ?? '').trim().toLowerCase());
 
@@ -323,4 +326,40 @@ export function cancelReleaseWhere(dealId: string) {
  */
 export function manualEditClearsLink(unit: UnitState, nextStatus: unknown): boolean {
   return !!unit.bookingId && feedStatusOf(nextStatus) === AVAILABLE_STATUS;
+}
+
+/**
+ * A unit nobody has, as a Prisma `where` on one unit: no holder, and available.
+ *
+ * The same two conditions the hold asks for before it takes a unit. A write filtered by this
+ * changes one row or none, and "none" means somebody else got there first.
+ */
+export function freeUnitWhere(unitId: string) {
+  return { id: unitId, bookingId: null, status: AVAILABLE_STATUS };
+}
+
+/** Said when the unit was free at the check and taken by the time of the write. */
+export const UNIT_JUST_TAKEN = 'This unit was taken a moment ago - choose another one';
+
+/**
+ * Why a NEW booking may not take this unit - or null when it may.
+ *
+ * Creating a booking with a unit from the master list wrote `booked` and the new booking's id
+ * over whatever the unit was, and swallowed any error. The page lists only available units, so
+ * it looked safe; but the list is read when the dialog opens and the write happens when Save is
+ * pressed. A unit another deal reserved, or another booking took, in between was simply taken
+ * over: the first holder's link overwritten, with nothing on any screen to say so.
+ *
+ * "Is it taken" is `unitBlockedBy`, the rule the deal picker and Convert to Sold already ask -
+ * a new booking has no id of its own, so any holder at all is somebody else. On top of that a
+ * booking takes only a unit that is plainly available, which is what the hold requires too: a
+ * status this system does not know ("transferred") is not an invitation.
+ */
+export function newBookingUnitRefusal(unit: UnitState | null | undefined): string | null {
+  if (!unit) return 'That unit could not be found - choose it again from the list';
+  const blocked = unitBlockedBy(unit, '');
+  if (blocked) return blocked;
+  const status = feedStatusOf(unit.status);
+  if (status !== AVAILABLE_STATUS) return `This unit is marked ${status ?? 'unknown'} and cannot be booked`;
+  return null;
 }

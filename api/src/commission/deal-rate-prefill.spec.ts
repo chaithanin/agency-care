@@ -62,6 +62,9 @@ describe('a new deal is filled in with its agency rate', () => {
       booking: { create: jest.fn().mockImplementation(({ data }: any) => Promise.resolve({ id: 'b1', ...data })) },
       unit: { update: jest.fn() },
     };
+    // A booking is written inside a transaction since 2026-11-18, so that it and the unit it
+    // takes stand or fall together. The rate asserted below is unchanged by that.
+    prisma.$transaction = (fn: any) => fn(prisma);
     const svc = new BookingService(prisma, { log: jest.fn() } as never, {} as never, {} as never, {} as never,
       rates({ a3: { ratePct: 3, source: 'default' } }) as never);
     jest.spyOn(svc as any, 'genBookingNo').mockResolvedValue('BK-2');
