@@ -31,6 +31,8 @@ import { formatDate, formatDateTime } from '../utils/format';
 import { confirmAction } from '../components/confirm';
 import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
+import DrillDown from '../components/DrillDown';
+import { type OverviewFilter, inOverviewFilter, overviewFilterLine, overviewRange } from '../utils/overviewBuckets';
 import LoadError from '../components/LoadError';
 import ReasonDialog from '../components/ReasonDialog';
 import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters';
@@ -209,6 +211,13 @@ export default function AppointmentPage() {
   const [curDate, setCurDate] = useState(new Date());
 
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  // Which overview figure is filtering the list under it - 'all' is none (see overviewBuckets.ts).
+  const [overviewFilter, setOverviewFilter] = useState<OverviewFilter>('all');
+  // Overview search (owner, 2026-11-18: "by day, by sales"). Blank dates = the period the
+  // Calendar tab is showing, as before; a date typed here overrides it for the overview only.
+  const [ovFrom, setOvFrom] = useState('');
+  const [ovTo, setOvTo] = useState('');
+  const [ovSellers, setOvSellers] = useState<string[]>([]);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [appts, setAppts] = useState<Appointment[]>([]);
   const [apptTotal, setApptTotal] = useState(0);
@@ -375,13 +384,22 @@ export default function AppointmentPage() {
     return { from: toBKKDate(from), to: toBKKDate(to) };
   }, [calMode, curDate]);
 
+  const overviewItems = useMemo(
+    () => (dashboard ? dashboard.todayItems.filter((a) => inOverviewFilter(a, overviewFilter)) : []),
+    [dashboard, overviewFilter],
+  );
+
+  const ovRange = overviewRange(ovFrom, ovTo, calRange);
   const fetchDashboard = useCallback(async () => {
     setDashError(null);
-    // The same window the Calendar tab is showing (owner, 2026-10-26). The two tabs described
-    // different periods before: a month of appointments beside counts for one day.
-    const p = new URLSearchParams({ from: calRange.from, to: calRange.to });
+    // The same window the Calendar tab is showing (owner, 2026-10-26) unless dates are typed on
+    // the overview. A range whose end is before its start is said, not sent: the server would
+    // answer it with an empty period that reads as "nothing happened".
+    if (ovRange.error) { setDashboard(null); return; }
+    const p = new URLSearchParams({ from: ovRange.from, to: ovRange.to });
+    if (ovSellers.length) p.set('saleIds', ovSellers.join(','));
     try { const r = await api.get<DashboardData>(`/appointments/dashboard?${p}`); setDashboard(r.data); } catch (e) { setDashError(errMsg(e)); }
-  }, [calRange]);
+  }, [ovRange.from, ovRange.to, ovRange.error, ovSellers]);
 
   const fetchEvents = useCallback(async () => {
     try {
@@ -780,27 +798,63 @@ export default function AppointmentPage() {
       {/* ── DASHBOARD ── */}
       {view === 'dashboard' && (
         <Box>
-          {dashboard ? (
+          {/* Search the overview by day and by seller. The figures AND the list follow it - the
+              server counts with the same filter it lists with. */}
+          <Paper sx={{ p: 1.5, mb: 2, bgcolor: 'action.hover' }}>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+              <TextField size="small" type="date" label="From" InputLabelProps={{ shrink: true }} sx={{ width: 150 }}
+                value={ovFrom || calRange.from} onChange={(e) => { setOvFrom(e.target.value); if (!ovTo) setOvTo(calRange.to); }} inputProps={{ 'aria-label': 'Overview from date' }} />
+              <TextField size="small" type="date" label="To" InputLabelProps={{ shrink: true }} sx={{ width: 150 }}
+                value={ovTo || calRange.to} onChange={(e) => { setOvTo(e.target.value); if (!ovFrom) setOvFrom(calRange.from); }} inputProps={{ 'aria-label': 'Overview to date' }} />
+              <Button size="small" onClick={() => { const t = toBKKDate(new Date()); setOvFrom(t); setOvTo(t); }}>Today</Button>
+              <FormControl size="small" sx={{ minWidth: 180 }}>
+                <InputLabel>Sales</InputLabel>
+                <Select multiple displayEmpty value={ovSellers} label="Sales"
+                  onChange={(e) => { const v = e.target.value as unknown as string[]; setOvSellers(typeof v === 'string' ? (v as string).split(',').filter(Boolean) : v); }}
+                  renderValue={(sel) => {
+                    const picked = sel as string[];
+                    if (!picked.length) return 'All Sales';
+                    if (picked.length === 1) return userOpts.find((u) => u.id === picked[0])?.name ?? '1 seller';
+                    return picked.length + ' sellers';
+                  }}>
+                  {sellerOpts.map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
+                </Select>
+              </FormControl>
+              {(ovFrom || ovTo || ovSellers.length > 0) && (
+                <Button size="small" onClick={() => { setOvFrom(''); setOvTo(''); setOvSellers([]); }}>Clear</Button>
+              )}
+            </Stack>
+            {ovRange.error && <Alert severity="warning" sx={{ mt: 1 }}>{ovRange.error}</Alert>}
+          </Paper>
+          {ovRange.error ? null : dashboard ? (
             <>
               <Grid container spacing={2} mb={3}>
                 {[
                   // The label follows the period the SERVER counted, not a word left over from
                   // when this was a today-only view. A card saying "Today" over a month's
                   // figures is the kind of wrong a reader has no way to notice.
-                  { label: dashboard.range?.isToday === false ? 'Appointments in view' : "Today's Appointments", value: dashboard.total, color: '#4F46E5' },
-                  { label: 'Confirmed',             value: dashboard.confirmed, color: '#2563EB' },
-                  { label: 'Pending',               value: dashboard.pending,   color: '#D97706' },
-                  { label: 'Completed',             value: dashboard.completed, color: '#16A34A' },
-                  { label: 'No Show',               value: dashboard.noShow,    color: '#6B7280' },
-                  { label: 'Cancelled',             value: dashboard.cancelled, color: '#DC2626' },
+                  { label: dashboard.range?.isToday === false ? 'Appointments in view' : "Today's Appointments", value: dashboard.total, color: '#4F46E5', filter: 'all' as const },
+                  { label: 'Confirmed',             value: dashboard.confirmed, color: '#2563EB', filter: 'confirmed' as const },
+                  { label: 'Pending',               value: dashboard.pending,   color: '#D97706', filter: 'pending' as const },
+                  { label: 'Completed',             value: dashboard.completed, color: '#16A34A', filter: 'completed' as const },
+                  { label: 'No Show',               value: dashboard.noShow,    color: '#6B7280', filter: 'no_show' as const },
+                  { label: 'Cancelled',             value: dashboard.cancelled, color: '#DC2626', filter: 'cancelled' as const },
                 ].map(k => (
                   <Grid item xs={6} sm={4} md={2} key={k.label}>
-                    <Card variant="outlined" sx={{ borderTop: `3px solid ${k.color}` }}>
-                      <CardContent sx={{ py: 1.5, px: 2, '&:last-child': { pb: 1.5 } }}>
-                        <Typography variant="caption" color="text.secondary" display="block">{k.label}</Typography>
-                        <Typography variant="h4" fontWeight={700} sx={{ color: k.color }}>{k.value}</Typography>
-                      </CardContent>
-                    </Card>
+                    {/* A figure filters the list below it - the same response the figure was counted
+                        from, so the list shows exactly that many (overviewBuckets.ts). A second click,
+                        or the total, shows everything again. */}
+                    <DrillDown
+                      onClick={() => setOverviewFilter(overviewFilter === k.filter ? 'all' : k.filter)}
+                      active={k.filter !== 'all' && overviewFilter === k.filter}
+                      label={k.filter === 'all' ? `Show all ${k.value} appointments in view` : `Show the ${k.value} ${k.label.toLowerCase()}`}>
+                      <Card variant="outlined" sx={{ borderTop: `3px solid ${k.color}` }}>
+                        <CardContent sx={{ py: 1.5, px: 2, '&:last-child': { pb: 1.5 } }}>
+                          <Typography variant="caption" color="text.secondary" display="block">{k.label}</Typography>
+                          <Typography variant="h4" fontWeight={700} sx={{ color: k.color }}>{k.value}</Typography>
+                        </CardContent>
+                      </Card>
+                    </DrillDown>
                   </Grid>
                 ))}
               </Grid>
@@ -814,11 +868,19 @@ export default function AppointmentPage() {
                   </Typography>
                   <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh today's appointments" onClick={fetchDashboard}><Refresh /></IconButton></Tooltip>
                 </Box>
-                {dashboard.todayItems.length === 0 ? (
+                {overviewFilter !== 'all' && (
+                  <Alert severity="info" sx={{ mb: 1.5 }}
+                    action={<Button color="inherit" size="small" onClick={() => setOverviewFilter('all')}>Show all</Button>}>
+                    {overviewFilterLine(overviewFilter, overviewItems.length, dashboard.todayItems.length)}
+                  </Alert>
+                )}
+                {overviewFilter !== 'all' && overviewItems.length === 0 && dashboard.todayItems.length > 0 ? (
+                  <EmptyState title="Nothing here in this period" message="No appointment or visit in this period is counted under this figure." />
+                ) : dashboard.todayItems.length === 0 ? (
                   <EmptyState title="No appointments today" message="Appointments booked for today will appear here." onCreate={openCreate} createLabel="New Appointment" />
                 ) : (
                   <Stack spacing={1.5}>
-                    {dashboard.todayItems.map(a => (
+                    {overviewItems.map(a => (
                       <Box key={a.id} display="flex" gap={2} alignItems="flex-start"
                         sx={{ p: 1.5, border: '1px solid #E2E8F0', borderRadius: 1, cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }}
                         onClick={() => openRow(a)}>
