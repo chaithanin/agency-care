@@ -2,6 +2,8 @@ import { Injectable, NotFoundException, ForbiddenException, BadRequestException 
 import { PrismaService } from '../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { checkReject, isEditable, planReceipts, shouldPostStock } from './pr-workflow';
+import { itemCodesOf, lineNamesOf, parseAgencyId, sumQty } from './pr-list.rules';
+import { type PrItemInput, itemsChanged, itemsToWrite, prUpdateData } from './pr-update.rules';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { prStatusEvent, recipients, refKey } from '../notification-outbox/emit.rules';
 import { dayRangeFilter } from '../common/day-range';
@@ -26,6 +28,8 @@ export interface CreatePrDto {
   dueDate?: string;
   responsibleId?: string;
   approverId?: string;
+  /** Optional - the agency this purchase is for. '' or null means none. */
+  agencyId?: string | null;
   items?: { name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string; stockLocationId?: string }[];
   checklistLabels?: string[];
 }
@@ -41,6 +45,8 @@ export interface UpdatePrDto {
   dueDate?: string;
   responsibleId?: string;
   approverId?: string;
+  /** undefined leaves it; '' or null clears it; an id must be a real agency. */
+  agencyId?: string | null;
 }
 
 @Injectable()
@@ -71,7 +77,21 @@ export class PrService {
   // CRUD
   // ============================================================
 
+  /**
+   * The agency a create/update named, checked to exist. Refused before anything is written, so a
+   * bad id never burns a PR number or half-saves an edit.
+   */
+  private async resolveAgencyId(v: unknown): Promise<string | null | undefined> {
+    const parsed = parseAgencyId(v);
+    if (!parsed.ok) throw new BadRequestException(parsed.error);
+    if (!parsed.value) return parsed.value;
+    const agency = await this.prisma.agency.findUnique({ where: { id: parsed.value }, select: { id: true } });
+    if (!agency) throw new BadRequestException('Agency not found');
+    return agency.id;
+  }
+
   async create(userId: string, dto: CreatePrDto) {
+    const agencyId = await this.resolveAgencyId(dto.agencyId);
     const prNumber = await this.nextPrNumber();
     const DEFAULT_CHECKLISTS = [
       'ขอใบเสนอราคา', 'รออนุมัติ', 'สั่งซื้อ', 'รับสินค้า', 'ตรวจสอบเอกสาร',
@@ -92,6 +112,7 @@ export class PrService {
         dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
         responsibleId: dto.responsibleId ?? null,
         approverId: dto.approverId ?? null,
+        agencyId: agencyId ?? null,
         items: dto.items?.length
           ? { create: dto.items.map((i) => ({ name: i.name, detail: i.detail, qty: i.qty, unit: i.unit, budget: i.budget, neededBy: i.neededBy ? new Date(i.neededBy) : undefined, stockLocationId: i.stockLocationId ?? null })) }
           : undefined,
@@ -162,13 +183,40 @@ export class PrService {
           responsible: { select: { id: true, name: true, code: true } },
           approver: { select: { id: true, name: true } },
           _count: { select: { items: true, comments: true, attachments: true } },
+          // only what the quantity and item-code columns need, in line order
+          items: { select: { name: true, qty: true }, orderBy: { id: 'asc' } },
         },
         orderBy: [{ priority: 'asc' }, { createdAt: 'desc' }],
         skip: (page - 1) * limit,
         take: limit,
       }),
     ]);
-    return { total, page, limit, items };
+    return { total, page, limit, items: await this.withListColumns(items) };
+  }
+
+  /**
+   * The list columns the owner asked for on 2026-11-18 - quantity, item codes and agency name -
+   * for a whole page at once: one stock-item lookup and one agency lookup, never one per row.
+   * The lines themselves are dropped from the answer; the list shows their sum and codes only.
+   */
+  private async withListColumns<T extends { agencyId: string | null; items: { name: string; qty: unknown }[] }>(rows: T[]) {
+    const names = lineNamesOf(rows);
+    const agencyIds = [...new Set(rows.map((r) => r.agencyId).filter((x): x is string => !!x))];
+    const [stock, agencies] = await Promise.all([
+      names.length
+        ? this.prisma.posmItem.findMany({ where: { OR: [{ code: { in: names } }, { name: { in: names } }] }, select: { code: true, name: true } })
+        : Promise.resolve([] as { code: string; name: string }[]),
+      agencyIds.length
+        ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } })
+        : Promise.resolve([] as { id: string; name: string }[]),
+    ]);
+    const agencyName = new Map(agencies.map((a) => [a.id, a.name]));
+    return rows.map(({ items, ...row }) => ({
+      ...row,
+      quantity: sumQty(items),
+      itemCodes: itemCodesOf(items, stock),
+      agencyName: row.agencyId ? agencyName.get(row.agencyId) ?? null : null,
+    }));
   }
 
   async findOne(id: string, userId: string, userRole: string) {
@@ -186,18 +234,39 @@ export class PrService {
   }
 
   async update(id: string, userId: string, userRole: string, dto: UpdatePrDto) {
-    const pr = await this.prisma.purchaseRequest.findUniqueOrThrow({ where: { id } });
+    const pr = await this.prisma.purchaseRequest.findUniqueOrThrow({ where: { id }, include: { items: { orderBy: { id: 'asc' } } } });
     if (userRole === 'sales') {
       if (pr.createdById !== userId) throw new ForbiddenException('You do not have permission to edit');
       // a rejected PR is editable again so it can be fixed and resubmitted (module 2)
       if (!isEditable(pr.status)) throw new ForbiddenException('Cannot edit an approved PR');
     }
+    // Item lines (see pr-update.rules.ts): replaced while the PR is editable; after that the
+    // form still sends them, so the same lines are fine and different lines are refused - stock
+    // is received against them.
+    const sentItems = (dto as { items?: unknown }).items;
+    let items: Record<string, unknown> | undefined;
+    if (sentItems !== undefined) {
+      if (!Array.isArray(sentItems)) throw new BadRequestException('items must be a list');
+      if (isEditable(pr.status)) {
+        const w = itemsToWrite(sentItems as PrItemInput[]);
+        if ('error' in w) throw new BadRequestException(w.error);
+        items = { deleteMany: {}, create: w.rows };
+      } else if (itemsChanged(pr.items as unknown as PrItemInput[], (sentItems as PrItemInput[]).filter((i) => (i.name ?? '').trim()))) {
+        throw new BadRequestException('Item lines cannot change once the PR is approved');
+      }
+    }
+    // Re-sending the agency already on the PR is not a change and is not re-checked, so an edit to
+    // the title never fails because that agency was removed since.
+    const agencyId = dto.agencyId !== undefined && dto.agencyId === pr.agencyId
+      ? undefined
+      : await this.resolveAgencyId(dto.agencyId);
     const updated = await this.prisma.purchaseRequest.update({
       where: { id },
       data: {
-        ...dto,
-        budgetTotal: dto.budgetTotal,
-        dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+        // only the listed fields - never the whole body (pr-update.rules.ts)
+        ...prUpdateData(dto as unknown as Record<string, unknown>),
+        agencyId,
+        ...(items ? { items } : {}),
         activities: { create: { userId, action: 'edit', note: 'อัปเดตข้อมูล PR' } },
       },
       include: this._include(),
@@ -469,16 +538,19 @@ ${message.slice(0, 200)}`,
     if (filters.status) where.status = filters.status;
     const created = dayRangeFilter(filters.from, filters.to);
     if (created) where.createdAt = created;
-    return this.prisma.purchaseRequest.findMany({
+    const rows = await this.prisma.purchaseRequest.findMany({
       where,
       include: {
         createdBy: { select: { name: true } },
         responsible: { select: { name: true } },
         approver: { select: { name: true } },
-        _count: { select: { items: true } },
+        _count: { select: { items: true, attachments: true } },
+        items: { select: { name: true, qty: true }, orderBy: { id: 'asc' } },
       },
       orderBy: { createdAt: 'desc' },
     });
+    // the CSV carries the same columns as the list, worked out the same way
+    return this.withListColumns(rows);
   }
 
   private _include() {

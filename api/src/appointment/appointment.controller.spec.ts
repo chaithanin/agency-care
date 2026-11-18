@@ -31,7 +31,7 @@ function make(appt: Record<string, unknown> | null) {
     levelFor: jest.fn().mockResolvedValue('self'),
     teamScope: jest.fn().mockResolvedValue(null),
   };
-  const ctrl = new AppointmentController(db, { emitChange: jest.fn() } as never, { log: jest.fn() } as never, matrix as never, visibility);
+  const ctrl = new AppointmentController(db, { emitChange: jest.fn() } as never, { log: jest.fn() } as never, matrix as never, visibility, {} as never);
   return { ctrl, db, matrix, visibility };
 }
 

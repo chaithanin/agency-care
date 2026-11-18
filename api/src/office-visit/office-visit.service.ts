@@ -18,6 +18,19 @@ const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
 export const VISIT_PURPOSES = ['walk_in', 'appointment', 'payment', 'document', 'inspection', 'other'] as const;
 export const VISIT_LOCATIONS = ['office', 'project', 'branch'] as const;
 
+/**
+ * The visit's salespeople's names, ONE PER ID, in the same order as `saleIds` (2026-11-18).
+ *
+ * It used to drop any id it could not resolve (a deleted login), so the names stopped lining up
+ * with the ids - and three screens pair them by position: the office-visit edit form, the reports
+ * tab and the CRM 360 page. One unresolved id shifted every later name onto the wrong person, and
+ * with staff faces that showed the wrong FACE. An id that resolves to nobody now says so.
+ */
+export function alignedSaleNames(r: { saleIds?: unknown; saleId?: string | null }, names: Map<string, string>): string[] {
+  const ids: string[] = Array.isArray(r.saleIds) && r.saleIds.length ? (r.saleIds as string[]) : (r.saleId ? [r.saleId] : []);
+  return ids.map((id) => names.get(id) ?? 'Unknown user');
+}
+
 @Injectable()
 export class OfficeVisitService {
   private readonly logger = new Logger(OfficeVisitService.name);
@@ -219,8 +232,7 @@ export class OfficeVisitService {
         agencyName: r.agencyId ? agMap.get(r.agencyId)?.name ?? null : null,
         agencyCode: r.agencyId ? agMap.get(r.agencyId)?.code ?? null : null,
         saleName: r.saleId ? uMap.get(r.saleId) ?? null : null,
-        saleNames: (Array.isArray(r.saleIds) && r.saleIds.length ? r.saleIds : (r.saleId ? [r.saleId] : []))
-          .map((id: string) => uMap.get(id)).filter(Boolean),
+        saleNames: alignedSaleNames(r, uMap),
         // The closer, and WHERE it came from. An inherited name is shown as inherited — see
         // closerFor(). `closerId` keeps meaning "the closer this visit named", untouched.
         closerName: closerId ? uMap.get(closerId) ?? null : null,

@@ -135,6 +135,15 @@ export class WorkVisibilityService {
   }
 
   /**
+   * This account's own EMPLOYEE id, resolved by the same three steps as everything else here, or
+   * `null` when the account has no employee record. For a self-level `where` over employee-keyed
+   * rows (visit plans), so a caller does not write a shorter chain of its own (2026-11-18).
+   */
+  async employeeIdFor(user: EmployeeHolder): Promise<string | null> {
+    return (await this.resolveEmployee(user))?.id ?? null;
+  }
+
+  /**
    * The EMPLOYEE ids in a team lead's scope, themselves included — `null` for "no team", exactly as
    * {@link teamScope}.
    *

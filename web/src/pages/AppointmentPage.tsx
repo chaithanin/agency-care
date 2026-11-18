@@ -32,7 +32,10 @@ import { confirmAction } from '../components/confirm';
 import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
 import DrillDown from '../components/DrillDown';
-import { type OverviewFilter, inOverviewFilter, overviewFilterLine, overviewRange } from '../utils/overviewBuckets';
+import { type OverviewFilter, OVERVIEW_STATUS_OPTIONS, inOverviewFilter, overviewFilterLine, overviewRange } from '../utils/overviewBuckets';
+import {
+  type ActivitySource, ACTIVITY_CATEGORIES, LIST_SOURCES, activityCategoryLabel, categoriesSummary, categoryFits,
+} from '../utils/activityCategory';
 import LoadError from '../components/LoadError';
 import ReasonDialog from '../components/ReasonDialog';
 import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters';
@@ -82,13 +85,12 @@ function fmtTime(isoStr?: string) {
 function toBKKDate(d: Date) {
   return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
 }
-// #all-appointments — management Category = workflow family (canonical: VisitPlan.workflowTemplate).
-const CATEGORY_OPTIONS = [
-  { key: 'routine_visit', label: 'Visit Agency' },
-  { key: 'call_appointment', label: 'Call / Text' },
-];
+// Category (owner, 2026-11-18): ONE list for the whole page - utils/activityCategory.ts. The server
+// decides each item's category and sends it as `category`; the two-entry workflow list that used to
+// live here (Visit Agency / Call / Text) is two of its entries.
 const APPT_LIST_PAGE_SIZE = 50;
-function categoryLabel(a: { workflowTemplate?: string | null; meetingType?: string; meetingMode?: string | null }) {
+function categoryLabel(a: { category?: string | null; workflowTemplate?: string | null; meetingType?: string; meetingMode?: string | null }) {
+  if (a.category && activityCategoryLabel(a.category)) return activityCategoryLabel(a.category);
   if (a.meetingMode) return meetingModeLabel(a.meetingMode);
   if (a.workflowTemplate === 'routine_visit') return 'Visit Agency';
   if (a.workflowTemplate === 'call_appointment') return 'Call / Text';
@@ -136,6 +138,35 @@ function getWeekDays(date: Date): Date[] {
   return Array.from({ length: 7 }, (_, i) => { const d = new Date(date); d.setDate(date.getDate() - day + i); return d; });
 }
 
+/**
+ * The Category picker - the same list on the Overview, the Calendar and All Appointments. A tab that
+ * cannot hold a category (office visits, next plans and tasks are on the Calendar only) shows it
+ * greyed as "Calendar only" instead of offering a filter that would always answer zero; one that is
+ * already chosen stays enabled so it can be taken off.
+ */
+function CategorySelect({ value, onChange, sources, minWidth = 170 }: {
+  value: string[]; onChange: (v: string[]) => void; sources: readonly ActivitySource[]; minWidth?: number;
+}) {
+  return (
+    <FormControl size="small" sx={{ minWidth }}>
+      <InputLabel shrink>Category</InputLabel>
+      <Select multiple displayEmpty notched value={value} label="Category"
+        onChange={(e) => { const v = e.target.value as unknown as string[] | string; onChange(typeof v === 'string' ? v.split(',').filter(Boolean) : v); }}
+        renderValue={(sel) => categoriesSummary(sel as string[])}>
+        {ACTIVITY_CATEGORIES.map((c) => {
+          const fits = categoryFits(c.key, sources);
+          return (
+            <MenuItem key={c.key} value={c.key} disabled={!fits && !value.includes(c.key)}>
+              <Box component="span" sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: c.color, mr: 1, flexShrink: 0 }} />
+              {c.label}{fits ? '' : ' (Calendar only)'}
+            </MenuItem>
+          );
+        })}
+      </Select>
+    </FormControl>
+  );
+}
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface CalendarEvent {
@@ -151,10 +182,12 @@ interface CalendarEvent {
   // visit happened. Its `id` is prefixed (`np:<visitId>`) so it cannot collide with the visit's own
   // event on another day; `visitId` is the one to open.
   visitId?: string; nextAction?: string; plannedOn?: string; statusLabel?: string;
+  category?: string; // the page's one category list - decided by the server
 }
 interface Appointment {
   id: string; sourceType?: string; apptNo: string; status: string; apptType: string; meetingType: string;
   workflowTemplate?: string | null; // #all-appointments — Category discriminator (routine_visit / call_appointment)
+  category?: string; // utils/activityCategory.ts - decided by the server
   meetingMode?: string | null; customerName?: string | null; // gallery appointments
   apptDate: string; startTime: string; endTime: string;
   // null on a Direct Customer gallery appointment
@@ -171,6 +204,10 @@ interface Appointment {
 interface DashboardData {
   total: number; confirmed: number; pending: number; cancelled: number;
   completed: number; noShow: number; todayItems: Appointment[];
+  /** Open items dated before `today` - overlaps the figures above, so it is never summed. */
+  overdue?: number;
+  /** The server's Bangkok day, which the Overdue rule compares with (not the browser's clock). */
+  today?: string;
   /** The period the server actually counted, so the cards can be labelled with it. */
   range?: { from: string; to: string; isToday: boolean };
 }
@@ -227,6 +264,11 @@ export default function AppointmentPage() {
   const [ovFrom, setOvFrom] = useState('');
   const [ovTo, setOvTo] = useState('');
   const [ovSellers, setOvSellers] = useState<string[]>([]);
+  // ... and by closer, category and status (same day). All four are applied by the SERVER to every
+  // figure and to the list, so a clicked figure still lists exactly as many rows as it shows.
+  const [ovClosers, setOvClosers] = useState<string[]>([]);
+  const [ovCategories, setOvCategories] = useState<string[]>([]);
+  const [ovStatus, setOvStatus] = useState('');
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [appts, setAppts] = useState<Appointment[]>([]);
   const [apptTotal, setApptTotal] = useState(0);
@@ -352,7 +394,8 @@ export default function AppointmentPage() {
   // as the single empty value did, so an unfiltered page behaves as before.
   const [filterSellers, setFilterSellers] = useState<string[]>([]);
   const [filterAgency, setFilterAgency] = useState('');
-  const [filterCategory, setFilterCategory] = useState('');
+  // Several categories at once, from the page's one list (utils/activityCategory.ts). Empty = all.
+  const [filterCategories, setFilterCategories] = useState<string[]>([]);
   const [listPage, setListPage] = useState(0); // #all-appointments — 0-based page for server pagination
 
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
@@ -394,7 +437,7 @@ export default function AppointmentPage() {
   }, [calMode, curDate]);
 
   const overviewItems = useMemo(
-    () => (dashboard ? dashboard.todayItems.filter((a) => inOverviewFilter(a, overviewFilter)) : []),
+    () => (dashboard ? dashboard.todayItems.filter((a) => inOverviewFilter(a, overviewFilter, dashboard.today)) : []),
     [dashboard, overviewFilter],
   );
 
@@ -407,20 +450,24 @@ export default function AppointmentPage() {
     if (ovRange.error) { setDashboard(null); return; }
     const p = new URLSearchParams({ from: ovRange.from, to: ovRange.to });
     if (ovSellers.length) p.set('saleIds', ovSellers.join(','));
+    if (ovClosers.length) p.set('closerIds', ovClosers.join(','));
+    if (ovCategories.length) p.set('categories', ovCategories.join(','));
+    if (ovStatus) p.set('status', ovStatus);
     try { const r = await api.get<DashboardData>(`/appointments/dashboard?${p}`); setDashboard(r.data); } catch (e) { setDashError(errMsg(e)); }
-  }, [ovRange.from, ovRange.to, ovRange.error, ovSellers]);
+  }, [ovRange.from, ovRange.to, ovRange.error, ovSellers, ovClosers, ovCategories, ovStatus]);
 
   const fetchEvents = useCallback(async () => {
     try {
       const p = new URLSearchParams({ from: calRange.from, to: calRange.to });
       if (filterSearch) p.set('search', filterSearch);
       if (filterSellers.length) p.set('saleIds', filterSellers.join(','));
-      // #all-appointments — Category now means workflow family (list-only); the calendar does not filter by it.
+      // The calendar honours the Category now (owner, 2026-11-18) - the same list as the other tabs.
+      if (filterCategories.length) p.set('categories', filterCategories.join(','));
       const r = await api.get<CalendarEvent[]>(`/appointments/calendar?${p}`);
       setEvents(r.data);
       setEventsError(null);
     } catch (e) { setEventsError(errMsg(e)); }
-  }, [calRange, filterSearch, filterSellers]);
+  }, [calRange, filterSearch, filterSellers, filterCategories]);
 
   const fetchList = useCallback(async () => {
     setLoading(true);
@@ -433,14 +480,14 @@ export default function AppointmentPage() {
       if (filterTo) p.set('to', filterTo);
       if (filterSellers.length) p.set('saleIds', filterSellers.join(','));
       if (filterAgency) p.set('agencyId', filterAgency);
-      // #all-appointments — Category → workflow family (backend keys on VisitPlan.workflowTemplate).
-      if (filterCategory) p.set('category', filterCategory);
+      // Category: the page's one list, applied by the server before it pages.
+      if (filterCategories.length) p.set('category', filterCategories.join(','));
       const r = await api.get<{ total: number; items: Appointment[] }>(`/appointments?${p}`);
       setAppts(r.data.items);
       setApptTotal(r.data.total);
     } catch (e) { setListError(errMsg(e)); }
     finally { setLoading(false); }
-  }, [filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategory, listPage]);
+  }, [filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategories, listPage]);
 
   // #all-appointments-report (Phase 2) — management PDF from the SAME filtered dataset as the list,
   // guided workflows only (Visit Agency / Call/Text). Requires a From/To range of at most 3 months.
@@ -496,7 +543,7 @@ export default function AppointmentPage() {
   useEffect(() => { if (view === 'calendar' || exportDialogOpen) fetchEvents(); }, [view, exportDialogOpen, fetchEvents]);
   useEffect(() => { if (view === 'list') fetchList(); }, [view, fetchList]);
   // #all-appointments — any filter change returns to the first page (avoids landing on an out-of-range offset).
-  useEffect(() => { setListPage(0); }, [filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategory]);
+  useEffect(() => { setListPage(0); }, [filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategories]);
   useEffect(() => { if (detailId) fetchDetail(detailId); }, [detailId, fetchDetail]);
   // real-time: refetch the current view + dashboard when data changes from another device
   useRealtime(['appointments', 'plans', 'visits', 'matrix'], () => {
@@ -610,7 +657,7 @@ export default function AppointmentPage() {
 
   const eventsOnDate = (dateStr: string) => events.filter(e => e.date === dateStr);
 
-  const listEmpty = (filterStatus || filterSearch || filterSellers.length || filterAgency || filterCategory)
+  const listEmpty = (filterStatus || filterSearch || filterSellers.length || filterAgency || filterCategories.length)
     ? <EmptyState title="No matching appointments" message="Try clearing the status, search, seller, agency or category filters." />
     : <EmptyState title="No appointments in this date range" message="Try a wider date range, or create a new appointment." onCreate={openCreate} createLabel="New Appointment" />;
 
@@ -829,15 +876,49 @@ export default function AppointmentPage() {
                   {sellerOpts.map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
                 </Select>
               </FormControl>
-              {(ovFrom || ovTo || ovSellers.length > 0) && (
-                <Button size="small" onClick={() => { setOvFrom(''); setOvTo(''); setOvSellers([]); }}>Clear</Button>
+              {/* Appointment.closerId is a user id and the booking form lets anyone be the closer,
+                  so the whole roster is offered - the same list the form picks from. */}
+              <FormControl size="small" sx={{ minWidth: 180 }}>
+                <InputLabel>Closer</InputLabel>
+                <Select multiple displayEmpty value={ovClosers} label="Closer"
+                  onChange={(e) => { const v = e.target.value as unknown as string[]; setOvClosers(typeof v === 'string' ? (v as string).split(',').filter(Boolean) : v); }}
+                  renderValue={(sel) => {
+                    const picked = sel as string[];
+                    if (!picked.length) return 'All Closers';
+                    if (picked.length === 1) return userOpts.find((u) => u.id === picked[0])?.name ?? '1 closer';
+                    return picked.length + ' closers';
+                  }}>
+                  {userOpts.map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
+                </Select>
+              </FormControl>
+              <CategorySelect value={ovCategories} onChange={setOvCategories} sources={LIST_SOURCES} />
+              <FormControl size="small" sx={{ minWidth: 140 }}>
+                <InputLabel shrink>Status</InputLabel>
+                <Select displayEmpty notched value={ovStatus} label="Status" onChange={(e) => setOvStatus(e.target.value)}>
+                  <MenuItem value="">All statuses</MenuItem>
+                  {OVERVIEW_STATUS_OPTIONS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
+                </Select>
+              </FormControl>
+              {countActive(ovFrom, ovTo, ovSellers, ovClosers, ovCategories, ovStatus) > 0 && (
+                <Button size="small" onClick={() => { setOvFrom(''); setOvTo(''); setOvSellers([]); setOvClosers([]); setOvCategories([]); setOvStatus(''); }}>Clear</Button>
               )}
             </Stack>
+            {ovClosers.length > 0 && (
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+                A visit plan has no closer, so with a closer chosen only appointments are counted.
+              </Typography>
+            )}
+            {(ovStatus === 'overdue' || overviewFilter === 'overdue') && (
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+                Overdue: not completed, cancelled or a no-show (a visit plan: not done or cancelled), dated before today.
+              </Typography>
+            )}
             {ovRange.error && <Alert severity="warning" sx={{ mt: 1 }}>{ovRange.error}</Alert>}
           </Paper>
           {ovRange.error ? null : dashboard ? (
             <>
-              <Grid container spacing={2} mb={3}>
+              <Box display="grid" gap={2} mb={3}
+                gridTemplateColumns={{ xs: 'repeat(2, 1fr)', sm: 'repeat(4, 1fr)', md: 'repeat(7, 1fr)' }}>
                 {[
                   // The label follows the period the SERVER counted, not a word left over from
                   // when this was a today-only view. A card saying "Today" over a month's
@@ -848,8 +929,11 @@ export default function AppointmentPage() {
                   { label: 'Completed',             value: dashboard.completed, color: '#16A34A', filter: 'completed' as const },
                   { label: 'No Show',               value: dashboard.noShow,    color: '#6B7280', filter: 'no_show' as const },
                   { label: 'Cancelled',             value: dashboard.cancelled, color: '#DC2626', filter: 'cancelled' as const },
+                  // Overdue overlaps the figures before it (an overdue item is also pending or
+                  // confirmed) - its own figure, never part of a sum. Rule: utils/overviewBuckets.ts.
+                  { label: 'Overdue',               value: dashboard.overdue ?? 0, color: '#B91C1C', filter: 'overdue' as const },
                 ].map(k => (
-                  <Grid item xs={6} sm={4} md={2} key={k.label}>
+                  <Box key={k.label}>
                     {/* A figure filters the list below it - the same response the figure was counted
                         from, so the list shows exactly that many (overviewBuckets.ts). A second click,
                         or the total, shows everything again. */}
@@ -864,9 +948,9 @@ export default function AppointmentPage() {
                         </CardContent>
                       </Card>
                     </DrillDown>
-                  </Grid>
+                  </Box>
                 ))}
-              </Grid>
+              </Box>
 
               <Paper variant="outlined" sx={{ p: 2 }}>
                 <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
@@ -959,8 +1043,8 @@ export default function AppointmentPage() {
             <Stack spacing={1.5}>
               {/* Filter Controls */}
               <ResponsiveFilters
-                activeCount={countActive(filterSearch, filterFrom, filterTo, filterSellers, filterCategory)}
-                onClear={() => { setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSellers([]); setFilterCategory(''); }}
+                activeCount={countActive(filterSearch, filterFrom, filterTo, filterSellers, filterCategories)}
+                onClear={() => { setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSellers([]); setFilterCategories([]); }}
               >
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
                 <TextField
@@ -1001,17 +1085,13 @@ export default function AppointmentPage() {
                     {sellerOpts.map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
                   </Select>
                 </FormControl>
-                <FormControl size="small" sx={{ minWidth: 140 }}>
-                  <InputLabel>Category</InputLabel>
-                  <Select value={filterCategory} label="Category" onChange={e => setFilterCategory(e.target.value)}>
-                    <MenuItem value="">All</MenuItem>
-                    {CATEGORY_OPTIONS.map(m => <MenuItem key={m.key} value={m.key}>{m.label}</MenuItem>)}
-                  </Select>
-                </FormControl>
+                {/* Every category the calendar shows (owner, 2026-11-18) - the calendar holds every kind. */}
+                <CategorySelect value={filterCategories} onChange={setFilterCategories}
+                  sources={['appointment', 'site_visit', 'office_visit', 'task', 'next_plan']} />
                 <Button size="small" variant="contained" onClick={fetchEvents}>Search</Button>
-                {(filterSearch || filterFrom || filterTo || filterSellers.length || filterCategory) && (
+                {(filterSearch || filterFrom || filterTo || filterSellers.length || filterCategories.length) && (
                   <Button size="small" variant="outlined" onClick={() => {
-                    setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSellers([]); setFilterCategory('');
+                    setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSellers([]); setFilterCategories([]);
                   }}>Clear</Button>
                 )}
               </Stack>
@@ -1020,14 +1100,19 @@ export default function AppointmentPage() {
               {/* Clickable Legend */}
               <Stack direction="row" spacing={0.5} flexWrap="wrap">
                 <Typography variant="caption" sx={{ alignSelf: 'center', mr: 0.5 }}>Quick filter:</Typography>
-                {[['#16A34A','🚗 Field Visit', 'site_visit'],['#2563EB','🏢 Showroom', 'showroom'],['#D97706','🎓 Training', 'training'],['#DC2626','📝 Contract', 'contract'],['#7C3AED','📣 Marketing', 'marketing'],['#EA580C','🔄 Follow-up', 'follow_up']].map(([c,l,k])=>
-                  <Chip
-                    key={l} size="small" label={l}
-                    clickable
-                    onClick={() => setFilterCategory(filterCategory === k ? '' : k)}
-                    sx={{ bgcolor: filterCategory === k ? c : '#E2E8F0', color: filterCategory === k ? '#fff' : '#334155', fontWeight: 600, fontSize: 11, cursor: 'pointer' }}
-                  />
-                )}
+                {/* The same list as the Category picker. These chips used to send keys the server
+                    did not know (site_visit, showroom ...), so a chip that lit up filtered nothing. */}
+                {ACTIVITY_CATEGORIES.map(({ key: k, label: l, color: c }) => {
+                  const on = filterCategories.includes(k);
+                  return (
+                    <Chip
+                      key={k} size="small" label={l}
+                      clickable
+                      onClick={() => setFilterCategories(on ? filterCategories.filter((x) => x !== k) : [...filterCategories, k])}
+                      sx={{ bgcolor: on ? c : '#E2E8F0', color: on ? '#fff' : '#334155', fontWeight: 600, fontSize: 11, cursor: 'pointer' }}
+                    />
+                  );
+                })}
               </Stack>
             </Stack>
           </Paper>
@@ -1174,8 +1259,8 @@ export default function AppointmentPage() {
         <Box>
           <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
             <ResponsiveFilters
-              activeCount={countActive(filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategory)}
-              onClear={() => { setFilterStatus(''); setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSellers([]); setFilterAgency(''); setFilterCategory(''); }}
+              activeCount={countActive(filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategories)}
+              onClear={() => { setFilterStatus(''); setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSellers([]); setFilterAgency(''); setFilterCategories([]); }}
             >
             <Stack spacing={1.5}>
               {/* First Row: Search and Status */}
@@ -1216,13 +1301,7 @@ export default function AppointmentPage() {
                   sx={{ minWidth: 200, maxWidth: 280 }}
                   renderInput={p => <TextField {...p} label="Agency" />}
                 />
-                <FormControl size="small" sx={{ minWidth: 160 }}>
-                  <InputLabel>Category</InputLabel>
-                  <Select value={filterCategory} label="Category" onChange={e => setFilterCategory(e.target.value)}>
-                    <MenuItem value="">All</MenuItem>
-                    {CATEGORY_OPTIONS.map(m => <MenuItem key={m.key} value={m.key}>{m.label}</MenuItem>)}
-                  </Select>
-                </FormControl>
+                <CategorySelect value={filterCategories} onChange={setFilterCategories} sources={LIST_SOURCES} />
 
                 {/* Action Buttons */}
                 <Button variant="contained" size="small" onClick={fetchList}>Search</Button>
@@ -1230,7 +1309,7 @@ export default function AppointmentPage() {
                 <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportAppointmentReport}>Export PDF</Button>
 
                 {/* Clear/Reset Button - Show if any filters are active */}
-                {(filterStatus || filterSearch || filterFrom || filterTo || filterSellers.length || filterAgency || filterCategory) && (
+                {(filterStatus || filterSearch || filterFrom || filterTo || filterSellers.length || filterAgency || filterCategories.length) && (
                   <Button variant="outlined" size="small" onClick={() => {
                     setFilterStatus('');
                     setFilterSearch('');
@@ -1238,7 +1317,7 @@ export default function AppointmentPage() {
                     setFilterTo('');
                     setFilterSellers([]);
                     setFilterAgency('');
-                    setFilterCategory('');
+                    setFilterCategories([]);
                   }}>
                     Clear Filters
                   </Button>

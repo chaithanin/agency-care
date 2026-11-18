@@ -4,7 +4,7 @@ import {
   Box, Typography, Paper, Button, TextField, Select, MenuItem,
   FormControl, InputLabel, Grid, IconButton, Table, TableHead,
   TableRow, TableCell, TableBody, Alert, CircularProgress, FormHelperText, Tooltip,
-  Stack, Chip,
+  Stack, Chip, Autocomplete,
 } from '@mui/material';
 import { Add, Delete, ArrowBack, Save, AttachFile } from '@mui/icons-material';
 import { useT } from '../i18n';
@@ -18,7 +18,7 @@ import { useDraft } from '../hooks/useDraft';
 
 const EMPTY_PR_FORM = {
   department: '', prType: '', priority: 'medium', title: '', description: '', note: '',
-  budgetTotal: '', dueDate: '', responsibleId: '', approverId: '',
+  budgetTotal: '', dueDate: '', responsibleId: '', approverId: '', agencyId: '',
 };
 const EMPTY_ITEM: PrItem = { name: '', qty: 1, unit: 'Piece' };
 
@@ -26,6 +26,7 @@ type FieldErrors =Partial<Record<'title' | 'department' | 'prType' | 'budgetTota
 
 interface Employee { id: string; name: string; code: string; isActive?: boolean }
 interface User { id: string; name: string }
+interface AgencyOption { id: string; code: string; name: string }
 interface PrItem { id?: string; name: string; detail?: string; qty: number; unit: string; budget?: number; neededBy?: string; stockLocationId?: string }
 
 const DEPARTMENTS = ['IT', 'Marketing', 'Sales', 'HR', 'Finance', 'Accounting', 'Operations', 'Procurement', 'Other'];
@@ -44,6 +45,7 @@ export default function PrFormPage() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [users, setUsers] = useState<User[]>([]);
+  const [agencies, setAgencies] = useState<AgencyOption[]>([]);
 
   const [form, setForm] = useState({ ...EMPTY_PR_FORM });
 
@@ -68,6 +70,9 @@ export default function PrFormPage() {
   useEffect(() => {
     fetchEmployees();
     fetchUsers();
+    // The agencies this viewer may pick from - the same scoped, uncapped-in-practice list the
+    // stock distribution form uses (`/agencies/picker`, not the 30-row `/agencies/options`).
+    api.get<{ items: AgencyOption[] }>('/agencies/picker').then((r) => setAgencies(r.data?.items ?? [])).catch(() => {});
     if (isEdit && id) fetchPr(id);
   }, [id]);
 
@@ -88,7 +93,7 @@ export default function PrFormPage() {
   const fetchPr = async (prId: string) => {
     setLoadError('');
     try {
-      const res = await api.get<{ id: string; department: string; prType: string; priority: string; title: string; description?: string; note?: string; budgetTotal?: number; dueDate?: string; responsibleId?: string; approverId?: string; items: PrItem[] }>(`/pr/${prId}`);
+      const res = await api.get<{ id: string; department: string; prType: string; priority: string; title: string; description?: string; note?: string; budgetTotal?: number; dueDate?: string; responsibleId?: string; approverId?: string; agencyId?: string | null; items: PrItem[] }>(`/pr/${prId}`);
       const pr = res.data;
       const loadedForm = {
         department: pr.department,
@@ -101,6 +106,7 @@ export default function PrFormPage() {
         dueDate: pr.dueDate ? pr.dueDate.slice(0, 10) : '',
         responsibleId: pr.responsibleId ?? '',
         approverId: pr.approverId ?? '',
+        agencyId: pr.agencyId ?? '',
       };
       const loadedItems = pr.items.length ? pr.items.map((i) => ({ ...i, qty: Number(i.qty), budget: i.budget ? Number(i.budget) : undefined })) : [{ ...EMPTY_ITEM }];
       setForm(loadedForm);
@@ -164,6 +170,8 @@ export default function PrFormPage() {
         dueDate: form.dueDate || undefined,
         responsibleId: form.responsibleId || undefined,
         approverId: form.approverId || undefined,
+        // '' clears it on an edit; on a new PR '' and null both mean no agency
+        agencyId: form.agencyId || null,
         items: items.filter((i) => i.name.trim()),
       };
       if (isEdit && id) {
@@ -272,6 +280,18 @@ export default function PrFormPage() {
                 {users.map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
               </Select>
             </FormControl>
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            {/* Optional (owner, 2026-11-18): the agency this purchase is for, shown on the PR list. */}
+            <Autocomplete
+              options={agencies}
+              value={agencies.find((a) => a.id === form.agencyId)
+                ?? (form.agencyId ? { id: form.agencyId, code: '', name: 'Current agency (not in your list)' } : null)}
+              onChange={(_, a) => setF('agencyId', a?.id ?? '')}
+              getOptionLabel={(a) => (a.code ? `${a.name} · ${a.code}` : a.name)}
+              isOptionEqualToValue={(a, b) => a.id === b.id}
+              renderInput={(params) => <TextField {...params} label="Agency (optional)" placeholder="No agency" />}
+            />
           </Grid>
           <Grid item xs={12}>
             <TextField label={t('prt.description')} value={form.description} onChange={(e) => setF('description', e.target.value)} fullWidth multiline rows={3} />

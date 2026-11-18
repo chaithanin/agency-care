@@ -1386,6 +1386,9 @@ model PurchaseRequest {
   rejectReason  String?   @map("reject_reason") // Baseline v1.0 module 2 — mandatory on reject
   rejectedAt    DateTime? @map("rejected_at")
   receivedAt    DateTime? @map("received_at") // when stock was posted
+  // Optional: the agency this purchase is for (owner, 2026-11-18). A plain column, no foreign key,
+  // like ExpenseReport.agencyId - a removed agency must not take a purchase record with it.
+  agencyId      String?   @map("agency_id")
 
   createdBy   User           @relation("PrCreatedBy", fields: [createdById], references: [id])
   responsible Employee?      @relation("PrResponsible", fields: [responsibleId], references: [id], onDelete: SetNull)
@@ -2607,6 +2610,7 @@ model WorkflowInstance {
   name         String
   entityType   String?  @map("entity_type") // agency / customer / appointment / general
   entityId     String?  @map("entity_id")
+  agencyId     String?  @map("agency_id") // agency taking part (2026-11-18) — every step's task carries it
   assignedToId String?  @map("assigned_to_id") // Employee id — เจ้าของหลัก
   assigneeIds  String[] @default([]) @map("assignee_ids") // workflow เดียวกันหลายคนร่วมทำ (รวมเจ้าของหลัก)
   status       String   @default("active") // active / done / cancelled

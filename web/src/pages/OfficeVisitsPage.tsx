@@ -309,7 +309,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer', opacity: deleted ? 0.55 : 1 }} onClick={() => setDetail(r)}>
                   <TableCell sx={{ whiteSpace: 'nowrap', textDecoration: deleted ? 'line-through' : 'none' }}>{formatDateTime(r.visitAt)}</TableCell>
                   <TableCell sx={{ textDecoration: deleted ? 'line-through' : 'none' }}>{r.customerName}</TableCell>
-                  {/* `saleNames` drops any id it cannot resolve, so it does not line up with `saleIds` — by name. */}
+                  {/* `saleNames` lines up with `saleIds` since 2026-11-18 (alignedSaleNames); by name here all the same. */}
                   <TableCell>{r.saleNames?.length
                     ? <Stack spacing={0.5}>{r.saleNames.map((n, i) => <StaffName key={`${n}-${i}`} name={n} />)}</Stack>
                     : (r.saleName ? <StaffName name={r.saleName} userId={r.saleId} /> : '-')}</TableCell>

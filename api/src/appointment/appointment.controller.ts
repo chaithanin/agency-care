@@ -9,14 +9,21 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
 import { AgencyMatrixService } from '../agency-matrix/agency-matrix.service';
 import { bangkokToday, dayStringOr } from '../common/day-range';
+import {
+  activityCategoryKeys, activityCategoryOf, appointmentCategory, appointmentCategoryWhere, planCategory, planCategoryWhere,
+} from './activity-category';
+import {
+  appointmentStatusWhere, overdueBefore, overviewStatusOf, planIsOverdue, planStatusWhere,
+} from './overview-filters';
 
-/** `saleIds` as the page sends it - a comma list of user ids - cleaned, at most 20. */
+/** `saleIds` (and `closerIds`) as the page sends it - a comma list of user ids - cleaned, at most 20. */
 export function overviewSellerIds(raw: string | undefined | null): string[] {
   return [...new Set(String(raw ?? '').split(',').map((s) => s.trim()).filter(Boolean))].slice(0, 20);
 }
 import { WorkVisibilityService } from '../common/work-visibility';
 import type { RequestUser } from '../common/current-user.decorator';
 import { appointmentReadOr } from './appointment-access';
+import { MeetingLogService } from './meeting-log.service';
 import { nextPlanColor, nextPlanOnCalendar, nextPlanStatusLabel, NEXT_PLAN_DEFAULT_STATUS } from '../office-visit/next-plan.rules';
 
 // สี event ของ task ตาม priority (ตรงกับ PRIORITY_OPTIONS ฝั่ง web)
@@ -61,6 +68,8 @@ export class AppointmentController {
     private readonly matrix: AgencyMatrixService,
     /** The one place that decides whose work a person may see — see common/work-visibility.ts. */
     private readonly visibility: WorkVisibilityService,
+    /** The Meeting Log tab — every source, scoped and Bangkok-dated; see meeting-log.service.ts. */
+    private readonly meetingLog: MeetingLogService,
   ) {}
 
   /**
@@ -96,7 +105,14 @@ export class AppointmentController {
    * With no range it still means today, which is what every existing caller gets.
    */
   @Get('dashboard')
-  async dashboard(@Query('from') from?: string, @Query('to') to?: string, @Query('saleIds') saleIds?: string) {
+  async dashboard(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('saleIds') saleIds?: string,
+    @Query('closerIds') closerIds?: string,
+    @Query('categories') categories?: string,
+    @Query('status') status?: string,
+  ) {
     // apptDate / planDate เป็น @db.Date (เก็บเที่ยงคืน UTC) — Postgres จะ cast ขอบเวลาเป็น DATE ก่อนเทียบ
     // ขอบแบบ +07:00 จึงกลายเป็น 2026-07-15 ถึง 2026-07-16 = คร่อม 2 วัน ทำให้งานเมื่อวานปนเข้ามา
     // ต้องใช้ขอบ UTC ของวันเดียวกัน และคิด "วันนี้" ตามเวลาไทย ไม่ใช่ UTC (ก่อน 07:00 ไทย วันที่ UTC ยังเป็นเมื่อวาน)
@@ -111,16 +127,44 @@ export class AppointmentController {
     // appointment belongs to its `saleId`, a visit plan to its employee's user. Applied to every
     // count AND to the list, so a figure and the rows it opens describe the same people.
     const sellers = overviewSellerIds(saleIds);
-    const appt = { apptDate: { gte: rangeStart, lte: rangeEnd }, deletedAt: null, ...(sellers.length ? { saleId: { in: sellers } } : {}) };
+    // Closers, Category and Status (owner, 2026-11-18: "search by category, pending, completed,
+    // overdue ... by seller or a few sellers, or closer"). Each is applied to EVERY count below and
+    // to the list, the same way the sellers are - so a clicked figure still lists exactly its count.
+    //   closers   Appointment.closerId is a USER id, like saleId. A visit plan has no closer, so
+    //             with closers chosen no visit plan can match and the plans query is skipped.
+    //   category  one list for the whole page - appointment/activity-category.ts
+    //   status    the figures' own sorting rule; OVERDUE is defined in appointment/overview-filters.ts
+    const closers = overviewSellerIds(closerIds);
+    const cats = activityCategoryKeys(categories);
+    const statusFilter = overviewStatusOf(status);
+    const overdueFrom = overdueBefore(bkkToday);
+    const apptCategory = appointmentCategoryWhere(cats);
+    const apptAnd = [apptCategory, appointmentStatusWhere(statusFilter, overdueFrom)].filter((w): w is Record<string, unknown> => !!w);
+    const appt = {
+      apptDate: { gte: rangeStart, lte: rangeEnd },
+      deletedAt: null,
+      ...(sellers.length ? { saleId: { in: sellers } } : {}),
+      ...(closers.length ? { closerId: { in: closers } } : {}),
+      ...(apptAnd.length ? { AND: apptAnd } : {}),
+    };
+    const apptOverdue = { ...appt, AND: [...apptAnd, appointmentStatusWhere('overdue', overdueFrom)!] };
+    // A category no appointment can have (Customer Visit, Task ...) counts nothing - not everything.
+    const apptsCan = apptCategory !== false;
+    const countAppts = (where: Record<string, unknown>) => (apptsCan ? this.db.appointment.count({ where }) : Promise.resolve(0));
+    const planCategoryClause = planCategoryWhere(cats);
+    const planStatusClause = planStatusWhere(statusFilter, overdueFrom);
+    const plansCan = !closers.length && planCategoryClause !== false && planStatusClause !== false;
+    const planAnd = [planCategoryClause, planStatusClause].filter((w): w is Record<string, unknown> => !!w);
 
-    const [total, confirmed, pending, cancelled, completed, noShow, apptInRange, plansInRange] = await Promise.all([
-      this.db.appointment.count({ where: appt }),
-      this.db.appointment.count({ where: { ...appt, status: 'confirmed' } }),
-      this.db.appointment.count({ where: { ...appt, status: 'pending' } }),
-      this.db.appointment.count({ where: { ...appt, status: 'cancelled' } }),
-      this.db.appointment.count({ where: { ...appt, status: 'completed' } }),
-      this.db.appointment.count({ where: { ...appt, status: 'no_show' } }),
-      this.db.appointment.findMany({
+    const [total, confirmed, pending, cancelled, completed, noShow, overdueAppts, apptInRange, plansInRange] = await Promise.all([
+      countAppts(appt),
+      countAppts({ ...appt, status: 'confirmed' }),
+      countAppts({ ...appt, status: 'pending' }),
+      countAppts({ ...appt, status: 'cancelled' }),
+      countAppts({ ...appt, status: 'completed' }),
+      countAppts({ ...appt, status: 'no_show' }),
+      countAppts(apptOverdue),
+      !apptsCan ? Promise.resolve([] as any[]) : this.db.appointment.findMany({
         where: appt,
         orderBy: { startTime: 'asc' },
         include: {
@@ -134,8 +178,12 @@ export class AppointmentController {
       // #acal1 (12 Sep 2026) replaced this query with `Promise.resolve([])`, which left the page
       // reading one table. Restored on the owner's instruction, 2026-10-26: the team records its
       // work as visit plans and office visits, so an appointments-only calendar is an empty one.
-      this.db.visitPlan.findMany({
-        where: { planDate: { gte: rangeStart, lte: rangeEnd }, ...(sellers.length ? { employee: { userId: { in: sellers } } } : {}) },
+      !plansCan ? Promise.resolve([] as any[]) : this.db.visitPlan.findMany({
+        where: {
+          planDate: { gte: rangeStart, lte: rangeEnd },
+          ...(sellers.length ? { employee: { userId: { in: sellers } } } : {}),
+          ...(planAnd.length ? { AND: planAnd } : {}),
+        },
         include: {
           agency: { select: { id: true, name: true, code: true } },
           employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
@@ -150,6 +198,8 @@ export class AppointmentController {
       status: p.status,
       apptType: 'site_visit',
       meetingType: p.actionType ?? 'visit',
+      workflowTemplate: p.workflowTemplate ?? null,
+      category: planCategory(p),
       apptDate: p.planDate,
       startTime: null,
       endTime: null,
@@ -161,6 +211,7 @@ export class AppointmentController {
     const planDone = planItems.filter((p) => p.status === 'done').length;
     const planCancelled = planItems.filter((p) => p.status === 'cancelled').length;
     const planPending = planItems.length - planDone - planCancelled;
+    const planOverdue = planItems.filter((p) => planIsOverdue({ status: p.status, planDate: p.apptDate }, bkkToday)).length;
 
     return {
       total: total + planItems.length,
@@ -169,10 +220,21 @@ export class AppointmentController {
       cancelled: cancelled + planCancelled,
       completed: completed + planDone,
       noShow,
+      // Overdue overlaps the others (an overdue item is also pending or confirmed), so it is not
+      // part of any sum - it is its own figure. `today` is sent so the page sorts with the
+      // server's Bangkok day, not the browser's clock.
+      overdue: overdueAppts + planOverdue,
+      today: bkkToday,
       // `todayItems` keeps its name so no caller breaks; `range` is what says what it covers.
-      todayItems: [...apptInRange.map((a) => ({ ...a, sourceType: 'appointment' as const })), ...planItems],
+      todayItems: [
+        ...(apptInRange as any[]).map((a) => ({ ...a, sourceType: 'appointment' as const, category: appointmentCategory(a) })),
+        ...planItems,
+      ],
       range: { from: fromDay, to: toDay, isToday: fromDay === bkkToday && toDay === bkkToday },
       saleIds: sellers,
+      closerIds: closers,
+      categories: cats,
+      status: statusFilter,
     };
   }
 
@@ -184,8 +246,11 @@ export class AppointmentController {
     @Query('saleId') saleId?: string,
     @Query('saleIds') saleIds?: string,
     @Query('meetingType') meetingType?: string,
+    /** Comma list of activity categories (appointment/activity-category.ts); empty = every category. */
+    @Query('categories') categories?: string,
   ) {
     try {
+      const cats = activityCategoryKeys(categories);
       // The page sends `saleIds` as a comma list and this route only ever read `saleId`, so
       // picking sellers on the Calendar tab changed nothing at all - a filter that fails
       // silently. Both are accepted; an empty set means no seller filter.
@@ -330,7 +395,7 @@ export class AppointmentController {
       const toBKKTime = (dt: Date) =>
         dt.toLocaleTimeString('sv-SE', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' });
 
-      return [
+      const events = [
         ...filteredAppts.map(a => ({
         id: a.id,
         sourceType: 'appointment',
@@ -393,7 +458,10 @@ export class AppointmentController {
         // Tasks — สีตาม priority; คลิกเปิด quick-edit ในปฏิทิน
         ...tasks
           .filter((tk) => {
-            if (saleId && tk.assignedTo?.userId !== saleId) return false;
+            // The same seller rule as every other source: this read `saleId` only, so picking
+            // sellers (the page sends `saleIds`) left every task on the calendar. Task.assignedTo
+            // is an EMPLOYEE; its userId is what the page's seller ids are.
+            if (sellerMismatch(tk.assignedTo?.userId)) return false;
             if (search) {
               const hay = `${tk.title ?? ''} ${tk.agency?.name ?? ''} ${tk.customerName ?? ''}`.toLowerCase();
               if (!hay.includes(search.toLowerCase())) return false;
@@ -447,6 +515,16 @@ export class AppointmentController {
           color: nextPlanColor(o.nextPlanStatus),
         })),
       ];
+      // Every event says what category it is in, by the page's one rule - and the Category filter
+      // (owner, 2026-11-18: "show all categories here") is honoured here, where it used to be ignored.
+      const visitPlanById = new Map(filteredVisits.map((v) => [v.id, v]));
+      const categorised = events.map((e) => ({
+        ...e,
+        category: activityCategoryOf(e.sourceType === 'site_visit'
+          ? { sourceType: e.sourceType, workflowTemplate: visitPlanById.get(e.id)?.workflowTemplate, actionType: visitPlanById.get(e.id)?.actionType }
+          : (e as { sourceType: string; meetingMode?: string | null; apptType?: string; meetingType?: string | null })),
+      }));
+      return cats.length ? categorised.filter((e) => (cats as string[]).includes(e.category)) : categorised;
     } catch (error) {
       // This used to `return []`, which turned ANY failure in here into an empty calendar — the
       // exact shape of the complaint that started this change ("no data on any tab"), with the
@@ -492,6 +570,12 @@ export class AppointmentController {
     // (routine_visit → Visit Agency, call_appointment → Call/Text). Never actionType / meetingType.
     // A guided Category shows workflow rows only → plain Appointment rows are suppressed for it.
     const guidedCategory = category === 'routine_visit' || category === 'call_appointment';
+    // Any other `category` is a comma list of the page's ONE category list (owner, 2026-11-18;
+    // appointment/activity-category.ts) - the same categories the calendar and the overview filter
+    // by. The two workflow keys above keep their old meaning for any caller still sending them.
+    const cats = guidedCategory ? [] : activityCategoryKeys(category);
+    const apptCategory = appointmentCategoryWhere(cats);
+    const planCategoryClause = planCategoryWhere(cats);
 
     // ── Appointment rows ─────────────────────────────────────────────────────────
     // #all-appointments-security — ownership, seller and search are SEPARATE AND clauses (each may hold
@@ -512,6 +596,8 @@ export class AppointmentController {
       { contactPerson: { contains: search, mode: 'insensitive' } },
       { customerName: { contains: search, mode: 'insensitive' } },
     ] });
+    // Category: its own AND clause too, so it can only narrow within the ownership scope.
+    if (apptCategory) apptAnd.push(apptCategory);
     if (status) apptWhere.status = status; // Appointment.status is a free String — its own vocabulary
     if (agencyId) apptWhere.agencyId = agencyId;
     if (fromBound || toBound) apptWhere.apptDate = { ...(fromBound ? { gte: fromBound } : {}), ...(toBound ? { lte: toBound } : {}) };
@@ -524,12 +610,14 @@ export class AppointmentController {
       saleId, saleIds: saleIdList, search, status, agencyId, fromBound, toBound,
       workflowTemplate: guidedCategory ? category : undefined,
     });
+    if (planCategoryClause) planWhere.AND = [...(planWhere.AND ?? []), planCategoryClause];
 
     // Restored on the owner's instruction, 2026-10-26. #acal1 replaced both of these with the
     // constants `true` and `false`, which left `planWhere` and the visitPlan query below computed
     // and then never used — a dead branch that reads like working code.
-    const includeAppts = !guidedCategory;   // a guided Category means workflow rows only
-    const includePlans = planStatusValid;   // an Appointment-only status can match no plan
+    // A category that no row of a kind can be in (`false`) skips that kind, rather than listing all of it.
+    const includeAppts = !guidedCategory && apptCategory !== false;   // a guided Category means workflow rows only
+    const includePlans = planStatusValid && planCategoryClause !== false; // an Appointment-only status can match no plan
 
     const [apptTotal, planTotal, appts, plans] = await Promise.all([
       includeAppts ? this.db.appointment.count({ where: apptWhere }) : Promise.resolve(0),
@@ -565,6 +653,7 @@ export class AppointmentController {
       apptType: 'site_visit',
       meetingType: p.actionType ?? 'visit',
       workflowTemplate: p.workflowTemplate ?? null, // #all-appointments — canonical Category discriminator
+      category: planCategory(p),
       apptDate: p.planDate,
       startTime: null,
       endTime: null,
@@ -576,7 +665,7 @@ export class AppointmentController {
       report: undefined,
     }));
 
-    const apptItems = (appts as any[]).map((a) => ({ ...a, sourceType: 'appointment' as const, workflowTemplate: null }));
+    const apptItems = (appts as any[]).map((a) => ({ ...a, sourceType: 'appointment' as const, workflowTemplate: null, category: appointmentCategory(a) }));
 
     // #all-appointments — deterministic newest-first union order (apptDate desc, then id desc) matching
     // each source's orderBy, so a page slice never drops or duplicates a boundary row.
@@ -826,59 +915,18 @@ export class AppointmentController {
     return created;
   }
 
-  // Meeting Log — รวมรายการบันทึกการประชุมทั้งหมด (Type/Purpose/Attendee/Date/Result/Next Action)
-  // RBAC: sales เห็นของตัวเอง, manager เห็นทั้งหมด (เลือก saleId ได้)
+  // Meeting Log (2026-11-18) — every recorded meeting or contact: appointment meeting reports, done
+  // visit plans (site visits, calls / texts) and office visits. The sources, the scope ladder and
+  // the Bangkok day all live in meeting-log.service.ts; this method only delegates.
   @Get('meeting-logs')
   async meetingLogs(
-    @CurrentUser('id') userId: string,
-    @CurrentUser('role') role: string,
+    @CurrentUser() user: RequestUser,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('search') search?: string,
-    @Query('saleId') saleId?: string,
+    @Query('type') type?: string,
   ) {
-    const isAdmin = ['manager', 'super_admin', 'admin'].includes(role);
-    const apptWhere: any = {};
-    if (!isAdmin) apptWhere.OR = [{ saleId: userId }, { closerId: userId }, { createdById: userId }];
-    else if (saleId) apptWhere.saleId = saleId;
-    if (from) apptWhere.apptDate = { ...apptWhere.apptDate, gte: new Date(from) };
-    if (to) apptWhere.apptDate = { ...apptWhere.apptDate, lte: new Date(to) };
-    // AND, never OR on the top level — the top-level OR above is the non-admin ownership scope
-    if (search) apptWhere.AND = [{ OR: [
-      { agency: { name: { contains: search, mode: 'insensitive' } } },
-      { customerName: { contains: search, mode: 'insensitive' } },
-    ] }];
-
-    const reports = await this.db.meetingReport.findMany({
-      where: { appointment: apptWhere },
-      orderBy: { appointment: { apptDate: 'desc' } },
-      take: 500,
-      include: {
-        appointment: {
-          select: {
-            id: true, apptNo: true, apptDate: true, meetingType: true, apptType: true,
-            agency: { select: { name: true, code: true } },
-            sale: { select: { name: true } },
-          },
-        },
-      },
-    });
-    return reports.map((r) => ({
-      id: r.id,
-      appointmentId: r.appointmentId,
-      date: r.appointment.apptDate,
-      type: r.appointment.meetingType,
-      apptNo: r.appointment.apptNo,
-      agencyName: r.appointment.agency?.name ?? null,
-      saleName: r.appointment.sale?.name ?? null,
-      purpose: r.purpose,
-      attendees: r.attendees,
-      result: r.result,
-      nextAction: r.nextAction,
-      interestScore: r.interestScore,
-      nextApptDate: r.nextApptDate,
-      remarks: r.remarks,
-    }));
+    return this.meetingLog.list(user, { from, to, search, type });
   }
 
   /**

@@ -1,17 +1,39 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { TASK_TEXT } from '../task/task-texts';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
 import { stripSystemFields } from '../common/sanitize';
+import { cleanStepOwner, holdsRole, pickStepOwners, stepRole } from './workflow-step-owner.rules';
 
 export interface WorkflowStep {
   title: string;
   description?: string;
   tag?: string;        // call/visit/orientation/customer/followup/followup_hold/...
   offsetDays?: number; // due date offset from the previous step (or from start for step 0)
+  /** 'role' = people holding assigneeRole; missing/'tagged' = the staff tagged at start. See workflow-step-owner.rules.ts */
+  owner?: 'tagged' | 'role';
   assigneeRole?: string;
   priority?: string;   // urgent / high(Priority) / medium(Regular) / follow_up — ถ้าไม่ระบุใช้ medium
+}
+
+/**
+ * What a workflow can be FOR (owner, 2026-11-18: "set it up under customer, staff, agency").
+ * The ids are of different kinds: a customer is a CustomerLead id, a staff member an EMPLOYEE id,
+ * an agency an Agency id. Other entity types already in use (appointment, deal, general) are kept
+ * as they were and not looked up.
+ */
+export const SUBJECT_TYPES = ['customer', 'employee', 'agency'] as const;
+
+export interface StartWorkflowDto {
+  templateId?: string;
+  name?: string;
+  steps?: WorkflowStep[];
+  entityType?: string;
+  entityId?: string;
+  assignedToId?: string; // Employee id — เจ้าของหลัก (defaults to the first tagged staff member)
+  assigneeIds?: string[]; // Employee ids — the staff tagged to follow this workflow
+  agencyId?: string; // the agency taking part: its tasks carry agencyId → its Tasks tab
 }
 
 @Injectable()
@@ -33,7 +55,7 @@ export class WorkflowService {
         name: dto.name,
         description: dto.description,
         category: dto.category,
-        steps: (dto.steps ?? []) as any,
+        steps: (dto.steps ?? []).map(cleanStepOwner) as any,
         createdById: userId,
       },
     });
@@ -42,12 +64,37 @@ export class WorkflowService {
   updateTemplate(id: string, dto: Partial<{ name: string; description: string; category: string; steps: WorkflowStep[]; isActive: boolean }>) {
     return this.prisma.workflowTemplate.update({
       where: { id },
-      data: { ...stripSystemFields(dto, ['createdById']), steps: dto.steps ? (dto.steps as any) : undefined },
+      data: { ...stripSystemFields(dto, ['createdById']), steps: dto.steps ? (dto.steps.map(cleanStepOwner) as any) : undefined },
     });
   }
 
   deleteTemplate(id: string) {
     return this.prisma.workflowTemplate.update({ where: { id }, data: { isActive: false } });
+  }
+
+  /**
+   * Keep a running (or finished) workflow's steps as a new template, so the same steps can be run
+   * again under other staff. Works for a workflow started without a template (ad-hoc steps) too:
+   * its steps live on the instance. Nobody tagged on the instance is copied — a template names no
+   * person.
+   */
+  async saveInstanceAsTemplate(userId: string, id: string, dto: { name?: string; description?: string; category?: string }) {
+    const inst = await this.prisma.workflowInstance.findUnique({ where: { id } });
+    if (!inst) throw new NotFoundException('Workflow not found');
+    let steps: WorkflowStep[] = (inst.steps as unknown as WorkflowStep[]) ?? [];
+    if (!steps.length && inst.templateId) {
+      const tpl = await this.prisma.workflowTemplate.findUnique({ where: { id: inst.templateId } });
+      steps = (tpl?.steps as unknown as WorkflowStep[]) ?? [];
+    }
+    if (!steps.length) throw new BadRequestException('This workflow has no steps to save');
+    // the template's category follows what the workflow was for, where a category of that name exists
+    const fromSubject = inst.entityType === 'agency' || inst.entityType === 'customer' ? inst.entityType : 'general';
+    return this.createTemplate(userId, {
+      name: dto.name?.trim() || inst.name,
+      description: dto.description,
+      category: dto.category || fromSubject,
+      steps,
+    });
   }
 
   /**
@@ -90,31 +137,62 @@ export class WorkflowService {
     const tasks = ids.length
       ? await this.prisma.task.findMany({
           where: { workflowInstanceId: { in: ids } },
-          select: { id: true, title: true, status: true, tag: true, dueDate: true, workflowInstanceId: true, workflowStep: true, doneAt: true },
+          select: {
+            id: true, title: true, status: true, tag: true, dueDate: true, workflowInstanceId: true, workflowStep: true, doneAt: true,
+            assignedToId: true, assigneeIds: true, agencyId: true,
+          },
           orderBy: { workflowStep: 'asc' },
         })
       : [];
-    return instances.map((inst) => ({
-      ...inst,
-      tasks: tasks.filter((t) => t.workflowInstanceId === inst.id),
-    }));
+
+    // What each workflow is for, and the agency taking part — one query per kind, not per row.
+    const idsOf = (type: string) => [...new Set(instances.filter((i) => i.entityType === type && i.entityId).map((i) => i.entityId!))];
+    const agencyOf = (i: { agencyId?: string | null; entityType: string | null; entityId: string | null }) =>
+      i.agencyId ?? (i.entityType === 'agency' ? i.entityId : null);
+    const agencyIds = [...new Set(instances.map(agencyOf).filter((x): x is string => !!x))];
+    const customerIds = idsOf('customer').filter((x) => !x.startsWith('ag:'));
+    const employeeIds = idsOf('employee');
+    const [leads, emps, agencies] = await Promise.all([
+      customerIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: customerIds } }, select: { id: true, name: true } }) : [],
+      employeeIds.length ? this.prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, name: true } }) : [],
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true, code: true } }) : [],
+    ]);
+    const leadName = new Map(leads.map((l) => [l.id, l.name]));
+    const empName = new Map(emps.map((e) => [e.id, e.name]));
+    const agencyById = new Map(agencies.map((a) => [a.id, a]));
+
+    return instances.map((inst) => {
+      const type = inst.entityType ?? null;
+      const sid = inst.entityId ?? null;
+      const subjectName = !sid ? null
+        : type === 'customer' ? leadName.get(sid) ?? null
+        : type === 'employee' ? empName.get(sid) ?? null
+        : type === 'agency' ? agencyById.get(sid)?.name ?? null
+        : null;
+      const aId = agencyOf(inst);
+      return {
+        ...inst,
+        subject: type && (SUBJECT_TYPES as readonly string[]).includes(type) && sid ? { type, id: sid, name: subjectName } : null,
+        agency: aId ? agencyById.get(aId) ?? { id: aId, name: null, code: null } : null,
+        tasks: tasks.filter((t) => t.workflowInstanceId === inst.id),
+      };
+    });
   }
 
   /**
    * Create a workflow instance from a template (or ad-hoc steps) and spawn the
    * first task. Subsequent tasks are auto-created as each step is completed.
+   *
+   * The staff tagged here (assignedToId + assigneeIds, Employee ids) are who "the tagged staff" means
+   * for this run — the template names nobody, so the same template runs under different staff.
    */
-  async createInstance(userId: string, dto: {
-    templateId?: string;
-    name?: string;
-    steps?: WorkflowStep[];
-    entityType?: string;
-    entityId?: string;
-    assignedToId: string; // Employee id — เจ้าของหลัก
-    assigneeIds?: string[]; // ผู้ร่วมทำคนอื่น ๆ (ถ้ามี)
-    agencyId?: string;
-  }) {
-    let steps: WorkflowStep[] = dto.steps ?? [];
+  async createInstance(userId: string, dto: StartWorkflowDto) {
+    // เจ้าของหลักต้องอยู่ในรายชื่อผู้ร่วมทำเสมอ ไม่งั้น task ที่ spawn ออกมาจะไม่ถึงเขา
+    const tagged = [...new Set([dto.assignedToId, ...(dto.assigneeIds ?? [])].filter((x): x is string => !!x && typeof x === 'string'))];
+    if (!tagged.length) throw new BadRequestException('Tag at least one staff member to follow this workflow');
+    const primary = tagged[0];
+
+    let steps: WorkflowStep[] = (dto.steps ?? []).map(cleanStepOwner);
     let name = dto.name ?? 'Workflow';
     if (dto.templateId) {
       const tpl = await this.prisma.workflowTemplate.findUnique({ where: { id: dto.templateId } });
@@ -124,8 +202,18 @@ export class WorkflowService {
     }
     if (!steps.length) throw new NotFoundException('Workflow has no steps');
 
-    // เจ้าของหลักต้องอยู่ในรายชื่อผู้ร่วมทำเสมอ ไม่งั้น task ที่ spawn ออกมาจะไม่ถึงเขา
-    const assigneeIds = [...new Set([dto.assignedToId, ...(dto.assigneeIds ?? [])])];
+    // Tagged ids must be EMPLOYEE ids. A user id here would create tasks nobody ever sees.
+    const found = await this.prisma.employee.findMany({ where: { id: { in: tagged } }, select: { id: true } });
+    const known = new Set(found.map((e) => e.id));
+    const unknown = tagged.filter((id) => !known.has(id));
+    if (unknown.length) throw new BadRequestException(`Unknown staff: ${unknown.join(', ')}`);
+
+    await this.checkSubject(dto.entityType, dto.entityId);
+    const agencyId = dto.agencyId ?? (dto.entityType === 'agency' ? dto.entityId : undefined);
+    if (agencyId && agencyId !== dto.entityId) {
+      const ag = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true } });
+      if (!ag) throw new BadRequestException('Agency not found');
+    }
 
     const inst = await this.prisma.workflowInstance.create({
       data: {
@@ -133,8 +221,9 @@ export class WorkflowService {
         name,
         entityType: dto.entityType,
         entityId: dto.entityId,
-        assignedToId: dto.assignedToId,
-        assigneeIds,
+        agencyId: agencyId ?? null,
+        assignedToId: primary,
+        assigneeIds: tagged,
         steps: steps as never, // เก็บติดตัว instance เพื่อให้ step ถัดไปหาเจอแม้ไม่ได้มาจาก template
         status: 'active',
         currentStep: 0,
@@ -144,12 +233,12 @@ export class WorkflowService {
     });
 
     await this.spawnStepTask(inst.id, 0, steps[0], {
-      assignedToId: dto.assignedToId,
-      assigneeIds,
-      agencyId: dto.agencyId ?? (dto.entityType === 'agency' ? dto.entityId : undefined),
+      owners: await this.resolveStepOwners(steps[0], tagged),
+      agencyId,
       createdById: userId,
       instanceName: name,
     });
+    await this.notifyTagged(tagged, name, userId);
 
     return this.getInstance(inst.id);
   }
@@ -182,11 +271,15 @@ export class WorkflowService {
     }
     // find the assignee from the just-completed task
     const prevTask = await this.prisma.task.findFirst({ where: { workflowInstanceId: instanceId, workflowStep: completedStep } });
+    const primary = inst.assignedToId ?? prevTask?.assignedToId ?? '';
+    // ต้องสืบทอดผู้ร่วมทำไปทุก step ไม่งั้นการแชร์จะหลุดหลังจบ step แรก
+    const others = inst.assigneeIds?.length ? inst.assigneeIds : (prevTask?.assigneeIds ?? []);
+    const tagged = [...new Set([primary, ...others].filter(Boolean))];
     await this.spawnStepTask(instanceId, nextStep, steps[nextStep], {
-      assignedToId: inst.assignedToId ?? prevTask?.assignedToId ?? '',
-      // ต้องสืบทอดผู้ร่วมทำไปทุก step ไม่งั้นการแชร์จะหลุดหลังจบ step แรก
-      assigneeIds: inst.assigneeIds?.length ? inst.assigneeIds : (prevTask?.assigneeIds ?? []),
-      agencyId: prevTask?.agencyId ?? undefined,
+      owners: await this.resolveStepOwners(steps[nextStep], tagged),
+      // the instance's own agency first; a workflow started before 2026-11-18 has none and keeps
+      // reading it from the previous step's task, as it always did
+      agencyId: inst.agencyId ?? prevTask?.agencyId ?? undefined,
       createdById: inst.createdById ?? undefined,
       instanceName: inst.name,
     });
@@ -194,17 +287,52 @@ export class WorkflowService {
   }
 
   // ── helpers ───────────────────────────────────────────────────────────
+
+  /** A customer / staff / agency subject must exist; other entity types are not looked up. */
+  private async checkSubject(entityType?: string, entityId?: string) {
+    if (!entityId || !entityType) return;
+    const where = { where: { id: entityId }, select: { id: true } };
+    const hit =
+      entityType === 'customer' ? (entityId.startsWith('ag:') ? true : await this.prisma.customerLead.findUnique(where))
+      : entityType === 'employee' ? await this.prisma.employee.findUnique(where)
+      : entityType === 'agency' ? await this.prisma.agency.findUnique(where)
+      : true;
+    if (!hit) throw new BadRequestException(`${entityType === 'employee' ? 'Staff member' : entityType === 'agency' ? 'Agency' : 'Customer'} not found`);
+  }
+
+  /** Employee ids that own this step — rule in workflow-step-owner.rules.ts. */
+  private async resolveStepOwners(step: WorkflowStep | undefined, tagged: string[]): Promise<string[]> {
+    const role = stepRole(step);
+    if (!role) return tagged; // the tagged staff — no lookup, exactly as before
+    const rows = await this.prisma.employee.findMany({
+      where: { id: { in: tagged } },
+      select: { id: true, user: { select: { role: true, activeRole: true, additionalRoles: true } } },
+    });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const taggedRows = tagged.map((id) => byId.get(id) ?? { id, user: null });
+    // only look further than the tagged staff when none of them holds the role
+    const holders = taggedRows.some((r) => holdsRole(r.user, role)) ? [] : await this.prisma.employee.findMany({
+      where: {
+        isActive: true,
+        user: { isActive: true, OR: [{ role: role as never }, { activeRole: role as never }, { additionalRoles: { has: role } }] },
+      },
+      select: { id: true },
+      orderBy: { code: 'asc' },
+    });
+    return pickStepOwners(step, taggedRows, holders);
+  }
+
   private async spawnStepTask(
     instanceId: string,
     stepIdx: number,
     step: WorkflowStep,
-    ctx: { assignedToId: string; assigneeIds?: string[]; agencyId?: string; createdById?: string; instanceName: string },
+    ctx: { owners: string[]; agencyId?: string; createdById?: string; instanceName: string },
   ) {
-    if (!ctx.assignedToId) return;
+    // workflow ที่หลายคนร่วมทำ → task ของทุก step ต้องแชร์ให้ครบคนเดิม ไม่ใช่ตกกับเจ้าของหลักคนเดียว
+    const assigneeIds = [...new Set(ctx.owners.filter(Boolean))];
+    if (!assigneeIds.length) return;
     const due = new Date();
     due.setDate(due.getDate() + (step.offsetDays ?? 0));
-    // workflow ที่หลายคนร่วมทำ → task ของทุก step ต้องแชร์ให้ครบคนเดิม ไม่ใช่ตกกับเจ้าของหลักคนเดียว
-    const assigneeIds = [...new Set([ctx.assignedToId, ...(ctx.assigneeIds ?? [])])];
     const task = await this.prisma.task.create({
       data: {
         title: step.title,
@@ -213,7 +341,7 @@ export class WorkflowService {
         priority: (step.priority as never) ?? 'medium',
         status: 'pending',
         type: 'auto',
-        assignedToId: ctx.assignedToId,
+        assignedToId: assigneeIds[0],
         assigneeIds,
         agencyId: ctx.agencyId,
         tag: step.tag,
@@ -226,7 +354,7 @@ export class WorkflowService {
     for (const empId of assigneeIds) {
       // The task id travels with the notification so the person can reschedule it from the bell
       // without hunting for it in the list (#36).
-      await this.notifyAssignee(empId, `งานใหม่: ${step.title}`, `จาก workflow "${ctx.instanceName}" (ขั้นที่ ${stepIdx + 1})`, task.id);
+      await this.notifyAssignee(empId, `New task: ${step.title}`, `From workflow "${ctx.instanceName}" (step ${stepIdx + 1})`, task.id);
     }
     return task;
   }
@@ -248,6 +376,26 @@ export class WorkflowService {
       }
     } catch (e) {
       this.logger.warn(`notifyAssignee failed: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * "Tagged on a Workflow" — each tagged staff member, once, when the workflow starts. In-app only.
+   * The person who started it is not told about their own action.
+   */
+  private async notifyTagged(tagged: string[], instanceName: string, starterUserId: string) {
+    try {
+      if (!tagged.length) return;
+      if (!(await this.gate.isOn('workflow_tagged')) || !(await this.gate.channelOn('in_app'))) return;
+      const emps = await this.prisma.employee.findMany({ where: { id: { in: tagged } }, select: { id: true, userId: true } });
+      const title = `You were tagged on workflow "${instanceName}"`;
+      const body = 'You follow this workflow. Its steps arrive as tasks.';
+      for (const userId of [...new Set(emps.map((e) => e.userId).filter((u): u is string => !!u && u !== starterUserId))]) {
+        await this.prisma.inAppNotification.create({ data: { userId, title, body, type: 'workflow_tagged', link: '/workflows' } });
+        this.push.sendToUser(userId, { title, body, link: '/workflows', tag: 'workflow_tagged' }).catch(() => {});
+      }
+    } catch (e) {
+      this.logger.warn(`notifyTagged failed: ${(e as Error).message}`);
     }
   }
 }
