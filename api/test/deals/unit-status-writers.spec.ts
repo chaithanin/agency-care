@@ -559,8 +559,8 @@ describe('tripwire: who writes the unit table', () => {
       'booking/booking.service.ts': 7,
       // Convert to Sold
       'deals/deals.service.ts': 1,
-      // release, hold
-      'deals/unit-hold.service.ts': 2,
+      // release, hold; and applyFeedRow - the feeds' conditional write and its status-less fallback
+      'deals/unit-hold.service.ts': 4,
       // feed update, feed create
       'integrations/mango/mango.service.ts': 2,
     });
@@ -636,5 +636,61 @@ describe('what the edit dialog sends', () => {
     expect(staleUnitEdit(' Reserved', 'reserved')).toBeNull();
     expect(staleUnitEdit(null, 'available')).toBeNull();
     expect(staleUnitEdit('booked', 'available')).toMatch(/now booked, not available/);
+  });
+});
+
+// ─── a feed writes against the unit as it is, not as it was read (review of 2026-11-18, finding 9) ─
+
+describe('a feed row and a hold that land at the same moment', () => {
+  it('the hold that arrived between the read and the write is kept - the rest of the row is applied', async () => {
+    // The sheet read A-1204 as available and nobody's. Before its write, a deal reserved it.
+    const w = world({ units: [room({ status: 'reserved', bookingId: 'd1' })] });
+    const stale = { id: 'a', status: 'available', bookingId: null };
+    const res = await w.hold.applyFeedRow(stale, 'available', { priceTC: 6_000_000 });
+    expect(w.unit('a')).toMatchObject({ status: 'reserved', bookingId: 'd1', priceTC: 6_000_000 });
+    expect(res).toEqual({ kept: true });
+  });
+
+  it('when nothing changed in between, the row is applied as decided', async () => {
+    const w = world({ units: [room({ status: 'booked' })] });
+    const res = await w.hold.applyFeedRow({ id: 'a', status: 'booked', bookingId: null }, 'available', { priceTC: 1 });
+    expect(w.unit('a')).toMatchObject({ status: 'available', priceTC: 1 });
+    expect(res).toEqual({ kept: false });
+  });
+
+  it('a change that keeps happening: the rest of the row is written and the status left alone', async () => {
+    const w = world({ units: [room({ status: 'reserved', bookingId: 'd0' })] });
+    // every read sees a different holder than the unit then has
+    let n = 0;
+    const prisma = (w.hold as any).prisma;
+    const realUpdateMany = prisma.unit.updateMany;
+    prisma.unit.updateMany = async () => ({ count: 0 });
+    prisma.unit.findUnique = async () => ({ id: 'a', status: 'reserved', bookingId: `d${++n}` });
+    const res = await w.hold.applyFeedRow({ id: 'a', status: 'available', bookingId: null }, 'available', { priceTC: 7 });
+    prisma.unit.updateMany = realUpdateMany;
+    expect(res).toEqual({ kept: true });
+    // the price is written; the status and the holder are left exactly as they were
+    expect(w.unit('a')).toMatchObject({ status: 'reserved', bookingId: 'd0', priceTC: 7 });
+  });
+
+  it('a unit RELEASED between the read and the write gets the status from the feed on the second look', async () => {
+    // Read as held by d1 (so the sheet's "available" would have been kept back); by the write the
+    // deal had let it go and it was sold to nobody in particular. Decided again, the feed applies.
+    const w = world({ units: [room({ status: 'sold', bookingId: null })] });
+    const res = await w.hold.applyFeedRow({ id: 'a', status: 'reserved', bookingId: 'd1' }, 'available', { priceTC: 2 });
+    expect(res).toEqual({ kept: false });
+    expect(w.unit('a')).toMatchObject({ status: 'available', bookingId: null, priceTC: 2 });
+  });
+
+  it('the sheet import and the Mango feed both write through it', () => {
+    const booking = readFileSync(join(__dirname, '../../src/booking/booking.service.ts'), 'utf8');
+    const mango = readFileSync(join(__dirname, '../../src/integrations/mango/mango.service.ts'), 'utf8');
+    expect(booking).toContain('(await this.unitHold.applyFeedRow(ex, incoming, data)).kept');
+    expect(mango).toContain('(await this.unitHold.applyFeedRow(ex, incoming, rest)).kept');
+  });
+
+  it('the write is conditional on the status AND the holder it was decided from', () => {
+    const s = readFileSync(join(__dirname, '../../src/deals/unit-hold.service.ts'), 'utf8');
+    expect(s).toContain('where: { id: seen.id, status: seen.status ?? undefined, bookingId: seen.bookingId ?? null },');
   });
 });

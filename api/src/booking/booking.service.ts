@@ -516,9 +516,15 @@ export class BookingService {
         const priceChanged = ex.priceTC !== data.priceTC || ex.priceFQ !== data.priceFQ || ex.priceTQ !== data.priceTQ;
         // A unit a deal holds is not put back on the list by a sheet that does not know about
         // the deal. See `feedUnitWrite`.
-        const write = this.unitHold ? await this.unitHold.feedWrite(ex, incoming) : feedUnitWrite(ex, incoming, true);
-        if (write.kept) statusKept++;
-        await this.prisma.unit.update({ where: { id: ex.id }, data: { ...data, ...write.data } });
+        // Written against the unit as it is at the moment of writing, not as it was read - see
+        // `applyFeedRow`. Without the hold service (bare unit tests) the old read-then-write.
+        if (this.unitHold) {
+          if ((await this.unitHold.applyFeedRow(ex, incoming, data)).kept) statusKept++;
+        } else {
+          const write = feedUnitWrite(ex, incoming, true);
+          if (write.kept) statusKept++;
+          await this.prisma.unit.update({ where: { id: ex.id }, data: { ...data, ...write.data } });
+        }
         if (priceChanged) {
           await this.prisma.unitPriceHistory.create({
             data: { unitId: ex.id, priceTC: data.priceTC, priceFQ: data.priceFQ, priceTQ: data.priceTQ, changedBy: changedBy ?? null, source: 'import' },
