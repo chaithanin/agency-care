@@ -186,7 +186,7 @@ export default function SellerCard({ employeeId, onClose }: { employeeId: string
 
       {taskOpen && emp && (
         <CreateWorkflowDialog
-          entityType="employee" entityName={emp.name}
+          entityType="employee" entityId={employeeId} entityName={emp.name}
           onClose={() => setTaskOpen(false)} onCreated={load}
         />
       )}

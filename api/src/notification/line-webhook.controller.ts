@@ -97,7 +97,7 @@ export class LineWebhookController {
       // lineUserId is already bound to an Employee/Agency — the service decides, never this handler.
       await this.lineContacts.onFollow(lineUserId).catch((e) =>
         this.logger.warn(`onFollow contact upsert failed: ${(e as Error).message}`));
-      await this.replyText(event.replyToken, '👋 Welcome! Agency Care is ready to notify you.\n\nSend "bind" (or "ผูก") to link your account with the system.');
+      await this.replyText(event.replyToken, '👋 Welcome! Agency Care is ready to notify you.\n\nSend "bind" to link your account with the system.');
       // a returning follower who is already linked gets their staff/agency menu back
       await this.richMenu.refreshFor(lineUserId);
       return;

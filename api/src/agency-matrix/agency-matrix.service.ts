@@ -467,7 +467,7 @@ export class AgencyMatrixService {
     // AFTER `'2026-11-03'` and walked straight through this lock.
     if (body.date < bkkToday() && !this.isManager(user)) {
       throw new BadRequestException(
-        `วันที่ ${body.date} ผ่านเที่ยงคืนไปแล้ว — แก้ไขได้เฉพาะภายในวันนั้น หากต้องแก้กรุณาแจ้งผู้จัดการ`,
+        `${body.date} is already past midnight — a day can only be changed on that day. Ask your manager to change it.`,
       );
     }
 
@@ -696,7 +696,7 @@ export class AgencyMatrixService {
         metadata: {
           via: `appointment_${action}`, appointmentId: appt.id, date: ymd(appt.apptDate),
           before: snapshot(before), after: snapshot(after),
-          remark: action === 'edit' ? 'แก้ไขแผน → reset C/V/U' : action === 'create' ? 'สร้างแผนใหม่' : `นัดสำเร็จ (${appt.apptType})`,
+          remark: action === 'edit' ? 'Plan edited → reset C/V/U' : action === 'create' ? 'New plan created' : `Appointment completed (${appt.apptType})`,
         } as never,
       },
     }).catch(() => {});
@@ -919,9 +919,9 @@ export class AgencyMatrixService {
       },
       create: {
         agencyId: body.fromAgencyId, employeeId, date, activityType: 'plan',
-        status: 'cancelled', reason: body.reason || 'ทำนัดไม่ได้', createdById: user.id,
+        status: 'cancelled', reason: body.reason || 'Could not book an appointment', createdById: user.id,
       },
-      update: { status: 'cancelled', reason: body.reason || 'ทำนัดไม่ได้' },
+      update: { status: 'cancelled', reason: body.reason || 'Could not book an appointment' },
     });
 
     // 2) สร้างแผน (plan) ให้ agency สำรอง
@@ -934,7 +934,7 @@ export class AgencyMatrixService {
       create: {
         agencyId: body.toAgencyId, employeeId, date, activityType: 'plan',
         status: 'planned', substituteForId: body.fromAgencyId,
-        reason: `สำรองแทน`, createdById: user.id,
+        reason: `Substitute`, createdById: user.id,
       },
       update: { status: 'planned', substituteForId: body.fromAgencyId },
     });
@@ -965,13 +965,13 @@ export class AgencyMatrixService {
     // ยกเลิกแผนวันเดิม
     const cancelled = await this.prisma.agencyActivityMark.upsert({
       where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date: dOld, activityType: 'plan' } },
-      create: { agencyId: body.agencyId, employeeId, date: dOld, activityType: 'plan', status: 'cancelled', reason: body.reason || `เลื่อนไป ${body.toDate}`, createdById: user.id },
-      update: { status: 'cancelled', reason: body.reason || `เลื่อนไป ${body.toDate}` },
+      create: { agencyId: body.agencyId, employeeId, date: dOld, activityType: 'plan', status: 'cancelled', reason: body.reason || `Moved to ${body.toDate}`, createdById: user.id },
+      update: { status: 'cancelled', reason: body.reason || `Moved to ${body.toDate}` },
     });
     // สร้างแผนวันใหม่
     const moved = await this.prisma.agencyActivityMark.upsert({
       where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date: dNew, activityType: 'plan' } },
-      create: { agencyId: body.agencyId, employeeId, date: dNew, activityType: 'plan', status: 'planned', reason: `เลื่อนจาก ${body.date}`, createdById: user.id },
+      create: { agencyId: body.agencyId, employeeId, date: dNew, activityType: 'plan', status: 'planned', reason: `Moved from ${body.date}`, createdById: user.id },
       update: { status: 'planned' },
     });
     return { cancelled, moved };

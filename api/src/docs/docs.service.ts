@@ -3,9 +3,6 @@ import { PrismaService } from '../prisma/prisma.service';
 import { randomUUID } from 'crypto';
 import { stripSystemFields } from '../common/sanitize';
 
-const MONTH_TH = ['','มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน',
-  'กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
-
 const ADMIN_ROLES = ['admin', 'super_admin'];
 const MANAGER_ROLES = ['admin', 'super_admin', 'closer'];
 
@@ -76,7 +73,7 @@ export class DocsService {
         docNumber,
         month: dto.month,
         year: dto.year,
-        companyName: dto.companyName ?? 'บริษัท ทีทีจี โฮลดิ้ง จำกัด',
+        companyName: dto.companyName ?? 'TTG Holding Co., Ltd.',
         declaration: dto.declaration,
         notes: dto.notes,
         requiredSigners: dto.requiredSigners ?? ['employee', 'supervisor'],

@@ -221,7 +221,7 @@ export class AiHealthController {
     // Group by zone
     const byZone: Record<string, { zone: string; avg: number; count: number; employees: typeof employeeHealthScores }> = {};
     for (const e of employeeHealthScores) {
-      const z = e.zone ?? 'ไม่ระบุ';
+      const z = e.zone ?? 'Unspecified';
       if (!byZone[z]) byZone[z] = { zone: z, avg: 0, count: 0, employees: [] };
       byZone[z].employees.push(e);
       byZone[z].count++;

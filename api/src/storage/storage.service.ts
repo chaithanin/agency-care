@@ -35,7 +35,7 @@ export class StorageService {
       this.storage = new Storage();
       this.logger.log(`GCS ready — public:${this.bucket ?? '-'} private:${this.privateBucket ?? '-'}${explicitPrivate ? '' : (derivedPrivate ? ' (derived)' : '')}`);
     } else {
-      this.logger.log('ไม่ได้ตั้ง GCS_BUCKET — เก็บไฟล์ใน local disk (dev)');
+      this.logger.log('GCS_BUCKET is not set — storing files on local disk (dev)');
     }
   }
 

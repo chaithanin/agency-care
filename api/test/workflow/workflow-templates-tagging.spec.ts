@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { WorkflowService } from '../../src/workflow/workflow.service';
+import { WorkflowService, agencyTaggedText } from '../../src/workflow/workflow.service';
 import { cleanStepOwner, pickStepOwners, stepRole } from '../../src/workflow/workflow-step-owner.rules';
 import { NOTIFICATIONS } from '../../src/notification-gate/registry';
 
@@ -16,12 +16,19 @@ type Row = Record<string, any>;
 
 // Employee ids (e-*) and the logins they belong to (u-*): two different ids for one person.
 const STAFF: Row[] = [
-  { id: 'e-ann', userId: 'u-ann', code: 'S01', isActive: true, user: { role: 'sales', activeRole: 'sales', additionalRoles: [], isActive: true } },
-  { id: 'e-bob', userId: 'u-bob', code: 'S02', isActive: true, user: { role: 'sales', activeRole: 'sales', additionalRoles: [], isActive: true } },
-  { id: 'e-cat', userId: 'u-cat', code: 'S03', isActive: true, user: { role: 'sales', activeRole: 'sales', additionalRoles: ['closer'], isActive: true } },
-  { id: 'e-dan', userId: 'u-dan', code: 'S04', isActive: true, user: { role: 'sales', activeRole: 'sales', additionalRoles: [], isActive: true } },
-  { id: 'e-max', userId: 'u-max', code: 'M01', isActive: true, user: { role: 'manager', activeRole: 'manager', additionalRoles: [], isActive: true } },
-  { id: 'e-old', userId: 'u-old', code: 'M02', isActive: false, user: { role: 'manager', activeRole: 'manager', additionalRoles: [], isActive: true } },
+  { id: 'e-ann', userId: 'u-ann', code: 'S01', name: 'Ann Lee', isActive: true, user: { role: 'sales', activeRole: 'sales', additionalRoles: [], isActive: true } },
+  { id: 'e-bob', userId: 'u-bob', code: 'S02', name: 'Bob Ng', isActive: true, user: { role: 'sales', activeRole: 'sales', additionalRoles: [], isActive: true } },
+  { id: 'e-cat', userId: 'u-cat', code: 'S03', name: 'Cat Wu', isActive: true, user: { role: 'sales', activeRole: 'sales', additionalRoles: ['closer'], isActive: true } },
+  { id: 'e-dan', userId: 'u-dan', code: 'S04', name: 'Dan Ho', isActive: true, user: { role: 'sales', activeRole: 'sales', additionalRoles: [], isActive: true } },
+  { id: 'e-max', userId: 'u-max', code: 'M01', name: 'Max Fox', isActive: true, user: { role: 'manager', activeRole: 'manager', additionalRoles: [], isActive: true } },
+  { id: 'e-old', userId: 'u-old', code: 'M02', name: 'Old Man', isActive: false, user: { role: 'manager', activeRole: 'manager', additionalRoles: [], isActive: true } },
+];
+
+// Agencies: two linked their LINE through the bot (Agency.lineUserId), one never did.
+const AGENCIES: Row[] = [
+  { id: 'ag-7', name: 'Sunrise Realty', lineUserId: 'L-ag7' },
+  { id: 'ag-3', name: 'Bay Homes', lineUserId: 'L-ag3' },
+  { id: 'ag-9', name: 'No Line Co', lineUserId: null },
 ];
 
 function make(opts: { off?: string[] } = {}) {
@@ -61,7 +68,12 @@ function make(opts: { off?: string[] } = {}) {
         return rows.map((r) => pick(r, select));
       }),
     },
-    agency: { findUnique: jest.fn(async ({ where }: Row) => (where.id.startsWith('ag-') ? { id: where.id } : null)) },
+    agency: {
+      findUnique: jest.fn(async ({ where, select }: Row) => {
+        const a = AGENCIES.find((x) => x.id === where.id) ?? (where.id.startsWith('ag-') ? { id: where.id, name: null, lineUserId: null } : null);
+        return a ? pick(a, select) : null;
+      }),
+    },
     customerLead: { findUnique: jest.fn(async ({ where }: Row) => (where.id.startsWith('lead-') ? { id: where.id } : null)) },
     inAppNotification: { create: jest.fn(async ({ data }: Row) => { bell.push(data); return { id: `n-${++seq}`, ...data }; }) },
   };
@@ -70,8 +82,10 @@ function make(opts: { off?: string[] } = {}) {
     channelOn: jest.fn(async () => true),
   };
   const push = { sendToUser: jest.fn(async () => undefined) };
-  const svc = new WorkflowService(prisma as never, push as never, gate as never);
-  return { svc, prisma, templates, instances, tasks, bell };
+  // the agency's own LINE — what reached it is what the agency read
+  const line = { pushTextFor: jest.fn(async () => true) };
+  const svc = new WorkflowService(prisma as never, push as never, gate as never, line as never);
+  return { svc, prisma, templates, instances, tasks, bell, gate, line };
 }
 
 const STEPS = [
@@ -211,5 +225,61 @@ describe('save as template', () => {
     expect(templates[0].steps.map((s: Row) => s.title)).toEqual(['Call the customer', 'Manager approves', 'Visit']);
     expect(templates[0].steps[1]).toMatchObject({ owner: 'role', assigneeRole: 'manager' });
     expect(JSON.stringify(templates[0])).not.toMatch(/e-ann|lead-1/);
+  });
+});
+
+describe('Agency Tagged on a Workflow (to the agency itself)', () => {
+  it('is a switch in "To Agencies", LINE only, OFF until the owner has read the text, and says it goes outside', () => {
+    const def = NOTIFICATIONS.find((n) => n.key === 'workflow_agency_tagged');
+    expect(def).toMatchObject({ kind: 'auto', section: 'To Agencies', channels: ['LINE'], defaultOn: false });
+    expect(def!.description).toMatch(/OUTSIDE the company/);
+    expect(def!.description).toMatch(/starts Off/);
+    // the sample on the card is the text the code sends
+    expect(def!.sample).toBe(agencyTaggedText('ABC Property', 'Onboarding', 'Ann Smith'));
+  });
+
+  it('switch on: the tagged agency is told once, on its own LINE, in English, naming the main owner', async () => {
+    const { svc, line } = make();
+    const inst = await svc.createInstance('u-boss', {
+      name: 'Onboarding', steps: STEPS, entityType: 'customer', entityId: 'lead-1', agencyId: 'ag-7', assigneeIds: ['e-ann', 'e-bob'],
+    });
+    expect(line.pushTextFor).toHaveBeenCalledTimes(1);
+    expect(line.pushTextFor).toHaveBeenCalledWith('workflow_agency_tagged', 'L-ag7',
+      'Hello Sunrise Realty, Chaithanin has started "Onboarding" with you. Ann Lee will follow up with you on the next steps.');
+    // advancing a step is not a new start: nothing more goes to the agency
+    await svc.advanceOnTaskDone(inst.id, 0);
+    expect(line.pushTextFor).toHaveBeenCalledTimes(1);
+  });
+
+  it('a workflow FOR an agency tells that agency - and no other agency, and no staff LINE', async () => {
+    const { svc, line } = make();
+    await svc.createInstance('u-boss', { steps: STEPS, entityType: 'agency', entityId: 'ag-3', assigneeIds: ['e-bob'] });
+    expect((line.pushTextFor.mock.calls as unknown as unknown[][]).map((c) => c.slice(0, 2))).toEqual([['workflow_agency_tagged', 'L-ag3']]);
+  });
+
+  it('switch off (the default on a fresh install): nothing is sent to the agency', async () => {
+    const { svc, line, gate } = make({ off: ['workflow_agency_tagged'] });
+    await svc.createInstance('u-boss', { steps: STEPS, entityType: 'agency', entityId: 'ag-7', assigneeIds: ['e-ann'] });
+    expect(gate.isOn).toHaveBeenCalledWith('workflow_agency_tagged');
+    expect(line.pushTextFor).not.toHaveBeenCalled();
+  });
+
+  it('no agency taking part, or an agency that never linked LINE: nothing is sent and the workflow still starts', async () => {
+    const { svc, line, tasks } = make();
+    await svc.createInstance('u-boss', { steps: STEPS, entityType: 'customer', entityId: 'lead-1', assigneeIds: ['e-ann'] });
+    await svc.createInstance('u-boss', { steps: STEPS, entityType: 'customer', entityId: 'lead-1', agencyId: 'ag-9', assigneeIds: ['e-ann'] });
+    expect(line.pushTextFor).not.toHaveBeenCalled();
+    expect(tasks).toHaveLength(2);
+  });
+
+  it('a failed LINE push does not stop the workflow', async () => {
+    const { svc, line, tasks } = make();
+    line.pushTextFor.mockRejectedValueOnce(new Error('LINE down') as never);
+    await svc.createInstance('u-boss', { steps: STEPS, entityType: 'agency', entityId: 'ag-7', assigneeIds: ['e-ann'] });
+    expect(tasks).toHaveLength(1);
+  });
+
+  it('the text falls back politely when the agency or the owner has no name', () => {
+    expect(agencyTaggedText(null, 'Visit plan', null)).toBe('Hello, Chaithanin has started "Visit plan" with you. Our team will follow up with you on the next steps.');
   });
 });

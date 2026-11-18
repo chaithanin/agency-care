@@ -669,10 +669,10 @@ export class TaskService {
       const lines = list.slice(0, 10).map((t) => {
         const overdue = t.dueDate && new Date(t.dueDate) < new Date(`${day}T00:00:00.000Z`);
         const carried = (t.carryCount ?? 0) > 0 ? ` · overdue ${t.carryCount}d` : '';
-        return `${LABEL[t.priority] ?? ''} ${t.title}${t.agency ? ` — ${t.agency.name}` : ''}${overdue ? ' ⚠️ เลยกำหนด' : ''}${carried}`;
+        return `${LABEL[t.priority] ?? ''} ${t.title}${t.agency ? ` — ${t.agency.name}` : ''}${overdue ? ' ⚠️ overdue' : ''}${carried}`;
       });
       const more = list.length > 10 ? `\n…and ${list.length - 10} more` : '';
-      const text = `⏰ งานค้างของคุณ (${list.length})\n${lines.join('\n')}${more}\n👉 ${this.config.get('APP_URL') ?? 'https://agency.chaithanin.com'}/tasks`;
+      const text = `⏰ Your open tasks (${list.length})\n${lines.join('\n')}${more}\n👉 ${this.config.get('APP_URL') ?? 'https://agency.chaithanin.com'}/tasks`;
 
       // preview = ดูว่าใครจะโดนเตือนบ้าง โดยไม่ส่งข้อความจริง (ใช้ตรวจก่อนเปิดใช้งาน)
       if (preview) {

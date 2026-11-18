@@ -175,12 +175,40 @@ describe('"We visited them" is split from the calls we made', () => {
     expect(r.callsWeMade).toBe(2);  // done call_appointment; the pending one is not a call made
     // Control: the old single figure (every done plan) is fully accounted for - nothing dropped.
     expect(r.visitsWeMade + r.callsWeMade).toBe(4);
+    // Since phone calls are added (2026-11-18) the plan half is its own line: still every done plan.
+    expect(r.visitsWeMade + r.callsWeMadeBreakdown.callTextActivities).toBe(4);
   });
 
-  it('phone-system calls are not claimed: the basis says they are not linked', async () => {
+  // Moved 2026-11-18 (owner: "Match real phone calls to agencies by phone number"): this pinned
+  // `PHONE_CALLS_BASIS` to /not linked/ while call_history.agency_id was set by nothing. Calls are
+  // linked by number now (calling/agency-phone-match.rules.ts), so the basis says what IS counted,
+  // and the figure is pinned to the linked calls below.
+  it('the basis travels with the figure and says which phone calls count and which do not', async () => {
     const r: any = await service(productionShaped()).relationship(MGR, 'ag1');
     expect(r.phoneCallsBasis).toBe(PHONE_CALLS_BASIS);
-    expect(PHONE_CALLS_BASIS).toMatch(/not linked/);
+    expect(PHONE_CALLS_BASIS).toMatch(/outgoing phone calls/);
+    expect(PHONE_CALLS_BASIS).toMatch(/on no agency, or on more than one, is not counted/);
+  });
+
+  it('real phone calls linked to the agency are added to Call / Text activities, and the two travel apart', async () => {
+    const call = (id: string, over: Row = {}): Row => ({
+      id, agencyId: 'ag1', direction: 'outbound', status: 'completed', durationSec: 60, ...over,
+    });
+    const r: any = await service(productionShaped({
+      callHistory: [
+        call('k1'),
+        call('k2', { durationSec: null }),            // a manual entry with no duration: the seller's record
+        call('k-ring', { durationSec: 0 }),           // control: rang out, never connected
+        call('k-missed', { status: 'missed' }),       // control
+        call('k-in', { direction: 'inbound' }),       // control: they called us - not "we made"
+        call('k-other', { agencyId: 'ag2' }),         // control: another agency
+        call('k-unlinked', { agencyId: null }),       // control: number on no / several agencies
+      ],
+    })).relationship(MGR, 'ag1');
+    expect(r.callsWeMadeBreakdown).toEqual({ callTextActivities: 2, phoneCalls: 2 });
+    expect(r.callsWeMade).toBe(4);
+    // Control: the visits figure is untouched by phone calls.
+    expect(r.visitsWeMade).toBe(2);
   });
 
   it('chats opened stay their own figure, for this agency only', async () => {

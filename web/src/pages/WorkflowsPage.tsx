@@ -22,6 +22,8 @@ import TablePager from '../components/TablePager';
 import { useDraft } from '../hooks/useDraft';
 import StaffName from '../components/StaffName';
 import WorkflowStartFields, { EMPTY_START, SUBJECT_LABEL, StartForm, startPayload } from '../components/workflow/WorkflowStartFields';
+import { useAuth } from '../auth/AuthContext';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 // owner 'role' = people holding assigneeRole; otherwise the staff tagged when the workflow starts
 interface Step { title: string; tag?: string; offsetDays?: number; description?: string; owner?: 'tagged' | 'role'; assigneeRole?: string }
@@ -49,6 +51,10 @@ const taggedOf = (i: Instance) => [...new Set([i.assignedToId, ...(i.assigneeIds
 
 export default function WorkflowsPage() {
   const isMobile = useMediaQuery('(max-width:600px)');
+  const { user } = useAuth();
+  // Templates are kept by management, by EITHER role (owner, 2026-11-18). Running one stays open to all;
+  // the server refuses the rest with a 403 (workflow.controller.ts).
+  const canManageTemplates = can(user, ADMIN_ROLES);
   const [tab, setTab] = useState(0);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [instances, setInstances] = useState<Instance[]>([]);
@@ -85,7 +91,8 @@ export default function WorkflowsPage() {
       const [t, i, e] = await Promise.all([
         api.get<Template[]>('/workflows/templates'),
         api.get<Instance[]>('/workflows/instances'),
-        api.get<Emp[]>('/employees'),
+        // names only - `/employees` is admin/closer, and starting a workflow is open to everyone
+        api.get<Emp[]>('/employees/options'),
       ]);
       setTemplates(t.data ?? []);
       setInstances(i.data ?? []);
@@ -177,7 +184,9 @@ export default function WorkflowsPage() {
       {tab === 0 && !loadError && (
         <Box>
           <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }} flexWrap="wrap" useFlexGap>
-            <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setDialogError(''); setTplOpen(true); }}>Create Template</Button>
+            {canManageTemplates && (
+              <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setDialogError(''); setTplOpen(true); }}>Create Template</Button>
+            )}
             <Box flexGrow={1} />
             <SearchField value={tplFilter.query} onChange={tplFilter.setQuery}
               placeholder="Search template, category or step" width={300} />
@@ -191,8 +200,12 @@ export default function WorkflowsPage() {
             {loading && <Paper><ListSkeleton rows={3} /></Paper>}
             {!loading && templates.length === 0 && (
               <Paper>
-                <EmptyState title="No templates yet" message="Create an automated workflow (e.g. Visit → Call → Orientation → Close deal)."
-                  createLabel="Create Template" onCreate={() => { setDialogError(''); setTplOpen(true); }} />
+                {canManageTemplates ? (
+                  <EmptyState title="No templates yet" message="Create an automated workflow (e.g. Visit → Call → Orientation → Close deal)."
+                    createLabel="Create Template" onCreate={() => { setDialogError(''); setTplOpen(true); }} />
+                ) : (
+                  <EmptyState title="No templates yet" message="A manager creates workflow templates. Once there is one, you can run it here." />
+                )}
               </Paper>
             )}
             {!loading && templates.length > 0 && shownTemplates.length === 0 && (
@@ -284,9 +297,11 @@ export default function WorkflowsPage() {
                     ))}
                   </Stack>
                 </Box>
-                <Box>
-                  <Button size="small" startIcon={<SaveAsIcon />} onClick={() => { setSaveFrom(inst); setSaveName(inst.name); setDialogError(''); }}>Save as template</Button>
-                </Box>
+                {canManageTemplates && (
+                  <Box>
+                    <Button size="small" startIcon={<SaveAsIcon />} onClick={() => { setSaveFrom(inst); setSaveName(inst.name); setDialogError(''); }}>Save as template</Button>
+                  </Box>
+                )}
               </Stack>
             </Paper>
           ))}
@@ -341,9 +356,11 @@ export default function WorkflowsPage() {
                   </TableCell>
                   <TableCell><Chip size="small" label={inst.status} color={statusColor(inst.status)} /></TableCell>
                   <TableCell>
-                    <Tooltip title="Save these steps as a template, to run again under other staff">
-                      <IconButton size="small" aria-label={`Save ${inst.name} as a template`} onClick={() => { setSaveFrom(inst); setSaveName(inst.name); setDialogError(''); }}><SaveAsIcon fontSize="small" /></IconButton>
-                    </Tooltip>
+                    {canManageTemplates && (
+                      <Tooltip title="Save these steps as a template, to run again under other staff">
+                        <IconButton size="small" aria-label={`Save ${inst.name} as a template`} onClick={() => { setSaveFrom(inst); setSaveName(inst.name); setDialogError(''); }}><SaveAsIcon fontSize="small" /></IconButton>
+                      </Tooltip>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}

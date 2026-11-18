@@ -300,7 +300,7 @@ export class OfficeVisitService {
       data: {
         visitNo,
         visitAt: dto.visitAt ? new Date(dto.visitAt) : new Date(),
-        customerName: dto.customerName || 'ลูกค้า Walk-in',
+        customerName: dto.customerName || 'Walk-in customer',
         customerPhone: dto.customerPhone || null,
         leadId: dto.leadId || null,
         agencyId: dto.agencyId || null,

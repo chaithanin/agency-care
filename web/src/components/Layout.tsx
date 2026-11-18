@@ -76,6 +76,7 @@ import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
 import PushBanner from './PushBanner';
 import TopScrollbars from './TopScrollbars';
 import NotificationToaster from './NotificationToaster';
+import ChatDock from './ChatDock';
 import NotificationCenter from './NotificationCenter';
 import ErrorBoundary from './ErrorBoundary';
 import GoogleTranslate from './GoogleTranslate';
@@ -911,6 +912,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       <ToastHost />
       <ConfirmHost />
       <NotificationToaster />
+      {/* Popped-out employee chats (owner, 2026-11-18). Mounted once, here, so they stay open
+          across pages; it renders nothing below `md` - computers only. */}
+      <ChatDock />
 
       <Snackbar
         open={!!loginMsg}

@@ -183,7 +183,7 @@ export class SchedulingService {
         closer: inCloser.map((s) => s.employee.name),
       },
       ok,
-      warning: ok ? null : 'คนประจำออฟฟิศไม่พอตามกฎ (ขั้นต่ำ 1 sales + 2 closer)',
+      warning: ok ? null : 'Not enough people in the office under the rule (minimum 1 sales + 2 closers)',
     };
   }
 
@@ -560,7 +560,7 @@ export class SchedulingService {
       arr.push(p);
       plansByDate.set(ds, arr);
     }
-    const dayNames = ['จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+    const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const week = weekDates.map((d, i) => {
       const ds = d.toISOString().slice(0, 10);
       const dayPlans = plansByDate.get(ds) ?? [];
@@ -844,7 +844,7 @@ export class SchedulingService {
     const planDate = requireDayUTC(date, 'date');
     const plan = await this.prisma.visitPlan.findUnique({ where: { id: planId } });
     if (!plan) throw new NotFoundException('Plan not found');
-    const stamp = `[ย้ายมาลง ${date}]`;
+    const stamp = `[Moved to ${date}]`;
     const note = plan.note ? `${plan.note}\n${stamp}` : stamp;
     return this.prisma.visitPlan.update({
       where: { id: planId },
@@ -981,7 +981,7 @@ export class SchedulingService {
     }
 
     // เผื่อไม่มีเซลไหนมีร้านเลย — กัน workbook ว่าง
-    if (!wb.worksheets.length) wb.addWorksheet('Sale Plan').getCell(1, 1).value = 'ไม่มีข้อมูล';
+    if (!wb.worksheets.length) wb.addWorksheet('Sale Plan').getCell(1, 1).value = 'No data';
     return wb.xlsx.writeBuffer();
   }
 
@@ -1178,7 +1178,7 @@ export class SchedulingService {
       const d = new Date(t);
       if (!companyHol.has(d.getTime())) allDates.push(d);
     }
-    if (!allDates.length) return { error: 'ไม่มีวันทำงานในช่วงนี้ (วันหยุดบริษัทเต็ม)' };
+    if (!allDates.length) return { error: 'No working days in this period (all company holidays)' };
 
     // วันหยุดราย user
     const empHol = await this.prisma.employeeHoliday.findMany({
@@ -1278,8 +1278,8 @@ export class SchedulingService {
       shortfall: Math.max(0, totalAgencies - coveredAgency.size),
       note:
         totalAgencies > coveredAgency.size
-          ? `⚠️ จัดเยี่ยมได้ ${coveredAgency.size}/${totalAgencies} ร้าน — เพิ่มเซลส์หรือลดร้าน/คน`
-          : 'จัดแผนครบทุก agency',
+          ? `⚠️ Visits scheduled for ${coveredAgency.size}/${totalAgencies} agencies — add sales staff or reduce agencies per person`
+          : 'Every agency has a plan',
     };
   }
 
@@ -1341,10 +1341,10 @@ export class SchedulingService {
       const done = plans.filter((p) => p.status === 'done').length;
       const active = plans.find((p) => p.checkin && !p.checkin.checkOutAt);
       let state: string, detail: string;
-      if (active) { state = 'green'; detail = `🟢 อยู่ที่ ${active.agency.name}`; }
-      else if (total === 0) { state = 'gray'; detail = 'ไม่มีนัดวันนี้'; }
-      else if (done >= total) { state = 'blue'; detail = `เสร็จครบ ${done}/${total}`; }
-      else { state = 'yellow'; detail = `เยี่ยมแล้ว ${done}/${total}`; }
+      if (active) { state = 'green'; detail = `🟢 At ${active.agency.name}`; }
+      else if (total === 0) { state = 'gray'; detail = 'No appointments today'; }
+      else if (done >= total) { state = 'blue'; detail = `All done ${done}/${total}`; }
+      else { state = 'yellow'; detail = `Visited ${done}/${total}`; }
       return { employeeId: s.id, name: s.name, position: s.position, state, detail, total, done };
     });
     return { at: now.toISOString(), rows };
@@ -1364,7 +1364,7 @@ export class SchedulingService {
       const r = await this.generateFortnight();
       const cov = await this.coverageStatus();
       this.logger.log(
-        `[วันที่${now.getDate()}] วางแผน 2 สัปดาห์: ${JSON.stringify(r)} · coverage ผ่าน ${cov.pass}/${cov.totalAgencies}`,
+        `[day ${now.getDate()}] 2-week plan: ${JSON.stringify(r)} · coverage passed ${cov.pass}/${cov.totalAgencies}`,
       );
     }
   }

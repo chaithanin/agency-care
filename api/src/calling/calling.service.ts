@@ -1,8 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { SureMdmClient } from './suremdm.client';
 import { dayRangeFilter } from '../common/day-range';
+import { loadAgencyPhoneIndex } from './agency-phone-index';
+import { matchCallToAgency, otherPartyNumber, ourSideNumber } from './agency-phone-match.rules';
 
 /**
  * #4 P2 — CRM Calling. Logs calls now; AI fields (transcript/summary/keyPoints/followUp/actionItems)
@@ -11,6 +13,8 @@ import { dayRangeFilter } from '../common/day-range';
  */
 @Injectable()
 export class CallingService {
+  private readonly logger = new Logger('CallingService');
+
   constructor(private prisma: PrismaService, private sure: SureMdmClient) {}
 
   private str(v: unknown): string | null { return v == null ? null : String(v).trim() || null; }
@@ -80,8 +84,14 @@ export class CallingService {
       ? [{ id: only, name: process.env.SUREMDM_DEVICE_NAME || only, phone: null as string | null }]
       : await this.sureDevices();
     const employees = await this.prisma.employee.findMany({ select: { id: true, name: true } }).catch(() => []);
+    // The agency each call was with, by phone number (agency-phone-match.rules.ts). The devices' own
+    // numbers are ours, never an agency's. If the index cannot be read, calls still sync - unlinked.
+    const index = await loadAgencyPhoneIndex(this.prisma, devices.map((d) => d.phone)).catch((e) => {
+      this.logger.warn(`SureMDM sync: agency phone numbers could not be read, calls are synced unlinked: ${String(e).slice(0, 160)}`);
+      return null;
+    });
 
-    let total = 0, created = 0, updated = 0, skipped = 0;
+    let total = 0, created = 0, updated = 0, skipped = 0, linked = 0;
     const perDevice: Array<{ device: string; calls: number }> = [];
 
     for (const dev of devices) {
@@ -111,12 +121,22 @@ export class CallingService {
           provider: 'suremdm',
           externalCallId: extId,
         };
-        const ex = await this.prisma.callHistory.findFirst({ where: { externalCallId: extId }, select: { id: true } }).catch(() => null);
-        if (ex) { await this.prisma.callHistory.update({ where: { id: ex.id }, data }).catch(() => { skipped++; }); updated++; }
-        else { await this.prisma.callHistory.create({ data: data as never }).catch(() => { skipped++; }); created++; }
+        const agencyId = matchCallToAgency(index, data);
+        const ex = await this.prisma.callHistory.findFirst({ where: { externalCallId: extId }, select: { id: true, agencyId: true } }).catch(() => null);
+        if (ex) {
+          // An existing link is never overwritten or cleared - only an unlinked row gains one.
+          const link = !ex.agencyId && agencyId ? { agencyId } : {};
+          await this.prisma.callHistory.update({ where: { id: ex.id }, data: { ...data, ...link } }).catch(() => { skipped++; });
+          updated++;
+          if (link.agencyId) linked++;
+        } else {
+          await this.prisma.callHistory.create({ data: { ...data, agencyId } as never }).catch(() => { skipped++; });
+          created++;
+          if (agencyId) linked++;
+        }
       }
     }
-    return { devices: devices.length, total, created, updated, skipped, perDevice };
+    return { devices: devices.length, total, created, updated, skipped, linked, perDevice };
   }
 
   private async myEmployeeId(userId: string) {
@@ -127,11 +147,17 @@ export class CallingService {
   /** Log a call (start or completed). Returns the created record. */
   async log(user: RequestUser, dto: any) {
     const employeeId = await this.myEmployeeId(user.id);
+    const direction = dto.direction === 'inbound' ? 'inbound' : 'outbound';
+    const fromNumber = dto.fromNumber || null;
+    const toNumber = dto.toNumber || null;
+    // An agency the caller names is kept as given; otherwise the number decides, by the one rule.
+    const agencyId = dto.agencyId
+      || matchCallToAgency(await loadAgencyPhoneIndex(this.prisma).catch(() => null), { direction, fromNumber, toNumber });
     return this.prisma.callHistory.create({
       data: {
-        leadId: dto.leadId || null, agencyId: dto.agencyId || null, employeeId,
-        direction: dto.direction === 'inbound' ? 'inbound' : 'outbound',
-        fromNumber: dto.fromNumber || null, toNumber: dto.toNumber || null,
+        leadId: dto.leadId || null, agencyId: agencyId || null, employeeId,
+        direction,
+        fromNumber, toNumber,
         status: dto.status || 'completed',
         startedAt: dto.startedAt ? new Date(dto.startedAt) : new Date(),
         endedAt: dto.endedAt ? new Date(dto.endedAt) : null,
@@ -184,24 +210,28 @@ export class CallingService {
       : [];
     const nameOf = new Map(emps.map((e) => [e.id, e.name]));
 
-    // Map each call's phone number to an existing Agency (first) or Lead/Customer (by last 8 digits).
+    // The agency: the call's stored link, else the one agency rule (agency-phone-match.rules.ts) -
+    // the same rule the sync and the back-fill write with, so this page cannot show a different
+    // agency from the one the agency page counts. It replaced "last 8 digits, first agency wins",
+    // which picked one of two agencies that share a number. Leads are still matched by last 8 digits.
     const last8 = (v?: string | null) => { const d = (v ?? '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-8) : ''; };
-    const [agencies, leads] = await Promise.all([
-      this.prisma.agency.findMany({ select: { id: true, name: true, code: true, phone: true, whatsapp: true } }).catch(() => []),
+    const [agencies, leads, index] = await Promise.all([
+      this.prisma.agency.findMany({ select: { id: true, name: true, code: true } }).catch(() => []),
       this.prisma.customerLead.findMany({
         where: { OR: [{ phone: { not: null } }, { mobile: { not: null } }] },
         select: { id: true, name: true, phone: true, mobile: true },
       }).catch(() => []),
+      loadAgencyPhoneIndex(this.prisma, rows.map(ourSideNumber)).catch(() => null),
     ]);
-    const agencyByPhone = new Map<string, { id: string; name: string; code: string | null }>();
-    for (const a of agencies) for (const p of [a.phone, a.whatsapp]) { const k = last8(p); if (k && !agencyByPhone.has(k)) agencyByPhone.set(k, { id: a.id, name: a.name, code: a.code ?? null }); }
+    const agencyById = new Map(agencies.map((a) => [a.id, { id: a.id, name: a.name, code: a.code ?? null }]));
     const leadByPhone = new Map<string, { id: string; name: string }>();
     for (const l of leads) for (const p of [l.phone, l.mobile]) { const k = last8(p); if (k && !leadByPhone.has(k)) leadByPhone.set(k, { id: l.id, name: l.name }); }
 
     return rows.map((r) => {
-      const other = r.direction === 'inbound' ? r.fromNumber : r.toNumber;
+      const other = otherPartyNumber(r);
       const k = last8(other);
-      const ag = k ? agencyByPhone.get(k) : undefined;
+      const agId = r.agencyId ?? matchCallToAgency(index, r);
+      const ag = agId ? agencyById.get(agId) : undefined;
       const ld = !ag && k ? leadByPhone.get(k) : undefined;
       return {
         ...r,

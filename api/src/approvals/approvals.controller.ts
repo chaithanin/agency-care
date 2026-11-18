@@ -206,7 +206,7 @@ export class ApprovalsController {
     const emp = await this.db.employee.findFirst({ where: { userId: body.approverId }, select: { id: true } }).catch(() => null);
     if (emp) {
       await this.messaging.notifyEmployeeFor('approval_requested', emp.id,
-        `📋 คำขออนุมัติใหม่\n${body.title}\nโปรดตรวจสอบและอนุมัติ\n👉 ${process.env.APP_URL ?? 'https://agency.chaithanin.com'}/approvals`).catch(() => {});
+        `📋 New approval request\n${body.title}\nPlease review and approve\n👉 ${process.env.APP_URL ?? 'https://agency.chaithanin.com'}/approvals`).catch(() => {});
     }
     await this.notif.createInAppFor('approval_requested', body.approverId, '📋 New Approval Request', body.title, 'approval', '/approvals').catch(() => {});
     const requester = (await this.userNames([req.user.id])).get(req.user.id) || 'Someone';

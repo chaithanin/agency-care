@@ -36,7 +36,8 @@ import { splitValues } from '../deals/deal-kind';
 import { sumMoney } from '../common/money';
 import { callTextWhere, physicalVisitWhere } from '../common/reporting-metrics';
 import {
-  ATTENDED_APPOINTMENT_STATUSES, PHONE_CALLS_BASIS, officeVisitsOfAgencyWhere, theyVisitedUsCount,
+  ATTENDED_APPOINTMENT_STATUSES, PHONE_CALLS_BASIS, officeVisitsOfAgencyWhere, phoneCallsWeMadeWhere, theyVisitedUsCount,
+  unpricedOpenDeals,
 } from './relationship.rules';
 
 // เลขผู้เสียภาษี/บัตรประชาชน → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค
@@ -716,7 +717,8 @@ export class AgencyService {
    *    timeline's own filter, plus attended appointments that have no office visit (relationship.rules).
    *  - "We visited them" counted every completed plan, Call / Text included. It is split by the
    *    shared reporting definitions (common/reporting-metrics, the KPI page's): `visitsWeMade` =
-   *    physical visits, `callsWeMade` = Call / Text activities.
+   *    physical visits, `callsWeMade` = Call / Text activities + outgoing phone calls linked to the
+   *    agency by number (since the phone-match rule, 2026-11-18; split in `callsWeMadeBreakdown`).
    *  - A 0 under units sold reads as missing data when the agency has deals in progress, so the
    *    open deals and their value travel with it: `openDeals`, `openValue`.
    */
@@ -755,6 +757,9 @@ export class AgencyService {
       this.prisma.agencyCommission.aggregate({ where: { agencyId: id }, _sum: { amount: true } }).catch(() => null),
       this.prisma.agency.findUnique({ where: { id }, select: { agreementStartDate: true, agreementExpiry: true } }),
     ]);
+
+    // Real phone calls linked to this agency by number (relationship.rules PHONE_CALLS_BASIS).
+    const phoneCallsWeMade = await this.prisma.callHistory.count({ where: phoneCallsWeMadeWhere(id) });
 
     // An office visit made by "Customer arrived" carries its appointment's id - look those up so
     // one arrival is not counted as both an office visit and an attended appointment.
@@ -808,11 +813,17 @@ export class AgencyService {
       openUnits: openDealRows.reduce((n, d) => n + (d.unitCount ?? 1), 0),
       openValue: open.salesValue,
       openRentalDeals: open.rentalDeals,
+      // open sale deals nobody has priced yet - so a ฿0 in progress is not read as "worth nothing"
+      openUnpriced: unpricedOpenDeals(openDealRows),
       customersBrought: leadsBrought,
       /** Physical visits we made: completed plans that are not Call / Text (reporting-metrics R2). */
       visitsWeMade,
-      /** Completed Call / Text activities against this agency (reporting-metrics R2). */
-      callsWeMade,
+      /**
+       * Completed Call / Text activities against this agency (reporting-metrics R2) PLUS outgoing
+       * phone calls linked to it by number. The two lines travel apart in the breakdown.
+       */
+      callsWeMade: callsWeMade + phoneCallsWeMade,
+      callsWeMadeBreakdown: { callTextActivities: callsWeMade, phoneCalls: phoneCallsWeMade },
       phoneCallsBasis: PHONE_CALLS_BASIS,
       /** Office visits + attended appointments without an office visit (relationship.rules). */
       theyVisitedUs: visitedUs.total,
@@ -1614,7 +1625,7 @@ export class AgencyService {
       failed: failedNames.length,
       failedNames: failedNames.slice(0, 20),
       remaining,
-      note: 'พิกัด auto (google) ควรตรวจความถูกต้องก่อนใช้ check-in',
+      note: 'Coordinates were found automatically (Google). Check them before using them for check-in.',
     };
   }
 
@@ -1665,7 +1676,7 @@ export class AgencyService {
 
     // Phase 1: Welcome email + LINE greeting
     const assigneeEmployee = agency.assignments[0]?.employee ?? null;
-    const assigneeName = assigneeEmployee?.name ?? 'ทีมงาน';
+    const assigneeName = assigneeEmployee?.name ?? 'Our team';
     await this.sendWelcomeEmail(
       { name: agency.name, email: agency.email, code: agency.code },
       assigneeName,
@@ -1682,17 +1693,17 @@ export class AgencyService {
   ) {
     if (!assigneeEmployee?.lineUserId || !this.line.enabled) return;
     const text = [
-      `🎉 เอเจนซี่ใหม่ได้รับการอนุมัติแล้ว!`,
+      `🎉 New agency approved!`,
       ``,
       `🏢 ${agencyName}`,
-      `👤 Seller ที่รับผิดชอบ: ${assigneeName}`,
+      `👤 Seller in charge: ${assigneeName}`,
       ``,
-      `📋 ขั้นตอนต่อไป:`,
-      `1. เชิญเข้า LINE Group โครงการ`,
-      `2. ส่ง POSM / Catalog ภายใน 3 วัน`,
-      `3. นัด Orientation ภายใน 1 สัปดาห์`,
+      `📋 Next steps:`,
+      `1. Invite them to the project LINE group`,
+      `2. Send POSM / catalog within 3 days`,
+      `3. Book an orientation within 1 week`,
       ``,
-      `ระบบได้สร้าง Task onboarding ให้อัตโนมัติแล้วใน /tasks`,
+      `Onboarding tasks have been created automatically in /tasks`,
     ].join('\n');
     await this.line.pushTextFor('agency_onboarding_greeting', assigneeEmployee.lineUserId, text);
   }

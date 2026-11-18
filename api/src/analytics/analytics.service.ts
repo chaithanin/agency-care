@@ -111,9 +111,9 @@ export class AnalyticsService {
     const stats = await this.gatherStats();
     const provider = (this.config.get<string>('ANALYTICS_PROVIDER') || 'gemini').toLowerCase();
     const system =
-      'คุณเป็นนักวิเคราะห์ทีมขายภาคสนาม วิเคราะห์ข้อมูลที่ให้และสรุปเป็น insight ภาษาไทยที่นำไปใช้จริงได้ ' +
-      '5-8 ข้อ จัดลำดับความสำคัญ ระบุปัญหาเชิงตัวเลขชัดเจน (เช่น "Agency X ยอดตก 32%") พร้อมข้อเสนอแนะที่ทำได้ทันที';
-    const prompt = `ข้อมูลสรุปทีมขาย (JSON):\n${JSON.stringify(stats, null, 2)}\n\nวิเคราะห์และสร้าง insights`;
+      'You are an analyst for a field sales team. Analyse the data provided and summarise it as 5-8 actionable insights in English, ' +
+      'ordered by priority, stating each problem with clear numbers (e.g. "Agency X sales down 32%") and a recommendation that can be acted on right away';
+    const prompt = `Sales team summary (JSON):\n${JSON.stringify(stats, null, 2)}\n\nAnalyse it and produce insights`;
 
     try {
       const insights =
@@ -127,9 +127,9 @@ export class AnalyticsService {
             {
               title: `API key for ${provider} is not configured`,
               detail:
-                'ใส่ GEMINI_API_KEY (จาก aistudio.google.com) หรือ ANTHROPIC_API_KEY ใน .env — ด้านล่างคือสถิติดิบ',
+                'Set GEMINI_API_KEY (from aistudio.google.com) or ANTHROPIC_API_KEY in .env — the raw statistics are below',
               severity: 'low',
-              recommendation: 'ตั้งค่าคีย์แล้วลองอีกครั้ง',
+              recommendation: 'Set the key and try again',
             },
           ],
           raw: stats,
@@ -137,7 +137,7 @@ export class AnalyticsService {
       }
       return { generatedAt: new Date().toISOString(), insights };
     } catch (e) {
-      this.logger.error(`AI วิเคราะห์ล้มเหลว (${provider}): ${(e as Error).message}`);
+      this.logger.error(`AI analysis failed (${provider}): ${(e as Error).message}`);
       return {
         generatedAt: new Date().toISOString(),
         insights: [
@@ -145,7 +145,7 @@ export class AnalyticsService {
             title: 'AI analysis failed',
             detail: (e as Error).message,
             severity: 'medium',
-            recommendation: 'ตรวจสอบ API key / โควต้า แล้วลองใหม่',
+            recommendation: 'Check the API key / quota and try again',
           },
         ],
         raw: stats,
@@ -175,7 +175,7 @@ export class AnalyticsService {
       model,
       system,
       json: true,
-      prompt: `${prompt}\n\nตอบเป็น JSON เท่านั้น รูปแบบ: {"insights":[{"title":"","detail":"","severity":"high|medium|low","recommendation":""}]}`,
+      prompt: `${prompt}\n\nReply with JSON only, in this format: {"insights":[{"title":"","detail":"","severity":"high|medium|low","recommendation":""}]}`,
     });
     // Logged on success as well as on failure. Logging only failures is how three features that had
     // never produced an answer looked exactly like three features nobody used, for thirty days.

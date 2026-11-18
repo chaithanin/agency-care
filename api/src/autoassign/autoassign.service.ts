@@ -47,7 +47,7 @@ export class AutoAssignService {
     ]);
 
     if (employees.length === 0) {
-      return { proposal: [], summary: [], unassignedAgencies: [], note: 'ยังไม่มีเซลส์ (Sales) ในระบบ' };
+      return { proposal: [], summary: [], unassignedAgencies: [], note: 'There are no sales staff in the system yet' };
     }
 
     const load = new Map<string, number>(employees.map((e) => [e.id, 0]));
@@ -63,7 +63,7 @@ export class AutoAssignService {
         unassignedAgencies.push({ id: a.id, code: a.code, name: a.name, zone: a.zone });
         return {
           agencyId: a.id, agencyCode: a.code, agencyName: a.name, zone: a.zone,
-          employeeId: '', employeeName: '— ยังไม่มอบหมาย (เกินโควต้า) —', matchedZone: false,
+          employeeId: '', employeeName: '— Not assigned (over quota) —', matchedZone: false,
         };
       }
       const chosen = pool.reduce((best, e) => ((load.get(e.id) ?? 0) < (load.get(best.id) ?? 0) ? e : best));
@@ -85,7 +85,7 @@ export class AutoAssignService {
       unassignedAgencies,
       note:
         unassignedAgencies.length > 0
-          ? `แบ่งครบโควต้า ${cap}/คน แล้ว — เหลือ ${unassignedAgencies.length} ร้านไม่ได้มอบหมาย (เพิ่มเซลส์หรือเพิ่มโควต้า)`
+          ? `Quota of ${cap} per person reached — ${unassignedAgencies.length} agencies left unassigned (add sales staff or raise the quota)`
           : undefined,
     };
   }
@@ -192,7 +192,7 @@ export class AutoAssignService {
           employeeId: asgn.employeeId,
           planDate: d,
           actionType: 'visit',
-          note: `[Yearly ${year}] เยี่ยมครั้งที่ ${i + 1}/${freq}`,
+          note: `[Yearly ${year}] Visit ${i + 1}/${freq}`,
         });
       }
     }

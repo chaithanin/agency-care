@@ -5,6 +5,7 @@ import { WorkVisibilityService } from '../common/work-visibility';
 import { ADMIN_ROLES, can } from '../common/role-access';
 import { bangkokToday, businessDayStart, dayRangeFilter } from '../common/day-range';
 import { CALL_TEXT_TEMPLATE, callTextWhere, physicalVisitWhere } from '../common/reporting-metrics';
+import { connectedCallWhere } from '../calling/agency-phone-match.rules';
 import type { RequestUser } from '../common/current-user.decorator';
 
 /**
@@ -28,6 +29,13 @@ import type { RequestUser } from '../common/current-user.decorator';
  *   office visit   an OfficeVisit that is not deleted — an agency or customer at our office, at a
  *                  project, or online. A gallery appointment that the customer arrived for is
  *                  recorded HERE ("Customer arrived" creates the visit), so it is not listed twice
+ *   phone call     a `call_history` row (SureMDM device or the Call Log's manual form) linked to an
+ *                  agency by phone number (calling/agency-phone-match.rules.ts) that connected
+ *                  (`connectedCallWhere`). Until 2026-11-18 nothing linked a call to an agency, so
+ *                  calls were left out. The call log records no purpose, and none is invented: the
+ *                  result is the direction and the duration; the AI summary / follow-up, when one
+ *                  exists, fills discussion / next action. Its person is an EMPLOYEE id (the device
+ *                  owner), or the USER who typed a manual entry when it has no employee.
  *
  * A column a source has no field for is null and the page prints a dash. Nothing is inferred from
  * another column to fill a gap.
@@ -48,13 +56,14 @@ export const MEETING_LOG_TYPES = {
   office_visit: 'Office visit',
   project_visit: 'Project visit',
   online_meeting: 'Online meeting',
+  phone_call: 'Phone call',
 } as const;
 export type MeetingLogType = keyof typeof MEETING_LOG_TYPES;
 
 export interface MeetingLogRow {
   /** Unique across sources — `source:id`. */
   id: string;
-  source: 'appointment' | 'visit_plan' | 'office_visit';
+  source: 'appointment' | 'visit_plan' | 'office_visit' | 'call_history';
   sourceId: string;
   type: MeetingLogType;
   typeLabel: string;
@@ -253,17 +262,19 @@ export class MeetingLogService {
         { closerId: { in: scope.userIds } },
       ] });
     }
+    // office_visits and call_history have no agency relation, so the agency name is matched to ids first.
+    const searchAgencyIds = search
+      ? (await this.db.agency.findMany({
+          where: { name: { contains: search, mode: 'insensitive' } },
+          select: { id: true },
+          take: 1000,
+        })).map((a) => a.id)
+      : [];
     if (search) {
-      // office_visits has no agency relation, so the agency name is matched to ids first.
-      const agencies = await this.db.agency.findMany({
-        where: { name: { contains: search, mode: 'insensitive' } },
-        select: { id: true },
-        take: 1000,
-      });
       officeAnd.push({ OR: [
         { customerName: { contains: search, mode: 'insensitive' } },
         { newAgencyName: { contains: search, mode: 'insensitive' } },
-        ...(agencies.length ? [{ agencyId: { in: agencies.map((a) => a.id) } }] : []),
+        ...(searchAgencyIds.length ? [{ agencyId: { in: searchAgencyIds } }] : []),
       ] });
     }
     const officeWhere: Prisma.OfficeVisitWhereInput = {
@@ -272,8 +283,30 @@ export class MeetingLogService {
       ...(officeAnd.length ? { AND: officeAnd } : {}),
     };
 
+    // Phone calls: linked to an agency, connected; the person is an EMPLOYEE id (device owner) or,
+    // for a manual entry, the USER who typed it - so the scope is checked against both id kinds.
+    const callAnd: Prisma.CallHistoryWhereInput[] = [];
+    if (!scope.all) {
+      callAnd.push({ OR: [
+        { employeeId: { in: scope.employeeIds } },
+        { createdById: { in: scope.userIds } },
+      ] });
+    }
+    if (search) {
+      callAnd.push({ OR: [
+        { contactName: { contains: search, mode: 'insensitive' } },
+        ...(searchAgencyIds.length ? [{ agencyId: { in: searchAgencyIds } }] : []),
+      ] });
+    }
+    const callWhere: Prisma.CallHistoryWhereInput = {
+      agencyId: { not: null },
+      ...connectedCallWhere(),
+      ...(instants ? { startedAt: instants } : {}),
+      ...(callAnd.length ? { AND: callAnd } : {}),
+    };
+
     // ── fetch ────────────────────────────────────────────────────────────────
-    const [appts, plans, visits] = await Promise.all([
+    const [appts, plans, visits, calls] = await Promise.all([
       want('appointment')
         ? this.db.appointment.findMany({
             where: apptWhere,
@@ -317,15 +350,33 @@ export class MeetingLogService {
       officeKinds.length
         ? this.db.officeVisit.findMany({ where: officeWhere, orderBy: { visitAt: 'desc' }, take })
         : Promise.resolve([]),
+      want('phone_call')
+        ? this.db.callHistory.findMany({
+            where: callWhere,
+            orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+            take,
+            select: {
+              id: true, agencyId: true, employeeId: true, createdById: true, direction: true, contactName: true,
+              startedAt: true, createdAt: true, durationSec: true, summary: true, followUp: true,
+            },
+          })
+        : Promise.resolve([]),
     ]);
 
     // ── lookups the office visits and report-less plans need ─────────────────
     const reportless = (plans as any[]).filter((p) => !p.report).map((p) => p.id as string);
-    const officeAgencyIds = [...new Set((visits as any[]).map((v) => v.agencyId).filter(Boolean))] as string[];
-    const officeUserIds = [...new Set((visits as any[]).flatMap((v) => [
-      v.saleId, ...(Array.isArray(v.saleIds) ? v.saleIds : []), v.createdById, v.closerId,
-    ]).filter(Boolean))] as string[];
+    const officeAgencyIds = [...new Set([...(visits as any[]), ...(calls as any[])].map((v) => v.agencyId).filter(Boolean))] as string[];
+    const officeUserIds = [...new Set([
+      ...(visits as any[]).flatMap((v) => [v.saleId, ...(Array.isArray(v.saleIds) ? v.saleIds : []), v.createdById, v.closerId]),
+      // a manual call entry with no employee record is shown under the user who typed it
+      ...(calls as any[]).filter((c) => !c.employeeId).map((c) => c.createdById),
+    ].filter(Boolean))] as string[];
     const staffIds = [...new Set((visits as any[]).map((v) => v.agencyStaffId).filter(Boolean))] as string[];
+    const callEmployeeIds = [...new Set((calls as any[]).map((c) => c.employeeId).filter(Boolean))] as string[];
+    const callEmployees = callEmployeeIds.length
+      ? await this.db.employee.findMany({ where: { id: { in: callEmployeeIds } }, select: { id: true, name: true } })
+      : [];
+    const employeeName = new Map((callEmployees as any[]).map((e) => [e.id, e.name as string]));
     const [logs, agencies, users, staff] = await Promise.all([
       reportless.length
         ? this.db.conversationLog.findMany({ where: { visitPlanId: { in: reportless } }, orderBy: { createdAt: 'desc' } })
@@ -351,19 +402,21 @@ export class MeetingLogService {
       ...(appts as any[]).map((a) => this.fromAppointment(a)),
       ...(plans as any[]).map((p) => this.fromPlan(p, latestLog.get(p.id))),
       ...(visits as any[]).map((v) => this.fromOfficeVisit(v, agencyName, userName, staffName)),
+      ...(calls as any[]).map((c) => this.fromCall(c, agencyName, employeeName, userName)),
     ].sort(newestFirst);
 
     const capped = appts.length > MEETING_LOG_CAP || plans.length > MEETING_LOG_CAP
-      || visits.length > MEETING_LOG_CAP || rows.length > MEETING_LOG_CAP;
+      || visits.length > MEETING_LOG_CAP || calls.length > MEETING_LOG_CAP || rows.length > MEETING_LOG_CAP;
     // When capped, the true total is counted, never added up from the rows that were cut.
     let total = rows.length;
     if (capped) {
-      const [a, p, v] = await Promise.all([
+      const [a, p, v, c] = await Promise.all([
         want('appointment') ? this.db.appointment.count({ where: apptWhere }) : Promise.resolve(0),
         planKinds.length && plansVisible ? this.db.visitPlan.count({ where: planWhere }) : Promise.resolve(0),
         officeKinds.length ? this.db.officeVisit.count({ where: officeWhere }) : Promise.resolve(0),
+        want('phone_call') ? this.db.callHistory.count({ where: callWhere }) : Promise.resolve(0),
       ]);
-      total = a + p + v;
+      total = a + p + v + c;
     }
     const shown = rows.slice(0, MEETING_LOG_CAP);
     return {
@@ -468,6 +521,52 @@ export class MeetingLogService {
       interest: null,
     };
   }
+
+  private fromCall(
+    c: any,
+    agencyName: Map<string, string>,
+    employeeName: Map<string, string>,
+    userName: Map<string, string>,
+  ): MeetingLogRow {
+    // CallHistory.employeeId is an EMPLOYEE id (the device owner); createdById is a USER id.
+    const sale = c.employeeId
+      ? { name: employeeName.get(c.employeeId) ?? null, userId: null, employeeId: c.employeeId as string }
+      : c.createdById
+        ? { name: userName.get(c.createdById) ?? null, userId: c.createdById as string, employeeId: null }
+        : { name: null, userId: null, employeeId: null };
+    return {
+      id: `call_history:${c.id}`,
+      source: 'call_history',
+      sourceId: c.id,
+      type: 'phone_call',
+      typeLabel: MEETING_LOG_TYPES.phone_call,
+      day: dayOfInstant(new Date(c.startedAt ?? c.createdAt)),
+      at: c.startedAt ?? null,
+      ref: null,
+      agencyName: c.agencyId ? agencyName.get(c.agencyId) ?? null : null,
+      customerName: null,
+      sale,
+      // the name the phone's address book has for the other party
+      attendees: blank(c.contactName),
+      purpose: null, // the call log records no purpose - never invented
+      discussion: blank(c.summary),
+      result: list([c.direction === 'inbound' ? 'Incoming call' : 'Outgoing call', callDuration(c.durationSec)], ' · '),
+      nextAction: blank(c.followUp),
+      nextDate: null,
+      interest: null,
+    };
+  }
+}
+
+/** 0:42 → "42s", 3:05 → "3m 5s", 1:02:00 → "1h 2m". Null when the source has no duration. */
+export function callDuration(sec?: number | null): string | null {
+  if (sec == null || !(sec > 0)) return null;
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  if (h) return `${h}h ${m}m`;
+  if (m) return s ? `${m}m ${s}s` : `${m}m`;
+  return `${s}s`;
 }
 
 /** Newest day first; inside a day, the later clock time first, and rows with no time after. */

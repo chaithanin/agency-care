@@ -94,7 +94,7 @@ export class PrService {
     const agencyId = await this.resolveAgencyId(dto.agencyId);
     const prNumber = await this.nextPrNumber();
     const DEFAULT_CHECKLISTS = [
-      'ขอใบเสนอราคา', 'รออนุมัติ', 'สั่งซื้อ', 'รับสินค้า', 'ตรวจสอบเอกสาร',
+      'Request quotation', 'Awaiting approval', 'Order', 'Receive goods', 'Check documents',
     ];
     const checklistLabels = dto.checklistLabels?.length ? dto.checklistLabels : DEFAULT_CHECKLISTS;
 
@@ -267,7 +267,7 @@ export class PrService {
         ...prUpdateData(dto as unknown as Record<string, unknown>),
         agencyId,
         ...(items ? { items } : {}),
-        activities: { create: { userId, action: 'edit', note: 'อัปเดตข้อมูล PR' } },
+        activities: { create: { userId, action: 'edit', note: 'PR details updated' } },
       },
       include: this._include(),
     });
@@ -428,7 +428,7 @@ ${message.slice(0, 200)}`,
   async addItem(prId: string, userId: string, data: { name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string; stockLocationId?: string }) {
     const [item] = await Promise.all([
       this.prisma.prItem.create({ data: { prId, ...data, neededBy: data.neededBy ? new Date(data.neededBy) : undefined } }),
-      this.prisma.prActivity.create({ data: { prId, userId, action: 'edit', note: `เพิ่มรายการ: ${data.name}` } }),
+      this.prisma.prActivity.create({ data: { prId, userId, action: 'edit', note: `Item added: ${data.name}` } }),
     ]);
     return item;
   }
@@ -437,7 +437,7 @@ ${message.slice(0, 200)}`,
     const item = await this.prisma.prItem.findFirstOrThrow({ where: { id: itemId, prId } });
     await Promise.all([
       this.prisma.prItem.delete({ where: { id: itemId } }),
-      this.prisma.prActivity.create({ data: { prId, userId, action: 'edit', note: `ลบรายการ: ${item.name}` } }),
+      this.prisma.prActivity.create({ data: { prId, userId, action: 'edit', note: `Item removed: ${item.name}` } }),
     ]);
     return { ok: true };
   }
@@ -445,7 +445,7 @@ ${message.slice(0, 200)}`,
   async addAttachment(prId: string, userId: string, data: { fileName: string; fileUrl: string; fileSize?: number; mimeType?: string }) {
     const [att] = await Promise.all([
       this.prisma.prAttachment.create({ data: { prId, uploadedById: userId, ...data } }),
-      this.prisma.prActivity.create({ data: { prId, userId, action: 'attachment', note: `อัปโหลด: ${data.fileName}` } }),
+      this.prisma.prActivity.create({ data: { prId, userId, action: 'attachment', note: `Uploaded: ${data.fileName}` } }),
     ]);
     return att;
   }

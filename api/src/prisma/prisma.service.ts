@@ -8,6 +8,7 @@ import { STANDARD_PROMOTION_TERMS } from '../agency-promotion/promotion.constant
 import { SCHEDULED_JOB_SEED } from '../notification/scheduled-jobs';
 import { OFF_AT_DEPLOY_2026_09, OFF_AT_DEPLOY_MARKER, seedRows } from '../notification-gate/registry';
 import { CRON_LEASE_TABLE, useCronLockDb } from '../common/cron-lock';
+import { runCallAgencyBackfill } from '../calling/agency-phone-index';
 
 /** The pool, in one place so a test can read it without a database. */
 export const POOL_SIZE = 3;
@@ -4900,6 +4901,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "followup_escalated_for" TIMESTAMP(3)`,
     ).catch(() => {});
     await this.markBacklogAsAlreadyEscalated();
+
+    // Real phone calls linked to agencies by phone number (owner, 2026-11-18). One-time, marked in
+    // data_fixups; only rows with no agency are written, and each link is recorded so it can be
+    // undone. The rule and the undo SQL: calling/agency-phone-match.rules.ts, agency-phone-index.ts.
+    await runCallAgencyBackfill(this, this.logger);
 
     // Online Sale position (owner, 2026-10-27). An enum VALUE, not a table, so it is the one kind
     // of change in this sequence that cannot be expressed as CREATE/ALTER TABLE.

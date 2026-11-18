@@ -70,7 +70,7 @@ function table(rows: any[]) {
   return { findMany, count };
 }
 
-type Data = Partial<Record<'appointment' | 'visitPlan' | 'officeVisit' | 'conversationLog' | 'agency' | 'user' | 'agencyStaff', any[]>>;
+type Data = Partial<Record<'appointment' | 'visitPlan' | 'officeVisit' | 'conversationLog' | 'agency' | 'user' | 'agencyStaff' | 'callHistory' | 'employee', any[]>>;
 
 function fakeDb(d: Data) {
   return {
@@ -81,6 +81,8 @@ function fakeDb(d: Data) {
     agency: table(d.agency ?? []),
     user: table(d.user ?? []),
     agencyStaff: table(d.agencyStaff ?? []),
+    callHistory: table(d.callHistory ?? []),
+    employee: table(d.employee ?? []),
   };
 }
 
@@ -367,6 +369,115 @@ describe('Meeting Log — empty sources and the cap', () => {
   it('a capped list says so, counts the real total, and gives no With Next Action figure', async () => {
     const many = Array.from({ length: MEETING_LOG_CAP + 1 }, (_, i) => office(`o${String(i).padStart(4, '0')}`, { nextAction: i % 2 ? 'Call' : null }));
     const out = await svc({ officeVisit: many, visitPlan: [plan('p1')] }).service.list(manager, oneDay);
+    expect(out.rows).toHaveLength(MEETING_LOG_CAP);
+    expect(out).toMatchObject({ capped: true, total: MEETING_LOG_CAP + 2, withNextAction: null });
+  });
+});
+
+// ── phone calls (owner, 2026-11-18: "Match real phone calls to agencies by phone number") ────
+function call(id: string, o: Partial<any> = {}) {
+  return {
+    id, agencyId: 'ag1', employeeId: 'e1', createdById: null, direction: 'outbound', status: 'completed',
+    contactName: 'Khun A', startedAt: bkk('2026-11-17T10:30'), createdAt: bkk('2026-11-17T10:31'),
+    durationSec: 185, summary: null, followUp: null,
+    ...o,
+  };
+}
+
+describe('Meeting Log — phone calls linked to an agency', () => {
+  const base = (): Data => ({
+    agency: [{ id: 'ag1', name: 'Sunrise Realty' }],
+    employee: [{ id: 'e1', name: 'Seller One' }, { id: 'e2', name: 'Seller Two' }, { id: 'e3', name: 'Seller Three' }],
+    user: [{ id: 'u1', name: 'Seller One' }],
+  });
+
+  it('lists a linked, connected call as "Phone call": agency, staff member, time, and duration as the result - no purpose invented', async () => {
+    const { service } = svc({ ...base(), callHistory: [call('c1')] });
+    const out = await service.list(manager, oneDay);
+    expect(out.rows).toHaveLength(1);
+    expect(out.rows[0]).toMatchObject({
+      id: 'call_history:c1', source: 'call_history', type: 'phone_call', typeLabel: 'Phone call',
+      day: '2026-11-17', agencyName: 'Sunrise Realty', attendees: 'Khun A',
+      // CallHistory.employeeId is an EMPLOYEE id, and is passed as one.
+      sale: { name: 'Seller One', userId: null, employeeId: 'e1' },
+      purpose: null, discussion: null, result: 'Outgoing call · 3m 5s', nextAction: null, interest: null,
+    });
+    expect(new Date(out.rows[0].at!).toISOString()).toBe(bkk('2026-11-17T10:30').toISOString());
+  });
+
+  it('leaves out calls with no agency, calls that never connected, and missed calls (controls beside one that is listed)', async () => {
+    const { service } = svc({ ...base(), callHistory: [
+      call('c-in', { direction: 'inbound' }),
+      call('c-manual', { durationSec: null, employeeId: null, createdById: 'u1' }),
+      call('c-unlinked', { agencyId: null }),
+      call('c-ring', { durationSec: 0 }),
+      call('c-missed', { status: 'missed', direction: 'inbound', durationSec: null }),
+    ] });
+    const out = await service.list(manager, oneDay);
+    expect(ids(out)).toEqual(['call_history:c-in', 'call_history:c-manual']);
+    const by = Object.fromEntries(out.rows.map((r) => [r.id, r]));
+    expect(by['call_history:c-in'].result).toBe('Incoming call · 3m 5s');
+    // A manual entry with no employee record is shown under the USER who typed it, with no duration.
+    expect(by['call_history:c-manual']).toMatchObject({ result: 'Outgoing call', sale: { name: 'Seller One', userId: 'u1', employeeId: null } });
+  });
+
+  it('the AI summary and follow-up, when a call has them, are its discussion and next action', async () => {
+    const { service } = svc({ ...base(), callHistory: [call('c1', { summary: 'Asked for the new price list', followUp: 'Send prices' })] });
+    expect((await service.list(manager, oneDay)).rows[0]).toMatchObject({ discussion: 'Asked for the new price list', nextAction: 'Send prices', purpose: null });
+  });
+
+  it('the Bangkok day: 23:00 on the day is in, 00:30 the next day is not', async () => {
+    const { service } = svc({ ...base(), callHistory: [
+      call('c-late', { startedAt: bkk('2026-11-17T23:00') }),
+      call('c-next', { startedAt: bkk('2026-11-18T00:30') }),
+    ] });
+    expect(ids(await service.list(manager, oneDay))).toEqual(['call_history:c-late']);
+    expect(ids(await service.list(manager, { from: '2026-11-18', to: '2026-11-18' }))).toEqual(['call_history:c-next']);
+  });
+
+  const scoped = (): Data => ({ ...base(), callHistory: [
+    call('c-mine'),
+    call('c-other', { employeeId: 'e2' }),
+    call('c-team', { employeeId: 'e3' }),
+    call('c-typed', { employeeId: null, createdById: 'u1' }),
+  ] });
+
+  it('a salesperson sees only their own calls: their employee id, or a manual entry they typed', async () => {
+    const { service } = svc(scoped(), fakeVisibility({ level: 'self', employeeId: 'e1' }));
+    expect(ids(await service.list(sales('u1'), oneDay))).toEqual(['call_history:c-mine', 'call_history:c-typed']);
+  });
+
+  it('a closer sees their team, not the whole company', async () => {
+    const { service } = svc(scoped(), fakeVisibility({ level: 'team', employeeId: 'e1', teamUsers: ['u1', 'u3'], teamEmployees: ['e1', 'e3'] }));
+    const out = ids(await service.list({ ...sales('u1'), role: 'closer', activeRole: 'closer' } as RequestUser, oneDay));
+    expect(out).toEqual(['call_history:c-mine', 'call_history:c-team', 'call_history:c-typed']);
+  });
+
+  it('management sees every call', async () => {
+    const { service } = svc(scoped(), fakeVisibility({ level: 'self' }));
+    expect((await service.list(manager, oneDay)).rows).toHaveLength(4);
+  });
+
+  it('type=phone_call returns only calls, and another type returns none of them', async () => {
+    const { service, db } = svc({ ...base(), callHistory: [call('c1')], officeVisit: [office('o1')] });
+    expect(ids(await service.list(manager, { ...oneDay, type: 'phone_call' }))).toEqual(['call_history:c1']);
+    db.callHistory.findMany.mockClear();
+    expect(ids(await service.list(manager, { ...oneDay, type: 'office_visit' }))).toEqual(['office_visit:o1']);
+    expect(db.callHistory.findMany).not.toHaveBeenCalled();
+  });
+
+  it('search matches the agency name and the contact name', async () => {
+    const { service } = svc({
+      ...base(),
+      agency: [{ id: 'ag1', name: 'Sunrise Realty' }, { id: 'ag2', name: 'Blue Bay' }],
+      callHistory: [call('c1'), call('c2', { agencyId: 'ag2', contactName: 'Khun Sunrise' }), call('c3', { agencyId: 'ag2', contactName: 'Nobody' })],
+    });
+    expect(ids(await service.list(manager, { ...oneDay, search: 'sunrise' }))).toEqual(['call_history:c1', 'call_history:c2']);
+  });
+
+  it('calls count toward the cap, and a capped total counts them for real', async () => {
+    const many = Array.from({ length: MEETING_LOG_CAP + 1 }, (_, i) => call(`c${String(i).padStart(4, '0')}`));
+    const out = await svc({ ...base(), callHistory: many, officeVisit: [office('o1')] }).service.list(manager, oneDay);
     expect(out.rows).toHaveLength(MEETING_LOG_CAP);
     expect(out).toMatchObject({ capped: true, total: MEETING_LOG_CAP + 2, withNextAction: null });
   });

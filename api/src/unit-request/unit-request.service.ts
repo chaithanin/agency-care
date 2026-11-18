@@ -46,7 +46,7 @@ export class UnitRequestService {
     const emp = await this.prisma.employee.findFirst({ where: { userId: closerUserId }, select: { id: true } }).catch(() => null);
     if (emp) {
       await this.messaging.notifyEmployeeFor('unit_request', emp.id,
-        `🏢 คำขอยูนิตใหม่ (${type})\n${label}\nโปรดเตรียม best offer และช่วยปิดการขาย\n👉 ${process.env.APP_URL ?? 'https://agency.chaithanin.com'}/price-list`).catch(() => {});
+        `🏢 New unit request (${type})\n${label}\nPlease prepare your best offer and help close the sale\n👉 ${process.env.APP_URL ?? 'https://agency.chaithanin.com'}/price-list`).catch(() => {});
     }
   }
 

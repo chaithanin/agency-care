@@ -503,8 +503,8 @@ export class ReminderService {
     });
 
     const statusLabel: Record<string, string> = {
-      submitted: '📥 รอตรวจสอบ', waiting_approval: '⏳ รออนุมัติ', approved: '✅ อนุมัติแล้ว',
-      purchasing: '🛒 กำลังจัดซื้อ', ordered: '📦 สั่งซื้อแล้ว', received: '📬 รับสินค้าแล้ว',
+      submitted: '📥 Awaiting review', waiting_approval: '⏳ Awaiting approval', approved: '✅ Approved',
+      purchasing: '🛒 Purchasing', ordered: '📦 Ordered', received: '📬 Received',
     };
     const priorityEmoji: Record<string, string> = { urgent: '🔴', high: '🟠', medium: '🟡', low: '🔵' };
 
@@ -640,9 +640,9 @@ export class ReminderService {
       });
 
       for (const a of appts) {
-        const startStr = a.startTime.toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false });
-        const dateStr = a.apptDate.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' });
-        const msg = `📅 แจ้งเตือนนัดหมาย (อีก ${w.label})\n${dateStr} ${startStr}\n🏢 ${a.agency?.name ?? a.customerName ?? 'Direct customer'}\n${a.meetingRoom ? `📍 ${a.meetingRoom}\n` : ''}🔗 ดูรายละเอียด: /appointments`;
+        const startStr = a.startTime.toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false });
+        const dateStr = a.apptDate.toLocaleDateString('en-GB', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' });
+        const msg = `📅 Appointment reminder (in ${w.label})\n${dateStr} ${startStr}\n🏢 ${a.agency?.name ?? a.customerName ?? 'Direct customer'}\n${a.meetingRoom ? `📍 ${a.meetingRoom}\n` : ''}🔗 Details: /appointments`;
 
         // Deduplicated by employee id: one person can be both the sale and the closer on an
         // appointment, and sending them the same reminder twice also spends the quota twice.

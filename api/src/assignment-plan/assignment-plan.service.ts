@@ -272,7 +272,7 @@ export class AssignmentPlanService {
           id: versionId,
           planId,
           versionNo: 1,
-          note: 'AI สร้างแผนอัตโนมัติ',
+          note: 'Plan generated automatically by AI',
           isCurrent: true,
           createdById: user.id,
           items: {
@@ -407,7 +407,7 @@ export class AssignmentPlanService {
           id: newVersionId,
           planId,
           versionNo: nextVersionNo,
-          note: dto.note ?? `แก้ไขโดย ${user.name}`,
+          note: dto.note ?? `Edited by ${user.name}`,
           isCurrent: true,
           createdById: user.id,
           items: {
@@ -705,7 +705,7 @@ export class AssignmentPlanService {
           id: newVersionId,
           planId,
           versionNo: nextVersionNo,
-          note: `Rollback มาจาก v${targetVersion.versionNo}`,
+          note: `Rolled back from v${targetVersion.versionNo}`,
           isCurrent: true,
           createdById: user.id,
           items: {

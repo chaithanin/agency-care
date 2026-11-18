@@ -283,12 +283,12 @@ export class AiForecastController {
       : 0;
 
     const alerts: string[] = [];
-    if (critical > 0) alerts.push(`Sale ${critical} คน คาดว่า KPI จะต่ำกว่าเป้า 80%`);
-    if (atRisk > 0) alerts.push(`Sale ${atRisk} คน KPI อาจไม่ถึงเป้าเดือนนี้`);
+    if (critical > 0) alerts.push(`${critical} sales staff are forecast to fall below 80% of their KPI target`);
+    if (atRisk > 0) alerts.push(`${atRisk} sales staff may miss their KPI target this month`);
     if (workResult.forecast.capacityPct && workResult.forecast.capacityPct > 90)
-      alerts.push(`Workload เดือนหน้าใกล้ขีดจำกัด (${workResult.forecast.capacityPct}%)`);
+      alerts.push(`Next month's workload is close to capacity (${workResult.forecast.capacityPct}%)`);
     if ((workResult.snapshot.overdueTasks) > 30)
-      alerts.push(`Task ค้างสะสม ${workResult.snapshot.overdueTasks} งาน ควรเร่งเคลียร์`);
+      alerts.push(`${workResult.snapshot.overdueTasks} overdue tasks have piled up — clear them soon`);
 
     return {
       currentPeriod: kpiResult.currentPeriod,
