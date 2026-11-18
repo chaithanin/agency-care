@@ -127,6 +127,24 @@ export function autoStartSkip(agency: AgencyForOnboarding): SkipReason | null {
 }
 
 /**
+ * Does a reason to skip still count, given what is already on the page?
+ *
+ * `autoStartSkip` answers "should the system OPEN an onboarding for this agency?". It was also
+ * being asked about onboardings that were already open - and for those the answer is nobody's to
+ * give: a person opened it, from the Onboarding page, for a legacy agency or one still awaiting
+ * approval. Skipping there meant an onboarding somebody started by hand never got its seat
+ * filled when the agency was later given a seller, by any of the five ways that happens. Both
+ * open onboardings on production were legacy agencies in exactly that state (2026-11-18).
+ *
+ *   no onboarding        the reason stands - the system does not open one
+ *   a FINISHED one       the reason stands - it is not touched
+ *   an OPEN one          the reason is about opening, and it is open: carry on and fill the seat
+ */
+export function skipStillApplies(existing: { completedAt?: Date | string | null } | null | undefined): boolean {
+  return !existing || !!existing.completedAt;
+}
+
+/**
  * Who the onboarding belongs to: the seller the agency is assigned to, else whoever added it.
  *
  * The same order `approveAgency` used for its tasks, kept so that an approval produces the same
