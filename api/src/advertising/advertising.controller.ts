@@ -12,7 +12,7 @@ export class AdvertisingController {
   }
 
   @Get(':id')
-  get(@Param('id') id: string) { return this.svc.get(id); }
+  get(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.get(user, id); }
 
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() dto: any) { return this.svc.create(user, dto); }
