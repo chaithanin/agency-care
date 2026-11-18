@@ -19,6 +19,7 @@ import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import { formatDate, formatMoney } from '../utils/format';
 import { businessMonth } from '../utils/today';
+import { hiddenUnitProblem } from '../utils/bookingUnit';
 import { cancelKeptNote } from '../utils/unitNotes';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
@@ -101,11 +102,18 @@ export default function BookingPage() {
   const [unitProjects, setUnitProjects] = useState<string[]>([]);
   const [unitProject, setUnitProject] = useState('');
   const [availUnits, setAvailUnits] = useState<Unit[]>([]);
+  // Whether `availUnits` is the list for the project selected now - see hiddenUnitProblem.
+  const [availLoaded, setAvailLoaded] = useState(false);
   useEffect(() => { api.get<string[]>('/bookings/unit-projects').then((r) => setUnitProjects(r.data)).catch(() => {}); }, []);
   useEffect(() => {
+    setAvailLoaded(false);
     if (!unitProject) { setAvailUnits([]); return; }
-    api.get<Unit[]>('/bookings/units', { params: { project: unitProject, status: 'available' } }).then((r) => setAvailUnits(r.data)).catch(() => {});
+    api.get<Unit[]>('/bookings/units', { params: { project: unitProject, status: 'available' } })
+      .then((r) => { setAvailUnits(r.data); setAvailLoaded(true); }).catch(() => {});
   }, [unitProject]);
+  const hiddenUnit = hiddenUnitProblem({
+    unitId: form.unitId, unitProject, listLoaded: availLoaded, availableIds: availUnits.map((u) => u.id), room: form.unit,
+  });
   // After a save is refused because the unit was taken: the list on screen was read when the
   // project was chosen, and is now known to be out of date.
   const refreshAvailUnits = () => {
@@ -450,7 +458,15 @@ export default function BookingPage() {
           {showRestore && (
             <Alert severity="info" sx={{ mb: 2 }}
               action={<>
-                <Button color="inherit" size="small" onClick={() => { if (draft.saved) setForm(draft.saved); setDraftHandled(true); }}>Restore</Button>
+                <Button color="inherit" size="small" onClick={() => {
+                  if (draft.saved) {
+                    setForm(draft.saved);
+                    // The draft kept the unit, not the picker's project; without this the unit
+                    // was held by the form and shown nowhere.
+                    if (draft.saved.unitId && draft.saved.projectName) setUnitProject(draft.saved.projectName);
+                  }
+                  setDraftHandled(true);
+                }}>Restore</Button>
                 <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
               </>}>
               You have an unsaved draft from before.
@@ -468,10 +484,17 @@ export default function BookingPage() {
                     {unitProjects.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
                   </TextField>
                   <Autocomplete size="small" sx={{ flex: 1, minWidth: 220 }} options={availUnits} disabled={!unitProject}
+                    value={availUnits.find((u) => u.id === form.unitId) ?? null} isOptionEqualToValue={(a, b) => a.id === b.id}
                     getOptionLabel={(u) => `${u.room}${u.roomType ? ' · ' + u.roomType : ''}${u.size ? ' · ' + u.size + 'sqm' : ''}${u.priceFQ != null ? ' · ' + formatMoney(u.priceFQ) : ''}`}
                     onChange={(_, v) => pickUnit(v)}
                     renderInput={(p) => <TextField {...p} label={`Available units (${availUnits.length})`} />} />
                 </Stack>
+                {hiddenUnit && (
+                  <Alert severity="warning" sx={{ mt: 1 }}
+                    action={<Button color="inherit" size="small" onClick={() => setForm((f) => ({ ...f, unitId: '', unit: '' }))}>Clear it</Button>}>
+                    {hiddenUnit}
+                  </Alert>
+                )}
               </Paper>
             </Grid>
             <Grid item xs={12} sm={6}>

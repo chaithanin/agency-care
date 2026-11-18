@@ -67,7 +67,9 @@ export default function MaterialRequestsPanel() {
       .catch((e) => setLoadErr(errMsg(e)))
       .finally(() => setLoading(false));
   };
-  const openDetail = (id: string) => materialRequestsApi.get(id).then(setDetail).catch((e) => toast.error(errMsg(e)));
+  // A request that cannot be opened leaves the address, so clicking its row again is a change
+  // of address and tries again.
+  const openDetail = (id: string) => materialRequestsApi.get(id).then(setDetail).catch((e) => { toast.error(errMsg(e)); nav(pathForTab('materials')); });
   useEffect(() => { load(); materialRequestsApi.options().then(setOptions).catch(() => {}); }, []);
   useEffect(() => { if (routeId) openDetail(routeId); }, [routeId]);
 
@@ -128,7 +130,9 @@ export default function MaterialRequestsPanel() {
       )}
       {detail && (
         <MaterialRequestDetail req={detail} options={options} onClose={closeDetail}
-          onEdit={() => { setEditing(detail); setDetail(null); setFormOpen(true); }}
+          // Leaving the request's address too: otherwise, after Edit then Cancel, clicking the same
+          // row navigated to the address already showing and nothing opened.
+          onEdit={() => { setEditing(detail); setDetail(null); setFormOpen(true); nav(pathForTab('materials')); }}
           onChanged={() => { openDetail(detail.id); load(); }} />
       )}
     </Box>
