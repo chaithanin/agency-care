@@ -287,7 +287,7 @@ export class EmployeeService {
   // (releaseAgencies); to restore a released list, use restoreAgencies.
   async setActive(id: string, isActive: boolean, currentUserId?: string) {
     const emp = await this.get(id);
-    if (!isActive) this.assertCanDisable(emp, 'ปิดใช้งาน', currentUserId);
+    if (!isActive) this.assertCanDisable(emp, 'disable', currentUserId);
     await this.prisma.$transaction(async (tx) => {
       await tx.employee.update({ where: { id }, data: { isActive } });
       if (emp.userId) {
@@ -430,7 +430,7 @@ export class EmployeeService {
 
   async delete(id: string, currentUserId?: string) {
     const emp = await this.get(id);
-    this.assertCanDisable(emp, 'ลบ', currentUserId);
+    this.assertCanDisable(emp, 'delete', currentUserId);
 
     // ลบ child records ที่ FK ไม่มี cascade ก่อน (best-effort — ข้ามตารางที่ยังไม่มีจริงใน DB)
     // (ที่มี cascade: assignments, visitPlans, checkins, tasks, monthlyPlans, kpiTargets,
@@ -458,7 +458,7 @@ export class EmployeeService {
     } catch (e: any) {
       if (e?.code === 'P2003') {
         throw new BadRequestException(
-          'ลบไม่ได้เพราะพนักงานมีข้อมูลอ้างอิงอยู่ กรุณาใช้ปุ่ม Disable แทน',
+          'This employee cannot be deleted because other records refer to them. Use the Disable button instead.',
         );
       }
       throw e;

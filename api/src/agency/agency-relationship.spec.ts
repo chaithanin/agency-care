@@ -29,6 +29,8 @@ function db(over: Record<string, unknown> = {}) {
     booking: { findMany: jest.fn().mockResolvedValue(WON) },
     customerLead: { count: jest.fn().mockResolvedValue(12) },
     auditLog: { count: jest.fn().mockResolvedValue(9) },
+    // real phone calls linked to the agency by number (2026-11-18) - none in this fixture
+    callHistory: { count: jest.fn().mockResolvedValue(0) },
     agencyCommission: { aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 180_000 } }) },
     agency: { findUnique: jest.fn().mockResolvedValue({ agreementStartDate: new Date('2026-01-01'), agreementExpiry: new Date('2026-12-31') }) },
     ...over,

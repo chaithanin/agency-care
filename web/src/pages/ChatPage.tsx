@@ -20,7 +20,10 @@ import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import GroupAddRoundedIcon from '@mui/icons-material/GroupAddRounded';
 import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import NotificationsOffRoundedIcon from '@mui/icons-material/NotificationsOffRounded';
+import PictureInPictureAltRoundedIcon from '@mui/icons-material/PictureInPictureAltRounded';
 import { api, errMsg } from '../api/client';
+import { fetchConversations, fetchMessages, markConversationRead } from '../api/chat';
+import { chatDock, useChatDockAvailable } from '../components/chatDockStore';
 import AssistantPanel from '../components/AssistantPanel';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
@@ -115,8 +118,7 @@ export default function ChatPage() {
    */
   const loadConversations = useCallback(async () => {
     try {
-      const { data } = await api.get('/chat/conversations');
-      setConversations(data);
+      setConversations(await fetchConversations<Conversation>());
     } catch (e) { setError(errMsg(e)); }
     finally { setLoading(false); }
   }, []);
@@ -124,12 +126,13 @@ export default function ChatPage() {
   const loadMessages = useCallback(async () => {
     if (!selectedId) { setMessages([]); return; }
     try {
-      const { data } = await api.get(`/chat/conversations/${selectedId}/messages`, {
-        params: { limit: 50, ...(messageSearch.trim() ? { search: messageSearch.trim() } : {}) },
-      });
-      setMessages(data.messages ?? []);
-      const last = data.messages?.[data.messages.length - 1];
-      await api.post(`/chat/conversations/${selectedId}/read`, { lastReadMessageId: last?.id });
+      // Loaded and marked read through api/chat.ts, shared with the floating chat dock: a
+      // conversation open here AND popped out is marked read once, not by both, and a list
+      // filtered by the search box never moves the read cursor back to an older message.
+      const list = await fetchMessages<Message>(selectedId, { limit: 50, search: messageSearch });
+      setMessages(list);
+      const last = list[list.length - 1];
+      await markConversationRead(selectedId, last?.id, last?.createdAt);
     } catch (e) { setError(errMsg(e)); }
   }, [selectedId, messageSearch]);
 
@@ -426,6 +429,9 @@ export default function ChatPage() {
   // The bar competes for a short screen on a phone, so it shrinks there. Same breakpoint the
   // rest of this page uses for the single-pane layout.
   const isPhone = useMediaQuery(useTheme().breakpoints.down('sm'));
+  // "Pop out" opens a conversation in the floating dock the Layout mounts. Computers only - the
+  // same rule the dock itself uses, so a button is never offered for a dock that is not drawn.
+  const canPopOut = useChatDockAvailable();
   const openAi = (q: string) => { const t = q.trim(); if (t) { setAiAsked(t); setAiQuery(''); } };
   // Opening a conversation puts the assistant away. Without this it would sit on top of the person
   // you just chose, which looks like the click did nothing.
@@ -532,7 +538,8 @@ export default function ChatPage() {
         <List sx={{ overflowY: 'auto', flex: 1, px: 1 }}>
           {loading && <Box sx={{ display: 'grid', placeItems: 'center', p: 3 }}><CircularProgress size={24} /></Box>}
           {conversations.filter((c) => `${titleFor(c)} ${c.lastMessage?.body ?? ''}`.toLowerCase().includes(query.toLowerCase())).map((c) => (
-            <ListItemButton key={c.id} selected={selectedId === c.id} onClick={() => { setSelectedId(c.id); navigate(`/chat/${c.id}`); }} sx={{ borderRadius: 2, my: .3, py: 1 }}>
+            <ListItemButton key={c.id} selected={selectedId === c.id} onClick={() => { setSelectedId(c.id); navigate(`/chat/${c.id}`); }}
+              sx={{ borderRadius: 2, my: .3, py: 1, '& .chat-popout': { opacity: 0 }, '&:hover .chat-popout, & .chat-popout:focus-visible': { opacity: 1 } }}>
               {/* The badge used to show on every conversation that had ever had a message, which
                   made it a decoration rather than an indicator. It now carries the real count. */}
               <ListItemAvatar>
@@ -554,6 +561,16 @@ export default function ChatPage() {
                 secondary={<Typography variant="body2" color={c.unreadCount ? 'text.primary' : 'text.secondary'} fontWeight={c.unreadCount ? 600 : 400} noWrap>{c.lastMessage?.body || c.lastMessage?.attachments?.[0]?.originalName || 'Start the conversation'}</Typography>}
               />
               {c.type === 'GROUP' && <Chip size="small" label={c.members.length} />}
+              {/* Shown on hover (or keyboard focus): pop this conversation out without opening it here. */}
+              {canPopOut && (
+                <Tooltip title="Pop out">
+                  <IconButton className="chat-popout" size="small" aria-label={`Pop out ${titleFor(c)}`}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => { e.stopPropagation(); chatDock.open(c.id); }}>
+                    <PictureInPictureAltRoundedIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              )}
             </ListItemButton>
           ))}
           {!loading && conversations.length === 0 && (
@@ -600,6 +617,13 @@ export default function ChatPage() {
             </Box>
             {/* The member's own switch, separate from the administrator's. Silencing one
                 conversation is not the same decision as silencing chat for the company. */}
+            {canPopOut && (
+              <Tooltip title="Pop out - keep this chat open on other pages">
+                <IconButton aria-label="Pop out this conversation" onClick={() => chatDock.open(active.id)}>
+                  <PictureInPictureAltRoundedIcon />
+                </IconButton>
+              </Tooltip>
+            )}
             {active.type === 'GROUP' && (
               <Tooltip title="Members of this group">
                 <IconButton onClick={() => { setMembersOpen(true); setAddQuery(''); }}><GroupsRoundedIcon /></IconButton>

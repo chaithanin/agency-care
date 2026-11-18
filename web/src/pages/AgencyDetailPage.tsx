@@ -33,7 +33,7 @@ import { statusColor, statusLabel } from '../utils/status';
 import { businessToday } from '../utils/today';
 import type { AgencyTask } from '../utils/agencyProfile';
 import {
-  NOT_RECORDED, countText, keywordText, scoreText, taskFigures, textOrMissing, verificationText, yesNo,
+  NOT_RECORDED, countText, keywordText, openDealsHint, scoreText, taskFigures, textOrMissing, verificationText, yesNo,
   type TaskFigures,
 } from '../utils/agencyHistory';
 
@@ -43,8 +43,9 @@ const OFFICE_LABEL: Record<string, string> = {
 
 interface Relationship {
   unitsSold: number; salesValue: number; projects: string[]; dealsWon: number;
-  openDeals?: number; openValue?: number; openRentalDeals?: number;
+  openDeals?: number; openValue?: number; openRentalDeals?: number; openUnpriced?: number;
   customersBrought: number; visitsWeMade: number; callsWeMade?: number; phoneCallsBasis?: string;
+  callsWeMadeBreakdown?: { callTextActivities: number; phoneCalls: number };
   theyVisitedUs: number; theyVisitedUsBreakdown?: { officeVisits: number; appointmentsAttended: number };
   calls: number; chatsOpened?: number;
   commissionTotal: number; agreementStart?: string | null; agreementExpiry?: string | null;
@@ -99,7 +100,7 @@ function RelationshipCard({ agencyId, onOpen }: { agencyId: string; onOpen: Open
     { label: 'Sales value', value: money(r.salesValue), hint: 'Won deals, selling price less discount', open: deals, openLabel: 'Show this agency’s deals on the timeline' },
     {
       label: 'Open deals', value: String(openDeals),
-      hint: openDeals ? `${money(r.openValue ?? 0)} in progress${r.openRentalDeals ? ` · ${plural(r.openRentalDeals, 'rental')}` : ''}` : 'Nothing in progress',
+      hint: openDealsHint(r, money),
       tip: 'Deals neither won nor lost yet. Rentals are not added to the value.',
       open: deals, openLabel: 'Show this agency’s deals on the timeline',
     },
@@ -114,7 +115,11 @@ function RelationshipCard({ agencyId, onOpen }: { agencyId: string; onOpen: Open
     },
     { label: 'We visited them', value: String(r.visitsWeMade), hint: 'Completed visits, not calls', open: () => onOpen('Activity', ['visit']), openLabel: 'Show our visits on the timeline' },
     {
-      label: 'Calls / texts we made', value: String(r.callsWeMade ?? 0), hint: 'Recorded Call / Text activities',
+      label: 'Calls / texts we made', value: String(r.callsWeMade ?? 0),
+      // Activities and real phone calls are two lines; the figure is their sum (relationship.rules).
+      hint: r.callsWeMadeBreakdown
+        ? `${plural(r.callsWeMadeBreakdown.callTextActivities, 'Call / Text activity', 'Call / Text activities')} + ${plural(r.callsWeMadeBreakdown.phoneCalls, 'phone call')}`
+        : 'Recorded Call / Text activities',
       tip: r.phoneCallsBasis,
       open: () => onOpen('Activity', ['visit']), openLabel: 'Show visits and Call / Text activities on the timeline',
     },

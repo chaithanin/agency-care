@@ -80,3 +80,22 @@ export function verificationText(v: string | null | undefined): string {
 export function keywordText(v: string | null | undefined): string {
   return v ? statusLabel(v) : NOT_RECORDED;
 }
+
+/**
+ * The hint under "Open deals" (owner, 2026-11-18). A deal nobody has priced yet must not read as
+ * "฿0 in progress" - it says the price is missing instead. Rentals are counted, never valued here.
+ */
+export function openDealsHint(
+  r: { openDeals?: number; openValue?: number; openRentalDeals?: number; openUnpriced?: number },
+  money: (n: number) => string,
+): string {
+  const open = r.openDeals ?? 0;
+  if (!open) return 'Nothing in progress';
+  const unpriced = r.openUnpriced ?? 0;
+  const rentals = r.openRentalDeals ?? 0;
+  const parts: string[] = [];
+  if ((r.openValue ?? 0) > 0) parts.push(`${money(r.openValue ?? 0)} in progress`);
+  if (unpriced > 0) parts.push(unpriced === open ? 'Price not entered yet' : `${unpriced} without a price`);
+  if (rentals > 0) parts.push(`${rentals} rental${rentals === 1 ? '' : 's'}`);
+  return parts.length ? parts.join(' · ') : `${money(0)} in progress`;
+}

@@ -49,7 +49,7 @@ const ALLOWED: Record<string, { why: string; mustCheck: string[] }> = {
   'regulation/regulation.service.ts': { why: 'publish = a person; acknowledgement reminder = scheduled', mustCheck: ['regulation_ack_reminder'] },
   // one helper sends every help-request message and asks the switch it is given
   'help-request/help-request.service.ts': { why: 'notifyUsers(key, …) asks the switch first', mustCheck: ["'help_request_updates'", "'help_request_sla'", 'gate.isOn(key)'] },
-  'workflow/workflow.service.ts': { why: 'workflow-step task = Task Assigned to Me; tagged at start = Tagged on a Workflow', mustCheck: ["isOn('task_assigned')", "isOn('workflow_tagged')"] },
+  'workflow/workflow.service.ts': { why: 'workflow-step task = Task Assigned to Me; tagged at start = Tagged on a Workflow', mustCheck: ["isOn('task_assigned')", "isOn('workflow_tagged')", "isOn('workflow_agency_tagged')"] },
   // sent because a person pressed a button — channel masters only
   'announcement/announcement.service.ts': { why: 'a person publishes an announcement', mustCheck: [] },
   'promotion-message/message.service.ts': { why: 'a person sends a promotion message', mustCheck: [] },

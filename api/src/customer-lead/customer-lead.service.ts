@@ -406,7 +406,7 @@ export class CustomerLeadService {
     const extra = { nationalIdTaken, phoneDuplicates };
 
     // ต้องมีชื่อ + อย่างน้อย 1 เบอร์ จึงจะเทียบตามเกณฑ์ได้
-    if (!full) return { checked: false, blocked: false, matchKey: null as string | null, matches: [], expiredMatches: [], weakMatches: [], reason: 'ต้องมีชื่อ', ...extra };
+    if (!full) return { checked: false, blocked: false, matchKey: null as string | null, matches: [], expiredMatches: [], weakMatches: [], reason: 'A name is required', ...extra };
 
     const nameWhere: Prisma.CustomerLeadWhereInput = {
       OR: [
@@ -539,7 +539,7 @@ export class CustomerLeadService {
       matches: blockers,
       expiredMatches: matches.filter((m) => !m.active),   // เคยเป็นของใคร แต่พ้น 6 เดือนแล้ว → เคลมได้
       weakMatches,
-      reason: keys.length ? undefined : 'ไม่มีเบอร์โทร — เทียบเกณฑ์ 4 ตัวท้ายไม่ได้ (เตือนจากชื่อเท่านั้น)',
+      reason: keys.length ? undefined : 'No phone number — the last-4-digits rule cannot be checked (warning based on name only)',
       ...extra,
     };
   }
@@ -554,7 +554,7 @@ export class CustomerLeadService {
     if (!dto.reason?.trim()) throw new BadRequestException('Please provide a reason for re-registering');
 
     const conflictWith = dup.matches
-      .map((m) => `${m.owner}${m.owners.length ? ` (${m.owners.join(', ')})` : ''} — ลงเมื่อ ${m.claimedAt.toISOString().slice(0, 10)}`)
+      .map((m) => `${m.owner}${m.owners.length ? ` (${m.owners.join(', ')})` : ''} — registered ${m.claimedAt.toISOString().slice(0, 10)}`)
       .join(' · ');
 
     return this.prisma.customerDuplicateOverride.create({

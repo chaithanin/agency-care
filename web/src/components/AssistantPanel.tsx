@@ -40,7 +40,7 @@ const EXAMPLES = [
   'What is the Agency Matrix for?',
   'Where do I write up an office visit?',
   'Why can a closer not open Audit?',
-  'My Day คือหน้าอะไร',
+  'What is the My Day page?',
 ];
 
 /** Paths the answer mentioned, so they can be offered as links. */

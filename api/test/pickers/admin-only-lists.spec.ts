@@ -146,7 +146,6 @@ describe('nothing new asks for the admin-only roster', () => {
     'pages/StaffCalendarPage.tsx': 'Team group, support-manager and up',
     'pages/VisitSummaryReportPage.tsx': 'Reports group, support-manager and up',
     'pages/TrainingPage.tsx': 'System group, support-manager and up',
-    'pages/WorkflowsPage.tsx': 'Requests & Documents group, manager menu only',
   };
 
   const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })

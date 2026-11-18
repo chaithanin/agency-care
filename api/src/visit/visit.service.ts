@@ -1304,15 +1304,15 @@ export class VisitService {
       this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true, ownerName: true, managerName: true, phone: true } }),
     ]);
     if (!emp?.lineUserId || !agency) return;
-    const contact = agency.managerName ?? agency.ownerName ?? 'คุณ';
+    const contact = agency.managerName ?? agency.ownerName ?? 'there';
     const text = [
-      `✅ ออกจากงาน ${agency.name} แล้ว`,
+      `✅ Checked out of ${agency.name}`,
       ``,
-      `📱 ข้อความขอบคุณ (ส่งต่อให้ลูกค้า):`,
-      `สวัสดีครับ ${contact}`,
-      `ขอบคุณที่ให้เวลาพบปะวันนี้นะครับ`,
-      `หากมีข้อสงสัยหรือต้องการข้อมูลเพิ่มเติม`,
-      `ติดต่อได้เลยครับ 🙏`,
+      `📱 Thank-you message (forward to the customer):`,
+      `Hello ${contact},`,
+      `Thank you for your time today.`,
+      `If you have any questions or need more information,`,
+      `please feel free to contact me 🙏`,
     ].join('\n');
     if (line.enabled) await line.pushTextFor('visit_checkout_thanks', emp.lineUserId, text);
   }

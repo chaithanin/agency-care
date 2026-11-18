@@ -173,6 +173,7 @@ export default function CustomerDetailPage() {
         <CreateWorkflowDialog
           entityType="customer" entityId={c.id} entityName={c.name}
           agencyId={(c as any).agencyId ?? undefined}
+          agencyName={(c as any).agency?.name ?? (c as any).agencyName ?? undefined}
           onClose={() => setTaskOpen(false)}
         />
       )}

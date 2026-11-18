@@ -1644,6 +1644,7 @@ export default function AppointmentPage() {
           entityId={detail.id}
           entityName={detail.agency?.name ?? 'Appointment'}
           agencyId={detail.agency?.id}
+          agencyName={detail.agency?.name}
           onClose={() => setWorkflowOpen(false)}
         />
       )}

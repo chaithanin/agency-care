@@ -268,7 +268,7 @@ export class PosmService {
       if (!fresh) throw new NotFoundException('Media item not found');
       if (fresh.stockQty < dto.quantity) {
         throw new BadRequestException(
-          `สต็อก ${fresh.name} เหลือ ${fresh.stockQty} ${fresh.unit} (ขอ ${dto.quantity})`,
+          `Not enough stock of ${fresh.name}: ${fresh.stockQty} ${fresh.unit} left (requested ${dto.quantity})`,
         );
       }
       await tx.posmItem.update({

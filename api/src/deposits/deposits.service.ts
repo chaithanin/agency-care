@@ -229,17 +229,17 @@ export class DepositsService {
     const lead = deposit.lead;
     const lineUserId = lead?.assignedTo?.lineUserId;
     const depositDate = deposit.depositDate
-      ? new Date(deposit.depositDate).toLocaleDateString('th-TH')
+      ? new Date(deposit.depositDate).toLocaleDateString('en-GB')
       : '—';
 
     const msg =
-      `📌 ติดตามเงินจอง (Deposit Follow-up)\n` +
+      `📌 Deposit Follow-up\n` +
       `🏢 Agency: ${lead?.agencyName ?? '—'}\n` +
-      `👤 ผู้ติดต่อ: ${lead?.contactPerson ?? '—'}\n` +
-      `💰 เงินจอง: ${Number(deposit.depositAmount).toLocaleString()} ${deposit.depositCurrency}\n` +
-      `📅 วันที่จอง: ${depositDate}\n` +
-      `⏳ ค้างมาแล้ว: ${daysOld} วัน\n` +
-      `⚠️ ความเสี่ยง: ${riskScore}/100\n` +
+      `👤 Contact: ${lead?.contactPerson ?? '—'}\n` +
+      `💰 Deposit: ${Number(deposit.depositAmount).toLocaleString()} ${deposit.depositCurrency}\n` +
+      `📅 Deposit date: ${depositDate}\n` +
+      `⏳ Outstanding for: ${daysOld} days\n` +
+      `⚠️ Risk: ${riskScore}/100\n` +
       `👉 ${recommendation}`;
 
     let sent = false;

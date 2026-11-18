@@ -3,6 +3,7 @@ import { TASK_TEXT } from '../task/task-texts';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
+import { LineService } from '../notification/line.service';
 import { stripSystemFields } from '../common/sanitize';
 import { cleanStepOwner, holdsRole, pickStepOwners, stepRole } from './workflow-step-owner.rules';
 
@@ -36,10 +37,26 @@ export interface StartWorkflowDto {
   agencyId?: string; // the agency taking part: its tasks carry agencyId → its Tasks tab
 }
 
+/**
+ * The text the agency receives on LINE. It goes outside the company, so it says only what the agency
+ * needs: that a workflow with them has started, and who will follow up. The sample on the
+ * Notification Center card is this text.
+ */
+export function agencyTaggedText(agencyName: string | null | undefined, workflowName: string, ownerName: string | null | undefined): string {
+  const hello = agencyName?.trim() ? `Hello ${agencyName.trim()}, ` : 'Hello, ';
+  const who = ownerName?.trim() || 'Our team';
+  return `${hello}Chaithanin has started "${workflowName}" with you. ${who} will follow up with you on the next steps.`;
+}
+
 @Injectable()
 export class WorkflowService {
   private readonly logger = new Logger(WorkflowService.name);
-  constructor(private prisma: PrismaService, private push: PushService, private gate: NotificationGate) {}
+  constructor(
+    private prisma: PrismaService,
+    private push: PushService,
+    private gate: NotificationGate,
+    private line: LineService,
+  ) {}
 
   // ── Templates ────────────────────────────────────────────────────────
   listTemplates(category?: string) {
@@ -239,6 +256,7 @@ export class WorkflowService {
       instanceName: name,
     });
     await this.notifyTagged(tagged, name, userId);
+    await this.notifyAgency(agencyId, name, primary);
 
     return this.getInstance(inst.id);
   }
@@ -396,6 +414,30 @@ export class WorkflowService {
       }
     } catch (e) {
       this.logger.warn(`notifyTagged failed: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * "Agency Tagged on a Workflow" — the agency taking part (the instance's agencyId: the agency
+   * picked as taking part, or the agency the workflow is for), once, when the workflow starts.
+   *
+   * It reaches the agency the way the system already does: Agency.lineUserId, which the agency
+   * links itself by sending its bind code to the LINE bot (the same address Broadcast and the agency
+   * LINE bot use). An agency that never linked LINE is not reached and nothing else is tried.
+   * The switch is Off until the owner has read the text — this goes outside the company.
+   */
+  private async notifyAgency(agencyId: string | undefined, instanceName: string, mainOwnerId: string) {
+    try {
+      if (!agencyId) return;
+      // switch 'workflow_agency_tagged' (registry.ts, "To Agencies") is Off by default
+      if (!(await this.gate.isOn('workflow_agency_tagged'))) return;
+      const ag = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true, name: true, lineUserId: true } });
+      if (!ag?.lineUserId) return;
+      const owner = await this.prisma.employee.findUnique({ where: { id: mainOwnerId }, select: { name: true } });
+      // pushTextFor asks the same switch again, and the LINE master switch is asked inside LineService
+      await this.line.pushTextFor('workflow_agency_tagged', ag.lineUserId, agencyTaggedText(ag.name, instanceName, owner?.name));
+    } catch (e) {
+      this.logger.warn(`notifyAgency failed: ${(e as Error).message}`);
     }
   }
 }

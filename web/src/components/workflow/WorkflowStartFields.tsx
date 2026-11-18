@@ -4,6 +4,9 @@ import {
 } from '@mui/material';
 import { api } from '../../api/client';
 import StaffName from '../StaffName';
+import {
+  EMPTY_START, startPayload, type StaffOption, type StartForm, type StartPick as Pick, type SubjectType,
+} from '../../utils/workflowStart';
 
 /**
  * Who a workflow runs under, and what it is for (owner, 2026-11-18: "tag staff that need to follow
@@ -13,32 +16,11 @@ import StaffName from '../StaffName';
  * a customer is a CustomerLead id, an agency an Agency id.
  */
 
-export interface StaffOption { id: string; name: string; code?: string; isActive?: boolean }
-interface Pick { id: string; name: string; code?: string }
-
-export type SubjectType = '' | 'customer' | 'employee' | 'agency';
-export interface StartForm {
-  name: string;
-  subjectType: SubjectType;
-  subject: Pick | null;
-  staff: StaffOption[];
-  agency: Pick | null;
-}
-export const EMPTY_START: StartForm = { name: '', subjectType: '', subject: null, staff: [], agency: null };
+// the form and its request body live in utils/workflowStart.ts (no React, so jest can run them)
+export { EMPTY_START, startPayload };
+export type { StaffOption, StartForm, SubjectType };
 
 export const SUBJECT_LABEL: Record<string, string> = { customer: 'Customer', employee: 'Staff', agency: 'Agency' };
-
-/** The body POST /workflows/instances takes, from the form. */
-export function startPayload(f: StartForm) {
-  const agencyId = f.agency?.id ?? (f.subjectType === 'agency' ? f.subject?.id : undefined);
-  return {
-    name: f.name.trim() || undefined,
-    entityType: f.subjectType && f.subject ? f.subjectType : 'general',
-    entityId: f.subjectType && f.subject ? f.subject.id : undefined,
-    assigneeIds: f.staff.map((s) => s.id),
-    agencyId,
-  };
-}
 
 /** A type-ahead over one list; `load(q)` returns the matches. */
 function SearchPick({ label, value, onChange, load, helperText }: {

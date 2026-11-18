@@ -4,6 +4,9 @@ import {
   TextField, Select, MenuItem, FormControl, InputLabel, Alert, Chip, Box, Typography,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
+import WorkflowStartFields from './workflow/WorkflowStartFields';
+// pre-filled from where the dialog is opened: the rule and the request body are in utils/workflowStart.ts
+import { dialogPayload, initialStart, type DialogContext, type StartForm } from '../utils/workflowStart';
 
 interface Step { title: string; tag?: string; offsetDays?: number }
 interface Template { id: string; name: string; category?: string; steps: Step[] }
@@ -12,25 +15,30 @@ interface Emp { id: string; name: string; code: string }
 const TAGS = ['', 'call', 'visit', 'orientation', 'customer', 'followup', 'followup_hold', 'delivery', 'event', 'other'];
 
 /**
- * Reusable dialog to create a single task OR run a multi-step workflow tied to an
- * entity (agency / appointment / customer). The assignee gets an in-app + device push.
+ * Reusable dialog to create a single task OR run a multi-step workflow tied to an entity (agency /
+ * appointment / customer / deal / staff member). A workflow is started with the same fields as the
+ * Workflow page: the staff tagged to follow it, what it is for, and the agency taking part.
  */
 export default function CreateWorkflowDialog({
-  entityType, entityId, entityName, agencyId, onClose, onCreated,
+  entityType, entityId, entityName, agencyId, agencyName, onClose, onCreated,
 }: {
-  entityType: string; entityId?: string; entityName?: string; agencyId?: string;
+  entityType: string; entityId?: string; entityName?: string; agencyId?: string; agencyName?: string;
   onClose: () => void; onCreated?: () => void;
 }) {
+  const ctx: DialogContext = { entityType, entityId, entityName, agencyId, agencyName };
   const [tab, setTab] = useState(0);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [employees, setEmployees] = useState<Emp[]>([]);
-  const [shareWith, setShareWith] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // workflow tab
   const [tplId, setTplId] = useState('');
-  const [assignee, setAssignee] = useState('');
+  const [start, setStart] = useState<StartForm>(() => initialStart(ctx));
 
+  // single task tab
+  const [assignee, setAssignee] = useState('');
+  const [shareWith, setShareWith] = useState<string[]>([]);
   const [taskTitle, setTaskTitle] = useState('');
   const [taskTag, setTaskTag] = useState('');
   const [taskDue, setTaskDue] = useState('');
@@ -45,14 +53,15 @@ export default function CreateWorkflowDialog({
     ]).then(([t, e]) => { setTemplates(t.data ?? []); setEmployees(e.data ?? []); }).catch(err => setError(errMsg(err)));
   }, []);
 
+  const chosen = templates.find(t => t.id === tplId);
+
   const runWorkflow = async () => {
-    if (!tplId || !assignee) return;
+    if (!tplId || !start.staff.length) return;
     setBusy(true); setError('');
     try {
       await api.post('/workflows/instances', {
-        templateId: tplId, name: entityName, assignedToId: assignee,
-        assigneeIds: shareWith.length ? shareWith : undefined,
-        entityType, entityId, agencyId: agencyId ?? (entityType === 'agency' ? entityId : undefined),
+        templateId: tplId,
+        ...dialogPayload({ ...start, name: start.name || chosen?.name || '' }, ctx),
       });
       onCreated?.(); onClose();
     } catch (err) { setError(errMsg(err)); } finally { setBusy(false); }
@@ -72,7 +81,7 @@ export default function CreateWorkflowDialog({
     } catch (err) { setError(errMsg(err)); } finally { setBusy(false); }
   };
 
-  const chosen = templates.find(t => t.id === tplId);
+  const linkedRecord = (entityType === 'appointment' || entityType === 'deal') && entityId && !start.subjectType;
 
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
@@ -89,7 +98,7 @@ export default function CreateWorkflowDialog({
             <FormControl fullWidth size="small" required>
               <InputLabel>Select Template</InputLabel>
               <Select value={tplId} label="Select Template" onChange={e => setTplId(e.target.value)}>
-                {templates.length === 0 && <MenuItem value="" disabled>No templates yet — create one on the Workflow page</MenuItem>}
+                {templates.length === 0 && <MenuItem value="" disabled>No templates yet — a manager creates them on the Workflow page</MenuItem>}
                 {templates.map(t => <MenuItem key={t.id} value={t.id}>{t.name} ({t.steps.length} steps)</MenuItem>)}
               </Select>
             </FormControl>
@@ -101,21 +110,13 @@ export default function CreateWorkflowDialog({
                 </Stack>
               </Box>
             )}
-            <FormControl fullWidth size="small" required>
-              <InputLabel>Assign to</InputLabel>
-              <Select value={assignee} label="Assign to" onChange={e => setAssignee(e.target.value)}>
-                {employees.map(e => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
-              </Select>
-            </FormControl>
-            <FormControl fullWidth size="small">
-              <InputLabel>Share with (optional)</InputLabel>
-              <Select multiple value={shareWith} label="Share with (optional)"
-                onChange={e => setShareWith(e.target.value as string[])}
-                renderValue={sel => (sel as string[]).map(id => employees.find(x => x.id === id)?.name ?? id).join(', ')}>
-                {employees.filter(e => e.id !== assignee).map(e => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
-              </Select>
-            </FormControl>
-            <Alert severity="info">The first step is created immediately with a push notification to the seller; subsequent steps are created automatically once the previous one is done.</Alert>
+            <WorkflowStartFields value={start} onChange={setStart} employees={employees} />
+            {linkedRecord && (
+              <Typography variant="caption" color="text.secondary">
+                The workflow stays linked to this {entityType === 'deal' ? 'deal' : 'appointment'}.
+              </Typography>
+            )}
+            <Alert severity="info">The first step is created immediately and the tagged staff are notified. Subsequent steps are created automatically once the previous one is completed.</Alert>
           </Stack>
         )}
 
@@ -152,7 +153,7 @@ export default function CreateWorkflowDialog({
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
         {tab === 0
-          ? <Button variant="contained" onClick={runWorkflow} disabled={busy || !tplId || !assignee}>Start Workflow</Button>
+          ? <Button variant="contained" onClick={runWorkflow} disabled={busy || !tplId || !start.staff.length}>Start Workflow</Button>
           : <Button variant="contained" onClick={createTask} disabled={busy || !taskTitle.trim() || !assignee}>Create Task</Button>}
       </DialogActions>
     </Dialog>

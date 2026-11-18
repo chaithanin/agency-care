@@ -1,4 +1,6 @@
 import type { Prisma } from '@prisma/client';
+import { isRental as isRentalDeal } from '../deals/deal-kind';
+import { connectedCallWhere } from '../calling/agency-phone-match.rules';
 
 /**
  * "History with us" on the agency page - the rules behind its figures (owner, 2026-11-18:
@@ -52,13 +54,42 @@ export function theyVisitedUsCount(input: {
 }
 
 /**
- * Where a phone call to this agency would come from, and why it is not counted.
+ * What "Calls / texts we made" counts (owner, 2026-11-18: "Match real phone calls to agencies by
+ * phone number").
  *
- * `call_history` has an `agency_id` column, but nothing fills it: the SureMDM sync writes the
- * device's call log with no agency, and the Call Log page's manual entry form does not send one.
- * A count of it would be 0 for every agency - a figure that reads as "never phoned" when the truth
- * is "not linked". So the card counts the Call / Text activities sellers record against the agency
- * instead, and says so.
+ * Two kinds of record, added together and also returned apart so the card can say which is which:
+ *
+ *  - Call / Text activities sellers record against the agency (a completed `call_appointment`
+ *    plan, reporting-metrics R2);
+ *  - real phone calls from the call log (SureMDM devices and the Call Log's manual form) that are
+ *    linked to the agency by phone number (calling/agency-phone-match.rules.ts) - OUTGOING calls
+ *    that connected, by `phoneCallsWeMadeWhere` below.
+ *
+ * Until 2026-11-18 `call_history.agency_id` was filled by nothing, so phone calls were not counted
+ * and this text said so. They are linked now, but only where the number is on exactly one agency;
+ * a call to a number on no agency record, or on two, is not counted here. And one conversation can
+ * be on both lists - a seller who also records the call as a Call / Text activity - so the total
+ * can count it twice; the breakdown shows each line on its own.
  */
 export const PHONE_CALLS_BASIS =
-  'Call / Text activities recorded on this agency. Phone-system call logs are not linked to agencies, so they are not counted.';
+  'Call / Text activities recorded on this agency, plus outgoing phone calls from the call log that connected and whose number is on this agency only. '
+  + 'A call to a number on no agency, or on more than one, is not counted. A call that a seller also recorded as a Call / Text activity is counted once in each.';
+
+/**
+ * An outgoing phone call to this agency that connected: the agency's linked rows of `call_history`,
+ * `outbound`, by the connected-call rule (completed, not a zero-second ring).
+ */
+export const phoneCallsWeMadeWhere = (agencyId: string): Prisma.CallHistoryWhereInput => ({
+  agencyId,
+  direction: 'outbound',
+  ...connectedCallWhere(),
+});
+
+/**
+ * Open SALE deals with no selling price yet (owner, 2026-11-18). Royal Property Pro showed
+ * "฿0 in progress" for two open deals whose price nobody had entered - a 0 that reads as "worth
+ * nothing" when the truth is "not priced yet". Rentals are valued by rent, never here.
+ */
+export function unpricedOpenDeals(deals: readonly { dealType?: string | null; sellingPrice?: unknown }[]): number {
+  return deals.filter((d) => !isRentalDeal({ dealType: d.dealType }) && !(Number(d.sellingPrice ?? 0) > 0)).length;
+}

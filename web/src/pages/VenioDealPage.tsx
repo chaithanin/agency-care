@@ -291,6 +291,7 @@ export default function VenioDealPage() {
           entityId={wfDeal.no}
           entityName={`${wfDeal.name}${wfDeal.customerName ? ` (${wfDeal.customerName})` : ''}`}
           agencyId={wfDeal.customerCode ? agencyByCode[wfDeal.customerCode.trim().toUpperCase()] : undefined}
+          agencyName={wfDeal.customerName || undefined}
           onClose={() => setWfDeal(null)}
           onCreated={() => setWfDeal(null)}
         />

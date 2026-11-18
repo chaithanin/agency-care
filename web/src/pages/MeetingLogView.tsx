@@ -19,13 +19,13 @@ import DateRangeFilter, { presetRange, type DateRange } from '../components/Date
 
 /**
  * Meeting Log — every recorded meeting or contact in the period, from every place the team records
- * one (2026-11-18): appointment meeting reports, completed site visits and calls / texts, and office
- * visits. The server (appointment/meeting-log.service.ts) maps each source from its own fields; a
+ * one (2026-11-18): appointment meeting reports, completed site visits and calls / texts, office
+ * visits, and real phone calls linked to an agency by phone number. The server (appointment/meeting-log.service.ts) maps each source from its own fields; a
  * column a source has nothing for arrives null and is shown as a dash.
  */
 interface MeetingLogRow {
   id: string;
-  source: 'appointment' | 'visit_plan' | 'office_visit';
+  source: 'appointment' | 'visit_plan' | 'office_visit' | 'call_history';
   sourceId: string;
   type: string;
   typeLabel: string;
@@ -62,11 +62,12 @@ const DEFAULT_TYPES: Record<string, string> = {
   office_visit: 'Office visit',
   project_visit: 'Project visit',
   online_meeting: 'Online meeting',
+  phone_call: 'Phone call',
 };
 
 const TYPE_COLOR: Record<string, 'primary' | 'secondary' | 'success' | 'info' | 'warning' | 'default'> = {
   appointment: 'primary', site_visit: 'success', call_text: 'secondary',
-  office_visit: 'info', project_visit: 'warning', online_meeting: 'default',
+  office_visit: 'info', project_visit: 'warning', online_meeting: 'default', phone_call: 'secondary',
 };
 
 // The day is a calendar date already resolved to Bangkok on the server — read it as UTC so the
@@ -139,7 +140,7 @@ export default function MeetingLogView() {
             <DescriptionIcon color="primary" /> Meeting Log
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            Every recorded meeting and contact — appointments, site visits, calls / texts and office visits{summary ? ` — ${summary}` : ''}
+            Every recorded meeting and contact — appointments, site visits, calls / texts, office visits and phone calls{summary ? ` — ${summary}` : ''}
           </Typography>
         </Box>
         <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!rows.length}>
@@ -188,7 +189,7 @@ export default function MeetingLogView() {
               <TableRow><TableCell colSpan={COLS}>
                 {filtered
                   ? <EmptyState title="No matching meeting records" message="Try clearing the search or the type, or widening the date range." />
-                  : <EmptyState title="No meeting records in this period" message="Appointment meeting reports, completed site visits, calls / texts and office visits appear here. Try a wider date range." />}
+                  : <EmptyState title="No meeting records in this period" message="Appointment meeting reports, completed site visits, calls / texts, office visits and phone calls linked to an agency appear here. Try a wider date range." />}
               </TableCell></TableRow>
             )}
             {!loading && !error && pg.pageRows.map((r) => (
