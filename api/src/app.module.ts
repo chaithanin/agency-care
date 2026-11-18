@@ -80,6 +80,7 @@ import { AgencyTransferModule } from './agency-transfer/agency-transfer.module';
 import { StaffScheduleModule } from './staff-schedule/staff-schedule.module';
 import { AutomationModule } from './automation/automation.module';
 import { AdvertisingModule } from './advertising/advertising.module';
+import { MaterialRequestModule } from './material-request/material-request.module';
 import { LocationModule } from './location/location.module';
 import { BookingModule } from './booking/booking.module';
 import { DealsModule } from './deals/deals.module';
@@ -218,6 +219,7 @@ import { MarketingReportModule } from './marketing-report/marketing-report.modul
     StaffScheduleModule,
     AutomationModule,
     AdvertisingModule,
+    MaterialRequestModule,
     LocationModule,
     BookingModule,
     UnitHoldModule,

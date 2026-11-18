@@ -2410,6 +2410,50 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.clearManagerNotificationPrefs();
     await this.ensureHoldingUnits();
     await this.ensureActivityTimeColumns();
+    await this.ensureMaterialRequests();
+  }
+
+  /**
+   * Marketing Material Requests (2026-11-18) - one new table, nothing altered.
+   *
+   * The items are a JSON column rather than a child table: a request is read and written whole,
+   * its lines are never queried on their own, and the stock they turn into is recorded where
+   * stock already lives (`stock_transactions`, `stock_distributions`) at the moment of delivery.
+   *
+   * Additive and idempotent. To undo:
+   *   DROP TABLE "material_requests";
+   * (and remove 'material_request' rows from "attachments" if any were uploaded).
+   */
+  private async ensureMaterialRequests() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "material_requests" (
+        "id" TEXT PRIMARY KEY,
+        "request_no" TEXT NOT NULL UNIQUE,
+        "agency_id" TEXT NOT NULL,
+        "purpose" TEXT,
+        "needed_by" DATE,
+        "deliver_to" TEXT,
+        "note" TEXT,
+        "items" JSONB NOT NULL DEFAULT '[]',
+        "stage" TEXT NOT NULL DEFAULT 'draft',
+        "approvals" JSONB,
+        "reject_reason" TEXT,
+        "delivered_at" TIMESTAMP(3),
+        "delivered_by_id" TEXT,
+        "location_id" TEXT,
+        "received_by" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "material_requests_agency_id_idx" ON "material_requests" ("agency_id")`,
+      `CREATE INDEX IF NOT EXISTS "material_requests_stage_idx" ON "material_requests" ("stage")`,
+      `CREATE INDEX IF NOT EXISTS "material_requests_created_by_id_idx" ON "material_requests" ("created_by_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`material_requests migration step failed: ${(e as Error).message}`));
+    }
+    this.logger.log('Material request tables ready');
   }
 
   /**

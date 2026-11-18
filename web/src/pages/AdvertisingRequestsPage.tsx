@@ -54,7 +54,11 @@ interface AdContext {
 
 interface Req { id: string; requestNo: string; agencyId: string; campaignName?: string; stage: string; stageLabel?: string; budgetRequested?: number | null; agency?: { name: string; code?: string } | null; createdAt: string; fileCount?: number; }
 
-export default function AdvertisingRequestsPage() {
+/**
+ * `embedded` - shown as one tab of the Agency Requests page, which has the title. Everything
+ * else is the page as it was.
+ */
+export default function AdvertisingRequestsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { user } = useAuth();
   const isMgr = can(user, ADMIN_ROLES);
   const [rows, setRows] = useState<Req[]>([]);
@@ -87,8 +91,8 @@ export default function AdvertisingRequestsPage() {
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} mb={2}>
-        <CampaignIcon color="primary" />
-        <Typography variant="h5" fontWeight={800}>Advertising Support Requests</Typography>
+        {!embedded && <CampaignIcon color="primary" />}
+        {!embedded && <Typography variant="h5" fontWeight={800}>Advertising Support Requests</Typography>}
         <Box flexGrow={1} />
         <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setEditing(null); setFormOpen(true); }}>New Request</Button>
       </Stack>

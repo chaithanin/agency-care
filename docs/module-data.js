@@ -55,7 +55,7 @@ const GROUPS = [
   ]],
   ['Requests &amp; Documents', 'work', 'Things somebody has to approve, and the paperwork they produce.', [
     ['Help Requests', '/help-requests', 'The help-request queue, which Complaint Management filters by category.', ''],
-    ['Advertising Requests', '/advertising', 'Advertising support requests, each with an assigned seller.', ''],
+    ['Agency Requests', '/advertising', 'Everything asked for on behalf of an agency, on one page with three tabs. <b>Advertising Support</b> requests pass four approvals and then track budget, assets and results. <b>Marketing Materials</b> requests need one manager approval; marking one Delivered deducts the stock at the location chosen and writes the Distribution log, and needs the delivery proof attached first. <b>All</b> lists both kinds together for monitoring. Documents can be attached to a request at every stage.', ''],
     ['Workflow', '/workflows', 'Automated sequences - for example Visit, then Call, then Orientation, then Close deal. <b>Templates</b> defines them; running one starts an active workflow tracked by Workflow, Assignee, Entity, Step, Progress and Status.', ''],
     ['Leave', '/leave', 'Leave requests and their history, with Late Arrivals and Warnings counted alongside. The search covers the person, their code and position, the leave type, the reason, the status and who approved it.', ''],
     ['PR Tracking', '/pr', 'Purchase requests, each tracked from raising it through to closing it.', ''],

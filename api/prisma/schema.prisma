@@ -3845,6 +3845,35 @@ model AdvertisingEntry {
   @@map("advertising_entries")
 }
 
+/// A request for marketing materials on an agency's behalf (2026-11-18).
+/// draft -> pending -> approved -> delivered, with rejected and cancelled beside it.
+/// Delivery deducts stock through the inventory ledger and writes stock_distributions rows.
+model MaterialRequest {
+  id            String    @id @default(cuid())
+  requestNo     String    @unique @map("request_no") // MR-YYYYMMDD-NN
+  agencyId      String    @map("agency_id")
+  purpose       String?
+  neededBy      DateTime? @map("needed_by") @db.Date
+  deliverTo     String?   @map("deliver_to")
+  note          String?
+  items         Json // [{ itemId, code, name, unit, qty }] - name/code/unit copied from the media list
+  stage         String    @default("draft") // draft|pending|approved|rejected|delivered|cancelled
+  approvals     Json? // [{ action, byId, byName, at, note }]
+  rejectReason  String?   @map("reject_reason")
+  deliveredAt   DateTime? @map("delivered_at")
+  deliveredById String?   @map("delivered_by_id")
+  locationId    String?   @map("location_id") // the stock location it was issued from
+  receivedBy    String?   @map("received_by")
+  createdById   String?   @map("created_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@index([agencyId])
+  @@index([stage])
+  @@index([createdById])
+  @@map("material_requests")
+}
+
 /// Append-only timeline ต่อ lead/deal (WF10) — ห้ามแก้/ลบ
 model DealTimeline {
   id        String   @id @default(cuid())

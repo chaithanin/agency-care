@@ -1,3 +1,5 @@
+import { createdBy } from '../common/created-by';
+
 /**
  * Whose an advertising support request is - pure, and shared.
  *
@@ -15,7 +17,6 @@ export function ownsAdRequest(
   userId: string | null | undefined,
   request: { createdById?: string | null } | null | undefined,
 ): boolean {
-  // Both sides must be present: an imported request with no creator must not match a caller with
-  // no id, which would open every ownerless request to anybody.
-  return !!userId && !!request?.createdById && request.createdById === userId;
+  // Both sides must be present - see `createdBy`, which Marketing Material Requests ask too.
+  return createdBy(userId, request);
 }
