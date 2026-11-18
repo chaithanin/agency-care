@@ -24,7 +24,7 @@ import { InventoryService } from '../../src/inventory/inventory.service';
 
 type Row = Record<string, any>;
 
-function world(opts: { onHand?: number; linkFails?: boolean } = {}) {
+function world(opts: { onHand?: number; linkFails?: boolean; promised?: { requestNo: string; qty: number }[] } = {}) {
   const t = {
     balances: [{ id: 'b1', itemId: 'i1', locationId: 'loc-main', qty: opts.onHand ?? 300 }] as Row[],
     ledger: [] as Row[],
@@ -66,8 +66,10 @@ function world(opts: { onHand?: number; linkFails?: boolean } = {}) {
       aggregate: async ({ where: w }: { where: Row }) => ({ _sum: { qty: rows().filter((x) => where(x, w)).reduce((n, x) => n + x.qty, 0) } }),
     };
   };
+  const approved = (opts.promised ?? []).map((p, n) => ({ id: `mr${n}`, requestNo: p.requestNo, stage: 'approved', items: [{ itemId: 'i1', name: 'Brochure A', qty: p.qty }] }));
   const client = (undo: (() => void)[] | null): Row => ({
     agency: { findUnique: async ({ where: w }: { where: Row }) => agencies.find((a) => a.id === w.id) ?? null },
+    materialRequest: { findMany: async ({ where: w }: { where: Row }) => approved.filter((r) => r.stage === w.stage && (!w.id?.not || r.id !== w.id.not)) },
     posmItem: model('items', undo),
     stockBalance: model('balances', undo),
     stockTransaction: model('ledger', undo),
@@ -182,5 +184,25 @@ describe('what was already refused, still is', () => {
     await expect(w.svc.create(SUP, dto({ agencyId: 'nope' }), proof)).rejects.toBeInstanceOf(NotFoundException);
     await expect(w.svc.create(SUP, dto({ itemId: 'nope' }), proof)).rejects.toBeInstanceOf(NotFoundException);
     expect(w.saved).toEqual([]);
+  });
+});
+
+// ─── stock promised to approved material requests (2026-11-18) ────────────────
+
+describe('a distribution recorded straight into the log keeps what is promised', () => {
+  it('refused when it would take stock an approved request was promised, with the requests named', async () => {
+    // 300 in stock, 250 promised: 50 free. 100 is refused, and nothing is written.
+    const w = world({ promised: [{ requestNo: 'MR-20261118-01', qty: 200 }, { requestNo: 'MR-20261118-02', qty: 50 }] });
+    await expect(w.svc.create(SUP, dto(), proof)).rejects.toThrow(
+      'Only 50 Brochure A free - 250 promised to approved material requests (MR-20261118-01, MR-20261118-02). Deliver or cancel one of those first, or receive more stock.',
+    );
+    expect(w.balance()).toBe(300);
+    expect(w.t.distributions).toEqual([]);
+    expect(w.t.ledger).toEqual([]);
+  });
+
+  it('what is free can still be handed out, to the unit', async () => {
+    await expect(world({ promised: [{ requestNo: 'MR-1', qty: 250 }] }).svc.create(SUP, dto({ qty: 50 }), proof)).resolves.toMatchObject({ id: expect.any(String) });
+    await expect(world({ promised: [{ requestNo: 'MR-1', qty: 250 }] }).svc.create(SUP, dto({ qty: 51 }), proof)).rejects.toThrow(/Only 50 Brochure A free/);
   });
 });

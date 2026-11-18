@@ -68,6 +68,8 @@ describe('Inventory stock_low', () => {
         aggregate: jest.fn(async () => ({ _sum: { qty: total } })),
       },
       stockTransaction: { create: jest.fn().mockResolvedValue({}) },
+      // no approved material requests: nothing is promised, so no move is refused for it
+      materialRequest: { findMany: jest.fn().mockResolvedValue([]) },
       posmItem: {
         update: jest.fn().mockResolvedValue({}),
         findUnique: jest.fn().mockResolvedValue({ code: 'BR-01', name: 'Brochure', unit: 'pcs', reorderPoint: opts.reorderPoint }),

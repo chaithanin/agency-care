@@ -701,3 +701,81 @@ describe('approving reserves the stock', () => {
     expect(bag).toMatchObject({ stockQty: 50, promisedQty: 0, freeQty: 50 });
   });
 });
+
+// ─── every move that spends stock keeps what is promised (2026-11-18) ─────────
+
+describe('spending stock that an approved request was promised', () => {
+  const held = (id: string, qty: number, itemId = 'i1') => stored({ id, requestNo: `MR-${id}`, stage: 'approved', items: [{ itemId, code: null, name: itemId === 'i1' ? 'Brochure A' : 'Tote bag', unit: 'pcs', qty }] });
+
+  it('a manual issue that would dig into a promise is refused, and names the request', async () => {
+    // 310 Brochure A in all, 250 promised to r2: 60 free.
+    const w = world({ requests: [held('r2', 250)] });
+    await expect(w.inventory.post(SUP, { itemId: 'i1', locationId: 'loc-main', type: 'issue', qty: 61 }))
+      .rejects.toThrow('Only 60 Brochure A free - 250 promised to approved material requests (MR-r2).');
+    expect(w.balance('i1')).toBe(300);
+    await expect(w.inventory.post(SUP, { itemId: 'i1', locationId: 'loc-main', type: 'issue', qty: 60 })).resolves.toMatchObject({ balanceAfter: 240 });
+  });
+
+  it('only spending is asked: receipts, returns, adjustments are not refused for a promise', async () => {
+    const w = world({ requests: [held('r2', 310)] });
+    await expect(w.inventory.post(SUP, { itemId: 'i1', locationId: 'loc-main', type: 'receive', qty: 5 })).resolves.toMatchObject({ balanceAfter: 305 });
+    await expect(w.inventory.post(SUP, { itemId: 'i1', locationId: 'loc-main', type: 'return', qty: 5 })).resolves.toMatchObject({ balanceAfter: 310 });
+    await expect(w.inventory.post(SUP, { itemId: 'i1', locationId: 'loc-main', type: 'adjustment', qty: -10 })).resolves.toMatchObject({ balanceAfter: 300 });
+  });
+
+  it('a promise on a different item does not hold this one', async () => {
+    const w = world({ requests: [held('r2', 50, 'i2')] });
+    await expect(w.inventory.post(SUP, { itemId: 'i1', locationId: 'loc-main', type: 'issue', qty: 300 })).resolves.toMatchObject({ balanceAfter: 0 });
+  });
+
+  it('the delivery closes its request BEFORE moving stock - which is why its own promise does not block it', () => {
+    const s = readFileSync(join(__dirname, '../../src/material-request/material-request.service.ts'), 'utf8');
+    const body = s.slice(s.indexOf('await this.inventory.postTogether('));
+    expect(body.indexOf("data: {\n            stage: 'delivered'")).toBeGreaterThan(0);
+    expect(body.indexOf("data: {\n            stage: 'delivered'")).toBeLessThan(body.indexOf('const txn = await post({'));
+  });
+
+  it('delivering a request spends ITS OWN promise - it is not refused for it', async () => {
+    // r1 holds all 310. Were its own share counted, it could never be delivered.
+    const w = world({ requests: [stored({ id: 'r1', stage: 'approved', items: [{ itemId: 'i1', code: 'BRO-A', name: 'Brochure A', unit: 'pcs', qty: 300 }] })] });
+    await expect(w.svc.deliver(SUP, 'r1', { locationId: 'loc-main' })).resolves.toMatchObject({ stage: 'delivered' });
+    expect(w.balance('i1')).toBe(0);
+  });
+
+  it('but not anybody else\'s: a delivery that would take another request\'s promise is refused, and nothing moves', async () => {
+    // r1 (approved before this rule, or approved when stock was higher) asks 100; r2 holds 250 of 310.
+    const w = world({ requests: [stored({ id: 'r1', stage: 'approved', items: [{ itemId: 'i1', code: 'BRO-A', name: 'Brochure A', unit: 'pcs', qty: 100 }] }), held('r2', 250)] });
+    await expect(w.svc.deliver(SUP, 'r1', { locationId: 'loc-main' })).rejects.toThrow(/Only 60 Brochure A free - 250 promised to approved material requests \(MR-r2\)/);
+    expect(w.balance('i1')).toBe(300);
+    expect(w.request('r1').stage).toBe('approved');
+    expect(w.t.distributions).toHaveLength(0);
+  });
+
+  it('the spend and the promise share one lock, taken inside the move\'s transaction', async () => {
+    const w = world({ requests: [held('r2', 10)] });
+    await w.inventory.post(SUP, { itemId: 'i1', locationId: 'loc-main', type: 'issue', qty: 1 });
+    expect(w.raw.filter((r) => /advisory/.test(r))).toEqual(["tx: SELECT pg_advisory_xact_lock(hashtext('material_request_approval'))"]);
+  });
+
+  it('nothing promised costs one read and no refusal', async () => {
+    const w = world();
+    await expect(w.inventory.post(SUP, { itemId: 'i1', locationId: 'loc-main', type: 'issue', qty: 300 })).resolves.toMatchObject({ balanceAfter: 0 });
+  });
+});
+
+describe('a closer and the files on a material request', () => {
+  const att = (w: ReturnType<typeof world>) => new AttachmentsService({
+    ...w.prisma,
+    attachment: { findMany: async () => [], count: async () => 0, create: async ({ data }: { data: Row }) => ({ id: 'f1', createdAt: new Date(), ...data }) },
+  } as never, { savePrivate: async () => ({ path: 'p' }) } as never);
+
+  it('a closer who neither wrote it nor hands stock out is refused', async () => {
+    const w = world({ requests: [stored()] });
+    await expect(att(w).list({ userId: 'u-clo', role: 'closer' }, 'material_request', 'r1')).rejects.toThrow('This request is not yours');
+  });
+
+  it('management still reads them', async () => {
+    const w = world({ requests: [stored()] });
+    await expect(att(w).list({ userId: 'u-mgr', role: 'manager' }, 'material_request', 'r1')).resolves.toEqual([]);
+  });
+});
