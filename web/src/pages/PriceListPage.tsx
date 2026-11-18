@@ -23,6 +23,7 @@ import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import { statusColor, statusLabel } from '../utils/status';
+import { unitEditPatch } from '../utils/unitEdit';
 import { importKeptNote } from '../utils/unitNotes';
 import { formatDate, formatDateTime, formatMoney } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -930,7 +931,11 @@ function EditUnitDialog({ unit, onClose, onSaved }: { unit: Unit; onClose: () =>
       if (v && (isNaN(Number(v)) || Number(v) < 0)) { setErr(`${label} must be a number of 0 or more`); return; }
     }
     setBusy(true); setErr('');
-    try { await api.patch(`/bookings/units/${unit.id}`, f); onSaved(); }
+    // Only what was changed - see unitEditPatch. Sending the whole form wrote the status the
+    // dialog opened with back over a hold a deal had taken in the meantime.
+    const body = unitEditPatch(initialF, f);
+    if (!Object.keys(body).length) { setBusy(false); onSaved(); return; }
+    try { await api.patch(`/bookings/units/${unit.id}`, body); onSaved(); }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
   return (
