@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
+import { LEGACY_TASK_TEXT, TASK_TEXT } from '../task/task-texts';
 import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { KANBAN_STAGES, kanbanSortOrder } from '../common/kanban-stages';
@@ -2411,6 +2412,34 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureHoldingUnits();
     await this.ensureActivityTimeColumns();
     await this.ensureMaterialRequests();
+    await this.ensureEnglishTaskTexts();
+  }
+
+  /**
+   * The system's own words in tasks it already wrote, translated (2026-11-18).
+   *
+   * The visit follow-up task was created with a Thai description long after the app went English
+   * - 251 tasks on production, shown as Thai in the agency's Tasks tab. task-texts.ts now holds the
+   * English; this puts the same English on the rows already written. Exact matches only: a task
+   * somebody typed is never touched, and a customer's name in a title is not the system's word.
+   *
+   * Idempotent - once translated nothing matches, so every later boot changes no rows. To undo,
+   * the reverse UPDATE with the strings swapped (LEGACY_TASK_TEXT in task-texts.ts).
+   */
+  private async ensureEnglishTaskTexts() {
+    const steps: [string, unknown[]][] = [
+      [`UPDATE "tasks" SET "description" = $1 WHERE "description" = $2`, [TASK_TEXT.visitFollowUp, LEGACY_TASK_TEXT.visitFollowUp]],
+      [`UPDATE "tasks" SET "description" = $1 WHERE "description" = $2`, [TASK_TEXT.noVisit45Days, LEGACY_TASK_TEXT.noVisit45Days]],
+      [`UPDATE "tasks" SET "description" = replace("description", $1, ' - step ') WHERE "description" LIKE 'Workflow: %' AND position($1 in "description") > 0`, [LEGACY_TASK_TEXT.workflowStepSuffix]],
+    ];
+    let changed = 0;
+    for (const [sql, args] of steps) {
+      changed += await this.$executeRawUnsafe(sql, ...args).catch((e) => {
+        this.logger.warn(`task text translation step failed: ${(e as Error).message}`);
+        return 0;
+      });
+    }
+    this.logger.log(`Task texts in English (${changed} rows translated this boot)`);
   }
 
   /**
