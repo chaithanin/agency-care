@@ -12,6 +12,7 @@ import { exportTableToPdf } from '../utils/exportPdf';
 import EmptyState from '../components/EmptyState';
 import SearchField, { useTextFilter } from '../components/SearchField';
 import PersonChip from '../components/PersonChip';
+import StaffName from '../components/StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
@@ -38,7 +39,13 @@ function Owners({ lead, photos }: { lead: { ownerIds?: string[]; ownerName?: str
   const ids = lead.ownerIds ?? [];
   if (!names.length) return null;
   if (ids.length !== names.length) {
-    return <Typography variant="body2">{lead.ownerName}</Typography>;
+    // Unpaired: each name is looked up by itself, which finds a face only for a name exactly one
+    // person has — never a face borrowed from the id beside it.
+    return (
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        {names.map((n, i) => <StaffName key={`${n}-${i}`} name={n} />)}
+      </Stack>
+    );
   }
   return (
     <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>

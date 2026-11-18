@@ -73,6 +73,14 @@ const ACT_LABEL: Record<string, string> = {
 };
 
 
+/**
+ * How a staff name is looked up in the photo directory: trimmed, inner spaces collapsed, case
+ * ignored. The web's `useStaffPhotos` applies the same rule (web/src/hooks/useStaffPhotos.ts).
+ */
+export function staffNameKey(name: string | null | undefined): string {
+  return (name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 @Injectable()
 export class ReportService {
   private readonly logger = new Logger(ReportService.name);
@@ -93,19 +101,54 @@ export class ReportService {
    * The login photo wins over the staff-record photo, because that is the one people keep current
    * and the one Seller Performance has always shown.
    */
-  async staffPhotos(): Promise<{ byEmployee: Record<string, string>; byUser: Record<string, string> }> {
-    const emps = await this.prisma.employee.findMany({
-      select: { id: true, userId: true, photoUrl: true, user: { select: { photoUrl: true } } },
-    });
+  async staffPhotos(): Promise<{ byEmployee: Record<string, string>; byUser: Record<string, string>; byName: Record<string, string> }> {
+    const [emps, users] = await Promise.all([
+      this.prisma.employee.findMany({
+        select: { id: true, userId: true, name: true, photoUrl: true, user: { select: { name: true, photoUrl: true } } },
+      }),
+      this.prisma.user.findMany({ select: { id: true, name: true, photoUrl: true } }),
+    ]);
     const byEmployee: Record<string, string> = {};
     const byUser: Record<string, string> = {};
+    // Who answers to each name, as a set of PEOPLE - a staff record and its login are one person.
+    const people = new Map<string, Set<string>>();
+    const faceOf = new Map<string, string>();
+    const answersTo = (person: string, ...names: (string | null | undefined)[]) => {
+      for (const n of names) {
+        const k = staffNameKey(n);
+        if (!k) continue;
+        if (!people.has(k)) people.set(k, new Set());
+        people.get(k)!.add(person);
+      }
+    };
+    const withStaffRecord = new Set<string>();
     for (const e of emps) {
+      if (e.userId) withStaffRecord.add(e.userId);
+      answersTo(`e:${e.id}`, e.name, e.user?.name);
       const url = (e.user?.photoUrl ?? e.photoUrl ?? '').trim();
       if (!url) continue;
+      faceOf.set(`e:${e.id}`, url);
       byEmployee[e.id] = url;
       if (e.userId) byUser[e.userId] = url;
     }
-    return { byEmployee, byUser };
+    // A login with no staff record (an admin, a manager) still has a face, and still has a name.
+    for (const u of users) {
+      if (withStaffRecord.has(u.id)) continue;
+      answersTo(`u:${u.id}`, u.name);
+      const url = (u.photoUrl ?? '').trim();
+      if (!url) continue;
+      faceOf.set(`u:${u.id}`, url);
+      byUser[u.id] = url;
+    }
+    // By name only where the name is ONE person's: two people called the same get initials, never
+    // each other's face.
+    const byName: Record<string, string> = {};
+    for (const [k, who] of people) {
+      if (who.size !== 1) continue;
+      const url = faceOf.get([...who][0]);
+      if (url) byName[k] = url;
+    }
+    return { byEmployee, byUser, byName };
   }
 
   private async roleFilter(user: RequestUser): Promise<{ employeeId?: string }> {

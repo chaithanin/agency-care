@@ -2,7 +2,7 @@ import { useEffect, useState, Fragment } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Stack, Tabs, Tab, Chip, TextField, InputAdornment, ToggleButtonGroup,
-  ToggleButton, Table, TableHead, TableRow, TableCell, TableBody, Avatar, IconButton, Tooltip,
+  ToggleButton, Table, TableHead, TableRow, TableCell, TableBody, IconButton, Tooltip,
   Button, Select, MenuItem, FormControl, InputLabel, TableSortLabel, Badge, CircularProgress, Menu, Fab, Slider, Collapse,
   Dialog, DialogTitle, DialogContent, DialogActions, Alert, useMediaQuery, Checkbox, ListItemText, Divider,
 } from '@mui/material';
@@ -41,6 +41,7 @@ import { usePref } from '../hooks/usePref';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatDateTime } from '../utils/format';
 import ResponsiveFilters from '../components/ResponsiveFilters';
+import StaffName from '../components/StaffName';
 
 interface Row {
   id: string; name: string; companyType?: string; languageTag?: string; primaryType: string; status: string;
@@ -82,6 +83,20 @@ const AGE_SHORTCUTS = [
 ];
 const langColor = (t?: string): any => ({ Eng: 'info', Tha: 'success', Rus: 'error', Ind: 'warning', Chi: 'secondary' }[t ?? ''] ?? 'default');
 const LOST_REASONS = ['Lost Price', 'Lost Competitor', 'No Budget', 'Not Interested', 'Duplicate'];
+
+/**
+ * The owners' faces. `ownerName` is the owners' names joined with ", ", built from `ownerIds`
+ * (EMPLOYEE ids) by customer-lead.service - which drops an id with no employee row, and keeps a
+ * legacy free-text owner when nothing resolves. So a name is paired with the id at its position
+ * only when the counts agree (the Leads report's rule); otherwise each face is looked up by name.
+ */
+function OwnerNames({ names, ids, inline }: { names: string; ids?: string[]; inline?: boolean }) {
+  const list = names.split(',').map((n) => n.trim()).filter(Boolean);
+  const idAt = (i: number) => (ids && ids.length === list.length ? ids[i] : undefined);
+  return inline
+    ? <>{list.map((n, i) => <Fragment key={`${n}-${i}`}>{i > 0 && ' '}<StaffName name={n} employeeId={idAt(i)} inline variant="caption" size={18} color="text.secondary" /></Fragment>)}</>
+    : <Stack spacing={0.5} sx={{ maxWidth: 180 }}>{list.map((n, i) => <StaffName key={`${n}-${i}`} name={n} employeeId={idAt(i)} variant="caption" />)}</Stack>;
+}
 
 function relTime(d?: string): { text: string; overdue: boolean } {
   if (!d) return { text: '-', overdue: false };
@@ -531,7 +546,7 @@ export default function CustomerManagementPage() {
                   )}
 
                   <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap mt={0.75} alignItems="center">
-                    {r.ownerName && <Typography variant="caption" color="text.secondary">👤 {r.ownerName}</Typography>}
+                    {r.ownerName && <Typography variant="caption" color="text.secondary" component="span"><OwnerNames names={r.ownerName} ids={r.ownerIds} inline /></Typography>}
                     {r.interestedIn && <Typography variant="caption" color="text.secondary">🎯 {r.interestedIn}</Typography>}
                     <Typography variant="caption" color="text.secondary">💬{r.conversationsThisYear} 📅{r.appointmentsThisYear}</Typography>
                     {r.satisfactionScore != null && <Typography variant="caption" color="text.secondary">⭐{r.satisfactionScore}</Typography>}
@@ -613,10 +628,7 @@ export default function CustomerManagementPage() {
                     {show('interestedIn') && <TableCell><Typography variant="caption">{r.interestedIn || '-'}</Typography></TableCell>}
                     {show('owner') && <TableCell>
                       {r.ownerName
-                        ? <Stack direction="row" spacing={0.75} alignItems="center" sx={{ maxWidth: 180 }}>
-                            <Avatar sx={{ width: 24, height: 24, fontSize: 11 }}>{r.ownerName.slice(0, 2).toUpperCase()}</Avatar>
-                            <Typography variant="caption" noWrap title={r.ownerName}>{r.ownerName}</Typography>
-                          </Stack>
+                        ? <OwnerNames names={r.ownerName} ids={r.ownerIds} />
                         : <Chip size="small" label="Unassigned" color="warning" variant="outlined" sx={{ height: 20, fontSize: 10 }} />}
                     </TableCell>}
                     {show('ongoing') && <TableCell align="center"><Typography variant="caption">{r.ongoingAppointments > 0 ? `📅${r.ongoingAppointments}` : ''} {r.ongoingDealsClosed > 0 ? `🤝${r.ongoingDealsClosed}` : (r.ongoingAppointments === 0 ? '-' : '')}</Typography></TableCell>}

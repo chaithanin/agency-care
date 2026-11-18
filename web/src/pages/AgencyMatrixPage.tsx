@@ -20,6 +20,7 @@ import AddAgencyDialog from '../components/AddAgencyDialog';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import { ListSkeleton } from '../components/Skeletons';
 import { OFFICE_PURPOSES } from '../constants/purposes';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -524,6 +525,8 @@ export default function AgencyMatrixPage() {
 interface ConvVersion {
   id: string; version: number; parentVersion: number | null; conversation: string;
   status: string | null; isCurrent: boolean; createdByName: string; createdAt: string;
+  /** A USER id - activity-conversation.service names it from `prisma.user`. */
+  createdById?: string | null;
 }
 
 function ConversationVersions({ activityId, agencyId, markStatus }: { activityId: string; agencyId: string; markStatus: string }) {
@@ -597,7 +600,9 @@ function ConversationVersions({ activityId, agencyId, markStatus }: { activityId
             <Paper variant="outlined" sx={{ p: 1.25, bgcolor: shown.isCurrent ? 'transparent' : 'action.hover' }}>
               <Stack direction="row" spacing={1} alignItems="center" mb={0.5}>
                 <Chip size="small" color={shown.isCurrent ? 'success' : 'default'} label={`V${shown.version} ${shown.isCurrent ? '(Current)' : '(Archived · read-only)'}`} />
-                <Typography variant="caption" color="text.secondary">{fmt(shown.createdAt)} · {shown.createdByName || 'Unknown'}</Typography>
+                <Typography variant="caption" color="text.secondary">{fmt(shown.createdAt)} · {shown.createdByName
+                  ? <StaffName name={shown.createdByName} userId={shown.createdById} inline variant="caption" size={16} color="text.secondary" />
+                  : 'Unknown'}</Typography>
               </Stack>
               <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{shown.conversation}</Typography>
             </Paper>
@@ -635,7 +640,7 @@ function ConversationVersions({ activityId, agencyId, markStatus }: { activityId
                 <TableRow key={v.id} hover selected={v.id === viewId} sx={{ cursor: 'pointer' }} onClick={() => { setViewId(v.id); setHistoryOpen(false); }}>
                   <TableCell><strong>V{v.version}</strong></TableCell>
                   <TableCell>{fmt(v.createdAt)}</TableCell>
-                  <TableCell>{v.createdByName || '—'}</TableCell>
+                  <TableCell><StaffName name={v.createdByName} userId={v.createdById} /></TableCell>
                   <TableCell>{v.isCurrent ? <Chip size="small" color="success" label="Current" /> : <Chip size="small" label="Archived" />}</TableCell>
                 </TableRow>
               ))}

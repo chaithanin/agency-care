@@ -3,8 +3,9 @@ import {
   Box, Typography, Paper, Table, TableHead, TableRow, TableCell, TableBody,
   Button, Stack, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, MenuItem, Select, FormControl, InputLabel, Alert,
-  Tabs, Tab, Card, CardContent, Grid, useMediaQuery,
+  Tabs, Tab, Card, CardContent, Grid, useMediaQuery, IconButton, Tooltip,
 } from '@mui/material';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
 import AddIcon from '@mui/icons-material/Add';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import CancelIcon from '@mui/icons-material/Cancel';
@@ -25,6 +26,9 @@ import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import { toast } from '../components/toast';
 import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
+import StaffName from '../components/StaffName';
+import Attachments from '../components/Attachments';
+import PendingAttachments, { uploadPending } from '../components/PendingAttachments';
 
 interface LeaveRequest {
   id: string;
@@ -100,6 +104,10 @@ export default function LeavePage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [reason, setReason] = useState('');
+  // Files on a new leave - a medical certificate for a sick leave (owner, 2026-11-18).
+  const [leaveFiles, setLeaveFiles] = useState<File[]>([]);
+  // The leave whose files are open.
+  const [filesFor, setFilesFor] = useState<LeaveRequest | null>(null);
 
   // Schedule & History state
   const [historyRows, setHistoryRows] = useState<HistoryRecord[]>([]);
@@ -182,9 +190,10 @@ export default function LeavePage() {
     setDateError('');
     setSaving(true); setErr('');
     try {
-      await api.post('/leave', { leaveType, startDate, endDate, days: calcDays(), reason });
+      const made = await api.post<{ id: string }>('/leave', { leaveType, startDate, endDate, days: calcDays(), reason });
+      if (leaveFiles.length && made.data?.id) await uploadPending('leave_request', made.data.id, leaveFiles);
       setOpenAdd(false);
-      setLeaveType('sick'); setStartDate(''); setEndDate(''); setReason('');
+      setLeaveType('sick'); setStartDate(''); setEndDate(''); setReason(''); setLeaveFiles([]);
       loadLeaves();
     } catch (e) { setErr(errMsg(e)); }
     finally { setSaving(false); }
@@ -273,9 +282,7 @@ export default function LeavePage() {
                 <CardContent>
                   <Stack spacing={1}>
                     <Box>
-                      <Typography variant="subtitle2" fontWeight={700}>
-                        {seller.name}
-                      </Typography>
+                      <StaffName name={seller.name} employeeId={seller.id} size={32} bold variant="subtitle2" />
                       <Typography variant="caption" color="text.secondary">
                         {seller.code}
                       </Typography>
@@ -414,10 +421,7 @@ export default function LeavePage() {
             <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
                 <Box>
-                  <Typography variant="body2" fontWeight={700}>{r.employee.name}</Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {r.employee.code}
-                  </Typography>
+                  <StaffName name={r.employee.name} employeeId={r.employee.id} sub={r.employee.code} bold />
                 </Box>
                 <Chip size="small" label={leaveTypeLabel(r.leaveType)} />
               </Stack>
@@ -455,10 +459,7 @@ export default function LeavePage() {
             {historyRows.map((r) => (
               <TableRow key={r.id} hover>
                 <TableCell>
-                  <Typography variant="body2">{r.employee.name}</Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {r.employee.code}
-                  </Typography>
+                  <StaffName name={r.employee.name} employeeId={r.employee.id} sub={r.employee.code} />
                 </TableCell>
                 <TableCell>{leaveTypeLabel(r.leaveType)}</TableCell>
                 <TableCell>{formatDate(r.date)}</TableCell>
@@ -528,8 +529,7 @@ export default function LeavePage() {
                   <Box>
                     {isManager && (
                       <>
-                        <Typography variant="body2" fontWeight={700}>{r.employee.name}</Typography>
-                        <Typography variant="caption" color="text.secondary">{r.employee.code}</Typography>
+                        <StaffName name={r.employee.name} employeeId={r.employee.id} sub={r.employee.code} bold />
                       </>
                     )}
                     <Typography variant={isManager ? 'caption' : 'body2'} fontWeight={isManager ? 400 : 700}
@@ -578,9 +578,12 @@ export default function LeavePage() {
                   )}
                   {r.approvedBy && (
                     <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
-                      {t('leave.approvedBy')} {r.approvedBy.name}
+                      {t('leave.approvedBy')} <StaffName inline variant="caption" size={18} name={r.approvedBy.name} userId={r.approvedBy.id} />
                     </Typography>
                   )}
+                  <Tooltip title="Files">
+                    <IconButton size="small" aria-label="Files" onClick={() => setFilesFor(r)}><AttachFileIcon fontSize="small" /></IconButton>
+                  </Tooltip>
                 </Stack>
               </Paper>
             ))}
@@ -608,8 +611,7 @@ export default function LeavePage() {
                   <TableRow key={r.id} hover>
                     {isManager && (
                       <TableCell>
-                        <Typography variant="body2">{r.employee.name}</Typography>
-                        <Typography variant="caption" color="text.secondary">{r.employee.code}</Typography>
+                        <StaffName name={r.employee.name} employeeId={r.employee.id} sub={r.employee.code} />
                       </TableCell>
                     )}
                     <TableCell>{leaveTypeLabel(r.leaveType)}</TableCell>
@@ -648,9 +650,12 @@ export default function LeavePage() {
                         )}
                         {r.approvedBy && (
                           <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
-                            {t('leave.approvedBy')} {r.approvedBy.name}
+                            {t('leave.approvedBy')} <StaffName inline variant="caption" size={18} name={r.approvedBy.name} userId={r.approvedBy.id} />
                           </Typography>
                         )}
+                        <Tooltip title="Files">
+                          <IconButton size="small" aria-label="Files" onClick={() => setFilesFor(r)}><AttachFileIcon fontSize="small" /></IconButton>
+                        </Tooltip>
                       </Stack>
                     </TableCell>
                   </TableRow>
@@ -697,6 +702,8 @@ export default function LeavePage() {
             )}
             <TextField fullWidth size="small" multiline rows={2} label={t('leave.reasonOpt')}
               value={reason} onChange={(e) => setReason(e.target.value)} />
+            <PendingAttachments files={leaveFiles} onChange={setLeaveFiles}
+              label={leaveType === 'sick' ? 'Files - e.g. a medical certificate' : 'Files (optional)'} />
           </Stack>
         </DialogContent>
         <DialogActions>
@@ -705,6 +712,21 @@ export default function LeavePage() {
             {saving ? t('leave.submitting') : t('leave.submit')}
           </Button>
         </DialogActions>
+      </Dialog>
+
+      {/* A leave's files - the certificate behind a sick leave, viewable by whoever approves it */}
+      <Dialog open={!!filesFor} onClose={() => setFilesFor(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>Leave files</DialogTitle>
+        <DialogContent dividers>
+          {filesFor && (
+            <>
+              <StaffName name={filesFor.employee?.name} employeeId={filesFor.employee?.id}
+                sub={`${leaveTypeLabel(filesFor.leaveType)} · ${formatDate(filesFor.startDate)} - ${formatDate(filesFor.endDate)}`} />
+              <Box mt={1.5}><Attachments entity="leave_request" id={filesFor.id} label="Files" /></Box>
+            </>
+          )}
+        </DialogContent>
+        <DialogActions><Button onClick={() => setFilesFor(null)}>Close</Button></DialogActions>
       </Dialog>
 
       {/* Reject Dialog */}

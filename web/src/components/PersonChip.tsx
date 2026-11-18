@@ -23,7 +23,7 @@ export function initialsOf(name: string): string {
 }
 
 export default function PersonChip({
-  name, photoUrl, size = 24, dense = false, title, sub, bold = false,
+  name, photoUrl, size = 24, dense = false, title, sub, bold = false, inline = false, variant = 'body2', color,
 }: {
   name?: string | null;
   photoUrl?: string | null;
@@ -37,9 +37,14 @@ export default function PersonChip({
   sub?: string | null;
   /** The reports put the name in semibold; the deal tables do not. */
   bold?: boolean;
+  /** Sit inside a line of text ("Assigned to: [face] Name") instead of starting a block. */
+  inline?: boolean;
+  /** The name's text style, to match the line it sits in. */
+  variant?: 'body1' | 'body2' | 'caption' | 'subtitle2' | 'inherit';
+  color?: string;
 }) {
   const label = (name ?? '').trim();
-  if (!label) return <Typography variant="body2" color="text.disabled">—</Typography>;
+  if (!label) return <Typography variant={variant} color="text.disabled" component={inline ? 'span' : 'p'}>—</Typography>;
 
   const face = (
     <Avatar
@@ -61,11 +66,23 @@ export default function PersonChip({
     );
   }
 
+  if (inline) {
+    return (
+      <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, verticalAlign: 'middle', maxWidth: '100%' }}>
+        {face}
+        <Typography component="span" variant={variant} color={color} fontWeight={bold ? 600 : undefined} noWrap
+          title={title ? `${label} · ${title}` : label}>
+          {label}
+        </Typography>
+      </Box>
+    );
+  }
+
   return (
     <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
       {face}
       <Box sx={{ minWidth: 0 }}>
-        <Typography variant="body2" fontWeight={bold ? 600 : undefined} noWrap
+        <Typography variant={variant} color={color} fontWeight={bold ? 600 : undefined} noWrap
           title={title ? `${label} · ${title}` : label}>
           {label}
         </Typography>

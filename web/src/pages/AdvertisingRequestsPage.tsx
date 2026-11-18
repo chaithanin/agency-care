@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import {
   Box, Typography, Stack, Button, Paper, Table, TableHead, TableBody, TableRow, TableCell, Chip,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Autocomplete, Divider,
@@ -24,6 +24,7 @@ import TablePager from '../components/TablePager';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import StaffName from '../components/StaffName';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 const CAMPAIGN_TYPES = ['Facebook Ads', 'Google Ads', 'TikTok', 'YouTube', 'Instagram', 'Booth Event', 'Roadshow', 'Offline Event', 'Billboard', 'Flyer', 'Other'];
@@ -272,7 +273,12 @@ function RequestForm({ initial, onClose, onSaved }: { initial: any; onClose: () 
 
                 <Typography variant="caption" color="text.secondary">
                   Assigned seller: {ctx.sellers.length
-                    ? ctx.sellers.map((x) => `${x.name} (${x.code})`).join(', ')
+                    ? ctx.sellers.map((x, i) => (
+                      <Fragment key={x.id}>
+                        {i > 0 ? ', ' : ''}
+                        <StaffName name={x.name} employeeId={x.id} photoUrl={x.photoUrl} inline variant="caption" size={18} /> ({x.code})
+                      </Fragment>
+                    ))
                     : 'nobody assigned'}
                 </Typography>
 
@@ -492,7 +498,7 @@ function LifecyclePanel({ req, onChanged }: { req: any; onChanged: () => void })
           </Stack>
           <TextField size="small" label="Result / Outcome" fullWidth value={evalF.result ?? ''} onChange={(e) => setEvalF((f: any) => ({ ...f, result: e.target.value }))} />
           <TextField size="small" label="Lessons Learned" fullWidth multiline minRows={2} value={evalF.lessons ?? ''} onChange={(e) => setEvalF((f: any) => ({ ...f, lessons: e.target.value }))} />
-          {evalF.evaluatedByName && <Typography variant="caption" color="text.secondary">Last evaluated by {evalF.evaluatedByName}{evalF.evaluatedAt ? ` · ${fmtD(evalF.evaluatedAt)}` : ''}</Typography>}
+          {evalF.evaluatedByName && <Typography variant="caption" color="text.secondary">Last evaluated by <StaffName name={evalF.evaluatedByName} userId={evalF.evaluatedById} inline variant="caption" size={18} />{evalF.evaluatedAt ? ` · ${fmtD(evalF.evaluatedAt)}` : ''}</Typography>}
           <Box><Button variant="contained" size="small" disabled={busy} onClick={saveEval}>Save Evaluation</Button></Box>
         </Stack>
       )}
@@ -555,7 +561,7 @@ function DetailDialog({ req, isMgr, meId, onClose, onEdit, onChanged, onFilesCha
           {(req.approvals ?? []).length === 0 && <Typography variant="caption" color="text.secondary">Not submitted yet.</Typography>}
           {(req.approvals ?? []).map((a: any, i: number) => (
             <Typography key={i} variant="caption">
-              <b>{a.action}</b> @ {a.stage} — {a.byName}{a.note ? ` · ${a.note}` : ''}
+              <b>{a.action}</b> @ {a.stage} — <StaffName name={a.byName} userId={a.byId} inline variant="caption" size={18} />{a.note ? ` · ${a.note}` : ''}
             </Typography>
           ))}
         </Stack>

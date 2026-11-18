@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Box, Paper, Stack, Typography, Chip, Button, IconButton, Divider, TextField, MenuItem,
+  Avatar, Box, Paper, Stack, Typography, Chip, Button, IconButton, Divider, TextField, MenuItem,
   Dialog, DialogTitle, DialogContent, DialogActions, Alert, Grid,
   ToggleButtonGroup, ToggleButton, Link as MuiLink, Switch, FormControlLabel, Snackbar, Tooltip,
 } from '@mui/material';
@@ -25,6 +25,9 @@ import { formatDateTime } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
+import StaffName from '../components/StaffName';
+import { initialsOf } from '../components/PersonChip';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 
@@ -33,10 +36,10 @@ interface Ann {
   id: string; title: string; category: string; summary?: string; content?: string;
   coverImage?: string; attachments: Attachment[]; linkUrl?: string;
   priority: string; requireAck: boolean; isPinned: boolean; status: string;
-  publishedAt?: string; expiredAt?: string; authorName?: string;
+  publishedAt?: string; expiredAt?: string; authorId?: string; authorName?: string;
   readCount: number; likeCount: number; commentCount: number;
   isRead: boolean; isAcknowledged: boolean; isLiked: boolean; isBookmarked: boolean;
-  comments?: { id: string; userName?: string; message?: string; createdAt: string }[];
+  comments?: { id: string; userId?: string; userName?: string; message?: string; createdAt: string }[];
 }
 
 const CAT_LABEL: Record<string, string> = {
@@ -52,6 +55,7 @@ const AUDIENCE_ROLES = ['sales', 'closer', 'agency_support', 'agency_support_man
 
 export default function NewsFeedPage() {
   const { user } = useAuth();
+  const photos = useStaffPhotos();
   // Admin · IT(super_admin) · Manager · HR · Marketing can publish announcements
   const canAuthor = ['admin', 'super_admin', 'manager', 'hr', 'marketing'].includes(user?.role ?? '');
   const [sp, setSp] = useSearchParams();
@@ -174,7 +178,7 @@ export default function NewsFeedPage() {
                 <Typography variant="h6" fontWeight={800} sx={{ cursor: 'pointer' }} onClick={() => openDetail(a.id)}>{a.title}</Typography>
                 {a.summary && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{a.summary}</Typography>}
                 <Typography variant="caption" color="text.disabled" display="block" mt={0.5}>
-                  {a.authorName} · {fmt(a.publishedAt)} · 👁 {a.readCount}
+                  <StaffName name={a.authorName} userId={a.authorId} inline variant="caption" color="text.disabled" size={18} /> · {fmt(a.publishedAt)} · 👁 {a.readCount}
                 </Typography>
 
                 {a.status !== 'published' && (
@@ -220,7 +224,7 @@ export default function NewsFeedPage() {
                 {detail.priority !== 'normal' && <Chip size="small" color={priorityColor(detail.priority)} label={detail.priority} />}
               </Stack>
               <Typography variant="h6" fontWeight={800}>{detail.title}</Typography>
-              <Typography variant="caption" color="text.secondary">{detail.authorName} · {fmt(detail.publishedAt)}</Typography>
+              <Typography variant="caption" color="text.secondary"><StaffName name={detail.authorName} userId={detail.authorId} inline variant="caption" size={18} /> · {fmt(detail.publishedAt)}</Typography>
             </DialogTitle>
             <DialogContent dividers>
               {detail.coverImage && <Box component="img" src={detail.coverImage} sx={{ width: '100%', borderRadius: 1, mb: 2 }} />}
@@ -249,7 +253,7 @@ export default function NewsFeedPage() {
               <Stack spacing={1}>
                 {(detail.comments ?? []).map((c) => (
                   <Box key={c.id}>
-                    <Typography variant="caption" fontWeight={700}>{c.userName}</Typography>
+                    <StaffName name={c.userName} userId={c.userId} inline variant="caption" bold size={18} />
                     <Typography variant="caption" color="text.disabled"> · {fmt(c.createdAt)}</Typography>
                     <Typography variant="body2">{c.message}</Typography>
                   </Box>
@@ -282,7 +286,10 @@ export default function NewsFeedPage() {
               <Divider sx={{ my: 1.5 }} />
               <Typography variant="caption" fontWeight={700}>Not read yet ({statsFor.unreadUsers?.length ?? 0})</Typography>
               <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap mt={0.5}>
-                {(statsFor.unreadUsers ?? []).slice(0, 30).map((u: any) => <Chip key={u.userId} size="small" variant="outlined" label={u.name} />)}
+                {(statsFor.unreadUsers ?? []).slice(0, 30).map((u: any) => (
+                  <Chip key={u.userId} size="small" variant="outlined" label={u.name}
+                    avatar={<Avatar src={staffPhotoFor(photos, { userId: u.userId, name: u.name })}>{initialsOf(u.name ?? '')}</Avatar>} />
+                ))}
               </Stack>
             </>
           )}

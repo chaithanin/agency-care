@@ -12,6 +12,7 @@ import { api, errMsg } from '../api/client';
 import { statusColor, statusLabel } from '../utils/status';
 import AddAgencyDialog from './AddAgencyDialog';
 import LoadError from './LoadError';
+import StaffName from './StaffName';
 import { agencyApproval } from '../api/agencyApproval';
 import { confirmAction } from './confirm';
 import ReasonDialog from './ReasonDialog';
@@ -79,6 +80,8 @@ export default function AgencyInfoDialog({
   const yn = (v?: boolean | null) => (v === true ? 'Yes' : v === false ? 'No' : undefined);
   // `tags` is one comma-separated string on the agency, which is how AgenciesPage reads it too
   const tagList: string[] = String(data?.tags ?? '').split(',').map((x: string) => x.trim()).filter(Boolean);
+  // `assignments[].employee` is the Employee relation (agency.service `get`) - an EMPLOYEE id.
+  const sellerEmp: { id: string; name: string } | undefined = data?.assignments?.find((a: any) => a.isActive)?.employee ?? data?.assignments?.[0]?.employee;
   const seller = data?.assignments?.find((a: any) => a.isActive)?.employee?.name
     ?? data?.assignments?.[0]?.employee?.name ?? data?.ownerName;
 
@@ -115,7 +118,12 @@ export default function AgencyInfoDialog({
               <Typography variant="caption" color="text.secondary" fontWeight={700}>Contact</Typography>
               <Row label="Phone" value={data.phone} />
               <Row label="Email" value={data.email} />
-              <Row label="Responsible" value={seller} />
+              {sellerEmp?.name ? (
+                <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 0.4 }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ minWidth: 118, flexShrink: 0 }}>Responsible</Typography>
+                  <StaffName name={sellerEmp.name} employeeId={sellerEmp.id} size={20} />
+                </Stack>
+              ) : <Row label="Responsible" value={seller} />}
 
               <Divider sx={{ my: 1.2 }} />
               <Typography variant="caption" color="text.secondary" fontWeight={700}>Status</Typography>

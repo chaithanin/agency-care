@@ -66,6 +66,7 @@ import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import Attachments from '../components/Attachments';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { can } from '../auth/roleAccess';
+import StaffName from '../components/StaffName';
 
 const fmtClock = (d: string) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -322,7 +323,7 @@ export default function VisitDetailPage() {
           <Box>
             <Typography variant="h5" fontWeight={700}>{plan.agency.name}</Typography>
             <Typography variant="body2" color="text.secondary">
-              {plan.agency.code} · {t('c.seller')}: {plan.employee.name}
+              {plan.agency.code} · {t('c.seller')}: <StaffName name={plan.employee.name} employeeId={plan.employee.id} inline size={20} />
             </Typography>
             {plan.agency.phone && <Typography variant="body2">{t('c.phone')}: {plan.agency.phone}</Typography>}
             <Stack direction="row" spacing={1} mt={1} flexWrap="wrap" useFlexGap>
@@ -365,7 +366,8 @@ export default function VisitDetailPage() {
           {isSales && (
             <Stack direction="row" spacing={1} flexShrink={0}>
               <Button variant="outlined" size="small" color="warning" startIcon={<HelpOutlineIcon />} onClick={() => setHelpOpen(true)}>
-                Request Help
+                {/* the owner's wording (2026-11-18): from a visit this asks the team for a task, not for "help" */}
+                Request Task Plan
               </Button>
               <Button variant="outlined" size="small" startIcon={<EditIcon />} onClick={() => setEditOpen(true)}>Edit</Button>
               {/* #routine-visit-redesign — this shortcut bypasses the staged workflow (Plan/Check-in/
@@ -528,6 +530,7 @@ export default function VisitDetailPage() {
       <RequestHelpDialog
         open={helpOpen}
         onClose={() => setHelpOpen(false)}
+        title="Request Task Plan"
         context={{ agencyId: (plan.agency as { id?: string }).id, visitPlanId: plan.id, agencyName: plan.agency.name }}
       />
 

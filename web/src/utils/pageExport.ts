@@ -111,9 +111,13 @@ export function exportPageTableToCsv(title: string): { ok: boolean; reason?: str
  * "● Pending● Pending" in its Status column. Taking the visible copy and dropping the duplicate
  * fixes every page that uses the pattern, not just that one.
  */
+// Avatars go too (2026-11-18): staff names now carry a face, and a face with no photo shows the
+// person's initials - so a scraped cell read "JD John Doe". The name beside the face is the text.
+export const EXPORT_SKIP = '.pdf-only, .MuiAvatar-root';
+
 function cellText(el: Element): string {
   const clone = el.cloneNode(true) as Element;
-  clone.querySelectorAll('.pdf-only').forEach((n) => n.remove());
+  clone.querySelectorAll(EXPORT_SKIP).forEach((n) => n.remove());
   return (clone.textContent || '').replace(/\s+/g, ' ').trim();
 }
 

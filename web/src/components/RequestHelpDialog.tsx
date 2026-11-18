@@ -50,8 +50,12 @@ export interface RequestHelpContext {
 }
 
 export default function RequestHelpDialog({
-  open, onClose, onCreated, context = {},
-}: { open: boolean; onClose: () => void; onCreated?: () => void; context?: RequestHelpContext }) {
+  open, onClose, onCreated, context = {}, title = 'Request Help',
+}: {
+  open: boolean; onClose: () => void; onCreated?: () => void; context?: RequestHelpContext;
+  /** What the page calls this request. A visit asks for a "Request Task Plan" (owner, 2026-11-18). */
+  title?: string;
+}) {
   const [category, setCategory] = useState('closing_assistance');
   const [priority, setPriority] = useState('normal');
   const [recipientType, setRecipientType] = useState<'role' | 'team' | 'user'>('role');
@@ -166,7 +170,7 @@ export default function RequestHelpDialog({
       <DialogTitle>
         <Stack direction="row" spacing={1} alignItems="center">
           <HelpOutlineIcon color="primary" />
-          <span>Request Help</span>
+          <span>{title}</span>
           {context.agencyName && <Chip size="small" label={context.agencyName} variant="outlined" />}
         </Stack>
       </DialogTitle>

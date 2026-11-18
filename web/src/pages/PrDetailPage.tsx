@@ -17,6 +17,8 @@ import { useAuth } from '../auth/AuthContext';
 import { statusColor, statusLabel, type ChipColor } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { toast } from '../components/toast';
 import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 
@@ -103,6 +105,7 @@ export default function PrDetailPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
+  const photos = useStaffPhotos();
 
   const [pr, setPr] = useState<PrDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -225,8 +228,8 @@ export default function PrDetailPage() {
                 { label: t('prt.department'), value: pr.department },
                 { label: t('prt.type'), value: pr.prType },
                 { label: t('prt.priority'), value: <Chip label={{ low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' }[pr.priority] ?? pr.priority} size="small" color={statusColor(pr.priority, 'priority')} /> },
-                { label: t('prt.responsible'), value: pr.responsible?.name ?? '—' },
-                { label: t('prt.approver'), value: pr.approver?.name ?? '—' },
+                { label: t('prt.responsible'), value: <StaffName name={pr.responsible?.name} employeeId={pr.responsible?.id} inline /> },
+                { label: t('prt.approver'), value: <StaffName name={pr.approver?.name} userId={pr.approver?.id} inline /> },
                 { label: t('prt.budget'), value: fmtBaht(pr.budgetTotal) },
                 { label: t('prt.dueDate'), value: pr.dueDate ? <Typography color={isOverdue ? 'error' : 'inherit'} component="span" fontWeight={isOverdue ? 700 : 400}>{formatDate(pr.dueDate)}{isOverdue ? ' ⚠️' : ''}</Typography> : '—' },
                 { label: `${t('prt.age')}`, value: <Chip label={`${age} days`} size="small" color={age > 14 ? 'error' : age > 7 ? 'warning' : 'default'} /> },
@@ -306,7 +309,7 @@ export default function PrDetailPage() {
               {pr.comments.length === 0 && <Typography variant="body2" color="text.secondary" px={1}>No comments yet</Typography>}
               {pr.comments.map((c) => (
                 <ListItem key={c.id} alignItems="flex-start" sx={{ px: 0 }}>
-                  <Avatar sx={{ width: 28, height: 28, mr: 1, fontSize: 12, bgcolor: '#4F46E5' }}>{c.user.name[0]}</Avatar>
+                  <Avatar src={staffPhotoFor(photos, { userId: c.user.id, name: c.user.name })} sx={{ width: 28, height: 28, mr: 1, fontSize: 12, bgcolor: '#4F46E5' }}>{c.user.name[0]}</Avatar>
                   <ListItemText
                     primary={<Box display="flex" gap={1} alignItems="center"><Typography variant="body2" fontWeight={600}>{c.user.name}</Typography><Typography variant="caption" color="text.secondary">{timeAgo(c.createdAt)}</Typography></Box>}
                     secondary={<Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mt: 0.5 }}>{c.message}</Typography>}
@@ -381,7 +384,7 @@ export default function PrDetailPage() {
               {pr.activities.map((a, i) => (
                 <Box key={a.id} display="flex" gap={1} mb={1.5} position="relative">
                   <Box sx={{ position: 'relative', zIndex: 1 }}>
-                    <Avatar sx={{ width: 24, height: 24, fontSize: 11, bgcolor: '#4F46E5' }}>{a.user.name[0]}</Avatar>
+                    <Avatar src={staffPhotoFor(photos, { userId: a.user.id, name: a.user.name })} sx={{ width: 24, height: 24, fontSize: 11, bgcolor: '#4F46E5' }}>{a.user.name[0]}</Avatar>
                     {i < pr.activities.length - 1 && <Box sx={{ position: 'absolute', left: '50%', top: 24, bottom: -8, width: 1, bgcolor: '#E2E8F0', transform: 'translateX(-50%)' }} />}
                   </Box>
                   <Box flex={1}>

@@ -21,6 +21,7 @@ import { groupBySeller } from '../utils/saleStatusGroups';
 import { buildSaleStatusRows, saleStatusNotes, SALE_STATUS_HEADERS } from '../utils/saleStatusExport';
 import { exportSaleStatusPdf } from '../utils/exportSaleStatusPdf';
 import { exportCsv } from '../utils/csvExport';
+import StaffName from '../components/StaffName';
 
 /**
  * Sale Status — agencies per salesperson, and what each has booked (owner, 2026-10-26).
@@ -262,7 +263,8 @@ export default function SaleStatusPage() {
                       </IconButton>
                     </TableCell>
                     <TableCell>
-                      <Typography variant="body2" fontWeight={700} noWrap>{g.saleName}</Typography>
+                      {/* Despite the name, `saleId` here is an EMPLOYEE id: the sellers are read from prisma.employee. */}
+                      <StaffName name={g.saleName} employeeId={g.saleId} bold />
                       <Typography variant="caption" color="text.secondary">
                         {g.ctnBooked > 0 ? `${g.ctnBooked} rooms booked` : 'no rooms booked'}
                       </Typography>

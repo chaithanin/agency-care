@@ -2,12 +2,12 @@ import { useEffect, useState, useMemo } from 'react';
 import { useRegisterExport } from '../context/ExportContext';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Tabs, Tab, Table,
   TableHead, TableRow, TableCell, TableBody, Button, Alert, Stack,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Tooltip, IconButton,
-  Select, MenuItem, FormControl, InputLabel,
+  Select, MenuItem, FormControl, InputLabel, Autocomplete, Avatar,
 } from '@mui/material';
 import { CheckCircle, Cancel, Visibility, Refresh, Close } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
@@ -17,6 +17,15 @@ import { statusLabel } from '../utils/status';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import Attachments from '../components/Attachments';
+import PendingAttachments, { uploadPending } from '../components/PendingAttachments';
+import StaffName from '../components/StaffName';
+import { initialsOf } from '../components/PersonChip';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
+import { useAuth } from '../auth/AuthContext';
+
+/** The tab after the module tabs: requests I sent or was tagged on. */
+const MINE_TAB = 7;
 
 const MODULE_LABELS: Record<string, string> = {
   leave: 'Leave', pr: 'PR', document: 'Document', expense: 'Expense', agency: 'Agency', request: 'Request',
@@ -27,15 +36,23 @@ const MODULE_COLOR: Record<string, 'primary'|'secondary'|'success'|'warning'|'er
 
 interface QueueItem {
   id: string; _module: string; _label: string; status: string; createdAt: string;
-  employee?: { name: string; code: string };
-  createdBy?: { name: string };
+  // `employee` is a STAFF record (leave, expense, document); `createdBy` is a LOGIN (PR, document,
+  // request). Agency rows carry `addedBy` with a name only.
+  employee?: { id?: string; name: string; code: string };
+  createdBy?: { id?: string; name: string };
+  addedBy?: { name: string };
+  /** A request's own fields, shown to the approver before they decide. */
+  detail?: string | null;
+  tagged?: { id: string; name: string }[];
 }
 
 interface Stats { leave: number; pr: number; document: number; expense: number; agency: number; total: number }
 
 export default function ApprovalCenterPage() {
   const navigate = useNavigate();
-  const [tab, setTab] = useState(0);
+  const [params] = useSearchParams();
+  // A tag's notification links to ?view=mine - open on the "Sent & tagged" tab.
+  const [tab, setTab] = useState(params.get('view') === 'mine' ? MINE_TAB : 0);
   const [items, setItems] = useState<QueueItem[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -71,7 +88,7 @@ export default function ApprovalCenterPage() {
     setLoading(false);
   };
 
-  useEffect(() => { load(); }, [tab]);
+  useEffect(() => { if (tab !== MINE_TAB) load(); }, [tab]);
 
   // Filter items based on search and status
   const filteredItems = useMemo(() => {
@@ -189,10 +206,11 @@ export default function ApprovalCenterPage() {
       {/* Tabs */}
       <Paper sx={{ overflowX: 'auto' }}>
         <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ borderBottom: '1px solid #E2E8F0', px: 2 }}>
-          {['All','Request','Leave','PR','Document','Expense','Agency'].map((t, i) => (
+          {['All','Request','Leave','PR','Document','Expense','Agency','Sent & tagged'].map((t, i) => (
             <Tab key={i} label={t} />
           ))}
         </Tabs>
+        {tab === MINE_TAB ? <MyRequestsPanel /> : (<>
 
         {/* Filters Section */}
         <Box sx={{ p: 2, borderBottom: '1px solid #E2E8F0', bgcolor: 'action.hover' }}>
@@ -292,8 +310,11 @@ export default function ApprovalCenterPage() {
                     <Typography variant="body2">{item._label}</Typography>
                   </TableCell>
                   <TableCell>
-                    <Typography variant="body2">{item.employee?.name ?? item.createdBy?.name ?? '—'}</Typography>
-                    {item.employee && <Typography variant="caption" color="text.secondary">{item.employee.code}</Typography>}
+                    {item.employee
+                      ? <StaffName name={item.employee.name} employeeId={item.employee.id} sub={item.employee.code} />
+                      : item.createdBy?.name
+                        ? <StaffName name={item.createdBy.name} userId={item.createdBy.id} />
+                        : <StaffName name={item.addedBy?.name} />}
                   </TableCell>
                   <TableCell>
                     <Typography variant="caption" color="text.secondary">{formatDate(item.createdAt)}</Typography>
@@ -318,6 +339,7 @@ export default function ApprovalCenterPage() {
           <TablePager {...pg.pager} />
           </>
         )}
+        </>)}
       </Paper>
 
       {/* Action Dialog */}
@@ -329,6 +351,22 @@ export default function ApprovalCenterPage() {
             <Box mb={2}>
               <Typography variant="body2" gutterBottom><strong>Item:</strong> {actionItem._label}</Typography>
               <Typography variant="body2"><strong>Module:</strong> {MODULE_LABELS[actionItem._module]}</Typography>
+              {actionItem._module === 'request' && (
+                <>
+                  {actionItem.detail && <Typography variant="body2" color="text.secondary" sx={{ mt: 1, whiteSpace: 'pre-wrap' }}>{actionItem.detail}</Typography>}
+                  {!!actionItem.tagged?.length && (
+                    <Typography variant="body2" component="div" sx={{ mt: 1 }}>
+                      <strong>Tagged:</strong>{' '}
+                      {actionItem.tagged.map((p) => <Box key={p.id} component="span" sx={{ mr: 1 }}><StaffName inline name={p.name} userId={p.id} size={20} /></Box>)}
+                      <Typography variant="caption" color="text.secondary" display="block">They are told the outcome.</Typography>
+                    </Typography>
+                  )}
+                  <Box mt={1.5}><Attachments entity="approval_request" id={actionItem.id} dense label="Files" /></Box>
+                </>
+              )}
+              {actionItem._module === 'leave' && (
+                <Box mt={1.5}><Attachments entity="leave_request" id={actionItem.id} dense readOnly label="Files (e.g. medical certificate)" /></Box>
+              )}
             </Box>
           )}
           <TextField
@@ -355,24 +393,39 @@ export default function ApprovalCenterPage() {
   );
 }
 
-/** สร้างคำขออนุมัติ + tag ผู้อนุมัติ */
+/**
+ * A new approval request (2026-11-18: "attach files, and tag other people so they get notified").
+ *
+ * The approver decides it. People tagged are told about it now and told the outcome later; they
+ * see it under "Sent & tagged". Files wait here until the request exists, then go to it.
+ */
 function CreateRequestDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const { user } = useAuth();
   const [f, setF] = useState({ title: '', detail: '', category: 'other', approverId: '' });
-  const [approvers, setApprovers] = useState<{ id: string; name: string }[]>([]);
+  const [tagged, setTagged] = useState<Person[]>([]);
+  const [files, setFiles] = useState<File[]>([]);
+  const [approvers, setApprovers] = useState<Person[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
   useEffect(() => {
-    // ผู้อนุมัติ = manager/admin — ดึงจาก users
-    api.get('/users').then((r) => {
-      const list = (r.data ?? []).filter((u: any) => ['manager', 'super_admin', 'admin', 'closer'].includes(u.role));
-      setApprovers(list.map((u: any) => ({ id: u.id, name: u.name })));
-    }).catch(() => {});
+    // The names-only picker routes. `/users` is admin-only, so reading it here left everybody
+    // else with an empty "Send to" list and no way to send a request at all.
+    api.get<Person[]>('/users/options?role=manager,super_admin,admin,closer').then((r) => setApprovers(r.data ?? [])).catch(() => {});
+    api.get<Person[]>('/users/options').then((r) => setPeople(r.data ?? [])).catch(() => {});
   }, []);
+
+  // Neither I nor the approver can be tagged - we are on the request already.
+  const taggable = people.filter((p) => p.id !== user?.id && p.id !== f.approverId);
 
   const save = async () => {
     setBusy(true); setErr('');
-    try { await api.post('/approvals/requests', f); onSaved(); }
+    try {
+      const made = await api.post<{ id: string }>('/approvals/requests', { ...f, ccUserIds: tagged.map((p) => p.id) });
+      if (files.length && made.data?.id) await uploadPending('approval_request', made.data.id, files);
+      onSaved();
+    }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
@@ -387,9 +440,23 @@ function CreateRequestDialog({ onClose, onSaved }: { onClose: () => void; onSave
             {['budget', 'discount', 'leave_special', 'policy_exception', 'other'].map((c) => <MenuItem key={c} value={c}>{c.replace(/_/g, ' ')}</MenuItem>)}
           </TextField>
           <TextField size="small" fullWidth multiline minRows={3} label="Detail" value={f.detail} onChange={(e) => setF({ ...f, detail: e.target.value })} />
-          <TextField size="small" fullWidth select label="Send to (approver) *" value={f.approverId} onChange={(e) => setF({ ...f, approverId: e.target.value })}>
-            {approvers.map((a) => <MenuItem key={a.id} value={a.id}>{a.name}</MenuItem>)}
+          <TextField size="small" fullWidth select label="Send to (approver) *" value={f.approverId}
+            onChange={(e) => { setF({ ...f, approverId: e.target.value }); setTagged((list) => list.filter((p) => p.id !== e.target.value)); }}>
+            {approvers.map((a) => <MenuItem key={a.id} value={a.id}><StaffName name={a.name} userId={a.id} /></MenuItem>)}
           </TextField>
+          <Autocomplete
+            multiple size="small" options={taggable} value={tagged}
+            onChange={(_, v) => setTagged(v.slice(0, MAX_TAGGED))}
+            getOptionLabel={(o) => o.name}
+            isOptionEqualToValue={(a, b) => a.id === b.id}
+            renderOption={(props, o) => <li {...props} key={o.id}><StaffName name={o.name} userId={o.id} /></li>}
+            renderTags={(value, getTagProps) => value.map((o, i) => (
+              <Chip {...getTagProps({ index: i })} key={o.id} size="small" label={o.name} avatar={<TagFace person={o} />} />
+            ))}
+            renderInput={(params) => <TextField {...params} label="Tag people (optional)" placeholder={tagged.length ? '' : 'Type a name'}
+              helperText={`They are notified now and when it is decided. Up to ${MAX_TAGGED}.`} />}
+          />
+          <PendingAttachments files={files} onChange={setFiles} label="Files" />
           <Typography variant="caption" color="text.secondary">
             The approver gets a notification and it appears in their approval queue until they decide.
           </Typography>
@@ -400,5 +467,74 @@ function CreateRequestDialog({ onClose, onSaved }: { onClose: () => void; onSave
         <Button variant="contained" onClick={save} disabled={!f.title.trim() || !f.approverId || busy}>Send Request</Button>
       </DialogActions>
     </Dialog>
+  );
+}
+
+interface Person { id: string; name: string }
+
+/** Must match MAX_TAGGED in api/src/approvals/approval-request.rules.ts. */
+const MAX_TAGGED = 10;
+
+/** A tagged person's face on their chip. Their id is a LOGIN id. */
+function TagFace({ person }: { person: Person }) {
+  const photos = useStaffPhotos();
+  return <Avatar src={staffPhotoFor(photos, { userId: person.id })} alt="">{initialsOf(person.name)}</Avatar>;
+}
+
+interface MyRequest {
+  id: string; title: string; detail?: string | null; category?: string | null; status: string;
+  decisionNote?: string | null; decidedAt?: string | null; createdAt: string;
+  mine: 'requester' | 'tagged';
+  requesterId: string; requesterName: string; approverId: string; approverName: string;
+  tagged: Person[];
+}
+
+/**
+ * Requests I sent and requests I was tagged on - where a tag's notification lands. The queue above
+ * is only what waits for MY decision; without this a tagged person was told about a request they
+ * had nowhere to open.
+ */
+function MyRequestsPanel() {
+  const [rows, setRows] = useState<MyRequest[] | null>(null);
+  const [error, setError] = useState('');
+  const load = () => {
+    setError('');
+    api.get<MyRequest[]>('/approvals/requests/mine').then((r) => setRows(r.data ?? [])).catch((e) => setError(errMsg(e)));
+  };
+  useEffect(load, []);
+
+  if (error) return <Box p={2}><LoadError what="your requests" error={error} onRetry={load} /></Box>;
+  if (!rows) return <Box p={2}><TableSkeleton cols={3} /></Box>;
+  if (!rows.length) return <EmptyState title="Nothing sent or tagged" message="Requests you send, and requests someone tags you on, appear here." />;
+
+  return (
+    <Stack spacing={1.5} p={2}>
+      {rows.map((r) => (
+        <Paper key={r.id} variant="outlined" sx={{ p: 2 }}>
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Typography fontWeight={700}>{r.title}</Typography>
+            <Chip size="small" label={statusLabel(r.status)} color={r.status === 'approved' ? 'success' : r.status === 'rejected' ? 'error' : 'warning'} />
+            <Chip size="small" variant="outlined" label={r.mine === 'requester' ? 'Sent by you' : 'You are tagged'} />
+            {r.category && <Chip size="small" variant="outlined" label={r.category.replace(/_/g, ' ')} />}
+            <Box flexGrow={1} />
+            <Typography variant="caption" color="text.secondary">{formatDate(r.createdAt)}</Typography>
+          </Stack>
+          {r.detail && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75, whiteSpace: 'pre-wrap' }}>{r.detail}</Typography>}
+          <Stack direction="row" spacing={2} mt={1} flexWrap="wrap" useFlexGap alignItems="center">
+            <Typography variant="caption" color="text.secondary" component="span">From <StaffName inline variant="caption" name={r.requesterName} userId={r.requesterId} size={20} /></Typography>
+            <Typography variant="caption" color="text.secondary" component="span">To <StaffName inline variant="caption" name={r.approverName} userId={r.approverId} size={20} /></Typography>
+            {r.tagged.length > 0 && (
+              <Typography variant="caption" color="text.secondary" component="span">
+                Tagged {r.tagged.map((p) => <Box key={p.id} component="span" sx={{ mr: 1 }}><StaffName inline variant="caption" name={p.name} userId={p.id} size={20} /></Box>)}
+              </Typography>
+            )}
+          </Stack>
+          {r.decisionNote && <Alert severity={r.status === 'rejected' ? 'error' : 'info'} sx={{ mt: 1 }}>{r.decisionNote}</Alert>}
+          <Box mt={1}>
+            <Attachments entity="approval_request" id={r.id} dense label="Files" readOnly={r.mine !== 'requester'} />
+          </Box>
+        </Paper>
+      ))}
+    </Stack>
   );
 }

@@ -22,6 +22,7 @@ import { formatDate, formatMoney } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import StaffName from '../components/StaffName';
 import { toast } from '../components/toast';
 import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 
@@ -294,7 +295,7 @@ export default function PrPage() {
                       <TableCell><PriorityChip priority={pr.priority} t={t} /></TableCell>
                       <TableCell><StatusChip status={pr.status} t={t} /></TableCell>
                       <TableCell>
-                        <Typography variant="body2">{pr.responsible?.name ?? '—'}</Typography>
+                        <StaffName name={pr.responsible?.name} employeeId={pr.responsible?.id} />
                       </TableCell>
                       <TableCell><Typography variant="body2">{fmtBaht(pr.budgetTotal)}</Typography></TableCell>
                       <TableCell>

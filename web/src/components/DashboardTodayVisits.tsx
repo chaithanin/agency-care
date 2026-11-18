@@ -14,6 +14,7 @@ import { businessToday } from '../utils/today';
 import { useRealtime } from '../realtime/realtime';
 import EmptyState from './EmptyState';
 import LoadError from './LoadError';
+import StaffName from './StaffName';
 
 /**
  * Dashboard → Today → the visit plans half (2026-11-10).
@@ -160,7 +161,7 @@ export default function DashboardTodayVisits({ search = '' }: { search?: string 
                       <TableCell sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{visitClock(r) || '—'}</TableCell>
                       <TableCell>{r.agency.name}</TableCell>
                       <TableCell>{visitCategoryLabel(r)}</TableCell>
-                      <TableCell>{r.employee.name}</TableCell>
+                      <TableCell><StaffName name={r.employee.name} employeeId={r.employee.id} /></TableCell>
                       <TableCell><Chip size="small" label={r.status.replace(/_/g, ' ')} sx={{ fontWeight: 600 }} /></TableCell>
                       <TableCell>
                         {hasWriteUp(r)

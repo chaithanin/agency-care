@@ -8,6 +8,7 @@ import { api, errMsg } from '../api/client';
 import { formatDateTime } from '../utils/format';
 import LoadError from './LoadError';
 import { toast } from './toast';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 
 /**
  * Talking about a task (owner, 2026-11-17: "allow me to communicate with seller on his task and
@@ -45,6 +46,7 @@ export default function TaskComments({ taskId, canRemind, assigneeName, onChange
   assigneeName?: string | null;
   onChanged?: () => void;
 }) {
+  const photos = useStaffPhotos();
   const [rows, setRows] = useState<TaskComment[] | null>(null);
   const [error, setError] = useState('');
   const [text, setText] = useState('');
@@ -109,7 +111,8 @@ export default function TaskComments({ taskId, canRemind, assigneeName, onChange
         <Stack spacing={1.25} sx={{ maxHeight: 360, overflowY: 'auto', pr: 0.5 }}>
           {rows.map((c) => (
             <Stack key={c.id} direction="row" spacing={1.25} alignItems="flex-start">
-              <Avatar sx={{ width: 28, height: 28, fontSize: 12, bgcolor: c.reminder ? 'warning.main' : 'primary.main' }}>
+              <Avatar src={c.reminder ? undefined : staffPhotoFor(photos, { userId: c.authorId, name: c.authorName })}
+                sx={{ width: 28, height: 28, fontSize: 12, bgcolor: c.reminder ? 'warning.main' : 'primary.main' }}>
                 {c.reminder ? '!' : initials(c.authorName)}
               </Avatar>
               <Box sx={{ flex: 1, minWidth: 0 }}>

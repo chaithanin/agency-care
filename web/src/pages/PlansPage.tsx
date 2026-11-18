@@ -44,6 +44,7 @@ import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters'
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { isAboveSales } from '../auth/roleAccess';
+import StaffName from '../components/StaffName';
 
 const blankPlanForm = () => ({
   agencyId: '', employeeId: '', date: todayStr(), time: '', note: '',
@@ -765,7 +766,7 @@ export default function PlansPage() {
                     <Typography variant="caption" color="text.secondary">{t('pl.phone')}: {p.agency.phone}</Typography>
                   )}
                   {isManager && (
-                    <Typography variant="caption" color="text.secondary">{t('c.seller')}: {p.employee.name}</Typography>
+                    <Typography variant="caption" color="text.secondary">{t('c.seller')}: <StaffName name={p.employee.name} employeeId={p.employee.id} inline variant="caption" size={18} /></Typography>
                   )}
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                     {p.workflowTemplate && CATEGORY_LABELS[p.workflowTemplate] && (
@@ -877,7 +878,7 @@ export default function PlansPage() {
                     <Typography variant="caption" color="text.secondary">{p.agency.phone}</Typography>
                   ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                 </TableCell>
-                {isManager && <TableCell>{p.employee.name}</TableCell>}
+                {isManager && <TableCell><StaffName name={p.employee.name} employeeId={p.employee.id} /></TableCell>}
                 {/* #fix-wrong-category — editable in place for a manager; a read-only chip for
                     everyone else, who correct it from the activity's own page before work starts. */}
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
@@ -1033,7 +1034,8 @@ export default function PlansPage() {
                   {tk.title}
                 </Typography>
                 {tk.customerName && <Typography variant="caption" color="text.secondary">{tk.customerName}</Typography>}
-                {tk.assignedTo && <Chip size="small" variant="outlined" label={tk.assignedTo.name} />}
+                {/* Task.assignedTo is an Employee relation, so its id is an employee id. */}
+                {tk.assignedTo && <Chip size="small" variant="outlined" label={<StaffName name={tk.assignedTo.name} employeeId={tk.assignedTo.id} inline variant="inherit" size={16} />} />}
                 {tk.priority && <Chip size="small" label={tk.priority} color={statusColor(tk.priority)} />}
                 <Chip size="small" label={statusLabel(tk.status)} color={statusColor(tk.status)} />
                 {/* The path matches PATH.deal in api/src/task/task-origin.rules.ts, which is where
@@ -1303,7 +1305,7 @@ export default function PlansPage() {
         </DialogTitle>
         <DialogContent dividers>
           <Typography variant="body2" color="text.secondary" mb={1}>
-            {t('pl2.replaceDialogDesc1')} {suggestFor?.employee.name} {t('pl2.replaceDialogDesc2')} {formatDate(suggestPlanDate || suggestFor?.planDate)}
+            {t('pl2.replaceDialogDesc1')} <StaffName name={suggestFor?.employee.name} employeeId={suggestFor?.employee.id} inline size={20} /> {t('pl2.replaceDialogDesc2')} {formatDate(suggestPlanDate || suggestFor?.planDate)}
           </Typography>
           {suggestLoading && <LinearProgress />}
           {!suggestLoading && suggestions.length === 0 && (

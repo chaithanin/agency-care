@@ -3,7 +3,7 @@ import {
   Box, Typography, Card, CardContent, Chip, Stack, TextField, MenuItem,
   CircularProgress, Alert, Snackbar, IconButton, Tooltip, Button, Dialog, DialogTitle,
   DialogContent, DialogActions, FormControlLabel, Checkbox, Divider, InputAdornment, Menu,
-  useMediaQuery, useTheme, Link,
+  useMediaQuery, useTheme, Link, Avatar,
 } from '@mui/material';
 import { DragDropContext, Droppable, Draggable, DropResult } from 'react-beautiful-dnd';
 import SettingsIcon from '@mui/icons-material/Settings';
@@ -58,6 +58,9 @@ import { useRowSelection } from '../hooks/useRowSelection';
 import ColumnsMenu from '../components/ColumnsMenu';
 import BulkBar from '../components/BulkBar';
 import InlineEdit from '../components/InlineEdit';
+import StaffName from '../components/StaffName';
+import { initialsOf } from '../components/PersonChip';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import TablePager from '../components/TablePager';
@@ -166,6 +169,9 @@ const boardPeople = (deals: Pick<Deal, 'assignedSales' | 'assignedClosers'>[]) =
   deals.flatMap((d) => [...(d.assignedSales ?? []), ...(d.assignedClosers ?? [])].map((p) => p.name));
 
 function AssigneeStack({ sales, closers, names }: { sales?: Person[]; closers?: Person[]; names?: Map<string, string> }) {
+  // Faces by NAME only: these ids are the lead's Employee ids, or the deal's User id when the lead
+  // has none (deals.service `assignedSales`), so the id kind is not known here.
+  const photos = useStaffPhotos();
   const s = sales ?? [];
   const c = closers ?? [];
   if (!s.length && !c.length) return null;
@@ -195,6 +201,7 @@ function AssigneeStack({ sales, closers, names }: { sales?: Person[]; closers?: 
           <Chip
             key={`${p.role}-${p.id}`} size="small"
             color={p.role === 'sale' ? 'primary' : 'success'}
+            avatar={<Avatar src={staffPhotoFor(photos, { name: p.name })} alt="">{initialsOf(p.name)}</Avatar>}
             label={shortName(names, p.name)}
             sx={{ height: 18, fontSize: 10, fontWeight: 600, maxWidth: 110 }}
           />
@@ -1590,7 +1597,10 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
               {d.value > 0 && <Chip variant="outlined" label={`${money(d.value)}`} sx={{ height: 30, fontSize: 14, fontWeight: 600 }} />}
             </Stack>
             <Typography fontSize={12} color="text.secondary" sx={{ mb: 2 }}>
-              {d.bookingNo}{d.saleName ? ` · Sales: ${d.saleName}` : ''}{d.closerName ? ` · Closer: ${d.closerName}` : ''}
+              {/* Booking.saleId / closerId are User ids (schema: "User (เซล)", "User — closer"). */}
+              {d.bookingNo}
+              {d.saleName && <>{' · Sales: '}<StaffName name={d.saleName} userId={d.saleId} inline variant="inherit" size={18} /></>}
+              {d.closerName && <>{' · Closer: '}<StaffName name={d.closerName} userId={d.closerId} inline variant="inherit" size={18} /></>}
             </Typography>
 
             <Stack spacing={1.75}>
@@ -1980,8 +1990,9 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                             )}
                           </Stack>
                           <Typography fontSize={10} color="text.secondary">
-                            {c.imported ? 'Imported note · ' : c.createdByName ? `${c.createdByName} · ` : ''}{fmtDate(c.createdAt)}
-                            {c.editedByName && c.editedAt ? ` · ✎ edited by ${c.editedByName} ${fmtDate(c.editedAt)}` : ''}
+                            {/* createdById / editedById are User ids (deals.service leadRecordsGrouped). */}
+                            {c.imported ? 'Imported note · ' : c.createdByName ? <><StaffName name={c.createdByName} userId={c.createdById} inline variant="inherit" size={14} />{' · '}</> : ''}{fmtDate(c.createdAt)}
+                            {c.editedByName && c.editedAt ? <>{' · ✎ edited by '}<StaffName name={c.editedByName} userId={c.editedById} inline variant="inherit" size={14} />{` ${fmtDate(c.editedAt)}`}</> : ''}
                           </Typography>
                         </>
                       )}
@@ -2032,7 +2043,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
               <Box sx={{ borderLeft: '3px solid', borderColor: 'primary.main', pl: 1.5, py: 0.5 }}>
                 <Typography fontSize={12} color="text.secondary">
                   {dtLocal(data.lastReport.visitAt)}
-                  {data.lastReport.byName ? ` · ${data.lastReport.byName}` : ''}
+                  {/* Name only: byName is the writer OR the visit's sale, so the id is not carried. */}
+                  {data.lastReport.byName ? <>{' · '}<StaffName name={data.lastReport.byName} inline variant="inherit" size={16} /></> : ''}
                   {data.lastReport.visitNo ? ` · ${data.lastReport.visitNo}` : ''}
                 </Typography>
                 {/* Each line is labelled: "result" and "what they said" are different things, and a
@@ -2096,7 +2108,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                       : (e.summary || e.label)}
                   </Typography>
                   <Typography fontSize={11} color="text.secondary">
-                    {dtLocal(e.at)}{e.by ? ` · ${e.by}` : ''}{e.source === 'lead' ? ' · from Lead' : ''}
+                    {dtLocal(e.at)}{e.by ? <>{' · '}<StaffName name={e.by} inline variant="inherit" size={16} /></> : ''}{e.source === 'lead' ? ' · from Lead' : ''}
                   </Typography>
                 </Box>
               ))}
@@ -2253,6 +2265,21 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
 }
 
 // ── Lead Status Quantitative Report — Sale Assist table (per Sales team × Closer team × stage) ──
+/**
+ * A report row's team is names joined with " · " (deals.service `salesRows`), and the row's ids mix
+ * Employee and User ids, so each name gets its own face, looked up by name only. "Unassigned" / "—"
+ * are not people and stay text.
+ */
+function TeamNames({ names, bold }: { names: string; bold?: boolean }) {
+  const list = names.split(' · ').map((n) => n.trim()).filter(Boolean);
+  if (!list.length || names === 'Unassigned' || names === '—') return <>{names}</>;
+  return (
+    <Stack spacing={0.5}>
+      {list.map((n, i) => <StaffName key={`${n}-${i}`} name={n} bold={bold} />)}
+    </Stack>
+  );
+}
+
 type SalesRow = {
   saleId: string | null; salesName: string; closerId: string | null; closerName: string;
   customers: number; holding: number; reservation: number; open: number;
@@ -2408,8 +2435,8 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
                 <TableBody>
                   {displayRows.map((r, i) => (
                     <TableRow key={`${r.saleId ?? 'x'}-${r.closerId ?? 'x'}-${i}`} hover>
-                      <TableCell sx={{ fontWeight: 600 }}>{r.salesName}</TableCell>
-                      <TableCell>{r.closerName}</TableCell>
+                      <TableCell sx={{ fontWeight: 600 }}><TeamNames names={r.salesName} bold /></TableCell>
+                      <TableCell><TeamNames names={r.closerName} /></TableCell>
                       {REPORT_COLS.map((c) => numCell(r[c.key] as number))}
                     </TableRow>
                   ))}

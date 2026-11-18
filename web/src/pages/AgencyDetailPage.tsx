@@ -17,6 +17,7 @@ import { api, errMsg, refusalMsg } from '../api/client';
 import AgencyTimeline from '../components/AgencyTimeline';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import StaffName from '../components/StaffName';
 import AgencyPromotionsTab from '../components/promotion/AgencyPromotionsTab';
 import AgencyVisitsTab from '../components/AgencyVisitsTab';
 import AgencyLastVisitCard from '../components/AgencyLastVisitCard';
@@ -112,8 +113,9 @@ export default function AgencyDetailPage() {
   if (error) return <Box sx={{ p: 2 }}><LoadError what="this agency" error={error} onRetry={load} /></Box>;
   if (!a) return <Box sx={{ p: 4 }}><Typography color="error">Agency not found</Typography></Box>;
 
-  const owners: string = (a.assignments ?? []).filter((x: any) => x.isActive).map((x: any) => x.employee?.name).filter(Boolean).join(', ')
-    || a.ownerName || '—';
+  // `assignments[].employee` is the Employee relation (agency.service `get`), so its id is an EMPLOYEE id.
+  const sellers: { id: string; name: string }[] = (a.assignments ?? []).filter((x: any) => x.isActive && x.employee?.name).map((x: any) => x.employee);
+  const owners: string = sellers.map((e) => e.name).join(', ') || a.ownerName || '—';
 
   const Row = ({ label, value }: { label: string; value?: any }) =>
     value === null || value === undefined || value === '' ? null : (
@@ -223,7 +225,14 @@ export default function AgencyDetailPage() {
                 href={(a as any).lineId ? `https://line.me/R/ti/p/~${String((a as any).lineId).replace(/^[@~]/, '')}` : undefined}><ChatBubbleIcon fontSize="small" sx={{ color: (a as any).lineId ? '#06C755' : undefined }} color={(a as any).lineId ? undefined : 'disabled'} /></IconButton></span></Tooltip>
             </Stack>
             <Row label="Contact person" value={a.ownerName ?? a.managerName} />
-            <Row label="Responsible (sales)" value={owners} />
+            {sellers.length ? (
+              <Stack direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.5 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>Responsible (sales)</Typography>
+                <Stack spacing={0.5} alignItems="flex-end" sx={{ minWidth: 0 }}>
+                  {sellers.map((e) => <StaffName key={e.id} name={e.name} employeeId={e.id} variant="caption" bold size={20} />)}
+                </Stack>
+              </Stack>
+            ) : <Row label="Responsible (sales)" value={owners} />}
             <Row label="Phone" value={a.phone} />
             <Row label="Email" value={a.email} />
             <Row label="Tax ID / National ID" value={a.taxId} />

@@ -17,6 +17,7 @@ import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import StaffName from '../components/StaffName';
 
 const DOC_TYPES = [
   { key: 'all', label: 'All', icon: null },
@@ -219,7 +220,7 @@ export default function DocsPage() {
                     <TableCell><Typography variant="body2" fontWeight={700} color="primary">{doc.docNumber ?? doc.id.slice(0, 8)}</Typography></TableCell>
                     <TableCell><Chip label={doc.docType.toUpperCase()} size="small" variant="outlined" /></TableCell>
                     <TableCell><Typography variant="body2">{MONTH_TH[doc.month]} {doc.year}</Typography></TableCell>
-                    <TableCell><Typography variant="body2">{doc.employee?.name}</Typography><Typography variant="caption" color="text.secondary">{doc.employee?.code}</Typography></TableCell>
+                    <TableCell><StaffName name={doc.employee?.name} employeeId={doc.employee?.id} sub={doc.employee?.code} /></TableCell>
                     <TableCell><Chip label={`V${doc.version}`} size="small" /></TableCell>
                     <TableCell><Chip label={STATUS_LABELS[doc.status] ?? doc.status} size="small" color={docStatusColor(doc.status)} sx={{ fontWeight: 600 }} /></TableCell>
                     <TableCell>

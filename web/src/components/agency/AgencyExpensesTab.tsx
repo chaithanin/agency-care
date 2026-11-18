@@ -9,6 +9,7 @@ import { formatDate, formatMoney } from '../../utils/format';
 import { AgencyExpense, expenseTotals } from '../../utils/agencyProfile';
 import { isSalesOnly } from '../../auth/roleAccess';
 import LoadError from '../LoadError';
+import StaffName from '../StaffName';
 
 const STATUS_TONE: Record<string, 'default' | 'info' | 'success' | 'error' | 'warning'> = {
   pending: 'warning', submitted: 'info', approved: 'success', paid: 'success', rejected: 'error',
@@ -75,7 +76,8 @@ export default function AgencyExpensesTab({ agencyId }: { agencyId: string }) {
                       <TableCell sx={{ maxWidth: 320 }}>
                         <Typography variant="body2" sx={{ wordBreak: 'break-word' }}>{r.description ?? '—'}</Typography>
                       </TableCell>
-                      <TableCell>{r.employee?.name ?? '—'}</TableCell>
+                      {/* ExpenseReport.employee is an Employee relation - an EMPLOYEE id (expenses.service `list` selects it). */}
+                      <TableCell><StaffName name={r.employee?.name} employeeId={(r.employee as { id?: string } | null | undefined)?.id} /></TableCell>
                       <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
                         {r.currency && r.currency !== 'THB' ? `${r.currency} ` : ''}{formatMoney(r.amount)}
                       </TableCell>

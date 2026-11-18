@@ -17,12 +17,11 @@ import { api } from '../api/client';
  *   <PersonChip name={r.name} sub={r.code} photoUrl={photos.byEmployee[r.id]} />
  */
 
-export interface StaffPhotos {
-  byEmployee: Record<string, string>;
-  byUser: Record<string, string>;
-}
+import { type StaffPhotos } from '../utils/staffPhotos';
 
-const EMPTY: StaffPhotos = { byEmployee: {}, byUser: {} };
+export { type StaffPhotos, staffNameKey, staffPhotoFor } from '../utils/staffPhotos';
+
+const EMPTY: StaffPhotos = { byEmployee: {}, byUser: {}, byName: {} };
 
 /** Module-level so several tables on one page share a single request. */
 let cache: StaffPhotos | null = null;
@@ -39,6 +38,7 @@ function load(): Promise<StaffPhotos> {
         cache = {
           byEmployee: r.data?.byEmployee ?? {},
           byUser: r.data?.byUser ?? {},
+          byName: r.data?.byName ?? {},
         };
         return cache;
       })

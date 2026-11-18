@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell,
+  Alert, Avatar, Box, Button, Chip, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import LinkOffIcon from '@mui/icons-material/LinkOff';
@@ -11,6 +11,9 @@ import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import StaffName from '../components/StaffName';
+import { initialsOf } from '../components/PersonChip';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { formatDate, formatMoney } from '../utils/format';
@@ -60,6 +63,7 @@ const REASON: Record<string, string> = {
 
 export default function SellerMappingPage() {
   const { user } = useAuth();
+  const photos = useStaffPhotos();
   // The permanent role, like the server: RolesGuard lets a manager through every @Roles list, so
   // the page must not offer a control the server will refuse.
   // The same list as the api's SELLER_LINK_ROLES, and checked there too: this only decides what
@@ -167,7 +171,11 @@ export default function SellerMappingPage() {
                     <Typography variant="caption">{REASON[u.how] ?? u.how}</Typography>
                     {u.candidateNames.length > 1 && (
                       <Stack direction="row" spacing={0.5} mt={0.5} flexWrap="wrap" useFlexGap>
-                        {u.candidateNames.map((n) => <Chip key={n} size="small" label={n} variant="outlined" />)}
+                        {/* candidateNames[i] names candidates[i], a USER id (seller-link.service `candidates()` reads db.user). */}
+                        {u.candidateNames.map((n, i) => (
+                          <Chip key={u.candidates[i] ?? n} size="small" label={n} variant="outlined"
+                            avatar={<Avatar src={staffPhotoFor(photos, { userId: u.candidates[i], name: n })} alt="">{initialsOf(n)}</Avatar>} />
+                        ))}
                       </Stack>
                     )}
                   </TableCell>
@@ -219,9 +227,13 @@ export default function SellerMappingPage() {
                 <TableRow key={l.id} hover>
                   <TableCell sx={{ fontWeight: 700 }}>{l.sourceName}</TableCell>
                   <TableCell>
+                    {/* SellerNameLink.userId is a USER id (seller-link.service names it from db.user);
+                        the server sends the id back as the name when the user is gone. */}
                     {l.ignored
                       ? <Chip size="small" label="Not a seller" />
-                      : l.userName ?? l.userId ?? '—'}
+                      : l.userId && l.userName && l.userName !== l.userId
+                        ? <StaffName name={l.userName} userId={l.userId} />
+                        : l.userName ?? l.userId ?? '—'}
                   </TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(l.updatedAt)}</TableCell>
                   <TableCell>

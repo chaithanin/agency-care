@@ -30,6 +30,7 @@ import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import StaffName from '../components/StaffName';
 
 /**
  * Marketing Material Requests - the third tab of Agency Requests (2026-11-18).
@@ -306,7 +307,7 @@ function MaterialRequestDetail({ req, options, onClose, onEdit, onChanged }: {
       <DialogContent dividers>
         <Grid container spacing={1.5}>
           <Field label="Agency" value={req.agency ? `${req.agency.name}${req.agency.code ? ` (${req.agency.code})` : ''}` : ''} />
-          <Field label="Requested by" value={req.createdByName} />
+          <Field label="Requested by" value={<StaffName name={req.createdByName} userId={req.createdById} inline />} />
           <Field label="What it is for" value={req.purpose} />
           <Field label="Needed by" value={req.neededBy ? formatDate(req.neededBy) : ''} />
           <Field label="Deliver to" value={req.deliverTo} wide />
@@ -344,7 +345,7 @@ function MaterialRequestDetail({ req, options, onClose, onEdit, onChanged }: {
         {req.stage === 'delivered' && (
           <Alert severity="success" sx={{ mt: 2 }}>
             Delivered {req.deliveredAt ? formatDateTime(req.deliveredAt) : ''}{req.location ? ` from ${req.location.name}` : ''}
-            {req.deliveredByName ? ` by ${req.deliveredByName}` : ''}{req.receivedBy ? ` · received by ${req.receivedBy}` : ''}.
+            {req.deliveredByName ? <> by <StaffName name={req.deliveredByName} userId={(req as { deliveredById?: string | null }).deliveredById} inline variant="inherit" size={18} /></> : ''}{req.receivedBy ? ` · received by ${req.receivedBy}` : ''}.
             Stock was deducted, and it is in the Distribution log.
           </Alert>
         )}
@@ -359,7 +360,7 @@ function MaterialRequestDetail({ req, options, onClose, onEdit, onChanged }: {
           {(req.approvals ?? []).length === 0 && <Typography variant="caption" color="text.secondary">Not submitted yet.</Typography>}
           {(req.approvals ?? []).map((a, i) => (
             <Typography key={i} variant="caption">
-              <b>{a.action}</b> — {a.byName ?? 'somebody'} · {formatDateTime(a.at)}{a.note ? ` · ${a.note}` : ''}
+              <b>{a.action}</b> — {a.byName ? <StaffName name={a.byName} userId={a.byId} inline variant="caption" size={18} /> : 'somebody'} · {formatDateTime(a.at)}{a.note ? ` · ${a.note}` : ''}
             </Typography>
           ))}
         </Stack>

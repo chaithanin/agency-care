@@ -16,6 +16,7 @@ import { formatDate } from '../utils/format';
 import { confirmAction } from '../components/confirm';
 import LoadError from '../components/LoadError';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
+import StaffName from '../components/StaffName';
 
 interface Sched {
   id: string; employeeId: string; employeeName: string; date: string;
@@ -233,7 +234,10 @@ export default function StaffCalendarPage() {
                   {s.source === 'company_holiday' && <Chip size="small" variant="outlined" color="secondary" label="Company" />}
                   {s.source === 'thai_holiday' && <Chip size="small" variant="outlined" color="secondary" label="Thai Holiday" />}
                   <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Typography variant="body2" fontWeight={600} noWrap>{s.employeeName}</Typography>
+                    {/* A holiday row carries its own name in `employeeName` and no employee — no face for it. */}
+                    {s.employeeId
+                      ? <StaffName name={s.employeeName} employeeId={s.employeeId} bold />
+                      : <Typography variant="body2" fontWeight={600} noWrap>{s.employeeName}</Typography>}
                     <Typography variant="caption" color="text.secondary">
                       {s.startTime ? `${s.startTime}–${s.endTime ?? ''}` : ''}{s.note ? `${s.startTime ? ' · ' : ''}${s.note}` : ''}
                     </Typography>

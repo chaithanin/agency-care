@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Post, Patch, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { MessagingService } from '../notification/messaging.service';
@@ -6,6 +6,9 @@ import { NotificationService } from '../notification/notification.service';
 import { ExpensesService } from '../expenses/expenses.service';
 import { can, effectiveRole } from '../common/role-access';
 import { APPROVER_ROLES } from './approvals.rules';
+import { canSeeRequest, cleanTagged } from './approval-request.rules';
+
+const APP_URL = () => process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
 
@@ -27,11 +30,15 @@ export class ApprovalsController {
      * `activeRole` said sales — which is every account made before creation started setting it —
      * was handed an empty queue with nothing on screen to explain why (owner, 2026-10-22).
      */
-    if (!can(req.user, APPROVER_ROLES)) return { items: [], total: 0 };
+    // A request addressed to somebody is theirs to decide whatever their role (2026-11-18). The
+    // dialog offers managers as approvers, and a manager is not in APPROVER_ROLES - so a request
+    // sent to a manager waited in a queue the manager was shown as empty.
+    const approver = can(req.user, APPROVER_ROLES);
+    if (!approver && module && module !== 'request') return { items: [], total: 0 };
 
     const results: unknown[] = [];
 
-    if (!module || module === 'leave') {
+    if (approver && (!module || module === 'leave')) {
       const leaves = await this.db.leaveRequest.findMany({
         where: { status: 'pending' },
         include: { employee: { select: { id: true, name: true, code: true } } },
@@ -41,7 +48,7 @@ export class ApprovalsController {
       results.push(...leaves.map(l => ({ ...l, _module: 'leave', _label: `Leave: ${l.employee.name}` })));
     }
 
-    if (!module || module === 'pr') {
+    if (approver && (!module || module === 'pr')) {
       const prs = await this.db.purchaseRequest.findMany({
         where: { status: 'waiting_approval' },
         include: { createdBy: { select: { id: true, name: true } } },
@@ -51,7 +58,7 @@ export class ApprovalsController {
       results.push(...prs.map(p => ({ ...p, _module: 'pr', _label: `PR: ${p.title}` })));
     }
 
-    if (!module || module === 'document') {
+    if (approver && (!module || module === 'document')) {
       const docs = await this.db.documentRecord.findMany({
         where: { status: 'pending_approval' },
         include: {
@@ -64,7 +71,7 @@ export class ApprovalsController {
       results.push(...docs.map(d => ({ ...d, _module: 'document', _label: `Doc: ${d.docNumber ?? d.id.slice(0,8)} (${d.docType.toUpperCase()})` })));
     }
 
-    if (!module || module === 'expense') {
+    if (approver && (!module || module === 'expense')) {
       const expenses = await this.db.expenseReport.findMany({
         where: { status: 'pending' },
         include: { employee: { select: { id: true, name: true, code: true } } },
@@ -74,7 +81,7 @@ export class ApprovalsController {
       results.push(...expenses.map(e => ({ ...e, _module: 'expense', _label: `Expense: ${e.employee.name} ฿${e.amount}` })));
     }
 
-    if (!module || module === 'agency') {
+    if (approver && (!module || module === 'agency')) {
       const agencies = await this.db.agency.findMany({
         where: { approvalStatus: 'pending' },
         include: { addedBy: { select: { name: true } } },
@@ -90,14 +97,12 @@ export class ApprovalsController {
         where: { status: 'pending', approverId: req.user.id },
         orderBy: { createdAt: 'asc' }, take: 50,
       }).catch(() => [] as any[]);
-      const requesterIds = [...new Set(reqs.map(r => r.requesterId))];
-      const users = requesterIds.length
-        ? await this.db.user.findMany({ where: { id: { in: requesterIds } }, select: { id: true, name: true } })
-        : [];
-      const nameById = new Map(users.map(u => [u.id, u.name]));
+      const nameById = await this.userNames(reqs.flatMap(r => [r.requesterId, ...(r.ccUserIds ?? [])]));
       results.push(...reqs.map(r => ({
         ...r, _module: 'request', _label: `Request: ${r.title}`,
-        createdBy: { name: nameById.get(r.requesterId) ?? '' },
+        // a USER id - the requester is a login, not a staff record
+        createdBy: { id: r.requesterId, name: nameById.get(r.requesterId) ?? '' },
+        tagged: (r.ccUserIds ?? []).map((id: string) => ({ id, name: nameById.get(id) ?? '' })),
       })));
     }
 
@@ -162,10 +167,17 @@ export class ApprovalsController {
       // เฉพาะผู้อนุมัติที่ถูก tag เท่านั้นที่ตัดสินได้
       const r = await this.db.approvalRequest.findUnique({ where: { id } });
       if (!r || r.approverId !== userId) return { error: 'Not your request to approve' };
-      return this.db.approvalRequest.update({
+      const decided = await this.db.approvalRequest.update({
         where: { id },
         data: { status: action === 'approve' ? 'approved' : 'rejected', decisionNote: note ?? null, decidedAt: now },
       });
+      // The requester and everybody tagged hear the outcome - being told is what tagging is for.
+      const outcome = action === 'approve' ? 'Approved' : 'Rejected';
+      for (const who of [r.requesterId, ...(r.ccUserIds ?? [])]) {
+        await this.tell('approval_request_decided', who, `${outcome}: ${r.title}`,
+          note?.trim() ? `Note: ${note.trim()}` : `The request was ${outcome.toLowerCase()}.`);
+      }
+      return decided;
     }
 
     return { error: 'Unknown module' };
@@ -173,12 +185,20 @@ export class ApprovalsController {
 
   /** สร้างคำขออนุมัติ + tag ผู้อนุมัติ — ทุก role สร้างได้ */
   @Post('requests')
-  async createRequest(@Req() req: ReqUser, @Body() body: { title: string; detail?: string; category?: string; approverId: string; attachments?: any[] }) {
-    if (!body.title?.trim() || !body.approverId) return { error: 'title และ approver จำเป็น' };
+  async createRequest(@Req() req: ReqUser, @Body() body: { title: string; detail?: string; category?: string; approverId: string; ccUserIds?: unknown; attachments?: any[] }) {
+    if (!body.title?.trim() || !body.approverId) throw new BadRequestException('A title and an approver are required');
+    // Tagged people (2026-11-18): told about the request now and told its outcome later. Only
+    // people who can sign in - a tag on an account that cannot would notify nobody, silently.
+    const asked = cleanTagged(body.ccUserIds, { requesterId: req.user.id, approverId: body.approverId });
+    const live = asked.length
+      ? await this.db.user.findMany({ where: { id: { in: asked }, isActive: true }, select: { id: true } })
+      : [];
+    const liveIds = new Set(live.map(u => u.id));
+    const ccUserIds = asked.filter(id => liveIds.has(id));
     const created = await this.db.approvalRequest.create({
       data: {
         title: body.title.trim(), detail: body.detail ?? null, category: body.category ?? null,
-        requesterId: req.user.id, approverId: body.approverId,
+        requesterId: req.user.id, approverId: body.approverId, ccUserIds,
         attachments: (body.attachments ?? []) as never,
       },
     });
@@ -189,21 +209,50 @@ export class ApprovalsController {
         `📋 คำขออนุมัติใหม่\n${body.title}\nโปรดตรวจสอบและอนุมัติ\n👉 ${process.env.APP_URL ?? 'https://agency.chaithanin.com'}/approvals`).catch(() => {});
     }
     await this.notif.createInAppFor('approval_requested', body.approverId, '📋 New Approval Request', body.title, 'approval', '/approvals').catch(() => {});
+    const requester = (await this.userNames([req.user.id])).get(req.user.id) || 'Someone';
+    for (const who of ccUserIds) {
+      await this.tell('approval_tagged', who, `🏷️ ${requester} tagged you on a request`, created.title);
+    }
     return created;
+  }
+
+  /** Display names for a set of logins. */
+  private async userNames(ids: string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (!unique.length) return new Map();
+    const users = await this.db.user.findMany({ where: { id: { in: unique } }, select: { id: true, name: true } }).catch(() => []);
+    return new Map(users.map(u => [u.id, u.name]));
+  }
+
+  /**
+   * One person told about a request: in the app, and on LINE when they have a staff record to
+   * reach them by. Never fatal - the request is saved whatever a channel does.
+   */
+  private async tell(key: string, userId: string, title: string, body: string) {
+    const link = '/approvals?view=mine';
+    const emp = await this.db.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
+    if (emp) await this.messaging.notifyEmployeeFor(key, emp.id, `${title}\n${body}\n👉 ${APP_URL()}${link}`).catch(() => {});
+    await this.notif.createInAppFor(key, userId, title, body, 'approval', link).catch(() => {});
   }
 
   /** คำขอที่ฉันสร้าง — ติดตามสถานะ */
   @Get('requests/mine')
   async myRequests(@Req() req: ReqUser) {
+    // Requests I wrote, and requests I was tagged on (2026-11-18) - the tag's notification links here.
     const rows = await this.db.approvalRequest.findMany({
-      where: { requesterId: req.user.id }, orderBy: { createdAt: 'desc' }, take: 100,
+      where: { OR: [{ requesterId: req.user.id }, { ccUserIds: { has: req.user.id } }] },
+      orderBy: { createdAt: 'desc' }, take: 100,
     }).catch(() => [] as any[]);
-    const approverIds = [...new Set(rows.map(r => r.approverId))];
-    const users = approverIds.length
-      ? await this.db.user.findMany({ where: { id: { in: approverIds } }, select: { id: true, name: true } })
-      : [];
-    const nameById = new Map(users.map(u => [u.id, u.name]));
-    return rows.map(r => ({ ...r, approverName: nameById.get(r.approverId) ?? '' }));
+    const names = await this.userNames(rows.flatMap(r => [r.requesterId, r.approverId, ...(r.ccUserIds ?? [])]));
+    return rows
+      .filter(r => canSeeRequest(req.user.id, r))
+      .map(r => ({
+        ...r,
+        mine: r.requesterId === req.user.id ? 'requester' : 'tagged',
+        requesterName: names.get(r.requesterId) ?? '',
+        approverName: names.get(r.approverId) ?? '',
+        tagged: (r.ccUserIds ?? []).map((id: string) => ({ id, name: names.get(id) ?? '' })),
+      }));
   }
 
   /** Statistics */

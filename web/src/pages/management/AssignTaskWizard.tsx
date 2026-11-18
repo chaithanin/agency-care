@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Alert, Avatar, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle,
   Grid, Stack, TextField, Typography, CircularProgress,
@@ -8,6 +8,7 @@ import { BIG, PRIORITY, WORKLOAD } from './mgmt';
 import { formatDate } from '../../utils/format';
 import { businessToday, shiftYmd } from '../../utils/today';
 import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
+import StaffName from '../../components/StaffName';
 
 interface Category { key: string; label: string; checklist: string[] }
 interface Member {
@@ -81,7 +82,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
         <DialogContent sx={{ textAlign: 'center', py: 5 }}>
           <Typography sx={{ fontSize: 52 }}>✅</Typography>
           <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mt: 1 }}>
-            Task assigned to {assignee?.name}
+            Task assigned to {assignee && <StaffName name={assignee.name} employeeId={assignee.employeeId} inline variant="inherit" size={32} />}
           </Typography>
           <Stack spacing={1.5} sx={{ mt: 4 }}>
             <Button variant="contained" sx={bigBtn} href={`/management/tasks/${okId}`}>See the task</Button>
@@ -126,7 +127,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
           <>
             {suggested && (
               <Alert severity="info" sx={{ mb: 2, fontSize: BIG.body }}>
-                Suggested: <b>{suggested.name}</b> — has the fewest tasks right now ({suggested.active}). You can still choose anyone.
+                Suggested: <StaffName name={suggested.name} employeeId={suggested.employeeId} inline variant="inherit" bold size={22} /> — has the fewest tasks right now ({suggested.active}). You can still choose anyone.
               </Alert>
             )}
             <Grid container spacing={2}>
@@ -162,7 +163,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
             </Grid>
             {assignee?.workload === 'on_leave' && (
               <Alert severity="warning" sx={{ mt: 2, fontSize: BIG.body }}>
-                {assignee.name} is on leave today. Please confirm before assigning.
+                <StaffName name={assignee.name} employeeId={assignee.employeeId} inline variant="inherit" size={22} /> is on leave today. Please confirm before assigning.
               </Alert>
             )}
           </>
@@ -223,15 +224,16 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
             <TextField label="Task title" fullWidth value={title} onChange={(e) => setTitle(e.target.value)}
               sx={{ mb: 3, '& input': { fontSize: BIG.body, py: 1.8 } }} />
             <Stack spacing={2}>
-              {[
+              {([
                 ['Task', title || category?.label || '—'],
                 ['Project', projectName || '—'],
                 ['Customer', customerName || '—'],
                 ['Unit / Room', unitNo || '—'],
-                ['Responsible', assignee?.name ?? '—'],
+                // /management/team rows carry `employeeId` - an EMPLOYEE id.
+                ['Responsible', assignee ? <StaffName name={assignee.name} employeeId={assignee.employeeId} inline variant="inherit" bold size={28} /> : '—'],
                 ['Due', finalDue ? formatDate(finalDue, { day: 'numeric', month: 'long', year: 'numeric' }) : 'No due date'],
                 ['Priority', PRIORITY[priority]?.label ?? '—'],
-              ].map(([k, v]) => (
+              ] as [string, ReactNode][]).map(([k, v]) => (
                 <Stack key={k} direction="row" spacing={2} sx={{ borderBottom: '1px solid', borderColor: 'divider', pb: 1.2 }}>
                   <Typography sx={{ fontSize: BIG.body, width: 170, color: 'text.secondary' }}>{k}</Typography>
                   <Typography sx={{ fontSize: BIG.body, fontWeight: 700 }}>{v}</Typography>

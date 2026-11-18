@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams} from 'react-router-dom';
 import {
   Alert,
+  Avatar,
   Box,
   Button,
   Checkbox,
@@ -54,6 +55,8 @@ import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import ResponsiveFilters from '../components/ResponsiveFilters';
+import { initialsOf } from '../components/PersonChip';
+import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { useT } from '../i18n';
@@ -531,6 +534,11 @@ interface EmpOpt { id: string; code: string; name: string; }
 
 export default function AgenciesPage() {
   const { t } = useT();
+  const photos = useStaffPhotos();
+  // The assigned seller's face. `assignments[].employee` is the Employee relation, so its id is an
+  // EMPLOYEE id.
+  const sellerFace = (e: { id: string; name: string }) =>
+    <Avatar src={staffPhotoFor(photos, { employeeId: e.id, name: e.name })} alt="">{initialsOf(e.name)}</Avatar>;
   const isMobile = useMediaQuery('(max-width:600px)');
   const navigate = useNavigate();
   const [rows, setRows] = useState<Agency[]>([]);
@@ -1018,7 +1026,7 @@ export default function AgenciesPage() {
                       <Typography variant="caption"><b>{t('ag.assignedSeller')}:</b></Typography>
                       {a.assignments?.length
                         ? (a.assignments ?? []).filter((x) => x.employee).map((x) => (
-                            <Chip key={x.employee.id} size="small" label={x.employee.name} onDelete={() => doUnassign(a.id, x.employee.id)} />
+                            <Chip key={x.employee.id} size="small" avatar={sellerFace(x.employee)} label={x.employee.name} onDelete={() => doUnassign(a.id, x.employee.id)} />
                           ))
                         : <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>}
                     </Stack>
@@ -1169,7 +1177,7 @@ export default function AgenciesPage() {
                     {a.assignments?.length ? (
                       <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                         {(a.assignments ?? []).filter((x) => x.employee).map((x) => (
-                          <Chip key={x.employee.id} size="small" label={x.employee.name}
+                          <Chip key={x.employee.id} size="small" avatar={sellerFace(x.employee)} label={x.employee.name}
                             onDelete={() => doUnassign(a.id, x.employee.id)} />
                         ))}
                       </Stack>

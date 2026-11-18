@@ -165,7 +165,9 @@ describe('the generic page export prints a status once', () => {
   const EXPORT = readFileSync(repo('web', 'src', 'utils', 'pageExport.ts'), 'utf8');
 
   it('drops the hidden duplicate that made it read "Completed✓ Completed"', () => {
-    expect(EXPORT).toMatch(/querySelectorAll\('\.pdf-only'\)/);
+    // 2026-11-18: the skip list became a constant, and gained avatars (a face's initials)
+    expect(EXPORT).toContain("export const EXPORT_SKIP = '.pdf-only, .MuiAvatar-root';");
+    expect(EXPORT).toMatch(/querySelectorAll\(EXPORT_SKIP\)/);
     expect(EXPORT).toMatch(/cloneNode\(true\)/);
   });
 });

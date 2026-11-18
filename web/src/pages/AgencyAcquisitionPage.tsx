@@ -16,6 +16,7 @@ import { api, errMsg } from '../api/client';
 import EmptyState from '../components/EmptyState';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import { CardSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { useDraft } from '../hooks/useDraft';
@@ -579,7 +580,8 @@ function PipelineView({ leads, onSelect, onRefresh }: { leads: Lead[]; onSelect:
                                 {lead.province && <Typography fontSize={11} color="text.secondary">{lead.province}</Typography>}
                                 <Stack direction="row" spacing={0.5} mt={0.5} alignItems="center">
                                   <Chip label={statusLabel(lead.status)} size="small" color={statusColor(lead.status)} sx={{ fontSize: 10, height: 18 }} />
-                                  {lead.assignedTo && <Typography fontSize={11} color="text.secondary">{lead.assignedTo.name}</Typography>}
+                                  {/* AgencyLead.assignedTo is an Employee relation - an EMPLOYEE id. */}
+                                  {lead.assignedTo && <Typography fontSize={11} color="text.secondary" component="span" sx={{ minWidth: 0 }}><StaffName name={lead.assignedTo.name} employeeId={lead.assignedTo.id} inline variant="inherit" size={16} /></Typography>}
                                 </Stack>
                                 <Typography fontSize={11} color="text.disabled" mt={0.25}>{fmtDate(lead.createdAt)}</Typography>
                               </CardContent>
@@ -653,7 +655,9 @@ function ListView({ leads, onSelect, filtered, onClear, onCreate }: {
                 </Grid>
                 <Grid item xs={6} sm={2}>
                   <Typography variant="caption" color="text.secondary">Sale</Typography>
-                  <Typography variant="body2">{lead.assignedTo?.name || '-'}</Typography>
+                  {lead.assignedTo?.name
+                    ? <StaffName name={lead.assignedTo.name} employeeId={lead.assignedTo.id} />
+                    : <Typography variant="body2">-</Typography>}
                 </Grid>
               </Grid>
             </CardContent>
@@ -924,11 +928,12 @@ function StepLeadInfo({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }
           {([['Agency Name', lead.agencyName], ['Contact Person', lead.contactPerson], ['Phone', lead.phone],
             ['Email', lead.email], ['Province', lead.province], ['Facebook', lead.facebook],
             ['Website', lead.website], ['Source', lead.source], ['Notes', lead.notes],
-            ['Recorded By', lead.recordedBy?.name], ['Date Recorded', fmtDate(lead.createdAt)],
+            // AgencyLead.recordedBy is a User relation - a USER id.
+            ['Recorded By', lead.recordedBy?.name ? <StaffName name={lead.recordedBy.name} userId={lead.recordedBy.id} /> : null], ['Date Recorded', fmtDate(lead.createdAt)],
           ] as [string, any][]).map(([label, val]) => (
             <Grid item xs={12} sm={6} key={label}>
               <Typography variant="caption" color="text.secondary">{label}</Typography>
-              <Typography variant="body2">{val || '-'}</Typography>
+              <Typography variant="body2" component="div">{val || '-'}</Typography>
             </Grid>
           ))}
         </Grid>
@@ -977,7 +982,7 @@ function StepAssign({ lead, employees, onRefresh }: { lead: Lead; employees: Emp
   return (
     <Section title="Assign Sale">
       {lead.assignedTo && (
-        <Alert severity="info" sx={{ mb: 1.5 }}>Current: {lead.assignedTo.name} ({lead.assignedTo.code})</Alert>
+        <Alert severity="info" sx={{ mb: 1.5 }}>Current: <StaffName name={lead.assignedTo.name} employeeId={lead.assignedTo.id} inline variant="inherit" size={18} /> ({lead.assignedTo.code})</Alert>
       )}
       <TextField select fullWidth size="small" label="Select Sale" value={empId} onChange={e => setEmpId(e.target.value)}>
         <MenuItem value="">— Unassigned —</MenuItem>

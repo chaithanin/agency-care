@@ -6,6 +6,7 @@ import {
 import { errMsg } from '../api/client';
 import { GalleryAppointment, arrivalLabel, bkkTime, galleryApi, meetingModeLabel } from '../api/galleryAppointments';
 import { toast } from './toast';
+import StaffName from './StaffName';
 
 /**
  * The confirmation shown when someone presses "Customer arrived" / "Meeting started" / "Visit started".
@@ -88,7 +89,10 @@ export default function GalleryArrivalDialog({
             </>
           )}
           <Alert severity="info" sx={{ py: 0 }}>
-            An office visit is created now. {appt.sale?.name ?? 'The salesperson'}
+            {/* Appointment.sale is a User relation - a USER id. */}
+            An office visit is created now. {appt.sale?.name
+              ? <StaffName name={appt.sale.name} userId={appt.sale.id} inline variant="inherit" size={18} />
+              : 'The salesperson'}
             {appt.coSales.length ? ' and the co-sales' : ''} complete the report on My Day.
           </Alert>
         </Stack>

@@ -19,6 +19,7 @@ import { businessDateAnchor, businessToday, ymdOf } from '../utils/today';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
+import StaffName from '../components/StaffName';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface InvItem {
@@ -605,7 +606,7 @@ function LogTab() {
                       <Chip size="small" label={`${r.quantity} ${r.item.unit}`} />
                     </TableCell>
                     <TableCell>
-                      <Typography variant="caption">{r.employee.name}</Typography>
+                      <StaffName name={r.employee.name} variant="caption" size={20} />
                     </TableCell>
                   </TableRow>
                 ))}

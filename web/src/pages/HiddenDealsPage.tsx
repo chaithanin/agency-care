@@ -9,6 +9,7 @@ import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import StaffName from '../components/StaffName';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { TableSkeleton } from '../components/Skeletons';
 import TablePager from '../components/TablePager';
@@ -213,7 +214,8 @@ export default function HiddenDealsPage() {
                   </TableCell>
                   <TableCell>{d.customerName || '—'}</TableCell>
                   <TableCell>{d.agencyName || '—'}</TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{d.saleName || 'nobody'}</TableCell>
+                  {/* The payload carries the name only (departed-deals.service), so the face is found by name. */}
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{d.saleName ? <StaffName name={d.saleName} /> : 'nobody'}</TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{d.status}</TableCell>
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatMoney(d.value)}</TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>

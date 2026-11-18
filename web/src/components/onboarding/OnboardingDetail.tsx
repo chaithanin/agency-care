@@ -17,6 +17,7 @@ import { statusColor, statusLabel } from '../../utils/status';
 import { formatDate as fmtDate, formatDateTime as fmtDateTime, formatMoney } from '../../utils/format';
 import { openAuthedFile } from '../../utils/download';
 import LoadError from '../LoadError';
+import StaffName from '../StaffName';
 import ReasonDialog from '../ReasonDialog';
 import { errText } from './OnboardingDashboard';
 import OnboardingParticipants from './OnboardingParticipants';
@@ -79,7 +80,10 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
         <Box sx={{ flex: 1, minWidth: 220 }}>
           <Typography variant="h5" fontWeight={800}>{agencyName}</Typography>
           <Typography variant="caption" color="text.secondary">
-            {String(d.agency.code ?? '')} · Assigned: {d.seller?.name || '—'} · Last activity {fmtDateTime(d.lastActivityAt)}
+            {/* `seller` is read from prisma.employee (agency-onboarding.service) - an EMPLOYEE id. */}
+            {String(d.agency.code ?? '')} · Assigned: {d.seller?.name
+              ? <StaffName name={d.seller.name} employeeId={d.seller.id} inline variant="caption" size={16} color="text.secondary" />
+              : '—'} · Last activity {fmtDateTime(d.lastActivityAt)}
           </Typography>
           {/* FR13 — who else took part. Sits under the primary seller so the two read together. */}
           <OnboardingParticipants
@@ -685,7 +689,8 @@ function ActivityList({ rows }: { rows: OnbActivity[] }) {
               <TableCell>{a.customerName || '—'}</TableCell>
               <TableCell>{a.value ? formatMoney(a.value) : '—'}</TableCell>
               <TableCell>{a.notes || '—'}</TableCell>
-              <TableCell>{a.createdByName || '—'}</TableCell>
+              {/* createdById is a USER id (agency-onboarding.service `activities` names it from prisma.user). */}
+              <TableCell><StaffName name={a.createdByName} userId={(a as { createdById?: string | null }).createdById} /></TableCell>
             </TableRow>
           ))}
         </TableBody>

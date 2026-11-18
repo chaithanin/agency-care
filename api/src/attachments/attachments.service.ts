@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { canSeeRequest, canAttachToRequest } from '../approvals/approval-request.rules';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import {
@@ -16,7 +17,10 @@ import { ownsAdRequest } from '../advertising/advertising-access';
 import { canTouchMaterialFiles } from '../material-request/material-request.rules';
 
 /** Record kinds whose own service decides who counts as management; see `assertRecordAccess`. */
-const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request'];
+// `approval_request` (2026-11-18): a request is between its requester, its approver and the people
+// tagged on it. An administrator who is none of those does not see it in a queue, so does not see
+// its files either.
+const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request', 'approval_request'];
 /** Management for those kinds - the same three roles AdvertisingService and the material request rules use. */
 const REQUEST_MANAGERS: readonly string[] = ['manager', 'super_admin', 'admin'];
 
@@ -166,6 +170,24 @@ export class AttachmentsService {
       if (canTouchMaterialFiles({ userId: actor.userId, role: actor.role, position: employee?.position }, request)) return;
       throw new ForbiddenException('This request is not yours');
     }
+    if (entity === 'approval_request') {
+      const request = await this.db.approvalRequest.findUnique({
+        where: { id: entityId }, select: { requesterId: true, approverId: true, ccUserIds: true },
+      });
+      if (!request) throw new NotFoundException('Request not found');
+      // Anybody on the request reads its files; the requester and the approver add to them.
+      const ok = mode === 'read' ? canSeeRequest(actor.userId, request) : canAttachToRequest(actor.userId, request);
+      if (ok) return;
+      throw new ForbiddenException(canSeeRequest(actor.userId, request) ? 'Only the requester or the approver can add files' : 'This request is not yours');
+    }
+    if (entity === 'leave_request') {
+      // Managers are through above (they see the team's leave, LeaveController.list). Anyone else:
+      // their own leave only - compared by STAFF id, which is what a leave request carries.
+      const leave = await this.db.leaveRequest.findUnique({ where: { id: entityId }, select: { employeeId: true } });
+      if (!leave) throw new NotFoundException('Leave request not found');
+      if (actor.employeeId && leave.employeeId === actor.employeeId) return;
+      throw new ForbiddenException('This leave request is not yours');
+    }
     // agency_promotion, promotion_template and notification_template are management records: they
     // belong to nobody in particular, so there is no owner rule to fall back on.
     throw new ForbiddenException('Only a manager can work with files on this record');
@@ -283,7 +305,11 @@ export class AttachmentsService {
     // On the two request kinds a closer is not management - not for reading (#359), and not for
     // removing somebody else's file either: a closer who wrote a request could delete the signed
     // delivery note Agency Support attached to it.
-    const err = SELF_GOVERNED.includes(row.entity)
+    // On an approval request nobody is management: the approver removing the requester's quote
+    // would change what they are being asked to approve. Each person removes only their own file.
+    const err = row.entity === 'approval_request'
+      ? deleteError(actor, row.uploadedById, () => false)
+      : SELF_GOVERNED.includes(row.entity)
       ? deleteError(actor, row.uploadedById, (role) => REQUEST_MANAGERS.includes(role ?? ''))
       : deleteError(actor, row.uploadedById);
     if (err) throw new ForbiddenException(err);

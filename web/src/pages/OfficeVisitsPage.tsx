@@ -25,6 +25,7 @@ import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
 import { exportOfficeVisitsPdf } from '../utils/exportOfficeVisitsPdf';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
+import StaffName from '../components/StaffName';
 import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, channelLabel,
   ACTIVITY_SCOPES, ActivityScopeFilter, scopeLabel, closerText, dealText } from '../api/officeVisits';
 import { Link as RouterLink } from 'react-router-dom';
@@ -263,8 +264,11 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 <Typography variant="caption" color="text.secondary">Date/Time: {formatDateTime(r.visitAt)}</Typography>
                 <Typography variant="caption" color="text.secondary">Type: {purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</Typography>
                 <Typography variant="caption" color="text.secondary">Agency: {r.agencyName ?? '-'}</Typography>
-                <Typography variant="caption" color="text.secondary">Sales: {r.saleName ?? '-'}</Typography>
-                <Typography variant="caption" color="text.secondary">Closer: {closerText(r)}</Typography>
+                <Typography variant="caption" color="text.secondary">Sales: {r.saleName ? <StaffName name={r.saleName} userId={r.saleId} inline variant="caption" size={18} /> : '-'}</Typography>
+                {/* A closer inherited from the deal is looked up by name: the visit's `closerId` is not theirs. */}
+                <Typography variant="caption" color="text.secondary">Closer: {r.closerName
+                  ? <><StaffName name={r.closerName} userId={r.closerSource === 'deal' ? undefined : r.closerId} inline variant="caption" size={18} />{r.closerSource === 'deal' ? ' (deal closer)' : ''}</>
+                  : '-'}</Typography>
                 <Typography variant="caption" color="text.secondary">Deal: {dealText(r)}</Typography>
                 <Typography variant="caption" color="text.secondary">Photos: {(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</Typography>
               </Stack>
@@ -305,7 +309,10 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer', opacity: deleted ? 0.55 : 1 }} onClick={() => setDetail(r)}>
                   <TableCell sx={{ whiteSpace: 'nowrap', textDecoration: deleted ? 'line-through' : 'none' }}>{formatDateTime(r.visitAt)}</TableCell>
                   <TableCell sx={{ textDecoration: deleted ? 'line-through' : 'none' }}>{r.customerName}</TableCell>
-                  <TableCell>{r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-')}</TableCell>
+                  {/* `saleNames` drops any id it cannot resolve, so it does not line up with `saleIds` — by name. */}
+                  <TableCell>{r.saleNames?.length
+                    ? <Stack spacing={0.5}>{r.saleNames.map((n, i) => <StaffName key={`${n}-${i}`} name={n} />)}</Stack>
+                    : (r.saleName ? <StaffName name={r.saleName} userId={r.saleId} /> : '-')}</TableCell>
                   <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.note || '-'}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.result || '-'}</TableCell>
@@ -329,10 +336,10 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                       ? (r.closerSource === 'deal'
                         ? (
                           <Tooltip title="Not named on this activity — taken from the linked deal">
-                            <span>{r.closerName} <Typography component="span" variant="caption" color="text.disabled">(deal)</Typography></span>
+                            <span><StaffName name={r.closerName} inline /> <Typography component="span" variant="caption" color="text.disabled">(deal)</Typography></span>
                           </Tooltip>
                         )
-                        : r.closerName)
+                        : <StaffName name={r.closerName} userId={r.closerId} />)
                       : '-'}
                   </TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>
@@ -426,13 +433,13 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               <Stack spacing={1}>
                 <Typography variant="body2" color="text.secondary">{detail.visitNo} · {formatDateTime(detail.visitAt)}</Typography>
                 {detail.agencyName && <Typography variant="body2">🏢 {detail.agencyName}</Typography>}
-                {detail.saleName && <Typography variant="body2">👤 Sales: {detail.saleName}</Typography>}
+                {detail.saleName && <Typography variant="body2">Sales: <StaffName name={detail.saleName} userId={detail.saleId} inline /></Typography>}
                 {detail.customerPhone && <Typography variant="body2">📞 {detail.customerPhone}</Typography>}
                 {detail.note && <Typography variant="body2">📝 {detail.note}</Typography>}
                 {detail.result && <Typography variant="body2">✅ Result: {detail.result}</Typography>}
                 {detail.problemHelp && <Typography variant="body2">⚠️ Problem / help needed: {detail.problemHelp}</Typography>}
                 {detail.nextAction && <Typography variant="body2">➡️ Next plan: {detail.nextAction}</Typography>}
-                <Typography variant="body2" color="text.secondary">Recorded by: {detail.createdByName ?? '-'}</Typography>
+                <Typography variant="body2" color="text.secondary">Recorded by: {detail.createdByName ? <StaffName name={detail.createdByName} userId={detail.createdById} inline size={20} /> : '-'}</Typography>
                 {detail.photos?.length > 0 && (
                   <>
                     <Divider sx={{ my: 1 }} />

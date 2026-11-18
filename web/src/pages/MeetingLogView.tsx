@@ -13,6 +13,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import StaffName from '../components/StaffName';
 import { useRealtime } from '../realtime/realtime';
 import DateRangeFilter, { presetRange, type DateRange } from '../components/DateRangeFilter';
 
@@ -124,7 +125,8 @@ export default function MeetingLogView() {
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(r.date)}</TableCell>
                 <TableCell><Chip size="small" label={typeLabel[r.type] ?? r.type} /></TableCell>
                 <TableCell sx={{ maxWidth: 160 }}><span className="notranslate" translate="no">{r.agencyName ?? '—'}</span></TableCell>
-                <TableCell><span className="notranslate" translate="no">{r.saleName ?? '—'}</span></TableCell>
+                {/* The meeting-log payload carries the sale's name only, no id. */}
+                <TableCell><Box className="notranslate" translate="no"><StaffName name={r.saleName} /></Box></TableCell>
                 <TableCell sx={{ maxWidth: 140 }}>{r.attendees ?? '—'}</TableCell>
                 <TableCell sx={{ maxWidth: 200 }}>{r.purpose ?? '—'}</TableCell>
                 <TableCell sx={{ maxWidth: 220 }}>{r.result ?? '—'}</TableCell>

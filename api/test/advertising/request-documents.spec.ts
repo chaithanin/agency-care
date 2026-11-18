@@ -288,7 +288,10 @@ describe('a closer and the files on a request', () => {
   it('control: on a visit a closer is still management - the shortcut is kept for everything else', () => {
     const s = readFileSync(join(__dirname, '../../src/attachments/attachments.service.ts'), 'utf8');
     expect(s).toContain('if (isAttachManager(actor.role) && !SELF_GOVERNED.includes(entity)) return;');
-    expect(s).toContain("const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request'];");
+    // 2026-11-18: approval_request joined the list (test/approvals/approval-request-tags.spec.ts);
+    // a visit is still not on it, which is what this control is about
+    expect(s).toContain("const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request', 'approval_request'];");
+    expect(s).not.toMatch(/SELF_GOVERNED: readonly string\[\] = \[[^\]]*'visit_plan'/);
   });
 });
 

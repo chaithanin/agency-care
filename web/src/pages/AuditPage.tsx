@@ -11,6 +11,7 @@ import { ddmmyy } from '../utils/exportName';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import StaffName from '../components/StaffName';
 import { formatDateTime } from '../utils/format';
 
 const ACTION_LABELS: Record<string, { label: string; color: string }> = {
@@ -187,8 +188,7 @@ export default function AuditPage() {
                       <Typography variant="caption">{formatDateTime(log.createdAt)}</Typography>
                     </TableCell>
                     <TableCell>
-                      <Typography variant="body2">{log.actor?.name ?? '—'}</Typography>
-                      {log.actor?.email && <Typography variant="caption" color="text.secondary">{log.actor.email}</Typography>}
+                      <StaffName name={log.actor?.name} userId={log.actor?.id} sub={log.actor?.email} />
                     </TableCell>
                     <TableCell>
                       <Chip label={ac.label} size="small" sx={{ bgcolor: ac.color, color: '#fff', fontWeight: 600 }} />

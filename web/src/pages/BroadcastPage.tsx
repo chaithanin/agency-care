@@ -27,6 +27,7 @@ import EmptyState from '../components/EmptyState';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import StaffName from '../components/StaffName';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { ADMIN_ROLES, can, isAboveSales } from '../auth/roleAccess';
 
@@ -42,7 +43,7 @@ interface Broadcast {
   status: string;
   sentCount: number; deliveredCount: number; readCount: number; clickCount: number; failedCount: number;
   approvalRequired: boolean; approvedBy?: { name: string }; rejectedReason?: string;
-  createdBy: { name: string }; sentAt?: string; createdAt: string;
+  createdBy: { id?: string; name: string }; sentAt?: string; createdAt: string;
   _count?: { recipients: number };
 }
 
@@ -473,7 +474,7 @@ export default function BroadcastPage() {
                         </Typography>
                       )}
                       <Typography variant="caption" color="text.secondary" display="block">
-                        By {b.createdBy?.name} · {formatDate(b.createdAt)}
+                        By <StaffName name={b.createdBy?.name} userId={b.createdBy?.id} inline variant="caption" size={18} /> · {formatDate(b.createdAt)}
                       </Typography>
                       {b.sentCount > 0 && (
                         <Box mt={0.5}>
@@ -587,7 +588,7 @@ export default function BroadcastPage() {
                       <Typography variant="body2" fontWeight={600}>{b.title}</Typography>
                     </TableCell>
                     <TableCell><Chip label={TYPE_LABEL[b.type] ?? b.type} size="small" variant="outlined" /></TableCell>
-                    <TableCell>{b.createdBy?.name ?? '—'}</TableCell>
+                    <TableCell><StaffName name={b.createdBy?.name} userId={b.createdBy?.id} /></TableCell>
                     <TableCell>{b._count?.recipients ?? b.sentCount}</TableCell>
                     <TableCell>{b.sentCount}</TableCell>
                     <TableCell>
@@ -1000,7 +1001,7 @@ export default function BroadcastPage() {
             <Grid container spacing={2}>
               <Grid item xs={12} sm={6}>
                 <Typography variant="caption" color="text.secondary">Created By</Typography>
-                <Typography>{detail.createdBy?.name}</Typography>
+                <StaffName name={detail.createdBy?.name} userId={detail.createdBy?.id} variant="body1" />
               </Grid>
               <Grid item xs={12} sm={6}>
                 <Typography variant="caption" color="text.secondary">Sent At</Typography>
@@ -1038,7 +1039,9 @@ export default function BroadcastPage() {
                     {detail.logs.map((log: any) => (
                       <ListItem key={log.id} disableGutters>
                         <ListItemText
-                          primary={`${log.action} — ${log.user?.name ?? 'System'}`}
+                          primary={<>{log.action} — {log.user?.name
+                            ? <StaffName name={log.user.name} userId={log.userId} inline variant="inherit" size={18} />
+                            : 'System'}</>}
                           secondary={`${formatDateTime(log.createdAt)}${log.detail ? ' · ' + log.detail : ''}`}
                         />
                       </ListItem>

@@ -13,6 +13,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import TablePager from '../components/TablePager';
+import StaffName from '../components/StaffName';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
 import { usePagination } from '../hooks/usePagination';
@@ -28,7 +29,7 @@ interface Eval {
   kpiScore?: number; behaviorScore?: number; overallScore?: number; grade?: string;
   strengths?: string; improvements?: string; goals?: string;
   employee: { id: string; name: string; code: string; position: string };
-  evaluatedBy: { name: string };
+  evaluatedBy: { id?: string; name: string };
 }
 
 const EMPTY = {
@@ -205,8 +206,7 @@ export default function EvaluationPage() {
               ) : pg.pageRows.map(e => (
                 <TableRow key={e.id} hover>
                   <TableCell>
-                    <Typography variant="body2" fontWeight={700}>{e.employee?.name}</Typography>
-                    <Typography variant="caption" color="text.secondary">{e.employee?.code} · {e.employee?.position}</Typography>
+                    <StaffName name={e.employee?.name} employeeId={e.employee?.id} sub={`${e.employee?.code} · ${e.employee?.position}`} bold />
                   </TableCell>
                   <TableCell>{periodLabel(e.month, e.year)}</TableCell>
                   <TableCell>
@@ -225,7 +225,7 @@ export default function EvaluationPage() {
                   <TableCell>
                     <Chip label={e.grade ?? '—'} size="small" sx={{ bgcolor: GRADE_COLOR[e.grade??'']??'#E2E8F0', color: GRADE_COLOR[e.grade??'']?'#fff':'inherit', fontWeight:700 }} />
                   </TableCell>
-                  <TableCell>{e.evaluatedBy?.name ?? '—'}</TableCell>
+                  <TableCell><StaffName name={e.evaluatedBy?.name} userId={e.evaluatedBy?.id} /></TableCell>
                   <TableCell>
                     <Box display="flex" gap={0.5}>
                       <Tooltip title="Edit evaluation"><IconButton size="small" aria-label="Edit evaluation" onClick={() => openForm({ ...e, employeeId: e.employee?.id ?? '' } as typeof EMPTY & {id:string})}><Edit fontSize="small" /></IconButton></Tooltip>

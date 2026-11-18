@@ -15,6 +15,7 @@ import { statusColor } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import StaffName from '../components/StaffName';
 
 const GRADE_COLOR: Record<string, string> = { A: '#16A34A', B: '#2563EB', C: '#D97706', D: '#DC2626' };
 const MONTH_TH = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -230,7 +231,7 @@ export default function EmployeeFilePage() {
                     <TableCell>
                       <Chip label={e.grade ?? '—'} size="small" sx={{ bgcolor: GRADE_COLOR[e.grade ?? ''] ?? '#E2E8F0', color: GRADE_COLOR[e.grade ?? ''] ? '#fff' : 'inherit', fontWeight: 700 }} />
                     </TableCell>
-                    <TableCell>{e.evaluatedBy?.name ?? '—'}</TableCell>
+                    <TableCell><StaffName name={e.evaluatedBy?.name} userId={e.evaluatedBy?.id} /></TableCell>
                   </TableRow>
                 ))}
                 {!evaluations.length && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4, color: 'text.secondary' }}>No evaluations</TableCell></TableRow>}

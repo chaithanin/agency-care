@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { isValidElement, useCallback, useEffect, useState } from 'react';
 import {
   Box, Dialog, DialogTitle, DialogContent, DialogActions, Stack, Typography, Button,
   IconButton, Chip, Grid, TextField, Tabs, Tab, LinearProgress, Alert, Divider,
@@ -21,6 +21,7 @@ import { api, errMsg } from '../api/client';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { confirmAction } from './confirm';
 import LoadError from './LoadError';
+import StaffName from './StaffName';
 import { toast } from './toast';
 import AgencyTimeline from './AgencyTimeline';
 import CreateWorkflowDialog from './CreateWorkflowDialog';
@@ -67,8 +68,8 @@ function Field({ label, value }: { label: string; value?: any }) {
   return (
     <Grid item xs={6} sm={4}>
       <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
-      <Typography variant="body2" color={empty ? 'text.disabled' : 'text.primary'}>
-        {empty ? '—' : Array.isArray(value) ? value.join(', ') : String(value)}
+      <Typography variant="body2" color={empty ? 'text.disabled' : 'text.primary'} component="div">
+        {empty ? '—' : isValidElement(value) ? value : Array.isArray(value) ? value.join(', ') : String(value)}
       </Typography>
     </Grid>
   );
@@ -130,7 +131,8 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
 
   if (!agencyId) return null;
 
-  const sellers = (data?.assignments ?? []).filter((a: any) => a.employee).map((a: any) => a.employee.name);
+  // `assignments[].employee` is the Employee relation (agency.service `get`) - an EMPLOYEE id.
+  const sellers: { id: string; name: string }[] = (data?.assignments ?? []).filter((a: any) => a.employee).map((a: any) => a.employee);
   const T = (k: string, label: string, extra?: any) => (
     <Grid item xs={12} sm={6} {...(extra?.grid ?? {})}>
       <TextField size="small" fullWidth label={label} value={form[k] ?? ''}
@@ -221,7 +223,9 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
                 <Field label="Stage" value={data.pipelineStage} />
                 <Field label="Property types" value={data.propertyTypes} />
                 <Field label="Main projects" value={data.mainProjects} />
-                <Field label="Assigned seller" value={sellers} />
+                <Field label="Assigned seller" value={sellers.length
+                  ? <Stack spacing={0.5}>{sellers.map((e) => <StaffName key={e.id} name={e.name} employeeId={e.id} size={20} />)}</Stack>
+                  : ''} />
               </Grid>
 
               <Divider><Typography variant="caption" color="text.secondary">Notes</Typography></Divider>

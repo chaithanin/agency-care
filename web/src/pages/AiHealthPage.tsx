@@ -10,6 +10,7 @@ import { ExportPdfButton } from '../components/ExportPdfButton';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
+import StaffName from '../components/StaffName';
 
 type HealthLabel = 'excellent' | 'good' | 'fair' | 'poor' | 'critical';
 
@@ -127,10 +128,7 @@ function EmpHealthCard({ emp }: { emp: EmployeeHealth }) {
   return (
     <Box sx={{ p: 1.5, border: '1px solid', borderColor: HEALTH_COLOR[emp.healthLabel] + '40', borderRadius: 2, bgcolor: HEALTH_BG[emp.healthLabel] }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between">
-        <Box>
-          <Typography variant="body2" fontWeight={700}>{emp.name}</Typography>
-          <Typography variant="caption" color="text.secondary">{emp.role}{emp.zone ? ` · ${emp.zone}` : ''}</Typography>
-        </Box>
+        <StaffName name={emp.name} employeeId={emp.employeeId} sub={`${emp.role}${emp.zone ? ` · ${emp.zone}` : ''}`} bold />
         <Stack alignItems="center">
           <Typography variant="h6" fontWeight={800} sx={{ color: HEALTH_COLOR[emp.healthLabel], lineHeight: 1 }}>{emp.healthScore}</Typography>
           <HealthChip label={emp.healthLabel} />
@@ -393,7 +391,7 @@ export default function AiHealthPage() {
                       <Stack spacing={0.75}>
                         {team.employees.map(emp => (
                           <Stack key={emp.employeeId} direction="row" justifyContent="space-between" alignItems="center">
-                            <Typography variant="caption">{emp.name} <Box component="span" sx={{ color: 'text.secondary' }}>({emp.role})</Box></Typography>
+                            <Typography variant="caption"><StaffName name={emp.name} employeeId={emp.employeeId} inline variant="caption" size={18} /> <Box component="span" sx={{ color: 'text.secondary' }}>({emp.role})</Box></Typography>
                             <Stack direction="row" alignItems="center" spacing={0.5}>
                               <Typography variant="caption" fontWeight={700} sx={{ color: HEALTH_COLOR[emp.healthLabel] }}>{emp.healthScore}</Typography>
                               <Box sx={{ width: 40, height: 4, bgcolor: 'action.hover', borderRadius: 2, overflow: 'hidden' }}>

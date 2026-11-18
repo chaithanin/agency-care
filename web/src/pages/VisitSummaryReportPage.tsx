@@ -12,6 +12,7 @@ import { statusLabel } from '../utils/status';
 import { formatDate } from '../utils/format';
 import { TableSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
+import StaffName from '../components/StaffName';
 import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
@@ -174,7 +175,7 @@ export default function VisitSummaryReportPage() {
                   <TableRow key={r.planId} hover>
                     <TableCell>{screenDate(r.visitDate)}</TableCell>
                     <TableCell><Typography fontSize={12.5} fontWeight={600} noWrap>{r.agency}</Typography>{r.contact && <Typography fontSize={11} color="text.secondary">{r.contact}</Typography>}</TableCell>
-                    <TableCell>{r.sales}</TableCell>
+                    <TableCell><StaffName name={r.sales} /></TableCell>
                     <TableCell><Typography fontSize={12} noWrap sx={{ maxWidth: 140 }}>{r.purpose ?? '—'}</Typography></TableCell>
                     <TableCell><Typography fontSize={12} sx={{ maxWidth: 260 }}>{r.conversationSummary ?? '—'}</Typography></TableCell>
                     <TableCell>{r.result ? <Chip size="small" label={statusLabel(r.result)} color={r.result === 'success' ? 'success' : r.result === 'follow_up' ? 'warning' : 'default'} sx={{ height: 20, fontSize: 11 }} /> : '—'}</TableCell>
@@ -214,7 +215,7 @@ export default function VisitSummaryReportPage() {
           <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
             onClick={() => { setPendingOpen(false); navigate(`/visits/${r.planId}`); }}>
             <TableCell>{formatDate(r.planDate)}</TableCell>
-            <TableCell>{r.employeeName}</TableCell>
+            <TableCell><StaffName name={r.employeeName} employeeId={r.employeeId} /></TableCell>
             <TableCell>{r.agency}</TableCell>
             <TableCell>{r.missing.join(', ')}</TableCell>
           </TableRow>
@@ -232,7 +233,7 @@ export default function VisitSummaryReportPage() {
         cols={1}
         row={(r) => (
           <TableRow key={r.employeeId} hover>
-            <TableCell>{r.employeeName}</TableCell>
+            <TableCell><StaffName name={r.employeeName} employeeId={r.employeeId} /></TableCell>
           </TableRow>
         )}
       />
@@ -249,7 +250,7 @@ export default function VisitSummaryReportPage() {
         row={(r) => (
           <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
             onClick={() => { setTodayPlanOpen(false); navigate(`/visits/${r.planId}`); }}>
-            <TableCell>{r.employeeName}</TableCell>
+            <TableCell><StaffName name={r.employeeName} /></TableCell>
             <TableCell>{r.agency}</TableCell>
             <TableCell>{r.checkedIn ? 'Checked in' : 'Not yet'}</TableCell>
           </TableRow>
@@ -268,7 +269,7 @@ export default function VisitSummaryReportPage() {
         row={(r) => (
           <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
             onClick={() => { setCompletedOpen(false); navigate(`/visits/${r.planId}`); }}>
-            <TableCell>{r.employeeName}</TableCell>
+            <TableCell><StaffName name={r.employeeName} /></TableCell>
             <TableCell>{r.agency}</TableCell>
           </TableRow>
         )}
@@ -286,7 +287,7 @@ export default function VisitSummaryReportPage() {
         row={(r) => (
           <TableRow key={r.planId} hover sx={{ cursor: 'pointer' }}
             onClick={() => { setNoReportOpen(false); navigate(`/visits/${r.planId}`); }}>
-            <TableCell>{r.employeeName}</TableCell>
+            <TableCell><StaffName name={r.employeeName} /></TableCell>
             <TableCell>{r.agency}</TableCell>
             <TableCell>{r.missing.join(', ')}</TableCell>
           </TableRow>

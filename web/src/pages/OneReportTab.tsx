@@ -13,6 +13,7 @@ import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import DateRangeFilter from '../components/DateRangeFilter';
 import EmptyState from '../components/EmptyState';
+import StaffName from '../components/StaffName';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
@@ -55,7 +56,7 @@ interface SaleRow {
   sellerId: string | null; sellerName: string | null;
   /** The name an import carried when no account is attributed — mapped in Settings. */
   importedSellerName: string | null;
-  closerName: string | null;
+  closerId?: string | null; closerName: string | null;
   agencyName: string | null;
   dealType: 'sale' | 'rental';
   value: number;
@@ -480,7 +481,7 @@ export default function OneReportTab() {
                           the IMPORT carried when nobody is attributed yet — marked, because that is
                           the row an administrator maps in Settings. A dash would hide the work. */}
                       <TableCell>
-                        {r.sellerName ?? r.sellerId ?? (r.importedSellerName ? (
+                        {r.sellerName ? <StaffName name={r.sellerName} userId={r.sellerId} /> : r.sellerId ?? (r.importedSellerName ? (
                           <Tooltip title="Imported name, not yet mapped to one of our people — Settings › Imported seller names">
                             <Box component="span">
                               {r.importedSellerName}{' '}
@@ -489,7 +490,7 @@ export default function OneReportTab() {
                           </Tooltip>
                         ) : '—')}
                       </TableCell>
-                      <TableCell>{r.closerName ?? '—'}</TableCell>
+                      <TableCell><StaffName name={r.closerName} userId={r.closerId} /></TableCell>
                       <TableCell>{r.project ?? '—'}</TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.unit ?? '—'}</TableCell>
                       <TableCell>{r.roomType ?? '—'}</TableCell>
@@ -532,7 +533,8 @@ export default function OneReportTab() {
                   <TableBody>
                     {sales.bySeller.map((s) => (
                       <TableRow key={s.sellerId ?? s.sellerName}>
-                        <TableCell>{s.sellerName}</TableCell>
+                        {/* With no name the server puts the id, an imported name or "Unassigned" here — text, no face. */}
+                        <TableCell>{s.sellerId && s.sellerName !== s.sellerId ? <StaffName name={s.sellerName} userId={s.sellerId} /> : s.sellerName}</TableCell>
                         <TableCell align="right">{s.deals}</TableCell>
                         <TableCell align="right">{s.units}</TableCell>
                         <TableCell align="right">{formatMoney(s.salesValue)}</TableCell>
@@ -630,7 +632,7 @@ export default function OneReportTab() {
                           <TableRow key={s.saleName} hover>
                             <TableCell>{s.saleName}</TableCell>
                             <TableCell>
-                              {s.userName ?? (
+                              {s.userName ? <StaffName name={s.userName} /> : (
                                 <Tooltip title="This Mango name is not mapped to one of our people — Settings › Imported seller names">
                                   <Typography component="span" variant="caption" color="warning.main">not mapped</Typography>
                                 </Tooltip>
