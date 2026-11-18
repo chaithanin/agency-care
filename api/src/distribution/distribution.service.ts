@@ -86,9 +86,18 @@ export class DistributionService {
       saved.push({ path, name: f.originalname, mime: f.mimetype, size: f.size });
     }
 
-    // 2) create row + deduct stock + link files, all or nothing
-    const created = await this.prisma.$transaction(async () => {
-      const dist = await this.prisma.stockDistribution.create({
+    // 2) create row + deduct stock + link files, all or nothing.
+    //
+    // It was not. The callback took no transaction client and wrote through `this.prisma`, and
+    // `inventory.post` opened a transaction of its own - so the three writes were three separate
+    // commits inside a wrapper that guarded nothing. A deduction the location could not cover
+    // threw AFTER the distribution row was saved: the log gained a line for stock that never
+    // left, with its evidence files attached and no ledger row behind it.
+    //
+    // `postTogether` hands over the transaction and a `post` bound to it, so the row, the
+    // deduction and the link are one commit. The permission was decided above.
+    const created = await this.inventory.postTogether(actor, async (tx, post) => {
+      const dist = await tx.stockDistribution.create({
         data: {
           agencyId: dto.agencyId, project: dto.project?.trim() || null, itemId: dto.itemId,
           locationId: dto.locationId, qty,
@@ -99,13 +108,13 @@ export class DistributionService {
         },
       });
       // deduct via the ledger — throws (and rolls back) if the location can't cover it
-      const txn = await this.inventory.post(actor, {
+      const txn = await post({
         itemId: dto.itemId, locationId: dto.locationId, type: 'distribution', qty,
         refType: 'distribution', refId: dist.id, note: `Distributed to agency`,
-      }, { skipPermission: true });
-      await this.prisma.stockDistribution.update({ where: { id: dist.id }, data: { transactionId: txn.id } });
+      });
+      await tx.stockDistribution.update({ where: { id: dist.id }, data: { transactionId: txn.id } });
       return { id: dist.id };
-    });
+    }, { skipPermission: true });
 
     // module 8 — after commit, so a refused deduction never announces a distribution
     const [agencyRow, itemRow] = await Promise.all([
