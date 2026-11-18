@@ -9,6 +9,11 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
 import { AgencyMatrixService } from '../agency-matrix/agency-matrix.service';
 import { bangkokToday, dayStringOr } from '../common/day-range';
+
+/** `saleIds` as the page sends it - a comma list of user ids - cleaned, at most 20. */
+export function overviewSellerIds(raw: string | undefined | null): string[] {
+  return [...new Set(String(raw ?? '').split(',').map((s) => s.trim()).filter(Boolean))].slice(0, 20);
+}
 import { WorkVisibilityService } from '../common/work-visibility';
 import type { RequestUser } from '../common/current-user.decorator';
 import { appointmentReadOr } from './appointment-access';
@@ -91,7 +96,7 @@ export class AppointmentController {
    * With no range it still means today, which is what every existing caller gets.
    */
   @Get('dashboard')
-  async dashboard(@Query('from') from?: string, @Query('to') to?: string) {
+  async dashboard(@Query('from') from?: string, @Query('to') to?: string, @Query('saleIds') saleIds?: string) {
     // apptDate / planDate เป็น @db.Date (เก็บเที่ยงคืน UTC) — Postgres จะ cast ขอบเวลาเป็น DATE ก่อนเทียบ
     // ขอบแบบ +07:00 จึงกลายเป็น 2026-07-15 ถึง 2026-07-16 = คร่อม 2 วัน ทำให้งานเมื่อวานปนเข้ามา
     // ต้องใช้ขอบ UTC ของวันเดียวกัน และคิด "วันนี้" ตามเวลาไทย ไม่ใช่ UTC (ก่อน 07:00 ไทย วันที่ UTC ยังเป็นเมื่อวาน)
@@ -102,16 +107,21 @@ export class AppointmentController {
     const toDay = dayStringOr(to, bkkToday);
     const rangeStart = new Date(`${fromDay}T00:00:00.000Z`);
     const rangeEnd = new Date(`${toDay}T23:59:59.999Z`);
+    // Sellers (owner, 2026-11-18: "search by day and by sales"). The Calendar tab's rule: an
+    // appointment belongs to its `saleId`, a visit plan to its employee's user. Applied to every
+    // count AND to the list, so a figure and the rows it opens describe the same people.
+    const sellers = overviewSellerIds(saleIds);
+    const appt = { apptDate: { gte: rangeStart, lte: rangeEnd }, deletedAt: null, ...(sellers.length ? { saleId: { in: sellers } } : {}) };
 
     const [total, confirmed, pending, cancelled, completed, noShow, apptInRange, plansInRange] = await Promise.all([
-      this.db.appointment.count({ where: { apptDate: { gte: rangeStart, lte: rangeEnd }, deletedAt: null } }),
-      this.db.appointment.count({ where: { apptDate: { gte: rangeStart, lte: rangeEnd }, status: 'confirmed', deletedAt: null } }),
-      this.db.appointment.count({ where: { apptDate: { gte: rangeStart, lte: rangeEnd }, status: 'pending', deletedAt: null } }),
-      this.db.appointment.count({ where: { apptDate: { gte: rangeStart, lte: rangeEnd }, status: 'cancelled', deletedAt: null } }),
-      this.db.appointment.count({ where: { apptDate: { gte: rangeStart, lte: rangeEnd }, status: 'completed', deletedAt: null } }),
-      this.db.appointment.count({ where: { apptDate: { gte: rangeStart, lte: rangeEnd }, status: 'no_show', deletedAt: null } }),
+      this.db.appointment.count({ where: appt }),
+      this.db.appointment.count({ where: { ...appt, status: 'confirmed' } }),
+      this.db.appointment.count({ where: { ...appt, status: 'pending' } }),
+      this.db.appointment.count({ where: { ...appt, status: 'cancelled' } }),
+      this.db.appointment.count({ where: { ...appt, status: 'completed' } }),
+      this.db.appointment.count({ where: { ...appt, status: 'no_show' } }),
       this.db.appointment.findMany({
-        where: { apptDate: { gte: rangeStart, lte: rangeEnd }, deletedAt: null },
+        where: appt,
         orderBy: { startTime: 'asc' },
         include: {
           agency: { select: { id: true, name: true, code: true } },
@@ -125,7 +135,7 @@ export class AppointmentController {
       // reading one table. Restored on the owner's instruction, 2026-10-26: the team records its
       // work as visit plans and office visits, so an appointments-only calendar is an empty one.
       this.db.visitPlan.findMany({
-        where: { planDate: { gte: rangeStart, lte: rangeEnd } },
+        where: { planDate: { gte: rangeStart, lte: rangeEnd }, ...(sellers.length ? { employee: { userId: { in: sellers } } } : {}) },
         include: {
           agency: { select: { id: true, name: true, code: true } },
           employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
@@ -162,6 +172,7 @@ export class AppointmentController {
       // `todayItems` keeps its name so no caller breaks; `range` is what says what it covers.
       todayItems: [...apptInRange.map((a) => ({ ...a, sourceType: 'appointment' as const })), ...planItems],
       range: { from: fromDay, to: toDay, isToday: fromDay === bkkToday && toDay === bkkToday },
+      saleIds: sellers,
     };
   }
 

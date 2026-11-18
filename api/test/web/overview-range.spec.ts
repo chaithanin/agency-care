@@ -73,7 +73,12 @@ describe('the Overview counts the range it is given', () => {
 describe('the page labels what it counted', () => {
   it('one definition of the calendar window, read by both fetches', () => {
     expect(PAGE).toMatch(/const calRange = useMemo\(/);
-    expect(PAGE.match(/new URLSearchParams\(\{ from: calRange\.from, to: calRange\.to \}\)/g)).toHaveLength(2);
+    // the calendar fetch reads it directly ...
+    expect(PAGE.match(/new URLSearchParams\(\{ from: calRange\.from, to: calRange\.to \}\)/g)).toHaveLength(1);
+    // ... and the overview reads it as its default (2026-11-18: the overview gained its own dates;
+    // blank dates still mean the calendar's window - overviewRange in utils/overviewBuckets.ts)
+    expect(PAGE).toContain('const ovRange = overviewRange(ovFrom, ovTo, calRange);');
+    expect(PAGE).toContain('const p = new URLSearchParams({ from: ovRange.from, to: ovRange.to });');
   });
 
   it('the card stops saying "Today" once the range is not today', () => {
@@ -85,7 +90,9 @@ describe('the page labels what it counted', () => {
   });
 
   it('both fetches re-run when the calendar moves', () => {
-    expect(PAGE).toMatch(/\}, \[calRange\]\);/);
+    // the overview's range is derived from calRange each render, so it re-runs when the calendar
+    // moves (while no overview dates are typed) and when the overview's own dates or sellers change
+    expect(PAGE).toMatch(/\}, \[ovRange\.from, ovRange\.to, ovRange\.error, ovSellers\]\);/);
     expect(PAGE).toMatch(/\}, \[calRange, filterSearch, filterSellers\]\);/);
   });
 });
