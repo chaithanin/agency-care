@@ -21,6 +21,20 @@ import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/n
 import { CatchCron } from '../common/catch-cron';
 import { bangkokToday } from '../common/day-range';
 
+/**
+ * May this person see this task? The list's rule (`list`), for one task. Management is decided by
+ * the caller and never reaches here.
+ */
+export function canSeeTask(
+  role: string,
+  me: { id: string; teamId: string | null },
+  task: { assignedToId?: string | null; assigneeIds?: string[] | null; assignedTo?: { teamId?: string | null } | null },
+): boolean {
+  const involved = task.assignedToId === me.id || (task.assigneeIds ?? []).includes(me.id);
+  if (role === 'closer' && me.teamId) return involved || task.assignedTo?.teamId === me.teamId;
+  return involved;
+}
+
 @Injectable()
 export class TaskService {
   private readonly logger = new Logger(TaskService.name);
@@ -230,6 +244,29 @@ export class TaskService {
         visitPlan: { select: { id: true, planDate: true } },
       },
     });
+  }
+
+  /**
+   * One task, by the same rule the list uses to decide whose tasks a person sees: management sees
+   * every task; a closer, the tasks of their team (or their own, without a team); a salesperson,
+   * the tasks they are on. Anybody else is told it does not exist, which is also the answer for an
+   * id that does not - a guessed id is not confirmed.
+   */
+  async get(user: RequestUser, id: string) {
+    const task = await this.prisma.task.findUnique({
+      where: { id },
+      include: {
+        assignedTo: { select: { id: true, name: true, code: true, teamId: true, position: true } },
+        agency: { select: { id: true, name: true, code: true } },
+        visitPlan: { select: { id: true, planDate: true } },
+      },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+    if (user.role === 'sales' || user.role === 'closer') {
+      const emp = await this.callerEmployee(user.id);
+      if (!canSeeTask(user.role, { id: emp.id, teamId: emp.teamId ?? null }, task)) throw new NotFoundException('Task not found');
+    }
+    return task;
   }
 
   async update(user: RequestUser, id: string, dto: UpdateTaskDto) {
