@@ -3,7 +3,7 @@
  * tested against the server that does the counting (asked 2026-11-18: "make the numbers
  * clickable to see the data behind them").
  *
- * The six figures and the list under them come from ONE response (`GET /appointments/dashboard`):
+ * The figures (six, plus Overdue since 2026-11-18) and the list under them come from ONE response (`GET /appointments/dashboard`):
  * the counts, and every appointment and visit plan in the period. So a click can filter the list
  * already on the page - no second request that could disagree with the figure. What must match is
  * the rule that sorts an item into a figure, and that rule is the server's
@@ -19,8 +19,11 @@
  */
 
 export type OverviewBucket = 'confirmed' | 'pending' | 'completed' | 'no_show' | 'cancelled';
-/** `all` is the period's total - every item in the list. */
-export type OverviewFilter = OverviewBucket | 'all';
+/**
+ * `all` is the period's total - every item in the list. `overdue` is a figure of its own that
+ * OVERLAPS the buckets (an overdue item is also pending or confirmed), so it is never summed.
+ */
+export type OverviewFilter = OverviewBucket | 'overdue' | 'all';
 
 const APPOINTMENT_BUCKETS: readonly string[] = ['confirmed', 'pending', 'completed', 'no_show', 'cancelled'];
 
@@ -34,15 +37,56 @@ export function overviewBucketOf(item: { sourceType?: string | null; status?: st
   return APPOINTMENT_BUCKETS.includes(status) ? (status as OverviewBucket) : null;
 }
 
-export function inOverviewFilter(item: { sourceType?: string | null; status?: string | null }, filter: OverviewFilter): boolean {
-  return filter === 'all' || overviewBucketOf(item) === filter;
+/**
+ * OVERDUE (owner, 2026-11-18: "search by ... pending, completed, overdue"): an item that is still
+ * open - not completed, not cancelled, not a no-show (a visit plan: not done, not cancelled) - whose
+ * date is before TODAY IN BANGKOK. An item dated today is not overdue, however late it is.
+ *
+ * `today` is the server's Bangkok day (`dashboard.today`), not the browser's clock, so the list and
+ * the figure cannot disagree around midnight. The server's half of this rule is
+ * api/src/appointment/overview-filters.ts; a test runs both on the same rows.
+ */
+const CLOSED_BUCKETS: readonly (OverviewBucket | null)[] = ['completed', 'cancelled', 'no_show'];
+
+/** The day part of a @db.Date as it arrives - an ISO string over JSON, a Date in a test. */
+function dayOf(d: unknown): string {
+  if (!d) return '';
+  return d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10);
 }
+
+export function isOverdue(item: { sourceType?: string | null; status?: string | null; apptDate?: unknown }, today: string): boolean {
+  if (!today) return false;
+  if (CLOSED_BUCKETS.includes(overviewBucketOf(item))) return false;
+  const day = dayOf(item.apptDate);
+  return day !== '' && day < today;
+}
+
+export function inOverviewFilter(
+  item: { sourceType?: string | null; status?: string | null; apptDate?: unknown },
+  filter: OverviewFilter,
+  today = '',
+): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'overdue') return isOverdue(item, today);
+  return overviewBucketOf(item) === filter;
+}
+
+/** The overview's Status filter - the figures, as a choice. Applied on the server to every count. */
+export const OVERVIEW_STATUS_OPTIONS: readonly { key: Exclude<OverviewFilter, 'all'>; label: string }[] = [
+  { key: 'pending', label: 'Pending' },
+  { key: 'confirmed', label: 'Confirmed' },
+  { key: 'completed', label: 'Completed' },
+  { key: 'overdue', label: 'Overdue' },
+  { key: 'no_show', label: 'No Show' },
+  { key: 'cancelled', label: 'Cancelled' },
+];
 
 /** "Showing 25 cancelled of 472" - what the list says while a figure is selected. */
 export function overviewFilterLine(filter: OverviewFilter, shown: number, total: number): string {
   if (filter === 'all') return '';
-  const word: Record<OverviewBucket, string> = {
+  const word: Record<Exclude<OverviewFilter, 'all'>, string> = {
     confirmed: 'confirmed', pending: 'pending', completed: 'completed', no_show: 'no-show', cancelled: 'cancelled',
+    overdue: 'overdue',
   };
   return `Showing ${shown} ${word[filter]} of ${total}`;
 }

@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard, Roles } from '../auth/guards';
-import { WorkflowService, WorkflowStep } from './workflow.service';
+import { StartWorkflowDto, WorkflowService, WorkflowStep } from './workflow.service';
 
 interface ReqUser { user: { id: string } }
 
@@ -53,11 +53,18 @@ export class WorkflowController {
     return this.svc.deleteInstance(id);
   }
 
+  /**
+   * Start a workflow. `assigneeIds` are the staff tagged to follow it (Employee ids); `assignedToId`
+   * is optional now and defaults to the first of them. Same guard as before: any signed-in user.
+   */
   @Post('instances')
-  createInstance(@Req() req: ReqUser, @Body() dto: {
-    templateId?: string; name?: string; steps?: WorkflowStep[];
-    entityType?: string; entityId?: string; assignedToId: string; assigneeIds?: string[]; agencyId?: string;
-  }) {
+  createInstance(@Req() req: ReqUser, @Body() dto: StartWorkflowDto) {
     return this.svc.createInstance(req.user.id, dto);
+  }
+
+  /** Keep a workflow's steps (ad-hoc or from a template) as a new reusable template. */
+  @Post('instances/:id/save-as-template')
+  saveAsTemplate(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: { name?: string; description?: string; category?: string }) {
+    return this.svc.saveInstanceAsTemplate(req.user.id, id, dto ?? {});
   }
 }

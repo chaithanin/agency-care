@@ -92,7 +92,8 @@ describe('the page labels what it counted', () => {
   it('both fetches re-run when the calendar moves', () => {
     // the overview's range is derived from calRange each render, so it re-runs when the calendar
     // moves (while no overview dates are typed) and when the overview's own dates or sellers change
-    expect(PAGE).toMatch(/\}, \[ovRange\.from, ovRange\.to, ovRange\.error, ovSellers\]\);/);
-    expect(PAGE).toMatch(/\}, \[calRange, filterSearch, filterSellers\]\);/);
+    // 2026-11-18: + closers, categories and status on the overview; + categories on the calendar
+    expect(PAGE).toMatch(/\}, \[ovRange\.from, ovRange\.to, ovRange\.error, ovSellers, ovClosers, ovCategories, ovStatus\]\);/);
+    expect(PAGE).toMatch(/\}, \[calRange, filterSearch, filterSellers, filterCategories\]\);/);
   });
 });

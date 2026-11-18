@@ -6,11 +6,12 @@ import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Button, Chip, Table, TableHead, TableRow, TableCell,
   TableBody, TextField, Select, MenuItem, FormControl, InputLabel, IconButton,
-  Tooltip, Grid, Card, CardContent,
+  Tooltip, Grid, Card, CardContent, Dialog, DialogTitle, DialogContent, DialogActions,
+  CircularProgress,
 } from '@mui/material';
 import {
   Add, Search, Download, Refresh, Assignment, CheckCircle,
-  Warning, AccessTime, TrendingDown,
+  Warning, AccessTime, TrendingDown, AttachFile,
 } from '@mui/icons-material';
 import { useT } from '../i18n';
 import { api, errMsg } from '../api/client';
@@ -23,6 +24,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import StaffName from '../components/StaffName';
+import PrAttachmentList, { type PrAttachment } from '../components/PrAttachmentList';
 import { toast } from '../components/toast';
 import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 
@@ -41,6 +43,54 @@ interface PrSummary {
   responsible: { id: string; name: string; code: string } | null;
   approver: { id: string; name: string } | null;
   _count: { items: number; comments: number; attachments: number };
+  // owner, 2026-11-18 - the columns between PR Number and Title
+  description: string | null;
+  agencyId: string | null;
+  agencyName: string | null;
+  quantity: number;
+  itemCodes: string[];
+}
+
+/** The CSV rows from `/pr/export` - same list columns, names resolved by the server. */
+interface PrExportRow extends Omit<PrSummary, 'createdBy' | 'responsible' | 'approver' | '_count'> {
+  createdBy: { name: string };
+  responsible: { name: string } | null;
+  _count: { items: number; attachments: number };
+}
+
+/**
+ * The list columns the owner asked for, as plain text - one place, so the table, the CSV and the
+ * PDF export say the same thing. A removed agency shows its id, not a blank (as on Expenses).
+ */
+const prAgencyText = (pr: { agencyId: string | null; agencyName: string | null }) => pr.agencyName ?? pr.agencyId ?? '—';
+const prQtyText = (pr: { quantity: number; _count: { items: number } }) =>
+  pr._count.items ? `${pr.quantity} (${pr._count.items} ${pr._count.items === 1 ? 'item' : 'items'})` : '—';
+const prCodesText = (codes: string[]) => (codes.length ? codes.join(', ') : '—');
+const firstCode = (codes: string[]) => `${codes[0]}${codes.length > 1 ? ` +${codes.length - 1}` : ''}`;
+
+/** A PR's files, opened from the Files column. Fetched on click - the list carries only the count. */
+function PrFilesDialog({ pr, onClose }: { pr: PrSummary | null; onClose: () => void }) {
+  const [files, setFiles] = useState<PrAttachment[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!pr) return;
+    setFiles(null); setError('');
+    // the same read the detail page makes, so the same who-may-see rule applies
+    api.get<{ attachments: PrAttachment[] }>(`/pr/${pr.id}`)
+      .then((r) => setFiles(r.data.attachments ?? []))
+      .catch((e) => setError(errMsg(e)));
+  }, [pr?.id]);
+  return (
+    <Dialog open={!!pr} onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>Files &middot; {pr?.prNumber}</DialogTitle>
+      <DialogContent>
+        {error ? <LoadError what="files" error={error} />
+          : files === null ? <Box py={2} textAlign="center"><CircularProgress size={24} /></Box>
+          : <PrAttachmentList attachments={files} emptyText="No files on this request" />}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
+  );
 }
 
 interface Dashboard {
@@ -78,6 +128,9 @@ function daysAgo(d: string) {
 
 const fmtBaht = (n: number | null) => (n ? formatMoney(n) : '—');
 
+/** Columns in the list table - the skeleton and the empty row span all of them. */
+const PR_COLS = 16;
+
 export default function PrPage() {
   const { t } = useT();
   const navigate = useNavigate();
@@ -96,6 +149,7 @@ export default function PrPage() {
   const [filterDept, setFilterDept] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [filesFor, setFilesFor] = useState<PrSummary | null>(null);
 
   useEffect(() => { fetchDashboard(); fetchList(); }, []);
 
@@ -128,13 +182,14 @@ export default function PrPage() {
 
   const exportCsv = async () => {
     try {
-      const res = await api.get<PrSummary[]>('/pr/export');
+      const res = await api.get<PrExportRow[]>('/pr/export');
       const rows = res.data;
-      const header = ['PR Number', 'Title', 'Department', 'Type', 'Priority', 'Status', 'Budget', 'Due Date', 'Responsible', 'Created By', 'Created Date'];
+      const header = ['PR Number', 'Request Date', 'Requested By', 'Reason', 'Agency', 'Quantity', 'Item Codes', 'Files', 'Title', 'Department', 'Type', 'Priority', 'Status', 'Budget', 'Due Date', 'Responsible'];
       const csv = '﻿' + [header, ...rows.map((r) => [
-        r.prNumber, r.title, r.department, r.prType, r.priority, r.status,
-        r.budgetTotal ?? '', r.dueDate ?? '', r.responsible?.name ?? '', r.createdBy.name,
-        new Date(r.createdAt).toLocaleDateString('th-TH'),
+        r.prNumber, formatDate(r.createdAt), r.createdBy.name, r.description ?? '', prAgencyText(r),
+        prQtyText(r), prCodesText(r.itemCodes), r._count.attachments,
+        r.title, r.department, r.prType, r.priority, r.status,
+        r.budgetTotal ?? '', r.dueDate ?? '', r.responsible?.name ?? '',
       ].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))].join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
       const a = document.createElement('a'); a.href = url; a.download = `pr-export-${ddmmyy()}.csv`; a.click();
@@ -158,10 +213,11 @@ export default function PrPage() {
   // export every purchase request, not just the page on screen
   useRegisterExport({
     title: 'Purchase requests',
-    columns: ['PR No.', 'Title', 'Department', 'Type', 'Priority', 'Status', 'Budget', 'Created'],
+    columns: ['PR No.', 'Request date', 'Requested by', 'Reason', 'Agency', 'Quantity', 'Item codes', 'Files', 'Title', 'Department', 'Type', 'Priority', 'Status', 'Budget'],
     rows: items.map((pr) => [
-      pr.prNumber, pr.title, pr.department, pr.prType, pr.priority,
-      statusLabel(pr.status), pr.budgetTotal ?? '', formatDate(pr.createdAt),
+      pr.prNumber, formatDate(pr.createdAt), pr.createdBy.name, pr.description ?? '', prAgencyText(pr),
+      prQtyText(pr), prCodesText(pr.itemCodes), pr._count.attachments, pr.title, pr.department, pr.prType, pr.priority,
+      statusLabel(pr.status), pr.budgetTotal ?? '',
     ]),
   }, [items]);
 
@@ -251,6 +307,13 @@ export default function PrPage() {
             <TableHead>
               <TableRow sx={{ bgcolor: 'action.hover' }}>
                 <TableCell sx={{ fontWeight: 700 }}>{t('prt.number')}</TableCell>
+                <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Request date</TableCell>
+                <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Requested by</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Reason</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Agency</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Quantity</TableCell>
+                <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Item code</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Files</TableCell>
                 <TableCell sx={{ fontWeight: 700 }}>{t('prt.title')}</TableCell>
                 <TableCell sx={{ fontWeight: 700 }}>{t('prt.department')}</TableCell>
                 <TableCell sx={{ fontWeight: 700 }}>{t('prt.priority')}</TableCell>
@@ -263,10 +326,10 @@ export default function PrPage() {
             </TableHead>
             <TableBody>
               {loading ? (
-                <TableSkeleton cols={9} />
+                <TableSkeleton cols={PR_COLS} />
               ) : items.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={9} sx={{ p: 0 }}>
+                  <TableCell colSpan={PR_COLS} sx={{ p: 0 }}>
                     {hasFilters ? (
                       <EmptyState title="No matching purchase requests" message="Try clearing the search and filters, then search again." />
                     ) : (
@@ -286,6 +349,43 @@ export default function PrPage() {
                     >
                       <TableCell>
                         <Typography variant="body2" fontWeight={700} color="primary">{pr.prNumber}</Typography>
+                      </TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}><Typography variant="body2">{formatDate(pr.createdAt)}</Typography></TableCell>
+                      <TableCell>
+                        <StaffName name={pr.createdBy.name} userId={pr.createdBy.id} />
+                      </TableCell>
+                      <TableCell>
+                        {pr.description ? (
+                          <Tooltip title={<Box component="span" sx={{ whiteSpace: 'pre-wrap' }}>{pr.description}</Box>}>
+                            <Typography variant="body2" sx={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pr.description}</Typography>
+                          </Tooltip>
+                        ) : '—'}
+                      </TableCell>
+                      <TableCell>
+                        <Typography variant="body2" sx={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{prAgencyText(pr)}</Typography>
+                      </TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                        {pr._count.items ? (
+                          <>
+                            <Typography variant="body2" fontWeight={600}>{pr.quantity}</Typography>
+                            <Typography variant="caption" color="text.secondary">{pr._count.items} {pr._count.items === 1 ? 'item' : 'items'}</Typography>
+                          </>
+                        ) : '—'}
+                      </TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                        {pr.itemCodes.length ? (
+                          <Tooltip title={pr.itemCodes.join(', ')}>
+                            <Typography variant="body2">{firstCode(pr.itemCodes)}</Typography>
+                          </Tooltip>
+                        ) : '—'}
+                      </TableCell>
+                      <TableCell>
+                        {pr._count.attachments ? (
+                          <Button size="small" startIcon={<AttachFile fontSize="small" />} aria-label={`Open ${pr._count.attachments} files on ${pr.prNumber}`}
+                            onClick={(e) => { e.stopPropagation(); setFilesFor(pr); }}>
+                            {pr._count.attachments}
+                          </Button>
+                        ) : '—'}
                       </TableCell>
                       <TableCell>
                         <Typography variant="body2" sx={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pr.title}</Typography>
@@ -318,6 +418,7 @@ export default function PrPage() {
           </>
         )}
       </Paper>
+      <PrFilesDialog pr={filesFor} onClose={() => setFilesFor(null)} />
     </Box>
   );
 }

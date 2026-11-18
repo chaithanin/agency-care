@@ -121,6 +121,7 @@ export const NOTIFICATIONS: NotificationDef[] = [
 
   // ── Tasks & Approvals ───────────────────────────────────────────────────────
   auto({ key: 'task_assigned', section: 'Tasks & Approvals', label: 'Task Assigned to Me', when: 'When a task is created or assigned', to: 'Assignees', channels: ['In-app'], description: 'Includes tasks created by a workflow step' }),
+  auto({ key: 'workflow_tagged', section: 'Tasks & Approvals', label: 'Tagged on a Workflow', when: 'When someone starts a workflow and tags you', to: 'Tagged staff, except whoever started it', channels: ['In-app'], description: 'You follow this workflow; its steps arrive as tasks' }),
   // FR08: the rescheduling itself. In-app only - a moved deadline is news, not an interruption.
   // ── Holding units (spec 2026-10-14, phase 3) ──
   // Only the six this phase actually emits. The refund workflow's five keys are registered with

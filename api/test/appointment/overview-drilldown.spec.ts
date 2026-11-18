@@ -91,13 +91,15 @@ describe('the page', () => {
   const page = readFileSync(join(__dirname, '../../../web/src/pages/AppointmentPage.tsx'), 'utf8');
 
   it('every figure is a drill-down that filters this page', () => {
-    expect(page.match(/filter: '(all|confirmed|pending|completed|no_show|cancelled)' as const/g)).toHaveLength(6);
+    // 2026-11-18: + Overdue, the seventh figure (was 6 with the regex not naming overdue)
+    expect(page.match(/filter: '(all|confirmed|pending|completed|no_show|cancelled|overdue)' as const/g)).toHaveLength(7);
     expect(page).toContain("onClick={() => setOverviewFilter(overviewFilter === k.filter ? 'all' : k.filter)}");
   });
 
   it('the list under the figures is the filtered one, with a way back', () => {
     expect(page).toContain('{overviewItems.map(a => (');
-    expect(page).toContain('dashboard.todayItems.filter((a) => inOverviewFilter(a, overviewFilter))');
+    // 2026-11-18: the rule takes the server's Bangkok day, for the Overdue figure
+    expect(page).toContain('dashboard.todayItems.filter((a) => inOverviewFilter(a, overviewFilter, dashboard.today))');
     expect(page).toContain(`onClick={() => setOverviewFilter('all')}>Show all</Button>`);
   });
 });
@@ -135,11 +137,11 @@ describe('the overview for chosen sellers', () => {
     expect(d.saleIds).toEqual(['u-osman']);
   });
 
-  it('every one of the six counts and the list carries the filter - none is left counting everybody', async () => {
+  it('every one of the seven counts and the list carries the filter - none is left counting everybody', async () => {
     const { ctl, wheres } = serverRecording(A, P);
     await ctl.dashboard('2026-11-18', '2026-11-18', 'u-osman,u-anna');
     const apptWheres = wheres.filter((w) => !w.plan);
-    expect(apptWheres).toHaveLength(7);
+    expect(apptWheres).toHaveLength(8); // 2026-11-18: + the Overdue count (was 7)
     for (const w of apptWheres) expect(w.saleId).toEqual({ in: ['u-osman', 'u-anna'] });
     expect(wheres.find((w) => w.plan)!.plan.employee).toEqual({ userId: { in: ['u-osman', 'u-anna'] } });
   });

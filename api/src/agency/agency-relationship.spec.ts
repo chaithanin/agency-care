@@ -19,7 +19,13 @@ function db(over: Record<string, unknown> = {}) {
   return {
     dealStage: { findMany: jest.fn().mockResolvedValue([{ key: 'completed' }]) },
     visitPlan: { count: jest.fn().mockResolvedValue(7) },
-    appointment: { count: jest.fn().mockResolvedValue(3) },
+    // "They visited us" (2026-11-18) = office visits + attended appointments with no office visit:
+    // 2 office visits + 1 old-form appointment checked in without one = 3.
+    officeVisit: {
+      count: jest.fn().mockResolvedValue(2),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    appointment: { findMany: jest.fn().mockResolvedValue([{ id: 'appt-legacy' }]) },
     booking: { findMany: jest.fn().mockResolvedValue(WON) },
     customerLead: { count: jest.fn().mockResolvedValue(12) },
     auditLog: { count: jest.fn().mockResolvedValue(9) },

@@ -27,46 +27,111 @@ import AgencyDocumentsTab from '../components/agency/AgencyDocumentsTab';
 import AgencyExpensesTab from '../components/agency/AgencyExpensesTab';
 import AgencyTasksTab from '../components/agency/AgencyTasksTab';
 import AgencyRateCard from '../components/AgencyRateCard';
+import DrillDown from '../components/DrillDown';
 import { formatDate as fmtDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
+import { businessToday } from '../utils/today';
+import type { AgencyTask } from '../utils/agencyProfile';
+import {
+  NOT_RECORDED, countText, keywordText, scoreText, taskFigures, textOrMissing, verificationText, yesNo,
+  type TaskFigures,
+} from '../utils/agencyHistory';
 
 const OFFICE_LABEL: Record<string, string> = {
   physical_office: 'Physical Office', booth: 'Booth', non_physical: 'Non-Physical',
 };
-const yn = (v?: boolean | null) => (v === true ? 'Yes' : v === false ? 'No' : '—');
 
 interface Relationship {
   unitsSold: number; salesValue: number; projects: string[]; dealsWon: number;
-  customersBrought: number; visitsWeMade: number; theyVisitedUs: number; calls: number;
+  openDeals?: number; openValue?: number; openRentalDeals?: number;
+  customersBrought: number; visitsWeMade: number; callsWeMade?: number; phoneCallsBasis?: string;
+  theyVisitedUs: number; theyVisitedUsBreakdown?: { officeVisits: number; appointmentsAttended: number };
+  calls: number; chatsOpened?: number;
   commissionTotal: number; agreementStart?: string | null; agreementExpiry?: string | null;
 }
+
+/** Where a figure's rows are: a tab of this page, and the timeline kinds to pre-select on it. */
+type OpenRows = (tab: TabName, timelineTypes?: string[]) => void;
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * What this agency has done with us, totalled (owner, 2026-10-02). Every figure here existed
  * somewhere in the system as a list; none of it was ever added up, so "how many units have they
  * sold" could only be answered by counting rows by hand.
+ *
+ * Owner, 2026-11-18: "there is missing data" / "how many times they visit us, or we visit them, or
+ * we call them" / "task done, and task pending". Each figure opens its own rows on this page
+ * (DrillDown), and the definitions are the server's (agency.service `relationship`,
+ * relationship.rules) - "They visited us" counts the office visits the Activity tab lists.
+ * Task figures are bucketed from the Tasks tab's own list, so the two always agree.
  */
-function RelationshipCard({ agencyId }: { agencyId: string }) {
+function RelationshipCard({ agencyId, onOpen }: { agencyId: string; onOpen: OpenRows }) {
   const [r, setR] = useState<Relationship | null>(null);
   const [err, setErr] = useState('');
+  const [tasks, setTasks] = useState<TaskFigures | null>(null);
+  const [tasksErr, setTasksErr] = useState(false);
   useEffect(() => {
     setR(null); setErr('');
     api.get<Relationship>(`/agencies/${agencyId}/relationship`)
       .then((res) => setR(res.data)).catch((e) => setErr(errMsg(e)));
+    setTasks(null); setTasksErr(false);
+    // The Tasks tab's own request: same reader, same scope, same rows.
+    api.get<AgencyTask[]>('/tasks', { params: { agencyId } })
+      .then((res) => setTasks(taskFigures(Array.isArray(res.data) ? res.data : [], businessToday())))
+      .catch(() => setTasksErr(true));
   }, [agencyId]);
 
   if (err) return <Typography variant="caption" color="text.secondary">History unavailable: {err}</Typography>;
   if (!r) return <Typography variant="caption" color="text.disabled">Counting…</Typography>;
 
   const money = (n: number) => `฿${Math.round(n).toLocaleString()}`;
-  const figures: { label: string; value: string; hint?: string }[] = [
-    { label: 'Units sold', value: String(r.unitsSold), hint: 'Won deals only' },
-    { label: 'Sales value', value: money(r.salesValue), hint: 'Selling price less discount' },
-    { label: 'Customers brought', value: String(r.customersBrought) },
-    { label: 'We visited them', value: String(r.visitsWeMade), hint: 'Completed visits' },
-    { label: 'They visited us', value: String(r.theyVisitedUs) },
-    { label: 'Chats opened', value: String(r.calls), hint: 'LINE and WhatsApp — phone calls are not recorded' },
-    { label: 'Commission', value: money(r.commissionTotal) },
+  const openDeals = r.openDeals ?? 0;
+  const visited = r.theyVisitedUsBreakdown;
+  const deals = () => onOpen('Activity', ['booking']);
+  const figures: { label: string; value: string; hint?: string; warn?: boolean; tip?: string; open?: () => void; openLabel?: string }[] = [
+    {
+      label: 'Units sold', value: String(r.unitsSold),
+      // A 0 beside deals in progress is not missing data - say so on the figure itself.
+      hint: r.unitsSold === 0 && openDeals > 0 ? `None won yet · ${plural(openDeals, 'open deal')}` : 'Won deals only',
+      open: deals, openLabel: 'Show this agency’s deals on the timeline',
+    },
+    { label: 'Sales value', value: money(r.salesValue), hint: 'Won deals, selling price less discount', open: deals, openLabel: 'Show this agency’s deals on the timeline' },
+    {
+      label: 'Open deals', value: String(openDeals),
+      hint: openDeals ? `${money(r.openValue ?? 0)} in progress${r.openRentalDeals ? ` · ${plural(r.openRentalDeals, 'rental')}` : ''}` : 'Nothing in progress',
+      tip: 'Deals neither won nor lost yet. Rentals are not added to the value.',
+      open: deals, openLabel: 'Show this agency’s deals on the timeline',
+    },
+    { label: 'Customers brought', value: String(r.customersBrought), hint: 'Leads registered to this agency', open: () => onOpen('Activity', ['lead']), openLabel: 'Show this agency’s leads on the timeline' },
+    {
+      label: 'They visited us', value: String(r.theyVisitedUs),
+      hint: visited
+        ? `${plural(visited.officeVisits, 'office visit')}${visited.appointmentsAttended ? ` + ${plural(visited.appointmentsAttended, 'appointment')} attended` : ''}`
+        : undefined,
+      tip: 'Office visits, plus appointments they attended that have no office visit of their own.',
+      open: () => onOpen('Activity', ['office_visit', 'appointment']), openLabel: 'Show office visits and appointments on the timeline',
+    },
+    { label: 'We visited them', value: String(r.visitsWeMade), hint: 'Completed visits, not calls', open: () => onOpen('Activity', ['visit']), openLabel: 'Show our visits on the timeline' },
+    {
+      label: 'Calls / texts we made', value: String(r.callsWeMade ?? 0), hint: 'Recorded Call / Text activities',
+      tip: r.phoneCallsBasis,
+      open: () => onOpen('Activity', ['visit']), openLabel: 'Show visits and Call / Text activities on the timeline',
+    },
+    // Not listed anywhere on this page (the timeline does not show chat clicks), so it opens nothing.
+    { label: 'Chats opened', value: String(r.chatsOpened ?? r.calls), hint: 'LINE and WhatsApp opened from this page' },
+    {
+      label: 'Tasks done', value: tasks ? String(tasks.done) : '—',
+      hint: tasksErr ? 'Tasks unavailable' : undefined,
+      open: () => onOpen('Tasks'), openLabel: 'Show this agency’s tasks',
+    },
+    {
+      label: 'Tasks pending', value: tasks ? String(tasks.pending) : '—',
+      hint: tasksErr ? 'Tasks unavailable' : tasks ? (tasks.overdue ? `${tasks.overdue} overdue` : 'None overdue') : undefined,
+      warn: !!tasks?.overdue,
+      open: () => onOpen('Tasks'), openLabel: 'Show this agency’s tasks',
+    },
+    { label: 'Commission', value: money(r.commissionTotal), hint: 'Recorded commission entries', open: () => onOpen('Commission'), openLabel: 'Show commission entries' },
   ];
 
   return (
@@ -74,11 +139,15 @@ function RelationshipCard({ agencyId }: { agencyId: string }) {
       <Grid container spacing={1.5}>
         {figures.map((f) => (
           <Grid item xs={6} sm={4} md={3} key={f.label}>
-            <Paper variant="outlined" sx={{ p: 1.25 }}>
-              <Typography variant="h6" fontWeight={800} lineHeight={1.2}>{f.value}</Typography>
-              <Typography variant="caption" color="text.secondary" display="block">{f.label}</Typography>
-              {f.hint && <Typography variant="caption" color="text.disabled" display="block" sx={{ fontSize: 10 }}>{f.hint}</Typography>}
-            </Paper>
+            <DrillDown onClick={f.open} label={f.openLabel}>
+              <Tooltip title={f.tip ?? ''} disableHoverListener={!f.tip}>
+                <Paper variant="outlined" sx={{ p: 1.25, height: '100%' }}>
+                  <Typography variant="h6" fontWeight={800} lineHeight={1.2}>{f.value}</Typography>
+                  <Typography variant="caption" color="text.secondary" display="block">{f.label}</Typography>
+                  {f.hint && <Typography variant="caption" color={f.warn ? 'error' : 'text.disabled'} display="block" sx={{ fontSize: 10 }}>{f.hint}</Typography>}
+                </Paper>
+              </Tooltip>
+            </DrillDown>
           </Grid>
         ))}
       </Grid>
@@ -102,6 +171,9 @@ export default function AgencyDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tab, setTab] = useState<TabName>('Overview');
+  // Timeline kinds pre-selected when a figure opens the Activity tab; a plain tab click clears them.
+  const [timelineTypes, setTimelineTypes] = useState<string[] | undefined>(undefined);
+  const openRows: OpenRows = (t, types) => { setTimelineTypes(types); setTab(t); };
 
   const load = () => {
     setLoading(true); setError('');
@@ -124,6 +196,19 @@ export default function AgencyDetailPage() {
         <Typography variant="caption" fontWeight={600} sx={{ textAlign: 'right', wordBreak: 'break-word' }}>{String(value)}</Typography>
       </Stack>
     );
+  /**
+   * The Status / Profile panel's row. Unlike `Row` it never hides a field: a value that was never
+   * entered says so ("Not recorded", "Not scored"), in a muted colour, so the gap is visible and
+   * someone knows to fill it in (owner, 2026-11-18: "there is missing data").
+   */
+  const MISSING = new Set([NOT_RECORDED, 'Not scored', 'Not set']);
+  const Field = ({ label, value }: { label: string; value: string }) => (
+    <Stack direction="row" justifyContent="space-between" spacing={1} sx={{ py: 0.5 }}>
+      <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>{label}</Typography>
+      <Typography variant="caption" fontWeight={MISSING.has(value) ? 400 : 600} color={MISSING.has(value) ? 'text.disabled' : undefined}
+        sx={{ textAlign: 'right', wordBreak: 'break-word', fontStyle: MISSING.has(value) ? 'italic' : undefined }}>{value}</Typography>
+    </Stack>
+  );
 
   return (
     <Box>
@@ -143,7 +228,7 @@ export default function AgencyDetailPage() {
       <Grid container spacing={2}>
         <Grid item xs={12} md={8}>
           <Paper sx={{ mb: 2 }}>
-            <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto">
+            <Tabs value={tab} onChange={(_, v) => openRows(v)} variant="scrollable" scrollButtons="auto">
               {TABS.map((t) => <Tab key={t} value={t} label={t} />)}
             </Tabs>
           </Paper>
@@ -153,32 +238,32 @@ export default function AgencyDetailPage() {
               <Grid container spacing={3}>
                 <Grid item xs={12}>
                   <Typography variant="subtitle2" fontWeight={700} gutterBottom>History with us</Typography>
-                  <RelationshipCard agencyId={String(id)} />
+                  <RelationshipCard agencyId={String(id)} onOpen={openRows} />
                   <Divider sx={{ mt: 2 }} />
                 </Grid>
                 <Grid item xs={12} sm={6}>
                   <Typography variant="subtitle2" fontWeight={700} gutterBottom>Status</Typography>
-                  <Row label="Pipeline stage" value={a.pipelineStage} />
-                  <Row label="Approval" value={a.approvalStatus} />
-                  <Row label="Verification" value={a.verificationStatus} />
-                  <Row label="Agreement active" value={yn(a.agreementActive)} />
-                  <Row label="Agreement expiry" value={a.agreementExpiry ? fmtDate(a.agreementExpiry) : undefined} />
-                  <Row label="Agency type" value={a.agencyType === 'company' ? 'Company' : a.agencyType === 'freelance' ? 'Freelance' : undefined} />
-                  <Row label="Commission rate" value={a.commissionRatePct != null ? `${a.commissionRatePct}% (contract)` : a.agencyType ? 'Company default' : undefined} />
-                  <Row label="Agency score" value={a.agencyScoreNum ?? a.agencyScore} />
-                  <Row label="Level" value={a.level} />
-                  <Row label="Tier" value={a.tier} />
+                  <Field label="Pipeline stage" value={keywordText(a.pipelineStage)} />
+                  <Field label="Approval" value={keywordText(a.approvalStatus)} />
+                  <Field label="Verification" value={verificationText(a.verificationStatus)} />
+                  <Field label="Agreement active" value={yesNo(a.agreementActive)} />
+                  <Field label="Agreement expiry" value={a.agreementExpiry ? fmtDate(a.agreementExpiry) : NOT_RECORDED} />
+                  <Field label="Agency type" value={a.agencyType === 'company' ? 'Company' : a.agencyType === 'freelance' ? 'Freelance' : keywordText(a.agencyType)} />
+                  <Field label="Commission rate" value={a.commissionRatePct != null ? `${a.commissionRatePct}% (contract)` : a.agencyType ? 'Company default' : 'Not set'} />
+                  <Field label="Agency score" value={scoreText(a.agencyScoreNum, a.agencyScore)} />
+                  <Field label="Level" value={textOrMissing(a.level)} />
+                  <Field label="Tier" value={keywordText(a.tier)} />
                 </Grid>
                 <Grid item xs={12} sm={6}>
                   <Typography variant="subtitle2" fontWeight={700} gutterBottom>Profile</Typography>
-                  <Row label="Office type" value={a.officeType ? (OFFICE_LABEL[a.officeType] ?? a.officeType) : (a.physicalOffice != null ? yn(a.physicalOffice) + ' (physical)' : undefined)} />
-                  <Row label="Sells our projects" value={yn(a.sellsOurProjects)} />
-                  <Row label="Advertises us" value={yn(a.advertisesOurProjects)} />
-                  <Row label="Paid ads" value={yn(a.paidAds)} />
-                  <Row label="Sales agents" value={a.numSalesAgents} />
-                  <Row label="Zone" value={a.zone} />
-                  <Row label="Province" value={a.province} />
-                  <Row label="Address" value={a.address} />
+                  <Field label="Office type" value={a.officeType ? (OFFICE_LABEL[a.officeType] ?? keywordText(a.officeType)) : (a.physicalOffice != null ? `${yesNo(a.physicalOffice)} (physical)` : NOT_RECORDED)} />
+                  <Field label="Sells our projects" value={yesNo(a.sellsOurProjects)} />
+                  <Field label="Advertises us" value={yesNo(a.advertisesOurProjects)} />
+                  <Field label="Paid ads" value={yesNo(a.paidAds)} />
+                  <Field label="Sales agents" value={countText(a.numSalesAgents)} />
+                  <Field label="Zone" value={textOrMissing(a.zone)} />
+                  <Field label="Province" value={textOrMissing(a.province)} />
+                  <Field label="Address" value={textOrMissing(a.address)} />
                 </Grid>
                 {a.note && (
                   <Grid item xs={12}>
@@ -191,7 +276,8 @@ export default function AgencyDetailPage() {
             )}
 
             {tab === 'Visits' && <AgencyVisitsTab agencyId={String(id)} />}
-            {tab === 'Activity' && <AgencyTimeline agencyId={String(id)} />}
+            {/* Keyed by the pre-selected kinds: the timeline reads them once, when it mounts. */}
+            {tab === 'Activity' && <AgencyTimeline key={(timelineTypes ?? []).join(',')} agencyId={String(id)} initialTypes={timelineTypes} />}
             {tab === 'Leads & Deals' && <AgencyLeadsTab agencyId={String(id)} />}
             {tab === 'Staff' && <AgencyStaffTab agencyId={String(id)} />}
             {tab === 'Tasks' && <AgencyTasksTab agencyId={String(id)} />}

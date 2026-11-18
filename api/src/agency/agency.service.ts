@@ -34,6 +34,10 @@ import { toCtnAgencyData, isSuspendedStatus } from '../integration/ctn-mapping';
 import { agencyRateChanges, canSetAgencyRate, readAgencyRateInput, RateChangeRow } from '../commission/agency-rate.rules';
 import { splitValues } from '../deals/deal-kind';
 import { sumMoney } from '../common/money';
+import { callTextWhere, physicalVisitWhere } from '../common/reporting-metrics';
+import {
+  ATTENDED_APPOINTMENT_STATUSES, PHONE_CALLS_BASIS, officeVisitsOfAgencyWhere, theyVisitedUsCount,
+} from './relationship.rules';
 
 // เลขผู้เสียภาษี/บัตรประชาชน → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค
 function normAgencyTaxId(v?: string | null): string {
@@ -703,16 +707,33 @@ export class AgencyService {
    * and never added up, so nobody could answer the question without counting rows by hand.
    *
    * `unitsSold` counts only WON deals, so a held or cancelled unit is never presented as a sale.
-   * Phone calls are not tracked anywhere in the system, so `calls` counts the LINE and WhatsApp
+   * `calls` (kept for existing readers) and `chatsOpened` count the LINE and WhatsApp
    * conversations opened from the agency page — what is honestly recorded, labelled as such.
+   *
+   * Owner, 2026-11-18 ("there is missing data"):
+   *  - `theyVisitedUs` counted appointment rows only - every status, cancelled included - and none
+   *    of the office visits the agency's own timeline lists. It now counts office visits by the
+   *    timeline's own filter, plus attended appointments that have no office visit (relationship.rules).
+   *  - "We visited them" counted every completed plan, Call / Text included. It is split by the
+   *    shared reporting definitions (common/reporting-metrics, the KPI page's): `visitsWeMade` =
+   *    physical visits, `callsWeMade` = Call / Text activities.
+   *  - A 0 under units sold reads as missing data when the agency has deals in progress, so the
+   *    open deals and their value travel with it: `openDeals`, `openValue`.
    */
   async relationship(user: RequestUser, id: string) {
     await this.assertAgencyAccess(id, user);
     const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
+    // Open = neither won nor lost: the same stage rule the deals board uses for "1 lead = 1 open deal".
+    const openKeys = (await this.prisma.dealStage.findMany({ where: { isWon: false, isLost: false }, select: { key: true } })).map((k) => k.key);
 
-    const [visitsWeMade, theyVisitedUs, wonDeals, leadsBrought, comms, commission, agreementStart] = await Promise.all([
-      this.prisma.visitPlan.count({ where: { agencyId: id, status: 'done' } }),
-      this.prisma.appointment.count({ where: { agencyId: id, deletedAt: null } }),
+    const [visitsWeMade, callsWeMade, officeVisits, attendedAppointments, wonDeals, openDealRows, leadsBrought, comms, commission, agreementStart] = await Promise.all([
+      this.prisma.visitPlan.count({ where: { agencyId: id, ...physicalVisitWhere() } }),
+      this.prisma.visitPlan.count({ where: { agencyId: id, ...callTextWhere() } }),
+      this.prisma.officeVisit.count({ where: officeVisitsOfAgencyWhere(id) }),
+      this.prisma.appointment.findMany({
+        where: { agencyId: id, deletedAt: null, status: { in: [...ATTENDED_APPOINTMENT_STATUSES] } },
+        select: { id: true },
+      }),
       wonKeys.length
         ? this.prisma.booking.findMany({
             where: { agencyId: id, deletedAt: null, status: { in: wonKeys } },
@@ -723,11 +744,33 @@ export class AgencyService {
             },
           })
         : [],
+      openKeys.length
+        ? this.prisma.booking.findMany({
+            where: { agencyId: id, deletedAt: null, status: { in: openKeys } },
+            select: { unitCount: true, sellingPrice: true, discount: true, dealType: true, rentMonthly: true, rentMonths: true },
+          })
+        : [],
       this.prisma.customerLead.count({ where: { agencyId: id } }),
       this.prisma.auditLog.count({ where: { entity: 'agency', entityId: id, action: 'communication' } }),
       this.prisma.agencyCommission.aggregate({ where: { agencyId: id }, _sum: { amount: true } }).catch(() => null),
       this.prisma.agency.findUnique({ where: { id }, select: { agreementStartDate: true, agreementExpiry: true } }),
     ]);
+
+    // An office visit made by "Customer arrived" carries its appointment's id - look those up so
+    // one arrival is not counted as both an office visit and an attended appointment.
+    const attendedIds = attendedAppointments.map((a) => a.id);
+    const withVisit = attendedIds.length
+      ? await this.prisma.officeVisit.findMany({
+          where: { deletedAt: null, appointmentId: { in: attendedIds } },
+          select: { appointmentId: true },
+        })
+      : [];
+    const visitedUs = theyVisitedUsCount({
+      officeVisits,
+      attendedAppointmentIds: attendedIds,
+      appointmentIdsWithOfficeVisit: withVisit.map((v) => v.appointmentId),
+    });
+    const open = splitValues(openDealRows);
 
     const unitsSold = wonDeals.reduce((n, d) => n + (d.unitCount ?? 1), 0);
     // A2 (owner, 2026-10-08) — sales and rental are two figures, never one mixed number. A lease at
@@ -760,10 +803,22 @@ export class AgencyService {
         describePeriod(null, null),
       ),
       dealsWon: wonDeals.length,
+      // Deals still in progress (neither won nor lost) - why units sold can be 0 with deals on the board.
+      openDeals: openDealRows.length,
+      openUnits: openDealRows.reduce((n, d) => n + (d.unitCount ?? 1), 0),
+      openValue: open.salesValue,
+      openRentalDeals: open.rentalDeals,
       customersBrought: leadsBrought,
+      /** Physical visits we made: completed plans that are not Call / Text (reporting-metrics R2). */
       visitsWeMade,
-      theyVisitedUs,
+      /** Completed Call / Text activities against this agency (reporting-metrics R2). */
+      callsWeMade,
+      phoneCallsBasis: PHONE_CALLS_BASIS,
+      /** Office visits + attended appointments without an office visit (relationship.rules). */
+      theyVisitedUs: visitedUs.total,
+      theyVisitedUsBreakdown: { officeVisits: visitedUs.officeVisits, appointmentsAttended: visitedUs.appointmentsAttended },
       calls: comms,
+      chatsOpened: comms,
       commissionTotal: Number(commission?._sum?.amount ?? 0),
       agreementStart: agreementStart?.agreementStartDate ?? null,
       agreementExpiry: agreementStart?.agreementExpiry ?? null,
@@ -1008,8 +1063,9 @@ export class AgencyService {
       this.prisma.booking.findMany({
         where: { agencyId }, orderBy: { createdAt: 'desc' }, take: 50,
       }),
+      // The same filter the "They visited us" figure counts with (relationship.rules).
       this.prisma.officeVisit.findMany({
-        where: { deletedAt: null, agencyId }, orderBy: { visitAt: 'desc' }, take: 50,
+        where: officeVisitsOfAgencyWhere(agencyId), orderBy: { visitAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
       /**
        * FR15 - promotions belong in the agency's own history.

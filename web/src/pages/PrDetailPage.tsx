@@ -18,6 +18,7 @@ import { statusColor, statusLabel, type ChipColor } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import LoadError from '../components/LoadError';
 import StaffName from '../components/StaffName';
+import PrAttachmentList from '../components/PrAttachmentList';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { toast } from '../components/toast';
 import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
@@ -360,21 +361,7 @@ export default function PrDetailPage() {
                 <input type="file" hidden multiple onChange={(e) => handleUpload(e.target.files)} />
               </Button>
             </Box>
-            {pr.attachments.length === 0 && <Typography variant="caption" color="text.secondary">No attachments yet</Typography>}
-            <Box display="flex" flexWrap="wrap" gap={1}>
-              {pr.attachments.map((att) => (
-                /^image\//.test(att.mimeType ?? '') || /\.(png|jpe?g|gif|webp)$/i.test(att.fileName)
-                  ? <a key={att.id} href={att.fileUrl} target="_blank" rel="noreferrer" title={att.fileName}>
-                      <Box component="img" src={att.fileUrl} sx={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 1, border: '1px solid #E2E8F0' }} />
-                    </a>
-                  : <Box key={att.id} display="flex" alignItems="center" gap={0.5} sx={{ bgcolor: 'action.hover', px: 1, py: 0.5, borderRadius: 1 }}>
-                      <AttachFile fontSize="small" sx={{ color: '#6B7280' }} />
-                      <Typography variant="body2" component="a" href={att.fileUrl} target="_blank" rel="noreferrer" sx={{ textDecoration: 'none', color: 'primary.main', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {att.fileName}
-                      </Typography>
-                    </Box>
-              ))}
-            </Box>
+            <PrAttachmentList attachments={pr.attachments} />
           </Paper>
 
           {/* Activity Log */}

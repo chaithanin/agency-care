@@ -502,6 +502,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // Workflow: หลายคนร่วมทำ workflow เดียวกัน
     await this.$executeRawUnsafe(`ALTER TABLE "workflow_instances" ADD COLUMN IF NOT EXISTS "assignee_ids" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "workflow_instances" ADD COLUMN IF NOT EXISTS "steps" JSONB NOT NULL DEFAULT '[]'`).catch(() => {});
+    // Workflow: the agency taking part (2026-11-18). NULL on older rows — they read it from the previous step's task.
+    await this.$executeRawUnsafe(`ALTER TABLE "workflow_instances" ADD COLUMN IF NOT EXISTS "agency_id" TEXT`).catch(() => {});
     // Promotion — ช่วงโปรฯ (start/end) แยกจากช่วงประกาศ (publish/expired)
     await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "promotions" (
       "id" TEXT NOT NULL,
@@ -4032,6 +4034,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "reject_reason" TEXT`,
       `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "rejected_at" TIMESTAMP(3)`,
       `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "received_at" TIMESTAMP(3)`,
+      // owner 2026-11-18: an optional agency on a PR - nullable, no default, no foreign key
+      `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "agency_id" TEXT`,
     ];
     for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
     this.logger.log('PR stock-receipt columns ready');
