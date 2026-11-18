@@ -37,6 +37,8 @@ export interface MaterialRequest extends MaterialListRow {
   receivedBy?: string | null;
   location?: { id: string; name: string } | null;
   fileCount: number;
+  /** Files attached since the approval - the ones that count as delivery proof. */
+  proofCount?: number;
   /** While the request is still asking: what each line could be given today. Null once approved. */
   availability?: FreeStockLine[] | null;
   can: { edit: boolean; submit: boolean; approve: boolean; reject: boolean; deliver: boolean; cancel: boolean };

@@ -1,7 +1,7 @@
 import {
   MATERIAL_STAGES, MATERIAL_STAGE_LABEL, MAX_ITEMS, MAX_QTY, MaterialAction,
   actionRefusal, allowedActions, canFulfil, canSeeMaterialRequest, canTouchMaterialFiles, cleanFields, cleanItems,
-  ASKING_STAGES, SPENDING_MOVES, STOCK_PROMISE_LOCK, freeStockLines, promiseBreach, isMaterialManager, isMaterialStage, itemsSummary, materialRequestNo, promisedByItem, proofRefusal,
+  ASKING_STAGES, SPENDING_MOVES, approvedAtOf, proofWhere, STOCK_PROMISE_LOCK, freeStockLines, promiseBreach, isMaterialManager, isMaterialStage, itemsSummary, materialRequestNo, promisedByItem, proofRefusal,
   reservationMessage, seesAllMaterialRequests, shortageMessage, shortages, storedItems, withTrail,
 } from '../../src/material-request/material-request.rules';
 import { createdBy } from '../../src/common/created-by';
@@ -383,5 +383,30 @@ describe('a move that would break a promise', () => {
 
   it('the lock is transaction-scoped - a session lock through a pool leaks', () => {
     expect(STOCK_PROMISE_LOCK).toBe("SELECT pg_advisory_xact_lock(hashtext('material_request_approval'))");
+  });
+});
+
+describe('when a request was approved', () => {
+  it('the last approval in the trail', () => {
+    expect(approvedAtOf([
+      { action: 'submit', at: '2026-11-01T00:00:00Z' },
+      { action: 'approve', at: '2026-11-02T00:00:00Z' },
+      { action: 'reject', at: '2026-11-03T00:00:00Z' },
+      { action: 'approve', at: '2026-11-04T00:00:00Z' },
+      { action: 'deliver', at: '2026-11-05T00:00:00Z' },
+    ])?.toISOString()).toBe('2026-11-04T00:00:00.000Z');
+  });
+
+  it('nothing when there is no approval, no trail, or a time that cannot be read', () => {
+    expect(approvedAtOf([{ action: 'submit', at: '2026-11-01T00:00:00Z' }])).toBeNull();
+    expect(approvedAtOf(null)).toBeNull();
+    expect(approvedAtOf('x')).toBeNull();
+    expect(approvedAtOf([{ action: 'approve', at: 'soon' }])).toBeNull();
+  });
+
+  it('proof is the files attached after it - or all of them when there is no approval to go by', () => {
+    const at = new Date('2026-11-04T00:00:00Z');
+    expect(proofWhere('r1', at)).toEqual({ entity: 'material_request', entityId: 'r1', createdAt: { gt: at } });
+    expect(proofWhere('r1', null)).toEqual({ entity: 'material_request', entityId: 'r1' });
   });
 });

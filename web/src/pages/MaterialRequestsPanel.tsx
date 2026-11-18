@@ -381,7 +381,7 @@ function MaterialRequestDetail({ req, options, onClose, onEdit, onChanged }: {
 
       {delivering && (
         <DeliverDialog req={req} options={options} onClose={() => setDelivering(false)}
-          onDone={() => { setDelivering(false); onChanged(); }} />
+          onDone={() => { setDelivering(false); onChanged(); }} onFilesChanged={onChanged} />
       )}
     </Dialog>
   );
@@ -389,8 +389,8 @@ function MaterialRequestDetail({ req, options, onClose, onEdit, onChanged }: {
 
 // ── Handing it over ───────────────────────────────────────────────────────────
 
-function DeliverDialog({ req, options, onClose, onDone }: {
-  req: MaterialRequest; options: MaterialOptions | null; onClose: () => void; onDone: () => void;
+function DeliverDialog({ req, options, onClose, onDone, onFilesChanged }: {
+  req: MaterialRequest; options: MaterialOptions | null; onClose: () => void; onDone: () => void; onFilesChanged: () => void;
 }) {
   const locations = options?.locations ?? [];
   const [locationId, setLocationId] = useState(() => locations.find((l) => l.isDefault)?.id ?? locations[0]?.id ?? '');
@@ -414,7 +414,7 @@ function DeliverDialog({ req, options, onClose, onDone }: {
     return () => { cancelled = true; };
   }, [req.id, locationId]);
 
-  const problem = deliverProblem({ locationId, fileCount: req.fileCount, short: check?.short.length ?? 0, checking: checking || (!!locationId && !check) });
+  const problem = deliverProblem({ locationId, fileCount: req.proofCount ?? 0, short: check?.short.length ?? 0, checking: checking || (!!locationId && !check) });
   const deliver = async () => {
     setBusy(true); setErr('');
     try { await materialRequestsApi.deliver(req.id, { locationId, receivedBy }); toast.success(`${req.requestNo} delivered - stock deducted`); onDone(); }
@@ -452,6 +452,14 @@ function DeliverDialog({ req, options, onClose, onDone }: {
             </TableBody>
           </Table>
           <TextField size="small" label="Received by (at the agency)" value={receivedBy} onChange={(e) => setReceivedBy(e.target.value)} inputProps={{ maxLength: 200 }} />
+          {/* The proof is attached HERE, at the handover. Files attached before the approval - the
+              agency's letter, a photo taken when asking - do not count (approvedAtOf). */}
+          <Box>
+            <Attachments entity="material_request" id={req.id} dense label="Delivery proof - signed note or photo" onChanged={onFilesChanged} />
+            <Typography variant="caption" color={req.proofCount ? 'success.main' : 'text.secondary'}>
+              {req.proofCount ? `${req.proofCount} attached since approval` : 'Nothing attached since approval yet'}
+            </Typography>
+          </Box>
           {problem && <Alert severity="warning">{problem}</Alert>}
         </Stack>
       </DialogContent>
