@@ -14,6 +14,7 @@ import { statusColor } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import { confirmAction } from '../components/confirm';
 import Attachments from '../components/Attachments';
+import PendingAttachments, { uploadPending } from '../components/PendingAttachments';
 import { toast } from '../components/toast';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -160,7 +161,9 @@ const BLANK_REQUEST = { projects: [], channels: {}, feeInclusive: true };
 function RequestForm({ initial, onClose, onSaved }: { initial: any; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState<any>(initial ?? BLANK_REQUEST);
   const [start] = useState(() => JSON.stringify(initial ?? BLANK_REQUEST));
-  const guard = useUnsavedGuard(JSON.stringify(f) !== start);
+  // Artwork and files chosen before the request exists; sent once the save returns its id.
+  const [pending, setPending] = useState<File[]>([]);
+  const guard = useUnsavedGuard(JSON.stringify(f) !== start || pending.length > 0);
   // Draft only for a new request — never for editing an existing one.
   const draft = useDraft<any>(initial?.id ? null : 'advertising-request-new', f, !initial?.id);
   const [draftHandled, setDraftHandled] = useState(false);
@@ -201,7 +204,12 @@ function RequestForm({ initial, onClose, onSaved }: { initial: any; onClose: () 
     setBusy(true); setErr('');
     try {
       if (initial?.id) await api.patch(`/advertising-requests/${initial.id}`, f);
-      else { await api.post('/advertising-requests', f); draft.clear(); }
+      else {
+        const made = await api.post<{ id: string }>('/advertising-requests', f);
+        draft.clear();
+        // The request is saved. A file that fails now is named, not lost with the request.
+        if (pending.length && made.data?.id) await uploadPending('advertising_request', made.data.id, pending);
+      }
       onSaved();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
@@ -361,17 +369,16 @@ function RequestForm({ initial, onClose, onSaved }: { initial: any; onClose: () 
             * visits, promotions and deals already use, so there is no second way to attach a file
             * to one record.
             *
-            * Only on a saved request: the files are keyed by the record's id, and there is no id
-            * until it exists. Saying so beats a control that silently drops what was chosen - the
-            * same wording the promotion templates screen uses, for the same reason.
+            * The files are keyed by the record's id, and there is no id until it exists - so on a
+            * NEW request they are held in the form and sent the moment the save returns one
+            * (PendingAttachments, 2026-11-18). This used to say "create the request first, then
+            * reopen it", which is two trips for one photo.
             */}
           <Divider textAlign="left"><Typography variant="caption">Artwork and files</Typography></Divider>
           {initial?.id ? (
             <Attachments entity="advertising_request" id={initial.id} label="Artwork, quotes, proof of posting" dense />
           ) : (
-            <Typography variant="caption" color="text.disabled">
-              Create the request first, then reopen it to attach artwork and files.
-            </Typography>
+            <PendingAttachments files={pending} onChange={setPending} label="Artwork, quotes, pictures" />
           )}
         </Stack>
       </DialogContent>
