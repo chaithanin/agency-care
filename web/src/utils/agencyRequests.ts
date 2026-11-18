@@ -182,7 +182,7 @@ export function approvalProblem(availability: { short: boolean }[] | null | unde
 
 /** Why Deliver cannot be pressed yet - or '' when it can. Mirrors the server's three checks. */
 export function deliverProblem(s: { locationId: string; fileCount: number; short: number; checking: boolean }): string {
-  if (s.fileCount < 1) return 'Attach the delivery proof to the request first - a signed note or a photo.';
+  if (s.fileCount < 1) return 'Attach the delivery proof first - a signed note or a photo, attached after the request was approved.';
   if (!s.locationId) return 'Choose the location the stock is leaving from.';
   if (s.checking) return 'Checking stock...';
   if (s.short > 0) return 'This location does not have enough stock for every item.';

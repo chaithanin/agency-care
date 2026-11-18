@@ -35,7 +35,7 @@ function match(row: Row, where: Row | undefined): boolean {
 }
 
 function world(opts: {
-  requests?: Row[]; balances?: Row[]; files?: number; duplicateNoOnce?: boolean;
+  requests?: Row[]; balances?: Row[]; files?: number; earlyFiles?: number; duplicateNoOnce?: boolean;
   beforeTransaction?: (w: { requests: Row[]; balances: Row[] }) => void; notifyFails?: boolean;
 } = {}) {
   const t = {
@@ -116,7 +116,13 @@ function world(opts: {
     stockTransaction: model('ledger', viaTx),
     stockDistribution: model('distributions', viaTx),
     attachment: {
-      count: async () => files,
+      // `files` were attached now; `earlyFiles` on 2026-01-01, before any approval in these tests.
+      count: async ({ where }: { where?: Row } = {}) => {
+        const gt = where?.createdAt?.gt as Date | undefined;
+        const early = opts.earlyFiles ?? 0;
+        if (!gt) return files + early;
+        return (Date.now() > gt.getTime() ? files : 0) + (new Date('2026-01-01T00:00:00Z') > gt ? early : 0);
+      },
       groupBy: async ({ where }: { where: Row }) => where.entityId.in.filter(() => files > 0).map((id: string) => ({ entityId: id, _count: { _all: files } })),
     },
     $executeRawUnsafe: async (sql: string) => { raw.push(`${viaTx ? 'tx' : 'outer'}: ${sql}`); return 1; },
@@ -777,5 +783,34 @@ describe('a closer and the files on a material request', () => {
   it('management still reads them', async () => {
     const w = world({ requests: [stored()] });
     await expect(att(w).list({ userId: 'u-mgr', role: 'manager' }, 'material_request', 'r1')).resolves.toEqual([]);
+  });
+});
+
+// ─── delivery proof is what was attached for the handover (review of 2026-11-18, finding 2) ─
+
+describe('what counts as delivery proof', () => {
+  const approvedAt = '2026-06-01T00:00:00.000Z';
+  const approved = (over: Row = {}) => stored({ approvals: [{ action: 'submit', at: '2026-05-01T00:00:00.000Z' }, { action: 'approve', at: approvedAt }], ...over });
+
+  it('a file attached when the request was CREATED does not - it was there before anybody approved anything', async () => {
+    const w = world({ requests: [approved()], files: 0, earlyFiles: 2 });
+    await expect(w.svc.deliver(SUP, 'r1', { locationId: 'loc-main' })).rejects.toThrow(/attached after the request was approved/);
+    expect(w.balance('i1')).toBe(300);
+    expect(w.request('r1').stage).toBe('approved');
+  });
+
+  it('one attached after the approval does', async () => {
+    const w = world({ requests: [approved()], files: 1, earlyFiles: 2 });
+    await expect(w.svc.deliver(SUP, 'r1', { locationId: 'loc-main' })).resolves.toMatchObject({ stage: 'delivered' });
+  });
+
+  it('the request says how many count, for the delivery dialog', async () => {
+    const w = world({ requests: [approved()], files: 1, earlyFiles: 2 });
+    expect(await w.svc.get(SUP, 'r1')).toMatchObject({ fileCount: 3, proofCount: 1 });
+  });
+
+  it('only an approved request has proof to count', async () => {
+    const w = world({ requests: [approved({ stage: 'pending' })], files: 1 });
+    expect((await w.svc.get(MGR, 'r1')).proofCount).toBe(0);
   });
 });

@@ -205,7 +205,7 @@ describe('why Deliver cannot be pressed yet', () => {
 
   it('proof first - and the page says it in the server\'s words', () => {
     const said = deliverProblem({ ...ready, fileCount: 0 });
-    expect(said).toMatch(/^Attach the delivery proof to the request first/);
+    expect(said).toMatch(/^Attach the delivery proof first/);
     expect(said.replace(/\.$/, '')).toBe(proofRefusal(0));
   });
 
@@ -257,7 +257,11 @@ describe('the pages', () => {
     const dialog = panel.slice(panel.indexOf('function DeliverDialog('));
     expect(dialog).toContain('materialRequestsApi.stock(req.id, locationId)');
     expect(dialog).toContain('disabled={busy || !!problem}');
-    expect(dialog).toContain('fileCount: req.fileCount');
+    // only files attached since the approval count (review of 2026-11-18, finding 2)
+    expect(dialog).toContain('fileCount: req.proofCount ?? 0');
+    expect(dialog).not.toContain('fileCount: req.fileCount');
+    // and the proof can be attached in the dialog itself, at the handover
+    expect(dialog).toContain('<Attachments entity="material_request" id={req.id} dense label="Delivery proof - signed note or photo" onChanged={onFilesChanged} />');
   });
 
   it('the shared files component knows the new kind of record', () => {

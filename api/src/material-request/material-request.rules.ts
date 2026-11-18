@@ -292,7 +292,35 @@ export function shortageMessage(short: Shortage[], locationName: string): string
  * Delivered with nothing attached would be a way round that rule, through the front door.
  */
 export function proofRefusal(fileCount: number): string | null {
-  return fileCount >= 1 ? null : 'Attach the delivery proof to the request first - a signed note or a photo';
+  return fileCount >= 1 ? null : 'Attach the delivery proof first - a signed note or a photo, attached after the request was approved';
+}
+
+/**
+ * When the request was last approved - the moment from which a file counts as delivery proof.
+ *
+ * The proof rule counted every file on the request. Since the new-request form invites pictures
+ * (#357), the agency's letter or a photo attached when the request was CREATED satisfied it, and
+ * stock could be marked delivered with no signed note at all - the bypass the rule exists to stop.
+ * A file attached after approval is one attached for the handover.
+ *
+ * Read from the trail (the last `approve` entry). A request with no approval in its trail - none
+ * should reach delivery that way - falls back to counting every file, as before.
+ */
+export function approvedAtOf(trail: unknown): Date | null {
+  if (!Array.isArray(trail)) return null;
+  for (let i = trail.length - 1; i >= 0; i--) {
+    const e = trail[i] as { action?: string; at?: string } | null;
+    if (e?.action === 'approve' && e.at) {
+      const d = new Date(e.at);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+  }
+  return null;
+}
+
+/** The attachments that count as delivery proof, as a Prisma `where`. */
+export function proofWhere(requestId: string, approvedAt: Date | null) {
+  return { entity: MATERIAL_REQUEST_ENTITY, entityId: requestId, ...(approvedAt ? { createdAt: { gt: approvedAt } } : {}) };
 }
 
 // ─── stock that is already promised ───────────────────────────────────────────

@@ -7,7 +7,7 @@ import { InventoryService } from '../inventory/inventory.service';
 import { SUPPORT_POSITIONS } from '../inventory/inventory.permissions';
 import { bangkokToday } from '../common/day-range';
 import {
-  ASKING_STAGES, STOCK_PROMISE_LOCK, FreeStockLine, MATERIAL_REQUEST_ENTITY, MATERIAL_STAGE_LABEL, MaterialAction, MaterialActor, RequestItem,
+  ASKING_STAGES, STOCK_PROMISE_LOCK, FreeStockLine, approvedAtOf, proofWhere, MATERIAL_REQUEST_ENTITY, MATERIAL_STAGE_LABEL, MaterialAction, MaterialActor, RequestItem,
   actionRefusal, allowedActions, canSeeMaterialRequest, cleanFields, cleanItems, freeStockLines, isMaterialStage,
   itemsSummary, materialRequestNo, promisedByItem, proofRefusal, reservationMessage, seesAllMaterialRequests,
   shortageMessage, shortages, storedItems, withTrail,
@@ -129,7 +129,7 @@ export class MaterialRequestService {
 
   async get(actor: MaterialActor, id: string) {
     const r = await this.load(actor, id);
-    const [agency, people, location, fileCount] = await Promise.all([
+    const [agency, people, location, fileCount, proofCount] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: r.agencyId }, select: { id: true, name: true, code: true, phone: true } }).catch(() => null),
       this.prisma.user.findMany({
         where: { id: { in: [r.createdById, r.deliveredById].filter(Boolean) as string[] } }, select: { id: true, name: true },
@@ -138,6 +138,10 @@ export class MaterialRequestService {
         ? this.prisma.stockLocation.findUnique({ where: { id: r.locationId }, select: { id: true, name: true } }).catch(() => null)
         : null,
       this.prisma.attachment.count({ where: { entity: MATERIAL_REQUEST_ENTITY, entityId: id } }).catch(() => 0),
+      // The files that count as delivery proof - attached since the approval.
+      r.stage === 'approved'
+        ? this.prisma.attachment.count({ where: proofWhere(id, approvedAtOf(r.approvals)) }).catch(() => 0)
+        : 0,
     ]);
     const nameOf = new Map(people.map((u) => [u.id, u.name]));
     return {
@@ -148,7 +152,7 @@ export class MaterialRequestService {
       stageLabel: MATERIAL_STAGE_LABEL[r.stage] ?? r.stage,
       createdByName: r.createdById ? nameOf.get(r.createdById) ?? null : null,
       deliveredByName: r.deliveredById ? nameOf.get(r.deliveredById) ?? null : null,
-      location, fileCount,
+      location, fileCount, proofCount,
       // Decided here, by the same function that refuses on the server, so the page shows exactly
       // the buttons that will work.
       can: allowedActions(actor, r),
@@ -331,7 +335,8 @@ export class MaterialRequestService {
     const location = await this.prisma.stockLocation.findUnique({ where: { id: locationId }, select: { id: true, name: true, isActive: true } });
     if (!location || !location.isActive) throw new BadRequestException('That location could not be found');
 
-    const files = await this.prisma.attachment.count({ where: { entity: MATERIAL_REQUEST_ENTITY, entityId: id } });
+    // Only files attached since the approval are proof of the handover - see `approvedAtOf`.
+    const files = await this.prisma.attachment.count({ where: proofWhere(id, approvedAtOf(r.approvals)) });
     const noProof = proofRefusal(files);
     if (noProof) throw new BadRequestException(noProof);
 
