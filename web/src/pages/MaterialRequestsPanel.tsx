@@ -20,6 +20,7 @@ import {
 import { statusColor } from '../utils/status';
 import { formatDate, formatDateTime } from '../utils/format';
 import Attachments from '../components/Attachments';
+import PendingAttachments, { uploadPending } from '../components/PendingAttachments';
 import { toast } from '../components/toast';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
@@ -149,7 +150,9 @@ function MaterialRequestForm({ initial, options, onClose, onSaved }: {
   } : BLANK;
   const [f, setF] = useState<FormState>(first);
   const [start] = useState(() => JSON.stringify(first));
-  const guard = useUnsavedGuard(JSON.stringify(f) !== start);
+  // Pictures and files chosen before the request exists; sent once the save returns its id.
+  const [pending, setPending] = useState<File[]>([]);
+  const guard = useUnsavedGuard(JSON.stringify(f) !== start || pending.length > 0);
   const [agencyOpts, setAgencyOpts] = useState<{ id: string; name: string; code: string | null }[]>(
     initial?.agency ? [{ id: initial.agency.id, name: initial.agency.name, code: initial.agency.code ?? null }] : [],
   );
@@ -178,7 +181,12 @@ function MaterialRequestForm({ initial, options, onClose, onSaved }: {
     };
     try {
       if (initial?.id) { await materialRequestsApi.update(initial.id, body); onSaved(initial.id); }
-      else { const made = await materialRequestsApi.create(body); onSaved(made.id); }
+      else {
+        const made = await materialRequestsApi.create(body);
+        // The request is saved. A file that fails now is named, not lost with the request.
+        if (pending.length) await uploadPending('material_request', made.id, pending);
+        onSaved(made.id);
+      }
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
@@ -241,9 +249,7 @@ function MaterialRequestForm({ initial, options, onClose, onSaved }: {
           {initial?.id ? (
             <Attachments entity="material_request" id={initial.id} label="The agency's request, delivery proof" dense />
           ) : (
-            <Typography variant="caption" color="text.disabled">
-              Save the request first. It opens straight away, and documents are attached on it.
-            </Typography>
+            <PendingAttachments files={pending} onChange={setPending} label="Pictures and documents" />
           )}
         </Stack>
       </DialogContent>

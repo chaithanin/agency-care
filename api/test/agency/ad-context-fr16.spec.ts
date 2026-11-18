@@ -305,9 +305,13 @@ describe('attachments on the request', () => {
     expect(ui).toContain('<Attachments entity="advertising_request" id={initial.id}');
   });
 
-  it('and only once the request exists, with the reason said', () => {
-    // Files are keyed by the record id, and there is no id until it is created.
+  it('a NEW request holds what is chosen and sends it once the request exists', () => {
+    // Files are keyed by the record id, and there is no id until it is created. This used to say
+    // "create the request first, then reopen it"; since 2026-11-18 the form keeps the files and
+    // sends them the moment the save returns an id (request-photos.spec.ts).
     const ui = WEB('pages', 'AdvertisingRequestsPage.tsx');
-    expect(ui).toContain('Create the request first, then reopen it to attach artwork and files.');
+    expect(ui).not.toContain('Create the request first, then reopen it to attach artwork and files.');
+    expect(ui).toContain('<PendingAttachments files={pending} onChange={setPending}');
+    expect(ui).toContain("await uploadPending('advertising_request', made.data.id, pending)");
   });
 });
