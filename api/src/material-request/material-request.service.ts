@@ -19,7 +19,7 @@ export const MATERIAL_NOTIFY_KEY = 'material_request_updates';
 const MANAGER_ROLES = ['manager', 'super_admin', 'admin'];
 
 /** The slice of the database client the free-stock reading needs - the client itself, or a transaction. */
-type StockReader = Pick<PrismaService, 'stockBalance' | 'materialRequest'>;
+type StockReader = Pick<PrismaService, 'stockBalance' | 'materialRequest' | 'stockLocation'>;
 
 /**
  * Marketing Material Requests. The rules are in material-request.rules.ts; this is the reading
@@ -180,8 +180,11 @@ export class MaterialRequestService {
    */
   private async freeStock(items: RequestItem[], requestId: string, db: StockReader = this.prisma): Promise<FreeStockLine[]> {
     if (!items.length) return [];
+    // Only stock at a location in use: an archived location cannot be delivered from, so what
+    // it holds cannot be promised.
+    const active = (await db.stockLocation.findMany({ where: { isActive: true }, select: { id: true } })).map((l) => l.id);
     const [balances, approved] = await Promise.all([
-      db.stockBalance.findMany({ where: { itemId: { in: items.map((i) => i.itemId) } }, select: { itemId: true, qty: true } }),
+      db.stockBalance.findMany({ where: { itemId: { in: items.map((i) => i.itemId) }, locationId: { in: active } }, select: { itemId: true, qty: true } }),
       db.materialRequest.findMany({ where: { stage: 'approved', id: { not: requestId } }, select: { items: true } }),
     ]);
     const inStock: Record<string, number> = {};

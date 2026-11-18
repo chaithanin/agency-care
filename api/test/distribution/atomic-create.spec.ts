@@ -39,7 +39,7 @@ function world(opts: { onHand?: number; linkFails?: boolean; promised?: { reques
   let seq = 0;
   const where = (row: Row, w: Row) => Object.entries(w).every(([k, v]) => (k === 'itemId_locationId'
     ? row.itemId === (v as Row).itemId && row.locationId === (v as Row).locationId
-    : (row[k] ?? null) === v));
+    : v && typeof v === 'object' && 'in' in (v as Row) ? ((v as Row).in as unknown[]).includes(row[k]) : (row[k] ?? null) === v));
   /** `undo` is the open transaction's own list of how to take back what was written through it. */
   const model = (name: keyof typeof t, undo: (() => void)[] | null) => {
     const rows = () => t[name];
@@ -70,6 +70,7 @@ function world(opts: { onHand?: number; linkFails?: boolean; promised?: { reques
   const client = (undo: (() => void)[] | null): Row => ({
     agency: { findUnique: async ({ where: w }: { where: Row }) => agencies.find((a) => a.id === w.id) ?? null },
     materialRequest: { findMany: async ({ where: w }: { where: Row }) => approved.filter((r) => r.stage === w.stage && (!w.id?.not || r.id !== w.id.not)) },
+    stockLocation: { findMany: async () => [{ id: 'loc-main' }] },
     posmItem: model('items', undo),
     stockBalance: model('balances', undo),
     stockTransaction: model('ledger', undo),
