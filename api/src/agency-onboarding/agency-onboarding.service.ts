@@ -5,7 +5,7 @@ import { AuditService, AuditActionType } from '../audit/audit.service';
 import { bangkokToday, parseDayUTC } from '../common/day-range';
 import {
   NEW_AGENCY_STAGES, ONBOARDING_AUTO_TASKS, autoStartSkip, autoTaskPlan, autoTaskTitle, autoTaskWhere, dueDay,
-  needsAutoStart, sellerFor, skipStillApplies, unlinkedAutoTaskIds,
+  needsAutoStart, sellerFor, skipStillApplies, transferredOnboardingSeller, unlinkedAutoTaskIds,
 } from './onboarding-auto.rules';
 import {
   AGREEMENT_STAGES, AgreementStage, BANK_ACCOUNT_TYPES, CHECKLIST_ITEMS, CHECKLIST_KEYS,
@@ -512,6 +512,34 @@ export class AgencyOnboardingService {
    * The seller on the onboarding and the owner of its tasks are two fields meaning one thing.
    * Every path that changes the first calls this, so they cannot drift.
    */
+  /**
+   * An agency was transferred from `outgoing` to `incoming`. If its open onboarding belonged to
+   * one of the outgoing sellers, it goes with the agency - see `transferredOnboardingSeller`.
+   *
+   * The system acting on a manager's approval, so no `assertCan`: the manager approved the
+   * transfer, not a reassignment screen. Never throws - by the time this runs the assignment has
+   * moved, and a failure here must not report the transfer as failed.
+   */
+  async onAgencyTransferred(agencyId: string, outgoing: string[], incoming: string, byUserId?: string | null): Promise<boolean> {
+    try {
+      const row = await this.prisma.agencyOnboardingPhase.findUnique({ where: { agencyId } });
+      const next = transferredOnboardingSeller(row, outgoing, incoming);
+      if (!next || !row) return false;
+      await this.prisma.agencyOnboardingPhase.update({ where: { agencyId }, data: { employeeId: next } });
+      const names = await this.prisma.employee.findMany({ where: { id: { in: [row.employeeId as string, next] } }, select: { id: true, name: true } });
+      const nameOf = new Map(names.map((e) => [e.id, e.name]));
+      const system: OnboardingActor = { userId: byUserId ?? '', role: 'system_admin' };
+      await this.logEvent(system, agencyId, 'assigned', 'Assigned Seller (agency transferred)',
+        nameOf.get(row.employeeId as string) ?? row.employeeId, nameOf.get(next) ?? next).catch(() => {});
+      // The open tasks go with it - the same step a hand reassignment takes.
+      await this.syncAutoTasks(agencyId);
+      return true;
+    } catch (e) {
+      this.logger.warn(`onboarding transfer(${agencyId}) failed: ${(e as Error).message}`);
+      return false;
+    }
+  }
+
   async syncAutoTasks(agencyId: string): Promise<void> {
     const row = await this.prisma.agencyOnboardingPhase.findUnique({ where: { agencyId } });
     if (!row) return;

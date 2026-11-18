@@ -180,6 +180,35 @@ export function needsAutoStart(
   return NEW_AGENCY_STAGES.includes(String(pipelineStage ?? ''));
 }
 
+/**
+ * Who an open onboarding should belong to after the agency is TRANSFERRED - or null to leave it.
+ *
+ * The question the owner left open on 2026-11-17 was whether a transfer should move the
+ * onboarding too, given that the system cannot tell a seller who was put there by hand from one
+ * filled in automatically. It does not need to. What it can tell is whether the onboarding's
+ * seller is one of the people the agency was just taken FROM:
+ *
+ *   the outgoing seller        moves to the new one, with the open tasks - the agency is no
+ *                              longer theirs, and an onboarding left with them is work nobody
+ *                              will do
+ *   anybody else               stays. A manager chose them for the onboarding specifically
+ *                              (an account manager who is not the agency's seller); a transfer
+ *                              of the agency is not a decision about them
+ *   nobody                     the existing rule fills the empty seat (`onSellersAssigned`)
+ *   a finished onboarding      is not touched
+ *
+ * Only a TRANSFER does this. A share adds a second seller and takes the agency from nobody.
+ */
+export function transferredOnboardingSeller(
+  row: { employeeId?: string | null; completedAt?: Date | string | null } | null | undefined,
+  outgoing: (string | null | undefined)[],
+  incoming: string,
+): string | null {
+  if (!row || row.completedAt || !row.employeeId) return null;
+  if (row.employeeId === incoming) return null;
+  return outgoing.includes(row.employeeId) ? incoming : null;
+}
+
 export interface AutoTaskRow {
   id: string;
   status: string;
