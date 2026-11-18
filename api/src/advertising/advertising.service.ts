@@ -1,10 +1,13 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ownsAdRequest } from './advertising-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { RequestUser } from '../common/current-user.decorator';
 
 // สายอนุมัติตาม MKTG-MEMO: submit → Marketing → Agency Support → CMO → CEO → Approved
 const CHAIN = ['marketing', 'agency_support', 'cmo', 'ceo'] as const;
+/** The name a request's files are stored under in the shared attachments store. */
+export const AD_REQUEST_ENTITY = 'advertising_request';
 const STAGE_LABEL: Record<string, string> = {
   draft: 'Draft', marketing: 'Marketing Manager review', agency_support: 'Agency Support review',
   cmo: 'CMO approval', ceo: 'CEO final approval', approved: 'Approved', rejected: 'Rejected',
@@ -44,7 +47,21 @@ export class AdvertisingService {
     const agIds = [...new Set(rows.map((r) => r.agencyId))];
     const ags = agIds.length ? await this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true, code: true } }) : [];
     const agMap = new Map(ags.map((a) => [a.id, a]));
-    return rows.map((r) => ({ ...r, agency: agMap.get(r.agencyId) ?? null, stageLabel: STAGE_LABEL[r.stage] ?? r.stage }));
+    // How many documents each request carries, for the list: a page for monitoring requests
+    // should show which ones have their quote or their proof of posting without opening each.
+    // One grouped query for the page, never one per row; a failure costs the column, not the list.
+    const counts = rows.length
+      ? await this.prisma.attachment.groupBy({
+          by: ['entityId'],
+          where: { entity: AD_REQUEST_ENTITY, entityId: { in: rows.map((r) => r.id) } },
+          _count: { _all: true },
+        }).catch(() => [])
+      : [];
+    const filesOf = new Map(counts.map((c) => [c.entityId, c._count._all]));
+    return rows.map((r) => ({
+      ...r, agency: agMap.get(r.agencyId) ?? null, stageLabel: STAGE_LABEL[r.stage] ?? r.stage,
+      fileCount: filesOf.get(r.id) ?? 0,
+    }));
   }
 
   async get(id: string) {
@@ -137,7 +154,7 @@ export class AdvertisingService {
   private async assertRequestAccess(id: string, user: RequestUser) {
     const r = await this.prisma.advertisingRequest.findUnique({ where: { id }, select: { createdById: true } });
     if (!r) throw new NotFoundException('Request not found');
-    if (r.createdById !== user.id && !this.isMgr(user)) throw new ForbiddenException('You can only manage your own request');
+    if (!ownsAdRequest(user.id, r) && !this.isMgr(user)) throw new ForbiddenException('You can only manage your own request');
   }
 
   async listEntries(user: RequestUser, id: string, kind?: string) {

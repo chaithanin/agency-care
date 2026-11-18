@@ -45,7 +45,7 @@ const prettySize = (n: number) =>
   n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 
 export default function Attachments({
-  entity, id, readOnly = false, label = 'Files', dense = false,
+  entity, id, readOnly = false, label = 'Files', dense = false, onChanged,
 }: {
   entity: AttachEntity;
   id: string;
@@ -53,6 +53,8 @@ export default function Attachments({
   readOnly?: boolean;
   label?: string;
   dense?: boolean;
+  /** Called after a file is added or removed - for a page that shows a count somewhere else. */
+  onChanged?: () => void;
 }) {
   const [rows, setRows] = useState<AttachmentRow[] | null>(null);
   const [err, setErr] = useState('');
@@ -74,7 +76,7 @@ export default function Attachments({
       const fd = new FormData();
       fd.append('file', f);
       await api.post(`/attachments/${entity}/${id}`, fd);
-      load();
+      load(); onChanged?.();
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
 
@@ -95,7 +97,7 @@ export default function Attachments({
       confirmLabel: 'Remove', destructive: true,
     });
     if (!ok) return;
-    try { await api.delete(`/attachments/file/${row.id}`); load(); }
+    try { await api.delete(`/attachments/file/${row.id}`); load(); onChanged?.(); }
     catch (e) { toast.error(errMsg(e)); }
   };
 

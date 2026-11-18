@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CampaignIcon from '@mui/icons-material/CampaignRounded';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
 import { useParams } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -51,7 +52,7 @@ interface AdContext {
   historyTotal: number;
 }
 
-interface Req { id: string; requestNo: string; agencyId: string; campaignName?: string; stage: string; stageLabel?: string; budgetRequested?: number | null; agency?: { name: string; code?: string } | null; createdAt: string; }
+interface Req { id: string; requestNo: string; agencyId: string; campaignName?: string; stage: string; stageLabel?: string; budgetRequested?: number | null; agency?: { name: string; code?: string } | null; createdAt: string; fileCount?: number; }
 
 export default function AdvertisingRequestsPage() {
   const { user } = useAuth();
@@ -106,20 +107,20 @@ export default function AdvertisingRequestsPage() {
         <Table size="small">
           <TableHead>
             <TableRow>
-              {['Request No.', 'Agency', 'Campaign', 'Budget', 'Stage', 'Date'].map((h) => <TableCell key={h}>{h}</TableCell>)}
+              {['Request No.', 'Agency', 'Campaign', 'Budget', 'Stage', 'Documents', 'Date'].map((h) => <TableCell key={h}>{h}</TableCell>)}
             </TableRow>
           </TableHead>
           <TableBody>
-            {loading && rows.length === 0 && <TableSkeleton rows={5} cols={6} />}
+            {loading && rows.length === 0 && <TableSkeleton rows={5} cols={7} />}
             {!loading && rows.length === 0 && (
-              <TableRow><TableCell colSpan={6} sx={{ p: 0 }}>
+              <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>
                 <EmptyState icon={<CampaignIcon />} title="No advertising requests yet"
                   message="Create a request when an agency needs budget or support for a campaign."
                   onCreate={() => { setEditing(null); setFormOpen(true); }} createLabel="New Request" />
               </TableCell></TableRow>
             )}
             {!loading && rows.length > 0 && shown.length === 0 && (
-              <NoMatchRow query={query} cols={6} what="request" onClear={() => setQuery('')} />
+              <NoMatchRow query={query} cols={7} what="request" onClear={() => setQuery('')} />
             )}
             {pg.pageRows.map((r) => (
               <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => openDetail(r.id)}>
@@ -128,6 +129,11 @@ export default function AdvertisingRequestsPage() {
                 <TableCell>{r.campaignName ?? '—'}</TableCell>
                 <TableCell>{fmt(r.budgetRequested)}</TableCell>
                 <TableCell><Chip size="small" color={stageColor(r.stage)} label={r.stageLabel ?? r.stage} /></TableCell>
+                <TableCell>
+                  {r.fileCount
+                    ? <Chip size="small" variant="outlined" icon={<AttachFileIcon />} label={r.fileCount} aria-label={`${r.fileCount} ${r.fileCount === 1 ? 'document' : 'documents'}`} />
+                    : <Typography variant="caption" color="text.disabled">None</Typography>}
+                </TableCell>
                 <TableCell>{fmtD(r.createdAt)}</TableCell>
               </TableRow>
             ))}
@@ -140,7 +146,7 @@ export default function AdvertisingRequestsPage() {
       {formOpen && <RequestForm initial={editing} onClose={() => setFormOpen(false)} onSaved={() => { setFormOpen(false); load(); }} />}
       {detail && <DetailDialog req={detail} isMgr={isMgr} meId={user?.id} onClose={() => setDetail(null)}
         onEdit={() => { setEditing(detail); setDetail(null); setFormOpen(true); }}
-        onChanged={() => { openDetail(detail.id); load(); }} />}
+        onChanged={() => { openDetail(detail.id); load(); }} onFilesChanged={load} />}
     </Box>
   );
 }
@@ -483,7 +489,7 @@ function LifecyclePanel({ req, onChanged }: { req: any; onChanged: () => void })
   );
 }
 
-function DetailDialog({ req, isMgr, meId, onClose, onEdit, onChanged }: { req: any; isMgr: boolean; meId?: string; onClose: () => void; onEdit: () => void; onChanged: () => void }) {
+function DetailDialog({ req, isMgr, meId, onClose, onEdit, onChanged, onFilesChanged }: { req: any; isMgr: boolean; meId?: string; onClose: () => void; onEdit: () => void; onChanged: () => void; onFilesChanged?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState('');
   const [showReject, setShowReject] = useState(false);
@@ -519,6 +525,19 @@ function DetailDialog({ req, isMgr, meId, onClose, onEdit, onChanged }: { req: a
         </Grid>
 
         {req.rejectReason && <Alert severity="error" sx={{ mt: 2 }}>Rejected: {req.rejectReason}</Alert>}
+
+        {/*
+          * Documents, at EVERY stage. They used to be reachable only from the edit form, and the
+          * edit form opens only for a draft - so the one stage at which a quote could be attached
+          * was the stage before anybody had asked for one, and "proof of posting", which the
+          * control named, could not be attached at all: a campaign is posted after approval.
+          *
+          * Whoever wrote the request and management may add and remove; the server decides, and
+          * this only saves the others a button that would be refused.
+          */}
+        <Divider sx={{ my: 2 }}><Typography variant="caption">Documents</Typography></Divider>
+        <Attachments entity="advertising_request" id={req.id} dense readOnly={!(isOwner || isMgr)}
+          label="Reference documents, quotes, artwork, proof of posting" onChanged={onFilesChanged} />
 
         <Divider sx={{ my: 2 }}><Typography variant="caption">Approval Chain</Typography></Divider>
         <Stack spacing={0.5}>
