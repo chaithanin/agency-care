@@ -14,8 +14,8 @@ import { CommissionSettingsService } from '../commission/commission-settings.ser
 import { parseDayUTC } from '../common/day-range';
 import { UnitHoldService } from '../deals/unit-hold.service';
 import {
-  AVAILABLE_STATUS, BOOKED_STATUS, UNIT_JUST_TAKEN, cancelReleaseWhere, feedStatusOf, feedUnitWrite, freeUnitWhere,
-  manualEditClearsLink, newBookingUnitRefusal,
+  AVAILABLE_STATUS, BOOKED_STATUS, STATUS_LADDER, UNIT_JUST_TAKEN, cancelReleaseWhere, feedStatusOf, feedUnitWrite,
+  freeUnitWhere, manualEditClearsLink, newBookingUnitRefusal, staleUnitEdit,
 } from '../deals/unit-link.rules';
 
 // ลำดับ workflow: reserve → booking → deposit → contract → transfer → completed
@@ -448,6 +448,18 @@ export class BookingService {
     const allow = ['building', 'floor', 'roomType', 'status', 'size', 'view', 'furniture', 'note', 'promoNote'] as const;
     const data: Record<string, unknown> = {};
     for (const k of allow) if (dto[k] !== undefined) data[k] = dto[k] === '' ? null : dto[k];
+    if ('status' in data) {
+      // Stored the way every other writer stores it. A status that differs only in case passed
+      // the booking pre-check (which normalises) and then failed its conditional write (which
+      // does not), with "taken a moment ago" for a room nobody had taken.
+      const status = feedStatusOf(data.status);
+      if (!status || !STATUS_LADDER.includes(status)) throw new BadRequestException('Status must be available, reserved, booked or sold');
+      data.status = status;
+      // The edit says which status it was changed FROM. A dialog opened before a deal took the
+      // room must not write the old status back over the hold - see `staleUnitEdit`.
+      const stale = staleUnitEdit(cur.status, dto.expectedStatus);
+      if (stale) throw new ConflictException(stale);
+    }
     for (const k of ['priceTC', 'priceFQ', 'priceTQ'] as const) if (dto[k] !== undefined) data[k] = num(dto[k]);
     if (typeof dto.isPromo === 'boolean') data.isPromo = dto.isPromo;
     // Marked available by hand = nobody has it. The status used to be written and the link left.

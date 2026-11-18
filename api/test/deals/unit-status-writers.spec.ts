@@ -2,8 +2,10 @@ import { readFileSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
 import {
   AVAILABLE_STATUS, HOLD_STATUS, SOLD_STATUS, STATUS_LADDER,
-  cancelReleaseWhere, feedLowersHeldUnit, feedStatusOf, feedUnitWrite, holderIsLive, manualEditClearsLink,
+  cancelReleaseWhere, feedLowersHeldUnit, feedStatusOf, feedUnitWrite, holderIsLive, manualEditClearsLink, staleUnitEdit,
 } from '../../src/deals/unit-link.rules';
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { unitEditPatch } from '../../../web/src/utils/unitEdit';
 import { UnitHoldService } from '../../src/deals/unit-hold.service';
 import { BookingService } from '../../src/booking/booking.service';
 import { MangoService } from '../../src/integrations/mango/mango.service';
@@ -562,5 +564,77 @@ describe('tripwire: who writes the unit table', () => {
       // feed update, feed create
       'integrations/mango/mango.service.ts': 2,
     });
+  });
+});
+
+// ─── a hand edit made in a dialog opened before somebody else moved the unit (2026-11-18 review) ─
+
+describe('editing a unit that changed while the dialog was open', () => {
+  it('a price-only save does not touch the status - the hold a deal took meanwhile stays', async () => {
+    // The dialog now sends only what changed (unitEditPatch).
+    const w = world({ units: [room({ status: 'reserved', bookingId: 'd1' })] });
+    await w.booking().updateUnit('a', { priceTC: '5,500,000' }, 'u-mgr');
+    expect(w.unit('a')).toMatchObject({ status: 'reserved', bookingId: 'd1', priceTC: 5_500_000 });
+    expect(w.audits).toHaveLength(0);
+  });
+
+  it('a status change made from a status the unit no longer has is refused, and nothing is written', async () => {
+    // Opened while available; a deal reserved it; the manager then set it to available on purpose.
+    const w = world({ units: [room({ status: 'reserved', bookingId: 'd1' })] });
+    const edit = w.booking().updateUnit('a', { status: 'available', expectedStatus: 'available', priceTC: '1' }, 'u-mgr');
+    await expect(edit).rejects.toBeInstanceOf(ConflictException);
+    await expect(w.booking().updateUnit('a', { status: 'available', expectedStatus: 'available' }, 'u-mgr'))
+      .rejects.toThrow('This unit changed while it was open - it is now reserved, not available. Close it and open it again.');
+    expect(w.unit('a')).toMatchObject({ status: 'reserved', bookingId: 'd1', priceTC: 5_000_000 });
+    expect(w.audits).toHaveLength(0);
+  });
+
+  it('when the unit is still at the status the dialog saw, the change is applied - a release included', async () => {
+    const w = world({ units: [room({ status: 'sold', bookingId: 'd1' })] });
+    await w.booking().updateUnit('a', { status: 'available', expectedStatus: 'sold' }, 'u-mgr');
+    expect(w.unit('a')).toMatchObject({ status: 'available', bookingId: null });
+  });
+
+  it('an edit that does not say what it changed from is applied as before (an older tab, the API)', async () => {
+    const w = world({ units: [room({ status: 'booked' })] });
+    await w.booking().updateUnit('a', { status: 'sold' }, 'u1');
+    expect(w.unit('a').status).toBe('sold');
+  });
+
+  it('the status is stored normalised, and an unknown one is refused', async () => {
+    const w = world({ units: [room({ status: 'booked' })] });
+    await w.booking().updateUnit('a', { status: ' Sold ' }, 'u1');
+    expect(w.unit('a').status).toBe('sold');
+    await expect(w.booking().updateUnit('a', { status: 'transferred' }, 'u1')).rejects.toThrow('Status must be available, reserved, booked or sold');
+    await expect(w.booking().updateUnit('a', { status: '' }, 'u1')).rejects.toBeInstanceOf(BadRequestException);
+    expect(w.unit('a').status).toBe('sold');
+  });
+});
+
+describe('what the edit dialog sends', () => {
+  const before = { floor: '12', status: 'available', priceTC: '5000000', note: '' };
+
+  it('only the fields that were changed', () => {
+    expect(unitEditPatch(before, { ...before, priceTC: '5500000' })).toEqual({ priceTC: '5500000' });
+    expect(unitEditPatch(before, { ...before })).toEqual({});
+  });
+
+  it('a status change carries the status it was changed from', () => {
+    expect(unitEditPatch(before, { ...before, status: 'sold', note: 'x' })).toEqual({ status: 'sold', note: 'x', expectedStatus: 'available' });
+  });
+
+  it('the dialog sends that, not the whole form', () => {
+    const page = readFileSync(join(__dirname, '../../../web/src/pages/PriceListPage.tsx'), 'utf8');
+    expect(page).toContain('const body = unitEditPatch(initialF, f);');
+    expect(page).toContain('await api.patch(`/bookings/units/${unit.id}`, body);');
+    expect(page).not.toContain('await api.patch(`/bookings/units/${unit.id}`, f);');
+  });
+
+  it('the rule: unchanged, empty or missing expectations pass; a different current status does not', () => {
+    expect(staleUnitEdit('reserved', undefined)).toBeNull();
+    expect(staleUnitEdit('reserved', '')).toBeNull();
+    expect(staleUnitEdit(' Reserved', 'reserved')).toBeNull();
+    expect(staleUnitEdit(null, 'available')).toBeNull();
+    expect(staleUnitEdit('booked', 'available')).toMatch(/now booked, not available/);
   });
 });

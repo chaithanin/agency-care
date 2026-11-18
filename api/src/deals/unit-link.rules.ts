@@ -329,6 +329,28 @@ export function manualEditClearsLink(unit: UnitState, nextStatus: unknown): bool
 }
 
 /**
+ * Why a hand edit of a unit's status must not be applied - or null when it may.
+ *
+ * The Price List edit dialog sent the WHOLE form on every save, status included, as it was when
+ * the dialog opened. A manager opened A-1204 while it was available; a deal reached Holding and
+ * reserved it; the manager changed the price and saved. "available" went back over the hold, and
+ * because a unit marked available by hand is released (`manualEditClearsLink`), the deal lost the
+ * room and the audit log recorded it as a decision.
+ *
+ * The dialog now sends the status only when it was changed, with the status it was changed FROM.
+ * If the unit is no longer at that status, somebody else moved it in between, and the person is
+ * told rather than overruled. An edit that sends no `expectedStatus` (an older tab, the API) is
+ * applied as before - this protects the screen that caused it without breaking anything else.
+ */
+export function staleUnitEdit(current: unknown, expected: unknown): string | null {
+  if (expected === undefined || expected === null || expected === '') return null;
+  const now = feedStatusOf(current) ?? AVAILABLE_STATUS;
+  const then = feedStatusOf(expected) ?? AVAILABLE_STATUS;
+  if (now === then) return null;
+  return `This unit changed while it was open - it is now ${now}, not ${then}. Close it and open it again.`;
+}
+
+/**
  * A unit nobody has, as a Prisma `where` on one unit: no holder, and available.
  *
  * The same two conditions the hold asks for before it takes a unit. A write filtered by this
