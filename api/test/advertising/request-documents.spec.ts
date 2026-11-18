@@ -256,3 +256,38 @@ describe('the Advertising Support Requests page', () => {
     expect(page).toContain('<Attachments entity="advertising_request" id={initial.id}');
   });
 });
+
+// ─── a closer is not management on a request (2026-11-18) ────────────────────
+
+describe('a closer and the files on a request', () => {
+  /**
+   * The attachments store counts a closer as management - right for visits and deals. The
+   * request services do not: a closer opening somebody else's advertising request is told it does
+   * not exist. The files answered them anyway. Now the request's own rule decides.
+   */
+  const CLOSER = { userId: 'u-clo', role: 'closer', employeeId: 'e-clo' };
+  const att = (createdById: string) => files({ requests: [{ id: 'r1', createdById }], attachments: [{ id: 'f0', entity: E, entityId: 'r1', path: 'p', name: 'quote.pdf', size: 9, uploadedById: createdById, createdAt: new Date() }] });
+
+  it('cannot read, open or attach on somebody else\'s advertising request', async () => {
+    const w = att('u-anna');
+    await expect(w.svc.list(CLOSER, E, 'r1')).rejects.toThrow('This request is not yours');
+    await expect(w.svc.download(CLOSER, 'f0')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.svc.add(CLOSER, E, 'r1', pdf())).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('can on their own', async () => {
+    await expect(att('u-clo').svc.list(CLOSER, E, 'r1')).resolves.toHaveLength(1);
+  });
+
+  it('management still can on any request', async () => {
+    for (const role of ['manager', 'super_admin', 'admin']) {
+      await expect(att('u-anna').svc.list({ userId: 'u-x', role }, E, 'r1')).resolves.toHaveLength(1);
+    }
+  });
+
+  it('control: on a visit a closer is still management - the shortcut is kept for everything else', () => {
+    const s = readFileSync(join(__dirname, '../../src/attachments/attachments.service.ts'), 'utf8');
+    expect(s).toContain('if (isAttachManager(actor.role) && !SELF_GOVERNED.includes(entity)) return;');
+    expect(s).toContain("const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request'];");
+  });
+});

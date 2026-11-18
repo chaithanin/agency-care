@@ -348,6 +348,32 @@ export function reservationMessage(lines: FreeStockLine[]): string {
   return `Not enough free stock to approve: ${short.join('; ')}`;
 }
 
+/**
+ * One lock for everything that decides how much stock is free: an approval (which promises it)
+ * and every move that takes stock out (which spends it). Held for one transaction only - a
+ * session lock through a connection pool outlives the request that took it.
+ */
+export const STOCK_PROMISE_LOCK = `SELECT pg_advisory_xact_lock(hashtext('material_request_approval'))`;
+
+/** The moves that take stock out for good, and so must leave what is promised alone. */
+export const SPENDING_MOVES: readonly string[] = ['issue', 'distribution'];
+
+/**
+ * Why taking `qty` of an item out would break a promise - or null when it would not.
+ *
+ * `held` lists the approved requests that hold this item. A request being delivered is not among
+ * them: the delivery closes it before moving any stock.
+ */
+export function promiseBreach(
+  name: string, qty: number, inStock: number, held: { requestNo: string; qty: number }[],
+): string | null {
+  const promised = held.reduce((n, h) => n + h.qty, 0);
+  const free = Math.max(0, inStock - promised);
+  if (qty <= free) return null;
+  const list = held.map((h) => h.requestNo).slice(0, 5).join(', ') + (held.length > 5 ? ` and ${held.length - 5} more` : '');
+  return `Only ${free} ${name} free - ${promised} promised to approved material requests (${list}). Deliver or cancel one of those first, or receive more stock.`;
+}
+
 /** The stages at which a request is still asking, and so is shown what is free. */
 export const ASKING_STAGES: readonly string[] = ['draft', 'pending', 'rejected'];
 

@@ -1,7 +1,7 @@
 import {
   MATERIAL_STAGES, MATERIAL_STAGE_LABEL, MAX_ITEMS, MAX_QTY, MaterialAction,
   actionRefusal, allowedActions, canFulfil, canSeeMaterialRequest, canTouchMaterialFiles, cleanFields, cleanItems,
-  ASKING_STAGES, freeStockLines, isMaterialManager, isMaterialStage, itemsSummary, materialRequestNo, promisedByItem, proofRefusal,
+  ASKING_STAGES, SPENDING_MOVES, STOCK_PROMISE_LOCK, freeStockLines, promiseBreach, isMaterialManager, isMaterialStage, itemsSummary, materialRequestNo, promisedByItem, proofRefusal,
   reservationMessage, seesAllMaterialRequests, shortageMessage, shortages, storedItems, withTrail,
 } from '../../src/material-request/material-request.rules';
 import { createdBy } from '../../src/common/created-by';
@@ -354,5 +354,34 @@ describe('an approval promises stock', () => {
 
   it('a request is shown what is free only while it is still asking', () => {
     expect(ASKING_STAGES).toEqual(['draft', 'pending', 'rejected']);
+  });
+});
+
+describe('a move that would break a promise', () => {
+  it('fits within what is free', () => {
+    expect(promiseBreach('Brochure A', 60, 310, [{ requestNo: 'MR-1', qty: 250 }])).toBeNull();
+    expect(promiseBreach('Brochure A', 5, 5, [])).toBeNull();
+  });
+
+  it('one more than free is refused, naming the requests', () => {
+    expect(promiseBreach('Brochure A', 61, 310, [{ requestNo: 'MR-1', qty: 200 }, { requestNo: 'MR-2', qty: 50 }]))
+      .toBe('Only 60 Brochure A free - 250 promised to approved material requests (MR-1, MR-2). Deliver or cancel one of those first, or receive more stock.');
+  });
+
+  it('more promised than there is: nothing free, never a negative number', () => {
+    expect(promiseBreach('Pen', 1, 3, [{ requestNo: 'MR-1', qty: 10 }])).toMatch(/^Only 0 Pen free - 10 promised/);
+  });
+
+  it('a long list is cut at five', () => {
+    const many = Array.from({ length: 7 }, (_, n) => ({ requestNo: `MR-${n}`, qty: 1 }));
+    expect(promiseBreach('Pen', 1, 7, many)).toContain('(MR-0, MR-1, MR-2, MR-3, MR-4 and 2 more)');
+  });
+
+  it('spending is an issue or a distribution - nothing else', () => {
+    expect(SPENDING_MOVES).toEqual(['issue', 'distribution']);
+  });
+
+  it('the lock is transaction-scoped - a session lock through a pool leaks', () => {
+    expect(STOCK_PROMISE_LOCK).toBe("SELECT pg_advisory_xact_lock(hashtext('material_request_approval'))");
   });
 });

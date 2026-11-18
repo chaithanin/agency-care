@@ -7,7 +7,7 @@ import { InventoryService } from '../inventory/inventory.service';
 import { SUPPORT_POSITIONS } from '../inventory/inventory.permissions';
 import { bangkokToday } from '../common/day-range';
 import {
-  ASKING_STAGES, FreeStockLine, MATERIAL_REQUEST_ENTITY, MATERIAL_STAGE_LABEL, MaterialAction, MaterialActor, RequestItem,
+  ASKING_STAGES, STOCK_PROMISE_LOCK, FreeStockLine, MATERIAL_REQUEST_ENTITY, MATERIAL_STAGE_LABEL, MaterialAction, MaterialActor, RequestItem,
   actionRefusal, allowedActions, canSeeMaterialRequest, cleanFields, cleanItems, freeStockLines, isMaterialStage,
   itemsSummary, materialRequestNo, promisedByItem, proofRefusal, reservationMessage, seesAllMaterialRequests,
   shortageMessage, shortages, storedItems, withTrail,
@@ -281,7 +281,7 @@ export class MaterialRequestService {
     // approvals must not each read "one box free" and both say yes. They take turns: the lock is
     // held for this transaction only and released when it ends, whichever way it ends.
     await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext('material_request_approval'))`);
+      await tx.$executeRawUnsafe(STOCK_PROMISE_LOCK);
       const lines = await this.freeStock(items, id, tx as unknown as StockReader);
       if (lines.some((l) => l.short)) throw new BadRequestException(reservationMessage(lines));
       const took = await tx.materialRequest.updateMany({

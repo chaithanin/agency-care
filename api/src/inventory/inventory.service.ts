@@ -10,6 +10,9 @@ import {
 } from './inventory.rules';
 
 import { OutboxService } from '../notification-outbox/outbox.service';
+// Stock promised to approved marketing material requests. Pure rules only - no service import,
+// so the material request module can depend on this one without a cycle.
+import { SPENDING_MOVES, STOCK_PROMISE_LOCK, promiseBreach, storedItems } from '../material-request/material-request.rules';
 import { crossedLow, recipients, refKey } from '../notification-outbox/emit.rules';
 
 const cuid = () => `c${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
@@ -202,6 +205,7 @@ export class InventoryService {
     tx: Prisma.TransactionClient, actor: InventoryActor, dto: PostMove,
   ): Promise<{ id: string; balanceAfter: number; delta: number }> {
     if (dto.type === 'transfer') throw new BadRequestException('Use the transfer endpoint for transfers');
+    if (SPENDING_MOVES.includes(dto.type)) await this.assertPromisesKept(tx, dto);
     const balId = await this.lockOrCreateBalance(tx, dto.itemId, dto.locationId);
     const cur = await tx.stockBalance.findUnique({ where: { id: balId }, select: { qty: true } });
     const move = resolveMove({ type: dto.type, qty: dto.qty, currentBalance: cur?.qty ?? 0 });
@@ -282,6 +286,39 @@ export class InventoryService {
       await this.mirrorPosmStock(tx, dto.itemId);
       return { transferGroupId: group, sourceBalance: outLeg.balanceAfter, destBalance: inLeg.balanceAfter };
     });
+  }
+
+  /**
+   * Stock taken out for good must not be stock an approved material request was promised.
+   *
+   * Approving a request reserves what it asks for (#356), but only material requests respected
+   * that: an issue on the Marketing Materials page or a distribution recorded straight into the
+   * log could take the promised box, and the request then failed at delivery. Every spending move
+   * now asks the same question, under the same lock the approval takes, so a promise and a spend
+   * cannot both read "one free" and both go ahead.
+   *
+   * Counted across every location, as the promise is. Receipts, returns, adjustments and
+   * transfers do not spend stock and are not asked.
+   */
+  private async assertPromisesKept(tx: Prisma.TransactionClient, dto: PostMove): Promise<void> {
+    await tx.$executeRawUnsafe(STOCK_PROMISE_LOCK);
+    // A material request's own delivery is not refused for its own promise: it closes the
+    // request (stage -> delivered) in this same transaction before any stock moves, so by the
+    // time this reads, that request holds nothing.
+    const approved = await tx.materialRequest.findMany({
+      where: { stage: 'approved' },
+      select: { requestNo: true, items: true },
+    });
+    const held = approved
+      .map((r) => ({ requestNo: r.requestNo, qty: storedItems(r.items).filter((i) => i.itemId === dto.itemId).reduce((n, i) => n + i.qty, 0) }))
+      .filter((h) => h.qty > 0);
+    if (!held.length) return;
+    const [agg, item] = await Promise.all([
+      tx.stockBalance.aggregate({ where: { itemId: dto.itemId }, _sum: { qty: true } }),
+      tx.posmItem.findUnique({ where: { id: dto.itemId }, select: { name: true } }),
+    ]);
+    const breach = promiseBreach(item?.name ?? 'of this item', Math.abs(dto.qty), agg._sum.qty ?? 0, held);
+    if (breach) throw new BadRequestException(breach);
   }
 
   // ── helpers ──────────────────────────────────────────────────

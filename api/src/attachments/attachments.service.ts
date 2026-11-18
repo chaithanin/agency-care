@@ -15,6 +15,11 @@ import { ownsAdRequest } from '../advertising/advertising-access';
 // Who may see a marketing material request - the request's own rule, asked rather than copied.
 import { canTouchMaterialFiles } from '../material-request/material-request.rules';
 
+/** Record kinds whose own service decides who counts as management; see `assertRecordAccess`. */
+const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request'];
+/** Management for those kinds - the same three roles AdvertisingService and the material request rules use. */
+const REQUEST_MANAGERS: readonly string[] = ['manager', 'super_admin', 'admin'];
+
 export interface AttachmentRow {
   id: string;
   entity: string;
@@ -50,7 +55,12 @@ export class AttachmentsService {
   private async assertRecordAccess(
     actor: AttachActor, entity: Attachable, entityId: string, mode: 'read' | 'write',
   ) {
-    if (isAttachManager(actor.role)) return;
+    // The shortcut counts a CLOSER as management, which is right for visits and deals. The two
+    // request kinds have their own idea of management - manager, super_admin, admin - and their
+    // own rule for everybody else, so for them the shortcut is skipped and the rule below decides.
+    // Before this a closer could read and attach files on any advertising or material request,
+    // while the request itself answered them "not found".
+    if (isAttachManager(actor.role) && !SELF_GOVERNED.includes(entity)) return;
     // Every rule below compares the actor against an owner column, and several of those columns are
     // nullable. Without an id of their own there is nothing to compare, so they reach nothing.
     if (!actor.userId) throw new ForbiddenException('Sign in again to work with files');
@@ -136,6 +146,7 @@ export class AttachmentsService {
         where: { id: entityId }, select: { createdById: true },
       });
       if (!request) throw new NotFoundException('Request not found');
+      if (REQUEST_MANAGERS.includes(actor.role ?? '')) return;
       // Whoever wrote the request, at every stage: the quote goes on while it is a draft and the
       // proof of posting after it is approved. Managers are already through above.
       if (ownsAdRequest(actor.userId, request)) return;
