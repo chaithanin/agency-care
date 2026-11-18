@@ -162,6 +162,24 @@ export function linesToItems(lines: FormLine[]): { itemId: string; qty: number }
   return lines.filter((l) => l.itemId).map((l) => ({ itemId: l.itemId, qty: Number(l.qty) }));
 }
 
+/** "Brochure A (BRO-A) · 50 pcs free, 250 promised" - what the item picker shows. */
+export function itemOptionLabel(it: { name: string; code?: string | null; unit?: string | null; stockQty: number; promisedQty?: number; freeQty?: number }): string {
+  const free = it.freeQty ?? it.stockQty;
+  const unit = it.unit ? ` ${it.unit}` : '';
+  const promised = it.promisedQty ? `, ${it.promisedQty} promised` : '';
+  return `${it.name}${it.code ? ` (${it.code})` : ''} · ${free}${unit} free${promised}`;
+}
+
+/**
+ * Why Approve cannot be pressed yet - or '' when it can. The server refuses the same thing; this
+ * says it before the click, and says what would change it.
+ */
+export function approvalProblem(availability: { short: boolean }[] | null | undefined): string {
+  const short = (availability ?? []).filter((l) => l.short).length;
+  if (!short) return '';
+  return `Not enough free stock for ${short} ${short === 1 ? 'item' : 'items'}. Receive stock, lower the quantity, or deliver or cancel another approved request first.`;
+}
+
 /** Why Deliver cannot be pressed yet - or '' when it can. Mirrors the server's three checks. */
 export function deliverProblem(s: { locationId: string; fileCount: number; short: number; checking: boolean }): string {
   if (s.fileCount < 1) return 'Attach the delivery proof to the request first - a signed note or a photo.';

@@ -14,7 +14,7 @@ import {
   materialRequestsApi, type MaterialOptions, type MaterialRequest, type StockCheck,
 } from '../api/materialRequests';
 import {
-  deliverProblem, linesToItems, materialFormProblem, materialStageTone, pathForRequest, pathForTab,
+  approvalProblem, deliverProblem, itemOptionLabel, linesToItems, materialFormProblem, materialStageTone, pathForRequest, pathForTab,
   type FormLine, type MaterialListRow,
 } from '../utils/agencyRequests';
 import { statusColor } from '../utils/status';
@@ -216,7 +216,7 @@ function MaterialRequestForm({ initial, options, onClose, onSaved }: {
                   {/* An item that has since left the media list still has to be shown on the request that names it. */}
                   {l.itemId && !chosen && <MenuItem value={l.itemId}>{initial?.items.find((x) => x.itemId === l.itemId)?.name ?? 'Item no longer on the list'}</MenuItem>}
                   {items.map((it) => (
-                    <MenuItem key={it.id} value={it.id}>{it.name} ({it.code}) · {it.stockQty} {it.unit} in stock</MenuItem>
+                    <MenuItem key={it.id} value={it.id}>{itemOptionLabel(it)}</MenuItem>
                   ))}
                 </TextField>
                 <TextField size="small" label="Qty" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value.replace(/[^\d]/g, '') })}
@@ -276,6 +276,10 @@ function MaterialRequestDetail({ req, options, onClose, onEdit, onChanged }: {
     if (ok) act(() => materialRequestsApi.cancel(req.id));
   };
 
+  // What each line could be given today, while the request is still asking (null once approved).
+  const freeOf = new Map((req.availability ?? []).map((l) => [l.itemId, l]));
+  const cannotApprove = req.can.approve ? approvalProblem(req.availability) : '';
+
   const Field = ({ label, value, wide }: { label: string; value: React.ReactNode; wide?: boolean }) => (
     <Grid item xs={wide ? 12 : 6}>
       <Typography variant="caption" color="text.secondary">{label}</Typography>
@@ -301,17 +305,31 @@ function MaterialRequestDetail({ req, options, onClose, onEdit, onChanged }: {
 
         <Divider sx={{ my: 2 }}><Typography variant="caption">Items</Typography></Divider>
         <Table size="small">
-          <TableHead><TableRow><TableCell>Item</TableCell><TableCell>Code</TableCell><TableCell align="right">Quantity</TableCell></TableRow></TableHead>
+          <TableHead>
+            <TableRow>
+              <TableCell>Item</TableCell><TableCell>Code</TableCell><TableCell align="right">Quantity</TableCell>
+              {freeOf.size > 0 && <TableCell align="right">Free stock</TableCell>}
+            </TableRow>
+          </TableHead>
           <TableBody>
-            {req.items.map((i) => (
-              <TableRow key={i.itemId}>
-                <TableCell>{i.name}</TableCell>
-                <TableCell>{i.code ?? '—'}</TableCell>
-                <TableCell align="right">{i.qty} {i.unit ?? ''}</TableCell>
-              </TableRow>
-            ))}
+            {req.items.map((i) => {
+              const f = freeOf.get(i.itemId);
+              return (
+                <TableRow key={i.itemId}>
+                  <TableCell>{i.name}</TableCell>
+                  <TableCell>{i.code ?? '—'}</TableCell>
+                  <TableCell align="right">{i.qty} {i.unit ?? ''}</TableCell>
+                  {freeOf.size > 0 && (
+                    <TableCell align="right" sx={f?.short ? { color: 'error.main', fontWeight: 700 } : undefined}>
+                      {f ? `${f.free}${f.promised ? ` (${f.promised} promised)` : ''}${f.short ? ' - not enough' : ''}` : '—'}
+                    </TableCell>
+                  )}
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
+        {cannotApprove && <Alert severity="warning" sx={{ mt: 1.5 }}>{cannotApprove}</Alert>}
 
         {req.stage === 'delivered' && (
           <Alert severity="success" sx={{ mt: 2 }}>
@@ -351,7 +369,7 @@ function MaterialRequestDetail({ req, options, onClose, onEdit, onChanged }: {
         {req.can.edit && <Button disabled={busy} onClick={onEdit}>Edit</Button>}
         {req.can.submit && <Button variant="contained" disabled={busy} onClick={() => act(() => materialRequestsApi.submit(req.id))}>Submit for approval</Button>}
         {req.can.reject && <Button color="error" disabled={busy} onClick={() => setShowReject((v) => !v)}>Reject</Button>}
-        {req.can.approve && <Button variant="contained" color="success" disabled={busy} onClick={() => act(() => materialRequestsApi.approve(req.id))}>Approve</Button>}
+        {req.can.approve && <Button variant="contained" color="success" disabled={busy || !!cannotApprove} onClick={() => act(() => materialRequestsApi.approve(req.id))}>Approve</Button>}
         {req.can.deliver && <Button variant="contained" disabled={busy} onClick={() => setDelivering(true)}>Mark delivered</Button>}
       </DialogActions>
 

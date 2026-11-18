@@ -71,6 +71,7 @@ function world(opts: {
     distributions: [] as Row[],
   };
   const notes: Row[] = [];
+  const raw: string[] = [];
   const outsideTx: string[] = [];
   let files = opts.files ?? 1;
   let inTx = false;
@@ -118,7 +119,7 @@ function world(opts: {
       count: async () => files,
       groupBy: async ({ where }: { where: Row }) => where.entityId.in.filter(() => files > 0).map((id: string) => ({ entityId: id, _count: { _all: files } })),
     },
-    $executeRawUnsafe: async () => 1,
+    $executeRawUnsafe: async (sql: string) => { raw.push(`${viaTx ? 'tx' : 'outer'}: ${sql}`); return 1; },
   });
   const prisma = client(false);
   prisma.$transaction = async (fn: (tx: Row) => Promise<unknown>) => {
@@ -145,7 +146,7 @@ function world(opts: {
   const inventory = new InventoryService(prisma as never, outbox as never);
   const svc = new MaterialRequestService(prisma as never, notify as never, inventory);
   return {
-    svc, inventory, t, notes, outsideTx, prisma,
+    svc, inventory, t, notes, outsideTx, prisma, raw,
     setFiles: (n: number) => { files = n; },
     request: (id: string) => t.requests.find((r) => r.id === id)!,
     balance: (itemId: string, locationId = 'loc-main') => t.balances.find((b) => b.itemId === itemId && b.locationId === locationId)?.qty,
@@ -594,5 +595,109 @@ describe('wiring', () => {
     expect(p).toContain('CREATE TABLE IF NOT EXISTS "material_requests"');
     const body = p.slice(p.indexOf('private async ensureMaterialRequests()'));
     expect(body.slice(0, body.indexOf('Material request tables ready'))).not.toMatch(/DROP |ALTER |DELETE |UPDATE /);
+  });
+});
+
+// ─── an approval reserves stock (2026-11-18) ──────────────────────────────────
+
+describe('approving reserves the stock', () => {
+  // 300 Brochure A in the main warehouse and 10 in the showroom: 310 in all. 50 Tote bags.
+  const other = (id: string, stage: string, qty: number) => stored({ id, requestNo: `MR-${id}`, stage, items: [{ itemId: 'i1', code: 'BRO-A', name: 'Brochure A', unit: 'pcs', qty }] });
+  const asking = (qty: number) => stored({ id: 'r1', stage: 'pending', items: [{ itemId: 'i1', code: 'BRO-A', name: 'Brochure A', unit: 'pcs', qty }] });
+
+  it('a request is approved when what it asks for is free', async () => {
+    const w = world({ requests: [asking(100), other('r2', 'approved', 200)] });
+    await expect(w.svc.approve(MGR, 'r1')).resolves.toMatchObject({ stage: 'approved' });
+  });
+
+  it('the last box cannot be promised twice', async () => {
+    // 310 in stock, 250 already promised: 60 free. A request for 100 is refused, with the numbers.
+    const w = world({ requests: [asking(100), other('r2', 'approved', 250)] });
+    await expect(w.svc.approve(MGR, 'r1')).rejects.toThrow(
+      'Not enough free stock to approve: Brochure A - 100 asked, 60 free (310 in stock, 250 promised to other approved requests)',
+    );
+    expect(w.request('r1').stage).toBe('pending');
+    expect(w.request('r1').approvals).toEqual([]);
+    expect(w.notes).toHaveLength(0);
+  });
+
+  it('exactly what is free can be approved, and one more cannot', async () => {
+    await expect(world({ requests: [asking(60), other('r2', 'approved', 250)] }).svc.approve(MGR, 'r1')).resolves.toMatchObject({ stage: 'approved' });
+    await expect(world({ requests: [asking(61), other('r2', 'approved', 250)] }).svc.approve(MGR, 'r1')).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('it is counted across every location - the location is only chosen at delivery', async () => {
+    // 301 is more than the main warehouse holds and less than the two together.
+    await expect(world({ requests: [asking(301)] }).svc.approve(MGR, 'r1')).resolves.toMatchObject({ stage: 'approved' });
+    await expect(world({ requests: [asking(311)] }).svc.approve(MGR, 'r1')).rejects.toThrow(/311 asked, 310 free \(310 in stock\)/);
+  });
+
+  it('only APPROVED requests hold stock - not drafts, waiting ones, rejected, cancelled or delivered', async () => {
+    for (const stage of ['draft', 'pending', 'rejected', 'cancelled', 'delivered']) {
+      const w = world({ requests: [asking(100), other('r2', stage, 300)] });
+      await expect(w.svc.approve(MGR, 'r1')).resolves.toMatchObject({ stage: 'approved' });
+    }
+  });
+
+  it('cancelling an approved request gives back what it held', async () => {
+    const w = world({ requests: [asking(100), other('r2', 'approved', 250)] });
+    await expect(w.svc.approve(MGR, 'r1')).rejects.toBeInstanceOf(BadRequestException);
+    await w.svc.cancel(MGR, 'r2');
+    await expect(w.svc.approve(MGR, 'r1')).resolves.toMatchObject({ stage: 'approved' });
+  });
+
+  it('delivering turns the promise into the deduction - the stock is not counted out twice', async () => {
+    // r2 holds 250 of 310. Delivered: 60 on hand, nothing promised. A request for 60 fits; 61 does not.
+    const w = world({ requests: [asking(60), other('r2', 'approved', 250)] });
+    await w.svc.deliver(MGR, 'r2', { locationId: 'loc-main' });
+    expect(w.balance('i1')).toBe(50);
+    await expect(w.svc.approve(MGR, 'r1')).resolves.toMatchObject({ stage: 'approved' });
+    const tight = world({ requests: [asking(61), other('r2', 'approved', 250)] });
+    await tight.svc.deliver(MGR, 'r2', { locationId: 'loc-main' });
+    await expect(tight.svc.approve(MGR, 'r1')).rejects.toThrow(/61 asked, 60 free \(60 in stock\)/);
+  });
+
+  it('two approvals take turns: the check and the write share one transaction, behind a lock', async () => {
+    const w = world({ requests: [asking(100)] });
+    await w.svc.approve(MGR, 'r1');
+    expect(w.raw).toEqual(["tx: SELECT pg_advisory_xact_lock(hashtext('material_request_approval'))"]);
+    expect(w.outsideTx).toEqual([]);
+  });
+
+  it('the second of two managers approving the SAME request is told it changed, as before', async () => {
+    // 200 of 310. By the time the second manager holds the lock the request is already approved,
+    // and if it counted its own promise it would see 110 free and say "not enough stock" - a wrong
+    // reason, sending somebody to the storeroom. It is left out of its own sum, so the answer is
+    // the true one: it changed.
+    const w = world({ requests: [asking(200)], beforeTransaction: ({ requests }) => { requests[0].stage = 'approved'; } });
+    const second = w.svc.approve(MGR, 'r1');
+    await expect(second).rejects.toBeInstanceOf(ConflictException);
+    await expect(second).rejects.toThrow('This request was changed a moment ago - reload it');
+  });
+
+  it('a request that is still asking is shown what each line could be given', async () => {
+    const w = world({ requests: [asking(100), other('r2', 'approved', 250)] });
+    expect((await w.svc.get(MGR, 'r1')).availability).toEqual([
+      { itemId: 'i1', name: 'Brochure A', unit: 'pcs', asked: 100, inStock: 310, promised: 250, free: 60, short: true },
+    ]);
+  });
+
+  it('an approved request is not shown it - its own promise would read as a shortage', async () => {
+    const w = world({ requests: [other('r2', 'approved', 250)] });
+    expect((await w.svc.get(MGR, 'r2')).availability).toBeNull();
+  });
+
+  it('its own promise is never counted against itself', async () => {
+    // Were it counted, a request for 200 of 310 would see 110 free the moment it was approved.
+    const w = world({ requests: [asking(200)] });
+    expect((await w.svc.get(MGR, 'r1')).availability![0]).toMatchObject({ promised: 0, free: 310, short: false });
+  });
+
+  it('the form shows what can still be asked for, not what is on the shelf', async () => {
+    const w = world({ requests: [other('r2', 'approved', 250), other('r3', 'pending', 40)] });
+    const brochure = (await w.svc.options(ANNA)).items.find((i) => i.id === 'i1')!;
+    expect(brochure).toMatchObject({ stockQty: 300, promisedQty: 250, freeQty: 50 });
+    const bag = (await w.svc.options(ANNA)).items.find((i) => i.id === 'i2')!;
+    expect(bag).toMatchObject({ stockQty: 50, promisedQty: 0, freeQty: 50 });
   });
 });
