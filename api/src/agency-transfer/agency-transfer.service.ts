@@ -5,6 +5,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
+import { ADMIN_ROLES, can } from '../common/role-access';
 
 /**
  * ขอโอน/ดึง agency จากคนอื่น (Pull Agency) — Sales ขอ, Manager อนุมัติ
@@ -22,9 +23,15 @@ export class AgencyTransferService {
     @Optional() private onboarding?: AgencyOnboardingService,
   ) {}
 
+  /**
+   * Management, by the one rule the whole server uses (common/role-access.ts): EITHER the
+   * permanent role or the role switched to grants it. That is deliberate, not a leftover - the
+   * switcher only accepts a role the account holds, so a salesperson who also holds manager may
+   * approve a transfer, and an admin viewing as sales still may too. It used to be a local copy
+   * of that rule; the copy agreed, but a copy is how two rules start to disagree.
+   */
   private isManager(user: RequestUser) {
-    const roles = ['manager', 'super_admin', 'admin'];
-    return roles.includes(user.role) || roles.includes(user.activeRole);
+    return can(user, ADMIN_ROLES);
   }
 
   private async myEmployeeId(user: RequestUser): Promise<string | null> {
