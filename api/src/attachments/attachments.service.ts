@@ -10,6 +10,8 @@ import {
 // One rule for who may read a visit plan, shared with VisitService.getPlan — see visit-access.ts
 // for why the two must not hold separate copies of it.
 import { planAccess } from '../visit/visit-access';
+// One rule for whose an advertising request is, shared with AdvertisingService.
+import { ownsAdRequest } from '../advertising/advertising-access';
 
 export interface AttachmentRow {
   id: string;
@@ -126,6 +128,16 @@ export class AttachmentsService {
         && [booking.saleId, booking.closerId, booking.createdById].includes(actor.userId);
       if (!mine) throw new ForbiddenException('This booking is not yours');
       return;
+    }
+    if (entity === 'advertising_request') {
+      const request = await this.db.advertisingRequest.findUnique({
+        where: { id: entityId }, select: { createdById: true },
+      });
+      if (!request) throw new NotFoundException('Request not found');
+      // Whoever wrote the request, at every stage: the quote goes on while it is a draft and the
+      // proof of posting after it is approved. Managers are already through above.
+      if (ownsAdRequest(actor.userId, request)) return;
+      throw new ForbiddenException('This request is not yours');
     }
     // agency_promotion, promotion_template and notification_template are management records: they
     // belong to nobody in particular, so there is no owner rule to fall back on.
