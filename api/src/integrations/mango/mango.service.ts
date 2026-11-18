@@ -4,6 +4,7 @@ import { MERGED_STAGE } from '../../common/report-status-stage';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { MangoClient } from './mango.client';
 import { UnitHoldService } from '../../deals/unit-hold.service';
+import { feedStatusOf, feedUnitWrite } from '../../deals/unit-link.rules';
 
 /**
  * Mango ERP → Agency Care sync (PREPARED, not connected).
@@ -138,7 +139,7 @@ export class MangoService {
 
   // ── Units / Price List — the realtime inventory feed (#3) ────────────────────
   async upsertUnits(rows: Record<string, unknown>[]) {
-    let created = 0, updated = 0, priceChanges = 0, skipped = 0;
+    let created = 0, updated = 0, priceChanges = 0, skipped = 0, statusKept = 0;
     for (const r of rows ?? []) {
       const externalId = this.str(r.externalId);
       const project = this.str(r.project ?? r.projectName) ?? '';
@@ -146,7 +147,6 @@ export class MangoService {
       if (!externalId && (!project || !room)) { skipped++; continue; }
       const data = {
         building: this.str(r.building), floor: this.str(r.floor), roomType: this.str(r.roomType),
-        status: (this.str(r.status) ?? 'available').toLowerCase(),
         size: this.str(r.size), view: this.str(r.view),
         priceTC: this.num(r.priceTC), priceFQ: this.num(r.priceFQ), priceTQ: this.num(r.priceTQ),
         furniture: this.str(r.furniture), note: this.str(r.note),
@@ -157,9 +157,15 @@ export class MangoService {
       const ex = externalId
         ? await this.prisma.unit.findFirst({ where: { externalId } })
         : (project && room ? await this.prisma.unit.findUnique({ where: { project_room: { project, room } } }).catch(() => null) : null);
+      // A row that carries no status says nothing about it - a price update must not put a sold
+      // room back on the list. And the ERP does not know which rooms a deal here is holding.
+      // See `feedUnitWrite`.
+      const incoming = feedStatusOf(r.status);
       if (ex) {
         const priceChanged = ex.priceTC !== data.priceTC || ex.priceFQ !== data.priceFQ || ex.priceTQ !== data.priceTQ;
-        await this.prisma.unit.update({ where: { id: ex.id }, data: { ...data, ...(externalId ? { externalId } : {}) } });
+        const write = this.unitHold ? await this.unitHold.feedWrite(ex, incoming) : feedUnitWrite(ex, incoming, true);
+        if (write.kept) statusKept++;
+        await this.prisma.unit.update({ where: { id: ex.id }, data: { ...data, ...write.data, ...(externalId ? { externalId } : {}) } });
         if (priceChanged) {
           await this.prisma.unitPriceHistory.create({ data: { unitId: ex.id, priceTC: data.priceTC, priceFQ: data.priceFQ, priceTQ: data.priceTQ, source: 'mango' } }).catch(() => {});
           priceChanges++;
@@ -167,13 +173,13 @@ export class MangoService {
         updated++;
       } else {
         if (!project || !room) { skipped++; continue; } // ต้องมี natural key ตอนสร้างใหม่
-        const u = await this.prisma.unit.create({ data: { project, room, externalId, ...data } });
+        const u = await this.prisma.unit.create({ data: { project, room, externalId, ...data, ...feedUnitWrite(null, incoming, true).data } });
         await this.prisma.unitPriceHistory.create({ data: { unitId: u.id, priceTC: data.priceTC, priceFQ: data.priceFQ, priceTQ: data.priceTQ, source: 'mango' } }).catch(() => {});
         created++;
       }
     }
     this.realtime.emitChange('units');
-    return { created, updated, priceChanges, skipped };
+    return { created, updated, priceChanges, skipped, statusKept };
   }
 
   // ── Projects ─────────────────────────────────────────────────────────────────

@@ -23,6 +23,7 @@ import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import { statusColor, statusLabel } from '../utils/status';
+import { importKeptNote } from '../utils/unitNotes';
 import { formatDate, formatDateTime, formatMoney } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
@@ -580,9 +581,10 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
     if (!rows.length) return;
     setBusy(true); setResult('');
     try {
-      const r = await api.post<{ created: number; updated: number; priceChanges: number }>('/bookings/units/import', { rows });
-      setResult(`✅ Created ${r.data.created}, updated ${r.data.updated}, price changes recorded ${r.data.priceChanges}.`);
-      setTimeout(onDone, 1200);
+      const r = await api.post<{ created: number; updated: number; priceChanges: number; statusKept?: number }>('/bookings/units/import', { rows });
+      setResult(`✅ Created ${r.data.created}, updated ${r.data.updated}, price changes recorded ${r.data.priceChanges}.${importKeptNote(r.data.statusKept)}`);
+      // Long enough to read the line about units that kept their status, when there is one.
+      setTimeout(onDone, r.data.statusKept ? 6000 : 1200);
     } catch (e) { setResult('❌ ' + errMsg(e)); } finally { setBusy(false); }
   };
 

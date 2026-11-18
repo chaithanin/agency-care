@@ -199,3 +199,128 @@ export function holdPlan(
 export function pickableUnitWhere(project: string, dealId: string) {
   return { project, OR: [{ status: AVAILABLE_STATUS }, { bookingId: dealId }] };
 }
+
+// ─── everything else that writes a unit's status ──────────────────────────────
+//
+// The hold above is one writer of `Unit.status`. There are four more, and none of them knew a
+// deal could be holding the room: the Mango unit feed, the pasted price-list sheet, the Price
+// List edit dialog, and Cancel on the Bookings page. Their rules are here, next to the hold's,
+// so the next writer is written against all of them.
+
+/** A unit that was sold. Nothing automatic may undo it. */
+export const SOLD_STATUS = 'sold';
+
+/**
+ * Weakest to strongest. Something that does not know who holds a unit - a feed, a pasted sheet -
+ * may move a held unit UP this ladder and never down it.
+ */
+export const STATUS_LADDER = [AVAILABLE_STATUS, HOLD_STATUS, 'booked', SOLD_STATUS];
+
+const rung = (status: unknown) => STATUS_LADDER.indexOf(String(status ?? '').trim().toLowerCase());
+
+/** A feed's status cell as the rules want it: trimmed, lower-cased, null when it says nothing. */
+export function feedStatusOf(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  return String(v).trim().toLowerCase() || null;
+}
+
+/**
+ * Would this feed row take a unit that a deal holds DOWN the ladder?
+ *
+ * The one case in which the holder has to be looked up, so it is asked first: nearly every row
+ * of a feed is a unit nobody holds, or says what the unit already is.
+ *
+ * A status that is not on the ladder is neither refused nor protected. A feed may know a word
+ * this system does not ("transferred"), and guessing where it ranks would be inventing a rule.
+ */
+export function feedLowersHeldUnit(unit: UnitState | null | undefined, incoming: string | null): boolean {
+  if (!unit?.bookingId || incoming === null) return false;
+  const from = rung(unit.status);
+  const to = rung(incoming);
+  return from >= 0 && to >= 0 && to < from;
+}
+
+export interface HolderState {
+  status: string;
+  deletedAt?: Date | null;
+  isLost?: boolean | null;
+}
+
+/**
+ * Is the deal a unit points at still a reason to keep the unit?
+ *
+ * A deleted deal, a cancelled one and one at a lost stage hold nothing. Cancel deliberately
+ * leaves a SOLD unit pointing at its deal (`cancelReleaseWhere`), and deleting a deal leaves a
+ * booked one. Without this those units could never be put back by the sheet that says they are
+ * free again.
+ */
+export function holderIsLive(holder: HolderState | null | undefined): boolean {
+  if (!holder || holder.deletedAt || holder.isLost) return false;
+  return holder.status !== 'cancelled';
+}
+
+export interface FeedUnitWrite {
+  /**
+   * What to merge into the unit update. No `status` = leave the status as it is. `bookingId:
+   * null` = the unit pointed at a deal that holds nothing, and the link goes with the status.
+   */
+  data: { status?: string; bookingId?: null };
+  /** The feed asked to lower a unit a live deal holds, and was not allowed to. Counted and shown. */
+  kept: boolean;
+}
+
+/**
+ * What a unit feed may write to one unit's status.
+ *
+ * Both feeds used to write `status: row.status ?? 'available'` over every unit they matched. A
+ * feed does not know about this system's holds, so:
+ *
+ *     a row with no status       reset a sold or booked room to available
+ *     a deal holding A-1204      had it put back on the available list by the next sync, with
+ *                                `bookingId` still pointing at the deal - shown as free on the
+ *                                Price List, refused to every other deal, and never released,
+ *                                because a release only takes back what is still `reserved`
+ *
+ *   new unit                     what the feed says, else available
+ *   the feed says nothing        the status is left alone
+ *   nobody holds the unit        what the feed says - it is the source for those
+ *   a live deal holds it         up the ladder only; a step down is refused and counted
+ *   the deal holds nothing now   what the feed says, and the dead link is cleared with it
+ */
+export function feedUnitWrite(
+  unit: UnitState | null | undefined,
+  incoming: string | null,
+  holderLive: boolean,
+): FeedUnitWrite {
+  if (!unit) return { data: { status: incoming ?? AVAILABLE_STATUS }, kept: false };
+  if (incoming === null) return { data: {}, kept: false };
+  if (!feedLowersHeldUnit(unit, incoming)) return { data: { status: incoming }, kept: false };
+  if (holderLive) return { data: {}, kept: true };
+  return { data: { status: incoming, bookingId: null }, kept: false };
+}
+
+/**
+ * The units a cancelled booking gives back, as a Prisma `where`.
+ *
+ * It used to be every unit pointing at the booking. A deal that had been through Convert to Sold
+ * has a `sold` unit, and one click on Cancel - a dialog with a reason field and nothing else -
+ * put a sold room back on the available list.
+ *
+ * A sold unit stays sold and stays pointing at the deal. Putting it back is a decision about the
+ * room, and it is made on the room: the Price List edit, by a manager (`manualEditClearsLink`).
+ */
+export function cancelReleaseWhere(dealId: string) {
+  return { bookingId: dealId, status: { not: SOLD_STATUS } };
+}
+
+/**
+ * A unit somebody marks available BY HAND has no holder.
+ *
+ * The edit used to write the status and leave `bookingId` behind: a room shown as available that
+ * no deal could take ("already held by another deal") and no release would ever clear. A person
+ * with the right to edit the price list saying "this room is free" is the one statement about a
+ * unit this system should take at its word.
+ */
+export function manualEditClearsLink(unit: UnitState, nextStatus: unknown): boolean {
+  return !!unit.bookingId && feedStatusOf(nextStatus) === AVAILABLE_STATUS;
+}
