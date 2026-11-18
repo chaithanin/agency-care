@@ -280,7 +280,12 @@ export class AttachmentsService {
     const row = await this.db.attachment.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('File not found');
     await this.assertRecordAccess(actor, row.entity as Attachable, row.entityId, 'write');
-    const err = deleteError(actor, row.uploadedById);
+    // On the two request kinds a closer is not management - not for reading (#359), and not for
+    // removing somebody else's file either: a closer who wrote a request could delete the signed
+    // delivery note Agency Support attached to it.
+    const err = SELF_GOVERNED.includes(row.entity)
+      ? deleteError(actor, row.uploadedById, (role) => REQUEST_MANAGERS.includes(role ?? ''))
+      : deleteError(actor, row.uploadedById);
     if (err) throw new ForbiddenException(err);
     // The row goes; the stored object is left in place. A file is evidence, and an accidental click
     // should not destroy it — storage is cleaned up separately if it ever needs to be.

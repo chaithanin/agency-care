@@ -849,3 +849,22 @@ describe('stock at an archived location', () => {
     expect((await w.svc.get(MGR, 'r1')).availability![0]).toMatchObject({ inStock: 300 });
   });
 });
+
+describe('the actor is the more privileged of the two roles (review of 2026-11-18, finding 4)', () => {
+  it('a salesperson who holds manager and has switched to it may approve', async () => {
+    const w = world({ requests: [stored({ stage: 'pending' })] });
+    const actor = await w.svc.actorOf({ id: 'u-x', role: 'sales', activeRole: 'manager', name: 'X' });
+    expect(actor.role).toBe('manager');
+    await expect(w.svc.approve(actor, 'r1')).resolves.toMatchObject({ stage: 'approved' });
+  });
+
+  it('an admin viewing as sales is still an admin', async () => {
+    const w = world();
+    expect((await w.svc.actorOf({ id: 'u-a', role: 'admin', activeRole: 'sales' })).role).toBe('admin');
+  });
+
+  it('by both roles a salesperson is a salesperson', async () => {
+    const w = world();
+    expect((await w.svc.actorOf({ id: 'u-s', role: 'sales', activeRole: 'sales' })).role).toBe('sales');
+  });
+});

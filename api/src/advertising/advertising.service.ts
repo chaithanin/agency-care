@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ownsAdRequest } from './advertising-access';
+import { ADMIN_ROLES, can } from '../common/role-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { RequestUser } from '../common/current-user.decorator';
@@ -18,8 +19,14 @@ const STAGE_LABEL: Record<string, string> = {
 export class AdvertisingService {
   constructor(private prisma: PrismaService, private notify: NotificationService) {}
 
+  /**
+   * Management by the one rule the server uses (common/role-access.ts): EITHER role grants it.
+   * This read `u.role ?? u.activeRole`, which is the permanent role alone whenever there is one -
+   * so a salesperson who also holds manager, switched to it, was shown Approve by the page (which
+   * asks both) and refused it here, and saw only their own requests.
+   */
   private isMgr(u: RequestUser) {
-    return ['manager', 'super_admin', 'admin'].includes(u.role ?? u.activeRole ?? '');
+    return can(u, ADMIN_ROLES);
   }
 
   private async nextNo() {
