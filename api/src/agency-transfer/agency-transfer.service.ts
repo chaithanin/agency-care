@@ -107,8 +107,13 @@ export class AgencyTransferService {
     if (!req) throw new NotFoundException('Request not found');
     if (req.status !== 'pending') throw new BadRequestException('This request is already decided');
 
+    // Who the agency is being taken FROM: every seller active on it until now. Read inside the
+    // transaction that ends their assignments, so it is exactly the set that was ended.
+    let outgoing: string[] = [];
     await this.prisma.$transaction(async (tx) => {
       if (req.kind === 'transfer') {
+        const active = await tx.agencyAssignment.findMany({ where: { agencyId: req.agencyId, isActive: true }, select: { employeeId: true } });
+        outgoing = active.map((a) => a.employeeId).filter((e) => e !== req.toEmployeeId);
         // ย้ายขาด: ปิดของเจ้าของเดิมทั้งหมด แล้ว assign คนใหม่
         await tx.agencyAssignment.updateMany({ where: { agencyId: req.agencyId, isActive: true }, data: { isActive: false } });
       }
@@ -121,8 +126,12 @@ export class AgencyTransferService {
         where: { id }, data: { status: 'approved', decidedById: user.id, decidedAt: new Date(), decisionNote: note ?? null },
       });
     });
-    // An open onboarding with nobody on it gets the new seller. One that already has somebody is
-    // left as it is - that rule is `autoStart`'s, and a transfer does not override it.
+    // An open onboarding that belonged to the outgoing seller goes with the agency; one somebody
+    // else was put on by hand stays (onboarding-auto.rules.ts, `transferredOnboardingSeller`).
+    // Then the ordinary rule: an open onboarding with nobody on it gets the new seller.
+    if (req.kind === 'transfer' && outgoing.length) {
+      await this.onboarding?.onAgencyTransferred(req.agencyId, outgoing, req.toEmployeeId, user.id);
+    }
     await this.onboarding?.onSellersAssigned([req.agencyId], user.id);
     await this.audit.log(user.id, 'update', 'agency_transfer', id, { decision: 'approved', kind: req.kind }).catch(() => {});
     this.realtime.emitChange('agency-transfers', { id });
