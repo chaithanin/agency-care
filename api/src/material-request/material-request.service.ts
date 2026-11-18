@@ -6,6 +6,7 @@ import { NotificationService } from '../notification/notification.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { SUPPORT_POSITIONS } from '../inventory/inventory.permissions';
 import { bangkokToday } from '../common/day-range';
+import { effectiveRole } from '../common/role-access';
 import {
   ASKING_STAGES, STOCK_PROMISE_LOCK, FreeStockLine, approvedAtOf, proofWhere, MATERIAL_REQUEST_ENTITY, MATERIAL_STAGE_LABEL, MaterialAction, MaterialActor, RequestItem,
   actionRefusal, allowedActions, canSeeMaterialRequest, cleanFields, cleanItems, freeStockLines, isMaterialStage,
@@ -43,9 +44,12 @@ export class MaterialRequestService {
   ) {}
 
   /** Role from `user.role`; position from the employee record, the way the inventory resolves it. */
-  async actorOf(user: { id: string; role?: string; name?: string; employeeId?: string }): Promise<MaterialActor> {
+  async actorOf(user: { id: string; role?: string; activeRole?: string; name?: string; employeeId?: string }): Promise<MaterialActor> {
     const inv = await this.inventory.actorOf(user);
-    return { userId: user.id, role: user.role ?? null, position: inv.position ?? null, name: user.name ?? null };
+    // The more privileged of the two roles (common/role-access.ts): either one grants a
+    // permission. The permanent role alone under-granted somebody who holds manager as an
+    // additional role, while the files on the same request went by either.
+    return { userId: user.id, role: effectiveRole(user), position: inv.position ?? null, name: user.name ?? null };
   }
 
   // ─── reading ────────────────────────────────────────────────────────────────

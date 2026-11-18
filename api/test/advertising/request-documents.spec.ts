@@ -291,3 +291,53 @@ describe('a closer and the files on a request', () => {
     expect(s).toContain("const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request'];");
   });
 });
+
+// ─── review of 2026-11-18, findings 4 and 5 ───────────────────────────────────
+
+describe('removing a file on a request', () => {
+  const CLOSER = { userId: 'u-clo', role: 'closer', employeeId: 'e-clo' };
+  const withFiles = () => files({
+    requests: [{ id: 'r1', createdById: 'u-clo' }],
+    attachments: [
+      { id: 'mine', entity: E, entityId: 'r1', path: 'p', name: 'draft.pdf', size: 1, uploadedById: 'u-clo', createdAt: new Date() },
+      { id: 'theirs', entity: E, entityId: 'r1', path: 'p', name: 'approved-quote.pdf', size: 1, uploadedById: 'u-mgr', createdAt: new Date() },
+    ],
+  });
+
+  it('a closer who wrote the request may remove their own file, and NOT the one a manager attached', async () => {
+    const w = withFiles();
+    await expect(w.svc.remove(CLOSER, 'mine')).resolves.toEqual({ ok: true });
+    await expect(w.svc.remove(CLOSER, 'theirs')).rejects.toThrow('You can only remove a file you attached yourself');
+    expect(w.attachments.map((a) => a.id)).toEqual(['theirs']);
+  });
+
+  it('management may remove any file on it', async () => {
+    const w = withFiles();
+    await expect(w.svc.remove({ userId: 'u-x', role: 'admin' }, 'theirs')).resolves.toEqual({ ok: true });
+  });
+});
+
+describe('who is management on an advertising request', () => {
+  const svcFor = () => {
+    const rows = [
+      { id: 'r1', requestNo: 'AD-1', agencyId: 'ag1', stage: 'marketing', createdById: 'u-anna', approvals: [] },
+      { id: 'r2', requestNo: 'AD-2', agencyId: 'ag1', stage: 'draft', createdById: 'u-bob', approvals: [] },
+    ];
+    const prisma = {
+      advertisingRequest: { findMany: async ({ where }: { where: Row }) => rows.filter((r) => !where.createdById || r.createdById === where.createdById) },
+      agency: { findMany: async () => [] },
+      attachment: { groupBy: async () => [] },
+    };
+    return new AdvertisingService(prisma as never, {} as never);
+  };
+
+  it('a salesperson who also holds manager and has switched to it sees every request - the page already shows them Approve', async () => {
+    const list = await svcFor().list({ id: 'u-bob', role: 'sales', activeRole: 'manager' } as never, {});
+    expect(list.map((r: Row) => r.requestNo)).toEqual(['AD-1', 'AD-2']);
+  });
+
+  it('by both roles a salesperson sees their own', async () => {
+    const list = await svcFor().list({ id: 'u-bob', role: 'sales', activeRole: 'sales' } as never, {});
+    expect(list.map((r: Row) => r.requestNo)).toEqual(['AD-2']);
+  });
+});

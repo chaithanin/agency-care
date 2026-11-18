@@ -62,8 +62,14 @@ export interface AttachActor {
  * Who may delete one: whoever uploaded it, or a manager. Deliberately narrower than who may upload,
  * because a file someone else attached is their evidence, not yours.
  */
-export function deleteError(actor: AttachActor, uploadedById: string | null | undefined): string | null {
-  if (isAttachManager(actor.role)) return null;
+export function deleteError(
+  actor: AttachActor,
+  uploadedById: string | null | undefined,
+  // Who counts as management for THIS kind of record. The default counts a closer; the two
+  // request kinds pass their own narrower list (attachments.service.ts, SELF_GOVERNED).
+  isManager: (role?: string | null) => boolean = isAttachManager,
+): string | null {
+  if (isManager(actor.role)) return null;
   if (uploadedById && uploadedById === actor.userId) return null;
   return 'You can only remove a file you attached yourself';
 }

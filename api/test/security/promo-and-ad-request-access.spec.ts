@@ -113,11 +113,15 @@ describe('GET /advertising-requests/:id', () => {
     await expect(w.svc.get(user('u-mgr', 'manager'), 'r1')).resolves.toMatchObject({ requestNo: 'AD-1' });
   });
 
-  it('management is decided from the permanent role, not the one being worked in', async () => {
+  it('management is EITHER role, as everywhere on the server (common/role-access.ts)', async () => {
     // An admin looking at the system "as sales" is still an admin.
     await expect(ads().svc.get({ id: 'u-adm', role: 'admin', activeRole: 'sales' } as never, 'r1')).resolves.toMatchObject({ requestNo: 'AD-1' });
-    // and a salesperson cannot become one by switching what they are working as
-    await expect(ads().svc.get({ id: 'u-bob', role: 'sales', activeRole: 'manager' } as never, 'r1')).rejects.toBeInstanceOf(NotFoundException);
+    // A salesperson who also holds manager and has switched to it is management too. This test
+    // said the opposite when #354 wrote it; the switcher only accepts a role the account holds,
+    // and the owner's rule is that either role grants a permission (review of 2026-11-18).
+    await expect(ads().svc.get({ id: 'u-bob', role: 'sales', activeRole: 'manager' } as never, 'r1')).resolves.toMatchObject({ requestNo: 'AD-1' });
+    // control: by both roles a salesperson
+    await expect(ads().svc.get({ id: 'u-bob', role: 'sales', activeRole: 'sales' } as never, 'r1')).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('the route passes the caller through', () => {
