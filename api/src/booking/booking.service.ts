@@ -13,6 +13,9 @@ import { CommissionService } from '../commission/commission.service';
 import { CommissionSettingsService } from '../commission/commission-settings.service';
 import { parseDayUTC } from '../common/day-range';
 import { UnitHoldService } from '../deals/unit-hold.service';
+import {
+  AVAILABLE_STATUS, cancelReleaseWhere, feedStatusOf, feedUnitWrite, manualEditClearsLink,
+} from '../deals/unit-link.rules';
 
 // ลำดับ workflow: reserve → booking → deposit → contract → transfer → completed
 // Phase 1: 'reserve' merged into 'holding_reservation' (the sub status says which it is).
@@ -270,13 +273,21 @@ export class BookingService {
   }
 
   async cancel(id: string, lostReason?: string, userId?: string) {
-    // คืนห้องเป็น available
-    await this.prisma.unit.updateMany({ where: { bookingId: id }, data: { status: 'available', bookingId: null } }).catch(() => {});
+    // Give the rooms back - except one that was SOLD. See `cancelReleaseWhere`: a sold room is
+    // put back on the room itself, by a manager, not by the Cancel button on a booking.
+    const released = await this.prisma.unit
+      .updateMany({ where: cancelReleaseWhere(id), data: { status: AVAILABLE_STATUS, bookingId: null } })
+      .catch(() => ({ count: 0 }));
     const b = await this.prisma.booking.update({ where: { id }, data: { status: 'cancelled', lostReason: lostReason || null } });
+    // Whatever still points at the booking is what was kept. Counted after the release rather
+    // than before it, so the number is what is true now and not what was expected.
+    const unitsKeptSold = await this.prisma.unit.count({ where: { bookingId: id } }).catch(() => 0);
     this.syncDeals(id);
     // soft-cancel → action 'update'
-    await this.audit.log(userId, 'update', 'booking', id, { status: 'cancelled', lostReason: lostReason || null });
-    return b;
+    await this.audit.log(userId, 'update', 'booking', id, {
+      status: 'cancelled', lostReason: lostReason || null, unitsReleased: released.count, unitsKeptSold,
+    });
+    return { ...b, unitsReleased: released.count, unitsKeptSold };
   }
 
   // ── Units (ห้อง) ──
@@ -420,8 +431,17 @@ export class BookingService {
     for (const k of allow) if (dto[k] !== undefined) data[k] = dto[k] === '' ? null : dto[k];
     for (const k of ['priceTC', 'priceFQ', 'priceTQ'] as const) if (dto[k] !== undefined) data[k] = num(dto[k]);
     if (typeof dto.isPromo === 'boolean') data.isPromo = dto.isPromo;
+    // Marked available by hand = nobody has it. The status used to be written and the link left.
+    const released = 'status' in data && manualEditClearsLink(cur, data.status);
+    if (released) data.bookingId = null;
     const priceChanged = ('priceTC' in data && data.priceTC !== cur.priceTC) || ('priceFQ' in data && data.priceFQ !== cur.priceFQ) || ('priceTQ' in data && data.priceTQ !== cur.priceTQ);
     const updated = await this.prisma.unit.update({ where: { id }, data });
+    if (released) {
+      // The only way a sold room goes back on the market, so it is the one unit edit on record.
+      await this.audit.log(changedBy, 'update', 'unit', id, {
+        released: true, fromStatus: cur.status, fromBookingId: cur.bookingId,
+      });
+    }
     if (priceChanged) {
       await this.prisma.unitPriceHistory.create({ data: { unitId: id, priceTC: updated.priceTC, priceFQ: updated.priceFQ, priceTQ: updated.priceTQ, changedBy: changedBy ?? null, source: 'edit' } }).catch(() => {});
     }
@@ -438,7 +458,7 @@ export class BookingService {
   }
 
   async bulkImportUnits(rows: Record<string, unknown>[], changedBy?: string) {
-    let created = 0, updated = 0, priceChanges = 0;
+    let created = 0, updated = 0, priceChanges = 0, statusKept = 0;
     const num = (v: unknown) => {
       if (v == null || v === '' || v === '-') return null;
       const n = Number(String(v).replace(/[,\s]/g, ''));   // "2,574,000.00" → 2574000
@@ -451,16 +471,23 @@ export class BookingService {
       const data = {
         building: (r.building as string) || null, floor: (r.floor as string) ? String(r.floor) : null,
         roomType: (r.roomType as string) || null,
-        status: String(r.status || 'available').trim().toLowerCase(),
         size: r.size != null ? String(r.size) : null, view: (r.view as string) || null,
         priceTC: num(r.priceTC), priceFQ: num(r.priceFQ), priceTQ: num(r.priceTQ),
         furniture: (r.furniture as string) || null,
         note: (r.note as string) || null,
       };
+      // A sheet with no Status column says nothing about status, and must not reset every room
+      // to available. A Status column with an empty cell is the sheet saying "available", as it
+      // always was.
+      const incoming = r.status == null ? null : feedStatusOf(r.status) ?? AVAILABLE_STATUS;
       const ex = await this.prisma.unit.findUnique({ where: { project_room: { project, room } } });
       if (ex) {
         const priceChanged = ex.priceTC !== data.priceTC || ex.priceFQ !== data.priceFQ || ex.priceTQ !== data.priceTQ;
-        await this.prisma.unit.update({ where: { id: ex.id }, data });
+        // A unit a deal holds is not put back on the list by a sheet that does not know about
+        // the deal. See `feedUnitWrite`.
+        const write = this.unitHold ? await this.unitHold.feedWrite(ex, incoming) : feedUnitWrite(ex, incoming, true);
+        if (write.kept) statusKept++;
+        await this.prisma.unit.update({ where: { id: ex.id }, data: { ...data, ...write.data } });
         if (priceChanged) {
           await this.prisma.unitPriceHistory.create({
             data: { unitId: ex.id, priceTC: data.priceTC, priceFQ: data.priceFQ, priceTQ: data.priceTQ, changedBy: changedBy ?? null, source: 'import' },
@@ -469,14 +496,14 @@ export class BookingService {
         }
         updated++;
       } else {
-        const u = await this.prisma.unit.create({ data: { project, room, ...data } });
+        const u = await this.prisma.unit.create({ data: { project, room, ...data, ...feedUnitWrite(null, incoming, true).data } });
         await this.prisma.unitPriceHistory.create({
           data: { unitId: u.id, priceTC: data.priceTC, priceFQ: data.priceFQ, priceTQ: data.priceTQ, changedBy: changedBy ?? null, source: 'import' },
         }).catch(() => {});
         created++;
       }
     }
-    return { created, updated, priceChanges };
+    return { created, updated, priceChanges, statusKept };
   }
 
   async summary(user: RequestUser) {

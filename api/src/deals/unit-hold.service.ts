@@ -1,7 +1,10 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
-import { AVAILABLE_STATUS, HOLD_STATUS, holdPlan } from './unit-link.rules';
+import {
+  AVAILABLE_STATUS, FeedUnitWrite, HOLD_STATUS, feedLowersHeldUnit, feedUnitWrite, holdPlan, holderIsLive,
+} from './unit-link.rules';
+import { UnitState } from './sold-deal.rules';
 
 export interface UnitHoldResult {
   /** Units this call reserved for the deal. */
@@ -103,6 +106,23 @@ export class UnitHoldService {
 
     if (held.length || plan.release.length) this.realtime?.emitChange('units', { dealId });
     return { held, released: plan.release, missed };
+  }
+
+  /**
+   * What a unit feed - the Mango feed, a pasted price-list sheet - may write to one unit's
+   * status. The rule is `feedUnitWrite`; this adds the one lookup it can need, and makes it only
+   * for a row that would take a held unit down: is the deal behind the link still holding
+   * anything?
+   */
+  async feedWrite(unit: UnitState | null | undefined, incoming: string | null): Promise<FeedUnitWrite> {
+    if (!unit || !feedLowersHeldUnit(unit, incoming)) return feedUnitWrite(unit, incoming, true);
+    const holder = await this.prisma.booking.findUnique({
+      where: { id: unit.bookingId as string }, select: { status: true, deletedAt: true },
+    });
+    const stage = holder
+      ? await this.prisma.dealStage.findUnique({ where: { key: holder.status }, select: { isLost: true } })
+      : null;
+    return feedUnitWrite(unit, incoming, holderIsLive(holder ? { ...holder, isLost: stage?.isLost ?? false } : null));
   }
 
   /**

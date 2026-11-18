@@ -19,6 +19,7 @@ import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import { formatDate, formatMoney } from '../utils/format';
 import { businessMonth } from '../utils/today';
+import { cancelKeptNote } from '../utils/unitNotes';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 
@@ -227,10 +228,16 @@ export default function BookingPage() {
   const revert = async (id: string) => { try { await api.post(`/bookings/${id}/revert`, {}); load(); } catch (e) { setError(errMsg(e)); } };
   const [cancelErr, setCancelErr] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  // What a cancel did not do: a sold unit is not handed back by cancelling its booking.
+  const [notice, setNotice] = useState('');
   const doCancel = async () => {
     if (!cancelFor || cancelling) return;
     setCancelling(true); setCancelErr('');
-    try { await api.post(`/bookings/${cancelFor.id}/cancel`, { lostReason: cancelReason }); setCancelFor(null); setCancelReason(''); load(); }
+    try {
+      const r = await api.post<{ unitsKeptSold?: number }>(`/bookings/${cancelFor.id}/cancel`, { lostReason: cancelReason });
+      setNotice(cancelKeptNote(cancelFor.bookingNo, r.data?.unitsKeptSold));
+      setCancelFor(null); setCancelReason(''); load();
+    }
     catch (e) { setCancelErr(errMsg(e)); } finally { setCancelling(false); }
   };
 
@@ -280,6 +287,7 @@ export default function BookingPage() {
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {notice && <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
 
       {/*
         Calendar view (owner, stage 2). The document asks for "a calendar of what is due and when".
