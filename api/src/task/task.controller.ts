@@ -39,6 +39,18 @@ export class TaskController {
     return this.service.sendDailyTaskReminders(date, true);
   }
 
+  /**
+   * One task, for the Activity panel the Sale Plan and other screens open (2026-11-18).
+   *
+   * The panel asked for `GET /tasks/:id`, and the route did not exist: clicking a task on the
+   * Sale Plan showed "Couldn't load activity details. Cannot GET /api/tasks/...". Declared after
+   * the fixed paths (`summary`, `reminder-preview`) so it cannot swallow them.
+   */
+  @Get(':id')
+  get(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.get(user, id);
+  }
+
   @Patch(':id')
   update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UpdateTaskDto) {
     return this.service.update(user, id, dto);
