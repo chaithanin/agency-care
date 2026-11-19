@@ -3,7 +3,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { SureMdmClient } from './suremdm.client';
 import { businessDayStart, dayRangeFilter } from '../common/day-range';
-import { loadAgencyPhoneIndex } from './agency-phone-index';
+import { loadAgencyNumbers, loadAgencyPhoneIndex } from './agency-phone-index';
+import { buildAgencyPhoneIndex } from './agency-phone-match.rules';
+import { sharedNumbers } from './shared-numbers.rules';
 import { matchCallToAgency, otherPartyNumber, ourSideNumber } from './agency-phone-match.rules';
 import { foldCallGroups } from './call-stats.rules';
 
@@ -217,6 +219,26 @@ export class CallingService {
       : [];
     const nameOf = new Map(emps.map((e) => [e.id, e.name]));
     return { groups: foldCallGroups(all, ai, nameOf) };
+  }
+
+  /**
+   * Numbers on more than one agency, with the unlinked calls waiting on each (owner, 2026-11-19).
+   * Built from the SAME index the sync links with (our devices excluded the same way), so a number
+   * on this list is exactly a number the rule refuses to guess on. Managers only (controller).
+   */
+  async sharedAgencyNumbers() {
+    const unlinked = await this.prisma.callHistory.findMany({
+      where: { agencyId: null },
+      select: { direction: true, fromNumber: true, toNumber: true, startedAt: true },
+    });
+    const loaded = await loadAgencyNumbers(this.prisma, unlinked.map(ourSideNumber));
+    const index = buildAgencyPhoneIndex(loaded);
+    const ids = [...new Set([...index.owners.values()].filter((s) => s.size > 1).flatMap((s) => [...s]))];
+    const agencies = ids.length
+      ? await this.prisma.agency.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, code: true } })
+      : [];
+    const rows = sharedNumbers({ index, numbers: loaded.numbers, unlinkedCalls: unlinked, agencies });
+    return { rows, callsWaiting: rows.reduce((n, r) => n + r.calls, 0) };
   }
 
   /** The filter both the list and the statistics use - one scoping rule, so they cannot disagree. */

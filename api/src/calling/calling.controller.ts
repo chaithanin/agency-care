@@ -13,6 +13,13 @@ export class CallingController {
     return this.svc.list(user, { leadId, agencyId, direction, status, employeeId, deviceName, from, to, search, limit });
   }
 
+  /** Numbers on more than one agency - why some calls stay unlinked, and what to fix. Managers only. */
+  @Roles('admin', 'super_admin', 'manager')
+  @Get('shared-numbers')
+  sharedNumbers() {
+    return this.svc.sharedAgencyNumbers();
+  }
+
   /** Every call in the range counted per person, direction and status - the page's figures and ranking. */
   @Get('stats')
   stats(@CurrentUser() user: RequestUser, @Query() query: Record<string, string>) {

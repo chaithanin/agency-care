@@ -22,6 +22,7 @@ import { formatDateTime } from '../utils/format';
 import { businessToday } from '../utils/today';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import CallStatsPanel from '../components/CallStatsPanel';
+import SharedNumbersDialog, { type SharedNumberRow } from '../components/SharedNumbersDialog';
 import {
   ANY_MISSED, MISSED_STATUSES, fmtTalk, groupsFor, hasNextPeriod, periodRange, shiftPeriod, statusMatches, totalsOf,
   type CallGroup, type PeriodKind, type PersonSort,
@@ -125,6 +126,16 @@ export default function CallsPage() {
     api.get('/calls/suremdm/status').then((r) => setSure(r.data)).catch(() => setSure(null));
   }, []);
   useEffect(() => { loadSureStatus(); }, [loadSureStatus]);
+
+  // Numbers on more than one agency - their calls stay unlinked until the team fixes the records
+  // (owner, 2026-11-19). Managers only, like the sync.
+  const [shared, setShared] = useState<SharedNumberRow[]>([]);
+  const [sharedOpen, setSharedOpen] = useState(false);
+  useEffect(() => {
+    if (!isMgr) return;
+    api.get<{ rows: SharedNumberRow[] }>('/calls/shared-numbers').then((r) => setShared(r.data?.rows ?? [])).catch(() => setShared([]));
+  }, [isMgr]);
+  const sharedWaiting = shared.reduce((n, r) => n + r.calls, 0);
 
   const otherNum = (c: Call) => (c.direction === 'inbound' ? c.fromNumber : c.toNumber) || '';
   const whoLabel = (c: Call) => c.matchedName || c.contactName || '';
@@ -330,6 +341,14 @@ export default function CallsPage() {
         period={period}
         onPeriodKind={(k) => applyPeriod(k, periodKind === 'custom' || periodKind === 'all' ? today : anchor)}
         onPeriodShift={(dir) => { if (periodKind !== 'custom' && periodKind !== 'all') applyPeriod(periodKind, shiftPeriod(periodKind, anchor, dir)); }} />
+
+      {isMgr && shared.length > 0 && (
+        <Alert severity="warning" sx={{ mb: 2 }}
+          action={<Button color="inherit" size="small" onClick={() => setSharedOpen(true)}>View the list</Button>}>
+          {sharedWaiting.toLocaleString()} {sharedWaiting === 1 ? 'call is' : 'calls are'} not linked to an agency because {shared.length.toLocaleString()} {shared.length === 1 ? 'number is' : 'numbers are'} on more than one agency.
+        </Alert>
+      )}
+      <SharedNumbersDialog open={sharedOpen} onClose={() => setSharedOpen(false)} rows={shared} />
 
       {listCapped && (
         <Alert severity="info" sx={{ mb: 2 }}>
