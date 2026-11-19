@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box, Typography, Paper, Grid, Stack, Button, Chip, CircularProgress, Collapse,
   Table, TableHead, TableRow, TableCell, TableBody, TablePagination, Dialog, DialogTitle, DialogContent, DialogActions,
@@ -21,6 +21,10 @@ import { statusColor } from '../utils/status';
 import { formatDateTime } from '../utils/format';
 import { businessToday } from '../utils/today';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import CallStatsPanel from '../components/CallStatsPanel';
+import {
+  ANY_MISSED, MISSED_STATUSES, fmtTalk, groupsFor, statusMatches, totalsOf, type CallGroup, type PersonSort,
+} from '../utils/callStats';
 
 interface Call {
   id: string; leadId?: string | null; agencyId?: string | null; direction: string;
@@ -56,6 +60,28 @@ export default function CallsPage() {
   const [fStatus, setFStatus] = useState('');
   const [fPerson, setFPerson] = useState(''); // device or employee name
   const [q, setQ] = useState(''); // number / contact / matched name
+  const [aiOnly, setAiOnly] = useState(false); // set by the "With AI summary" figure
+
+  // Every call in the date range, counted per person x direction x status (`/calls/stats`). The
+  // figures and the ranking come from these, so they cover every call - not the newest 5,000 the
+  // list holds (owner, 2026-11-19).
+  const [groups, setGroups] = useState<CallGroup[]>([]);
+  const [statsLoading, setStatsLoading] = useState(true);
+  const [statsErr, setStatsErr] = useState('');
+  const [personSort, setPersonSort] = useState<PersonSort>('calls');
+  const statsRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLDivElement>(null);
+  const loadStats = useCallback(() => {
+    setStatsLoading(true); setStatsErr('');
+    const params: Record<string, string> = {};
+    if (from) params.from = from;
+    if (to) params.to = to;
+    api.get<{ groups: CallGroup[] }>('/calls/stats', { params })
+      .then((r) => setGroups(r.data?.groups ?? []))
+      .catch((e) => { setGroups([]); setStatsErr(errMsg(e)); })
+      .finally(() => setStatsLoading(false));
+  }, [from, to]);
+  useEffect(() => { loadStats(); }, [loadStats]);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = usePref('calls.pageSize', 100); // #16 persists across sessions
 
@@ -91,13 +117,14 @@ export default function CallsPage() {
 
   // people/device options for the filter dropdown
   const people = useMemo(
-    () => [...new Set(calls.map((c) => c.deviceName || c.employeeName || '').filter(Boolean))].sort(),
-    [calls],
+    () => [...new Set([...calls.map((c) => c.deviceName || c.employeeName || ''), ...groups.map((g) => g.person)].filter(Boolean))].sort(),
+    [calls, groups],
   );
 
   const filtered = useMemo(() => calls.filter((c) => {
     if (fDir && c.direction !== fDir) return false;
-    if (fStatus && c.status !== fStatus) return false;
+    if (!statusMatches(c.status, fStatus)) return false;
+    if (aiOnly && !(c.summary || c.transcript)) return false;
     if (fPerson && (c.deviceName || c.employeeName || '') !== fPerson) return false;
     if (q) {
       const s = q.trim().toLowerCase();
@@ -105,10 +132,10 @@ export default function CallsPage() {
       if (!hay.includes(s)) return false;
     }
     return true;
-  }), [calls, fDir, fStatus, fPerson, q]);
+  }), [calls, fDir, fStatus, fPerson, q, aiOnly]);
 
   // reset to first page whenever the result set changes
-  useEffect(() => { setPage(0); }, [fDir, fStatus, fPerson, q, from, to, calls]);
+  useEffect(() => { setPage(0); }, [fDir, fStatus, fPerson, q, from, to, calls, aiOnly]);
   const paged = useMemo(() => filtered.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage), [filtered, page, rowsPerPage]);
 
   const syncSure = async () => {
@@ -118,6 +145,7 @@ export default function CallsPage() {
       const d = r.data;
       setMsg(`SureMDM sync: ${d.created} new, ${d.updated} updated from ${d.devices} device(s) (${d.total} logs scanned).`);
       load();
+      loadStats();
       loadSureStatus();
     } catch (e) {
       // The server's own message names the remedy when the credentials are the problem; the old
@@ -129,8 +157,37 @@ export default function CallsPage() {
     }
   };
 
-  const totalSec = filtered.reduce((n, c) => n + (c.durationSec || 0), 0);
-  const withAi = filtered.filter((c) => c.summary || c.transcript).length;
+  // The figures. From the server's groups (every call in the range) with the page's filters applied;
+  // only a free-text search cannot be applied to a group, so then they count the loaded rows.
+  const filters = { direction: fDir, status: fStatus, person: fPerson };
+  const fromGroups = !q && !statsErr && !statsLoading;
+  const totals = fromGroups
+    ? totalsOf(groupsFor(groups, filters), aiOnly)
+    : {
+      calls: filtered.length,
+      talkSec: filtered.reduce((n, c) => n + (c.durationSec || 0), 0),
+      talkSecKnown: true,
+      withAi: filtered.filter((c) => c.summary || c.transcript).length,
+      missed: filtered.filter((c) => MISSED_STATUSES.includes(c.status)).length,
+      inbound: filtered.filter((c) => c.direction === 'inbound').length,
+      outbound: filtered.filter((c) => c.direction === 'outbound').length,
+    };
+  // How many calls the range holds against how many the list could load - the list stops at 5,000.
+  const inRange = totalsOf(groups).calls;
+  const listCapped = !statsLoading && !statsErr && inRange > calls.length;
+  // The ranking follows the direction / status filters, never the person filter (it is the picker).
+  const rankingGroups = groupsFor(groups, { direction: fDir, status: fStatus });
+
+  const scrollTo = (r: React.RefObject<HTMLDivElement>) => r.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // A figure filters the list to the calls it counts; clicking the one already on clears it.
+  const pickFigure = (kind: 'all' | 'inbound' | 'outbound' | 'missed' | 'ai' | 'talk') => {
+    if (kind === 'talk') { setPersonSort('talkSec'); scrollTo(statsRef); return; }
+    if (kind === 'all') { setFDir(''); setFStatus(''); setAiOnly(false); }
+    if (kind === 'inbound' || kind === 'outbound') setFDir(fDir === kind ? '' : kind);
+    if (kind === 'missed') setFStatus(fStatus === ANY_MISSED ? '' : ANY_MISSED);
+    if (kind === 'ai') setAiOnly(!aiOnly);
+    scrollTo(tableRef);
+  };
 
   const exportCsv = () => {
     const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -147,9 +204,15 @@ export default function CallsPage() {
     a.click(); URL.revokeObjectURL(a.href);
   };
 
-  const Stat = ({ label, value, color }: { label: string; value: string; color: string }) => (
-    <Grid item xs={6} md={3}>
-      <Paper variant="outlined" sx={{ p: 1.5, borderLeft: `4px solid ${color}` }}>
+  const Stat = ({ label, value, color, onClick, active, hint }: { label: string; value: string; color: string; onClick: () => void; active?: boolean; hint: string }) => (
+    <Grid item xs={6} sm={4} md={2}>
+      <Paper variant="outlined" component="button" type="button" onClick={onClick} title={hint} aria-pressed={!!active}
+        sx={{
+          p: 1.5, width: '100%', textAlign: 'left', cursor: 'pointer', font: 'inherit', color: 'inherit',
+          borderLeft: `4px solid ${color}`, bgcolor: active ? 'action.selected' : 'background.paper',
+          outline: active ? `2px solid ${color}` : 'none', transition: 'background-color .15s',
+          '&:hover': { bgcolor: 'action.hover' },
+        }}>
         <Typography variant="h5" fontWeight={800}>{value}</Typography>
         <Typography variant="caption" color="text.secondary">{label}</Typography>
       </Paper>
@@ -168,7 +231,7 @@ export default function CallsPage() {
           </Button>
         )}
         <Button variant="outlined" startIcon={<FileDownloadRoundedIcon />} onClick={exportCsv} disabled={!filtered.length} sx={{ mr: 1 }}>
-          Export ({filtered.length})
+          Export ({filtered.length.toLocaleString()})
         </Button>
         <Button variant="contained" startIcon={<CallRoundedIcon />} onClick={() => setLogOpen(true)}>Log a call</Button>
       </Stack>
@@ -208,6 +271,7 @@ export default function CallsPage() {
           <Grid item xs={6} md={2}>
             <TextField label="Status" select size="small" fullWidth value={fStatus} onChange={(e) => setFStatus(e.target.value)}>
               <MenuItem value="">All</MenuItem>
+              <MenuItem value={ANY_MISSED}>Missed / rejected (all)</MenuItem>
               <MenuItem value="completed">Completed</MenuItem>
               <MenuItem value="missed">Missed</MenuItem>
               <MenuItem value="rejected">Rejected</MenuItem>
@@ -225,12 +289,36 @@ export default function CallsPage() {
         </Grid>
       </Paper>
 
-      <Grid container spacing={1.5} sx={{ mb: 2 }}>
-        <Stat label="Calls (filtered)" value={String(filtered.length)} color="#0369A1" />
-        <Stat label="Total talk time" value={fmtDur(totalSec)} color="#7E57C2" />
-        <Stat label="With AI summary" value={String(withAi)} color="#22C55E" />
-        <Stat label="Missed / rejected" value={String(filtered.filter((c) => ['missed', 'rejected', 'failed'].includes(c.status)).length)} color="#EF4444" />
+      <Grid container spacing={1.5} sx={{ mb: 1 }}>
+        <Stat label="Calls" value={totals.calls.toLocaleString()} color="#0369A1" hint="Show every call (clears direction, status and AI)"
+          active={!fDir && !fStatus && !aiOnly} onClick={() => pickFigure('all')} />
+        <Stat label="Outbound" value={totals.outbound.toLocaleString()} color="#0EA5E9" hint="Show only calls we made"
+          active={fDir === 'outbound'} onClick={() => pickFigure('outbound')} />
+        <Stat label="Inbound" value={totals.inbound.toLocaleString()} color="#10B981" hint="Show only calls we received"
+          active={fDir === 'inbound'} onClick={() => pickFigure('inbound')} />
+        <Stat label="Missed / rejected" value={totals.missed.toLocaleString()} color="#EF4444" hint="Show only missed, rejected or failed calls"
+          active={fStatus === ANY_MISSED} onClick={() => pickFigure('missed')} />
+        <Stat label="Total talk time" value={totals.talkSecKnown ? fmtTalk(totals.talkSec) : '-'} color="#7E57C2" hint="Who talked the longest"
+          onClick={() => pickFigure('talk')} />
+        <Stat label="With AI summary" value={totals.withAi.toLocaleString()} color="#22C55E" hint="Show only calls with an AI summary"
+          active={aiOnly} onClick={() => pickFigure('ai')} />
       </Grid>
+      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
+        {fromGroups
+          ? `Every call ${from || to ? 'in the date range' : 'on record'}${fPerson ? ` for ${fPerson}` : ''}. Click a figure to filter the list.`
+          : q ? 'Counted from the calls loaded below, because a search is in use.'
+            : statsErr ? 'Counted from the calls loaded below - the full figures could not be loaded.' : 'Loading the full figures...'}
+      </Typography>
+
+      <CallStatsPanel ref={statsRef} groups={rankingGroups} selected={fPerson}
+        onPick={(p) => { setFPerson(p); if (p) scrollTo(tableRef); }}
+        sort={personSort} onSort={setPersonSort} loading={statsLoading} error={statsErr} />
+
+      {listCapped && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          The list shows the newest {calls.length.toLocaleString()} of {inRange.toLocaleString()} calls. The figures and the statistics above count all of them - choose a date range to list older calls.
+        </Alert>
+      )}
 
       <Paper variant="outlined" sx={{ p: 1, mb: 2, bgcolor: 'action.hover' }}>
         <Typography variant="caption" color="text.secondary">
@@ -241,7 +329,7 @@ export default function CallsPage() {
 
       {err && <Typography color="error" sx={{ mb: 1 }}>{err}</Typography>}
 
-      <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
+      <Paper ref={tableRef} variant="outlined" sx={{ overflowX: 'auto', scrollMarginTop: 80 }}>
         {loading ? (
           <Table size="small" sx={{ width: '100%', minWidth: 900 }}><TableBody><TableSkeleton cols={8} /></TableBody></Table>
         ) : loadErr ? (
@@ -265,7 +353,7 @@ export default function CallsPage() {
                 const open = expanded === c.id;
                 const hasAi = !!(c.summary || c.transcript || (c.keyPoints?.length ?? 0) || (c.actionItems?.length ?? 0));
                 return (
-                  <>
+                  <Fragment key={c.id}>
                     <TableRow key={c.id} hover sx={{ cursor: 'pointer' }} onClick={() => setExpanded(open ? null : c.id)}>
                       <TableCell><ExpandMoreRoundedIcon sx={{ transform: open ? 'none' : 'rotate(-90deg)', transition: '0.2s' }} fontSize="small" /></TableCell>
                       <TableCell>{fmtDT(c.startedAt || c.createdAt)}</TableCell>
@@ -316,7 +404,7 @@ export default function CallsPage() {
                         </Collapse>
                       </TableCell>
                     </TableRow>
-                  </>
+                  </Fragment>
                 );
               })}
             </TableBody>

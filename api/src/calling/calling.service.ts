@@ -5,6 +5,13 @@ import { SureMdmClient } from './suremdm.client';
 import { dayRangeFilter } from '../common/day-range';
 import { loadAgencyPhoneIndex } from './agency-phone-index';
 import { matchCallToAgency, otherPartyNumber, ourSideNumber } from './agency-phone-match.rules';
+import { foldCallGroups } from './call-stats.rules';
+
+/** The list and statistics filters (all optional). */
+export interface CallQuery {
+  leadId?: string; agencyId?: string; direction?: string; status?: string;
+  employeeId?: string; deviceName?: string; from?: string; to?: string; search?: string;
+}
 
 /**
  * #4 P2 — CRM Calling. Logs calls now; AI fields (transcript/summary/keyPoints/followUp/actionItems)
@@ -175,10 +182,45 @@ export class CallingService {
    * from/to (date range on call time), search (number or contact name). Rows are decorated
    * with employeeName so the report shows who handled each call.
    */
-  async list(user: RequestUser, q: {
-    leadId?: string; agencyId?: string; direction?: string; status?: string;
-    employeeId?: string; deviceName?: string; from?: string; to?: string; search?: string; limit?: string;
-  }) {
+  async list(user: RequestUser, q: CallQuery & { limit?: string }) {
+    const where = await this.callWhere(user, q);
+
+    const rows = await this.prisma.callHistory.findMany({
+      where, orderBy: [{ startedAt: 'desc' }, { createdAt: 'desc' }],
+      take: Math.min(Number(q.limit ?? 500), 5000),
+    });
+    return this.decorate(rows);
+  }
+
+  /**
+   * Call statistics (owner, 2026-11-19): EVERY call the caller may see in the range - not the
+   * newest 5,000 the list returns - counted per person x direction x status, with talk time and how
+   * many carry an AI summary. The page folds these groups (web/src/utils/callStats.ts) into its
+   * figures and the "who calls the most" table, applying its own filters to them.
+   *
+   * person = the device name, else the employee's name, else 'Unknown': the label the page's
+   * Person / Device filter uses, so clicking a row filters the list to exactly those calls.
+   */
+  async stats(user: RequestUser, q: CallQuery) {
+    const where = await this.callWhere(user, q);
+    const by = ['deviceName', 'employeeId', 'direction', 'status'] as const;
+    const [all, ai] = await Promise.all([
+      this.prisma.callHistory.groupBy({ by: [...by], where, _count: { _all: true }, _sum: { durationSec: true } }),
+      this.prisma.callHistory.groupBy({
+        by: [...by], _count: { _all: true },
+        where: { AND: [where, { OR: [{ summary: { not: null } }, { transcript: { not: null } }] }] },
+      }),
+    ]);
+    const empIds = [...new Set(all.map((g) => g.employeeId).filter(Boolean) as string[])];
+    const emps = empIds.length
+      ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }).catch(() => [])
+      : [];
+    const nameOf = new Map(emps.map((e) => [e.id, e.name]));
+    return { groups: foldCallGroups(all, ai, nameOf) };
+  }
+
+  /** The filter both the list and the statistics use - one scoping rule, so they cannot disagree. */
+  private async callWhere(user: RequestUser, q: CallQuery) {
     const isMgr = ['manager', 'super_admin', 'admin'].includes(user.role ?? user.activeRole ?? '');
     const where: any = {};
     if (q.leadId) where.leadId = q.leadId;
@@ -199,11 +241,10 @@ export class CallingService {
     // managers may filter by a specific employee; sales are always scoped to themselves
     if (!isMgr) where.employeeId = await this.myEmployeeId(user.id);
     else if (q.employeeId) where.employeeId = q.employeeId;
+    return where;
+  }
 
-    const rows = await this.prisma.callHistory.findMany({
-      where, orderBy: [{ startedAt: 'desc' }, { createdAt: 'desc' }],
-      take: Math.min(Number(q.limit ?? 500), 5000),
-    });
+  private async decorate(rows: Awaited<ReturnType<PrismaService['callHistory']['findMany']>>) {
     const empIds = [...new Set(rows.map((r) => r.employeeId).filter(Boolean) as string[])];
     const emps = empIds.length
       ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }).catch(() => [])
