@@ -21,6 +21,19 @@ export const APPROVAL_STATUSES: PrStatus[] = ['approved', 'rejected', 'cancelled
  */
 export const PR_APPROVER_ROLES = ['manager', 'super_admin', 'admin', 'closer'] as const;
 
+/**
+ * May this person approve, reject or cancel a PR? Yes if ANY role they hold is an approver role:
+ * their role, the role they are using, or one they can switch to (owner, 2026-11-19: "approve
+ * without switching"). The Approver picker lists exactly these people (role OR additionalRoles), so
+ * whoever is picked can act on the PR as they are - before, a manager-by-additional-role who was
+ * using "sales" was refused until they switched.
+ */
+export function canApprovePr(user: { role?: string | null; activeRole?: string | null; additionalRoles?: readonly string[] | null } | null | undefined): boolean {
+  if (!user) return false;
+  const held = [user.role, user.activeRole, ...(user.additionalRoles ?? [])].filter(Boolean) as string[];
+  return held.some((r) => (PR_APPROVER_ROLES as readonly string[]).includes(r));
+}
+
 export function isEditable(status: string): boolean {
   return (EDITABLE_STATUSES as string[]).includes(status);
 }
