@@ -242,17 +242,22 @@ export class DepositsService {
       `⚠️ Risk: ${riskScore}/100\n` +
       `👉 ${recommendation}`;
 
+    // The Notification Center switch decides for BOTH ways this is sent (owner, 2026-11-19): the
+    // 08:00 job and the button on Deposit Tracking. The button used to send with the switch off.
+    // Switched off, the risk score is still refreshed, but nothing is sent and the deposit is not
+    // marked as followed up - no follow-up happened.
+    const switchedOff = !(await this.gate.isOn('deposit_followup'));
     let sent = false;
-    if (lineUserId) {
+    if (lineUserId && !switchedOff) {
       sent = await this.line.pushText(lineUserId, msg);
     }
 
     await this.prisma.agencyDeposit.update({
       where: { id: depositId },
-      data: { aiRiskScore: riskScore, lastFollowupDate: new Date() },
+      data: switchedOff ? { aiRiskScore: riskScore } : { aiRiskScore: riskScore, lastFollowupDate: new Date() },
     });
 
-    return { sent, riskScore, recommendation, lineTargeted: !!lineUserId, message: msg };
+    return { sent, switchedOff, riskScore, recommendation, lineTargeted: !!lineUserId, message: msg };
   }
 
   // ─── งานประจำวัน 08:00 (Asia/Bangkok) — แจ้งเตือนติดตามเงินจองที่ยังไม่ปิด ──

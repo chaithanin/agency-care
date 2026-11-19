@@ -6,7 +6,7 @@
  * occurrence is swallowed by the outbox's unique index, a genuinely new occurrence
  * (resubmission, new version, new due date) carries a different refId.
  */
-import { DisplayStatus, ReviewStatus, deadlineInstant, displayStatus } from '../construction/construction.rules';
+import { DisplayStatus, ReviewStatus, deadlineInstant, displayStatus, dueDayStart } from '../construction/construction.rules';
 
 /** Unique, non-empty user ids, never including the person who caused the event. */
 export function recipients(ids: (string | null | undefined)[], actorUserId?: string | null): string[] {
@@ -60,7 +60,7 @@ export function constructionReminder(
   const status: DisplayStatus = displayStatus(round.reviewStatus as ReviewStatus, round.dueDate, schedule.deadlineTime, now);
   if (status === 'due') return 'construction_due';
   if (status === 'upcoming') {
-    const dayStart = new Date(round.dueDate).setHours(0, 0, 0, 0);
+    const dayStart = dueDayStart(round.dueDate).getTime(); // the due day as it begins in Bangkok
     const daysAhead = Math.ceil((dayStart - now.getTime()) / DAY);
     return daysAhead <= Math.max(0, schedule.remindBeforeDays) ? 'construction_upcoming' : null;
   }

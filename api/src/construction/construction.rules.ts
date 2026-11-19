@@ -6,6 +6,8 @@
  * the days-late figure is computed at submit time. All decidable without a DB.
  */
 
+import { bangkokToday, businessDayStart } from '../common/day-range';
+
 export const FREQUENCIES = ['weekly', 'semi_monthly', 'monthly', 'custom'] as const;
 export type Frequency = (typeof FREQUENCIES)[number];
 
@@ -14,16 +16,30 @@ export type ReviewStatus = 'pending' | 'submitted' | 'under_review' | 'approved'
 /** What the user sees. Only `pending` fans out into Upcoming / Due / Overdue. */
 export type DisplayStatus = 'upcoming' | 'due' | 'overdue' | 'submitted' | 'under_review' | 'approved';
 
+/**
+ * Bangkok time (owner, 2026-11-19). `dueDate` is a `@db.Date` key (UTC midnight of the calendar
+ * day) and the deadline is an HH:mm on that day IN BANGKOK. These used to be local-clock setters
+ * (`setHours`), which on the server (UTC) made "17:00" mean 17:00 UTC = midnight in Bangkok - a
+ * round turned Overdue seven hours late. Every date below is worked out from the key and the
+ * Bangkok day start, so the answer is the same whatever clock the process runs on.
+ */
+const keyOf = (d: Date): Date => new Date(`${new Date(d).toISOString().slice(0, 10)}T00:00:00.000Z`);
+const ymdOf = (d: Date): string => new Date(d).toISOString().slice(0, 10);
+
+/** When the due day begins in Bangkok. */
+export function dueDayStart(dueDate: Date): Date {
+  return businessDayStart(keyOf(dueDate));
+}
+
 export function isFrequency(v: unknown): v is Frequency {
   return typeof v === 'string' && (FREQUENCIES as readonly string[]).includes(v);
 }
 
-/** Combine a due date (midnight) with an HH:mm deadline into the actual cut-off instant. */
+/** The due day's HH:mm in Bangkok, as an instant - the actual cut-off. */
 export function deadlineInstant(dueDate: Date, deadlineTime: string): Date {
   const [h, m] = deadlineTime.split(':').map((n) => parseInt(n, 10));
-  const d = new Date(dueDate);
-  d.setHours(Number.isFinite(h) ? h : 17, Number.isFinite(m) ? m : 0, 0, 0);
-  return d;
+  const minutes = (Number.isFinite(h) ? h : 17) * 60 + (Number.isFinite(m) ? m : 0);
+  return new Date(dueDayStart(dueDate).getTime() + minutes * 60_000);
 }
 
 /** Whole days a submission is late (0 if on time or not yet submitted). */
@@ -52,11 +68,9 @@ export function displayStatus(
   // pending → derive
   const cut = deadlineInstant(dueDate, deadlineTime);
   if (now.getTime() > cut.getTime()) return 'overdue';
-  // same calendar day as the due date but before the deadline → Due
-  const sameDay = now.getFullYear() === dueDate.getFullYear()
-    && now.getMonth() === dueDate.getMonth()
-    && now.getDate() === dueDate.getDate();
-  if (sameDay || now.getTime() >= new Date(dueDate).setHours(0, 0, 0, 0)) return 'due';
+  // the due day in Bangkok, before the deadline → Due
+  const sameDay = bangkokToday(now) === ymdOf(dueDate);
+  if (sameDay || now.getTime() >= dueDayStart(dueDate).getTime()) return 'due';
   return 'upcoming';
 }
 
@@ -64,10 +78,11 @@ export function displayStatus(
 export function nextDueDate(from: Date, frequency: Frequency): Date {
   const d = new Date(from);
   switch (frequency) {
-    case 'weekly': d.setDate(d.getDate() + 7); break;
-    case 'monthly': d.setMonth(d.getMonth() + 1); break;
-    case 'semi_monthly': d.setDate(d.getDate() + 15); break; // roughly twice a month, editable after
-    case 'custom': d.setDate(d.getDate() + 15); break; // caller overrides the date for custom
+    // UTC setters: the due date is a UTC-midnight key, so this is calendar arithmetic on the key
+    case 'weekly': d.setUTCDate(d.getUTCDate() + 7); break;
+    case 'monthly': d.setUTCMonth(d.getUTCMonth() + 1); break;
+    case 'semi_monthly': d.setUTCDate(d.getUTCDate() + 15); break; // roughly twice a month, editable after
+    case 'custom': d.setUTCDate(d.getUTCDate() + 15); break; // caller overrides the date for custom
   }
   return d;
 }

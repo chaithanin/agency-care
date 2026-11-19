@@ -144,24 +144,28 @@ describe('Construction reminders', () => {
     const outbox = outboxMock();
     return { job: new ConstructionReminders(prisma, outbox as any), outbox };
   };
+  // A due date is a @db.Date key and the times are Bangkok wall-clock (owner, 2026-11-19) - explicit,
+  // so the cases mean the same on a UTC server and on a machine in Bangkok.
+  const key = (y: number, m: number, d: number) => new Date(Date.UTC(y, m, d));
+  const bkk = (y: number, m: number, d: number, h = 0) => new Date(Date.UTC(y, m, d, h - 7));
   const schedule = { project: 'Tower A', deadlineTime: '17:00', remindBeforeDays: 2, remindAfterDays: 1, isActive: true, responsibleId: 'emp9', approverId: 'approver' };
 
   it('due today → the responsible person', async () => {
-    const { job, outbox } = make({ id: 'r1', reviewStatus: 'pending', dueDate: new Date(2026, 8, 20), schedule });
-    await job.run(new Date(2026, 8, 20, 9));
+    const { job, outbox } = make({ id: 'r1', reviewStatus: 'pending', dueDate: key(2026, 8, 20), schedule });
+    await job.run(bkk(2026, 8, 20, 9));
     expect(events(outbox)).toEqual([['construction_due', ['user-of-emp9']]]);
   });
 
   it('overdue → the responsible person and the approver', async () => {
-    const { job, outbox } = make({ id: 'r1', reviewStatus: 'pending', dueDate: new Date(2026, 8, 20), schedule });
-    await job.run(new Date(2026, 8, 22, 9));
+    const { job, outbox } = make({ id: 'r1', reviewStatus: 'pending', dueDate: key(2026, 8, 20), schedule });
+    await job.run(bkk(2026, 8, 22, 9));
     expect(events(outbox)).toEqual([['construction_overdue', ['user-of-emp9', 'approver']]]);
   });
 
   it('can be switched off', async () => {
-    const { job, outbox } = make({ id: 'r1', reviewStatus: 'pending', dueDate: new Date(2026, 8, 20), schedule });
+    const { job, outbox } = make({ id: 'r1', reviewStatus: 'pending', dueDate: key(2026, 8, 20), schedule });
     process.env.NOTIFICATION_OUTBOX_REMINDERS_DISABLED = 'true';
-    try { await job.run(new Date(2026, 8, 20, 9)); } finally { delete process.env.NOTIFICATION_OUTBOX_REMINDERS_DISABLED; }
+    try { await job.run(bkk(2026, 8, 20, 9)); } finally { delete process.env.NOTIFICATION_OUTBOX_REMINDERS_DISABLED; }
     expect(outbox.emit).not.toHaveBeenCalled();
   });
 });
