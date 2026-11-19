@@ -15,6 +15,12 @@ export const EDITABLE_STATUSES: PrStatus[] = ['draft', 'submitted', 'rejected'];
 /** Only a manager/admin may approve, reject or cancel. */
 export const APPROVAL_STATUSES: PrStatus[] = ['approved', 'rejected', 'cancelled'];
 
+/**
+ * The roles that may approve, reject or cancel a PR - the ONE list both the approval check and the
+ * Approver picker read, so the picker never offers somebody the approval would then refuse.
+ */
+export const PR_APPROVER_ROLES = ['manager', 'super_admin', 'admin', 'closer'] as const;
+
 export function isEditable(status: string): boolean {
   return (EDITABLE_STATUSES as string[]).includes(status);
 }
