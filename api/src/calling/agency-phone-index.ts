@@ -30,6 +30,14 @@ export async function loadAgencyPhoneIndex(
   db: PrismaService,
   ourExtra: readonly (string | null | undefined)[] = [],
 ): Promise<AgencyPhoneIndex> {
+  return buildAgencyPhoneIndex(await loadAgencyNumbers(db, ourExtra));
+}
+
+/** Every agency number with the field it came from, and the numbers the index must leave out. */
+export async function loadAgencyNumbers(
+  db: PrismaService,
+  ourExtra: readonly (string | null | undefined)[] = [],
+): Promise<{ numbers: AgencyNumber[]; formerStaff: { agencyId: string; raw: string | null }[]; ourNumbers: (string | null | undefined)[] }> {
   const [agencies, staff, deals, holdings, promotions, employees] = await Promise.all([
     db.agency.findMany({ select: { id: true, phone: true, whatsapp: true } }),
     db.agencyStaff.findMany({ where: { phone: { not: null } }, select: { agencyId: true, phone: true, isActive: true } }),
@@ -55,11 +63,11 @@ export async function loadAgencyPhoneIndex(
     ...holdings.map((h) => ({ agencyId: h.agencyId as string, raw: h.agentPhone, source: 'holding_agent_phone' as const })),
     ...promotions.map((p) => ({ agencyId: p.agencyId, raw: p.contactPhone, source: 'promotion_contact_phone' as const })),
   ];
-  return buildAgencyPhoneIndex({
+  return {
     numbers,
     formerStaff: staff.filter((s) => !s.isActive).map((s) => ({ agencyId: s.agencyId, raw: s.phone })),
     ourNumbers: [...employees.map((e) => e.phone), ...ourExtra],
-  });
+  };
 }
 
 export interface CallLinkResult {
