@@ -168,7 +168,8 @@ describe('the list endpoint', () => {
     const db = fakeDb([row()]);
     await svc(db).findAll(ADMIN);
     const args = (db.purchaseRequest.findMany.mock.calls[0] as any)[0];
-    expect(args.include.items).toEqual({ select: { name: true, qty: true }, orderBy: { id: 'asc' } });
+    // the line's own item code too (owner, 2026-11-19) - the list shows it before the name match
+    expect(args.include.items).toEqual({ select: { name: true, qty: true, itemCode: true }, orderBy: { id: 'asc' } });
     expect(args.include._count).toEqual({ select: { items: true, comments: true, attachments: true } });
   });
 

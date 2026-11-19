@@ -87,7 +87,7 @@ export class PrController {
   addItem(
     @CurrentUser() user: RequestUser,
     @Param('id') prId: string,
-    @Body() body: { name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string },
+    @Body() body: { name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string; stockLocationId?: string; itemCode?: string },
   ) {
     return this.service.addItem(prId, user.id, body);
   }

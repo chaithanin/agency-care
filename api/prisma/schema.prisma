@@ -1416,6 +1416,9 @@ model PrItem {
   budget   Decimal?  @db.Decimal(14, 2)
   neededBy DateTime? @map("needed_by") @db.Date
   stockLocationId String? @map("stock_location_id") // Baseline v1.0 module 2 — received into which location
+  // The line's item code (owner, 2026-11-19): a stock (POSM) code or a supplier's part number, typed
+  // or picked. Optional - old lines have none and still get a code from their name (pr-list.rules).
+  itemCode        String? @map("item_code")
 
   pr PurchaseRequest @relation(fields: [prId], references: [id], onDelete: Cascade)
 

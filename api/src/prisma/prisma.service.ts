@@ -4037,6 +4037,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "received_at" TIMESTAMP(3)`,
       // owner 2026-11-18: an optional agency on a PR - nullable, no default, no foreign key
       `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "agency_id" TEXT`,
+      // owner 2026-11-19: an optional item code on each PR line - nullable, no default
+      `ALTER TABLE "pr_items" ADD COLUMN IF NOT EXISTS "item_code" TEXT`,
     ];
     for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
     this.logger.log('PR stock-receipt columns ready');

@@ -33,11 +33,20 @@ export function codeFor(name: string, stock: { code: string; name: string }[]): 
   return byName[0] ?? null;
 }
 
-/** The codes on a request, in line order, each once. Lines with no stock item add nothing. */
-export function itemCodesOf(items: { name: string }[], stock: { code: string; name: string }[]): string[] {
+/**
+ * A line's code: the item code written on the line (owner, 2026-11-19) when it has one - shown as
+ * written, a stock code or a supplier's part number - otherwise the stock item its name matches.
+ */
+export function lineCode(item: { name: string; itemCode?: string | null }, stock: { code: string; name: string }[]): string | null {
+  const own = (item.itemCode ?? '').trim();
+  return own || codeFor(item.name, stock);
+}
+
+/** The codes on a request, in line order, each once. Lines with no code and no stock item add nothing. */
+export function itemCodesOf(items: { name: string; itemCode?: string | null }[], stock: { code: string; name: string }[]): string[] {
   const out: string[] = [];
   for (const i of items) {
-    const c = codeFor(i.name, stock);
+    const c = lineCode(i, stock);
     if (c && !out.includes(c)) out.push(c);
   }
   return out;
