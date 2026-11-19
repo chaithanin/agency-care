@@ -13,6 +13,13 @@ export class CallingController {
     return this.svc.list(user, { leadId, agencyId, direction, status, employeeId, deviceName, from, to, search, limit });
   }
 
+  /** Every call in the range counted per person, direction and status - the page's figures and ranking. */
+  @Get('stats')
+  stats(@CurrentUser() user: RequestUser, @Query() query: Record<string, string>) {
+    const { leadId, agencyId, direction, status, employeeId, deviceName, from, to, search } = query ?? {};
+    return this.svc.stats(user, { leadId, agencyId, direction, status, employeeId, deviceName, from, to, search });
+  }
+
   @Post()
   log(@CurrentUser() user: RequestUser, @Body() body: any) { return this.svc.log(user, body ?? {}); }
 
