@@ -35,7 +35,7 @@ import {
 import { mangoConnected } from '../integrations/mango-re/mango-re.client';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { contractValueOf, dealTypeOf, splitContractValues, splitValues } from './deal-kind';
-import { dayRangeFilter } from '../common/day-range';
+import { businessDayStart, businessInstants, dayRangeFilter } from '../common/day-range';
 import {
   CandidateIndex, SellerLink, buildCandidateIndex, resolveSeller,
 } from './seller-link.rules';
@@ -258,19 +258,22 @@ export class DealsService {
     // Date range — SAME semantics as the Kanban board, so the report matches the filtered Lead Status view.
     if (f.dateFrom || f.dateTo) {
       const range: any = dayRangeFilter(f.dateFrom, f.dateTo) ?? {};
+      // Bangkok days (owner, 2026-11-19): `createdAt` and `stageChangedAt` are timestamps and take
+      // the instants; `bookingDate` and `expireDate` are `@db.Date` and keep the keys.
+      const instants: any = businessInstants(range) ?? {};
       const dateField = f.dateField ?? 'created';
       if (dateField === 'created') {
         // "Created" = the linked Lead's created_at (deal without a lead falls back to its own createdAt).
-        const dLeadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: range }, select: { id: true } })).map((l) => l.id);
+        const dLeadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: instants }, select: { id: true } })).map((l) => l.id);
         (where.AND = where.AND ?? []).push({
           OR: [
             ...(dLeadIds.length ? [{ leadId: { in: dLeadIds } }] : []),
-            { AND: [{ leadId: null }, { createdAt: range }] },
+            { AND: [{ leadId: null }, { createdAt: instants }] },
           ],
         });
       } else {
         const field = ({ deal: 'bookingDate', expected: 'expireDate', stage: 'stageChangedAt' } as Record<string, string>)[dateField] ?? 'createdAt';
-        where[field] = range;
+        where[field] = field === 'bookingDate' || field === 'expireDate' ? range : instants;
       }
     }
 
@@ -1096,7 +1099,8 @@ export class DealsService {
     const { startDate } = await this.getSettings();
     if (!startDate) return undefined;
     const d = new Date(`${startDate}T00:00:00.000Z`);
-    return isNaN(d.getTime()) ? undefined : { gte: d };
+    // The floor bounds `createdAt`, a timestamp, so it starts when that day starts in Bangkok.
+    return isNaN(d.getTime()) ? undefined : { gte: businessDayStart(d) };
   }
 
   /**
@@ -1261,21 +1265,24 @@ export class DealsService {
     // date range ตามชนิดวันที่ที่เลือก
     if (f.dateFrom || f.dateTo) {
       const range: any = dayRangeFilter(f.dateFrom, f.dateTo) ?? {};
+      // Bangkok days (owner, 2026-11-19): `createdAt` and `stageChangedAt` are timestamps and take
+      // the instants; `bookingDate` and `expireDate` are `@db.Date` and keep the keys.
+      const instants: any = businessInstants(range) ?? {};
       const dateField = f.dateField ?? 'created';
       if (dateField === 'created') {
         // #9 — "Created" ต้องนับจากวันสร้าง Lead จริง (lead.created_at) ไม่ใช่ createdAt ของ deal
         // Booking ไม่มี relation ไป CustomerLead (มีแค่ leadId) → หา leadId ในช่วงก่อน แล้ว fallback
         // สำหรับ deal ที่ไม่มี lead ให้ใช้ createdAt ของ deal เอง (deal import เก็บวันสร้างจากชีต)
-        const leadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: range }, select: { id: true } })).map((l) => l.id);
+        const leadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: instants }, select: { id: true } })).map((l) => l.id);
         (where.AND = where.AND ?? []).push({
           OR: [
             ...(leadIds.length ? [{ leadId: { in: leadIds } }] : []),
-            { AND: [{ leadId: null }, { createdAt: range }] },
+            { AND: [{ leadId: null }, { createdAt: instants }] },
           ],
         });
       } else {
         const field = ({ deal: 'bookingDate', expected: 'expireDate', stage: 'stageChangedAt' } as Record<string, string>)[dateField] ?? 'createdAt';
-        where[field] = range;
+        where[field] = field === 'bookingDate' || field === 'expireDate' ? range : instants;
       }
     }
 
@@ -1468,7 +1475,7 @@ export class DealsService {
       // customer name, booking number only), so a deal findable on the board was not findable here.
       and.push({ AND: await this.searchTerms(f.q) });
     }
-    const closed = dayRangeFilter(f.from, f.to);
+    const closed = businessInstants(dayRangeFilter(f.from, f.to)); // stageChangedAt is a timestamp
     if (closed) where.stageChangedAt = closed; // วันที่ปิดดีล
     if (and.length) where.AND = and;
 

@@ -32,7 +32,7 @@ import {
   summarise,
 } from './commission.rules';
 import { RENTAL_COMMISSION_PCT, isRental } from '../deals/deal-kind';
-import { dayRangeFilter } from '../common/day-range';
+import { businessInstants, dayRangeFilter } from '../common/day-range';
 
 /**
  * Phase 3 · Commission — per-deal entries, the approval chain and payment tracking.
@@ -769,7 +769,7 @@ export class CommissionService {
     if (params.status) where.status = params.status;
     if (params.recipientType) where.recipientType = params.recipientType;
     if (params.lineKind === 'commission' || params.lineKind === 'cash_bonus') where.lineKind = params.lineKind;
-    const calculated = dayRangeFilter(params.from, params.to);
+    const calculated = businessInstants(dayRangeFilter(params.from, params.to)); // calculatedAt is a timestamp
     if (calculated) where.calculatedAt = calculated;
     const entries = await this.prisma.dealCommission.findMany({ where, orderBy: { calculatedAt: 'desc' }, take: 2000 });
     if (!entries.length) return { rows: [], totals: totals([]), summary: summarise([]), options: { projects: [], agencies: [] } };

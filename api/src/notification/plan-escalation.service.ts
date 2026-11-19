@@ -6,6 +6,7 @@ import { notifEnabled } from './notif-enabled.util';
 import { MessagingService } from './messaging.service';
 import { LineService } from './line.service';
 import { CatchCron } from '../common/catch-cron';
+import { businessDayStart } from '../common/day-range';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -272,7 +273,9 @@ export class PlanEscalationService {
       ? await this.prisma.notificationLog.findMany({
           where: {
             notifType: { in: ['plan_reminder', 'plan_escalation', 'plan_escalation_notice'] },
-            createdAt: { gte: start, lte: end },
+            // `createdAt` is a timestamp; `start`/`end` are the `planDate` keys above, so the same days
+            // are re-read as the instants they span in Bangkok (owner, 2026-11-19).
+            createdAt: { gte: businessDayStart(start), lt: businessDayStart(new Date(end.getTime() + 1)) },
           },
           orderBy: { createdAt: 'desc' },
           take: 500,

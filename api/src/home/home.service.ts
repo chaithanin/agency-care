@@ -3,7 +3,7 @@ import { TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { activityLabel, activityReportTitle } from '../common/activity-label';
 import { RequestUser } from '../common/current-user.decorator';
-import { dayRangeFilter, endOfDayExclusive, parseDayUTC } from '../common/day-range';
+import { businessDay, businessDayStart, businessInstants, dayRangeFilter, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rules';
 import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
 import { checkinGpsLabel, officeVisitPurposeLabel, photoUrls } from './feed.rules';
@@ -64,7 +64,8 @@ export class HomeService {
     // ช่วงวันที่ — กรองตอนท้ายด้วย occurredAt เพราะแต่ละแหล่งใช้ชื่อคอลัมน์เวลาต่างกัน
     // A malformed date used to give NaN here, and every `ts > NaN` is false, so the feed came back
     // EMPTY — "no activity" rather than "that date could not be read". `dayRangeFilter` says so.
-    const askedRange = dayRangeFilter(params.from, params.to, 'The feed date range');
+    // Every `occurredAt` below is a timestamp, so an asked day is its Bangkok instants (owner, 2026-11-19).
+    const askedRange = businessInstants(dayRangeFilter(params.from, params.to, 'The feed date range'));
     const fromTs = askedRange?.gte?.getTime() ?? null;
     const toTsExcl = askedRange?.lt?.getTime() ?? null;
 
@@ -407,10 +408,13 @@ export class HomeService {
     }
     const from = parseDayUTC(params.from);
     const toExclusive = endOfDayExclusive(params.to);
-    const within = (field: string) =>
-      from || toExclusive
-        ? { [field]: { ...(from ? { gte: from } : {}), ...(toExclusive ? { lt: toExclusive } : {}) } }
-        : {};
+    // Bangkok days (owner, 2026-11-19): `planDate` and `apptDate` are `@db.Date` and take the keys;
+    // `createdAt` is a timestamp and takes the instants.
+    const within = (field: string, at: 'key' | 'instant' = 'key') => {
+      if (!(from || toExclusive)) return {}; // no range = no date filter, not an empty one
+      const keys = { ...(from ? { gte: from } : {}), ...(toExclusive ? { lt: toExclusive } : {}) };
+      return { [field]: at === 'instant' ? businessInstants(keys) : keys };
+    };
 
     const [teams, members, wonStages] = await Promise.all([
       this.prisma.team.findMany({
@@ -451,18 +455,18 @@ export class HomeService {
       }),
       this.prisma.task.groupBy({
         by: ['assignedToId'],
-        where: { assignedToId: { in: empIds }, status: { not: 'done' }, ...within('createdAt') },
+        where: { assignedToId: { in: empIds }, status: { not: 'done' }, ...within('createdAt', 'instant') },
         _count: { _all: true },
       }),
       this.prisma.task.groupBy({
         by: ['assignedToId'],
-        where: { assignedToId: { in: empIds }, status: 'done', ...within('createdAt') },
+        where: { assignedToId: { in: empIds }, status: 'done', ...within('createdAt', 'instant') },
         _count: { _all: true },
       }),
       // Deals are attributed by the agency's assigned seller, because a booking carries an agency,
       // not an employee. One query, grouped in memory, rather than one per team.
       this.prisma.booking.findMany({
-        where: { deletedAt: null, agencyId: { not: null }, ...within('createdAt') },
+        where: { deletedAt: null, agencyId: { not: null }, ...within('createdAt', 'instant') },
         select: { agencyId: true, status: true, unitCount: true, dealType: true },
       }),
     ]);
@@ -562,7 +566,10 @@ export class HomeService {
     if (!canViewTeamsOverview(user?.role)) {
       throw new ForbiddenException('Only an Admin can view the Teams page');
     }
-    const today = new Date(); today.setHours(0, 0, 0, 0);
+    // Today in Bangkok (owner, 2026-11-19): the key for `dueDate`/`planDate` (@db.Date), and the
+    // instant it began for `nextFollowUpAt` (a timestamp).
+    const today = businessDay().dateKey;
+    const todayStart = businessDayStart(today);
     const employees = await this.prisma.employee.findMany({
       where: { isActive: true, ...(params.teamId ? { teamId: params.teamId } : {}) },
       select: { id: true, name: true, code: true, position: true, userId: true, user: { select: { photoUrl: true } } },
@@ -613,7 +620,7 @@ export class HomeService {
         where: {
           deletedAt: null,
           status: { in: openStages.map((s) => s.key) },
-          nextFollowUpAt: { lt: today },
+          nextFollowUpAt: { lt: todayStart },
         },
         _count: { _all: true },
       })

@@ -182,12 +182,13 @@ export class AiForecastController {
       done_count: bigint;
     }[]>`
       SELECT
-        TO_CHAR(created_at, 'YYYY-MM') AS period,
+        -- the Bangkok month (owner, 2026-11-19): created_at is a timestamp stored in UTC
+        TO_CHAR(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM') AS period,
         COUNT(*) AS created_count,
         COUNT(CASE WHEN status = 'done' THEN 1 END) AS done_count
       FROM tasks
       WHERE created_at >= NOW() - INTERVAL '3 months'
-      GROUP BY TO_CHAR(created_at, 'YYYY-MM')
+      GROUP BY TO_CHAR(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM')
       ORDER BY period
     `;
 

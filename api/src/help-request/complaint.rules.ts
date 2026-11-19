@@ -19,6 +19,8 @@
  *     and absent until somebody decides.
  */
 
+import { businessDay } from '../common/day-range';
+
 /** Which of the request's existing links is the party being complained about. */
 export const COMPLAINT_SUBJECTS = ['customer', 'agency'] as const;
 export type ComplaintSubject = (typeof COMPLAINT_SUBJECTS)[number];
@@ -127,8 +129,10 @@ export function complaintCreateError(dto: ComplaintInput): string | null {
   const when = new Date(dto.incidentDate);
   if (Number.isNaN(when.getTime())) return 'The incident date is not a date';
   // Tomorrow's incident cannot be reported today; the day itself is allowed, which is the common case.
-  const endOfToday = new Date();
-  endOfToday.setUTCHours(23, 59, 59, 999);
+  // "Today" is Bangkok's (owner, 2026-11-19). The date arrives as yyyy-mm-dd and is stored at UTC
+  // midnight, so it is compared as a date key: with the UTC day, an incident reported before 07:00
+  // on the day it happened was refused as being in the future.
+  const endOfToday = new Date(businessDay().dateKey.getTime() + 86_400_000 - 1);
   if (when.getTime() > endOfToday.getTime()) return 'The incident date cannot be in the future';
   return null;
 }

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { leadAssignedTitle, leadCreatedTitle, leadLink, leadNoticeBody, taskAssignedBody, taskLink } from '../notification/notify-templates';
 import { SETTLED_PLAN_STATUS } from '../common/overdue-plan';
+import { businessDay, businessDayStart } from '../common/day-range';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 
@@ -190,8 +191,10 @@ export class WorkflowService {
       const e = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } }).catch(() => null);
       empId = e?.id ?? '__none__';
     }
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    const tmr = new Date(today); tmr.setDate(tmr.getDate() + 1);
+    // Today in Bangkok (owner, 2026-11-19): `today`/`tmr` are date KEYS for `planDate` (@db.Date);
+    // `nextFollowUpAt` is a timestamp and takes the instants those days begin at.
+    const today = businessDay().dateKey;
+    const tmr = new Date(today.getTime() + 86_400_000);
     const planWhere = (extra: Record<string, unknown> = {}) => ({ ...extra, ...(empId ? { employeeId: empId } : {}) });
     const leadWhere = (extra: Record<string, unknown> = {}) => ({ status: 'active', ...extra, ...(empId ? { ownerIds: { has: empId } } : {}) });
     // WF14 pipeline funnel — lead lifecycle, role-scoped (managers see all)
@@ -205,9 +208,9 @@ export class WorkflowService {
       fLeads, fActive, fContacted, fDeals, fWon, fLost] = await Promise.all([
       this.prisma.visitPlan.count({ where: planWhere({ planDate: { gte: today, lt: tmr } }) as never }),
       this.prisma.visitPlan.count({ where: planWhere({ planDate: { gte: today, lt: tmr }, status: 'done' }) as never }),
-      this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { gte: today, lt: tmr } }) as never }),
-      this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { lt: today } }) as never }),
-      this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { gte: tmr, lt: new Date(tmr.getTime() + 86400000) } }) as never }),
+      this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { gte: businessDayStart(today), lt: businessDayStart(tmr) } }) as never }),
+      this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { lt: businessDayStart(today) } }) as never }),
+      this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { gte: businessDayStart(tmr), lt: businessDayStart(new Date(tmr.getTime() + 86400000)) } }) as never }),
       // PLANS past their date and not finished with. `overdueFollowUp` above counts customer LEADS
       // whose next follow-up has passed — a different thing, which is why it read 1,272 over a
       // table of 28 plans. Same rule as the per-row age in visit.service.listPlans.

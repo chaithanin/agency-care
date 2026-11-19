@@ -12,6 +12,7 @@ import { CatchCron } from '../common/catch-cron';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { reminders, remindable, unassigned } from './onboarding-reminder.rules';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
+import { businessDayStart } from '../common/day-range';
 
 @Injectable()
 export class NotificationService {
@@ -344,7 +345,8 @@ export class NotificationService {
       await Promise.all([
         this.prisma.visitPlan.count({ where: { planDate: { gte: day, lt: nextDay } } }),
         this.prisma.visitPlan.count({ where: { planDate: { gte: day, lt: nextDay }, status: 'done' } }),
-        this.prisma.visitCheckin.count({ where: { checkinAt: { gte: day }, checkOutAt: null } }),
+        // `checkinAt` is a timestamp: on site now = checked in since today began in Bangkok.
+        this.prisma.visitCheckin.count({ where: { checkinAt: { gte: businessDayStart(day) }, checkOutAt: null } }),
         this.prisma.visitPlan.count({ where: { status: 'done', planDate: { gte: mGte, lt: mLt } } }),
         this.prisma.visitPlan.count({ where: { planDate: { gte: day, lt: nextDay }, status: 'pending', checkin: null } }),
         this.prisma.posmItem.findMany({ where: { isActive: true } }),

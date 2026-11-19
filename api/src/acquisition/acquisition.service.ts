@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { stripSystemFields } from '../common/sanitize';
-import { dayRangeFilter } from '../common/day-range';
+import { bangkokToday, businessInstants, dayRangeFilter } from '../common/day-range';
 
 const STEP_ORDER = [
   'new_lead', 'assigned', 'qualification', 'contacted', 'appointment',
@@ -24,7 +24,7 @@ export class AcquisitionService {
         { phone: { contains: query.search } },
       ];
     }
-    const created = dayRangeFilter(query.from, query.to);
+    const created = businessInstants(dayRangeFilter(query.from, query.to)); // createdAt is a timestamp
     if (created) where.createdAt = created;
     return this.prisma.agencyLead.findMany({
       where,
@@ -298,7 +298,7 @@ export class AcquisitionService {
     const recent = all.filter(l => l.createdAt >= sixMonthsAgo);
     const monthly: Record<string, number> = {};
     for (const l of recent) {
-      const key = l.createdAt.toISOString().slice(0, 7);
+      const key = bangkokToday(l.createdAt).slice(0, 7); // the Bangkok month of a timestamp
       monthly[key] = (monthly[key] ?? 0) + 1;
     }
 

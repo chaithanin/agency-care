@@ -9,7 +9,7 @@ import { MessagingService } from '../notification/messaging.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { zeroOnError , describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
-import { bangkokToday, dayRangeFilter } from '../common/day-range';
+import { bangkokToday, businessInstants, dayRangeFilter } from '../common/day-range';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -719,6 +719,9 @@ export class VisitWorkflowService {
     // be refused as one. Half a range means that one day, which is what the board above does too.
     const today = bangkokToday();
     const range = dayRangeFilter(from ?? to ?? today, to ?? from ?? today, 'The KPI date range')!;
+    // `range` is date keys, for `planDate` (@db.Date). The `createdAt` counts below are timestamps
+    // and take the same days as Bangkok instants (owner, 2026-11-19).
+    const createdIn = businessInstants(range);
 
     const plans = await this.prisma.visitPlan.findMany({
       where: { planDate: range },
@@ -729,11 +732,11 @@ export class VisitWorkflowService {
 
     const [convs, followUps, helpTotal, helpEscalated, bookings] = await Promise.all([
       ids.length ? this.prisma.conversationLog.findMany({ where: { visitPlanId: { in: ids } }, select: { visitPlanId: true } }).catch(() => []) : [],
-      this.prisma.followUpTask.findMany({ where: { createdAt: range }, select: { status: true, dueDate: true, doneAt: true } }).catch(() => []),
-      this.prisma.helpRequest.count({ where: { createdAt: range } }).catch(zeroOnError(this.logger, 'workflow KPI: help requests')),
-      this.prisma.helpRequest.count({ where: { createdAt: range, escalatedAt: { not: null } } }).catch(zeroOnError(this.logger, 'workflow KPI: escalated help requests')),
+      this.prisma.followUpTask.findMany({ where: { createdAt: createdIn }, select: { status: true, dueDate: true, doneAt: true } }).catch(() => []),
+      this.prisma.helpRequest.count({ where: { createdAt: createdIn } }).catch(zeroOnError(this.logger, 'workflow KPI: help requests')),
+      this.prisma.helpRequest.count({ where: { createdAt: createdIn, escalatedAt: { not: null } } }).catch(zeroOnError(this.logger, 'workflow KPI: escalated help requests')),
       this.prisma.booking.count({
-        where: { createdAt: range, deletedAt: null, dataScope: { not: 'legacy' } },
+        where: { createdAt: createdIn, deletedAt: null, dataScope: { not: 'legacy' } },
       }).catch(zeroOnError(this.logger, 'workflow KPI: bookings')),
     ]);
     const convPlanIds = new Set(convs.map((c) => c.visitPlanId));
@@ -743,7 +746,9 @@ export class VisitWorkflowService {
     // "ตรงเวลา" = เช็คอินภายในวันที่วางแผนไว้
     const onTime = plans.filter((p) => {
       if (!p.checkin?.checkinAt) return false;
-      return new Date(p.checkin.checkinAt).toISOString().slice(0, 10) === new Date(p.planDate).toISOString().slice(0, 10);
+      // The check-in's BANGKOK day against the plan's date key: a 06:30 check-in on the planned
+      // day was a UTC day early, and counted as late.
+      return bangkokToday(new Date(p.checkin.checkinAt)) === new Date(p.planDate).toISOString().slice(0, 10);
     }).length;
     const withConversation = plans.filter((p) => convPlanIds.has(p.id)).length;
 

@@ -9,6 +9,15 @@ import {
 import { askViaRelay } from './gemini-call';
 
 /**
+ * Today is the Bangkok day (owner, 2026-11-19): the daily ceiling resets at Thai midnight, not at
+ * 07:00. `asked_at` is a TIMESTAMP(3) holding UTC, so Bangkok's midnight is converted back to a UTC
+ * wall-clock value before the comparison. Written in SQL rather than taken from common/day-range,
+ * because this module may import nothing outside its allow-list (test/assistant/isolation.spec.ts).
+ */
+const SINCE_BANGKOK_MIDNIGHT =
+  `(date_trunc('day', NOW() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok' AT TIME ZONE 'UTC')`;
+
+/**
  * The employee assistant (owner, 2026-10-27: "AI เชทสำหรับช่วยพนักงานทำงาน").
  *
  * It answers questions about how the application works, from a reference generated out of the
@@ -47,11 +56,8 @@ export class AssistantService {
 
   /** Tokens already spent today, from the questions table. */
   private async spentToday(): Promise<number> {
-    const since = new Date();
-    since.setUTCHours(0, 0, 0, 0);
     const r = await this.prisma.$queryRawUnsafe<{ sum: bigint | null }[]>(
-      'SELECT COALESCE(SUM("tokens_in" + "tokens_out"),0)::bigint AS sum FROM "assistant_questions" WHERE "asked_at" >= $1',
-      since,
+      `SELECT COALESCE(SUM("tokens_in" + "tokens_out"),0)::bigint AS sum FROM "assistant_questions" WHERE "asked_at" >= ${SINCE_BANGKOK_MIDNIGHT}`,
     ).catch(() => [{ sum: BigInt(0) }]);
     return Number(r?.[0]?.sum ?? 0);
   }
@@ -145,7 +151,7 @@ export class AssistantService {
     const ceiling = this.dailyCeiling();
     const rows = await this.prisma.$queryRawUnsafe<{ n: bigint; refused: bigint }[]>(
       `SELECT COUNT(*)::bigint AS n, COUNT(*) FILTER (WHERE "refused")::bigint AS refused
-         FROM "assistant_questions" WHERE "asked_at" >= date_trunc('day', NOW())`,
+         FROM "assistant_questions" WHERE "asked_at" >= ${SINCE_BANGKOK_MIDNIGHT}`,
     ).catch(() => [{ n: BigInt(0), refused: BigInt(0) }]);
     return {
       today: { questions: Number(rows?.[0]?.n ?? 0), refused: Number(rows?.[0]?.refused ?? 0), tokens: spent },

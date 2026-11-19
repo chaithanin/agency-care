@@ -8,7 +8,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
 import { AgencyMatrixService } from '../agency-matrix/agency-matrix.service';
-import { bangkokToday, dayStringOr } from '../common/day-range';
+import { bangkokToday, businessDayStart, dayStringOr } from '../common/day-range';
 import {
   activityCategoryKeys, activityCategoryOf, appointmentCategory, appointmentCategoryWhere, planCategory, planCategoryWhere,
 } from './activity-category';
@@ -304,7 +304,8 @@ export class AppointmentController {
           orderBy: { planDate: 'asc' },
         }),
         this.db.officeVisit.findMany({
-          where: { deletedAt: null, visitAt: { gte: fromDate, lte: toDateEnd } },
+          // `visitAt` is a timestamp, so the calendar's days are its Bangkok instants (owner, 2026-11-19).
+          where: { deletedAt: null, visitAt: { gte: businessDayStart(fromDate), lt: businessDayStart(new Date(toDate.getTime() + 86_400_000)) } },
           orderBy: { visitAt: 'asc' },
         }).catch(() => [] as any[]),
         // Tasks due in the range — they have to be clickable on the calendar

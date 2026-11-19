@@ -5,6 +5,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { RequestUser } from '../common/current-user.decorator';
 import { DealsService } from './deals.service';
 import { contractValueOf } from './deal-kind';
+import { businessDay } from '../common/day-range';
 import {
   BOARD_HIDDEN_LABEL, DEPARTED_DEAL_ROLES, DealRow, EmployeeRow, NOT_SHOWABLE_ADVICE,
   canShowOnBoard, departedUserIds, groupByFormerSeller, hiddenReason, openStageKeys,
@@ -98,7 +99,9 @@ export class DepartedDealsService {
   /** The page: who has left, what they are still holding, and who can take it. */
   async board(user: RequestUser) {
     this.assertMayMove(user);
-    const today = new Date(); today.setHours(0, 0, 0, 0);
+    // The start of today in Bangkok: it is compared with `nextFollowUpAt`, a timestamp, to call a
+    // follow-up overdue (owner, 2026-11-19).
+    const today = businessDay().start;
 
     const employees = await this.employees();
     const raw = await this.openDealsOfDeparted(employees);

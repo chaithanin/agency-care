@@ -1,8 +1,31 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SELLING_POSITIONS } from '../common/positions';
+import { bangkokToday, businessDay, businessDayStart } from '../common/day-range';
 
 const DAY = 86400000;
+
+/**
+ * Bangkok days (owner, 2026-11-19). The month, today and this week, each as the two things a query
+ * needs: date KEYS for `@db.Date` columns (`planDate`, a task's `dueDate`) and the INSTANTS the same
+ * Bangkok days span for timestamps (`createdAt`, `closedAt`, `nextFollowUpAt`). Ends are exclusive.
+ *
+ * This used `new Date(y, m - 1, 1)` and `setHours(0, 0, 0, 0)` - server-local, which on Cloud Run is
+ * UTC - and fed both kinds of column from one pair, so every timestamp count was seven hours out.
+ */
+function insightBounds(period?: string) {
+  const day = businessDay();
+  const [y, m] = (period ?? day.ymd.slice(0, 7)).split('-').map(Number);
+  const monthKey = new Date(Date.UTC(y, m - 1, 1));
+  const monthKeyEnd = new Date(Date.UTC(y, m, 1));
+  const weekKey = new Date(day.dateKey.getTime() - day.dateKey.getUTCDay() * DAY); // Sunday
+  return {
+    monthKey, monthKeyEnd, monthStart: businessDayStart(monthKey), monthEnd: businessDayStart(monthKeyEnd),
+    todayKey: day.dateKey, tomorrowKey: new Date(day.dateKey.getTime() + DAY),
+    todayStart: day.start, todayEnd: day.endExclusive,
+    weekKey, weekStart: businessDayStart(weekKey),
+  };
+}
 
 // จัด stage ดิบจาก Venio/manual ให้เป็นกลุ่มมาตรฐานเดียว (ตาม docx: first/second/third follow up, sold, rented, holding, ...)
 function normStage(raw?: string | null): string {
@@ -45,9 +68,7 @@ export class InsightsService {
 
   // สรุปสถิติ seller ทุกคน (ตาราง Insights)
   async sellers(period?: string) {
-    const [y, m] = (period ?? new Date().toISOString().slice(0, 7)).split('-').map(Number);
-    const monthStart = new Date(y, m - 1, 1);
-    const monthEnd = new Date(y, m, 0, 23, 59, 59, 999);
+    const { monthKey, monthKeyEnd, monthStart, monthEnd, todayEnd } = insightBounds(period);
 
     const [employees, leads, visitsMonth] = await Promise.all([
       this.prisma.employee.findMany({
@@ -62,15 +83,12 @@ export class InsightsService {
       }),
       this.prisma.visitPlan.groupBy({
         by: ['employeeId'],
-        where: { status: 'done', planDate: { gte: monthStart, lte: monthEnd } },
+        where: { status: 'done', planDate: { gte: monthKey, lt: monthKeyEnd } },
         _count: { _all: true },
       }),
     ]);
 
     const visitMap = new Map(visitsMonth.map((v) => [v.employeeId, v._count._all]));
-    const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date(); todayEnd.setHours(23, 59, 59, 999);
-
     return employees.map((e) => {
       const mine = leads.filter((l) => this.ownsLead(l, e.id, e.name));
       const byStage: Record<string, number> = {};
@@ -80,14 +98,14 @@ export class InsightsService {
         byStage[st] = (byStage[st] ?? 0) + 1;
         if (CLOSED_STAGES.has(st) || l.status === 'closed') {
           closed++;
-          if (l.closedAt && l.closedAt >= monthStart && l.closedAt <= monthEnd) closedThisMonth++;
+          if (l.closedAt && l.closedAt >= monthStart && l.closedAt < monthEnd) closedThisMonth++;
         } else if (!DEAD_STAGES.has(st)) {
           activePipeline++;
           dealValueOpen += l.dealValue ?? 0;
-          if (l.nextFollowUpAt && l.nextFollowUpAt <= todayEnd) todayActions++;
+          if (l.nextFollowUpAt && l.nextFollowUpAt < todayEnd) todayActions++;
         }
       }
-      const newThisMonth = mine.filter((l) => l.createdAt >= monthStart && l.createdAt <= monthEnd).length;
+      const newThisMonth = mine.filter((l) => l.createdAt >= monthStart && l.createdAt < monthEnd).length;
       return {
         employeeId: e.id, name: e.name, code: e.code, position: e.position,
         customers: mine.length, closed, closedThisMonth, activePipeline,
@@ -100,12 +118,9 @@ export class InsightsService {
   // รายละเอียด seller คนเดียว — งานวันนี้ + ตารางติดตาม + agency พาลูกค้า
   async seller(employeeId: string, period?: string) {
     const now = Date.now();
-    const [y, m] = (period ?? new Date().toISOString().slice(0, 7)).split('-').map(Number);
-    const monthStart = new Date(y, m - 1, 1);
-    const monthEnd = new Date(y, m, 0, 23, 59, 59, 999);
-    const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date(); todayEnd.setHours(23, 59, 59, 999);
-    const weekStart = new Date(todayStart); weekStart.setDate(weekStart.getDate() - todayStart.getDay());
+    const {
+      monthKey, monthKeyEnd, monthStart, monthEnd, todayKey, tomorrowKey, todayStart, todayEnd, weekKey, weekStart,
+    } = insightBounds(period);
 
     const emp = await this.prisma.employee.findUnique({
       where: { id: employeeId }, select: { id: true, name: true, code: true, position: true },
@@ -121,13 +136,13 @@ export class InsightsService {
         },
       }),
       this.prisma.task.findMany({
-        where: { assignedToId: employeeId, status: { in: ['pending', 'in_progress'] }, dueDate: { lte: todayEnd } },
+        where: { assignedToId: employeeId, status: { in: ['pending', 'in_progress'] }, dueDate: { lt: tomorrowKey } },
         select: { id: true, title: true, tag: true, dueDate: true, agency: { select: { name: true } } },
         orderBy: { dueDate: 'asc' }, take: 100,
       }),
-      this.prisma.visitPlan.count({ where: { employeeId, status: 'done', planDate: { gte: todayStart, lte: todayEnd } } }),
-      this.prisma.visitPlan.count({ where: { employeeId, status: 'done', planDate: { gte: weekStart, lte: todayEnd } } }),
-      this.prisma.visitPlan.count({ where: { employeeId, status: 'done', planDate: { gte: monthStart, lte: monthEnd } } }),
+      this.prisma.visitPlan.count({ where: { employeeId, status: 'done', planDate: { gte: todayKey, lt: tomorrowKey } } }),
+      this.prisma.visitPlan.count({ where: { employeeId, status: 'done', planDate: { gte: weekKey, lt: tomorrowKey } } }),
+      this.prisma.visitPlan.count({ where: { employeeId, status: 'done', planDate: { gte: monthKey, lt: monthKeyEnd } } }),
     ]);
 
     const mine = leads.filter((l) => this.ownsLead(l, emp.id, emp.name));
@@ -139,7 +154,7 @@ export class InsightsService {
       byStage[st] = (byStage[st] ?? 0) + 1;
       if (CLOSED_STAGES.has(st) || l.status === 'closed') {
         closed++;
-        if (l.closedAt && l.closedAt >= monthStart && l.closedAt <= monthEnd) closedThisMonth++;
+        if (l.closedAt && l.closedAt >= monthStart && l.closedAt < monthEnd) closedThisMonth++;
       } else if (!DEAD_STAGES.has(st)) {
         activePipeline++;
         dealValueOpen += l.dealValue ?? 0;
@@ -151,7 +166,7 @@ export class InsightsService {
     followUps.sort((a, b) => a.due.getTime() - b.due.getTime());
 
     // งานที่ต้องทำวันนี้: follow-up ครบกำหนด/เลยกำหนด + task ครบกำหนด + เยี่ยมที่วางแผนวันนี้
-    const dueFollowUps = followUps.filter((f) => f.due <= todayEnd);
+    const dueFollowUps = followUps.filter((f) => f.due < todayEnd);
     const todayActions = [
       ...dueFollowUps.map((f) => ({
         type: 'followup' as const, title: f.name, stage: f.stage,
@@ -159,20 +174,20 @@ export class InsightsService {
       })),
       ...tasks.map((tk) => ({
         type: 'task' as const, title: tk.title, stage: tk.tag ?? 'task',
-        agency: tk.agency?.name ?? null, due: tk.dueDate, overdue: tk.dueDate ? tk.dueDate < todayStart : false,
+        agency: tk.agency?.name ?? null, due: tk.dueDate, overdue: tk.dueDate ? tk.dueDate < todayKey : false,
       })),
     ].sort((a: any, b: any) => (a.due?.getTime() ?? 0) - (b.due?.getTime() ?? 0));
 
     // agency พาลูกค้ามา: ลูกค้าใหม่ที่ seller ถือ แยกช่วงเวลา วันนี้/สัปดาห์/เดือน
-    const newToday = mine.filter((l) => l.createdAt >= todayStart && l.createdAt <= todayEnd).length;
-    const newWeek = mine.filter((l) => l.createdAt >= weekStart && l.createdAt <= todayEnd).length;
-    const newMonth = mine.filter((l) => l.createdAt >= monthStart && l.createdAt <= monthEnd).length;
+    const newToday = mine.filter((l) => l.createdAt >= todayStart && l.createdAt < todayEnd).length;
+    const newWeek = mine.filter((l) => l.createdAt >= weekStart && l.createdAt < todayEnd).length;
+    const newMonth = mine.filter((l) => l.createdAt >= monthStart && l.createdAt < monthEnd).length;
 
     // ตารางติดตาม 14 วันข้างหน้า จัดกลุ่มตามวัน
     const schedByDay = new Map<string, number>();
     for (const f of followUps) {
-      if (f.due > todayEnd && f.due <= new Date(now + 14 * DAY)) {
-        const key = f.due.toISOString().slice(0, 10);
+      if (f.due >= todayEnd && f.due <= new Date(now + 14 * DAY)) {
+        const key = bangkokToday(f.due); // the Bangkok day the follow-up falls on
         schedByDay.set(key, (schedByDay.get(key) ?? 0) + 1);
       }
     }
@@ -180,12 +195,12 @@ export class InsightsService {
 
     return {
       employee: emp,
-      period: `${y}-${String(m).padStart(2, '0')}`,
+      period: monthKey.toISOString().slice(0, 7),
       customers: mine.length, closed, closedThisMonth, activePipeline, dealValueOpen, byStage,
       visits: { today: visitsToday, thisWeek: visitsWeek, thisMonth: visitsMonth },
       newCustomers: { today: newToday, thisWeek: newWeek, thisMonth: newMonth },
       todayActions, followSchedule,
-      overdueCount: dueFollowUps.filter((f) => f.overdue).length + tasks.filter((tk) => tk.dueDate && tk.dueDate < todayStart).length,
+      overdueCount: dueFollowUps.filter((f) => f.overdue).length + tasks.filter((tk) => tk.dueDate && tk.dueDate < todayKey).length,
     };
   }
 }

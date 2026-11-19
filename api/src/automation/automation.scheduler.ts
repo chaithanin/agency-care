@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { WorkflowService } from './automation.service';
 import { CatchCron } from '../common/catch-cron';
+import { businessDay, businessDayStart } from '../common/day-range';
 import { tallyByAssignee } from './task-reminders.rules';
 import { alreadyEscalatedLevel, daysOverdue, describeOverdue, nextEscalation } from './followup-escalation.rules';
 
@@ -24,7 +25,14 @@ export class WorkflowScheduler {
     private gate: NotificationGate,
   ) {}
 
-  private day(offset = 0) { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + offset); return d; }
+  /**
+   * Bangkok days (owner, 2026-11-19). `day()` is the date KEY, for `@db.Date` columns like a task's
+   * `dueDate`; `dayStart()` is the instant that day begins in Bangkok, for the `nextFollowUpAt`
+   * timestamp. These crons run in Bangkok daytime, when the UTC date and the Thai date agree, so the
+   * keys do not move; what moves is the 07:00 edge a timestamp range used to have.
+   */
+  private day(offset = 0) { return new Date(businessDay().dateKey.getTime() + offset * 86_400_000); }
+  private dayStart(offset = 0) { return businessDayStart(this.day(offset)); }
 
   private async empToUser(empIds: string[]) {
     const ids = [...new Set(empIds.filter(Boolean))];
@@ -54,7 +62,7 @@ export class WorkflowScheduler {
   @CatchCron()
   async remind0800() {
     if (!this.enabled || !(await this.gate.isOn('followup_reminders'))) return;
-    const leads = await this.prisma.customerLead.findMany({ where: { status: 'active', nextFollowUpAt: { gte: this.day(0), lt: this.day(1) } }, select: { ownerIds: true }, take: 3000 });
+    const leads = await this.prisma.customerLead.findMany({ where: { status: 'active', nextFollowUpAt: { gte: this.dayStart(0), lt: this.dayStart(1) } }, select: { ownerIds: true }, take: 3000 });
     await this.notifyByOwner(leads, (n) => ['🌅 Today\'s follow-ups', `${n} customer(s) to follow up today`], '/customers');
   }
 
@@ -77,7 +85,7 @@ export class WorkflowScheduler {
   @CatchCron()
   async remind1600() {
     if (!this.enabled || !(await this.gate.isOn('followup_reminders'))) return;
-    const leads = await this.prisma.customerLead.findMany({ where: { status: 'active', nextFollowUpAt: { gte: this.day(1), lt: this.day(2) } }, select: { ownerIds: true }, take: 3000 });
+    const leads = await this.prisma.customerLead.findMany({ where: { status: 'active', nextFollowUpAt: { gte: this.dayStart(1), lt: this.dayStart(2) } }, select: { ownerIds: true }, take: 3000 });
     await this.notifyByOwner(leads, (n) => ['📅 Follow-ups tomorrow', `${n} customer(s) scheduled tomorrow`], '/customers');
   }
 
@@ -105,7 +113,9 @@ export class WorkflowScheduler {
     if (!this.enabled || !(await this.gate.isOn('followup_escalation'))) return;
     const today = this.day(0);
     const overdue = await this.prisma.customerLead.findMany({
-      where: { status: 'active', nextFollowUpAt: { lt: today } },
+      // Overdue = before today began in Bangkok. `today` (the key) stays the yardstick for the day
+      // count, which is calendar arithmetic against follow-ups that are often stored as dates.
+      where: { status: 'active', nextFollowUpAt: { lt: this.dayStart(0) } },
       select: {
         id: true, name: true, ownerIds: true, nextFollowUpAt: true,
         followupEscalatedDays: true, followupEscalatedFor: true,
