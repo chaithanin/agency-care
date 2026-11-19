@@ -93,3 +93,60 @@ export function fmtTalk(sec: number): string {
 
 /** Whole minutes, for the "how many minutes" column. */
 export const minutesOf = (sec: number) => Math.round(sec / 60);
+
+/* ---------------------------------------------------------------------------------------------
+ * Periods (owner, 2026-11-19: "let the statistics be chosen by day, week, month, year").
+ * A period is a kind plus an anchor date (yyyy-mm-dd, a Bangkok calendar date); it becomes the
+ * page's From / To, so the figures, the ranking and the list all show the same calls.
+ * ------------------------------------------------------------------------------------------- */
+
+export type PeriodKind = 'day' | 'week' | 'month' | 'year' | 'all';
+
+export const PERIOD_KINDS: { kind: PeriodKind; label: string }[] = [
+  { kind: 'day', label: 'Day' },
+  { kind: 'week', label: 'Week' },
+  { kind: 'month', label: 'Month' },
+  { kind: 'year', label: 'Year' },
+  { kind: 'all', label: 'All' },
+];
+
+const utc = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
+const addDays = (s: string, n: number) => { const d = utc(s); d.setUTCDate(d.getUTCDate() + n); return ymd(d); };
+const fmt = (s: string, o: Intl.DateTimeFormatOptions) => utc(s).toLocaleDateString('en-GB', { timeZone: 'UTC', ...o });
+
+/** The calendar dates a period covers (both inclusive) and how it reads. Weeks run Monday to Sunday. */
+export function periodRange(kind: PeriodKind, anchor: string): { from: string; to: string; label: string } {
+  if (kind === 'all') return { from: '', to: '', label: 'All time' };
+  if (kind === 'day') return { from: anchor, to: anchor, label: fmt(anchor, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) };
+  if (kind === 'week') {
+    const monday = addDays(anchor, -((utc(anchor).getUTCDay() + 6) % 7));
+    const sunday = addDays(monday, 6);
+    const sameMonth = monday.slice(0, 7) === sunday.slice(0, 7);
+    const start = fmt(monday, sameMonth ? { day: 'numeric' } : { day: 'numeric', month: 'short' });
+    return { from: monday, to: sunday, label: `${start} - ${fmt(sunday, { day: 'numeric', month: 'short', year: 'numeric' })}` };
+  }
+  const [y, m] = anchor.split('-').map(Number);
+  if (kind === 'month') {
+    const from = ymd(new Date(Date.UTC(y, m - 1, 1)));
+    const to = ymd(new Date(Date.UTC(y, m, 0)));
+    return { from, to, label: fmt(from, { month: 'long', year: 'numeric' }) };
+  }
+  return { from: `${y}-01-01`, to: `${y}-12-31`, label: String(y) };
+}
+
+/** The anchor one period earlier (-1) or later (+1). Month and year steps land on the 1st, so 31 Jan never skips February. */
+export function shiftPeriod(kind: PeriodKind, anchor: string, dir: -1 | 1): string {
+  if (kind === 'day') return addDays(anchor, dir);
+  if (kind === 'week') return addDays(anchor, 7 * dir);
+  const [y, m] = anchor.split('-').map(Number);
+  if (kind === 'month') return ymd(new Date(Date.UTC(y, m - 1 + dir, 1)));
+  if (kind === 'year') return `${y + dir}-01-01`;
+  return anchor;
+}
+
+/** Whether the next period has started yet - no stepping into a future with no calls in it. */
+export function hasNextPeriod(kind: PeriodKind, anchor: string, today: string): boolean {
+  if (kind === 'all') return false;
+  return periodRange(kind, shiftPeriod(kind, anchor, 1)).from <= today;
+}

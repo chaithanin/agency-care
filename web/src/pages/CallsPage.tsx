@@ -23,7 +23,8 @@ import { businessToday } from '../utils/today';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import CallStatsPanel from '../components/CallStatsPanel';
 import {
-  ANY_MISSED, MISSED_STATUSES, fmtTalk, groupsFor, statusMatches, totalsOf, type CallGroup, type PersonSort,
+  ANY_MISSED, MISSED_STATUSES, fmtTalk, groupsFor, hasNextPeriod, periodRange, shiftPeriod, statusMatches, totalsOf,
+  type CallGroup, type PeriodKind, type PersonSort,
 } from '../utils/callStats';
 
 interface Call {
@@ -61,6 +62,19 @@ export default function CallsPage() {
   const [fPerson, setFPerson] = useState(''); // device or employee name
   const [q, setQ] = useState(''); // number / contact / matched name
   const [aiOnly, setAiOnly] = useState(false); // set by the "With AI summary" figure
+
+  // The period the statistics (and so the whole page) show: day / week / month / year / all
+  // (owner, 2026-11-19). It writes From / To; typing a date by hand makes it 'custom'.
+  const today = businessToday();
+  const [periodKind, setPeriodKind] = useState<PeriodKind | 'custom'>('all');
+  const [anchor, setAnchor] = useState(today);
+  const applyPeriod = (kind: PeriodKind, at: string) => {
+    const r = periodRange(kind, at);
+    setPeriodKind(kind); setAnchor(at); setFrom(r.from); setTo(r.to);
+  };
+  const period = periodKind === 'custom'
+    ? { kind: 'custom' as const, label: from || to ? `${from || '...'} to ${to || '...'}` : 'All time', canPrev: false, canNext: false }
+    : { kind: periodKind, label: periodRange(periodKind, anchor).label, canPrev: periodKind !== 'all', canNext: hasNextPeriod(periodKind, anchor, today) };
 
   // Every call in the date range, counted per person x direction x status (`/calls/stats`). The
   // figures and the ranking come from these, so they cover every call - not the newest 5,000 the
@@ -255,11 +269,11 @@ export default function CallsPage() {
         <Grid container spacing={1.5} alignItems="center">
           <Grid item xs={6} md={2}>
             <TextField label="From" type="date" size="small" fullWidth InputLabelProps={{ shrink: true }}
-              value={from} onChange={(e) => setFrom(e.target.value)} />
+              value={from} onChange={(e) => { setFrom(e.target.value); setPeriodKind('custom'); }} />
           </Grid>
           <Grid item xs={6} md={2}>
             <TextField label="To" type="date" size="small" fullWidth InputLabelProps={{ shrink: true }}
-              value={to} onChange={(e) => setTo(e.target.value)} />
+              value={to} onChange={(e) => { setTo(e.target.value); setPeriodKind('custom'); }} />
           </Grid>
           <Grid item xs={6} md={2}>
             <TextField label="Direction" select size="small" fullWidth value={fDir} onChange={(e) => setFDir(e.target.value)}>
@@ -305,14 +319,17 @@ export default function CallsPage() {
       </Grid>
       <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
         {fromGroups
-          ? `Every call ${from || to ? 'in the date range' : 'on record'}${fPerson ? ` for ${fPerson}` : ''}. Click a figure to filter the list.`
+          ? `Every call ${from || to ? `in ${period.label}` : 'on record'}${fPerson ? ` for ${fPerson}` : ''}. Click a figure to filter the list.`
           : q ? 'Counted from the calls loaded below, because a search is in use.'
             : statsErr ? 'Counted from the calls loaded below - the full figures could not be loaded.' : 'Loading the full figures...'}
       </Typography>
 
       <CallStatsPanel ref={statsRef} groups={rankingGroups} selected={fPerson}
         onPick={(p) => { setFPerson(p); if (p) scrollTo(tableRef); }}
-        sort={personSort} onSort={setPersonSort} loading={statsLoading} error={statsErr} />
+        sort={personSort} onSort={setPersonSort} loading={statsLoading} error={statsErr}
+        period={period}
+        onPeriodKind={(k) => applyPeriod(k, periodKind === 'custom' || periodKind === 'all' ? today : anchor)}
+        onPeriodShift={(dir) => { if (periodKind !== 'custom' && periodKind !== 'all') applyPeriod(periodKind, shiftPeriod(periodKind, anchor, dir)); }} />
 
       {listCapped && (
         <Alert severity="info" sx={{ mb: 2 }}>

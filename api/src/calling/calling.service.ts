@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { SureMdmClient } from './suremdm.client';
-import { dayRangeFilter } from '../common/day-range';
+import { businessDayStart, dayRangeFilter } from '../common/day-range';
 import { loadAgencyPhoneIndex } from './agency-phone-index';
 import { matchCallToAgency, otherPartyNumber, ourSideNumber } from './agency-phone-match.rules';
 import { foldCallGroups } from './call-stats.rules';
@@ -228,8 +228,18 @@ export class CallingService {
     if (q.direction) where.direction = q.direction;
     if (q.status) where.status = q.status;
     if (q.deviceName) where.deviceName = { contains: q.deviceName, mode: 'insensitive' };
+    // A call day is a BANGKOK day (owner, 2026-11-19 - the statistics now pick a day / week /
+    // month / year). startedAt is an instant and the page shows it in Bangkok time, so midnight UTC
+    // put every call made between 00:00 and 07:00 under the day before the one on screen. The
+    // dates are still checked by dayRangeFilter (a bad or backwards range is a 400); only the
+    // instants it bounds move to the start of the Bangkok day, as scheduling already does.
     const started = dayRangeFilter(q.from, q.to);
-    if (started) where.startedAt = started;
+    if (started) {
+      where.startedAt = {
+        ...(started.gte ? { gte: businessDayStart(started.gte) } : {}),
+        ...(started.lt ? { lt: businessDayStart(started.lt) } : {}),
+      };
+    }
     if (q.search) {
       const s = q.search.trim();
       where.OR = [
