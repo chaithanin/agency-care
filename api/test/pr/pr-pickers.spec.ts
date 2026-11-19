@@ -54,9 +54,12 @@ describe('the approver list', () => {
 describe('one list for the picker and the approval', () => {
   const svc = code(read('api', 'src', 'pr', 'pr.service.ts'));
   it('the approval check reads PR_APPROVER_ROLES', () => {
+    // 2026-11-19: through canApprovePr (pr-workflow.ts), which reads PR_APPROVER_ROLES over every
+    // role held - see pr-approve-either-role.spec.ts
     const i = svc.indexOf("['approved', 'rejected', 'cancelled'].includes(newStatus)");
     expect(i).toBeGreaterThan(-1);
-    expect(svc.slice(i, i + 250)).toContain('PR_APPROVER_ROLES');
+    expect(svc.slice(i, i + 250)).toContain('canApprovePr(');
+    expect(read('api', 'src', 'pr', 'pr-workflow.ts')).toMatch(/export function canApprovePr[\s\S]*PR_APPROVER_ROLES/);
   });
   it('control: no second hand-written copy of the list is left in the service', () => {
     expect(svc).not.toContain("['manager', 'super_admin', 'admin', 'closer']");

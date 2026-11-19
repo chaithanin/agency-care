@@ -68,7 +68,8 @@ export class PrController {
     @Param('id') id: string,
     @Body() body: { status: PrStatus; note?: string },
   ) {
-    return this.service.changeStatus(id, user.id, user.activeRole ?? user.role, body.status, body.note);
+    // the active role still decides data scoping; approving looks at every role held (canApprovePr)
+    return this.service.changeStatus(id, user.id, user.activeRole ?? user.role, body.status, body.note, user);
   }
 
   @Post(':id/comments')

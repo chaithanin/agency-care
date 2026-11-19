@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
-import { PR_APPROVER_ROLES, checkReject, isEditable, planReceipts, shouldPostStock } from './pr-workflow';
+import { PR_APPROVER_ROLES, canApprovePr, checkReject, isEditable, planReceipts, shouldPostStock } from './pr-workflow';
 import { itemCodesOf, lineNamesOf, parseAgencyId, sumQty } from './pr-list.rules';
 import { type PrItemInput, itemRow, itemsChanged, itemsToWrite, prUpdateData } from './pr-update.rules';
 import { OutboxService } from '../notification-outbox/outbox.service';
@@ -289,7 +289,11 @@ export class PrService {
     return updated;
   }
 
-  async changeStatus(id: string, userId: string, userRole: string, newStatus: PrStatus, note?: string) {
+  async changeStatus(
+    id: string, userId: string, userRole: string, newStatus: PrStatus, note?: string,
+    /** every role the caller holds; without it only `userRole` counts (callers that predate it) */
+    holder?: { role?: string | null; activeRole?: string | null; additionalRoles?: readonly string[] | null },
+  ) {
     const pr = await this.prisma.purchaseRequest.findUniqueOrThrow({ where: { id }, include: { items: true } });
 
     // Validate role for status change
@@ -298,7 +302,7 @@ export class PrService {
     }
     // Manager is the approver — approve / reject / cancel are manager+ only (server-side)
     if (['approved', 'rejected', 'cancelled'].includes(newStatus)) {
-      if (!(PR_APPROVER_ROLES as readonly string[]).includes(userRole)) throw new ForbiddenException('Managers or Admin only');
+      if (!canApprovePr(holder ?? { role: userRole })) throw new ForbiddenException('Managers or Admin only');
     }
     // Reject requires a reason — enforced here, not just in the form
     if (newStatus === 'rejected') {
