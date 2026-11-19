@@ -205,9 +205,11 @@ export default function DepositTrackingPage() {
     setErr(''); setMsg('');
     try {
       const r = await depositsApi.followup(d.id);
-      setMsg(r.lineTargeted
-        ? (r.sent ? `LINE reminder sent (risk ${r.riskScore})` : `Risk updated to ${r.riskScore} but LINE send failed`)
-        : `Risk updated to ${r.riskScore} (sales rep not linked to LINE yet)`);
+      setMsg(r.switchedOff
+        ? `Risk updated to ${r.riskScore}. No LINE reminder sent: "Deposit follow-up" is switched off in Notification Center.`
+        : r.lineTargeted
+          ? (r.sent ? `LINE reminder sent (risk ${r.riskScore})` : `Risk updated to ${r.riskScore} but LINE send failed`)
+          : `Risk updated to ${r.riskScore} (sales rep not linked to LINE yet)`);
       await load();
     } catch (e) {
       toast.error(errMsg(e));

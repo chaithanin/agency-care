@@ -5,7 +5,7 @@ import { OutboxService } from '../notification-outbox/outbox.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { bangkokToday, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import {
-  HoldingActor, daysRemaining, effectiveStatus, expiryOf, extensionError, holdDurationError,
+  HoldingActor, daysRemaining, effectiveStatus, expiryAfterLastDay, expiryOf, extensionError, holdDurationError,
   isHoldingManager, isLive, lastDayOf, summarise, visibilityFilter,
 } from './holding.rules';
 import {
@@ -541,7 +541,8 @@ export class HoldingService {
       byManager: true, reason: dto.reason,
     });
     if (problem) throw new BadRequestException(problem);
-    const nextExpiry = endOfDayExclusive(dto.newLastDay);
+    // the same Bangkok-midnight rule a new holding gets (holding.rules expiryAfterLastDay)
+    const nextExpiry = expiryAfterLastDay(dto.newLastDay);
     if (!nextExpiry) throw new BadRequestException('The new last day is not a date');
 
     const [updated] = await this.prisma.$transaction([

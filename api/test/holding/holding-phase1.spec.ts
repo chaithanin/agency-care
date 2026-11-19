@@ -48,10 +48,11 @@ const stripCommentLines = (src: string) => src
 describe('the holding period means what the customer was told', () => {
   it('a 7-day hold that starts on the 1st is live through the whole of the 7th', () => {
     expect(lastDayOf('2026-10-01', 7)).toBe('2026-10-07');
-    // and stops at the end of that day, not at its start
-    expect(expiryOf('2026-10-01', 7)!.toISOString()).toBe('2026-10-08T00:00:00.000Z');
-    expect(hasExpired(expiryOf('2026-10-01', 7), at('2026-10-07T23:59:00Z'))).toBe(false);
-    expect(hasExpired(expiryOf('2026-10-01', 7), at('2026-10-08T00:00:00Z'))).toBe(true);
+    // and stops at the end of that day IN BANGKOK (owner, 2026-11-19), not at its start - and not
+    // at UTC midnight, which was 07:00 the next morning in Bangkok
+    expect(expiryOf('2026-10-01', 7)!.toISOString()).toBe('2026-10-07T17:00:00.000Z');
+    expect(hasExpired(expiryOf('2026-10-01', 7), at('2026-10-07T16:59:00Z'))).toBe(false); // 23:59 Bangkok
+    expect(hasExpired(expiryOf('2026-10-01', 7), at('2026-10-07T17:00:00Z'))).toBe(true);  // 00:00 Bangkok, the 8th
   });
 
   it('a 14-day hold counts the start day as day one too', () => {

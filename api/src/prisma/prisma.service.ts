@@ -9,6 +9,7 @@ import { SCHEDULED_JOB_SEED } from '../notification/scheduled-jobs';
 import { OFF_AT_DEPLOY_2026_09, OFF_AT_DEPLOY_MARKER, seedRows } from '../notification-gate/registry';
 import { CRON_LEASE_TABLE, useCronLockDb } from '../common/cron-lock';
 import { runCallAgencyBackfill } from '../calling/agency-phone-index';
+import { runHoldingExpiryBangkokFix } from '../holding/holding-expiry-fixup';
 
 /** The pool, in one place so a test can read it without a database. */
 export const POOL_SIZE = 3;
@@ -4908,6 +4909,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // data_fixups; only rows with no agency are written, and each link is recorded so it can be
     // undone. The rule and the undo SQL: calling/agency-phone-match.rules.ts, agency-phone-index.ts.
     await runCallAgencyBackfill(this, this.logger);
+
+    // Live holdings end at Bangkok midnight like new ones (owner, 2026-11-19). One-time, marked in
+    // data_fixups, each moved row recorded with its old expiry. Rule and undo SQL:
+    // holding/holding-expiry-fixup.ts.
+    await runHoldingExpiryBangkokFix(this, this.logger);
 
     // Online Sale position (owner, 2026-10-27). An enum VALUE, not a table, so it is the one kind
     // of change in this sequence that cannot be expressed as CREATE/ALTER TABLE.

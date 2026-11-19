@@ -31,7 +31,7 @@
  * No Prisma and no I/O in this file.
  */
 
-import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
+import { endOfDayExclusive, parseDayUTC, bangkokToday, businessDayStart } from '../common/day-range';
 
 // ── durations ────────────────────────────────────────────────────────────────
 
@@ -82,6 +82,30 @@ export function holdDurationError(days: number, opts: { byManager: boolean; reas
  * `endOfDayExclusive` from common/day-range, the helper this project already uses, because a
  * midnight `lte` is what made date ranges drop their last day before.
  */
+/**
+ * The moment a holding whose last live day is `lastDay` stops being live: midnight in BANGKOK at
+ * the end of that day (owner, 2026-11-19). It used to be midnight UTC, which is 07:00 the next
+ * morning in Bangkok - every holding ran seven hours past the day it was promised for.
+ */
+export function expiryAfterLastDay(lastDay: string): Date | null {
+  const utcNext = endOfDayExclusive(lastDay);
+  return utcNext ? businessDayStart(utcNext) : null;
+}
+
+/**
+ * The last day a stored expiry is live, as a Bangkok calendar day.
+ *
+ * Holdings stored before 2026-11-19 end at UTC midnight; those stored since end at Bangkok midnight
+ * (17:00 UTC). Bangkok has no daylight saving, so UTC midnight is never a Bangkok midnight and the
+ * instant itself says which rule wrote it - a row nobody migrated still reads its own last day.
+ */
+export function lastLiveDay(expiry: Date): string {
+  const before = new Date(expiry.getTime() - 1);
+  const utcMidnight = expiry.getUTCHours() === 0 && expiry.getUTCMinutes() === 0
+    && expiry.getUTCSeconds() === 0 && expiry.getUTCMilliseconds() === 0;
+  return utcMidnight ? before.toISOString().slice(0, 10) : bangkokToday(before);
+}
+
 export function expiryOf(startDate: Date | string, days: number): Date | null {
   // `parseDayUTC` and `endOfDayExclusive` both speak day STRINGS and return undefined on bad
   // input, so the conversion happens here rather than being guessed at each call site.
@@ -90,7 +114,7 @@ export function expiryOf(startDate: Date | string, days: number): Date | null {
   if (!start || !Number.isInteger(days) || days <= 0) return null;
   const lastDay = new Date(start.getTime());
   lastDay.setUTCDate(lastDay.getUTCDate() + days - 1);
-  return endOfDayExclusive(lastDay.toISOString().slice(0, 10)) ?? null;
+  return expiryAfterLastDay(lastDay.toISOString().slice(0, 10));
 }
 
 /** The last day the holding is live, as a date, for display. */
@@ -109,8 +133,9 @@ export function lastDayOf(startDate: Date | string, days: number): string | null
  */
 export function daysRemaining(expiry: Date | null | undefined, now: Date): number | null {
   if (!expiry) return null;
-  const today = parseDayUTC(now.toISOString().slice(0, 10));
-  const last = parseDayUTC(new Date(expiry.getTime() - 1).toISOString().slice(0, 10));
+  // both as Bangkok calendar days (owner, 2026-11-19)
+  const today = parseDayUTC(bangkokToday(now));
+  const last = parseDayUTC(lastLiveDay(expiry));
   if (!today || !last) return null;
   return Math.round((last.getTime() - today.getTime()) / 86400000);
 }
@@ -162,7 +187,7 @@ export function extensionError(input: ExtensionInput): string | null {
   const next = parseDayUTC(input.newLastDay);
   if (!next) return 'The new last day is not a date';
   if (!input.reason?.trim()) return 'An extension needs a reason';
-  const nextEnd = endOfDayExclusive(input.newLastDay);
+  const nextEnd = expiryAfterLastDay(input.newLastDay);
   if (!nextEnd) return 'The new last day is not a date';
   if (input.currentExpiry && nextEnd.getTime() <= input.currentExpiry.getTime()) {
     return 'The new deadline must be later than the current one; use Cancel to end a holding early';

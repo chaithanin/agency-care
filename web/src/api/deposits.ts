@@ -77,7 +77,7 @@ export const depositsApi = {
   risk: (id: string) => api.get<RiskAnalysis>(`/deposits/${id}/risk`).then((r) => r.data),
   followup: (id: string) =>
     api
-      .post<{ sent: boolean; riskScore: number; recommendation: string; lineTargeted: boolean; message: string }>(
+      .post<{ sent: boolean; switchedOff?: boolean; riskScore: number; recommendation: string; lineTargeted: boolean; message: string }>(
         `/deposits/${id}/followup`,
       )
       .then((r) => r.data),
