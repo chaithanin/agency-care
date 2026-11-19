@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { checkReject, isEditable, planReceipts, shouldPostStock } from './pr-workflow';
 import { itemCodesOf, lineNamesOf, parseAgencyId, sumQty } from './pr-list.rules';
-import { type PrItemInput, itemsChanged, itemsToWrite, prUpdateData } from './pr-update.rules';
+import { type PrItemInput, itemRow, itemsChanged, itemsToWrite, prUpdateData } from './pr-update.rules';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { prStatusEvent, recipients, refKey } from '../notification-outbox/emit.rules';
 import { dayRangeFilter } from '../common/day-range';
@@ -30,7 +30,7 @@ export interface CreatePrDto {
   approverId?: string;
   /** Optional - the agency this purchase is for. '' or null means none. */
   agencyId?: string | null;
-  items?: { name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string; stockLocationId?: string }[];
+  items?: { name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string; stockLocationId?: string; itemCode?: string | null }[];
   checklistLabels?: string[];
 }
 
@@ -114,7 +114,7 @@ export class PrService {
         approverId: dto.approverId ?? null,
         agencyId: agencyId ?? null,
         items: dto.items?.length
-          ? { create: dto.items.map((i) => ({ name: i.name, detail: i.detail, qty: i.qty, unit: i.unit, budget: i.budget, neededBy: i.neededBy ? new Date(i.neededBy) : undefined, stockLocationId: i.stockLocationId ?? null })) }
+          ? { create: dto.items.map((i) => itemRow(i) as never) }
           : undefined,
         checklists: {
           create: checklistLabels.map((label, i) => ({ label, sortOrder: i })),
@@ -184,7 +184,7 @@ export class PrService {
           approver: { select: { id: true, name: true } },
           _count: { select: { items: true, comments: true, attachments: true } },
           // only what the quantity and item-code columns need, in line order
-          items: { select: { name: true, qty: true }, orderBy: { id: 'asc' } },
+          items: { select: { name: true, qty: true, itemCode: true }, orderBy: { id: 'asc' } },
         },
         orderBy: [{ priority: 'asc' }, { createdAt: 'desc' }],
         skip: (page - 1) * limit,
@@ -199,7 +199,7 @@ export class PrService {
    * for a whole page at once: one stock-item lookup and one agency lookup, never one per row.
    * The lines themselves are dropped from the answer; the list shows their sum and codes only.
    */
-  private async withListColumns<T extends { agencyId: string | null; items: { name: string; qty: unknown }[] }>(rows: T[]) {
+  private async withListColumns<T extends { agencyId: string | null; items: { name: string; qty: unknown; itemCode?: string | null }[] }>(rows: T[]) {
     const names = lineNamesOf(rows);
     const agencyIds = [...new Set(rows.map((r) => r.agencyId).filter((x): x is string => !!x))];
     const [stock, agencies] = await Promise.all([
@@ -358,13 +358,17 @@ export class PrService {
   }
 
   /** Turn each PR line with a location into a receive transaction through the inventory ledger. */
-  private async postReceipts(prId: string, userId: string, userRole: string, items: { id: string; stockLocationId: string | null; qty: unknown; name: string }[]) {
+  private async postReceipts(prId: string, userId: string, userRole: string, items: { id: string; stockLocationId: string | null; qty: unknown; name: string; itemCode?: string | null }[]) {
     const plan = planReceipts(items.map((i) => ({ itemId: i.id, stockLocationId: i.stockLocationId, qty: Number(i.qty) })));
     const actor = await this.inventory.actorOf({ id: userId, role: userRole });
     for (const line of plan.postable) {
       const item = items.find((i) => i.id === line.prItemId)!;
-      // PrItem.name is free text; map to a PosmItem only if a code/name matches, else skip cleanly
-      const posm = await this.prisma.posmItem.findFirst({ where: { OR: [{ code: item.name }, { name: item.name }] }, select: { id: true } });
+      // The line's own item code names the stock item when it is a stock code. Otherwise (no code,
+      // or a supplier's part number) the old rule: the free-text name matches a code or a name.
+      const posm = (item.itemCode
+        ? await this.prisma.posmItem.findFirst({ where: { code: item.itemCode }, select: { id: true } })
+        : null)
+        ?? await this.prisma.posmItem.findFirst({ where: { OR: [{ code: item.name }, { name: item.name }] }, select: { id: true } });
       if (!posm) { plan.skipped.push({ prItemId: line.prItemId, reason: 'no matching stock item' }); continue; }
       await this.inventory.post(actor, {
         itemId: posm.id, locationId: line.stockLocationId, type: 'receive', qty: line.qty,
@@ -425,9 +429,14 @@ ${message.slice(0, 200)}`,
     });
   }
 
-  async addItem(prId: string, userId: string, data: { name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string; stockLocationId?: string }) {
+  async addItem(prId: string, userId: string, data: PrItemInput) {
+    // Only the line's own columns: the body used to be spread in whole, so a "prId" in it put the
+    // line on another request.
+    const row = itemRow(data);
+    if (!row.name) throw new BadRequestException('Enter the item name');
+    if (!(Number(row.qty) > 0)) throw new BadRequestException(`Enter a quantity greater than 0 for "${row.name}"`);
     const [item] = await Promise.all([
-      this.prisma.prItem.create({ data: { prId, ...data, neededBy: data.neededBy ? new Date(data.neededBy) : undefined } }),
+      this.prisma.prItem.create({ data: { ...(row as object), prId } as never }),
       this.prisma.prActivity.create({ data: { prId, userId, action: 'edit', note: `Item added: ${data.name}` } }),
     ]);
     return item;
@@ -545,7 +554,7 @@ ${message.slice(0, 200)}`,
         responsible: { select: { name: true } },
         approver: { select: { name: true } },
         _count: { select: { items: true, attachments: true } },
-        items: { select: { name: true, qty: true }, orderBy: { id: 'asc' } },
+        items: { select: { name: true, qty: true, itemCode: true }, orderBy: { id: 'asc' } },
       },
       orderBy: { createdAt: 'desc' },
     });

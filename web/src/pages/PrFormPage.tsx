@@ -27,7 +27,9 @@ type FieldErrors =Partial<Record<'title' | 'department' | 'prType' | 'budgetTota
 interface Employee { id: string; name: string; code: string; isActive?: boolean }
 interface User { id: string; name: string }
 interface AgencyOption { id: string; code: string; name: string }
-interface PrItem { id?: string; name: string; detail?: string; qty: number; unit: string; budget?: number; neededBy?: string; stockLocationId?: string }
+interface PrItem { id?: string; name: string; detail?: string; qty: number; unit: string; budget?: number; neededBy?: string; stockLocationId?: string; itemCode?: string | null }
+/** A stock (POSM) item, offered as an item code - any other code can still be typed. */
+interface StockItem { code: string; name: string }
 
 const DEPARTMENTS = ['IT', 'Marketing', 'Sales', 'HR', 'Finance', 'Accounting', 'Operations', 'Procurement', 'Other'];
 const PR_TYPES = ['Goods Purchase', 'Service', 'Repair', 'Rental', 'Training', 'Advertising', 'Technology', 'Other'];
@@ -66,6 +68,9 @@ export default function PrFormPage() {
   const showRestore = !isEdit && !draftHandled && !!draft.saved && !dirty;
   const [locations, setLocations] = useState<StockLocation[]>([]);
   useEffect(() => { inventory.locations().then(setLocations).catch(() => {}); }, []);
+  // Stock item codes to pick from. Optional help only: if the list fails, a code is typed by hand.
+  const [stockItems, setStockItems] = useState<StockItem[]>([]);
+  useEffect(() => { api.get<StockItem[]>('/posm/items').then((r) => setStockItems(Array.isArray(r.data) ? r.data : [])).catch(() => {}); }, []);
 
   useEffect(() => {
     fetchEmployees();
@@ -308,9 +313,11 @@ export default function PrFormPage() {
           <Typography variant="subtitle1" fontWeight={700}>{t('prt.items')}</Typography>
           <Button startIcon={<Add />} size="small" onClick={addItem}>{t('prt.addItem')}</Button>
         </Box>
-        <Table size="small">
+        {/* wide enough for every column: on a narrow screen the Paper scrolls sideways instead of squeezing the name to nothing */}
+        <Table size="small" sx={{ minWidth: 1150 }}>
           <TableHead>
             <TableRow sx={{ bgcolor: 'action.hover' }}>
+              <TableCell sx={{ width: 150 }}>{t('prt.itemCode')}</TableCell>
               <TableCell sx={{ width: '30%' }}>{t('prt.itemName')}</TableCell>
               <TableCell>Details</TableCell>
               <TableCell sx={{ width: 80 }}>{t('prt.qty')}</TableCell>
@@ -324,6 +331,27 @@ export default function PrFormPage() {
           <TableBody>
             {items.map((item, i) => (
               <TableRow key={i}>
+                <TableCell>
+                  <Autocomplete
+                    freeSolo size="small" options={stockItems}
+                    slotProps={{ popper: { style: { minWidth: 280 }, placement: 'bottom-start' } }}
+                    getOptionLabel={(o) => (typeof o === 'string' ? o : o.code)}
+                    renderOption={(props, o) => <li {...props} key={o.code}>{o.code} · {o.name}</li>}
+                    filterOptions={(opts, s) => {
+                      const q = s.inputValue.trim().toLowerCase();
+                      return (q ? opts.filter((o) => o.code.toLowerCase().includes(q) || o.name.toLowerCase().includes(q)) : opts).slice(0, 50);
+                    }}
+                    inputValue={item.itemCode ?? ''}
+                    onInputChange={(_, v, reason) => { if (reason !== 'reset') setItem(i, 'itemCode', v); }}
+                    onChange={(_, v) => {
+                      if (v && typeof v !== 'string') {
+                        // picking a stock item fills the name too, unless one is already written
+                        setItems((prev) => prev.map((it, idx) => idx === i ? { ...it, itemCode: v.code, name: it.name.trim() ? it.name : v.name } : it));
+                      }
+                    }}
+                    renderInput={(params) => <TextField {...params} placeholder="Code" inputProps={{ ...params.inputProps, maxLength: 64, 'aria-label': `Item code ${i + 1}` }} />}
+                  />
+                </TableCell>
                 <TableCell><TextField size="small" fullWidth value={item.name} onChange={(e) => setItem(i, 'name', e.target.value)} placeholder="Item name *" /></TableCell>
                 <TableCell><TextField size="small" fullWidth value={item.detail ?? ''} onChange={(e) => setItem(i, 'detail', e.target.value)} /></TableCell>
                 <TableCell><TextField size="small" type="number" value={item.qty} onChange={(e) => setItem(i, 'qty', Number(e.target.value))} inputProps={{ min: 0.01, step: 0.01 }} /></TableCell>

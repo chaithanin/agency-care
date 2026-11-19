@@ -44,7 +44,7 @@ interface PrDetail {
   createdBy: { id: string; name: string };
   responsible?: { id: string; name: string; code: string };
   approver?: { id: string; name: string };
-  items: { id: string; name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string }[];
+  items: { id: string; name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string; itemCode?: string | null }[];
   comments: { id: string; message: string; createdAt: string; user: { id: string; name: string } }[];
   activities: { id: string; action: string; oldValue?: string; newValue?: string; note?: string; createdAt: string; user: { id: string; name: string } }[];
   checklists: { id: string; label: string; isDone: boolean; doneAt?: string }[];
@@ -280,7 +280,7 @@ export default function PrDetailPage() {
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
                     <tr style={{ backgroundColor: '#F8FAFC' }}>
-                      {['Item Name', 'Details', 'Qty', 'Unit', 'Budget/Unit', 'Total', 'Needed By'].map((h) => (
+                      {['Item Code', 'Item Name', 'Details', 'Qty', 'Unit', 'Budget/Unit', 'Total', 'Needed By'].map((h) => (
                         <th key={h} style={{ textAlign: 'left', padding: '6px 10px', borderBottom: '1px solid #E2E8F0', fontWeight: 600 }}>{h}</th>
                       ))}
                     </tr>
@@ -288,6 +288,7 @@ export default function PrDetailPage() {
                   <tbody>
                     {pr.items.map((item) => (
                       <tr key={item.id}>
+                        <td style={{ padding: '6px 10px', borderBottom: '1px solid #F1F5F9', fontFamily: 'monospace', whiteSpace: 'nowrap' }}>{item.itemCode || '—'}</td>
                         <td style={{ padding: '6px 10px', borderBottom: '1px solid #F1F5F9' }}>{item.name}</td>
                         <td style={{ padding: '6px 10px', borderBottom: '1px solid #F1F5F9', color: '#6B7280', maxWidth: 140 }}>{item.detail ?? '—'}</td>
                         <td style={{ padding: '6px 10px', borderBottom: '1px solid #F1F5F9' }}>{Number(item.qty)}</td>
