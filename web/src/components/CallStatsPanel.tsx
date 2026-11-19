@@ -1,9 +1,12 @@
 import { forwardRef, useState } from 'react';
 import {
   Box, Paper, Typography, Table, TableHead, TableRow, TableCell, TableBody, TableSortLabel, LinearProgress, Chip, Tooltip,
+  ToggleButton, ToggleButtonGroup, IconButton, Stack,
 } from '@mui/material';
 import LeaderboardRoundedIcon from '@mui/icons-material/LeaderboardRounded';
-import { byPerson, fmtTalk, minutesOf, type CallGroup, type PersonSort } from '../utils/callStats';
+import ChevronLeftRoundedIcon from '@mui/icons-material/ChevronLeftRounded';
+import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
+import { PERIOD_KINDS, byPerson, fmtTalk, minutesOf, type CallGroup, type PeriodKind, type PersonSort } from '../utils/callStats';
 
 /**
  * "Who calls the most" (owner, 2026-11-19): every person / device in the date range, with how many
@@ -19,6 +22,10 @@ interface Props {
   onSort: (s: PersonSort) => void;
   loading?: boolean;
   error?: string;
+  /** The period shown (owner, 2026-11-19: day / week / month / year). 'custom' = From / To typed by hand. */
+  period: { kind: PeriodKind | 'custom'; label: string; canPrev: boolean; canNext: boolean };
+  onPeriodKind: (k: PeriodKind) => void;
+  onPeriodShift: (dir: -1 | 1) => void;
 }
 
 const COLUMNS: { key: PersonSort; label: string; hint: string }[] = [
@@ -30,7 +37,7 @@ const COLUMNS: { key: PersonSort; label: string; hint: string }[] = [
 ];
 
 const CallStatsPanel = forwardRef<HTMLDivElement, Props>(function CallStatsPanel(
-  { groups, selected, onPick, sort, onSort, loading, error }, ref,
+  { groups, selected, onPick, sort, onSort, loading, error, period, onPeriodKind, onPeriodShift }, ref,
 ) {
   const [showAll, setShowAll] = useState(false);
   const rows = byPerson(groups, sort);
@@ -39,19 +46,37 @@ const CallStatsPanel = forwardRef<HTMLDivElement, Props>(function CallStatsPanel
 
   return (
     <Paper ref={ref} variant="outlined" sx={{ mb: 2, overflowX: 'auto' }}>
-      <Box sx={{ px: 2, pt: 1.5, pb: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+      <Box sx={{ px: 2, pt: 1.5, pb: 1, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
         <LeaderboardRoundedIcon fontSize="small" color="primary" />
         <Typography variant="subtitle1" fontWeight={800}>Call statistics - who calls the most</Typography>
         <Box flexGrow={1} />
-        <Typography variant="caption" color="text.secondary">
-          {rows.length} {rows.length === 1 ? 'person' : 'people'} · every call in the date range · click a name to filter the list
-        </Typography>
+        <ToggleButtonGroup size="small" exclusive value={period.kind === 'custom' ? null : period.kind}
+          onChange={(_, k: PeriodKind | null) => { if (k) onPeriodKind(k); }} aria-label="Statistics period">
+          {PERIOD_KINDS.map((p) => <ToggleButton key={p.kind} value={p.kind} sx={{ px: 1.5, py: 0.25, textTransform: 'none' }}>{p.label}</ToggleButton>)}
+        </ToggleButtonGroup>
       </Box>
+      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ px: 2, pb: 1 }}>
+        {period.kind !== 'all' && period.kind !== 'custom' && (
+          <IconButton size="small" aria-label="Previous period" disabled={!period.canPrev} onClick={() => onPeriodShift(-1)}>
+            <ChevronLeftRoundedIcon fontSize="small" />
+          </IconButton>
+        )}
+        <Typography variant="subtitle2" fontWeight={700} sx={{ minWidth: 150, textAlign: 'center' }} aria-live="polite">{period.label}</Typography>
+        {period.kind !== 'all' && period.kind !== 'custom' && (
+          <IconButton size="small" aria-label="Next period" disabled={!period.canNext} onClick={() => onPeriodShift(1)}>
+            <ChevronRightRoundedIcon fontSize="small" />
+          </IconButton>
+        )}
+        <Box flexGrow={1} />
+        <Typography variant="caption" color="text.secondary">
+          {rows.length} {rows.length === 1 ? 'person' : 'people'} · click a name to filter the list
+        </Typography>
+      </Stack>
       {loading && <LinearProgress />}
       {error ? (
         <Typography color="error" variant="body2" sx={{ px: 2, pb: 1.5 }}>Call statistics could not be loaded: {error}</Typography>
       ) : !loading && rows.length === 0 ? (
-        <Typography color="text.secondary" variant="body2" sx={{ px: 2, pb: 1.5 }}>No calls in this range.</Typography>
+        <Typography color="text.secondary" variant="body2" sx={{ px: 2, pb: 1.5 }}>No calls in {period.kind === 'custom' || period.kind === 'all' ? 'this range' : period.label}.</Typography>
       ) : (
         <Table size="small" sx={{ minWidth: 760 }}>
           <TableHead>
