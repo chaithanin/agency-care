@@ -11,7 +11,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { CommissionService } from '../commission/commission.service';
 import { CommissionSettingsService } from '../commission/commission-settings.service';
-import { parseDayUTC } from '../common/day-range';
+import { businessDayStart, parseDayUTC } from '../common/day-range';
 import { UnitHoldService } from '../deals/unit-hold.service';
 import {
   AVAILABLE_STATUS, BOOKED_STATUS, STATUS_LADDER, UNIT_JUST_TAKEN, cancelReleaseWhere, feedStatusOf, feedUnitWrite,
@@ -117,7 +117,7 @@ export class BookingService {
     const setting = await this.prisma.dealsSetting.findUnique({ where: { id: 'singleton' } }).catch(() => null);
     if (setting?.startDate) {
       const d = new Date(`${setting.startDate}T00:00:00.000Z`);
-      if (!isNaN(d.getTime())) where.createdAt = { gte: d };
+      if (!isNaN(d.getTime())) where.createdAt = { gte: businessDayStart(d) }; // the same Bangkok-day floor as Deals
     }
     const rows = await this.prisma.booking.findMany({ where, orderBy: { createdAt: 'desc' }, take: 500 });
 

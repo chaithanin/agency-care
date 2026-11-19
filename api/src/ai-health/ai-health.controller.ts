@@ -168,7 +168,9 @@ export class AiHealthController {
       this.db.$queryRaw<{ employee_id: string; checkins: bigint }[]>`
         SELECT employee_id, COUNT(*) AS checkins
         FROM visit_checkins
-        WHERE checkin_at >= date_trunc('month',NOW()) AND employee_id = ANY(${empIds})
+        -- checkin_at is a UTC timestamp: the month starts when it starts in Bangkok (owner, 2026-11-19)
+        WHERE checkin_at >= (date_trunc('month', NOW() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok' AT TIME ZONE 'UTC')
+          AND employee_id = ANY(${empIds})
         GROUP BY employee_id`,
     ]) : [[], [], []];
 

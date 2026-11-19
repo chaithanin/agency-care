@@ -9,7 +9,7 @@ import { LineService } from '../notification/line.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { CatchCron } from '../common/catch-cron';
-import { dayRangeFilter } from '../common/day-range';
+import { businessInstants, dayRangeFilter } from '../common/day-range';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -211,7 +211,7 @@ export class AnnouncementService {
     if (q.category) where.category = { in: q.category.split(',') };
     if (q.priority) where.priority = { in: q.priority.split(',') };
     if (q.author) where.authorId = q.author;
-    const published = dayRangeFilter(q.from, q.to);
+    const published = businessInstants(dayRangeFilter(q.from, q.to)); // publishedAt is a timestamp
     if (published) where.publishedAt = published;
     // ใช้ AND กับ search เพื่อไม่ให้ทับ OR ของ status ด้านบน
     if (q.search) where.AND = [{ OR: [{ title: { contains: q.search, mode: 'insensitive' } }, { summary: { contains: q.search, mode: 'insensitive' } }] }];

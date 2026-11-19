@@ -56,7 +56,10 @@ describe('the tile over the table counts what it says', () => {
   });
 
   it('the old lead count is unchanged — it was never wrong, only mislabelled', () => {
-    expect(AUTOMATION).toMatch(/leadWhere\(\{ nextFollowUpAt: \{ lt: today \} \}\)/);
+    // Moved to the Bangkok-day rule (owner, 2026-11-19): `nextFollowUpAt` is a timestamp, so "before
+    // today" is before the instant today began in Bangkok — `businessDayStart(today)` — not UTC
+    // midnight. Still the same count of customer leads; only the edge of "today" moved.
+    expect(AUTOMATION).toMatch(/leadWhere\(\{ nextFollowUpAt: \{ lt: businessDayStart\(today\) \} \}\)/);
   });
 });
 

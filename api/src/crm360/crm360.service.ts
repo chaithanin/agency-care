@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { ReadTally } from '../common/partial-read';
-import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
+import { bangkokToday, businessInstantRange, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { bucketForStage, RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { KANBAN_STAGES } from '../common/kanban-stages';
 import { broughtACustomer, broughtNoCustomer } from '../common/agency-brought';
@@ -90,10 +90,9 @@ export class Crm360Service {
     // a page header that says every figure on it is live.
     const reads = new ReadTally(this.logger, 'CRM 360');
     void user; // manager-level dashboard; RBAC scoping can be added with the report endpoints later
-    const iso = (d: Date) => d.toISOString().slice(0, 10);
     // "All time" (explicit preset) → unbounded window over all history. Otherwise default to today.
     const allTime = f.all === '1' || f.all === 'true';
-    const fromStr = allTime ? '' : (f.dateFrom || iso(new Date()));
+    const fromStr = allTime ? '' : (f.dateFrom || bangkokToday());
     const toStr = allTime ? '' : (f.dateTo || fromStr);
     /**
      * One definition of a day range, the same one `/reports/*` uses: midnight UTC, half-open.
@@ -105,12 +104,16 @@ export class Crm360Service {
      * of the day, so an office visit or a stage change recorded in that last second fell out of the
      * report, while the same range in `/reports/*` kept it. Half-open has no last second to miss.
      */
-    const todayStr = iso(new Date());
+    // Today is the Bangkok day (owner, 2026-11-19), like the default above.
+    const todayStr = bangkokToday();
     const rangeFrom = parseDayUTC(fromStr) ?? parseDayUTC(todayStr)!;
     const rangeToExcl = endOfDayExclusive(toStr) ?? endOfDayExclusive(todayStr)!;
     const range = allTime
       ? { gte: new Date('2000-01-01T00:00:00.000Z'), lt: endOfDayExclusive(todayStr)! }
       : { gte: rangeFrom, lt: rangeToExcl };
+    // `range` is date KEYS, right for `bookingDate` (@db.Date). `visitAt` and `stageChangedAt` are
+    // timestamps and take the Bangkok instants the same days span.
+    const instants = businessInstantRange(range);
 
     // team filter → resolve the set of User ids in that team (bookings/visits store User ids in saleId)
     let teamUserIds: Set<string> | null = null;
@@ -120,7 +123,7 @@ export class Crm360Service {
     }
 
     // ── office visits in range ──────────────────────────────────────────────
-    const ovWhere: Record<string, unknown> = { visitAt: range, deletedAt: null };
+    const ovWhere: Record<string, unknown> = { visitAt: instants, deletedAt: null };
     if (f.agencyId) ovWhere.agencyId = f.agencyId;
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
@@ -217,7 +220,7 @@ export class Crm360Service {
       .slice(0, 8);
 
     // ── bookings (deals) in range ───────────────────────────────────────────
-    const and: Record<string, unknown>[] = [{ OR: [{ bookingDate: range }, { stageChangedAt: range }] }];
+    const and: Record<string, unknown>[] = [{ OR: [{ bookingDate: range }, { stageChangedAt: instants }] }];
     if (f.project) and.push({ OR: [{ projectName: f.project }, { interestedProjects: { has: f.project } }] });
     const bWhere: Record<string, unknown> = { deletedAt: null, dataScope: { not: 'legacy' }, AND: and };
     if (f.agencyId) bWhere.agencyId = f.agencyId;

@@ -267,7 +267,8 @@ export class AiRiskController {
         COUNT(*) AS checkin_count,
         COUNT(CASE WHEN gps_status = 'valid' THEN 1 END) AS valid_gps
       FROM visit_checkins
-      WHERE checkin_at >= date_trunc('month', NOW())
+      -- checkin_at is a UTC timestamp: the month starts when it starts in Bangkok (owner, 2026-11-19)
+      WHERE checkin_at >= (date_trunc('month', NOW() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok' AT TIME ZONE 'UTC')
         AND employee_id = ANY(${empIds})
       GROUP BY employee_id
     `;

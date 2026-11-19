@@ -13,7 +13,7 @@ import { describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { TagService } from '../tag/tag.service';
-import { dayRangeFilter } from '../common/day-range';
+import { businessInstants, dayRangeFilter } from '../common/day-range';
 import { UnitHoldService } from '../deals/unit-hold.service';
 
 const DAY = 86400000;
@@ -167,7 +167,7 @@ export class CustomerLeadService {
 
     // ช่วงวันที่ที่เพิ่มเข้าระบบ — ต้อง merge กับ createdAt ของ age filter ข้างบน ไม่ใช่เขียนทับ
     // ไม่งั้นใช้ทั้งสองพร้อมกันแล้วอันหนึ่งจะหายเงียบ ๆ
-    const added = dayRangeFilter(params.from, params.to);
+    const added = businessInstants(dayRangeFilter(params.from, params.to)); // createdAt is a timestamp
     if (added) {
       where.createdAt = { ...((where.createdAt as object) ?? {}), ...added };
     }

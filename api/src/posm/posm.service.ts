@@ -4,6 +4,7 @@ import { RequestUser } from '../common/current-user.decorator';
 import { assertVisitAccess } from '../common/visit-ownership';
 import { CreatePosmItemDto, CreatePosmTxnDto, UpdatePosmItemDto } from './dto/posm.dto';
 import { InventoryService } from '../inventory/inventory.service';
+import { businessInstants, dayRangeFilter } from '../common/day-range';
 import {
   IssueLeg, ledgerIsAuthority, planAdjustment, planIssue,
 } from '../inventory/issue-plan.rules';
@@ -140,14 +141,10 @@ export class PosmService {
     const skip = (page - 1) * limit;
 
     const where: any = {};
-    if (params.from || params.to) {
-      where.createdAt = {};
-      if (params.from) where.createdAt.gte = new Date(params.from);
-      if (params.to) {
-        const d = new Date(params.to); d.setHours(23, 59, 59);
-        where.createdAt.lte = d;
-      }
-    }
+    // `createdAt` is a timestamp: the asked days are Bangkok days, half-open, and a bad or backwards
+    // range is a 400 (owner, 2026-11-19). The old end was 23:59:59 server time, a second short.
+    const created = businessInstants(dayRangeFilter(params.from, params.to));
+    if (created) where.createdAt = created;
     if (params.itemId) where.posmItemId = params.itemId;
     if (params.agencyId) where.visitPlan = { agencyId: params.agencyId };
 
@@ -188,14 +185,10 @@ export class PosmService {
   // ── Agency Distribution Summary — สรุปต่อ Agency ──────────────────────────
   async agencySummary(params: { from?: string; to?: string; agencyId?: string }) {
     const where: any = {};
-    if (params.from || params.to) {
-      where.createdAt = {};
-      if (params.from) where.createdAt.gte = new Date(params.from);
-      if (params.to) {
-        const d = new Date(params.to); d.setHours(23, 59, 59);
-        where.createdAt.lte = d;
-      }
-    }
+    // `createdAt` is a timestamp: the asked days are Bangkok days, half-open, and a bad or backwards
+    // range is a 400 (owner, 2026-11-19). The old end was 23:59:59 server time, a second short.
+    const created = businessInstants(dayRangeFilter(params.from, params.to));
+    if (created) where.createdAt = created;
     if (params.agencyId) where.visitPlan = { agencyId: params.agencyId };
 
     const txns = await this.prisma.posmTransaction.findMany({

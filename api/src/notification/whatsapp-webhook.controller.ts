@@ -5,6 +5,7 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from './whatsapp.service';
 import { Public } from '../auth/guards';
+import { businessDay } from '../common/day-range';
 
 @Controller('whatsapp')
 export class WhatsAppWebhookController {
@@ -73,11 +74,10 @@ export class WhatsAppWebhookController {
       if (lower === 'status') {
         const emp = await this.db.employee.findFirst({ where: { whatsappNumber: from } });
         if (!emp) { await this.wa.replyText(from, '❌ Account not linked. Open the app and connect WhatsApp first.'); continue; }
-        const today = new Date();
-        const start = new Date(today.setHours(0, 0, 0, 0));
-        const end = new Date(today.setHours(23, 59, 59, 999));
+        // Today in Bangkok (owner, 2026-11-19): `checkinAt` is a timestamp.
+        const { start, endExclusive } = businessDay();
         const [checkins, tasks] = await Promise.all([
-          this.db.visitCheckin.count({ where: { employeeId: emp.id, checkinAt: { gte: start, lte: end } } }),
+          this.db.visitCheckin.count({ where: { employeeId: emp.id, checkinAt: { gte: start, lt: endExclusive } } }),
           this.db.task.count({ where: { assignedToId: emp.id, status: { not: 'done' } } }),
         ]);
         await this.wa.replyText(from, `📊 Your Status Today\n✅ Check-ins: ${checkins}\n📋 Pending Tasks: ${tasks}`);

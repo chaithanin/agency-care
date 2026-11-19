@@ -22,7 +22,10 @@ const SERVICE = fs.readFileSync(
 
 describe('CRM 360 uses the one day-range definition', () => {
   it('from the shared helper, not a string built on the spot', () => {
-    expect(SERVICE).toMatch(/import \{ endOfDayExclusive, parseDayUTC \} from '\.\.\/common\/day-range'/);
+    // Moved to the Bangkok-day rule (owner, 2026-11-19): the same import now also brings
+    // `bangkokToday` (the default day) and `businessInstantRange` (the timestamp columns), so the two
+    // parsing helpers are asserted by name inside it rather than as the whole line.
+    expect(SERVICE).toMatch(/import \{[^}]*\bendOfDayExclusive\b[^}]*\bparseDayUTC\b[^}]*\} from '\.\.\/common\/day-range'/);
     expect(SERVICE).toMatch(/const rangeFrom = parseDayUTC\(fromStr\)/);
     expect(SERVICE).toMatch(/const rangeToExcl = endOfDayExclusive\(toStr\)/);
   });

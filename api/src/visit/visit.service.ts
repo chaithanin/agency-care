@@ -19,7 +19,7 @@ import { dayKey, dayOffError, dayOffIndex, isOffOn } from '../staff-schedule/day
 import { normalisePlanItems, spreadPlan, validDay } from './plan-spread.rules';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager } from './visit-access';
-import { dayRangeFilter } from '../common/day-range';
+import { businessDay, dayRangeFilter } from '../common/day-range';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -749,9 +749,9 @@ export class VisitService {
     const actingEmpId = emp?.id ?? plan.employeeId;
     if (plan.checkin) throw new BadRequestException('This plan is already checked in');
 
-    // กันเช็กอินซ้ำร้านเดิมในวันเดียวกัน
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
+    // กันเช็กอินซ้ำร้านเดิมในวันเดียวกัน — the same BANGKOK day (owner, 2026-11-19): `checkinAt` is a
+    // timestamp, and a UTC midnight made yesterday evening's check-in block this morning's.
+    const startOfDay = businessDay().start;
     const dup = await this.prisma.visitCheckin.findFirst({
       where: {
         employeeId: actingEmpId,

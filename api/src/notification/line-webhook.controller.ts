@@ -8,6 +8,7 @@ import { LineContactService } from '../line-contact/line-contact.service';
 import { Public } from '../auth/guards';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { AgencyLineBotService } from './agency-line-bot.service';
+import { businessDay } from '../common/day-range';
 
 interface LineEvent {
   type: string;
@@ -140,10 +141,9 @@ export class LineWebhookController {
       if (text === 'status') {
         const emp = await this.db.employee.findFirst({ where: { lineUserId } });
         if (emp) {
-          const today = new Date();
-          const start = new Date(today.setHours(0,0,0,0));
-          const end = new Date(today.setHours(23,59,59,999));
-          const checkins = await this.db.visitCheckin.count({ where: { employeeId: emp.id, checkinAt: { gte: start, lte: end } } });
+          // Today in Bangkok (owner, 2026-11-19): `checkinAt` is a timestamp.
+          const { start, endExclusive } = businessDay();
+          const checkins = await this.db.visitCheckin.count({ where: { employeeId: emp.id, checkinAt: { gte: start, lt: endExclusive } } });
           const tasks = await this.db.task.count({ where: { assignedToId: emp.id, status: { not: 'done' } } });
           await this.replyText(event.replyToken, `📊 Your Status Today\n\n✅ Check-ins: ${checkins}\n📋 Pending Tasks: ${tasks}\n\nOpen App: ${this.config.get('APP_URL') ?? 'https://agency-care-1027220843311.asia-east2.run.app'}`);
         } else {

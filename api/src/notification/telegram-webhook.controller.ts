@@ -5,6 +5,7 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma/prisma.service';
 import { TelegramService } from './telegram.service';
 import { Public } from '../auth/guards';
+import { businessDay } from '../common/day-range';
 
 interface TgUpdate {
   message?: {
@@ -73,11 +74,10 @@ export class TelegramWebhookController {
     if (lower === 'status') {
       const emp = await this.db.employee.findFirst({ where: { telegramChatId: chatId } });
       if (!emp) { await this.tg.reply(chatId, '❌ Account not linked. Open the app and connect Telegram first.'); return; }
-      const today = new Date();
-      const start = new Date(today.setHours(0, 0, 0, 0));
-      const end = new Date(today.setHours(23, 59, 59, 999));
+      // Today in Bangkok (owner, 2026-11-19): `checkinAt` is a timestamp.
+      const { start, endExclusive } = businessDay();
       const [checkins, tasks] = await Promise.all([
-        this.db.visitCheckin.count({ where: { employeeId: emp.id, checkinAt: { gte: start, lte: end } } }),
+        this.db.visitCheckin.count({ where: { employeeId: emp.id, checkinAt: { gte: start, lt: endExclusive } } }),
         this.db.task.count({ where: { assignedToId: emp.id, status: { not: 'done' } } }),
       ]);
       await this.tg.reply(chatId, `📊 <b>Your Status Today</b>\n✅ Check-ins: ${checkins}\n📋 Pending Tasks: ${tasks}`);

@@ -4,7 +4,7 @@ import { EmployeePosition, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { CreateEmployeeDto, UpdateEmployeeDto } from './dto/employee.dto';
-import { dayRangeFilter } from '../common/day-range';
+import { businessInstants, dayRangeFilter } from '../common/day-range';
 
 /**
  * A `position` query turned into a where-clause, or nothing at all.
@@ -114,6 +114,7 @@ export class EmployeeService {
     const asked = dayRangeFilter(q.from, q.to, 'The activity date range');
     const from = asked?.gte ?? new Date(Date.now() - 30 * 86400000);
     const toExcl = asked?.lt ?? new Date(Date.now() + 30 * 86400000);
+    const visitWindow = businessInstants(asked);
 
     const emp = await this.prisma.employee.findUnique({
       where: { id },
@@ -140,7 +141,9 @@ export class EmployeeService {
         orderBy: { dueDate: 'desc' }, take: 300,
       }).catch(() => [] as any[]),
       this.prisma.officeVisit.findMany({
-        where: { deletedAt: null, saleId: emp.userId ?? '__none__', visitAt: { gte: from, lt: toExcl } },
+        // `visitAt` is a timestamp: an asked-for day is its Bangkok instants. `planDate` and `dueDate`
+        // above are `@db.Date` and keep the keys. The ±30-day default is a rolling window, not a day.
+        where: { deletedAt: null, saleId: emp.userId ?? '__none__', visitAt: { gte: visitWindow?.gte ?? from, lt: visitWindow?.lt ?? toExcl } },
         select: { id: true, visitAt: true, purpose: true, customerName: true, agencyId: true, note: true },
         orderBy: { visitAt: 'desc' }, take: 100,
       }).catch(() => [] as any[]),

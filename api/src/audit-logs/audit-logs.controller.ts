@@ -2,7 +2,7 @@ import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { Roles } from '../auth/guards';
-import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
+import { businessInstants, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { describeAudit } from './describe-audit.rules';
 
 @UseGuards(JwtAuthGuard)
@@ -49,7 +49,8 @@ export class AuditLogsController {
     const gte = parseDayUTC(from);
     const lt = endOfDayExclusive(to);
     if (gte || lt) {
-      where.createdAt = { ...(gte ? { gte } : {}), ...(lt ? { lt } : {}) };
+      // `createdAt` is a timestamp, so the days are Bangkok days (owner, 2026-11-19).
+      where.createdAt = businessInstants({ ...(gte ? { gte } : {}), ...(lt ? { lt } : {}) });
     }
     if (search) {
       where.OR = [

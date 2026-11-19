@@ -71,7 +71,11 @@ describe('overdue deal counts open deals past their follow-up date', () => {
   });
 
   it('counts bookings whose follow-up date has passed', () => {
-    expect(teamMethod).toMatch(/nextFollowUpAt:\s*\{\s*lt:\s*today\s*\}/);
+    // Moved to the Bangkok-day rule (owner, 2026-11-19): `nextFollowUpAt` is a timestamp, so it is
+    // compared with the instant today began in Bangkok (`todayStart`), not with the date key `today`
+    // that the `@db.Date` columns on this page still use.
+    expect(teamMethod).toMatch(/nextFollowUpAt:\s*\{\s*lt:\s*todayStart\s*\}/);
+    expect(teamMethod).toMatch(/const todayStart = businessDayStart\(today\);/);
   });
 
   it('leaves out deleted deals', () => {

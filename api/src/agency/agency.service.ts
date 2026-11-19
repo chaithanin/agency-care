@@ -23,7 +23,7 @@ import { totalsByAgency, totalsFor } from './commission-totals';
 import { buildPerformanceTable } from './agency-performance.rules';
 // Bangkok's today, not the database's. Postgres `CURRENT_DATE` is UTC here and would move the
 // cut-off by seven hours — the boundary class this project keeps hitting.
-import { bangkokToday } from '../common/day-range';
+import { bangkokToday, businessInstants, dayRangeFilter } from '../common/day-range';
 import { missingAgencyProfile } from './agency-profile.util';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
@@ -1415,8 +1415,12 @@ export class AgencyService {
 
     // ── Filters (date range / type / responsible) ──
     let out = events;
-    if (filters?.from) { const f = new Date(filters.from).getTime(); out = out.filter((e) => new Date(e.date).getTime() >= f); }
-    if (filters?.to) { const t = new Date(filters.to).getTime() + 86400000; out = out.filter((e) => new Date(e.date).getTime() < t); }
+    // Bangkok days (owner, 2026-11-19). Most events are timestamps; the date-only ones (a plan's or
+    // an appointment's day) sit at UTC midnight, which is inside the same Bangkok day, so one instant
+    // range serves both. Read by the shared rule: a bad or backwards range is a 400, not an empty list.
+    const asked = businessInstants(dayRangeFilter(filters?.from, filters?.to, 'The timeline date range'));
+    if (asked?.gte) { const f = asked.gte.getTime(); out = out.filter((e) => new Date(e.date).getTime() >= f); }
+    if (asked?.lt) { const t = asked.lt.getTime(); out = out.filter((e) => new Date(e.date).getTime() < t); }
     if (filters?.type) { const types = filters.type.split(',').filter(Boolean); if (types.length) out = out.filter((e) => types.includes(e.type)); }
     if (filters?.employeeId) {
       const emp = await this.prisma.employee.findUnique({ where: { id: filters.employeeId }, select: { name: true } }).catch(() => null);

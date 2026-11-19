@@ -47,7 +47,14 @@ describe('onboarding — filter from one date to another', () => {
   });
 
   it('the last day counts in full', async () => {
+    // Moved to the Bangkok-day rule (owner, 2026-11-19): the last moment of 31 August is now 23:30
+    // in BANGKOK (16:30Z). The old edge, 23:30Z, is 06:30 on 1 September in Bangkok, so it now
+    // belongs to September — asserted below rather than deleted.
+    expect(await ids(svc({ edge: new Date('2026-08-31T16:30:00.000Z') }), { from: '2026-08-01', to: '2026-08-31' }))
+      .toEqual(['edge']);
     expect(await ids(svc({ edge: new Date('2026-08-31T23:30:00.000Z') }), { from: '2026-08-01', to: '2026-08-31' }))
+      .toEqual([]);
+    expect(await ids(svc({ edge: new Date('2026-08-31T23:30:00.000Z') }), { from: '2026-09-01', to: '2026-09-01' }))
       .toEqual(['edge']);
   });
 

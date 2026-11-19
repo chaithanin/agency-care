@@ -278,6 +278,10 @@ export function businessDay(now: Date = new Date()): {
  * that would be wrong if it did.
  */
 export function businessDayStart(dateKey: Date, timeZone: string = BUSINESS_TIME_ZONE): Date {
+  // An Invalid Date passes through as one (2026-11-19). Some callers still hand over an unvalidated
+  // `new Date(q.from)`; before they were converted, that reached Prisma and invalid-date.filter.ts
+  // answered 400. A RangeError from `toISOString()` here would have turned it into a bare 500.
+  if (Number.isNaN(dateKey.getTime())) return new Date(Number.NaN);
   const ymd = dateKey.toISOString().slice(0, 10);
   const offset = zoneOffsetMs(new Date(`${ymd}T12:00:00.000Z`), timeZone);
   return new Date(dateKey.getTime() - offset);
@@ -291,4 +295,29 @@ export function businessDayStart(dateKey: Date, timeZone: string = BUSINESS_TIME
  */
 export function businessInstantRange(range: { gte: Date; lt: Date }): { gte: Date; lt: Date } {
   return { gte: businessDayStart(range.gte), lt: businessDayStart(range.lt) };
+}
+
+/**
+ * Whatever bounds a `dayRangeFilter` result has, as Bangkok instants (owner, 2026-11-19).
+ *
+ * The owner decided that every day the system uses is a Bangkok day. `dayRangeFilter` stays the
+ * one place a From–To pair is read and refused (malformed, unreal, backwards — all a 400 before any
+ * query), and its UTC-midnight keys stay right for `@db.Date` columns. A TIMESTAMP column wraps the
+ * result in this, at the line that knows which kind of column it is filtering:
+ *
+ *     createdAt: businessInstants(dayRangeFilter(q.from, q.to))
+ *
+ * A one-sided range stays one-sided and `undefined` stays `undefined`, so it drops into every call
+ * site that already did `if (range) where.x = range`. Never wrap a range bound to a `@db.Date`
+ * column: Prisma sends a Date to a date column as its UTC calendar day, so 17:00Z the evening
+ * before would widen the range by a whole day.
+ */
+export function businessInstants(
+  range: { gte?: Date; lt?: Date } | undefined,
+): { gte?: Date; lt?: Date } | undefined {
+  if (!range) return undefined;
+  return {
+    ...(range.gte ? { gte: businessDayStart(range.gte) } : {}),
+    ...(range.lt ? { lt: businessDayStart(range.lt) } : {}),
+  };
 }

@@ -4,6 +4,7 @@ import { ADMIN_ROLES, can } from '../common/role-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { businessDay } from '../common/day-range';
 
 // สายอนุมัติตาม MKTG-MEMO: submit → Marketing → Agency Support → CMO → CEO → Approved
 const CHAIN = ['marketing', 'agency_support', 'cmo', 'ceo'] as const;
@@ -30,10 +31,10 @@ export class AdvertisingService {
   }
 
   private async nextNo() {
-    const start = new Date(); start.setHours(0, 0, 0, 0);
-    const n = await this.prisma.advertisingRequest.count({ where: { createdAt: { gte: start } } });
-    const d = new Date();
-    const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    // Today in Bangkok: `createdAt` is a timestamp, and the number carries the same day it counts.
+    const day = businessDay();
+    const n = await this.prisma.advertisingRequest.count({ where: { createdAt: { gte: day.start, lt: day.endExclusive } } });
+    const ymd = day.ymd.replace(/-/g, '');
     return `AD-${ymd}-${String(n + 1).padStart(2, '0')}`;
   }
 

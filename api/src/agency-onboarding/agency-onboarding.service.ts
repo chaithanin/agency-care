@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService, AuditActionType } from '../audit/audit.service';
-import { bangkokToday, parseDayUTC } from '../common/day-range';
+import { bangkokToday, businessDayStart, parseDayUTC } from '../common/day-range';
 import {
   NEW_AGENCY_STAGES, ONBOARDING_AUTO_TASKS, autoStartSkip, autoTaskPlan, autoTaskTitle, autoTaskWhere, dueDay,
   needsAutoStart, sellerFor, skipStillApplies, transferredOnboardingSeller, unlinkedAutoTaskIds,
@@ -270,11 +270,13 @@ export class AgencyOnboardingService {
     const from = parseDayUTC(opts.from);
     const to = parseDayUTC(opts.to);
     if (from || to) {
-      const until = to ? new Date(to.getTime() + 86400000) : undefined;
+      // `lastActivityAt` is a timestamp (an audit row's created_at), so the days are Bangkok days.
+      const since = from ? businessDayStart(from) : undefined;
+      const until = to ? businessDayStart(new Date(to.getTime() + 86400000)) : undefined;
       items = items.filter((i) => {
         const at = i.lastActivityAt ? new Date(i.lastActivityAt) : null;
         if (!at) return false;
-        if (from && at < from) return false;
+        if (since && at < since) return false;
         if (until && at >= until) return false;
         return true;
       });

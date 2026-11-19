@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException,
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../common/current-user.decorator';
-import { parseDayUTC, endOfDayExclusive } from '../common/day-range';
+import { businessDayStart, parseDayUTC, endOfDayExclusive } from '../common/day-range';
 import {
   AssessmentStatus, CategoryRow, DEFAULT_CATEGORIES, SubjectType, averageByCategory,
   averageBySubject, averageRating, canManageCategories, canReview, categoriesFor, dashboardTotals,
@@ -125,7 +125,7 @@ export class SaleAssessmentService {
         ...(q.saleOwnerId && canReview(this.actorRole(user)) ? { saleOwnerId: q.saleOwnerId } : {}),
         ...(q.category ? { category: q.category } : {}),
         ...(q.status ? { status: q.status } : {}),
-        ...(from || to ? { assessedAt: { ...(from ? { gte: from } : {}), ...(to ? { lt: to } : {}) } } : {}),
+        ...(from || to ? { assessedAt: { ...(from ? { gte: businessDayStart(from) } : {}), ...(to ? { lt: businessDayStart(to) } : {}) } } : {}), // a timestamp: Bangkok days
       },
       orderBy: { assessedAt: 'desc' },
       take: 500,
@@ -283,7 +283,7 @@ export class SaleAssessmentService {
         ...(q.subjectType ? { subjectType: q.subjectType } : {}),
         ...(q.saleOwnerId && canReview(this.actorRole(user)) ? { saleOwnerId: q.saleOwnerId } : {}),
         ...(q.category ? { category: q.category } : {}),
-        ...(from || to ? { assessedAt: { ...(from ? { gte: from } : {}), ...(to ? { lt: to } : {}) } } : {}),
+        ...(from || to ? { assessedAt: { ...(from ? { gte: businessDayStart(from) } : {}), ...(to ? { lt: businessDayStart(to) } : {}) } } : {}), // a timestamp: Bangkok days
       },
       select: { rating: true, status: true, subjectType: true, subjectId: true, category: true, subjectName: true },
     });

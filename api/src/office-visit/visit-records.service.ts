@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { LastVisitCandidate, VISIT_TYPE_LABEL, VisitType, pickLastVisit } from './visit-fields.rules';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertInternal, seesEveryDeal } from '../common/deal-visibility';
-import { dayRangeFilter } from '../common/day-range';
+import { businessInstants, dayRangeFilter } from '../common/day-range';
 
 /**
  * Phase 4 · Visit — one record set for the whole system, READ ONLY.
@@ -55,7 +55,7 @@ export class VisitRecordsService {
     if (q.projectId) where.projectId = q.projectId;
     // the Sales filter narrows within what the reader may already see; it never widens it
     if (q.saleId && !mine) where.OR = [{ saleId: q.saleId }, { saleIds: { has: q.saleId } }];
-    if (visitRange) where.visitAt = visitRange;
+    if (visitRange) where.visitAt = businessInstants(visitRange); // visitAt is a timestamp; planDate below keeps the keys
 
     const visits = await this.db.officeVisit.findMany({ where, orderBy: { visitAt: 'desc' }, take });
 
