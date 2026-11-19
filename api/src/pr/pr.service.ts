@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
-import { checkReject, isEditable, planReceipts, shouldPostStock } from './pr-workflow';
+import { PR_APPROVER_ROLES, checkReject, isEditable, planReceipts, shouldPostStock } from './pr-workflow';
 import { itemCodesOf, lineNamesOf, parseAgencyId, sumQty } from './pr-list.rules';
 import { type PrItemInput, itemRow, itemsChanged, itemsToWrite, prUpdateData } from './pr-update.rules';
 import { OutboxService } from '../notification-outbox/outbox.service';
@@ -219,6 +219,21 @@ export class PrService {
     }));
   }
 
+  /**
+   * Who a PR can be sent to for approval (owner, 2026-11-19: "let sales pick the approver"). The
+   * form used to read the admin-only user list, so for a salesperson the Approver dropdown was empty.
+   * Active accounts holding an approver role - as their role or as a role they can switch to (the
+   * approval itself checks the role they are using). Id and name only, open to every signed-in user.
+   */
+  approverOptions() {
+    const roles = [...PR_APPROVER_ROLES];
+    return this.prisma.user.findMany({
+      where: { isActive: true, OR: [{ role: { in: roles as never } }, { additionalRoles: { hasSome: roles } }] },
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true },
+    });
+  }
+
   async findOne(id: string, userId: string, userRole: string) {
     const pr = await this.prisma.purchaseRequest.findUnique({
       where: { id },
@@ -283,7 +298,7 @@ export class PrService {
     }
     // Manager is the approver — approve / reject / cancel are manager+ only (server-side)
     if (['approved', 'rejected', 'cancelled'].includes(newStatus)) {
-      if (!['manager', 'super_admin', 'admin', 'closer'].includes(userRole)) throw new ForbiddenException('Managers or Admin only');
+      if (!(PR_APPROVER_ROLES as readonly string[]).includes(userRole)) throw new ForbiddenException('Managers or Admin only');
     }
     // Reject requires a reason — enforced here, not just in the form
     if (newStatus === 'rejected') {

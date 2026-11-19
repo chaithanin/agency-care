@@ -47,6 +47,10 @@ export default function PrFormPage() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [users, setUsers] = useState<User[]>([]);
+  // A picker list that failed to load says so - an empty dropdown with no message reads as "nobody".
+  const [pickerError, setPickerError] = useState('');
+  // On an edit, the people already on the PR, so a name still shows if they are not in today's list.
+  const [current, setCurrent] = useState<{ responsible?: Employee | null; approver?: User | null }>({});
   const [agencies, setAgencies] = useState<AgencyOption[]>([]);
 
   const [form, setForm] = useState({ ...EMPTY_PR_FORM });
@@ -81,25 +85,29 @@ export default function PrFormPage() {
     if (isEdit && id) fetchPr(id);
   }, [id]);
 
+  // Pickers every role may read (owner, 2026-11-19: a salesperson must be able to pick the approver).
+  // These used to be the admin-only /employees and /users lists, so for sales both were empty.
   const fetchEmployees = async () => {
     try {
-      const res = await api.get<{ items: Employee[] }>('/employees?limit=200');
-      setEmployees(res.data.items ?? []);
-    } catch { /* ignore */ }
+      const res = await api.get<Employee[]>('/employees/options');
+      setEmployees(Array.isArray(res.data) ? res.data : []);
+    } catch (e) { setPickerError(`The staff list could not be loaded: ${errMsg(e)}`); }
   };
 
+  // Only people who can approve a PR - the same role list the approval itself checks.
   const fetchUsers = async () => {
     try {
-      const res = await api.get<{ items: User[] }>('/users?limit=200&active=true');
-      setUsers(res.data.items ?? []);
-    } catch { /* ignore */ }
+      const res = await api.get<User[]>('/pr/approver-options');
+      setUsers(Array.isArray(res.data) ? res.data : []);
+    } catch (e) { setPickerError(`The approver list could not be loaded: ${errMsg(e)}`); }
   };
 
   const fetchPr = async (prId: string) => {
     setLoadError('');
     try {
-      const res = await api.get<{ id: string; department: string; prType: string; priority: string; title: string; description?: string; note?: string; budgetTotal?: number; dueDate?: string; responsibleId?: string; approverId?: string; agencyId?: string | null; items: PrItem[] }>(`/pr/${prId}`);
+      const res = await api.get<{ id: string; department: string; prType: string; priority: string; title: string; description?: string; note?: string; budgetTotal?: number; dueDate?: string; responsibleId?: string; approverId?: string; agencyId?: string | null; items: PrItem[]; responsible?: Employee | null; approver?: User | null }>(`/pr/${prId}`);
       const pr = res.data;
+      setCurrent({ responsible: pr.responsible ?? null, approver: pr.approver ?? null });
       const loadedForm = {
         department: pr.department,
         prType: pr.prType,
@@ -223,6 +231,7 @@ export default function PrFormPage() {
       )}
       {loadError && id && <LoadError what="this purchase request" error={loadError} onRetry={() => fetchPr(id)} />}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {pickerError && <Alert severity="warning" sx={{ mb: 2 }}>{pickerError}</Alert>}
 
       {/* General Info */}
       <Paper sx={{ p: 3, mb: 2 }}>
@@ -274,6 +283,9 @@ export default function PrFormPage() {
               <Select value={form.responsibleId} label={t('prt.responsible')} onChange={(e) => setF('responsibleId', e.target.value)}>
                 <MenuItem value="">— Not specified —</MenuItem>
                 {employees.filter((e) => e.isActive !== false).map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
+                {form.responsibleId && !employees.some((e) => e.id === form.responsibleId) && (
+                  <MenuItem value={form.responsibleId}>{current.responsible?.name ?? 'Current person'} (no longer listed)</MenuItem>
+                )}
               </Select>
             </FormControl>
           </Grid>
@@ -283,6 +295,9 @@ export default function PrFormPage() {
               <Select value={form.approverId} label={t('prt.approver')} onChange={(e) => setF('approverId', e.target.value)}>
                 <MenuItem value="">— Not specified —</MenuItem>
                 {users.map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
+                {form.approverId && !users.some((u) => u.id === form.approverId) && (
+                  <MenuItem value={form.approverId}>{current.approver?.name ?? 'Current approver'} (cannot approve now)</MenuItem>
+                )}
               </Select>
             </FormControl>
           </Grid>

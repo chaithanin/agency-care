@@ -12,6 +12,13 @@ export class PrController {
     return this.service.dashboard(user.activeRole ?? user.role, user.id);
   }
 
+  // The Approver picker - any signed-in user (a salesperson writes PRs too). Before ':id'.
+  @Get('approver-options')
+  @Roles()
+  approverOptions() {
+    return this.service.approverOptions();
+  }
+
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() dto: CreatePrDto) {
     return this.service.create(user.id, dto);
