@@ -51,6 +51,27 @@ export class AttachmentsController {
     return this.svc.retentionOverdue(actorOf(req));
   }
 
+  /**
+   * Auth-gated proxy — the stored path is never handed out, so a file cannot be guessed at.
+   *
+   * MUST stay above `@Get(':entity/:id')`, like `retention/overdue`. It was declared below it from
+   * 2026-10-02 to 2026-11-20, so `GET file/abc` went to `list()` with entity "file" and every Open
+   * in the shared Attachments component answered 400 `Files cannot be attached to "file"`.
+   */
+  @Get('file/:id')
+  async download(@Req() req: ReqUser, @Param('id') id: string, @Res() res: Response) {
+    const { buffer, contentType, name } = await this.svc.download(actorOf(req), id);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(name)}"`);
+    res.send(buffer);
+  }
+
+  /** Kept beside the download. No DELETE `:entity/:id` exists, so this one was never shadowed. */
+  @Delete('file/:id')
+  remove(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.remove(actorOf(req), id);
+  }
+
   @Get(':entity/:id')
   list(@Req() req: ReqUser, @Param('entity') entity: string, @Param('id') id: string) {
     return this.svc.list(actorOf(req), entityOf(entity), id);
@@ -66,19 +87,5 @@ export class AttachmentsController {
   ) {
     if (!file) throw new BadRequestException('Please choose a file');
     return this.svc.add(actorOf(req), entityOf(entity), id, file);
-  }
-
-  /** Auth-gated proxy — the stored path is never handed out, so a file cannot be guessed at. */
-  @Get('file/:id')
-  async download(@Req() req: ReqUser, @Param('id') id: string, @Res() res: Response) {
-    const { buffer, contentType, name } = await this.svc.download(actorOf(req), id);
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(name)}"`);
-    res.send(buffer);
-  }
-
-  @Delete('file/:id')
-  remove(@Req() req: ReqUser, @Param('id') id: string) {
-    return this.svc.remove(actorOf(req), id);
   }
 }
