@@ -197,6 +197,23 @@ export class AgencyController {
     return this.service.performance(years);
   }
 
+  /**
+   * The agency approval queue - the /agency-approvals page.
+   *
+   * MUST stay above `@Get(':id')`, like `options`, `picker` and `performance`. It was declared
+   * down with the other approval routes (2026-06-24 to 2026-11-20), so Nest matched
+   * 'approval-queue' as an agency id: the page that calls it, added 2026-10-26, said
+   * "Agency not found" from its first day.
+   *
+   * `manager` is listed for the reader, not for the guard: RolesGuard lets manager and
+   * super_admin through every @Roles, so adding it changes nothing about who gets in.
+   */
+  @Get('approval-queue')
+  @Roles('admin', 'super_admin', 'manager', 'closer')
+  approvalQueue(@Query('status') status?: string) {
+    return this.service.listByApprovalStatus(status ?? 'pending_approval');
+  }
+
   @Roles('admin', 'closer')
   @Get('score/:id')
   calcScore(@Param('id') id: string) {
@@ -333,12 +350,7 @@ export class AgencyController {
   }
 
   // ─── Approval Workflow ─────────────────────────────────────────────────────
-
-  @Get('approval-queue')
-  @Roles('admin', 'super_admin', 'closer')
-  approvalQueue(@Query('status') status?: string) {
-    return this.service.listByApprovalStatus(status ?? 'pending_approval');
-  }
+  // `GET approval-queue` is declared above `@Get(':id')`, not here - see the note on it there.
 
   @Patch(':id/submit-approval')
   @Roles('admin', 'closer', 'sales')
