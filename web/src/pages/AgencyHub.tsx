@@ -4,9 +4,16 @@ import AgencyAcquisitionPage from './AgencyAcquisitionPage';
 import AgencyScorePage from './AgencyScorePage';
 import AgencyPerformancePage from './AgencyPerformancePage';
 import FocusListPage from './FocusListPage';
+import AgencySalesPage from './AgencySalesPage';
+import { useAuth } from '../auth/AuthContext';
+import { can } from '../auth/roleAccess';
+
+/** Agency Sales carries prices, payments and customer names: managers and admins only (owner, 2026-11-20). */
+const AGENCY_SALES_ROLES = ['manager', 'super_admin', 'admin'] as const;
 
 // Combine Agency pages into one (all agencies / new acquisition / scores)
 export default function AgencyHub() {
+  const { user } = useAuth();
   return (
     <HubTabs
       tabs={[
@@ -15,6 +22,7 @@ export default function AgencyHub() {
         { key: 'acquisition', label: 'New Acquisition', render: () => <AgencyAcquisitionPage /> },
         { key: 'scores', label: 'Scores', render: () => <AgencyScorePage /> },
         { key: 'performance', label: 'Performance', render: () => <AgencyPerformancePage /> },
+        ...(can(user, AGENCY_SALES_ROLES) ? [{ key: 'sales', label: 'Agency Sales', render: () => <AgencySalesPage /> }] : []),
       ]}
     />
   );

@@ -80,6 +80,7 @@ const MUST_STAY_WIRED = [
   // which initialises its own range to today MINUS TWO DAYS and ignores ?from=/?to= — so the link
   // would have opened roughly three times the rows the figure counted.
   'components/DashboardTodayVisits.tsx:VisitFigure',
+  'pages/AgencySalesPage.tsx:Stat',                // every tile opens the agency table it totals
 ];
 
 describe('dashboard figures can open the data behind them', () => {

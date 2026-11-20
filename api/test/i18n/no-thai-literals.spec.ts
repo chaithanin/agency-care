@@ -96,6 +96,10 @@ const KEPT: Kept[] = [
   { file: 'task/task-texts.ts', snippet: 'ติดตามผลหลังเข้าเยี่ยม', why: 'old task text matched by the boot translation' },
   { file: 'task/task-texts.ts', snippet: 'Agency นี้', why: 'old task text matched by the boot translation' },
   { file: 'task/task-texts.ts', snippet: 'ขั้นที่', why: 'old task text matched by the boot translation' },
+  // Mango prints these column headings in Thai; the parser finds its columns by them (owner, 2026-11-20).
+  { file: 'agency-sales/mango-sales-report.parse.ts', snippet: 'สัดส่วนลูกค้า(โควตา)', why: "Mango export column heading, matched as data" },
+  { file: 'agency-sales/mango-sales-report.parse.ts', snippet: 'สถานะห้อง', why: "Mango export column heading, matched as data" },
+  { file: 'agency-sales/mango-sales-report.parse.ts', snippet: 'จำนวนเงินทั้งหมด (จอง สัญญา ดาวน์ โอน)', why: "Mango export column heading, matched as data" },
 ];
 
 export interface ThaiLiteral { line: number; text: string }

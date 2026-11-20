@@ -59,6 +59,7 @@ import { AiHealthModule } from './ai-health/ai-health.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { AgencyOnboardingModule } from './agency-onboarding/agency-onboarding.module';
 import { HoldingModule } from './holding/holding.module';
+import { AgencySalesModule } from './agency-sales/agency-sales.module';
 import { OmnichannelModule } from './omnichannel/omnichannel.module';
 import { NotificationOutboxModule } from './notification-outbox/outbox.module';
 import { LineRichMenuModule } from './line-rich-menu/line-rich-menu.module';
@@ -201,6 +202,7 @@ import { MarketingReportModule } from './marketing-report/marketing-report.modul
     OnboardingModule,
     AgencyOnboardingModule,
     HoldingModule,
+    AgencySalesModule,
     OmnichannelModule,
     NotificationOutboxModule,
     LineRichMenuModule,

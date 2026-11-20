@@ -1,0 +1,55 @@
+import { Controller, Delete, Get, Param, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { Roles } from '../auth/guards';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+import { AgencySalesService } from './agency-sales.service';
+
+type UploadedMango = { buffer?: Buffer; originalname?: string };
+const upload = FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
+
+/**
+ * Agency Sales - the Mango sales report by agency (owner, 2026-11-20).
+ *
+ * Managers and admins only, reading and uploading alike (owner): every row carries a contract
+ * price, the amount paid and the customer's name.
+ */
+@Controller('agency-sales')
+@Roles('manager', 'super_admin', 'admin')
+export class AgencySalesController {
+  constructor(private service: AgencySalesService) {}
+
+  @Get()
+  summary(@Query('project') project?: string, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.service.summary({ project, from, to });
+  }
+
+  /** `?agent=` picks one line ('' = no agency in Mango); without it, every booking showing. */
+  @Get('rows')
+  rows(@Query('agent') agent?: string, @Query('project') project?: string, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.service.rows(agent, { project, from, to });
+  }
+
+  @Get('imports')
+  imports() {
+    return this.service.imports();
+  }
+
+  /** Reads the file and says what it would change. Writes nothing. */
+  @Post('preview')
+  @UseInterceptors(upload)
+  preview(@UploadedFile() file?: UploadedMango) {
+    return this.service.preview(file);
+  }
+
+  @Post('upload')
+  @UseInterceptors(upload)
+  uploadReport(@UploadedFile() file: UploadedMango | undefined, @CurrentUser() user: RequestUser) {
+    return this.service.upload(file, user);
+  }
+
+  @Delete('imports/:id')
+  removeImport(@Param('id') id: string) {
+    return this.service.removeImport(id);
+  }
+}
