@@ -100,7 +100,8 @@ function SummaryCards({ s }: { s: HoldingSummary }) {
   );
 }
 
-export default function HoldingUnitsPage() {
+/** `embedded`: shown as the Holding tab of Booking, which owns the page title. */
+export default function HoldingUnitsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { user } = useAuth();
   const isManager = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
 
@@ -180,11 +181,11 @@ export default function HoldingUnitsPage() {
 
   return (
     <Box>
-      <PageBreadcrumbs items={[{ label: 'Sales' }, { label: 'Holding Unit Information' }]} />
+      {!embedded && <PageBreadcrumbs items={[{ label: 'Sales' }, { label: 'Holding Unit Information' }]} />}
       <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
-        <EventBusyIcon color="primary" />
+        {!embedded && <EventBusyIcon color="primary" />}
         <Box>
-          <Typography variant="h5" fontWeight={800}>Holding Unit Information</Typography>
+          {!embedded && <Typography variant="h5" fontWeight={800}>Holding Unit Information</Typography>}
           <Typography variant="body2" color="text.secondary">
             Units held for a customer, what was paid, and how long is left.
           </Typography>

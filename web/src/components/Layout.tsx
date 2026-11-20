@@ -111,7 +111,6 @@ import HubRoundedIcon from '@mui/icons-material/HubRounded';
 import GridViewRoundedIcon from '@mui/icons-material/GridViewRounded';
 import { can } from '../auth/roleAccess';
 import SellRoundedIcon from '@mui/icons-material/SellRounded';
-import EventBusyRoundedIcon from '@mui/icons-material/EventBusyRounded';
 import HowToVoteRoundedIcon from '@mui/icons-material/HowToVoteRounded';
 import ManageSearchRoundedIcon from '@mui/icons-material/ManageSearchRounded';
 import StorageRoundedIcon from '@mui/icons-material/StorageRounded';
@@ -290,11 +289,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
       // renamed: the board is the lead funnel, and a closed deal is a sold deal
       { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
-      { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon />, hidden: HIDDEN_FOR_NOW },
-      // Holding Unit Information (spec 2026-10-14): units held for a customer, with the deadline
-      // and the holding payment. Under Sales, which is where the spec asks for it.
-      { to: '/holdings', label: 'Holding Unit Information', icon: <EventBusyRoundedIcon />, hidden: HIDDEN_FOR_NOW },
-      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon />, hidden: HIDDEN_FOR_NOW },
+      // Booking (owner, 2026-11-20): Bookings, Holding and Sold Deals are ONE entry and one page with
+      // three tabs (BookingHubPage). /holdings and /closed-deals still answer and hand over to the tab.
+      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
       { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon />, hidden: HIDDEN_FOR_NOW },
       { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true , hidden: HIDDEN_FOR_NOW },
       { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> , hidden: HIDDEN_FOR_NOW },
@@ -410,11 +407,10 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
-    { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon />, hidden: HIDDEN_FOR_NOW },
-    // A seller sees the holdings they are the seller or closer on; the server decides that.
-    { to: '/holdings', label: 'Holding Units', icon: <EventBusyRoundedIcon />, hidden: HIDDEN_FOR_NOW },
+    // One entry for Bookings, Holding and Sold Deals (owner, 2026-11-20). A seller sees the
+    // holdings and sold deals they are on; the server decides that.
+    { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
     { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
-    { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon />, hidden: HIDDEN_FOR_NOW },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },

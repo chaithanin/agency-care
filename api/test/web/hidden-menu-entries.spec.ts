@@ -20,6 +20,12 @@ import { join } from 'path';
  * different labels (`Holding Unit Information` vs `Holding Units`). And the flat menu rendered its
  * items straight, applying neither `adminOnly` nor `hidden` — so a `hidden` entry there would
  * simply have stayed on screen. Both halves are pinned.
+ *
+ * ── 2026-11-20: three came back ──
+ *
+ * The owner asked for Booking, Holding and Sold Deals to come back as ONE menu entry named
+ * Booking (a page with three tabs). Those three are now pinned in booking-one-menu.spec.ts;
+ * the six below are still hidden.
  */
 
 const WEB = (...p: string[]) => readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', ...p), 'utf8');
@@ -28,9 +34,6 @@ const APP = WEB('App.tsx');
 
 /** label → the route it points at. */
 const HIDDEN: [string, string][] = [
-  ['Sold Deals', '/closed-deals'],
-  ['Holding Unit Information', '/holdings'],
-  ['Booking', '/bookings'],
   ['Payments', '/payments'],
   ['Commission', '/commissions'],
   ['Deposit Tracking', '/deposits'],
@@ -54,12 +57,12 @@ const entryLines = LAYOUT.split('\n').filter((l) => /\{\s*to:\s*'/.test(l));
 const REPORTS = LAYOUT.slice(LAYOUT.indexOf("key: 'reports'"), LAYOUT.indexOf("key: 'master'"));
 const hideableLines = entryLines.filter((l) => !REPORTS.includes(l));
 
-describe('the nine are marked, and the count is stated', () => {
-  it('twelve lines carry the flag — the nine, plus the three that are in both menus', () => {
+describe('the six still hidden are marked, and the count is stated', () => {
+  it('six lines carry the flag — none of the six is in the Sales menu', () => {
     // Counted, not merely "found": a regex that matched one line would satisfy every per-label
     // assertion below on its own if they were written loosely.
     const marked = entryLines.filter((l) => l.includes('hidden: HIDDEN_FOR_NOW'));
-    expect(marked).toHaveLength(12);
+    expect(marked).toHaveLength(6);
   });
 
   it.each(HIDDEN)('%s (%s) is hidden everywhere the owner asked', (label, to) => {
@@ -71,13 +74,10 @@ describe('the nine are marked, and the count is stated', () => {
     expect(lines.some((l) => l.includes(`label: '${label}'`))).toBe(true);
   });
 
-  it('the three that live in two menus are hidden in both', () => {
-    // The Sales menu calls the holdings page something else, so a search by label alone misses it.
-    for (const to of ['/closed-deals', '/holdings', '/bookings']) {
-      const lines = hideableLines.filter((l) => l.includes(`to: '${to}'`));
-      expect(lines.length).toBe(2);
-      for (const l of lines) expect(l).toContain('hidden: HIDDEN_FOR_NOW');
-    }
+  it('Booking is back and carries no flag (owner, 2026-11-20)', () => {
+    const lines = hideableLines.filter((l) => l.includes("to: '/bookings'"));
+    expect(lines).toHaveLength(2);
+    for (const l of lines) expect(l).not.toContain('HIDDEN_FOR_NOW');
   });
 });
 
@@ -141,6 +141,6 @@ describe('turning them back on', () => {
   it('is one line', () => {
     expect(LAYOUT).toContain('const HIDDEN_FOR_NOW = true;');
     // Control: the constant is actually wired to the entries rather than declared and ignored.
-    expect(LAYOUT.split('HIDDEN_FOR_NOW').length - 1).toBeGreaterThan(12);
+    expect(LAYOUT.split('HIDDEN_FOR_NOW').length - 1).toBeGreaterThan(6);
   });
 });

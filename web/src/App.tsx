@@ -114,7 +114,7 @@ const ProjectsPage = lazy(() => import('./pages/ProjectsPage'));
 const ConstructionPage = lazy(() => import('./pages/ConstructionPage'));
 const BlueprintPage = lazy(() => import('./pages/BlueprintPage'));
 const AgencyMatrixPage = lazy(() => import('./pages/AgencyMatrixPage'));
-const BookingPage = lazy(() => import('./pages/BookingPage'));
+const BookingHubPage = lazy(() => import('./pages/BookingHubPage'));
 const DealsPage = lazy(() => import('./pages/DealsPage'));
 const ClosedDealsPage = lazy(() => import('./pages/ClosedDealsPage'));
 const DepartedDealsPage = lazy(() => import('./pages/DepartedDealsPage'));
@@ -245,7 +245,6 @@ export default function App() {
             <Route path="/material-requests/:id" element={<AgencyRequestsPage />} />
             <Route path="/posm" element={<PosmPage />} />
             <Route path="/inventory" element={<InventoryPage />} />
-            <Route path="/holdings" element={<HoldingUnitsPage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/models" element={<ModelsPage />} />
             <Route path="/kpi" element={<Navigate to="/reports?section=kpi" replace />} />
@@ -393,9 +392,14 @@ export default function App() {
         <Route path="/docs/:id/print" element={<DocPrintPage />} />
         <Route path="/blueprint" element={<BlueprintPage />} />
         <Route path="/agency-matrix" element={<AgencyMatrixPage />} />
-        <Route path="/bookings" element={<BookingPage />} />
+        {/* Booking (owner, 2026-11-20): one page, three tabs; the tab is the path (utils/bookingTabs).
+            The two old addresses still answer and hand over to their tab; ?legacy=1 shows the old page. */}
+        <Route path="/bookings" element={<BookingHubPage />} />
+        <Route path="/bookings/holding" element={<BookingHubPage />} />
+        <Route path="/bookings/sold" element={<BookingHubPage />} />
+        <Route path="/holdings" element={<FoldedRoute to="/bookings/holding" legacy={<HoldingUnitsPage />} />} />
         <Route path="/deals" element={<DealsPage />} />
-        <Route path="/closed-deals" element={<ClosedDealsPage />} />
+        <Route path="/closed-deals" element={<FoldedRoute to="/bookings/sold" legacy={<ClosedDealsPage />} />} />
         {/* Open deals whose seller has left — they are in nobody's figures until somebody takes them on */}
         <Route path="/deals/departed" element={<DepartedDealsPage />} />
         {/* Open deals the board draws nowhere — imported history, a switched-off stage, or too old */}

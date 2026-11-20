@@ -86,7 +86,8 @@ const fmtDate = (s?: string | null) => formatDate(s);
 // CSV export keeps its numeric DD/MM/YYYY dates (spreadsheet-friendly)
 const csvDate = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB') : '');
 
-export default function ClosedDealsPage() {
+/** `embedded`: shown as the Sold Deals tab of Booking, which owns the page title. */
+export default function ClosedDealsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { user } = useAuth();
   const canManage = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
   const [items, setItems] = useState<ClosedDeal[]>([]);
@@ -180,8 +181,8 @@ export default function ClosedDealsPage() {
   );
 
   return (
-    <Box sx={{ p: { xs: 1.5, md: 3 } }}>
-      <Typography variant="h5" fontWeight={800} sx={{ mb: 2 }}>🏆 Sold Deals</Typography>
+    <Box sx={{ p: embedded ? 0 : { xs: 1.5, md: 3 } }}>
+      {!embedded && <Typography variant="h5" fontWeight={800} sx={{ mb: 2 }}>🏆 Sold Deals</Typography>}
 
       {capped.truncated && <TruncatedNotice cap={capped.cap} what="closed deals" />}
 
