@@ -186,6 +186,7 @@ describe('the service', () => {
       agencySaleImport: { findMany: jest.fn(async () => imports), create: jest.fn(async ({ data }: any) => ({ id: `new-${data.project}`, ...data })) },
       agencySale: { findMany: jest.fn(async () => []), createMany: jest.fn(async () => ({ count: 1 })) },
       agency: { findMany: jest.fn(async () => []) },
+      agencySaleLink: { findMany: jest.fn(async () => []) },
       $queryRaw: jest.fn(async () => []),
     };
     p.$transaction = jest.fn(async (fn: any) => fn(p));

@@ -5025,6 +5025,27 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(
       `CREATE INDEX IF NOT EXISTS "agency_sales_import_id_agent_code_idx" ON "agency_sales"("import_id", "agent_code")`,
     ).catch(() => {});
+    // Hand-made links from a Mango agent to a register agency, and Mango customers matched to or
+    // created as Agency Care customers (owner, 2026-11-20). New tables only.
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_sale_links" (
+        "agent_code"     TEXT PRIMARY KEY,
+        "agency_id"      TEXT NOT NULL,
+        "linked_by_id"   TEXT,
+        "linked_by_name" TEXT,
+        "linked_at"      TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_sale_links_agency_id_idx" ON "agency_sale_links"("agency_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_sale_customers" (
+        "customer_key"     TEXT PRIMARY KEY,
+        "customer_lead_id" TEXT NOT NULL,
+        "created"          BOOLEAN NOT NULL DEFAULT FALSE,
+        "linked_at"        TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_sale_customers_customer_lead_id_idx" ON "agency_sale_customers"("customer_lead_id")`).catch(() => {});
     this.logger.log('Agency sales tables ready');
   }
 }

@@ -18,6 +18,22 @@ import SearchField from '../components/SearchField';
 import { toast } from '../components/toast';
 import { confirmAction } from '../components/confirm';
 import { exportCsv } from '../utils/csvExport';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import SyncIcon from '@mui/icons-material/Sync';
+import PersonAddIcon from '@mui/icons-material/PersonAddAlt';
+import MangoCustomerDialog from '../components/MangoCustomerDialog';
+import MangoLinkDialog from '../components/MangoLinkDialog';
+
+interface RegisterPreview {
+  linkedAgencies: number;
+  changes: number;
+  plan: {
+    agency: { id: string; code: string; name: string };
+    before: Record<string, unknown>;
+    after: { totalUnitsSold?: number; lastSaleDate?: string; sellsOurProjects?: boolean; mainProjects?: string[] };
+  }[];
+}
+interface CustomersPreview { alreadyLinked: number; found: number; sameNameTwice: string[]; toCreate: number; sample: string[] }
 
 /**
  * Agency Sales — which agencies sold for us, when, and how many units (owner, 2026-11-20).
@@ -31,7 +47,7 @@ import { exportCsv } from '../utils/csvExport';
  */
 
 type Link =
-  | { status: 'linked'; agency: { id: string; code: string; name: string } }
+  | { status: 'linked'; agency: { id: string; code: string; name: string }; manual?: boolean }
   | { status: 'ambiguous'; count: number }
   | { status: 'not_found' };
 
@@ -85,9 +101,14 @@ function Stat({ label, value, hint, onClick }: { label: string; value: string; h
   );
 }
 
+/** Where the Mango report is exported from (owner, 2026-11-20). Opens Mango; the person signs in there. */
+const MANGO_REPORT_URL = 'https://chaithanin.mangoanywhere.com/production.re/RE_Report/RE_RPT_070429';
+
 function RegisterChip({ link }: { link: Link | null }) {
   if (!link) return null;
-  if (link.status === 'linked') return null;
+  if (link.status === 'linked') {
+    return link.manual ? <Chip size="small" variant="outlined" color="primary" label="Linked by hand" sx={{ ml: 1 }} /> : null;
+  }
   if (link.status === 'ambiguous') {
     return (
       <Tooltip title="More than one agency in the register has this name, so the sales are not linked to either. Merging the duplicates links them.">
@@ -114,7 +135,39 @@ export default function AgencySalesPage() {
   const [preview, setPreview] = useState<{ file: File; data: Preview } | null>(null);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<ImportRow[] | null>(null);
+  const [customer, setCustomer] = useState<string | null>(null);
+  const [linking, setLinking] = useState<{ agentCode: string; name: string } | null>(null);
+  const [regPlan, setRegPlan] = useState<RegisterPreview | null>(null);
+  const [custPlan, setCustPlan] = useState<CustomersPreview | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const unlink = async (l: Line) => {
+    const ok = await confirmAction({ title: `Remove the link for ${l.name}?`, message: 'Its sales go back to being matched by name.', confirmLabel: 'Remove link' });
+    if (!ok) return;
+    try { await api.delete('/agency-sales/links', { params: { agent: l.agentCode } }); load(); } catch (e) { toast.error(errMsg(e)); }
+  };
+  const openRegister = () => {
+    api.post<RegisterPreview>('/agency-sales/register/preview').then((r) => setRegPlan(r.data)).catch((e) => toast.error(errMsg(e)));
+  };
+  const applyRegister = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post<{ updated: number }>('/agency-sales/register/apply');
+      toast.success(`${n(r.data.updated)} agencies updated`);
+      setRegPlan(null);
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+  const openCustomers = () => {
+    api.post<CustomersPreview>('/agency-sales/customers/preview').then((r) => setCustPlan(r.data)).catch((e) => toast.error(errMsg(e)));
+  };
+  const applyCustomers = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post<{ created: number; linked: number }>('/agency-sales/customers/apply');
+      toast.success(`${n(r.data.created)} customers added, ${n(r.data.linked)} linked to existing customers`);
+      setCustPlan(null);
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
   const tableRef = useRef<HTMLDivElement>(null);
   const showTable = () => { setQ(''); tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 
@@ -241,7 +294,12 @@ export default function AgencySalesPage() {
         <Button size="small" variant="contained" startIcon={<UploadFileIcon />} disabled={busy} onClick={() => fileRef.current?.click()}>
           Upload Mango report
         </Button>
+        <Button size="small" startIcon={<OpenInNewIcon />} component="a" href={MANGO_REPORT_URL} target="_blank" rel="noopener noreferrer">
+          Open report in Mango
+        </Button>
         <Button size="small" startIcon={<HistoryIcon />} onClick={openHistory}>Uploads</Button>
+        <Button size="small" startIcon={<SyncIcon />} onClick={openRegister} disabled={!data?.totals.bookings}>Update agency register</Button>
+        <Button size="small" startIcon={<PersonAddIcon />} onClick={openCustomers} disabled={!data?.totals.bookings}>Add to Customers</Button>
         <Button size="small" startIcon={<DownloadIcon />} onClick={exportLines} disabled={!lines.length}>Export agencies</Button>
         <Button size="small" startIcon={<DownloadIcon />} onClick={exportBookings} disabled={!data?.totals.bookings}>Export bookings</Button>
       </Stack>
@@ -336,6 +394,20 @@ export default function AgencySalesPage() {
                               <Typography variant="caption" color="text.secondary" display="block">
                                 {l.agentCode ? `Mango ${l.agentCode}` : 'Bookings Mango records with no agent'}
                                 {l.link?.status === 'linked' ? ` · ${l.link.agency.code}` : ''}
+                                {l.agentCode && (l.link?.status !== 'linked' || l.link.manual) && (
+                                  <>
+                                    {' · '}
+                                    <Link component="button" type="button" variant="caption" onClick={(e) => { e.stopPropagation(); setLinking({ agentCode: l.agentCode, name: l.name }); }}>
+                                      {l.link?.status === 'linked' ? 'Change link' : 'Link to an agency'}
+                                    </Link>
+                                    {l.link?.status === 'linked' && (
+                                      <>
+                                        {' · '}
+                                        <Link component="button" type="button" variant="caption" color="text.secondary" onClick={(e) => { e.stopPropagation(); unlink(l); }}>Unlink</Link>
+                                      </>
+                                    )}
+                                  </>
+                                )}
                               </Typography>
                             </TableCell>
                             <TableCell sx={{ maxWidth: 220 }}>{l.projects.join(', ')}</TableCell>
@@ -372,7 +444,11 @@ export default function AgencySalesPage() {
                                               <TableCell>{x.project}</TableCell>
                                               <TableCell>{x.building}</TableCell>
                                               <TableCell>{x.unit}{x.units > 1 ? ` (${x.units} units)` : ''}{x.originalUnit ? ` · was ${x.originalUnit}` : ''}</TableCell>
-                                              <TableCell>{x.customerName}</TableCell>
+                                              <TableCell>
+                                                {x.customerName
+                                                  ? <Link component="button" type="button" variant="body2" onClick={() => setCustomer(x.customerName)}>{x.customerName}</Link>
+                                                  : ''}
+                                              </TableCell>
                                               <TableCell>{x.customerType}</TableCell>
                                               <TableCell>{x.unitStatus}</TableCell>
                                               <TableCell>{day(x.contractDate)}</TableCell>
@@ -468,6 +544,81 @@ export default function AgencySalesPage() {
           )}
         </DialogContent>
         <DialogActions><Button onClick={() => setHistory(null)}>Close</Button></DialogActions>
+      </Dialog>
+
+      <MangoCustomerDialog name={customer} onClose={() => setCustomer(null)} />
+      <MangoLinkDialog agent={linking} onClose={() => setLinking(null)} onLinked={() => { toast.success('Linked'); load(); }} />
+
+      {/* Raise-only, and asks first: the register's figures also come from the Booking webhook,
+          CTN and hand edits, and the uploads do not cover every project yet. */}
+      <Dialog open={!!regPlan} onClose={() => !busy && setRegPlan(null)} maxWidth="md" fullWidth>
+        <DialogTitle>Update the agency register from Mango?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" mb={1.5}>
+            {regPlan && `${n(regPlan.linkedAgencies)} agencies are linked to Mango sales; ${n(regPlan.changes)} would change.`}
+            {' '}Figures only go up: units sold and the last sale date are raised where Mango shows more, Mango's projects are added, and
+            “Sells our projects” is turned on. Nothing is lowered, because the uploads do not cover every project yet. Each change is kept in the agency's history.
+          </Typography>
+          {regPlan && regPlan.plan.length > 0 && (
+            <Box sx={{ maxHeight: 360, overflow: 'auto' }}>
+              <Table size="small" stickyHeader>
+                <TableHead>
+                  <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper' } }}>
+                    <TableCell>Agency</TableCell><TableCell align="right">Units sold</TableCell><TableCell>Last sale</TableCell><TableCell>Also</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {regPlan.plan.map((p) => {
+                    const added = (p.after.mainProjects ?? []).filter((x) => !((p.before.mainProjects as string[] | undefined) ?? []).includes(x));
+                    return (
+                      <TableRow key={p.agency.id}>
+                        <TableCell>{p.agency.name}</TableCell>
+                        <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{p.after.totalUnitsSold !== undefined ? `${p.before.totalUnitsSold ?? '—'} → ${p.after.totalUnitsSold}` : ''}</TableCell>
+                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{p.after.lastSaleDate !== undefined ? `${day((p.before.lastSaleDate as string | null) ?? null) || '—'} → ${day(p.after.lastSaleDate)}` : ''}</TableCell>
+                        <TableCell>
+                          {[added.length ? `Projects: ${added.join(', ')}` : '', p.after.sellsOurProjects ? 'Sells our projects: Yes' : ''].filter(Boolean).join(' · ')}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRegPlan(null)} disabled={busy}>Cancel</Button>
+          <Button variant="contained" onClick={applyRegister} disabled={busy || !regPlan?.changes}>Update {regPlan ? n(regPlan.changes) : ''} agencies</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!custPlan} onClose={() => !busy && setCustPlan(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>Add Mango customers to Customers?</DialogTitle>
+        <DialogContent>
+          {custPlan && (
+            <>
+              <Typography variant="body2" mb={1}>
+                <b>{n(custPlan.toCreate)}</b> customers will be added, and <b>{n(custPlan.found)}</b> already in Customers will be linked.
+                {custPlan.alreadyLinked > 0 && ` ${n(custPlan.alreadyLinked)} were added or linked before.`}
+              </Typography>
+              <Typography variant="body2" color="text.secondary" mb={1}>
+                They are added as customers from Mango with their project, unit and agency in the note, marked as imported history so they do not count as new leads on reports and no one is notified.
+              </Typography>
+              {custPlan.sameNameTwice.length > 0 && (
+                <Alert severity="info" sx={{ mb: 1 }}>
+                  Skipped, because two customers already have the name: {custPlan.sameNameTwice.join(', ')}.
+                </Alert>
+              )}
+              {custPlan.sample.length > 0 && (
+                <Typography variant="caption" color="text.secondary">For example: {custPlan.sample.join(', ')}…</Typography>
+              )}
+            </>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCustPlan(null)} disabled={busy}>Cancel</Button>
+          <Button variant="contained" onClick={applyCustomers} disabled={busy || !custPlan || (custPlan.toCreate + custPlan.found === 0)}>Add</Button>
+        </DialogActions>
       </Dialog>
     </Box>
   );
