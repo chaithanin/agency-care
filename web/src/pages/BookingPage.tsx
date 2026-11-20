@@ -57,7 +57,8 @@ const emptyForm = {
   paymentMethod: '', bookingDate: '', expireDate: '', note: '', status: 'reserve', unitId: '',
 };
 
-export default function BookingPage() {
+/** `embedded`: shown as the Bookings tab of Booking, which owns the page title. */
+export default function BookingPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [cardFor, setCardFor] = useState<string | null>(null);
   const isMobile = useMediaQuery('(max-width:600px)');
   const [rows, setRows] = useState<Booking[]>([]);
@@ -270,11 +271,13 @@ export default function BookingPage() {
   );
 
   return (
-    <Box p={{ xs: 1.5, md: 3 }}>
+    <Box p={embedded ? 0 : { xs: 1.5, md: 3 }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} mb={2}>
         <Box>
-          <Typography variant="h5" fontWeight={800}>Booking</Typography>
-          <Typography variant="body2" color="text.secondary">Available → Reserve → Booking → Deposit → Contract → Transfer → Completed</Typography>
+          {!embedded && <Typography variant="h5" fontWeight={800}>Booking</Typography>}
+          {/* The stage chips below are the real flow (the deal stages); the old fixed line
+              "Available → Reserve → … → Completed" described stages no booking moves through. */}
+          <Typography variant="body2" color="text.secondary">Bookings by deal stage. Advance or move back one stage at a time.</Typography>
         </Box>
         <Stack direction="row" spacing={1}>
           <Tooltip title="Refresh"><span><IconButton aria-label="Refresh" onClick={load} disabled={loading}><Refresh /></IconButton></span></Tooltip>

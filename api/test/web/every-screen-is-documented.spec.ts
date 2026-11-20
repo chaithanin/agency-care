@@ -92,6 +92,8 @@ const BY_DESIGN: Record<string, string> = {
   '/site-visit-report': 'folded into /visits by FoldedRoute — a legacy URL, not a screen',
   '/visit-summary-report': 'folded into /visits by FoldedRoute — a legacy URL, not a screen',
   '/workflow-board': 'folded into /tasks by FoldedRoute — a legacy URL, not a screen',
+  '/holdings': 'folded into /bookings/holding (the Holding tab of Booking) by FoldedRoute — a legacy URL, not a screen',
+  '/closed-deals': 'folded into /bookings/sold (the Sold Deals tab of Booking) by FoldedRoute — a legacy URL, not a screen',
   // The Settings hub is a page OF links. Its targets are reachable and deliberately off the navs.
   '/booking-events': 'a Settings hub tile (SettingsPage.tsx)',
   '/calendar': 'a Settings hub tile (SettingsPage.tsx)',

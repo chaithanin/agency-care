@@ -2246,7 +2246,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         owners={owners}
         onClose={() => setConvertOpen(false)}
         onCreated={() => { void load(); onSaved(); }}
-        onViewSoldDeal={() => { setConvertOpen(false); navigate('/closed-deals'); }}
+        onViewSoldDeal={() => { setConvertOpen(false); navigate('/bookings/sold'); }}
       />
     )}
     <ReasonDialog

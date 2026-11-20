@@ -30,22 +30,15 @@ const stripCommentLines = (src: string) => src
   })
   .join('\n');
 
-describe('the page is reachable, under Sales', () => {
-  it('has a route', () => {
-    expect(APP).toContain('<Route path="/holdings" element={<HoldingUnitsPage />} />');
+describe('the page is reachable, as the Holding tab of Booking (owner, 2026-11-20)', () => {
+  it('the old address still answers and hands over to the tab', () => {
+    expect(APP).toContain('<Route path="/holdings" element={<FoldedRoute to="/bookings/holding" legacy={<HoldingUnitsPage />} />} />');
+    expect(APP).toContain('<Route path="/bookings/holding" element={<BookingHubPage />} />');
   });
 
-  it('is in the manager menu and in the sales menu', () => {
-    const entries = LAYOUT.match(/to: '\/holdings'/g) ?? [];
-    expect(entries).toHaveLength(2);
-  });
-
-  it('sits with the sales entries rather than under Master Data', () => {
-    const sold = LAYOUT.indexOf("label: 'Sold Deals'");
-    const holding = LAYOUT.indexOf("to: '/holdings'");
-    expect(sold).toBeGreaterThan(-1);
-    expect(holding).toBeGreaterThan(sold);
-    expect(holding - sold).toBeLessThan(400); // immediately after, not in another group
+  it('has no menu entry of its own any more: Booking is the entry', () => {
+    expect(LAYOUT).not.toMatch(/to: '\/holdings'/);
+    expect(LAYOUT.match(/to: '\/bookings', label: 'Booking'/g) ?? []).toHaveLength(2);
   });
 });
 
