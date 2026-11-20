@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, Param, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { Roles } from '../auth/guards';
@@ -51,5 +51,50 @@ export class AgencySalesController {
   @Delete('imports/:id')
   removeImport(@Param('id') id: string) {
     return this.service.removeImport(id);
+  }
+
+  /** One register agency's Mango sales, for its own page. */
+  @Get('agency/:agencyId')
+  forAgency(@Param('agencyId') agencyId: string) {
+    return this.service.forAgency(agencyId);
+  }
+
+  /** Every booking of one customer (`?name=` as Mango prints it), and their Agency Care record. */
+  @Get('customer')
+  customer(@Query('name') name?: string) {
+    return this.service.customer(name ?? '');
+  }
+
+  /** Link a Mango agent to a register agency by hand. */
+  @Post('links')
+  setLink(@Body() body: { agentCode?: string; agencyId?: string }, @CurrentUser() user: RequestUser) {
+    return this.service.setLink(body?.agentCode ?? '', body?.agencyId ?? '', user);
+  }
+
+  @Delete('links')
+  removeLink(@Query('agent') agent?: string) {
+    return this.service.removeLink(agent ?? '');
+  }
+
+  /** What the register update would change. Writes nothing. */
+  @Post('register/preview')
+  registerPreview() {
+    return this.service.registerPreview();
+  }
+
+  @Post('register/apply')
+  registerApply(@CurrentUser() user: RequestUser) {
+    return this.service.registerApply(user);
+  }
+
+  /** How many Mango customers would be created or linked. Writes nothing. */
+  @Post('customers/preview')
+  customersPreview() {
+    return this.service.customersPreview();
+  }
+
+  @Post('customers/apply')
+  customersApply(@CurrentUser() user: RequestUser) {
+    return this.service.customersApply(user);
   }
 }

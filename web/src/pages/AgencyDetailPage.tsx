@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import AgencyMangoSalesTab from '../components/agency/AgencyMangoSalesTab';
+import { useAuth } from '../auth/AuthContext';
+import { can } from '../auth/roleAccess';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid, TableContainer,
@@ -167,11 +170,13 @@ function RelationshipCard({ agencyId, onOpen }: { agencyId: string; onOpen: Open
 
 const TABS = ['Overview', 'Visits', 'Activity', 'Leads & Deals', 'Staff', 'Tasks', 'Expenses',
   'Assessments', 'Commission', 'Promotions', 'Documents'] as const;
-type TabName = typeof TABS[number];
+type TabName = typeof TABS[number] | 'Mango Sales';
+const MANGO_SALES_ROLES = ['manager', 'super_admin', 'admin'] as const;
 
 export default function AgencyDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [a, setA] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -235,6 +240,8 @@ export default function AgencyDetailPage() {
           <Paper sx={{ mb: 2 }}>
             <Tabs value={tab} onChange={(_, v) => openRows(v)} variant="scrollable" scrollButtons="auto">
               {TABS.map((t) => <Tab key={t} value={t} label={t} />)}
+              {/* Prices, payments and customer names: managers and admins only (owner, 2026-11-20). */}
+              {can(user, MANGO_SALES_ROLES) && <Tab value="Mango Sales" label="Mango Sales" />}
             </Tabs>
           </Paper>
 
@@ -291,6 +298,7 @@ export default function AgencyDetailPage() {
             {tab === 'Commission' && <AgencyCommissionTab agencyId={String(id)} />}
             {tab === 'Promotions' && <AgencyPromotionsTab agencyId={String(id)} />}
             {tab === 'Documents' && <AgencyDocumentsTab agency={a} />}
+            {tab === 'Mango Sales' && <AgencyMangoSalesTab agencyId={String(id)} />}
           </Paper>
         </Grid>
 

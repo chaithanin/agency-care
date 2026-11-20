@@ -5778,3 +5778,28 @@ model AgencySale {
   @@index([importId, agentCode])
   @@map("agency_sales")
 }
+
+/// A Mango agent linked to a register agency BY HAND (owner, 2026-11-20). Keyed by Mango's agent
+/// code, so the link holds for every later upload. Wins over the name match.
+model AgencySaleLink {
+  agentCode    String   @id @map("agent_code")
+  agencyId     String   @map("agency_id")
+  linkedById   String?  @map("linked_by_id")
+  linkedByName String?  @map("linked_by_name")
+  linkedAt     DateTime @default(now()) @map("linked_at")
+
+  @@index([agencyId])
+  @@map("agency_sale_links")
+}
+
+/// Which Agency Care customer a Mango customer is - found by name, or created from the report
+/// (owner, 2026-11-20). `customerKey` is agency-sales.rules customerKey(name).
+model AgencySaleCustomer {
+  customerKey    String   @id @map("customer_key")
+  customerLeadId String   @map("customer_lead_id")
+  created        Boolean  @default(false)
+  linkedAt       DateTime @default(now()) @map("linked_at")
+
+  @@index([customerLeadId])
+  @@map("agency_sale_customers")
+}
