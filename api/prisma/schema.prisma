@@ -5729,3 +5729,52 @@ model FeedComment {
   @@index([feedId, createdAt])
   @@map("feed_comments")
 }
+
+/// One upload of the Mango sales report for one project (owner, 2026-11-20). Nothing is ever
+/// replaced in place: each upload keeps its own rows, and a project shows its most recent upload,
+/// so an upload that turns out wrong is undone by removing it - the one before it shows again.
+model AgencySaleImport {
+  id             String   @id @default(cuid())
+  project        String
+  fileName       String   @map("file_name")
+  rowCount       Int      @map("row_count")
+  units          Int
+  uploadedById   String?  @map("uploaded_by_id")
+  uploadedByName String?  @map("uploaded_by_name")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  sales AgencySale[]
+
+  @@index([project, createdAt])
+  @@map("agency_sale_imports")
+}
+
+/// One booking row of the Mango sales report, as Mango printed it. `agentCode` is MANGO's code
+/// (AG24000051), which the agency register does not hold - see agency-sales.rules.ts.
+model AgencySale {
+  id           String    @id @default(cuid())
+  importId     String    @map("import_id")
+  rowNo        Int       @map("row_no")
+  project      String
+  building     String?
+  unit         String
+  units        Int
+  agentCode    String?   @map("agent_code")
+  agentName    String?   @map("agent_name")
+  customerName String?   @map("customer_name")
+  customerType String?   @map("customer_type")
+  unitStatus   String?   @map("unit_status")
+  bookDate     DateTime  @map("book_date") @db.Date
+  contractDate DateTime? @map("contract_date") @db.Date
+  transferDate DateTime? @map("transfer_date") @db.Date
+  price        Decimal   @db.Decimal(16, 2)
+  saleStaff    String?   @map("sale_staff")
+  paidAmount   Decimal?  @map("paid_amount") @db.Decimal(16, 2)
+  cancelStatus String?   @map("cancel_status")
+  originalUnit String?   @map("original_unit")
+
+  import AgencySaleImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+
+  @@index([importId, agentCode])
+  @@map("agency_sales")
+}

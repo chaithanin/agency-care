@@ -4975,5 +4975,56 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `CREATE INDEX IF NOT EXISTS "feed_comments_feed_created_idx" ON "feed_comments"("feed_id", "created_at")`,
     ).catch(() => {});
     this.logger.log('Feed comments table ready');
+
+    /**
+     * Agency Sales: the Mango sales report, one upload per project (owner, 2026-11-20).
+     *
+     * Two new tables and nothing else - no existing table is touched, so this is safe with the old
+     * revision still serving. Rows hang off their upload (ON DELETE CASCADE), so removing an
+     * upload removes exactly its rows and the project's previous upload shows again.
+     */
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_sale_imports" (
+        "id"               TEXT PRIMARY KEY,
+        "project"          TEXT NOT NULL,
+        "file_name"        TEXT NOT NULL,
+        "row_count"        INTEGER NOT NULL,
+        "units"            INTEGER NOT NULL,
+        "uploaded_by_id"   TEXT,
+        "uploaded_by_name" TEXT,
+        "created_at"       TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "agency_sale_imports_project_created_at_idx" ON "agency_sale_imports"("project", "created_at")`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_sales" (
+        "id"            TEXT PRIMARY KEY,
+        "import_id"     TEXT NOT NULL REFERENCES "agency_sale_imports"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        "row_no"        INTEGER NOT NULL,
+        "project"       TEXT NOT NULL,
+        "building"      TEXT,
+        "unit"          TEXT NOT NULL,
+        "units"         INTEGER NOT NULL,
+        "agent_code"    TEXT,
+        "agent_name"    TEXT,
+        "customer_name" TEXT,
+        "customer_type" TEXT,
+        "unit_status"   TEXT,
+        "book_date"     DATE NOT NULL,
+        "contract_date" DATE,
+        "transfer_date" DATE,
+        "price"         DECIMAL(16,2) NOT NULL,
+        "sale_staff"    TEXT,
+        "paid_amount"   DECIMAL(16,2),
+        "cancel_status" TEXT,
+        "original_unit" TEXT
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "agency_sales_import_id_agent_code_idx" ON "agency_sales"("import_id", "agent_code")`,
+    ).catch(() => {});
+    this.logger.log('Agency sales tables ready');
   }
 }
