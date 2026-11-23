@@ -1,4 +1,4 @@
-import { Box, Skeleton, Stack, TableCell, TableRow } from '@mui/material';
+import { Box, Skeleton, Stack, Table, TableBody, TableCell, TableRow } from '@mui/material';
 
 // Reusable skeleton loaders — use instead of a bare <CircularProgress/> so the page keeps
 // its shape while data loads (perceived speed).
@@ -15,6 +15,19 @@ export function TableSkeleton({ rows = 8, cols = 5 }: { rows?: number; cols?: nu
         </TableRow>
       ))}
     </>
+  );
+}
+
+/**
+ * Table rows for a place with NO table around it yet (a page or tab that returns early while
+ * loading). <TableSkeleton> alone there puts <tr> inside a <div>, which the browser repairs
+ * and React warns about (validateDOMNesting).
+ */
+export function TableSkeletonBlock(props: { rows?: number; cols?: number }) {
+  return (
+    <Table size="small">
+      <TableBody><TableSkeleton {...props} /></TableBody>
+    </Table>
   );
 }
 

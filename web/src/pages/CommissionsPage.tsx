@@ -20,7 +20,7 @@ import CommissionDefaultsCard from '../components/CommissionDefaultsCard';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
-import { TableSkeleton } from '../components/Skeletons';
+import { TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import { formatDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
@@ -249,7 +249,7 @@ export default function CommissionsPage() {
       {error ? (
         <LoadError what="the commission entries" error={error} onRetry={load} />
       ) : loading ? (
-        <TableSkeleton rows={6} />
+        <TableSkeletonBlock rows={6} />
       ) : !rows.length ? (
         filtered || q
           ? <EmptyState title="Nothing matches these filters" message="Clear or change a filter to see more entries." />

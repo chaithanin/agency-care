@@ -30,7 +30,7 @@ const {
   Header, Footer, PageNumber,
 } = require('docx');
 const { GROUPS, OTHER } = require('./module-data');
-const { managerGroups, salesNav, staffNav, ADMIN_ONLY, COUNT } = require('./menu-data');
+const { managerGroups, closerGroups, managerOnlyGroups, salesNav, staffNav, ADMIN_ONLY, COUNT } = require('./menu-data');
 
 const OUT = path.join(__dirname, 'Agency-Care-Manual.docx');
 
@@ -172,7 +172,7 @@ const children = [
       }),
       ...[
         ['Administrator (admin, super_admin, manager)', 'The grouped menu, including every administrator-only screen', String(COUNT.MANAGER)],
-        ['Closer (closer)', `The same grouped menu, without the ${ADMIN_ONLY.length} administrator-only screens`, String(COUNT.CLOSER)],
+        ['Closer (closer)', `The same grouped menu, without the ${ADMIN_ONLY.length} administrator-only screens and without the ${managerOnlyGroups.map((g) => g.label).join(', ')} groups`, String(COUNT.CLOSER)],
         ['Sales (sales, staff)', 'A flat menu of the screens a seller works in', String(salesNav.length)],
         ['HR & Marketing (hr, marketing)', 'A flat menu of their own', String(staffNav.length)],
       ].map((r) => new TableRow({
@@ -195,13 +195,13 @@ const children = [
   screenTable(ADMIN_ONLY),
   ...managerGroups.flatMap((g) => [h2(g.label), screenTable(g.items)]),
 
-  // Part 3 - manager & closer
-  h1('Part 3 - For the Manager and Closer'),
-  lead('The grouped menu as a closer sees it. Administrator-only screens are listed at the end so a refusal is never a mystery.'),
-  ...managerGroups
-    .map((g) => ({ ...g, items: g.items.filter((i) => !i.adminOnly) }))
-    .filter((g) => g.items.length)
-    .flatMap((g) => [h2(g.label), screenTable(g.items)]),
+  // Part 3 - closer (a manager sees the administrator's menu, Part 2)
+  h1('Part 3 - For the Closer'),
+  lead('The grouped menu as a closer sees it. A manager sees the whole menu, administrator-only screens included: that is Part 2. What a closer does not see is listed at the end, so a refusal is never a mystery.'),
+  ...closerGroups.flatMap((g) => [h2(g.label), screenTable(g.items)]),
+  h2('Groups for managers'),
+  lead(`Not in a closer's menu: ${managerOnlyGroups.map((g) => g.label).join(', ')}. Shown to managers and administrators, and to staff whose position is Agency Support Manager or Businessman.`),
+  screenTable(managerOnlyGroups.flatMap((g) => g.items)),
   h2('Not available to you'),
   lead('Administrator only.'),
   screenTable(ADMIN_ONLY),

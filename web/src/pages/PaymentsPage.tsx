@@ -14,7 +14,7 @@ import DealPaymentsPanel from '../components/DealPaymentsPanel';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
-import { TableSkeleton } from '../components/Skeletons';
+import { TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import { formatDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
@@ -118,7 +118,7 @@ export default function PaymentsPage() {
       {error ? (
         <LoadError what="the payment list" error={error} onRetry={load} />
       ) : loading ? (
-        <TableSkeleton rows={6} />
+        <TableSkeletonBlock rows={6} />
       ) : !rows.length ? (
         <EmptyState title="No payment schedules yet" message="A deal appears here once it has a payment schedule." />
       ) : (

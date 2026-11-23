@@ -15,7 +15,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import PhotoLightbox, { PhotoPill } from '../components/PhotoLightbox';
 import TablePager from '../components/TablePager';
-import { TableSkeleton } from '../components/Skeletons';
+import { TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import { formatDate } from '../utils/format';
 
@@ -172,7 +172,7 @@ export default function VisitsPage() {
       {error ? (
         <LoadError what="the visits" error={error} onRetry={load} />
       ) : loading ? (
-        <TableSkeleton rows={6} cols={6} />
+        <TableSkeletonBlock rows={6} cols={6} />
       ) : !rows.length ? (
         <EmptyState title="No visits in this range" message="Widen the dates, or add the visit you have just made." onCreate={() => setAdding(true)} createLabel="Add Visit" />
       ) : (

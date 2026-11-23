@@ -5,7 +5,7 @@ import {
   TableHead, TableRow, Typography,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
-import { TableSkeleton } from './Skeletons';
+import { TableSkeletonBlock } from './Skeletons';
 
 /**
  * One customer's bookings in the Mango sales report, across every project uploaded and every
@@ -46,7 +46,7 @@ export default function MangoCustomerDialog({ name, onClose }: { name: string | 
     <Dialog open={!!name} onClose={onClose} maxWidth="lg" fullWidth>
       <DialogTitle>{data?.name ?? name}</DialogTitle>
       <DialogContent>
-        {error ? <Alert severity="error">{error}</Alert> : !data ? <TableSkeleton rows={4} /> : (
+        {error ? <Alert severity="error">{error}</Alert> : !data ? <TableSkeletonBlock rows={4} /> : (
           <>
             <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" mb={2}>
               <Chip label={`${data.totals.units} unit${data.totals.units === 1 ? '' : 's'}`} color="primary" />

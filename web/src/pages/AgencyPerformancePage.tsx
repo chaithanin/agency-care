@@ -5,7 +5,7 @@ import {
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
 import { api, errMsg } from '../api/client';
-import { TableSkeleton } from '../components/Skeletons';
+import { TableSkeletonBlock } from '../components/Skeletons';
 import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import { businessToday } from '../utils/today';
@@ -153,7 +153,7 @@ export default function AgencyPerformancePage() {
       )}
 
       {error ? <LoadError what="the agency performance figures" error={error} onRetry={() => load(picked)} />
-        : !data ? <TableSkeleton rows={10} />
+        : !data ? <TableSkeletonBlock rows={10} />
         : !data.agencies.length ? (
           <EmptyState
             title={picked.length ? 'No deals in the selected year(s)' : 'No deals to report yet'}

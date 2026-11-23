@@ -10,6 +10,8 @@ const path = require('path');
 
 const DOCS = __dirname;
 const LAYOUT = fs.readFileSync(path.join(DOCS, '..', 'web', 'src', 'components', 'Layout.tsx'), 'utf8');
+/** Read, not assumed: flipping the constant in Layout.tsx brings the hidden entries back into the books. */
+const HIDDEN_FOR_NOW = /const HIDDEN_FOR_NOW = true;/.test(LAYOUT);
 const I18N = fs.readFileSync(path.join(DOCS, '..', 'web', 'src', 'i18n.tsx'), 'utf8');
 
 // ── reading the menu ───────────────────────────────────────────────────────────────────────────
@@ -47,11 +49,17 @@ function items(src) {
     }
     const body = src.slice(m.index, end);
     const lab = /label: t\('([^']+)'\)/.exec(body) || /label: '([^']*)'/.exec(body);
-    out.push({
-      to: m[1],
-      label: body.includes("label: t('") ? english(lab[1]) : (lab ? lab[1] : m[1]),
-      adminOnly: /adminOnly: true/.test(body),
-    });
+    // An entry marked `hidden: HIDDEN_FOR_NOW` is not on anybody's screen while that constant is
+    // true, so a book must not list it as part of a menu (2026-11-23: six such entries were being
+    // printed and counted). The page itself still answers, and the Module Reference still has it.
+    const hidden = /hidden: HIDDEN_FOR_NOW/.test(body) && HIDDEN_FOR_NOW;
+    if (!hidden) {
+      out.push({
+        to: m[1],
+        label: body.includes("label: t('") ? english(lab[1]) : (lab ? lab[1] : m[1]),
+        adminOnly: /adminOnly: true/.test(body),
+      });
+    }
     re.lastIndex = end;
   }
   return out;
@@ -65,14 +73,33 @@ function between(from, to) {
 }
 
 const MG = between('const managerGroups = [', 'const salesNav');
+/**
+ * A group head is `{ key, label, items: [` — or `{ key, label, visible: isSupportManagerUp, items: [`.
+ * The second form used to be missed (2026-11-23): Reports, Team, Communication and System were read
+ * as part of the group before them, so the books printed Reports' screens under Requests & Documents.
+ * `gate` is the name of the flag that hides the group, or null when everybody on this menu sees it.
+ */
 const managerGroups = (() => {
-  const heads = [...MG.matchAll(/\{ key: '([^']+)', label: '([^']+)', items: \[/g)];
+  const heads = [...MG.matchAll(/\{ key: '([^']+)', label: '([^']+)',(?: visible: (\w+),)? items: \[/g)];
   return heads.map((h, i) => ({
     key: h[1],
     label: h[2],
+    gate: h[3] || null,
     items: items(MG.slice(h.index + h[0].length, i + 1 < heads.length ? heads[i + 1].index : MG.length)),
   }));
 })();
+
+/**
+ * What a closer's menu holds: the groups with no gate, without the administrator-only entries.
+ * `isSupportManagerUp` is true for manager, admin and super_admin, and for staff whose POSITION is
+ * Agency Support Manager or Businessman — not for the closer role.
+ */
+const closerGroups = managerGroups
+  .filter((g) => !g.gate)
+  .map((g) => ({ ...g, items: g.items.filter((i) => !i.adminOnly) }))
+  .filter((g) => g.items.length);
+/** The gated groups, which a closer does not see. */
+const managerOnlyGroups = managerGroups.filter((g) => g.gate);
 const salesNav = items(between('const salesNav = [', 'const staffNav'));
 const staffNav = items(between('const staffNav = [', 'const navItems'));
 
@@ -99,7 +126,7 @@ const ADMIN_ONLY = [...new Map(
  */
 const COUNT = {
   MANAGER: managerGroups.reduce((n, g) => n + g.items.length, 0),
-  CLOSER: managerGroups.reduce((n, g) => n + g.items.filter((i) => !i.adminOnly).length, 0),
+  CLOSER: closerGroups.reduce((n, g) => n + g.items.length, 0),
 };
 
-module.exports = { managerGroups, salesNav, staffNav, ADMIN_ONLY, COUNT, english };
+module.exports = { managerGroups, closerGroups, managerOnlyGroups, salesNav, staffNav, ADMIN_ONLY, COUNT, english };

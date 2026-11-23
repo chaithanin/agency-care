@@ -4,7 +4,7 @@ import {
   Alert, Box, Button, Chip, Link, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography,
 } from '@mui/material';
 import { api, errMsg } from '../../api/client';
-import { TableSkeleton } from '../Skeletons';
+import { TableSkeletonBlock } from '../Skeletons';
 import EmptyState from '../EmptyState';
 import MangoCustomerDialog from '../MangoCustomerDialog';
 
@@ -44,7 +44,7 @@ export default function AgencyMangoSalesTab({ agencyId }: { agencyId: string }) 
   }, [agencyId]);
 
   if (error) return <Alert severity="error">{error}</Alert>;
-  if (!data) return <TableSkeleton rows={5} />;
+  if (!data) return <TableSkeletonBlock rows={5} />;
   if (!data.imports.length) {
     return <EmptyState title="No Mango report uploaded yet" message="Upload one on Agencies → Agency Sales." />;
   }

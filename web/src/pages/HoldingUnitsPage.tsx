@@ -21,7 +21,7 @@ import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import StaffName from '../components/StaffName';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import TablePager from '../components/TablePager';
-import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
+import { CardSkeleton, TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import { exportCsv } from '../utils/csvExport';
 import { ddmmyy } from '../utils/exportName';
@@ -251,7 +251,7 @@ export default function HoldingUnitsPage({ embedded = false }: { embedded?: bool
       {loadError ? (
         <LoadError what="holding units" error={loadError} onRetry={load} />
       ) : loading ? (
-        <TableSkeleton rows={8} />
+        <TableSkeletonBlock rows={8} />
       ) : !rows.length ? (
         <EmptyState
           title="No holding units"
