@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agency Care — Book 3 — Manager &amp; Closer</title>
+<title>Agency Care — Book 3 — Closer</title>
 <style>
 :root{--ink:#1f2733;--ink-soft:#4b5563;--paper:#f7f5f1;--card:#fff;--line:#e4e0d7;--accent:#1f7a8c;--accent-soft:#e4f1f3;--manager:#7c4dff;--closer:#e08a00;--sales:#1f7a8c;--superadmin:#c0392b;--admin:#0b7285;--danger:#c0392b;--danger-soft:#fbeae8;--ok:#2e7d52;--warn:#b7791f;--warn-soft:#fbf3e2;--code-bg:#f0ece3;--shadow:0 1px 2px rgba(31,39,51,.06),0 6px 20px rgba(31,39,51,.05)}
 @media(prefers-color-scheme:dark){:root{--ink:#e7e9ee;--ink-soft:#a4adba;--paper:#12151a;--card:#1a1f27;--line:#2a313c;--accent:#5bc0d4;--accent-soft:#16323a;--manager:#b39dff;--closer:#f0b048;--sales:#5bc0d4;--superadmin:#ef7a6c;--admin:#5bc0d4;--danger:#ef7a6c;--danger-soft:#3a201d;--ok:#66bb8a;--warn:#e0b062;--warn-soft:#332a17;--code-bg:#222833;--shadow:0 1px 2px rgba(0,0,0,.4),0 6px 22px rgba(0,0,0,.35)}}
@@ -60,8 +60,8 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
 </head>
 <body>
 <header><div class="wrap">
-  <h1>For the Manager and Closer</h1>
-  <p>The grouped menu as a closer sees it. Administrator-only screens are listed at the end so you know what you are being refused rather than guessing.</p>
+  <h1>For the Closer</h1>
+  <p>The grouped menu as a closer sees it. A manager sees the whole menu, administrator-only screens included: that is Book 2. What a closer does not see is listed at the end, so a refusal is never a mystery.</p>
 </div></header>
 
 <section><div class="wrap">
@@ -112,11 +112,6 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
 <tr><td><b>Lead Registration</b><br><code>/customers</code></td><td>Register and maintain customer leads. A GPS reference point is required.</td><td>—</td></tr>
 <tr><td><b>Leads</b><br><code>/deals</code></td><td>The deal pipeline as a Kanban board, one column per stage.</td><td>—</td></tr>
 <tr><td><b>Booking</b><br><code>/bookings</code></td><td>One page, three tabs. <b>Bookings</b>: bookings grouped by deal stage; arriving from the Price List with a unit chosen pre-fills the unit and its price. <b>Holding</b> (/bookings/holding): units held for a customer, what was paid and how long is left. <b>Sold Deals</b> (/bookings/sold): deals that have closed, checked against Mango. The old addresses /holdings and /closed-deals open the matching tab.</td><td>—</td></tr>
-<tr><td><b>Payments</b><br><code>/payments</code></td><td>Customer payment schedules. Agency deposits stay on Deposit Tracking.</td><td>—</td></tr>
-<tr><td><b>Deposit Tracking</b><br><code>/deposits</code></td><td>Agency deposits and the chase: Deposit, Status, Risk, Overdue (days) and Last Follow-up, with a LINE follow-up that can be sent from the row. Customer payment schedules live on Payments instead.</td><td>—</td></tr>
-<tr><td><b>Sale Assessment</b><br><code>/sale-assessments</code></td><td>Rate a customer or an agency you have worked with, with their history alongside — looking at that history first is what the page is for.</td><td>—</td></tr>
-<tr><td><b>Complaint Management</b><br><code>/help-requests?category=complaint</code></td><td>The complaint queue. <b>Over SLA</b> counts open complaints past their deadline in clock time, not working hours.</td><td>—</td></tr>
-<tr><td><b>Assessment Dashboard</b><br><code>/assessment-dashboard</code></td><td>Every average is shown with the number of ratings behind it, because a 5.00 from a single rating says far less than a 4.2 from forty.</td><td>—</td></tr>
 </tbody></table>
 </div></section>
 
@@ -160,13 +155,6 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
 <tr><td><b>PR Tracking</b><br><code>/pr</code></td><td>Purchase requests, each tracked from raising it through to closing it.</td><td>—</td></tr>
 <tr><td><b>Signed Forms</b><br><code>/docs</code></td><td>Site visit assignments, completion reports and monthly performance.</td><td>—</td></tr>
 <tr><td><b>Expenses</b><br><code>/expenses</code></td><td>Field expenses submitted for approval, with the receipt and any other supporting files attached to the claim.</td><td>—</td></tr>
-<tr><td><b>Sales</b><br><code>/reports</code></td><td>Five report tabs: CRM 360&amp;deg;, Reports, KPI, Sale Status and Omnichannel Overview.</td><td>—</td></tr>
-<tr><td><b>Payment</b><br><code>/payments</code></td><td>Customer payment schedules. Agency deposits stay on Deposit Tracking.</td><td>—</td></tr>
-<tr><td><b>Agency</b><br><code>/agency-matrix</code></td><td>A month of activity per agency per seller, one cell per day. Activity types are Plan, Call / Text, LINE, Visit Agency, Visit Us, Bring Customer, Event, Office, Booth and Other; the tabs narrow it to NEED ANS, NEED CONTRACT or REPORT. Each edit is kept as a version, with its date, author and status.</td><td>—</td></tr>
-<tr><td><b>Visit</b><br><code>/visits</code></td><td>Every visit that has been logged: Date, Type, Visited by, Agency, Customer, Project and Photos, counted as Visits in view, Logged, Planned and With photos.</td><td>—</td></tr>
-<tr><td><b>Seller Insights</b><br><code>/seller-performance</code></td><td>Per-seller performance, including how their deals are distributed across stages.</td><td>—</td></tr>
-<tr><td><b>Evaluation</b><br><code>/evaluations</code></td><td>Employee evaluations, searchable and filterable by employee.</td><td>—</td></tr>
-<tr><td><b>AI Center</b><br><code>/ai-center</code></td><td>Five tabs: AI Center, Performance Insight, Risk, Forecast and Health.</td><td>—</td></tr>
 </tbody></table>
 </div></section>
 
@@ -183,12 +171,6 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
 <tr><td><b>Selling Quota</b><br><code>/selling-quota</code></td><td>Campaign quotas. Reserved and Sold units are locked to their campaign because the customer already agreed to its terms; only Available units can move.</td><td>—</td></tr>
 <tr><td><b>Construction</b><br><code>/construction</code></td><td>The construction schedule, recorded by round.</td><td>—</td></tr>
 <tr><td><b>Master Data</b><br><code>/master-data</code></td><td>The lists the rest of the app chooses from: Visit Type, Task Type, Agency Type, Priority and Reason Code, plus Regions and Branches.</td><td>—</td></tr>
-<tr><td><b>Employees</b><br><code>/employees</code></td><td>Staff profiles and their logins. Each employee has a Position, a team, the agencies they manage, and their messaging IDs for LINE, Telegram, WhatsApp and WeChat Work. Agencies released when somebody is disabled can be restored here, or returned to the pool.</td><td>—</td></tr>
-<tr><td><b>Staff Calendar</b><br><code>/staff-calendar</code></td><td>Schedule entries for staff.</td><td>—</td></tr>
-<tr><td><b>Teams</b><br><code>/team</code></td><td>Teams overview - per team and per member: sellers, agencies, agency visits, visited us, tasks pending and done, units sold and holding, and the planned visit count.</td><td>—</td></tr>
-<tr><td><b>Departments</b><br><code>/people/master?tab=departments</code></td><td>Department is where someone belongs, Position is their job title, and System Role is what they may do in the app.</td><td>—</td></tr>
-<tr><td><b>Positions</b><br><code>/people/master?tab=positions</code></td><td>A tab of the same People master-data page.</td><td>—</td></tr>
-<tr><td><b>Zones</b><br><code>/people/master?tab=zones</code></td><td>A tab of the same People master-data page.</td><td>—</td></tr>
 </tbody></table>
 </div></section>
 
@@ -197,16 +179,42 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
   <p class="section-sub">Records carried over from Venio, the system used before this one. Read-only history.</p>
   <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
 <tr><td><b>Venio (Deals · Expense · Insights)</b><br><code>/venio</code></td><td>The previous system’s data: Legacy Data, Deals, Expense, Insights and Conversation Sync.</td><td>—</td></tr>
+</tbody></table>
+</div></section>
+
+<section><div class="wrap">
+  <h2><span class="num">98</span>Groups for managers</h2>
+  <p class="section-sub">Not in a closer's menu: Reports, Team, Communication, System. Shown to managers and administrators, and to staff whose position is Agency Support Manager or Businessman.</p>
+  <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
+<tr><td><b>Sales</b><br><code>/reports</code></td><td>Five report tabs: CRM 360&amp;deg;, Reports, KPI, Sale Status and Omnichannel Overview.</td><td>—</td></tr>
+<tr><td><b>Payment</b><br><code>/payments</code></td><td>Customer payment schedules. Agency deposits stay on Deposit Tracking.</td><td>—</td></tr>
+<tr><td><b>Commission</b><br><code>/commissions</code></td><td>Commission per deal and per recipient, with the basis it was calculated on and its status.</td><td>Administrator only · Admin only</td></tr>
+<tr><td><b>Agency</b><br><code>/agency-matrix</code></td><td>A month of activity per agency per seller, one cell per day. Activity types are Plan, Call / Text, LINE, Visit Agency, Visit Us, Bring Customer, Event, Office, Booth and Other; the tabs narrow it to NEED ANS, NEED CONTRACT or REPORT. Each edit is kept as a version, with its date, author and status.</td><td>—</td></tr>
+<tr><td><b>Visit</b><br><code>/visits</code></td><td>Every visit that has been logged: Date, Type, Visited by, Agency, Customer, Project and Photos, counted as Visits in view, Logged, Planned and With photos.</td><td>—</td></tr>
+<tr><td><b>Seller Insights</b><br><code>/seller-performance</code></td><td>Per-seller performance, including how their deals are distributed across stages.</td><td>—</td></tr>
+<tr><td><b>Evaluation</b><br><code>/evaluations</code></td><td>Employee evaluations, searchable and filterable by employee.</td><td>—</td></tr>
+<tr><td><b>AI Center</b><br><code>/ai-center</code></td><td>Five tabs: AI Center, Performance Insight, Risk, Forecast and Health.</td><td>—</td></tr>
+<tr><td><b>Employees</b><br><code>/employees</code></td><td>Staff profiles and their logins. Each employee has a Position, a team, the agencies they manage, and their messaging IDs for LINE, Telegram, WhatsApp and WeChat Work. Agencies released when somebody is disabled can be restored here, or returned to the pool.</td><td>—</td></tr>
+<tr><td><b>Staff Calendar</b><br><code>/staff-calendar</code></td><td>Schedule entries for staff.</td><td>—</td></tr>
+<tr><td><b>Teams</b><br><code>/team</code></td><td>Teams overview - per team and per member: sellers, agencies, agency visits, visited us, tasks pending and done, units sold and holding, and the planned visit count.</td><td>—</td></tr>
+<tr><td><b>Departments</b><br><code>/people/master?tab=departments</code></td><td>Department is where someone belongs, Position is their job title, and System Role is what they may do in the app.</td><td>—</td></tr>
+<tr><td><b>Positions</b><br><code>/people/master?tab=positions</code></td><td>A tab of the same People master-data page.</td><td>—</td></tr>
+<tr><td><b>Zones</b><br><code>/people/master?tab=zones</code></td><td>A tab of the same People master-data page.</td><td>—</td></tr>
+<tr><td><b>User Permissions</b><br><code>/users</code></td><td>Accounts and their roles, including restricting a seller so their dashboard, reports and data show only a named scope.</td><td>Administrator only · Admin only</td></tr>
+<tr><td><b>Roles</b><br><code>/people/roles</code></td><td>Moving people onto the System Roles set. It shows who is still on the old roles beside their Department and Position, and moves them over.</td><td>Administrator only · Admin only</td></tr>
 <tr><td><b>Conversations</b><br><code>/conversations</code></td><td>Customer conversations synced from respond.io, read-only.</td><td>—</td></tr>
 <tr><td><b>Social Media</b><br><code>/social</code></td><td>The company’s social accounts across five tabs: Dashboard, Accounts, Create Post, Posts and Analytics.</td><td>—</td></tr>
 <tr><td><b>Notification Center</b><br><code>/notification-center</code></td><td>What was sent, and what will be. The log covers In-App, Push, LINE, Email and SMS and can be filtered by type, status or date; alongside it are the <b>Notification Templates</b> and the <b>Escalation Notification Schedule</b> (Time, Notify To, Condition).</td><td>—</td></tr>
 <tr><td><b>LINE Broadcast</b><br><code>/broadcast</code></td><td>Announcements sent over LINE, each listed with its delivery and read figures. Messages can be saved as templates and reused, and a broadcast can be approved before it is sent.</td><td>—</td></tr>
 <tr><td><b>Call Log</b><br><code>/calls</code></td><td>Call history synced from the device fleet, with recordings and AI results where they exist. A banner on the page says so when the sync has stopped.</td><td>—</td></tr>
 <tr><td><b>LINE Checker</b><br><code>/line-checker</code></td><td>Every condition a LINE report must pass before it can be delivered. Anything marked ⚠️ or ❌ has to be fixed first.</td><td>—</td></tr>
+<tr><td><b>LINE Rich Menu</b><br><code>/line-rich-menu</code></td><td>The menu under the chat in the LINE Official Account. Each group sees its own menu, and people switch automatically.</td><td>Administrator only · Admin only</td></tr>
 <tr><td><b>Company Blueprint</b><br><code>/blueprint</code></td><td>The company's own planning documents, opened inside the app: GTG Operating System (the master plan), Automation Plan Parts 1 and 2, and Seller Performance &amp; Schedule. Each can also be opened in a new tab.</td><td>—</td></tr>
 <tr><td><b>Training</b><br><code>/training</code></td><td>Training records, with their files attached, searchable and filterable by status.</td><td>—</td></tr>
 <tr><td><b>Training &amp; Test</b><br><code>/training-test</code></td><td>Sales and Closer must pass every active course.</td><td>—</td></tr>
+<tr><td><b>Audit</b><br><code>/audit</code></td><td>What people did: logins, edits and approvals, filterable by action, entity and date.</td><td>Administrator only · Admin only</td></tr>
 <tr><td><b>Notifications</b><br><code>/notification-settings</code></td><td>One switch per event per channel - System, LINE and Email - for yourself. Administrators, super admins and managers choose their own; everyone else sees what they receive.</td><td>—</td></tr>
+<tr><td><b>Notifications by Role</b><br><code>/notification-role-defaults</code></td><td>What every holder of a role receives by default, one row per event. A person who has chosen for themselves keeps their choice; everybody else follows this page, and a row with no default of its own follows the setting the event ships with. Administrators and super admins only.</td><td>Administrator only</td></tr>
 <tr><td><b>Settings</b><br><code>/settings</code></td><td>Employees, Users &amp; Permissions and Social Media Connections, plus the housekeeping lists: imported seller names, deals belonging to people who have left, and deals the board does not show.</td><td>—</td></tr>
 </tbody></table>
 </div></section>
@@ -225,7 +233,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
 </div></section>
 
 <footer><div class="wrap">
-  Agency Care — Book 3 — Manager &amp; Closer · 70 screens · generated from the application menu on 2026-11-20.
+  Agency Care — Book 3 — Closer · 41 screens · generated from the application menu on 2026-11-23.
 </div></footer>
 </body>
 </html>

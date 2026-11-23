@@ -15,7 +15,7 @@ import DateRangeFilter from '../components/DateRangeFilter';
 import EmptyState from '../components/EmptyState';
 import StaffName from '../components/StaffName';
 import LoadError from '../components/LoadError';
-import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
+import { CardSkeleton, TableSkeletonBlock } from '../components/Skeletons';
 import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
 import { businessMonth, businessToday } from '../utils/today';
 import { motionProps } from '../components/ui/chartMotion';
@@ -458,7 +458,7 @@ export default function OneReportTab() {
         {salesError ? (
           <LoadError what="the sales list" error={salesError} onRetry={load} compact />
         ) : !sales ? (
-          <TableSkeleton rows={4} cols={8} />
+          <TableSkeletonBlock rows={4} cols={8} />
         ) : sales.rows.length === 0 ? (
           <Typography variant="body2" color="text.secondary">
             No deal closed in this period.
@@ -588,7 +588,7 @@ export default function OneReportTab() {
         {mangoError ? (
           <LoadError what="Mango sales" error={mangoError} onRetry={load} compact />
         ) : !mango ? (
-          <TableSkeleton rows={3} cols={6} />
+          <TableSkeletonBlock rows={3} cols={6} />
         ) : !mango.status.connected ? (
           // The honest state, named: this is exactly why our own number was 10 and theirs was 69.
           <Alert severity="warning">

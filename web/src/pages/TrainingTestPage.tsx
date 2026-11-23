@@ -12,7 +12,7 @@ import { useAuth } from '../auth/AuthContext';
 import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
-import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
+import { CardSkeleton, TableSkeleton, TableSkeletonBlock } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import {
@@ -74,7 +74,7 @@ function OutstandingTab() {
   }, []);
   useEffect(load, [load]);
 
-  if (loading) return <TableSkeleton rows={5} />;
+  if (loading) return <TableSkeletonBlock rows={5} />;
   if (error) return <LoadError what="who still owes training" error={error} onRetry={load} />;
   if (!data) return null;
   if (!data.courses) {

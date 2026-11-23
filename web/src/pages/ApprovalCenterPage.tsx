@@ -16,7 +16,7 @@ import { formatDate } from '../utils/format';
 import { statusLabel } from '../utils/status';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
-import { TableSkeleton } from '../components/Skeletons';
+import { TableSkeleton, TableSkeletonBlock } from '../components/Skeletons';
 import Attachments from '../components/Attachments';
 import PendingAttachments, { uploadPending } from '../components/PendingAttachments';
 import StaffName from '../components/StaffName';
@@ -504,7 +504,7 @@ function MyRequestsPanel() {
   useEffect(load, []);
 
   if (error) return <Box p={2}><LoadError what="your requests" error={error} onRetry={load} /></Box>;
-  if (!rows) return <Box p={2}><TableSkeleton cols={3} /></Box>;
+  if (!rows) return <Box p={2}><TableSkeletonBlock cols={3} /></Box>;
   if (!rows.length) return <EmptyState title="Nothing sent or tagged" message="Requests you send, and requests someone tags you on, appear here." />;
 
   return (

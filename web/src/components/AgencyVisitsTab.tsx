@@ -12,7 +12,7 @@ import AddVisitDialog from './AddVisitDialog';
 import EmptyState from './EmptyState';
 import LoadError from './LoadError';
 import PhotoLightbox, { PhotoPill } from './PhotoLightbox';
-import { TableSkeleton } from './Skeletons';
+import { TableSkeletonBlock } from './Skeletons';
 import { formatDate } from '../utils/format';
 
 // Phase 4 — the agency's own visits, from the same record set as the Visits page: office visits
@@ -44,7 +44,7 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
   useEffect(() => { void load(); }, [load]);
 
   if (error) return <LoadError what="this agency's visits" error={error} onRetry={load} />;
-  if (loading) return <TableSkeleton rows={4} cols={5} />;
+  if (loading) return <TableSkeletonBlock rows={4} cols={5} />;
 
   return (
     <Box>

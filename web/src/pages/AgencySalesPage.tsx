@@ -11,7 +11,7 @@ import KeyboardArrowDown from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowRight from '@mui/icons-material/KeyboardArrowRight';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import { api, errMsg } from '../api/client';
-import { TableSkeleton } from '../components/Skeletons';
+import { TableSkeletonBlock } from '../components/Skeletons';
 import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import SearchField from '../components/SearchField';
@@ -339,7 +339,7 @@ export default function AgencySalesPage() {
       )}
 
       {error ? <LoadError what="agency sales" error={error} onRetry={load} />
-        : !data ? <TableSkeleton rows={10} />
+        : !data ? <TableSkeletonBlock rows={10} />
         : !data.imports.length ? (
           <EmptyState title="No Mango report uploaded yet"
             message="Export the sales report by agent from Mango, one project at a time, and upload the .xls file exactly as exported." />
@@ -423,7 +423,7 @@ export default function AgencySalesPage() {
                           {open === l.agentCode && (
                             <TableRow>
                               <TableCell colSpan={8} sx={{ bgcolor: 'action.hover', p: 1.5 }}>
-                                {b === 'loading' || !b ? <TableSkeleton rows={3} />
+                                {b === 'loading' || !b ? <TableSkeletonBlock rows={3} />
                                   : 'error' in b ? <Alert severity="error">{b.error}</Alert>
                                   : (
                                     <Box sx={{ overflowX: 'auto', width: 0, minWidth: '100%' }}>

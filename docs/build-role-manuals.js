@@ -5,7 +5,7 @@
  *
  *   manual-1-system.html   System overview: the access model and every menu group
  *   manual-2-admin.html    Administrator
- *   manual-3-manager.html  Manager & Closer
+ *   manual-3-manager.html  Closer (a manager sees the administrator's menu, Book 2)
  *   manual-4-sales.html    Sales
  *   manual-6-staff.html    HR & Marketing
  *
@@ -45,7 +45,7 @@ const DOCS = __dirname;
 const SIBLING = fs.readFileSync(path.join(DOCS, 'manual-combined-en.html'), 'utf8');
 const STYLE = SIBLING.slice(SIBLING.indexOf('<style>'), SIBLING.indexOf('</style>') + 8);
 
-const { managerGroups, salesNav, staffNav, ADMIN_ONLY, COUNT } = require('./menu-data');
+const { managerGroups, closerGroups, managerOnlyGroups, salesNav, staffNav, ADMIN_ONLY, COUNT } = require('./menu-data');
 
 // ── descriptions, shared with the Module Reference ─────────────────────────────────────────────
 
@@ -156,7 +156,7 @@ books.push(page({
     section(1, 'Who sees what', 'Three different menus, chosen by role.', `
       <table class="tbl"><thead><tr><th>Audience</th><th>Menu</th><th>Screens</th></tr></thead><tbody>
       <tr><td><b>Administrator</b><br><code>admin · super_admin · manager</code></td><td>The grouped menu, including every administrator-only screen</td><td>${COUNT.MANAGER}</td></tr>
-      <tr><td><b>Closer</b><br><code>closer</code></td><td>The same grouped menu, without the ${ADMIN_ONLY.length} administrator-only screens</td><td>${COUNT.CLOSER}</td></tr>
+      <tr><td><b>Closer</b><br><code>closer</code></td><td>The same grouped menu, without the ${ADMIN_ONLY.length} administrator-only screens and without the ${managerOnlyGroups.map((g) => g.label).join(', ')} groups</td><td>${COUNT.CLOSER}</td></tr>
       <tr><td><b>Sales</b><br><code>sales · staff</code></td><td>A flat menu of the screens a seller works in</td><td>${salesNav.length}</td></tr>
       <tr><td><b>HR &amp; Marketing</b><br><code>hr · marketing</code></td><td>A flat menu of their own</td><td>${staffNav.length}</td></tr>
       </tbody></table>
@@ -195,16 +195,15 @@ books.push(page({
 // 3 — manager & closer
 books.push(page({
   file: 'manual-3-manager.html',
-  title: 'Book 3 — Manager & Closer',
-  h1: 'For the Manager and Closer',
-  lead: 'The grouped menu as a closer sees it. Administrator-only screens are listed at the end so you know what you are being refused rather than guessing.',
+  title: 'Book 3 — Closer',
+  h1: 'For the Closer',
+  lead: 'The grouped menu as a closer sees it. A manager sees the whole menu, administrator-only screens included: that is Book 2. What a closer does not see is listed at the end, so a refusal is never a mystery.',
   counted: COUNT.CLOSER,
   body: [
     section(1, 'The access model', 'Why a page you can see may still refuse you.', ACCESS_MODEL),
-    ...managerGroups
-      .map((g) => ({ ...g, items: g.items.filter((i) => !i.adminOnly) }))
-      .filter((g) => g.items.length)
-      .map((g, i) => section(i + 2, g.label, BLURB.get(g.label) || '', table(g.items))),
+    ...closerGroups.map((g, i) => section(i + 2, g.label, BLURB.get(g.label) || '', table(g.items))),
+    section(98, 'Groups for managers', `Not in a closer's menu: ${managerOnlyGroups.map((g) => g.label).join(', ')}. Shown to managers and administrators, and to staff whose position is Agency Support Manager or Businessman.`,
+      table(managerOnlyGroups.flatMap((g) => g.items))),
     section(99, 'Not available to you', 'Administrator only. Listed so a refusal is never a mystery.', table(ADMIN_ONLY)),
   ].join('\n\n'),
 }));
