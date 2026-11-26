@@ -269,6 +269,32 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    *
    * To undo: DROP TABLE "meta_ad_insights";
    */
+  /** Zoho CRM connection (2026-11-26): one row per provider, the refresh token encrypted. */
+  private async ensureIntegrationConnections() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "integration_connections" (
+         "id" TEXT PRIMARY KEY,
+         "provider" TEXT NOT NULL,
+         "status" TEXT NOT NULL DEFAULT 'active',
+         "account_label" TEXT,
+         "account_id" TEXT,
+         "accounts_url" TEXT,
+         "api_domain" TEXT,
+         "scopes" TEXT[] NOT NULL DEFAULT '{}',
+         "refresh_cipher" TEXT,
+         "connected_by_id" TEXT,
+         "connected_at" TIMESTAMPTZ,
+         "last_checked_at" TIMESTAMPTZ,
+         "last_error" TEXT,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`integration_connections table: ${(e as Error).message}`));
+    await this.$executeRawUnsafe(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "integration_connections_provider_key" ON "integration_connections"("provider")',
+    ).catch(() => undefined);
+    this.logger.log('Integration connections table ready');
+  }
+
   private async ensureMetaAdInsights() {
     await this.$executeRawUnsafe(
       `CREATE TABLE IF NOT EXISTS "meta_ad_insights" (
@@ -310,6 +336,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // Extensions first — anything that wants a vector column needs the type to exist already.
     await this.enablePgvector();
     await this.ensureMetaAdInsights();
+    await this.ensureIntegrationConnections();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
     // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม

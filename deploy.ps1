@@ -101,6 +101,12 @@ $OPTIONAL_SECRETS = [ordered]@{
   # rest: until the secret exists the report falls back to its committed snapshot and the page
   # says so, so this costs nothing while it is unset.
   "META_ADS_TOKEN" = @("agency-meta-ads-token")
+  # Zoho CRM connection (2026-11-26). The client of the "Agency Care" app in Zoho API Console, and
+  # the key the refresh token is encrypted with. Optional: until all three exist, Settings -> Zoho
+  # CRM says which is missing and nothing can connect. Read-only scopes; nothing is imported yet.
+  "ZOHO_CLIENT_ID"          = @("agency-zoho-client-id")
+  "ZOHO_CLIENT_SECRET"      = @("agency-zoho-client-secret")
+  "INTEGRATION_TOKEN_KEY"   = @("agency-integration-token-key")
   "VENIO_CLIENT_ID"         = @("venio-client-id")
   "VENIO_CLIENT_SECRET"     = @("venio-client-secret")
   "VENIO_SUBSCRIPTION_KEY"  = @("venio-subscription-key")

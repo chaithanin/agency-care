@@ -25,6 +25,7 @@ import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
 import LeaderboardRoundedIcon from '@mui/icons-material/LeaderboardRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import RouteRoundedIcon from '@mui/icons-material/RouteRounded';
+import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 interface SettingsCard {
@@ -145,6 +146,16 @@ export default function SettingsPage() {
                 title="Social Media Connections"
                 desc="Connect Facebook, Instagram, TikTok & X accounts for publishing"
                 href="/settings/integrations/social"
+              />
+            </Grid>
+            {/* Zoho CRM, read-only (2026-11-26) — the token stays encrypted on the server */}
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<LinkRoundedIcon />}
+                iconBg="#e42527"
+                title="Zoho CRM"
+                desc="Connect Zoho CRM read-only and test it; nothing is imported from here"
+                href="/settings/integrations/zoho"
               />
             </Grid>
             {/* Imported sales carry the seller as text. When the name matches nobody, the money
