@@ -4024,6 +4024,31 @@ model IntegrationConnection {
   @@map("integration_connections")
 }
 
+/// What the Meta system user can see (2026-11-26, Meta Ads Management Center phase 1). Read from
+/// Meta on demand; `enabled` and `label` are an administrator's choices and survive a re-read.
+model MetaAsset {
+  id           String    @id @default(cuid())
+  kind         String // ad_account | page | instagram | whatsapp_business
+  metaId       String    @map("meta_id") // ad accounts WITHOUT the act_ prefix
+  name         String // Meta's name
+  label        String? // ours; the Marketing Report groups ad accounts by it
+  parentId     String?   @map("parent_id") // an Instagram account's Page
+  businessId   String?   @map("business_id")
+  businessName String?   @map("business_name")
+  currency     String?
+  status       String?
+  tasks        String[]  @default([])
+  enabled      Boolean   @default(false)
+  visible      Boolean   @default(true) // false = the token no longer sees it
+  raw          Json?
+  lastSeenAt   DateTime? @map("last_seen_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@unique([kind, metaId])
+  @@map("meta_assets")
+}
+
 model SocialOauthState {
   id           String   @id @default(cuid())
   state        String   @unique
