@@ -65,7 +65,7 @@ export class MarketingCenterService {
     if (q.account) where.account = q.account;
     const camps = await this.prisma.metaAdObject.findMany({ where, orderBy: { createdTime: 'desc' } });
     const ids = camps.map((c) => c.metaId);
-    const [sums, counts, cur, last, accounts] = await Promise.all([
+    const [sums, counts, cur, last, accounts, arrived] = await Promise.all([
       ids.length ? this.prisma.metaAdInsight.groupBy({
         by: ['campaignId'], where: { level: 'campaign', date: { gte: since }, campaignId: { in: ids } },
         _sum: { spend: true, impressions: true, clicks: true, linkClicks: true, results: true, leads: true },
@@ -76,7 +76,13 @@ export class MarketingCenterService {
       this.currencies(),
       this.prisma.metaAdObject.aggregate({ _max: { syncedAt: true } }),
       this.prisma.metaAdObject.findMany({ where: { level: 'campaign' }, distinct: ['account'], select: { account: true } }),
+      // phase 2: the Lead Ads leads that reached Agency Care, by the day the person filled the form
+      ids.length ? this.prisma.metaLeadEvent.groupBy({
+        by: ['campaignId'], where: { campaignId: { in: ids }, leadCreatedAt: { gte: new Date(`${since}T00:00:00+07:00`) }, outcome: { notIn: ['error', 'pending'] } },
+        _count: { _all: true },
+      }).catch(() => []) : Promise.resolve([]),
     ]);
+    const arrivedBy = new Map(arrived.map((a) => [a.campaignId, a._count._all]));
     const sumBy = new Map(sums.map((s) => [s.campaignId, sumsOf(s as never)]));
     const countOf = (id: string, level: string) => counts.find((c) => c.campaignId === id && c.level === level)?._count._all ?? 0;
 
@@ -91,6 +97,7 @@ export class MarketingCenterService {
           startTime: c.startTime, stopTime: c.stopTime, createdTime: c.createdTime,
           adsets: countOf(c.metaId, 'adset'), ads: countOf(c.metaId, 'ad'),
           ...s, costPerLead: costPer(s.spend, s.leads), costPerResult: costPer(s.spend, s.results),
+          inAgencyCare: arrivedBy.get(c.metaId) ?? 0,
           syncedAt: c.syncedAt,
         };
       })

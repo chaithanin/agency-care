@@ -100,13 +100,14 @@ describe('the campaigns page', () => {
         : [{ adId: '31', _sum: { spend: '1000', leads: 8 } }, { adId: '32', _sum: { spend: '500.5', leads: 2 } }]),
     },
     metaAsset: { findMany: async () => [{ metaId: 'A', currency: 'THB' }, { metaId: 'B', currency: 'USD' }] },
+    metaLeadEvent: { groupBy: async () => [{ campaignId: '11', _count: { _all: 7 } }] },
   };
   const svc = new MarketingCenterService(prisma);
 
   it('lists campaigns by spend, with budgets in baht and cost per lead', async () => {
     const r = await svc.campaigns({ days: '30' });
     expect(r.campaigns.map((c) => c.metaId)).toEqual(['11', '12', '13']);
-    expect(r.campaigns[0]).toMatchObject({ spend: 1500.5, leads: 10, costPerLead: 150.05, dailyBudget: 500, adsets: 1, ads: 2, group: 'active', currency: 'THB' });
+    expect(r.campaigns[0]).toMatchObject({ spend: 1500.5, leads: 10, costPerLead: 150.05, dailyBudget: 500, adsets: 1, ads: 2, group: 'active', currency: 'THB', inAgencyCare: 7 });
     expect(r.campaigns[1]).toMatchObject({ spend: 0, costPerLead: null, group: 'paused' });
     expect(r.campaigns[2]).toMatchObject({ group: 'ended', currency: 'USD' });
     expect(r.totals.find((t) => t.account === 'Harmonia')).toMatchObject({ spend: 1500.5, leads: 10, campaigns: 2, active: 1, costPerLead: 150.05 });

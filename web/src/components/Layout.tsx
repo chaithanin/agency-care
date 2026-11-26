@@ -377,6 +377,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
       // Meta Ads Management Center phase 1 (2026-11-26): read only; marketing and managers
       { to: '/marketing/campaigns', label: 'Meta Campaigns', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['admin', 'super_admin', 'manager', 'marketing']) },
+      // phase 2 (2026-11-26): Lead Ads leads as they arrived, and what each became
+      { to: '/marketing/leads', label: 'Meta Leads', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['admin', 'super_admin', 'manager', 'marketing']) },
       { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
       { to: '/broadcast', label: 'LINE Broadcast', icon: <CampaignRoundedIcon sx={{ color: '#06C755' }} /> },
       { to: '/calls', label: 'Call Log', icon: <CallRoundedIcon /> },
@@ -437,6 +439,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
     // Meta Ads Management Center phase 1 (2026-11-26): marketing only — HR shares this menu
     { to: '/marketing/campaigns', label: 'Meta Campaigns', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['marketing']) },
+    { to: '/marketing/leads', label: 'Meta Leads', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['marketing']) },
     { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
   ];
   // flat list — used to look up the current page label (export) + render the sales/staff menu

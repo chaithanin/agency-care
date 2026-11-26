@@ -4079,6 +4079,35 @@ model MetaAdObject {
   @@map("meta_ad_objects")
 }
 
+/// One Lead Ads lead as it arrived (2026-11-26, Meta Ads Management Center phase 2). The leadgen id
+/// is unique, so a webhook Meta retries and the 15-minute read that sees the same lead again are
+/// both no-ops. `customerLeadId` is the Online Lead it became or joined.
+model MetaLeadEvent {
+  id             String    @id @default(cuid())
+  leadgenId      String    @unique @map("leadgen_id")
+  pageId         String?   @map("page_id")
+  formId         String?   @map("form_id")
+  formName       String?   @map("form_name")
+  campaignId     String?   @map("campaign_id")
+  campaignName   String?   @map("campaign_name")
+  adId           String?   @map("ad_id")
+  adName         String?   @map("ad_name")
+  platform       String? // facebook | instagram
+  organic        Boolean   @default(false)
+  leadCreatedAt  DateTime? @map("lead_created_at")
+  receivedVia    String    @map("received_via") // webhook | poll
+  outcome        String // new | link_email | link_phone | possible_duplicate | already_imported | error
+  customerLeadId String?   @map("customer_lead_id")
+  candidates     String[]  @default([])
+  answers        Json?
+  error          String?
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([leadCreatedAt])
+  @@index([campaignId])
+  @@map("meta_lead_events")
+}
+
 model SocialOauthState {
   id           String   @id @default(cuid())
   state        String   @unique
