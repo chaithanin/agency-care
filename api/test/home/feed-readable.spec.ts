@@ -109,6 +109,20 @@ describe('one person editing one plan on one day is one card', () => {
     expect(out[0].details).toEqual(['Set the type to Call / Text', 'Checklist: Brochure, Price List (2 of 6)']);
   });
 
+  it('three ticks of one checklist read as the checklist, counted, not as "3 updates" over one line', () => {
+    // seen live on the first cutover: "3 updates to the Call / Text plan" with a single bullet
+    const rows: Row[] = [
+      { id: 'c3', occurredAt: at(1), title: 'Checklist: Brochure, Price List, Promotion (3 of 6)', foldKey: 'K', changeKey: 'checklist' },
+      { id: 'c2', occurredAt: at(2), title: 'Checklist: Brochure, Price List (2 of 6)', foldKey: 'K', changeKey: 'checklist' },
+      { id: 'c1', occurredAt: at(3), title: 'Checklist: Brochure (1 of 6)', foldKey: 'K', changeKey: 'checklist' },
+    ];
+    const out = foldFeed(rows, subject);
+    expect(out).toHaveLength(1);
+    expect(out[0].count).toBe(3);
+    expect(out[0].title).toBe('Checklist: Brochure, Price List, Promotion (3 of 6)');
+    expect(out[0].details).toBeUndefined();
+  });
+
   it('a single change is left exactly as it was', () => {
     const rows: Row[] = [{ id: 'x', occurredAt: at(1), title: 'Outcome: Success', foldKey: 'K', changeKey: 'outcome' }];
     const out = foldFeed(rows, subject);
@@ -139,6 +153,13 @@ describe('the feed is wired to the rules', () => {
   it('plan rows get the agency from the plan, not from metadata that never had it', () => {
     expect(HOME).toMatch(/const planMap = new Map/);
     expect(HOME).toMatch(/customerName: plan\?\.agency\?\.name/);
+  });
+
+  it('an office visit edit names who came and when, in a sentence (32 live rows had no name)', () => {
+    expect(HOME).toMatch(/const ovMap = new Map/);
+    expect(HOME).toMatch(/\[ov\.customerName, ovAgency\]\.filter\(Boolean\)\.join\(' · '\)/);
+    expect(HOME).toMatch(/update: 'updated'/);
+    expect(HOME).not.toMatch(/update: 'edited'/);
   });
 
   it('the constant "Site Visit plan" label is gone', () => {
