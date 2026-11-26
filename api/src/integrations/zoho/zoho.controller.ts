@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Delete, Get, Post, Query, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { CurrentUser, Public, Roles } from '../../auth/guards';
 import type { RequestUser } from '../../common/current-user.decorator';
@@ -68,6 +68,29 @@ export class ZohoController {
   @Get('dry-run/latest')
   latestDryRun() {
     return this.importer.latest();
+  }
+
+  /**
+   * Stage 2 — the import. Writes customers, so administrators only, and only with an explicit
+   * `confirm: true`; `limit` is how many records this run takes (the plan: 50 first, then the rest).
+   */
+  @Roles('admin', 'super_admin')
+  @Post('import')
+  runImport(@CurrentUser() user: RequestUser, @Body() body: { limit?: number; confirm?: boolean }) {
+    if (body?.confirm !== true) throw new BadRequestException('Send confirm: true to import');
+    return this.importer.runImport(user.id, Number(body?.limit ?? 50));
+  }
+
+  @Roles('admin', 'super_admin')
+  @Post('import/:batchId/undo')
+  undoImport(@CurrentUser() user: RequestUser, @Param('batchId') batchId: string) {
+    return this.importer.undoImport(user.id, batchId);
+  }
+
+  @Roles('admin', 'super_admin', 'manager')
+  @Get('import/batches')
+  importBatches() {
+    return this.importer.importBatches();
   }
 
   @Roles('admin', 'super_admin')

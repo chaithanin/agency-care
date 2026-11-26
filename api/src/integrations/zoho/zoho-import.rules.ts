@@ -252,3 +252,87 @@ export function buildReport(records: ZohoRecord[], idx: CustomerIndex, users: Ma
     reviewIds,
   };
 }
+
+// ─── Stage 2: the import itself ───────────────────────────────────────────────────────────────
+
+/**
+ * Zoho owner (by name) → Agency Care employee (by code). Owner decision 3, 2026-11-26: Moonoy
+ * Admin's leads go to Osman's pile; Osman's own stay his. Every other owner → unassigned (the
+ * Online Sale assigner's list), decisions 3 and 4.
+ */
+export const OWNER_MAP: Record<string, string> = {
+  'Moonoy Admin': 'Osman',
+  Osman: 'Osman',
+};
+
+type Raw = Record<string, unknown>;
+const str = (d: Raw, k: string): string | null => (typeof d[k] === 'string' && (d[k] as string).trim() ? (d[k] as string).trim() : null);
+
+/** The customer row a new Online Lead gets. Never sets a follow-up date: no reminder fires for it. */
+export function customerFromZoho(module: ZohoModule, d: Raw, o: {
+  ownerIds: string[]; batchId: string; userId: string; now: Date; scope: 'operational' | 'legacy';
+}) {
+  const first = str(d, 'First_Name');
+  const last = str(d, 'Last_Name');
+  const email = emailKey(str(d, 'Email')) ? str(d, 'Email') : emailKey(str(d, 'Email_FB_Profile')) ? str(d, 'Email_FB_Profile') : null;
+  const phone = str(d, 'Phone') ?? str(d, 'Phone_FB_Profile') ?? str(d, 'Whatsapp_Number');
+  const name = str(d, 'Full_Name') ?? ([first, last].filter(Boolean).join(' ') || email || `Zoho ${module === 'Leads' ? 'lead' : 'contact'} ${String(d.id).slice(-6)}`);
+  const created = str(d, 'Created_Time');
+  return {
+    name,
+    firstName: first,
+    lastName: last,
+    email: email ? email.toLowerCase() : null,
+    phone,
+    mobile: str(d, 'Mobile'),
+    leadType: 'online',
+    onlineChannel: channelOf(str(d, 'Lead_Source')),
+    source: str(d, 'Lead_Source'),
+    status: statusOf(module === 'Leads' ? str(d, 'Lead_Status') : null).status,
+    primaryType: 'lead',
+    ownerIds: o.ownerIds,
+    ownerName: ((d.Owner as Raw | undefined)?.name as string | undefined) ?? null,
+    dataSource: 'zoho_import',
+    externalRecordId: externalIdOf({ module, id: String(d.id) }),
+    importBatchId: o.batchId,
+    importedByUserId: o.userId,
+    importedAt: o.now,
+    originalCreatedAt: created ? new Date(created) : null,
+    dataScope: o.scope,
+    reportEligible: o.scope === 'operational',
+  };
+}
+
+/** Marketing attribution kept on the customer (a customer record, kind `attribution`). Null when Zoho has none. */
+export function attributionFrom(d: Raw): Record<string, string> | null {
+  const out: Record<string, string> = {};
+  for (const [k, f] of [
+    ['leadSource', 'Lead_Source'], ['campaign', 'Ad_Campaign'], ['adSet', 'Ad_Set'], ['ad', 'Ads'],
+    ['leadForm', 'Lead_Form'], ['facebookPage', 'Facebook_Page'], ['socialLeadId', 'leadchain0__Social_Lead_ID'],
+  ] as const) {
+    const v = str(d, f);
+    if (v) out[k] = v;
+  }
+  return Object.keys(out).length ? { source: 'zoho', ...out } : null;
+}
+
+/** Real-estate interest from Zoho (kind `zoho_interest`). */
+export function interestFrom(d: Raw): Record<string, string> | null {
+  const out: Record<string, string> = {};
+  for (const [k, f] of [['project', 'Project_Interest'], ['unitType', 'Unit_Type'], ['buyOrRent', 'Buy_or_Rent'], ['budget', 'Budget1']] as const) {
+    const v = str(d, f);
+    if (v) out[k] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Fields an existing customer is missing that a linked Zoho record can fill. Never overwrites. */
+export function blanksToFill(existing: { email?: string | null; phone?: string | null; mobile?: string | null }, d: Raw): Record<string, string> {
+  const fill: Record<string, string> = {};
+  const email = str(d, 'Email') ?? str(d, 'Email_FB_Profile');
+  if (!existing.email && emailKey(email)) fill.email = email!.toLowerCase();
+  const phone = str(d, 'Phone') ?? str(d, 'Phone_FB_Profile') ?? str(d, 'Whatsapp_Number');
+  if (!existing.phone && phone) fill.phone = phone;
+  if (!existing.mobile && str(d, 'Mobile')) fill.mobile = str(d, 'Mobile')!;
+  return fill;
+}

@@ -59,6 +59,9 @@ const OUTCOME: [string, string][] = [
 ];
 const n = (v: number) => v.toLocaleString('en-US');
 
+interface ImportResult { batchId: string; created: number; linked: number; alreadyImported: number; review: number; skippedDuplicated: number; remaining: number; ownerMissing: string[]; running?: boolean }
+interface Batch { id: string; at: string; status: string; created: number; linked: number; review: number; result: ImportResult | null }
+
 const CONNECT_ROLES = ['admin', 'super_admin'] as const;
 
 export default function ZohoConnectionPage() {
@@ -73,17 +76,30 @@ export default function ZohoConnectionPage() {
   const [dry, setDry] = useState<DryRun | null>(null);
   const [dryBusy, setDryBusy] = useState(false);
   const canDryRun = can(user, ['admin', 'super_admin', 'manager']);
+  const [batches, setBatches] = useState<Batch[]>([]);
+  const [importing, setImporting] = useState(false);
+  const loadBatches = useCallback(() => {
+    api.get<Batch[]>('/integrations/zoho/import/batches').then((r) => setBatches(r.data ?? [])).catch(() => setBatches([]));
+  }, []);
 
   const load = useCallback(() => {
     setError('');
     api.get<Status>('/integrations/zoho/status').then((r) => setData(r.data)).catch((e) => setError(errMsg(e)));
   }, []);
   useEffect(load, [load]);
-  // the last dry run's report, once connected
+  // a batch still running: refresh the list every 10 seconds until it finishes
+  useEffect(() => {
+    if (!batches.some((b) => b.status === 'running')) return;
+    const t = setInterval(loadBatches, 10_000);
+    return () => clearInterval(t);
+  }, [batches, loadBatches]);
+
+  // the last dry run's report and the import batches, once connected
   useEffect(() => {
     if (!data?.connection) return;
+    loadBatches();
     api.get<{ report: DryRun | null }>('/integrations/zoho/dry-run/latest').then((r) => setDry(r.data.report)).catch(() => undefined);
-  }, [data?.connection]);
+  }, [data?.connection, loadBatches]);
 
   // the callback lands back here with ?connected=1 or ?error=…
   useEffect(() => {
@@ -113,6 +129,38 @@ export default function ZohoConnectionPage() {
       setDry(r.data);
       toast.success('Dry run finished — nothing was imported');
     } catch (e) { toast.error(errMsg(e)); } finally { setDryBusy(false); }
+  };
+  /** Stage 2. The first run takes 50 records; after it is checked, the rest. Confirmed every time. */
+  const runImport = async (limit: number) => {
+    const first = !batches.some((b) => b.status === 'completed');
+    const ok = await confirmAction({
+      title: first ? 'Import the first 50 Zoho records?' : 'Import the remaining Zoho records?',
+      message: first
+        ? 'Creates up to 50 Online Leads (or joins them to existing customers by email or phone), oldest first. No message or reminder is sent. The whole batch can be undone from this page.'
+        : 'Creates the remaining Online Leads from Zoho, oldest first, as one batch. No message or reminder is sent. The batch can be undone from this page.',
+      confirmLabel: first ? 'Import 50' : 'Import the rest',
+    });
+    if (!ok) return;
+    setImporting(true);
+    try {
+      const r = await api.post<ImportResult>('/integrations/zoho/import', { limit, confirm: true }, { timeout: 280_000 });
+      toast.success(r.data.running ? 'Import started — it continues in the background; the list below shows its progress' : `Imported: ${r.data.created} new, ${r.data.linked} joined to existing customers`);
+      loadBatches();
+    } catch (e) { toast.error(errMsg(e)); } finally { setImporting(false); }
+  };
+  const undo = async (b: Batch) => {
+    const ok = await confirmAction({
+      title: 'Undo this import?',
+      message: `Removes the ${n(b.created)} customers this batch created — except any a person has since edited or given a deal, task, visit or appointment, which are kept and listed — and removes its ${n(b.linked)} links to existing customers.`,
+      confirmLabel: 'Undo import',
+    });
+    if (!ok) return;
+    setImporting(true);
+    try {
+      const r = await api.post<{ removed: number; kept: string[]; unlinked: number }>(`/integrations/zoho/import/${b.id}/undo`);
+      toast.success(`Undone: ${r.data.removed} removed, ${r.data.unlinked} links removed${r.data.kept.length ? `, ${r.data.kept.length} kept (in use)` : ''}`);
+      loadBatches();
+    } catch (e) { toast.error(errMsg(e)); } finally { setImporting(false); }
   };
   const disconnect = async () => {
     const ok = await confirmAction({
@@ -269,6 +317,43 @@ export default function ZohoConnectionPage() {
                     </Typography>
                   )}
                 </Box>
+              )}
+            </Paper>
+          )}
+
+          {c && dry?.integrity && Object.values(dry.integrity).every((x) => x.ok) && (
+            <Paper variant="outlined" sx={{ p: 2 }}>
+              <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+                <Box sx={{ flex: 1, minWidth: 220 }}>
+                  <Typography fontWeight={700}>Import into Online Lead</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Stage 2 of the plan: 50 records first, then the rest. Moonoy Admin's and Osman's leads go to Osman; all others to the unassigned list.
+                  </Typography>
+                </Box>
+                {canConnect && (
+                  <Button variant="contained" color="warning" disabled={importing || batches.some((b) => b.status === 'running')} onClick={() => runImport(batches.some((b) => b.status === 'completed') ? 100000 : 50)}>
+                    {importing ? 'Importing…' : batches.some((b) => b.status === 'completed') ? 'Import the rest' : 'Import first 50'}
+                  </Button>
+                )}
+              </Stack>
+              {batches.length > 0 && (
+                <Table size="small" sx={{ mt: 1.5 }}>
+                  <TableBody>
+                    {batches.map((b) => (
+                      <TableRow key={b.id}>
+                        <TableCell>{formatDateTime(b.at)}</TableCell>
+                        <TableCell><Chip size="small" label={b.status} color={b.status === 'completed' ? 'success' : b.status === 'rolled_back' ? 'default' : 'warning'} /></TableCell>
+                        <TableCell align="right">{n(b.created)} new</TableCell>
+                        <TableCell align="right">{n(b.linked)} joined</TableCell>
+                        <TableCell align="right">{n(b.review)} to review</TableCell>
+                        <TableCell align="right">{b.result ? `${n(b.result.remaining)} left` : ''}</TableCell>
+                        <TableCell align="right">
+                          {canConnect && (b.status === 'completed' || b.status === 'failed') && <Button size="small" color="error" disabled={importing} onClick={() => undo(b)}>Undo</Button>}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               )}
             </Paper>
           )}
