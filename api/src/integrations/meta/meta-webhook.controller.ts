@@ -2,6 +2,7 @@ import { Controller, Get, Headers, HttpCode, Logger, Post, Query, Req, Res } fro
 import type { Request, Response } from 'express';
 import { Public } from '../../auth/guards';
 import { MetaLeadsService } from './meta-leads.service';
+import { MetaWhatsAppService } from './meta-whatsapp.service';
 import { leadgenChanges, signatureValid } from './meta-leads.rules';
 
 /**
@@ -16,7 +17,7 @@ import { leadgenChanges, signatureValid } from './meta-leads.rules';
 export class MetaWebhookController {
   private readonly logger = new Logger(MetaWebhookController.name);
 
-  constructor(private readonly leads: MetaLeadsService) {}
+  constructor(private readonly leads: MetaLeadsService, private readonly whatsapp?: MetaWhatsAppService) {}
 
   @Public()
   @Get('webhook')
@@ -40,10 +41,15 @@ export class MetaWebhookController {
       return res.status(403).send('Forbidden');
     }
     const changes = leadgenChanges(req.body);
-    // answer Meta at once; it retries a slow endpoint, and the lead is fetched by id afterwards
+    const isWhatsApp = (req.body as { object?: string } | null)?.object === 'whatsapp_business_account';
+    // answer Meta at once; it retries a slow endpoint, and the work happens afterwards
     res.status(200).json({ ok: true });
     if (changes.length) {
       setImmediate(() => this.leads.fromWebhook(changes).catch((e) => this.logger.error(`Meta webhook: ${(e as Error).message}`)));
+    }
+    if (isWhatsApp && this.whatsapp) {
+      const body = req.body;
+      setImmediate(() => this.whatsapp!.fromWebhook(body).catch((e) => this.logger.error(`Meta webhook (WhatsApp): ${(e as Error).message}`)));
     }
     return undefined;
   }

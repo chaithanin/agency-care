@@ -137,6 +137,7 @@ const ZohoConnectionPage = lazy(() => import('./pages/ZohoConnectionPage'));
 const MetaConnectionPage = lazy(() => import('./pages/MetaConnectionPage'));
 const MetaCampaignsPage = lazy(() => import('./pages/MetaCampaignsPage'));
 const MetaLeadsPage = lazy(() => import('./pages/MetaLeadsPage'));
+const WhatsAppInboxPage = lazy(() => import('./pages/WhatsAppInboxPage'));
 
 function Splash() {
   return (
@@ -427,6 +428,7 @@ export default function App() {
         <Route path="/settings/integrations/meta" element={<MetaConnectionPage />} />
         <Route path="/marketing/campaigns" element={<MetaCampaignsPage />} />
         <Route path="/marketing/leads" element={<MetaLeadsPage />} />
+        <Route path="/marketing/whatsapp" element={<WhatsAppInboxPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/chat/:conversationId" element={<ChatPage />} />

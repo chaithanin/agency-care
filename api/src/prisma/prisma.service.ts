@@ -396,6 +396,33 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('Meta lead events table ready');
   }
 
+  /**
+   * WhatsApp messages on an enabled business number (2026-11-26, Meta Ads Management Center phase 2).
+   * Additive only. To undo: DROP TABLE "wa_messages";
+   */
+  private async ensureWaMessages() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "wa_messages" (
+         "id" TEXT PRIMARY KEY,
+         "wamid" TEXT NOT NULL,
+         "phone_number_id" TEXT NOT NULL,
+         "wa_id" TEXT NOT NULL,
+         "direction" TEXT NOT NULL,
+         "type" TEXT NOT NULL,
+         "text" TEXT,
+         "sent_at" TIMESTAMPTZ NOT NULL,
+         "status" TEXT,
+         "customer_lead_id" TEXT,
+         "sent_by_id" TEXT,
+         "raw" JSONB,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`wa_messages table: ${(e as Error).message}`));
+    await this.$executeRawUnsafe('CREATE UNIQUE INDEX IF NOT EXISTS "wa_messages_wamid_key" ON "wa_messages"("wamid")').catch(() => undefined);
+    await this.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "wa_messages_wa_id_sent_at_idx" ON "wa_messages"("wa_id", "sent_at")').catch(() => undefined);
+    await this.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "wa_messages_customer_lead_id_idx" ON "wa_messages"("customer_lead_id")').catch(() => undefined);
+    this.logger.log('WhatsApp messages table ready');
+  }
+
   private async ensureMetaAdInsights() {
     await this.$executeRawUnsafe(
       `CREATE TABLE IF NOT EXISTS "meta_ad_insights" (
@@ -441,6 +468,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureMetaAssets();
     await this.ensureMetaAdObjects();
     await this.ensureMetaLeadEvents();
+    await this.ensureWaMessages();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
     // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม

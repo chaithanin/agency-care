@@ -43,7 +43,8 @@ const KINDS: { kind: string; title: string; note: string }[] = [
   { kind: 'ad_account', title: 'Ad accounts', note: 'Enabled accounts feed the Marketing Report. The label is the name the report groups by.' },
   { kind: 'page', title: 'Facebook Pages', note: 'Enabled Pages are read for results now, and receive Lead Ads in phase 2.' },
   { kind: 'instagram', title: 'Instagram accounts', note: 'Linked to a Page; read for results.' },
-  { kind: 'whatsapp_business', title: 'WhatsApp Business Accounts', note: 'Phase 2. The number to use is decided before go-live.' },
+  { kind: 'whatsapp_business', title: 'WhatsApp Business Accounts', note: 'The accounts that hold the numbers below.' },
+  { kind: 'whatsapp_number', title: 'WhatsApp numbers', note: 'Messages to an enabled number reach the WhatsApp Inbox. Enable only the number chosen for customers (the test number until then).' },
 ];
 
 function SourceAlert({ s }: { s: Status }) {

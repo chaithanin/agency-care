@@ -3,6 +3,7 @@ import { PrismaModule } from '../../prisma/prisma.module';
 import { MetaController } from './meta.controller';
 import { MetaConnectionService } from './meta-connection.service';
 import { MetaLeadsService } from './meta-leads.service';
+import { MetaWhatsAppService } from './meta-whatsapp.service';
 import { MetaWebhookController } from './meta-webhook.controller';
 import { META_CREDENTIALS } from './meta.rules';
 
@@ -10,7 +11,7 @@ import { META_CREDENTIALS } from './meta.rules';
 @Module({
   imports: [PrismaModule],
   controllers: [MetaController, MetaWebhookController],
-  providers: [MetaConnectionService, MetaLeadsService, { provide: META_CREDENTIALS, useExisting: MetaConnectionService }],
+  providers: [MetaConnectionService, MetaLeadsService, MetaWhatsAppService, { provide: META_CREDENTIALS, useExisting: MetaConnectionService }],
   exports: [MetaConnectionService, META_CREDENTIALS],
 })
 export class MetaModule {}
