@@ -44,6 +44,21 @@ function claimExpiry(claimedAt: Date) {
   return d;
 }
 
+/**
+ * The customer list reads EVERY matching customer, light (2026-11-26). It used to read whole rows
+ * capped at 3,000, then filter, count and page in memory — fine at 1,572 customers, wrong at
+ * ~6,000 after the Zoho import: the list said "truncated" and every segment count ("unassigned
+ * 81") was counted from a cut list. Now the scan carries only what filters, segments and sorting
+ * read, so the counts cover all of them; full rows are fetched for the page shown. The cap
+ * (LIST_CAP.leads) is a guard against an unbounded read, not a working limit.
+ */
+const LEAD_SCAN_SELECT = {
+  id: true, name: true, ownerIds: true, ownerName: true, status: true, dealStages: true,
+  nextFollowUpAt: true, lastContactedAt: true, ongoingAppointments: true, ongoingDealsClosed: true,
+  quotationStatus: true, salesOrderStatus: true, createdAt: true, updatedAt: true, agencyId: true,
+} as const;
+const LEAD_SORTS = new Set(['updatedAt', 'createdAt', 'name', 'nextFollowUpAt', 'lastContactedAt']);
+
 export type Segment =
   | 'all' | 'unassigned' | 'open_deals' | 'upcoming_followup' | 'pending_update'
   | 'ongoing' | 'not_recently_contacted' | 'incomplete_qso';
@@ -177,7 +192,7 @@ export class CustomerLeadService {
     // Capped, and it says so. `total` below is counted from these rows after the segment filter,
     // so a silent cut showed a wrong total and a wrong number of pages with nothing to hint at it.
     const read = applyCap(
-      await this.prisma.customerLead.findMany({ where, take: cappedTake(LIST_CAP.leads) }),
+      await this.prisma.customerLead.findMany({ where, select: LEAD_SCAN_SELECT, take: cappedTake(LIST_CAP.leads) }),
       LIST_CAP.leads,
     );
     let rows: any[] = read.rows;
@@ -289,7 +304,8 @@ export class CustomerLeadService {
 
     // sort
     const dir = params.dir === 'asc' ? 1 : -1;
-    const sort = params.sort ?? 'updatedAt';
+    // only fields the light scan carries can be sorted on; anything else falls back to last update
+    const sort = params.sort && LEAD_SORTS.has(params.sort) ? params.sort : 'updatedAt';
     filtered.sort((a: any, b: any) => {
       let av: any = a[sort]; let bv: any = b[sort];
       if (sort === 'nextFollowUpAt' || sort === 'updatedAt' || sort === 'createdAt' || sort === 'lastContactedAt') {
@@ -305,7 +321,13 @@ export class CustomerLeadService {
     const page = Math.max(1, Number(params.page ?? 1));
     const limit = Math.min(200, Number(params.limit ?? 50));
     const total = filtered.length;
-    const items = filtered.slice((page - 1) * limit, page * limit);
+    const pageRows = filtered.slice((page - 1) * limit, page * limit);
+    // full rows for this page only; agency rows ("ag:…") are already whole. The owner names
+    // resolved above (from ownerIds) win over the stored free text, as before.
+    const pageLeadIds = pageRows.map((r: { id: string }) => r.id).filter((id: string) => !id.startsWith('ag:'));
+    const full = pageLeadIds.length ? await this.prisma.customerLead.findMany({ where: { id: { in: pageLeadIds } } }) : [];
+    const fullById = new Map(full.map((f) => [f.id, f]));
+    const items = pageRows.map((r: any) => (fullById.has(r.id) ? { ...fullById.get(r.id), ownerName: r.ownerName } : r));
 
     // Photo Evidence count for the rows on this page only (owner, 2026-09-28): the list shows whether
     // photos were uploaded, so Sales can see it without opening each customer. Counted per page, so a

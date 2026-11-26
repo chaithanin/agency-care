@@ -118,15 +118,30 @@ describe('the import', () => {
     expect(db.records.filter((r) => r.kind === 'zoho_link')).toHaveLength(1);
   });
 
-  it('keeps the Zoho owner NAME (COQL gives only the id), and a re-run fills it on earlier imports', async () => {
+  it('the Zoho owner is kept as a record, never as owner_name (a named owner would hide the lead from "unassigned")', async () => {
     const db = fakeDb();
     const z = fakeZoho([lead('L1', '2024-01-01T10:00:00+07:00', { Owner: { id: 'zg' } })]);
-    const svc = new ZohoImportService(db.prisma, z as any, audit);
-    await svc.runImport('u1', 50);
-    expect(db.customers[0].ownerName).toBe('Grace');
-    db.customers[0].ownerName = null; // as the first production batch stored it
-    await svc.runImport('u1', 50);
-    expect(db.customers[0].ownerName).toBe('Grace');
+    await new ZohoImportService(db.prisma, z as any, audit).runImport('u1', 50);
+    expect(db.customers[0].ownerName).toBeNull();
+    expect(db.customers[0].ownerIds).toEqual([]);
+    expect(db.records.find((r) => r.kind === 'zoho_owner')?.data).toEqual({ name: 'Grace' });
+  });
+
+  it('the repair moves names written into owner_name into records, only on Zoho imports, once', async () => {
+    const db = fakeDb({ customers: [
+      { id: 'z1', dataSource: 'zoho_import', ownerName: 'Grace', ownerIds: [] },
+      { id: 'v1', dataSource: 'venio_import', ownerName: 'Venio Seller', ownerIds: [] },
+    ] });
+    db.prisma.customerLead.findMany = async ({ where }: any) => db.customers.filter((c) => c.dataSource === where.dataSource && c.ownerName != null);
+    db.prisma.customerRecord.findMany = async ({ where }: any) => db.records.filter((r) => r.kind === where.kind && where.customerLeadId.in.includes(r.customerLeadId));
+    db.prisma.customerRecord.createMany = async ({ data }: any) => { for (const d of data) db.records.push({ id: `r${db.records.length}`, ...d }); return { count: data.length }; };
+    db.prisma.customerLead.updateMany = async ({ where, data }: any) => { for (const c of db.customers) if (where.id.in.includes(c.id) && c.dataSource === where.dataSource) Object.assign(c, data); };
+    const svc = new ZohoImportService(db.prisma, fakeZoho([]) as any, audit);
+    expect(await svc.repairOwnerNames('u1')).toEqual({ moved: 1 });
+    expect(db.customers.find((c) => c.id === 'z1').ownerName).toBeNull();
+    expect(db.customers.find((c) => c.id === 'v1').ownerName).toBe('Venio Seller');
+    expect(db.records.filter((r) => r.kind === 'zoho_owner')).toHaveLength(1);
+    expect(await svc.repairOwnerNames('u1')).toEqual({ moved: 0 });
   });
 
   it('refuses when the records read do not match the Zoho count', async () => {

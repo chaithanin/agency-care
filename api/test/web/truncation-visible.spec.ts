@@ -39,7 +39,9 @@ describe('every capped read goes through the one helper', () => {
   it('the caps are unchanged — this is about the silence, not about reading more', () => {
     expect(HELPER).toMatch(/board: 2000/);
     expect(HELPER).toMatch(/closedDeals: 3000/);
-    expect(HELPER).toMatch(/leads: 3000/);
+    // raised on purpose 2026-11-26: the Zoho import took the leads list past 3,000, and the scan is
+    // light now (full rows for one page only) — see capped-list.ts
+    expect(HELPER).toMatch(/leads: 50_000/);
     expect(HELPER).toMatch(/dealReport: 5000/);
   });
 

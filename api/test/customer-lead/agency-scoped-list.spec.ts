@@ -28,7 +28,8 @@ function make(opts: { leads?: Row[]; agencies?: Row[] } = {}) {
   const seen: { leadWhere?: Row; agencyCalled: boolean } = { agencyCalled: false };
   const prisma = {
     customerLead: {
-      findMany: async (args: { where: Row }) => { seen.leadWhere = args.where; return opts.leads ?? []; },
+      // the first read is the filtering scan; a second fetches full rows for the page by id
+      findMany: async (args: { where: Row }) => { if (!seen.leadWhere) seen.leadWhere = args.where; return opts.leads ?? []; },
     },
     agency: {
       findMany: async () => { seen.agencyCalled = true; return opts.agencies ?? []; },
