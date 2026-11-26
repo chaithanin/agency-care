@@ -25,6 +25,7 @@ import StaffName from './StaffName';
 import { toast } from './toast';
 import AgencyTimeline from './AgencyTimeline';
 import CreateWorkflowDialog from './CreateWorkflowDialog';
+import AgencyTagsEditor from './agency/AgencyTagsEditor';
 
 /** ฟิลด์ที่แก้ไขได้จากการ์ด — ตรงกับ UpdateAgencyDto ฝั่ง API */
 const EDITABLE = [
@@ -155,6 +156,8 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
                 {data?.tier && <Chip size="small" variant="outlined" label={data.tier} sx={{ height: 18, fontSize: 10 }} />}
                 {data?.sellsOurProjects && <Chip size="small" color="success" label="Sells our projects" sx={{ height: 18, fontSize: 10 }} />}
                 {data?.paidAds && <Chip size="small" color="warning" label="Paid ads" sx={{ height: 18, fontSize: 10 }} />}
+                {/* the agency's tags, editable here (2026-11-26) */}
+                {data?.id && <AgencyTagsEditor agencyId={data.id} value={data.tags} onSaved={(next) => setData((d: any) => (d ? { ...d, tags: next } : d))} />}
               </Stack>
             </Box>
             <Tooltip title="Close">

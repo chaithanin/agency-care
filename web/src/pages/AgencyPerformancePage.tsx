@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, Table, TableBody, TableCell, TableContainer,
-  TableHead, TableRow, Button, Alert, ToggleButton, ToggleButtonGroup,
+  TableHead, TableRow, Button, Alert, ToggleButton, ToggleButtonGroup, Autocomplete, TextField,
+  Dialog, DialogTitle, DialogContent, DialogActions, Chip, CircularProgress, Link as MuiLink,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
+import { Link as RouterLink } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
+import RecordActions from '../components/RecordActions';
+import { formatDate, formatMoney } from '../utils/format';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
@@ -27,6 +31,17 @@ interface Agency {
   name: string;
   byYear: Record<string, number>;
   total: number;
+  /** Deals in a won stage among those counted, and the units on them (owner, 2026-11-26). */
+  sold?: { deals: number; units: number };
+  /** Who looks after the agency — its active assignments. */
+  sellers?: string[];
+}
+
+interface PerfDeal {
+  id: string; bookingNo: string; dealName: string | null; customerName: string | null;
+  projectName: string | null; unit: string | null; roomType: string | null; units: number;
+  value: number; date: string | null; byProxy: boolean; stage: string; won: boolean; lost: boolean;
+  sale: string | null; closer: string | null;
 }
 
 interface Performance {
@@ -40,6 +55,8 @@ interface Performance {
   /** Dated after today, so in no year column — a performance report covers what has happened. */
   future: number;
   definition: string;
+  projects?: string[];
+  soldTotal?: { deals: number; units: number };
 }
 
 /** A blank cell, not a zero. A 0 reads as "we checked and there were none". */
@@ -58,28 +75,38 @@ export default function AgencyPerformancePage() {
    * would leave nothing to click to get back out of it.
    */
   const [allYears, setAllYears] = useState<number[]>([]);
+  /** `?project=` (owner, 2026-11-26: "search by project, see per project how many units they sold"). */
+  const [project, setProject] = useState<string | null>(null);
+  const [allProjects, setAllProjects] = useState<string[]>([]);
+  /** The row whose deals are open in the dialog. */
+  const [opened, setOpened] = useState<Agency | null>(null);
 
-  const load = useCallback((years: number[]) => {
+  const load = useCallback((years: number[], proj: string | null) => {
     setData(null);
     setError(null);
-    const q = years.length ? `?years=${years.join(',')}` : '';
-    api.get<Performance>(`/agencies/performance${q}`)
+    const params: Record<string, string> = {};
+    if (years.length) params.years = years.join(',');
+    if (proj) params.project = proj;
+    api.get<Performance>('/agencies/performance', { params })
       .then((r) => {
         setData(r.data);
         if (r.data.availableYears?.length) setAllYears(r.data.availableYears);
+        // Kept across reloads like the years: a filtered response still lists every project, but
+        // holding only the latest would blank the picker while it loads.
+        if (r.data.projects?.length) setAllProjects(r.data.projects);
       })
       .catch((e) => setError(errMsg(e)));
   }, []);
 
-  useEffect(() => { load(picked); }, [load, picked]);
+  useEffect(() => { load(picked, project); }, [load, picked, project]);
 
   const exportCsv = () => {
     if (!data) return;
-    const head = ['Agency Name', ...data.years.map(String), 'Grand Total'];
+    const head = ['Agency Name', 'Seller', ...data.years.map(String), 'Grand Total', 'Sold units'];
     const body = data.agencies.map((a) => [
-      a.name, ...data.years.map((y) => a.byYear[y] ?? ''), a.total,
+      a.name, (a.sellers ?? []).join(' / '), ...data.years.map((y) => a.byYear[y] ?? ''), a.total, a.sold?.units ?? 0,
     ]);
-    const total = ['Grand Total', ...data.years.map((y) => data.grandTotal.byYear[y] ?? ''), data.grandTotal.total];
+    const total = ['Grand Total', '', ...data.years.map((y) => data.grandTotal.byYear[y] ?? ''), data.grandTotal.total, data.soldTotal?.units ?? 0];
     // Quoted: agency names contain commas ("Siam Luxury Group Co., Ltd.").
     const csv = [head, total, ...body]
       .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
@@ -89,7 +116,7 @@ export default function AgencyPerformancePage() {
     a.href = url;
     // businessToday(), not toISOString().slice(0,10) — the second is UTC, so an export taken in
     // Bangkok before 07:00 would be filed under yesterday. `business-today.spec.ts` caught this.
-    a.download = `agency-performance-${businessToday()}.csv`;
+    a.download = `agency-performance${project ? `-${project.replace(/[^\w-]+/g, '_')}` : ''}-${businessToday()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -129,6 +156,20 @@ export default function AgencyPerformancePage() {
         Nothing selected means every year, which is the same convention the endpoint uses, so
         neither side has to translate the other's idea of "all".
       */}
+      {allProjects.length > 0 && (
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mb={1.5}>
+          <Typography variant="caption" color="text.secondary" fontWeight={700}>PROJECT</Typography>
+          <Autocomplete size="small" sx={{ minWidth: 240 }} options={allProjects} value={project}
+            onChange={(_, v) => setProject(v)}
+            renderInput={(p) => <TextField {...p} placeholder="All projects" />} />
+          {project && (
+            <Typography variant="caption" color="text.secondary">
+              Deals and units sold in {project} only
+            </Typography>
+          )}
+        </Stack>
+      )}
+
       {allYears.length > 1 && (
         <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mb={2}>
           <Typography variant="caption" color="text.secondary" fontWeight={700}>YEARS</Typography>
@@ -152,13 +193,13 @@ export default function AgencyPerformancePage() {
         </Stack>
       )}
 
-      {error ? <LoadError what="the agency performance figures" error={error} onRetry={() => load(picked)} />
+      {error ? <LoadError what="the agency performance figures" error={error} onRetry={() => load(picked, project)} />
         : !data ? <TableSkeletonBlock rows={10} />
         : !data.agencies.length ? (
           <EmptyState
-            title={picked.length ? 'No deals in the selected year(s)' : 'No deals to report yet'}
-            message={picked.length
-              ? 'Pick another year, or choose All years.'
+            title={picked.length || project ? 'No deals for this selection' : 'No deals to report yet'}
+            message={picked.length || project
+              ? 'Pick another year or project, or clear the filters.'
               : 'Figures appear once deals carry a booking date.'}
           />
         ) : (
@@ -203,11 +244,14 @@ export default function AgencyPerformancePage() {
                 rows scroll visibly underneath a sticky header. */}
             <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper' } }}>
               <TableCell>Agency Name</TableCell>
+              <TableCell>Seller</TableCell>
               {data.years.map((y) => <TableCell key={y} align="right">{y}</TableCell>)}
               <TableCell align="right">Grand Total</TableCell>
+              <TableCell align="right">Sold units</TableCell>
             </TableRow>
             <TableRow sx={{ '& th': { fontWeight: 800, bgcolor: 'background.paper', top: 37 } }}>
               <TableCell component="th">Grand Total</TableCell>
+              <TableCell component="th" />
               {data.years.map((y) => (
                 <TableCell component="th" key={y} align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
                   {cell(data.grandTotal.byYear[y])}
@@ -216,12 +260,19 @@ export default function AgencyPerformancePage() {
               <TableCell component="th" align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
                 {data.grandTotal.total.toLocaleString('en-US')}
               </TableCell>
+              <TableCell component="th" align="right" sx={{ fontVariantNumeric: 'tabular-nums', color: 'success.main' }}>
+                {cell(data.soldTotal?.units)}
+              </TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {data.agencies.map((a) => (
-              <TableRow key={a.agencyId ?? a.name} hover>
+              <TableRow key={a.agencyId ?? a.name} hover onClick={() => setOpened(a)} sx={{ cursor: 'pointer' }}
+                title="Open the deals behind this row">
                 <TableCell>{a.name}</TableCell>
+                <TableCell sx={{ color: a.sellers?.length ? 'text.primary' : 'text.disabled', whiteSpace: 'nowrap' }}>
+                  {a.sellers?.length ? a.sellers.join(', ') : a.agencyId ? 'Unassigned' : ''}
+                </TableCell>
                 {data.years.map((y) => (
                   <TableCell key={y} align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
                     {cell(a.byYear[y])}
@@ -230,6 +281,9 @@ export default function AgencyPerformancePage() {
                 <TableCell align="right" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
                   {a.total.toLocaleString('en-US')}
                 </TableCell>
+                <TableCell align="right" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: 'success.main' }}>
+                  {cell(a.sold?.units)}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -237,6 +291,117 @@ export default function AgencyPerformancePage() {
       </TableContainer>
         </>
       )}
+      {opened && (
+        <PerformanceDealsDialog agency={opened} years={picked} project={project} onClose={() => setOpened(null)} />
+      )}
     </Box>
+  );
+}
+
+/**
+ * The deals behind one row (owner, 2026-11-26: "when we click we can see the units they sold for
+ * us, and the data we have"). Same years and project as the row, from the server, so the list adds
+ * up to the number clicked. Each deal opens on the Deals board, where it is edited.
+ */
+function PerformanceDealsDialog({ agency, years, project, onClose }: {
+  agency: Agency; years: number[]; project: string | null; onClose: () => void;
+}) {
+  const [rows, setRows] = useState<PerfDeal[] | null>(null);
+  const [sold, setSold] = useState<{ deals: number; units: number } | null>(null);
+  const [capped, setCapped] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [onlySold, setOnlySold] = useState(false);
+
+  useEffect(() => {
+    const params: Record<string, string> = { agencyId: agency.agencyId ?? '' };
+    if (years.length) params.years = years.join(',');
+    if (project) params.project = project;
+    api.get<{ deals: PerfDeal[]; sold: { deals: number; units: number }; capped: boolean }>('/agencies/performance/deals', { params })
+      .then((r) => { setRows(r.data.deals ?? []); setSold(r.data.sold); setCapped(!!r.data.capped); })
+      .catch((e) => setError(errMsg(e)));
+  }, [agency.agencyId, years, project]);
+
+  const shown = (rows ?? []).filter((d) => !onlySold || d.won);
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="lg">
+      <DialogTitle sx={{ pb: 0.5 }}>
+        {agency.agencyId
+          ? <MuiLink component={RouterLink} to={`/agencies/${agency.agencyId}`} underline="hover">{agency.name}</MuiLink>
+          : agency.name}
+        <Typography variant="caption" color="text.secondary" display="block">
+          {[years.length ? years.join(', ') : 'All years', project ?? 'All projects'].join(' · ')}
+          {agency.sellers?.length ? ` · Seller: ${agency.sellers.join(', ')}` : ''}
+        </Typography>
+      </DialogTitle>
+      <DialogContent dividers>
+        {error ? <Alert severity="error">{error}</Alert>
+          : !rows ? <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>
+          : (
+            <>
+              <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mb={1.5}>
+                <Chip label={`${rows.length.toLocaleString('en-US')} deal(s)`} onClick={() => setOnlySold(false)}
+                  color={!onlySold ? 'primary' : 'default'} variant={!onlySold ? 'filled' : 'outlined'} />
+                <Chip label={`Sold: ${sold?.units ?? 0} unit(s) in ${sold?.deals ?? 0} deal(s)`} onClick={() => setOnlySold(true)}
+                  color={onlySold ? 'success' : 'default'} variant={onlySold ? 'filled' : 'outlined'} />
+                {capped && <Typography variant="caption" color="warning.main">Showing the latest 1,000 deals only.</Typography>}
+              </Stack>
+              {!shown.length ? <Typography variant="body2" color="text.secondary">No deals.</Typography> : (
+                <TableContainer sx={{ maxHeight: 520, overflowX: 'auto' }}>
+                  <Table size="small" stickyHeader>
+                    <TableHead>
+                      <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper', whiteSpace: 'nowrap' } }}>
+                        <TableCell>Date</TableCell><TableCell>Deal</TableCell><TableCell>Customer</TableCell>
+                        <TableCell>Project / unit</TableCell><TableCell align="right">Units</TableCell>
+                        <TableCell align="right">Value</TableCell><TableCell>Stage</TableCell>
+                        <TableCell>Sale / closer</TableCell><TableCell />
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {shown.map((d) => (
+                        <TableRow key={d.id} hover>
+                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                            {d.date ? formatDate(d.date) : '—'}
+                            {d.byProxy && <Typography variant="caption" color="text.secondary" display="block">expected close</Typography>}
+                          </TableCell>
+                          <TableCell>
+                            <MuiLink component={RouterLink} to={`/deals?open=${d.id}`} underline="hover">{d.bookingNo}</MuiLink>
+                            {d.dealName && <Typography variant="caption" color="text.secondary" display="block">{d.dealName}</Typography>}
+                          </TableCell>
+                          <TableCell>{d.customerName || '—'}</TableCell>
+                          <TableCell>
+                            {d.projectName || '—'}
+                            {(d.unit || d.roomType) && (
+                              <Typography variant="caption" color="text.secondary" display="block">
+                                {[d.unit, d.roomType].filter(Boolean).join(' · ')}
+                              </Typography>
+                            )}
+                          </TableCell>
+                          <TableCell align="right">{d.units}</TableCell>
+                          <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{d.value ? formatMoney(d.value) : '—'}</TableCell>
+                          <TableCell>
+                            <Chip size="small" label={d.stage} color={d.won ? 'success' : d.lost ? 'error' : 'default'}
+                              variant={d.won || d.lost ? 'filled' : 'outlined'} />
+                          </TableCell>
+                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                            {d.sale || '—'}
+                            {d.closer && <Typography variant="caption" color="text.secondary" display="block">Closer: {d.closer}</Typography>}
+                          </TableCell>
+                          <TableCell>
+                            <RecordActions r={{
+                              link: `/deals?open=${d.id}`, openLabel: 'Open deal', dealId: d.id,
+                              agencyId: agency.agencyId, agencyName: agency.name, customerName: d.customerName,
+                            }} />
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              )}
+            </>
+          )}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
   );
 }

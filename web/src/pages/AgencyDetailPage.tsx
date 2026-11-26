@@ -30,7 +30,9 @@ import AgencyDocumentsTab from '../components/agency/AgencyDocumentsTab';
 import AgencyExpensesTab from '../components/agency/AgencyExpensesTab';
 import AgencyTasksTab from '../components/agency/AgencyTasksTab';
 import AgencyStaffTab from '../components/agency/AgencyStaffTab';
+import AgencyTagsEditor from '../components/agency/AgencyTagsEditor';
 import AgencyCommissionTab from '../components/agency/AgencyCommissionTab';
+import AgencyBookingTab from '../components/agency/AgencyBookingTab';
 import AddTaskDialog from '../components/AddTaskDialog';
 import CustomerFormDialog from '../components/CustomerFormDialog';
 import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
@@ -175,8 +177,10 @@ function RelationshipCard({ agencyId, onOpen }: { agencyId: string; onOpen: Open
 
 const TABS = ['Overview', 'Visits', 'Activity', 'Leads & Deals', 'Staff', 'Tasks', 'Expenses',
   'Assessments', 'Commission', 'Promotions', 'Documents'] as const;
-type TabName = typeof TABS[number] | 'Mango Sales';
+type TabName = typeof TABS[number] | 'Mango Sales' | 'Booking';
 const MANGO_SALES_ROLES = ['manager', 'super_admin', 'admin'] as const;
+/** Booking quotations carry customers' names - the same roles the server answers. */
+const BOOKING_TAB_ROLES = ['manager', 'super_admin', 'admin', 'closer'] as const;
 
 export default function AgencyDetailPage() {
   const { id } = useParams();
@@ -237,6 +241,8 @@ export default function AgencyDetailPage() {
         {a.code && <Chip size="small" variant="outlined" label={a.code} />}
         {a.isFocus && <Chip size="small" color="warning" label="⭐ Focus" />}
         {a.status && <Chip size="small" color={statusColor(a.status)} label={statusLabel(a.status)} />}
+        {/* the agency's tags, in front of its data and editable here (2026-11-26) */}
+        <AgencyTagsEditor agencyId={String(id)} value={a.tags} onSaved={(next) => setA((x: any) => ({ ...x, tags: next }))} />
         <Box sx={{ flexGrow: 1 }} />
         <Button variant="outlined" startIcon={<GridViewIcon />} onClick={() => navigate('/agency-matrix')}>Matrix</Button>
         <Button variant="contained" startIcon={<EditIcon />} onClick={() => navigate(`/agencies/${id}/form`)}>Edit</Button>
@@ -249,6 +255,8 @@ export default function AgencyDetailPage() {
               {TABS.map((t) => <Tab key={t} value={t} label={t} />)}
               {/* Prices, payments and customer names: managers and admins only (owner, 2026-11-20). */}
               {can(user, MANGO_SALES_ROLES) && <Tab value="Mango Sales" label="Mango Sales" />}
+              {/* Quotations and units sold, from the Booking system (owner, 2026-11-26). */}
+              {can(user, BOOKING_TAB_ROLES) && <Tab value="Booking" label="Booking" />}
             </Tabs>
           </Paper>
 
@@ -317,6 +325,7 @@ export default function AgencyDetailPage() {
             {tab === 'Promotions' && <AgencyPromotionsTab agencyId={String(id)} />}
             {tab === 'Documents' && <AgencyDocumentsTab agency={a} />}
             {tab === 'Mango Sales' && <AgencyMangoSalesTab agencyId={String(id)} />}
+            {tab === 'Booking' && <AgencyBookingTab agencyId={String(id)} />}
             </Box>
           </Paper>
           <AddTaskDialog open={taskOpen} onClose={() => setTaskOpen(false)} agencyId={String(id)}

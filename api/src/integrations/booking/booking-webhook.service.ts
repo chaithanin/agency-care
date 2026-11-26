@@ -8,7 +8,7 @@ import { calcAgencyScore } from '../../agency/agency.service';
 import { NotificationService } from '../../notification/notification.service';
 import { CatchCron } from '../../common/catch-cron';
 import {
-  summariseEvents, reprocessPlan, unmatchedNotice, shortNote,
+  summariseEvents, reprocessPlan, unmatchedNotice, shortNote, foldAgencySales,
   NEEDS_ATTENTION, type BookingQueue,
 } from './booking-events.rules';
 
@@ -280,6 +280,32 @@ export class BookingWebhookService {
       note: shortNote(r.note),
       occurredAt: r.occurredAt.toISOString(),
     }));
+  }
+
+  /**
+   * The units Booking says this agency sold, room by room, net of reversals — beside the running
+   * total the webhook keeps on the agency, so the page can show both and a difference is visible.
+   */
+  async agencySales(agencyId: string) {
+    const [events, agency] = await Promise.all([
+      this.prisma.bookingEvent.findMany({
+        where: { agencyId, status: 'processed', OR: [{ toStatus: SALE_STATUS }, { fromStatus: SALE_STATUS }] },
+        select: {
+          id: true, project: true, roomCode: true, fromStatus: true, toStatus: true, occurredAt: true,
+          quota: true, price: true, saleName: true, bookingRef: true,
+        },
+      }),
+      this.prisma.agency.findUnique({ where: { id: agencyId }, select: { totalUnitsSold: true, lastSaleDate: true } }),
+    ]);
+    const units = foldAgencySales(events, SALE_STATUS);
+    const byProject: Record<string, number> = {};
+    for (const u of units) byProject[u.project] = (byProject[u.project] ?? 0) + 1;
+    return {
+      units,
+      byProject,
+      totalUnitsSold: agency?.totalUnitsSold ?? null,
+      lastSaleDate: agency?.lastSaleDate ?? null,
+    };
   }
 
   /** ประมวลผลซ้ำทุก event ที่ยังจับคู่ไม่ได้ (หลังเพิ่ม/แก้ชื่อเอเจนซี่) */

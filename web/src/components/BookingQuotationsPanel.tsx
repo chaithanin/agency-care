@@ -36,7 +36,7 @@ function Row({ label, value }: { label: string; value?: React.ReactNode }) {
   );
 }
 
-export default function BookingQuotationsPanel({ from, to, period }: { from: string; to: string; period: string }) {
+export default function BookingQuotationsPanel({ from, to, period, agencyId }: { from: string; to: string; period: string; agencyId?: string }) {
   const [data, setData] = useState<Resp | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -45,11 +45,11 @@ export default function BookingQuotationsPanel({ from, to, period }: { from: str
   useEffect(() => {
     let alive = true;
     setData(null); setError('');
-    api.get<Resp>('/integrations/booking/quotations', { params: { from, to } })
+    api.get<Resp>('/integrations/booking/quotations', { params: agencyId ? { from, to, agencyId } : { from, to } })
       .then((r) => { if (alive) setData(r.data); })
       .catch((e) => { if (alive) setError(errMsg(e)); });
     return () => { alive = false; };
-  }, [from, to, retry]);
+  }, [from, to, agencyId, retry]);
 
   const rows = data?.rows ?? [];
   const cols = '1fr 1.1fr 1.3fr 1.3fr 1.1fr .8fr .9fr';

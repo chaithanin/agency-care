@@ -110,3 +110,34 @@ export function shortNote(note: string | null | undefined): string {
   if (!n) return 'no reason recorded';
   return n.length > 180 ? `${n.slice(0, 177)}…` : n;
 }
+
+/**
+ * The units an agency has sold, as Booking reported them (owner, 2026-11-26: "how many units they
+ * sold for us"). Folded per room, oldest first, from the PROCESSED events only: a room whose last
+ * sale-affecting event put it into the sold status counts; one sold and later reversed does not.
+ * This is the same rule the webhook used to move `totalUnitsSold`, read back as rows.
+ */
+export interface SaleEventRow {
+  id: string; project: string; roomCode: string; fromStatus: string; toStatus: string;
+  occurredAt: Date; quota: string | null; price: unknown; saleName: string | null; bookingRef: string | null;
+}
+export function foldAgencySales(events: SaleEventRow[], saleStatus: string) {
+  const byRoom = new Map<string, SaleEventRow>();
+  for (const e of [...events].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime())) {
+    if (e.toStatus !== saleStatus && e.fromStatus !== saleStatus) continue;
+    byRoom.set(`${e.project}\u0000${e.roomCode}`, e);
+  }
+  return [...byRoom.values()]
+    .filter((e) => e.toStatus === saleStatus)
+    .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime())
+    .map((e) => ({
+      eventId: e.id,
+      project: e.project,
+      roomCode: e.roomCode,
+      soldAt: e.occurredAt.toISOString(),
+      quota: e.quota,
+      price: e.price != null ? Number(String(e.price)) : null,
+      saleName: e.saleName,
+      bookingRef: e.bookingRef,
+    }));
+}
