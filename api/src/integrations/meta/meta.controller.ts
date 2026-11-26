@@ -3,6 +3,7 @@ import { CurrentUser, Roles } from '../../auth/guards';
 import type { RequestUser } from '../../common/current-user.decorator';
 import { MetaConnectionService } from './meta-connection.service';
 import { MetaLeadsService } from './meta-leads.service';
+import { MetaWhatsAppService } from './meta-whatsapp.service';
 
 /**
  * Settings → Integrations → Meta (owner, 2026-11-26). Marketing and managers see the state and the
@@ -10,7 +11,11 @@ import { MetaLeadsService } from './meta-leads.service';
  */
 @Controller('integrations/meta')
 export class MetaController {
-  constructor(private readonly meta: MetaConnectionService, private readonly leads: MetaLeadsService) {}
+  constructor(
+    private readonly meta: MetaConnectionService,
+    private readonly leads: MetaLeadsService,
+    private readonly whatsapp: MetaWhatsAppService,
+  ) {}
 
   @Roles('admin', 'super_admin', 'manager', 'marketing')
   @Get('status')
@@ -61,6 +66,26 @@ export class MetaController {
   @Post('leads/read')
   readLeads(@CurrentUser() user: RequestUser, @Body() body: { days?: number }) {
     return this.leads.poll(user.id, Number(body?.days) || undefined);
+  }
+
+  /** WhatsApp inbox (phase 2): conversations on the enabled business numbers. */
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  @Get('whatsapp')
+  waConversations() {
+    return this.whatsapp.conversations();
+  }
+
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  @Get('whatsapp/:waId')
+  waThread(@Param('waId') waId: string) {
+    return this.whatsapp.thread(waId);
+  }
+
+  /** A reply inside 24 hours. Refused unless META_WA_REPLIES_ENABLED=true on the server. */
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  @Post('whatsapp/:waId/reply')
+  waReply(@CurrentUser() user: RequestUser, @Param('waId') waId: string, @Body() body: { text?: unknown }) {
+    return this.whatsapp.reply(user.id, waId, body?.text);
   }
 
   @Roles('admin', 'super_admin')

@@ -49,8 +49,8 @@ export const WRITE_PERMISSIONS = new Set([
   'whatsapp_business_messaging', 'publish_video', 'catalog_management',
 ]);
 
-export type AssetKind = 'ad_account' | 'page' | 'instagram' | 'whatsapp_business';
-export const ASSET_KINDS: readonly AssetKind[] = ['ad_account', 'page', 'instagram', 'whatsapp_business'];
+export type AssetKind = 'ad_account' | 'page' | 'instagram' | 'whatsapp_business' | 'whatsapp_number';
+export const ASSET_KINDS: readonly AssetKind[] = ['ad_account', 'page', 'instagram', 'whatsapp_business', 'whatsapp_number'];
 
 /**
  * A pasted token, checked for shape before anything is sent anywhere. Meta tokens are long runs of
@@ -179,6 +179,21 @@ export function whatsappAccountsFrom(rows: Record<string, unknown>[], business: 
     .map((r) => ({
       kind: 'whatsapp_business' as const, metaId: str(r.id) ?? '', name: str(r.name) ?? str(r.id) ?? '', parentId: null,
       businessId: business.id, businessName: business.name, currency: str(r.currency), status: null, tasks: [], raw: {},
+    }))
+    .filter((a) => /^\d+$/.test(a.metaId));
+}
+
+/**
+ * `/{waba}/phone_numbers` rows → WhatsApp numbers (phase 2). The number to use is chosen by
+ * enabling it on Settings -> Meta; until then no message on any number is taken in.
+ */
+export function whatsappNumbersFrom(rows: Record<string, unknown>[], waba: { id: string; businessName: string | null }): DiscoveredAsset[] {
+  return rows
+    .map((r) => ({
+      kind: 'whatsapp_number' as const, metaId: str(r.id) ?? '',
+      name: [str(r.display_phone_number), str(r.verified_name)].filter(Boolean).join(' \u00b7 ') || (str(r.id) ?? ''),
+      parentId: waba.id, businessId: null, businessName: waba.businessName, currency: null,
+      status: str(r.quality_rating), tasks: [], raw: { displayPhoneNumber: str(r.display_phone_number), verifiedName: str(r.verified_name) },
     }))
     .filter((a) => /^\d+$/.test(a.metaId));
 }

@@ -6,7 +6,7 @@ import { parseAccounts } from '../../marketing-report/meta-ads.client';
 import {
   ASSET_KINDS, AssetKind, DiscoveredAsset, META_GRAPH_VERSION, adAccountsFrom, appSecretProof, classifyPermissions,
   cleanLabel, grantedPermissions, graphError, initialAdAccount, isTokenError, pagesFrom, tokenShapeError,
-  whatsappAccountsFrom,
+  whatsappAccountsFrom, whatsappNumbersFrom,
 } from './meta.rules';
 
 const PROVIDER = 'meta';
@@ -205,8 +205,15 @@ export class MetaConnectionService {
         const id = String(b.id ?? '');
         if (!/^\d+$/.test(id)) continue;
         const wa = await this.getAll(`/${id}/owned_whatsapp_business_accounts`, token, { fields: 'id,name,currency', limit: '100' });
-        if (wa.ok) found.push(...whatsappAccountsFrom(wa.rows, { id, name: typeof b.name === 'string' ? b.name : null }));
-        else warnings.push(`WhatsApp (${typeof b.name === 'string' ? b.name : id}): ${wa.error.message}`);
+        if (wa.ok) {
+          const accounts = whatsappAccountsFrom(wa.rows, { id, name: typeof b.name === 'string' ? b.name : null });
+          found.push(...accounts);
+          for (const acc of accounts) {
+            const nums = await this.getAll(`/${acc.metaId}/phone_numbers`, token, { fields: 'id,display_phone_number,verified_name,quality_rating', limit: '100' });
+            if (nums.ok) found.push(...whatsappNumbersFrom(nums.rows, { id: acc.metaId, businessName: acc.businessName }));
+            else warnings.push(`WhatsApp numbers (${acc.name}): ${nums.error.message}`);
+          }
+        } else warnings.push(`WhatsApp (${typeof b.name === 'string' ? b.name : id}): ${wa.error.message}`);
       }
     } else {
       warnings.push(`Businesses: ${biz.error.message}`);
@@ -219,7 +226,7 @@ export class MetaConnectionService {
     const readKinds = new Set<AssetKind>([
       ...(acts.ok ? ['ad_account' as const] : []),
       ...(pages.ok ? ['page' as const, 'instagram' as const] : []),
-      ...(biz.ok ? ['whatsapp_business' as const] : []),
+      ...(biz.ok ? ['whatsapp_business' as const, 'whatsapp_number' as const] : []),
     ]);
     for (const a of found) {
       const existing = await this.prisma.metaAsset.findUnique({ where: { kind_metaId: { kind: a.kind, metaId: a.metaId } } });

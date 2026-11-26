@@ -4108,6 +4108,28 @@ model MetaLeadEvent {
   @@map("meta_lead_events")
 }
 
+/// WhatsApp messages on an enabled business number (2026-11-26, Meta Ads Management Center phase 2).
+/// `wamid` is Meta's message id and unique, so a webhook Meta retries is a no-op.
+model WaMessage {
+  id             String    @id @default(cuid())
+  wamid          String    @unique
+  phoneNumberId  String    @map("phone_number_id") // our business number
+  waId           String    @map("wa_id") // the customer's WhatsApp id (their number, digits only)
+  direction      String // in | out
+  type           String // text | image | ...
+  text           String?
+  sentAt         DateTime  @map("sent_at")
+  status         String? // out: sent | delivered | read | failed
+  customerLeadId String?   @map("customer_lead_id")
+  sentById       String?   @map("sent_by_id") // out: the User who replied
+  raw            Json?
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([waId, sentAt])
+  @@index([customerLeadId])
+  @@map("wa_messages")
+}
+
 model SocialOauthState {
   id           String   @id @default(cuid())
   state        String   @unique
