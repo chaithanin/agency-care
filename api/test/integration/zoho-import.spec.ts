@@ -25,6 +25,11 @@ function fakeDb(seed: { customers?: any[] } = {}) {
       findUnique: async ({ where, select }: any) => { const c = customers.find((x) => x.id === where.id); return c ? pick(c, select) : null; },
       create: async ({ data, select }: any) => { const now = new Date(); const c = { id: id('c'), ...data, updatedAt: now }; customers.push(c); return pick(c, select); },
       update: async ({ where, data }: any) => { const c = customers.find((x) => x.id === where.id); Object.assign(c, data); return c; },
+      updateMany: async ({ where, data }: any) => {
+        const hit = customers.filter((c) => c.id === where.id && c.dataSource === where.dataSource && (where.ownerName === null ? c.ownerName == null : true));
+        for (const c of hit) Object.assign(c, data);
+        return { count: hit.length };
+      },
       deleteMany: async ({ where }: any) => { for (const i of where.id.in) customers.splice(customers.findIndex((c) => c.id === i), 1); },
     },
     customerRecord: {
@@ -111,6 +116,17 @@ describe('the import', () => {
     const again = await svc.runImport('u1', 50);
     expect(again).toMatchObject({ created: 0, linked: 0, alreadyImported: 2 });
     expect(db.records.filter((r) => r.kind === 'zoho_link')).toHaveLength(1);
+  });
+
+  it('keeps the Zoho owner NAME (COQL gives only the id), and a re-run fills it on earlier imports', async () => {
+    const db = fakeDb();
+    const z = fakeZoho([lead('L1', '2024-01-01T10:00:00+07:00', { Owner: { id: 'zg' } })]);
+    const svc = new ZohoImportService(db.prisma, z as any, audit);
+    await svc.runImport('u1', 50);
+    expect(db.customers[0].ownerName).toBe('Grace');
+    db.customers[0].ownerName = null; // as the first production batch stored it
+    await svc.runImport('u1', 50);
+    expect(db.customers[0].ownerName).toBe('Grace');
   });
 
   it('refuses when the records read do not match the Zoho count', async () => {
