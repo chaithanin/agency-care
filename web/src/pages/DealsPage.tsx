@@ -247,10 +247,18 @@ export default function DealsPage() {
   useEffect(() => {
     const o = sp.get('open');
     const qParam = sp.get('q');
-    if (o || qParam) {
+    // ?agencyId= / ?project= — "Open on Deals board" from an agency's page or a report (2026-11-26).
+    // Before this the link opened the whole board, unfiltered, and looked like it had worked.
+    const agencyParam = sp.get('agencyId');
+    const projectParam = sp.get('project');
+    if (o || qParam || agencyParam || projectParam) {
       if (o) setOpenDealId(o);
       if (qParam) setQ(qParam);
-      const n = new URLSearchParams(sp); n.delete('open'); n.delete('q'); setSp(n, { replace: true });
+      if (agencyParam) setAgencyId(agencyParam);
+      if (projectParam) setProject(projectParam);
+      const n = new URLSearchParams(sp);
+      ['open', 'q', 'agencyId', 'project'].forEach((k) => n.delete(k));
+      setSp(n, { replace: true });
     }
   }, [sp, setSp]);
   const [agencies, setAgencies] = useState<AgencyOpt[]>([]);

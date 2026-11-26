@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Logger, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Logger, Param, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ConfigService } from '@nestjs/config';
 import { SkipThrottle } from '@nestjs/throttler';
@@ -92,10 +92,21 @@ export class BookingWebhookController {
    */
   @Roles('admin', 'closer', 'manager')
   @Get('quotations')
-  async quotations(@Query('from') from?: string, @Query('to') to?: string) {
+  async quotations(@Query('from') from?: string, @Query('to') to?: string, @Query('agencyId') agencyId?: string) {
     const today = bangkokToday();
     const range = businessInstants(dayRangeFilter(from || today.slice(0, 8) + '01', to || today, 'The quotation date range'));
-    return this.quotationsService.list(range!.gte!, range!.lt!);
+    const res = await this.quotationsService.list(range!.gte!, range!.lt!);
+    // `?agencyId=` - one agency's quotations, for its Booking tab (owner, 2026-11-26). Filtered after
+    // matching, so it is exactly the rows the period report credits to that agency.
+    return agencyId ? { ...res, rows: res.rows.filter((r) => r.agencyId === agencyId) } : res;
+  }
+
+  /** Units Booking reported this agency sold, net of reversals (the agency's Booking tab). */
+  @Roles('admin', 'closer', 'manager')
+  @Get('agency-sales')
+  agencySales(@Query('agencyId') agencyId?: string) {
+    if (!agencyId) throw new BadRequestException('agencyId is required');
+    return this.service.agencySales(agencyId);
   }
 
   @Roles('admin', 'closer')

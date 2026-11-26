@@ -1,3 +1,4 @@
+import { splitTags } from '../components/agency/AgencyTagsEditor';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams} from 'react-router-dom';
 import {
@@ -32,6 +33,7 @@ import {
   useMediaQuery,
   ToggleButton,
   ToggleButtonGroup,
+  Autocomplete,
 } from '@mui/material';
 import AddAgencyDialog from '../components/AddAgencyDialog';
 import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
@@ -644,6 +646,9 @@ export default function AgenciesPage() {
     [rows],
   );
 
+  // every tag already on an agency, for the Tag filter
+  const tagOptions = useMemo(() => [...new Set(rows.flatMap((a) => splitTags(a.tags)))].sort((x, y) => x.localeCompare(y)), [rows]);
+
   const filtered = useMemo(() => {
     // Multi-word search (every word must match) across all fields + tags + assigned seller names
     const words = filterQ.toLowerCase().split(/\s+/).filter(Boolean);
@@ -936,6 +941,10 @@ export default function AgenciesPage() {
               {classificationOptions.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
             </TextField>
           )}
+          {/* by tag (2026-11-26): the tags already on agencies, or type one */}
+          <Autocomplete freeSolo size="small" options={tagOptions} value={filterTags || null}
+            onChange={(_, v) => setFilterTags(String(v ?? ''))} onInputChange={(_, _v, reason) => { if (reason === 'clear') setFilterTags(''); }}
+            sx={{ minWidth: 170 }} renderInput={(p) => <TextField {...p} label="Tag" />} />
           <TextField select size="small" label={t('c.seller')} value={filterSeller}
             onChange={(e) => setFilterSeller(e.target.value)} sx={{ minWidth: 160 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
@@ -998,6 +1007,11 @@ export default function AgenciesPage() {
                           onClick={() => navigate(`/agencies/${a.id}`)}>
                           {a.name}
                         </Typography>
+                        {tags.length > 0 && (
+                          <Stack direction="row" spacing={0.3} flexWrap="wrap" useFlexGap sx={{ my: 0.3 }}>
+                            {tags.map((t) => <Chip key={t} size="small" label={t} onClick={() => setFilterTags(t)} sx={{ height: 18, fontSize: 10, bgcolor: 'action.selected' }} />)}
+                          </Stack>
+                        )}
                         <Typography variant="caption" color="text.secondary" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
                           onClick={() => setTimelineFor(a)}>
                           {t('c.code')}: {a.code}
@@ -1148,6 +1162,11 @@ export default function AgenciesPage() {
                       </Typography>
                     </Tooltip>
                     <Stack direction="row" spacing={0.3} flexWrap="wrap" useFlexGap sx={{ mt: 0.3 }}>
+                      {/* tags in front of the agency's data (2026-11-26); a click filters the list by it */}
+                      {splitTags(a.tags).map((t) => (
+                        <Chip key={t} size="small" label={t} onClick={() => setFilterTags(t)}
+                          sx={{ height: 18, fontSize: 10, bgcolor: 'action.selected', cursor: 'pointer' }} />
+                      ))}
                       {(() => {
                         const cd = agreementCountdown(a.agreementExpiry, a.agreementActive);
                         return cd ? <Chip size="small" color={cd.color} label={cd.label} sx={{ height: 18, fontSize: 10 }} /> : null;
