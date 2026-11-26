@@ -313,37 +313,38 @@ describe('matching the way the two systems really write a room', () => {
   });
 });
 
-describe('Harmonia building names (owner, 2026-11-26: "APUS=A, Castro=B")', () => {
+describe('building names per project (owner, 2026-11-26)', () => {
   const harmonia = (o: Partial<Parameters<typeof indexMango>[0][number]> = {}) =>
-    mango({ projectName: 'Harmonia City Garden Pattaya', building: '\u0e2d\u0e32\u0e04\u0e32\u0e23 A', room: '802', ...o });
+    mango({ projectName: 'Harmonia City Garden Pattaya', building: 'อาคาร A', room: '802', ...o });
 
-  it('APUS 802 is Mango building A, room 802; Castro 114 is building B', () => {
-    const idx = indexMango([harmonia({ docno: 'A802' }), harmonia({ docno: 'A803', room: '803' }), harmonia({ docno: 'B114', building: '\u0e2d\u0e32\u0e04\u0e32\u0e23 B', room: '114' })]);
+  it('Harmonia: APUS 802 is building A; Castro 114 is building C (not B)', () => {
+    const idx = indexMango([
+      harmonia({ docno: 'A802' }), harmonia({ docno: 'A803', room: '803' }),
+      harmonia({ docno: 'B114', building: 'อาคาร B', room: '114' }),
+      harmonia({ docno: 'C114', building: 'อาคาร C', room: '114' }),
+    ]);
     expect(matchDeal(deal({ projectName: 'Harmonia City Garden', unit: 'APUS 802-803' }), idx, HEALTHY).docno).toBe('A802');
-    expect(matchDeal(deal({ projectName: 'Harmonia City Garden', unit: 'Castro 114' }), idx, HEALTHY).docno).toBe('B114');
     expect(matchDeal(deal({ projectName: 'Harmonia City Garden', unit: 'Apu 803' }), idx, HEALTHY).docno).toBe('A803');
+    expect(matchDeal(deal({ projectName: 'Harmonia City Garden', unit: 'Castro 114' }), idx, HEALTHY).docno).toBe('C114');
   });
 
-  it('CONTROL — the names mean nothing outside Harmonia', () => {
+  it('every name gives its letter, inside its own project only', () => {
+    for (const [unit, key] of [['Bella 210', 'B210'], ['Diamond 305', 'D305'], ['Castro 114', 'C114']]) {
+      expect(dealUnitKeysIn(unit, 'Harmonia City Garden')).toContain(key);
+    }
+    for (const [unit, key] of [['Apollo 215', 'A215'], ['Barcelona 301', 'B301'], ['BARCELON 301', 'B301'], ['Corsica 412', 'C412'], ['Delos 118', 'D118'], ['Eden 101', 'E101'], ['Florence 707', 'F707']]) {
+      expect(dealUnitKeysIn(unit, 'Olympus City Garden')).toContain(key);
+    }
+  });
+
+  it('CONTROL — a name never crosses projects', () => {
+    expect(dealUnitKeysIn('Apollo 215', 'Harmonia City Garden')).not.toContain('A215');
+    expect(dealUnitKeysIn('APUS 802', 'Olympus City Garden')).not.toContain('A802');
     expect(dealUnitKeysIn('APUS 802', 'Love It')).not.toContain('A802');
-    expect(dealUnitKeysIn('APUS 802', 'Harmonia City Garden')).toContain('A802');
   });
 
-  it('CONTROL — Castro never takes building A\'s room', () => {
+  it('CONTROL — Castro never takes room 114 of building A', () => {
     const idx = indexMango([harmonia({ docno: 'A114', room: '114' })]);
     expect(matchDeal(deal({ projectName: 'Harmonia City Garden', unit: 'Castro 114' }), idx, HEALTHY).status).toBe('not_in_mango');
-  });
-});
-
-describe('Harmonia building names, all four (owner, 2026-11-26: A=APOLLO, B=BARCELON, C=CORSICA, D=DELOS)', () => {
-  it('each name gives its letter inside Harmonia', () => {
-    expect(dealUnitKeysIn('Apollo 215', 'Harmonia City Garden')).toContain('A215');
-    expect(dealUnitKeysIn('Barcelona 301', 'Harmonia City Garden')).toContain('B301');
-    expect(dealUnitKeysIn('BARCELON 301', 'Harmonia City Garden')).toContain('B301');
-    expect(dealUnitKeysIn('Corsica 412', 'Harmonia City Garden')).toContain('C412');
-    expect(dealUnitKeysIn('Delos 118', 'Harmonia City Garden')).toContain('D118');
-  });
-  it('CONTROL — a name with no letter given adds nothing', () => {
-    expect(dealUnitKeysIn('Eden 101', 'Harmonia City Garden')).toEqual(dealUnitKeys('Eden 101'));
   });
 });
