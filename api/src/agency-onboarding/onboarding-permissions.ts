@@ -61,22 +61,25 @@ type Cap =
  */
 const MATRIX: Record<Cap, OnboardingRole[]> = {
   reassign:          ['system_admin', 'manager'],
-  editProfile:       ['system_admin', 'agency_support', 'seller'],
-  uploadDocument:    ['system_admin', 'agency_support', 'seller'],
-  // Manager ดูได้อย่างเดียว — ยืนยันเอกสารเป็นงานของ Agency Support
+  // Manager on every phase (owner, 2026-11-26, a manager blocked with "Your role (manager) cannot
+  // change Phase 6 items"): each phase's form and checklist is gated by one row here, and Manager
+  // was on two of the seven, so a manager could watch an onboarding stall and do nothing about it.
+  editProfile:       ['system_admin', 'manager', 'agency_support', 'seller'],
+  uploadDocument:    ['system_admin', 'manager', 'agency_support', 'seller'],
+  // ยืนยันเอกสารเป็นงานของ Agency Support (การตรวจ ไม่ใช่การกรอก — ไม่ใช่ Phase)
   verifyDocument:    ['system_admin', 'agency_support'],
-  // กฎที่ 1: แก้ข้อมูลบัญชีธนาคารได้เฉพาะ System Admin (กันแก้ปลายทางการจ่ายเงิน)
+  // กฎที่ 1: แก้ข้อมูลบัญชีธนาคารได้เฉพาะ System Admin (กันแก้ปลายทางการจ่ายเงิน) — kept even for Manager
   editBank:          ['system_admin'],
   verifyBank:        ['system_admin', 'agency_support'],
   editCommunication: ['system_admin', 'manager', 'seller'],
-  editVenio:         ['system_admin', 'agency_support', 'seller'],
-  editReport:        ['system_admin', 'seller'],
-  editMarketing:     ['system_admin', 'marketing'],
-  editAgreement:     ['system_admin', 'agency_support'],
+  editVenio:         ['system_admin', 'manager', 'agency_support', 'seller'],
+  editReport:        ['system_admin', 'manager', 'seller'],
+  editMarketing:     ['system_admin', 'manager', 'marketing'],
+  editAgreement:     ['system_admin', 'manager', 'agency_support'],
   verifyAgreement:   ['system_admin', 'manager'],
-  editMaterials:     ['system_admin', 'marketing'],
-  editVisit:         ['system_admin', 'seller'],
-  editActivity:      ['system_admin', 'seller'],
+  editMaterials:     ['system_admin', 'manager', 'marketing'],
+  editVisit:         ['system_admin', 'manager', 'seller'],
+  editActivity:      ['system_admin', 'manager', 'seller'],
   // กฎที่ 3: ปิดงานได้เฉพาะ Manager ขึ้นไป (ตรวจความครบของรายการบังคับใน service)
   complete:          ['system_admin', 'manager'],
 };

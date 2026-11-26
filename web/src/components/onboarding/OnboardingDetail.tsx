@@ -119,15 +119,24 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
             </Typography>
           </Box>
         </Stack>
-        <Stepper nonLinear activeStep={phase - 1} alternativeLabel sx={{ overflowX: 'auto', pb: 1 }}>
-          {d.phases.map((p) => (
-            <Step key={p.no} completed={p.no < d.phase}>
-              <StepButton onClick={() => setPhase(p.no)}>
-                <Typography variant="caption" fontWeight={phase === p.no ? 800 : 500}>{p.name}</Typography>
-              </StepButton>
-            </Step>
-          ))}
-        </Stepper>
+        {/* Seven phases do not fit a phone or a half-width card (owner, 2026-11-26: the stepper was
+            cut off). Each step keeps a minimum width and the row scrolls inside its own box, rather
+            than squeezing labels until the first and last are clipped; labels wrap to two lines. */}
+        <Box sx={{ overflowX: 'auto', pb: 1 }}>
+          <Stepper nonLinear activeStep={phase - 1} alternativeLabel
+            sx={{ minWidth: d.phases.length * 104, '& .MuiStep-root': { px: 0.5, minWidth: 104 } }}>
+            {d.phases.map((p) => (
+              <Step key={p.no} completed={p.no < d.phase}>
+                <StepButton onClick={() => setPhase(p.no)} sx={{ py: 1 }}>
+                  <Typography variant="caption" fontWeight={phase === p.no ? 800 : 500}
+                    sx={{ display: 'block', lineHeight: 1.25, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+                    {p.no}. {p.name}
+                  </Typography>
+                </StepButton>
+              </Step>
+            ))}
+          </Stepper>
+        </Box>
       </Paper>
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
