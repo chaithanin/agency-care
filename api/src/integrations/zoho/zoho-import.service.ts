@@ -200,7 +200,18 @@ export class ZohoImportService {
       for (const { module, d, r } of raw) {
         const { outcome, customerId } = classify(r, idx);
         if (outcome === 'excluded_duplicated') { res.skippedDuplicated++; continue; }
-        if (outcome === 'update_existing') { res.alreadyImported++; continue; }
+        if (outcome === 'update_existing') {
+          res.alreadyImported++;
+          // the first batch (26 Nov) stored no Zoho owner name — COQL gives the owner's id only;
+          // fill it in on records this import created, never on anyone else's
+          if (customerId && r.ownerName) {
+            await this.prisma.customerLead.updateMany({
+              where: { id: customerId, dataSource: 'zoho_import', ownerName: null },
+              data: { ownerName: r.ownerName },
+            });
+          }
+          continue;
+        }
         if (outcome === 'review_conflict' || outcome === 'review_multiple') { res.review++; reviewIds.push(externalIdOf(r)); continue; }
         if (done >= limit) { res.remaining++; continue; }
 
@@ -224,7 +235,8 @@ export class ZohoImportService {
         const empId = OWNER_MAP[ownerName] ? empByCode.get(OWNER_MAP[ownerName]) : undefined;
         const scope = scopeOf(r.createdTime, module === 'Leads' ? r.leadStatus : null, now);
         const created = await this.prisma.customerLead.create({
-          data: customerFromZoho(module, d, { ownerIds: empId ? [empId] : [], batchId: batch.id, userId, now, scope }) as never,
+          // the Zoho owner's NAME, kept as who handled the lead before (COQL gives the id only)
+          data: { ...customerFromZoho(module, d, { ownerIds: empId ? [empId] : [], batchId: batch.id, userId, now, scope }), ownerName: r.ownerName ?? null } as never,
           select: { id: true },
         });
         const att = attributionFrom(d);
