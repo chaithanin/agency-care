@@ -51,6 +51,11 @@ const roleLabel: Record<string, string> = {
 
 const emptyCreate = { email: '', name: '', password: '', role: 'sales', photoUrl: '' };
 
+interface PhotoReport {
+  checked: number; lineChecked: number; lineEnabled: boolean;
+  problems: { userId: string; name: string; email: string; photo: string; problem: string; fix: string }[];
+}
+
 export default function UsersPage() {
   const { t } = useT();
   const { user: me, startImpersonation } = useAuth();
@@ -63,6 +68,9 @@ export default function UsersPage() {
   const [deleteFor, setDeleteFor] = useState<User | null>(null);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
+  // whose picture does not show, and what fixes it (owner, 2026-11-26)
+  const [photoReport, setPhotoReport] = useState<PhotoReport | null>(null);
+  const [checkingPhotos, setCheckingPhotos] = useState(false);
   const [photoPreview, setPhotoPreview] = useState<string>('');
   const [syncing, setSyncing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -87,6 +95,14 @@ export default function UsersPage() {
     try { await fn(); } finally { setSaving(false); }
   };
 
+  const checkPhotos = async () => {
+    setCheckingPhotos(true);
+    try {
+      const r = await api.get<PhotoReport>('/users/line-photo-problems', { timeout: 120_000 });
+      setPhotoReport(r.data);
+    } catch (e) { setError(errMsg(e)); }
+    finally { setCheckingPhotos(false); }
+  };
   const syncLinePhotos = async () => {
     setError(''); setMsg(''); setSyncing(true);
     try {
@@ -94,6 +110,8 @@ export default function UsersPage() {
       const d = r.data as { total: number; updated: number; skipped: number; noProfile: number };
       setMsg(`Fetched photos from LINE — updated ${d.updated} users (with lineID ${d.total} · skipped ${d.skipped} · no photo / not a bot friend ${d.noProfile})`);
       load();
+      // then say WHO still has no picture, instead of only how many
+      void checkPhotos();
     } catch (e) { setError(errMsg(e)); }
     finally { setSyncing(false); }
   };
@@ -225,6 +243,11 @@ export default function UsersPage() {
             startIcon={syncing ? <CircularProgress size={16} /> : undefined}
             onClick={syncLinePhotos}>
             {syncing ? 'Fetching photos...' : 'Fetch photos from LINE'}
+          </Button>
+          <Button variant="outlined" disabled={checkingPhotos}
+            startIcon={checkingPhotos ? <CircularProgress size={16} /> : undefined}
+            onClick={checkPhotos}>
+            {checkingPhotos ? 'Checking photos...' : 'Photos not showing'}
           </Button>
           <ExportPdfButton tableId="users-table" filename="users" title="Users" size="small" variant="outlined" />
           <Button variant="contained" onClick={() => { setError(''); setCreateOpen(true); }}>{t('usr.add')}</Button>
@@ -358,6 +381,44 @@ export default function UsersPage() {
       </Paper>
 
       {/* Add user */}
+      <Dialog open={!!photoReport} onClose={() => setPhotoReport(null)} fullWidth maxWidth="md">
+        <DialogTitle>Photos not showing{photoReport ? ` (${photoReport.problems.length})` : ''}</DialogTitle>
+        <DialogContent dividers>
+          {photoReport && (
+            <>
+              <Typography variant="body2" color="text.secondary" mb={1.5}>
+                Checked {photoReport.checked} active users. Uploaded photos are not checked; a LINE picture stops working when its owner changes their LINE photo.
+                {!photoReport.lineEnabled && ' LINE is not configured on the server, so it could not be asked for current pictures.'}
+              </Typography>
+              {!photoReport.problems.length && <Alert severity="success">Every active user's picture shows.</Alert>}
+              {!!photoReport.problems.length && (
+                <Table size="small">
+                  <TableHead>
+                    <TableRow><TableCell>Name</TableCell><TableCell>Picture</TableCell><TableCell>What fixes it</TableCell></TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {photoReport.problems.map((p) => (
+                      <TableRow key={p.userId}>
+                        <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                          <Typography variant="body2" fontWeight={600}>{p.name}</Typography>
+                          <Typography variant="caption" color="text.secondary">{p.email}</Typography>
+                        </TableCell>
+                        <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                          <Chip size="small" variant="outlined" color={p.photo === 'line_dead' ? 'error' : 'default'}
+                            label={p.photo === 'line_dead' ? 'LINE picture broken' : 'No picture'} />
+                        </TableCell>
+                        <TableCell sx={{ fontSize: 13 }}>{p.fix}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </>
+          )}
+        </DialogContent>
+        <DialogActions><Button onClick={() => setPhotoReport(null)}>Close</Button></DialogActions>
+      </Dialog>
+
       <Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>{t('usr.addTitle')}</DialogTitle>
         <DialogContent>
