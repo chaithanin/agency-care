@@ -24,6 +24,7 @@ import { businessMonth } from '../utils/today';
 import LoadError from '../components/LoadError';
 import PeriodSnapshot from '../components/PeriodSnapshot';
 import RecordActions from '../components/RecordActions';
+import BookingQuotationsPanel from '../components/BookingQuotationsPanel';
 import { CardSkeleton } from '../components/Skeletons';
 import { statusLabel } from '../utils/status';
 import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
@@ -1292,6 +1293,14 @@ export default function Crm360FlowPage() {
       <Box id="crm360-holding-table" sx={{ mt: 2.75, scrollMarginTop: 80 }}>
         <HoldingTable rows={hrRows} total={hrTotal} filter={hrFilter} onClear={() => setHrFilter(null)} />
       </Box>
+
+      {/* Quotations issued in Booking for the same period (owner, 2026-11-26). All-time has no range
+          to ask Booking for, so it is left off, like the report strip. */}
+      {!data.range.all && datePreset !== 'all' && (
+        <Box sx={{ mt: 2.75 }}>
+          <BookingQuotationsPanel from={data.range.from} to={data.range.to} period={periodShort} />
+        </Box>
+      )}
 
       {/* ── 03 demand ── */}
       <SectionHead no="03" title="Demand — interested project vs. quota" color={h.green} />

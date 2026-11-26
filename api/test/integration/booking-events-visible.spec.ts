@@ -97,6 +97,12 @@ function make(rows: Row[], opts: { agency?: { id: string; totalUnitsSold?: numbe
     },
     agency: {
       findFirst: async () => opts.agency ?? null,
+      // matchAgency goes through the batch matcher since 2026-11-26 (one rule for the webhook and the
+      // quotation report): it asks for candidates by code/name, then loads the winner by id. The fake
+      // answers "the agency, under the code that was asked for" — the same outcome findFirst gave.
+      findMany: async ({ where }: { where: { OR: { code?: { in: string[] } }[] } }) =>
+        opts.agency ? [{ ...opts.agency, name: 'Fake agency', code: where.OR[0].code!.in[0], status: 'active' }] : [],
+      findUnique: async () => opts.agency ?? null,
       update: async () => ({ op: 'agency.update' }),
     },
     auditLog: { create: async () => ({ op: 'auditLog.create' }) },

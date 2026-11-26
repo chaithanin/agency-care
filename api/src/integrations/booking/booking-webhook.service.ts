@@ -182,13 +182,34 @@ export class BookingWebhookService {
     for (const raw of refs) {
       const ref = String(raw ?? '').trim();
       if (!ref) continue;
-      const agency = await this.prisma.agency.findFirst({
-        where: { OR: [{ code: { equals: ref, mode: 'insensitive' } }, { name: { equals: ref, mode: 'insensitive' } }] },
-        orderBy: { status: 'asc' }, // active ก่อน inactive
-      });
-      if (agency) return agency;
+      const hit = (await this.matchAgencies([ref])).get(ref.toLowerCase());
+      if (hit) {
+        return this.prisma.agency.findUnique({ where: { id: hit.id } });
+      }
     }
     return null;
+  }
+
+  /**
+   * The same rule as `matchAgency` — code or name, case-insensitive, active before inactive — for
+   * many references in one query (the quotation report matches hundreds of rows at once). Keyed by
+   * the lower-cased reference. `matchAgency` goes through here, so there is one rule, not two.
+   */
+  async matchAgencies(refs: (string | null | undefined)[]): Promise<Map<string, { id: string; name: string }>> {
+    const keys = [...new Set(refs.map((r) => String(r ?? '').trim()).filter(Boolean))];
+    const out = new Map<string, { id: string; name: string }>();
+    if (!keys.length) return out;
+    const candidates = await this.prisma.agency.findMany({
+      where: { OR: [{ code: { in: keys, mode: 'insensitive' } }, { name: { in: keys, mode: 'insensitive' } }] },
+      select: { id: true, name: true, code: true, status: true },
+      orderBy: { status: 'asc' }, // active ก่อน inactive
+    });
+    for (const k of keys) {
+      const lk = k.toLowerCase();
+      const hit = candidates.find((a) => a.code?.toLowerCase() === lk || a.name?.toLowerCase() === lk);
+      if (hit) out.set(lk, { id: hit.id, name: hit.name });
+    }
+    return out;
   }
 
   /** ทะเบียนเอเจนซี่สำหรับระบบ Booking (ค้นหาจากรหัส/ชื่อ) — เฉพาะฟิลด์ที่จำเป็น */

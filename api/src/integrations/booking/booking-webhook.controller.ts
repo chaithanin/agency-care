@@ -5,6 +5,8 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { Public, Roles } from '../../auth/guards';
 import { BookingWebhookService, type BookingEventPayload } from './booking-webhook.service';
+import { BookingQuotationsService } from './booking-quotations.service';
+import { bangkokToday, businessInstants, dayRangeFilter } from '../../common/day-range';
 
 const MAX_SKEW_SECONDS = 300;
 
@@ -23,6 +25,7 @@ export class BookingWebhookController {
   constructor(
     private readonly config: ConfigService,
     private readonly service: BookingWebhookService,
+    private readonly quotationsService: BookingQuotationsService,
   ) {}
 
   @Public()
@@ -81,6 +84,18 @@ export class BookingWebhookController {
     if (!valid) return res.status(401).json({ ok: false, message: 'Invalid token' });
     const data = await this.service.directory({ q, limit: limit ? Number(limit) : undefined, includeInactive: all === '1' });
     return res.json({ ok: true, count: data.length, data });
+  }
+
+  /**
+   * Quotations issued in Booking in a period (owner, 2026-11-26). Read-only, from Booking's
+   * integration API; they carry customers' names, so managers and closers only.
+   */
+  @Roles('admin', 'closer', 'manager')
+  @Get('quotations')
+  async quotations(@Query('from') from?: string, @Query('to') to?: string) {
+    const today = bangkokToday();
+    const range = businessInstants(dayRangeFilter(from || today.slice(0, 8) + '01', to || today, 'The quotation date range'));
+    return this.quotationsService.list(range!.gte!, range!.lt!);
   }
 
   @Roles('admin', 'closer')
