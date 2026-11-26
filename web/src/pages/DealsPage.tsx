@@ -69,6 +69,7 @@ import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoneyShort } from '../utils/format';
+import PhotoStrip from '../components/PhotoStrip';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import DealPrintSheet, { DEAL_PRINT_STYLE } from '../components/DealPrintSheet';
@@ -114,6 +115,10 @@ type Deal = {
    * a count, so the card can say WHAT to fill in rather than only that something is missing.
    */
   missingFields?: { key: string; label: string; on: 'deal' | 'customer' }[];
+  /** When the customer was put on the board (owner, 2026-11-26). */
+  createdAt?: string | null;
+  /** The latest visit — the deal's own, else the customer's: its photos and report. */
+  latestVisit?: { id: string; at: string; photos: string[]; report: string | null; completed: boolean } | null;
 };
 type StaffOpt = { id: string; name: string; position?: string | null; phone?: string | null };
 type Column = {
@@ -156,6 +161,8 @@ const MISSING_LABEL: Record<string, string> = {
 };
 
 const fmtDate = (iso: string) => formatDate(iso, { day: '2-digit', month: 'short', timeZone: 'Asia/Bangkok' });
+/** Date and time, in Bangkok — the card says when, not just which day. */
+const fmtDateTime = (iso: string) => formatDate(iso, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Bangkok' });
 
 // Everyone on the deal by name — Sales in blue, Closers in green (owner, 2026-09-29: initials in
 // circles told nobody who was who). First names only, made unambiguous across the board by `names`;
@@ -705,6 +712,29 @@ export default function DealsPage() {
                                       <Typography fontSize={11} fontWeight={700} color="text.secondary">{money(d.value)}</Typography>
                                     )}
                                   </Stack>
+                                  {/* When, and what happened (owner, 2026-11-26): the time the customer was
+                                      recorded, and the latest visit's photos and report — on the card,
+                                      so a seller does not open every deal to see where it stands. */}
+                                  {d.createdAt && (
+                                    <Typography fontSize={10.5} color="text.secondary" sx={{ mt: 0.5 }}>
+                                      Added {fmtDateTime(d.createdAt)}
+                                    </Typography>
+                                  )}
+                                  {d.latestVisit && (
+                                    <Box sx={{ mt: 0.5, p: 0.5, borderRadius: 1, bgcolor: 'action.hover' }}>
+                                      <Typography fontSize={10.5} fontWeight={700} color="text.secondary">
+                                        Visit {fmtDateTime(d.latestVisit.at)}{d.latestVisit.completed ? ' · reported' : ''}
+                                      </Typography>
+                                      {d.latestVisit.photos.length > 0 && (
+                                        <Box sx={{ mt: 0.5 }}><PhotoStrip photos={d.latestVisit.photos} size={40} limit={3} label={d.customerName ?? 'Visit'} /></Box>
+                                      )}
+                                      {d.latestVisit.report && (
+                                        <Typography fontSize={10.5} color="text.primary" sx={{ mt: 0.25, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                                          {d.latestVisit.report}
+                                        </Typography>
+                                      )}
+                                    </Box>
+                                  )}
                                   {d.nextFollowUpAt && (
                                     <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.5 }}>
                                       <EventBusyIcon sx={{ fontSize: 13, color: d.overdue ? 'error.main' : 'text.disabled' }} />

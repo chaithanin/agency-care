@@ -78,6 +78,7 @@ import TopScrollbars from './TopScrollbars';
 import NotificationToaster from './NotificationToaster';
 import ChatDock from './ChatDock';
 import NotificationCenter from './NotificationCenter';
+import ActivityHistoryButton from './ActivityHistoryDrawer';
 import ErrorBoundary from './ErrorBoundary';
 import GoogleTranslate from './GoogleTranslate';
 import PeopleAltRoundedIcon from '@mui/icons-material/PeopleAltRounded';
@@ -840,6 +841,9 @@ export default function Layout({ children }: { children: ReactNode }) {
 
               {/* Google Translate — translates the whole page into another language (default: English) */}
               <Box sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center' }}><GoogleTranslate /></Box>
+
+              {/* Recent activity on every page (owner, 2026-11-26) — managers and admins, like the audit log */}
+              <ActivityHistoryButton />
 
               <Tooltip title="Search (Ctrl+K)">
                 <IconButton

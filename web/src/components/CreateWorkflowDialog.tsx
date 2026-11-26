@@ -7,12 +7,12 @@ import { api, errMsg } from '../api/client';
 import WorkflowStartFields from './workflow/WorkflowStartFields';
 // pre-filled from where the dialog is opened: the rule and the request body are in utils/workflowStart.ts
 import { dialogPayload, initialStart, type DialogContext, type StartForm } from '../utils/workflowStart';
+import { TASK_TYPES } from '../utils/taskTypes';
 
 interface Step { title: string; tag?: string; offsetDays?: number }
 interface Template { id: string; name: string; category?: string; steps: Step[] }
 interface Emp { id: string; name: string; code: string }
 
-const TAGS = ['', 'call', 'visit', 'orientation', 'customer', 'followup', 'followup_hold', 'delivery', 'event', 'other'];
 
 /**
  * Reusable dialog to create a single task OR run a multi-step workflow tied to an entity (agency /
@@ -127,7 +127,8 @@ export default function CreateWorkflowDialog({
               <FormControl size="small" sx={{ flex: 1 }}>
                 <InputLabel>Type</InputLabel>
                 <Select value={taskTag} label="Type" onChange={e => setTaskTag(e.target.value)}>
-                  {TAGS.map(t => <MenuItem key={t} value={t}>{t || '—'}</MenuItem>)}
+                  <MenuItem value="">—</MenuItem>
+                  {TASK_TYPES.map((t) => <MenuItem key={t.key} value={t.key}>{t.label}</MenuItem>)}
                 </Select>
               </FormControl>
               <TextField size="small" type="date" label="Due date" value={taskDue} onChange={e => setTaskDue(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ flex: 1 }} />

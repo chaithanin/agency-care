@@ -50,6 +50,12 @@ export class TrainingTestController {
     return this.svc.updateCourse(this.svc.actorOf(user), id, dto);
   }
 
+  /** Attendees and their pass / fail (owner, 2026-11-26). Guarded in the service, like `assign`. */
+  @Get('courses/:id/attendees')
+  attendees(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.svc.attendees(this.svc.actorOf(user), id);
+  }
+
   @Post('courses/:id/assign')
   assign(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { employeeIds: string[]; dueDate?: string }) {
     return this.svc.assign(this.svc.actorOf(user), id, body?.employeeIds ?? [], body?.dueDate);

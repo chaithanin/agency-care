@@ -183,6 +183,49 @@ export class TrainingTestService {
     return saved;
   }
 
+  /**
+   * Who was assigned this course and how each did (owner, 2026-11-26: "add a few people to attend
+   * the course and see if they passed or not"). One row per person: passed when ANY attempt passed
+   * (a later fail does not take a pass away — the certificate already exists), otherwise their best
+   * score, or not taken yet. Plus anyone who took it without being assigned, so a pass is never
+   * missing from the list because nobody remembered to assign them.
+   */
+  async attendees(actor: Actor, courseId: string) {
+    await this.assertContentOwner(actor, 'see who attends a course');
+    const [assignments, attempts] = await Promise.all([
+      this.prisma.trainingAssignment.findMany({ where: { courseId }, select: { employeeId: true, dueDate: true, createdAt: true } }),
+      this.prisma.trainingAttempt.findMany({ where: { courseId }, select: { employeeId: true, score: true, passed: true, submittedAt: true }, orderBy: { submittedAt: 'asc' } }),
+    ]);
+    const ids = [...new Set([...assignments.map((a) => a.employeeId), ...attempts.map((a) => a.employeeId)])];
+    const emps = ids.length ? await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, code: true } }) : [];
+    const empBy = new Map(emps.map((e) => [e.id, e]));
+    const assignedBy = new Map(assignments.map((a) => [a.employeeId, a]));
+    const rows = ids.map((id) => {
+      const mine = attempts.filter((a) => a.employeeId === id);
+      const passed = mine.some((a) => a.passed);
+      const best = mine.length ? Math.max(...mine.map((a) => a.score)) : null;
+      const last = mine.length ? mine[mine.length - 1].submittedAt : null;
+      const assigned = assignedBy.get(id);
+      return {
+        employeeId: id,
+        name: empBy.get(id)?.name ?? id,
+        code: empBy.get(id)?.code ?? '',
+        assigned: !!assigned,
+        dueDate: assigned?.dueDate ?? null,
+        status: passed ? 'passed' as const : mine.length ? 'failed' as const : 'not_taken' as const,
+        bestScore: best,
+        attempts: mine.length,
+        lastAttemptAt: last,
+      };
+    });
+    const order = { failed: 0, not_taken: 1, passed: 2 };
+    rows.sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name));
+    return {
+      rows,
+      summary: { total: rows.length, passed: rows.filter((r) => r.status === 'passed').length, failed: rows.filter((r) => r.status === 'failed').length, notTaken: rows.filter((r) => r.status === 'not_taken').length },
+    };
+  }
+
   async assign(actor: Actor, courseId: string, employeeIds: string[], dueDate?: string) {
     await this.assertContentOwner(actor, 'assign courses');
     const assigned: string[] = [];

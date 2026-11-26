@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { photoUrls } from '../home/feed.rules';
 import {
   MERGED_STAGE, RS_TO_STAGE, bucketForStage, isSubStatus, needsSubStatus, normaliseStageFilter,
   reportStatusForStage, subStatusForReportStatus,
@@ -1335,8 +1336,52 @@ export class DealsService {
       const raw = d.customerSource || (d.leadId ? leadMap.get(d.leadId)?.leadType ?? null : null);
       return raw === 'online' ? 'online' : raw === 'agency' ? 'agency' : raw === 'walk_in' ? 'walk_in' : 'other';
     };
+    // The latest visit on each card (owner, 2026-11-26: "show date and time of the customer
+    // information, including the photo from the visit, and the report"). The deal's own visits
+    // first, then the customer's — a visit logged before the deal existed is still about them.
+    // One query for the whole board, newest first; the first hit per deal wins.
+    // The whole read is wrapped, not just the promise: the visits are extra information on a card,
+    // and a missing model (an older client, a test fake) throws before there is a promise to catch.
+    // The board without them is still the board; the board as a 500 is not.
+    const dealIds = deals.map((d) => d.id);
+    type CardVisit = { id: string; visitAt: Date; bookingId: string | null; leadId: string | null; photos: unknown; result: string | null; note: string | null; feedback: string | null; status: string };
+    let visits: CardVisit[] = [];
+    try {
+      visits = dealIds.length
+        ? await this.prisma.officeVisit.findMany({
+            where: { deletedAt: null, OR: [{ bookingId: { in: dealIds } }, ...(leadIds.length ? [{ leadId: { in: leadIds } }] : [])] },
+            orderBy: { visitAt: 'desc' },
+            take: 3000,
+            select: { id: true, visitAt: true, bookingId: true, leadId: true, photos: true, result: true, note: true, feedback: true, status: true },
+          })
+        : [];
+    } catch (e) {
+      this.logger.warn(`Deal board: latest visits unavailable — ${(e as Error).message}`);
+    }
+    const visitByDeal = new Map<string, CardVisit>();
+    const visitByLead = new Map<string, CardVisit>();
+    for (const v of visits) {
+      if (v.bookingId && !visitByDeal.has(v.bookingId)) visitByDeal.set(v.bookingId, v);
+      if (v.leadId && !visitByLead.has(v.leadId)) visitByLead.set(v.leadId, v);
+    }
+    const latestVisitOf = (d: (typeof deals)[number]) => {
+      const v = visitByDeal.get(d.id) ?? (d.leadId ? visitByLead.get(d.leadId) : undefined);
+      if (!v) return null;
+      const report = (v.result || v.note || v.feedback || '').trim();
+      return {
+        id: v.id,
+        at: v.visitAt,
+        photos: photoUrls(v.photos, 3),
+        report: report ? (report.length > 160 ? `${report.slice(0, 157)}…` : report) : null,
+        completed: v.status === 'completed',
+      };
+    };
+
     const card = (d: (typeof deals)[number]) => ({
       customerKind: customerKindOf(d),
+      /** When the customer was put on the board — the deal's creation, with its time. */
+      createdAt: d.createdAt,
+      latestVisit: latestVisitOf(d),
       isRepeat: d.isRepeat ?? false,
       source: sourceOfDeal(d),
       id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, stage: d.status,
