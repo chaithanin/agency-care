@@ -4049,6 +4049,36 @@ model MetaAsset {
   @@map("meta_assets")
 }
 
+/// Campaigns, ad sets and ads as Meta has them (2026-11-26, Meta Ads Management Center phase 1).
+/// A mirror, re-read by the Meta ads sync; nothing here is ever sent back to Meta. One table with a
+/// `level`, the same shape as meta_ad_insights.
+model MetaAdObject {
+  id              String    @id @default(cuid())
+  level           String // campaign | adset | ad
+  metaId          String    @map("meta_id")
+  account         String // our label for the ad account
+  accountId       String    @map("account_id") // without act_
+  campaignId      String?   @map("campaign_id")
+  adsetId         String?   @map("adset_id")
+  name            String
+  status          String? // what someone set: ACTIVE, PAUSED, ARCHIVED, DELETED
+  effectiveStatus String?   @map("effective_status") // what Meta is doing: ACTIVE, CAMPAIGN_PAUSED, ...
+  objective       String? // campaign: OUTCOME_LEADS, OUTCOME_TRAFFIC, ...
+  optimization    String? // ad set: LEAD_GENERATION, LINK_CLICKS, ...
+  dailyBudget     Decimal?  @map("daily_budget") @db.Decimal(16, 0) // minor units of the account currency
+  lifetimeBudget  Decimal?  @map("lifetime_budget") @db.Decimal(16, 0)
+  startTime       DateTime? @map("start_time")
+  stopTime        DateTime? @map("stop_time")
+  createdTime     DateTime? @map("created_time")
+  creative        Json? // ad: { id, title, body, thumbnailUrl }
+  syncedAt        DateTime  @default(now()) @map("synced_at")
+
+  @@unique([level, metaId])
+  @@index([accountId, level])
+  @@index([campaignId])
+  @@map("meta_ad_objects")
+}
+
 model SocialOauthState {
   id           String   @id @default(cuid())
   state        String   @unique

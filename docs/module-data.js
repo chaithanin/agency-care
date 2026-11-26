@@ -97,6 +97,7 @@ const GROUPS = [
   ['Communication', 'comms', 'Support Manager and above.', [
     ['Conversations', '/conversations', 'Customer conversations synced from respond.io, read-only.', ''],
     ['Social Media', '/social', 'The company\u2019s social accounts across five tabs: Dashboard, Accounts, Create Post, Posts and Analytics.', ''],
+    ['Meta Campaigns', '/marketing/campaigns', 'Campaigns, ad sets and ads from the Meta ad accounts enabled on Settings › Meta, with what each spent and how many leads it brought over 7, 14, 30 or 90 days. Filter by running, paused or ended and by account; open a campaign to see its ad sets and ads. Read only: nothing here changes anything at Meta.', 'Managers and Marketing'],
     ['Notification Center', '/notification-center', 'What was sent, and what will be. The log covers In-App, Push, LINE, Email and SMS and can be filtered by type, status or date; alongside it are the <b>Notification Templates</b> and the <b>Escalation Notification Schedule</b> (Time, Notify To, Condition).', ''],
     ['LINE Broadcast', '/broadcast', 'Announcements sent over LINE, each listed with its delivery and read figures. Messages can be saved as templates and reused, and a broadcast can be approved before it is sent.', ''],
     ['Call Log', '/calls', 'Call history synced from the device fleet, with recordings and AI results where they exist. A banner on the page says so when the sync has stopped.', ''],
@@ -130,6 +131,7 @@ const OTHER = [
     ['Signed Forms', '/docs', 'Same page as Requests &amp; Documents › Signed Forms.'],
     ['Venio (previous data)', '/venio', 'Same page as the Venio group.'],
     ['Social Media', '/social', 'Same page as Communication › Social Media.'],
+    ['Meta Campaigns', '/marketing/campaigns', 'Same page as Communication › Meta Campaigns. Marketing only.'],
     ['Notification Center', '/notification-center', 'Same page as Communication › Notification Center.'],
   ]],
 ];

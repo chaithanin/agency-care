@@ -258,6 +258,35 @@ export class MetaAdsClient {
     };
   }
 
+  /**
+   * Every campaign, ad set or ad in one account (2026-11-26, Meta Ads Management Center phase 1).
+   * GET only, paged, capped at 50 pages of 200 so a misbehaving cursor cannot loop forever. A refused
+   * token latches exactly as it does for insights.
+   */
+  async list(account: MetaAccount, edge: 'campaigns' | 'adsets' | 'ads', fields: string[]): Promise<Record<string, unknown>[]> {
+    this.assertUsable();
+    const out: Record<string, unknown>[] = [];
+    let url: string | null = `https://graph.facebook.com/${this.version}/act_${account.id}/${edge}`
+      + `?limit=200&fields=${encodeURIComponent(fields.join(','))}`
+      + `&access_token=${encodeURIComponent(this.token)}${this.proof}`;
+    for (let page = 0; url && page < 50; page += 1) {
+      const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+      const body = (await res.json().catch(() => ({}))) as {
+        data?: Record<string, unknown>[]; paging?: { next?: string }; error?: { message?: string; code?: number };
+      };
+      if (!res.ok || body.error) {
+        const err = body.error;
+        const why = `${err?.code ?? res.status} ${err?.message ?? 'request failed'}`;
+        if (err?.code === 190) { this.tokenRejectedWhy = why; this.rejectedToken = this.token; }
+        this.logger.error(`Meta ${edge} failed for ${account.label}: ${why}`);
+        throw new ServiceUnavailableException(`Meta refused the request: ${why}`);
+      }
+      out.push(...(body.data ?? []));
+      url = body.paging?.next ?? null;
+    }
+    return out;
+  }
+
   /** Delivery status per campaign or ad — the insights edge does not carry it. */
   async statuses(account: MetaAccount, level: 'campaign' | 'ad'): Promise<Map<string, string>> {
     this.assertUsable();

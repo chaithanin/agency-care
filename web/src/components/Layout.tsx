@@ -375,6 +375,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       // the line, so turning it back on is one flag and not an archaeology exercise.
       { to: '/conversations', label: 'Conversations', icon: <ForumRoundedIcon />, hidden: !featureOn(user, 'respondIo') },
       { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
+      // Meta Ads Management Center phase 1 (2026-11-26): read only; marketing and managers
+      { to: '/marketing/campaigns', label: 'Meta Campaigns', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['admin', 'super_admin', 'manager', 'marketing']) },
       { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
       { to: '/broadcast', label: 'LINE Broadcast', icon: <CampaignRoundedIcon sx={{ color: '#06C755' }} /> },
       { to: '/calls', label: 'Call Log', icon: <CallRoundedIcon /> },
@@ -433,6 +435,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/venio', label: 'Venio (previous data)', icon: <HandshakeRoundedIcon /> },
     { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
     { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
+    // Meta Ads Management Center phase 1 (2026-11-26): marketing only — HR shares this menu
+    { to: '/marketing/campaigns', label: 'Meta Campaigns', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['marketing']) },
     { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
   ];
   // flat list — used to look up the current page label (export) + render the sales/staff menu
