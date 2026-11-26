@@ -93,7 +93,8 @@ describe('wiring', () => {
   it('the key is an OPTIONAL secret, so a deploy before it exists does not stop', () => {
     const d = read('deploy.ps1');
     const opt = d.slice(d.indexOf('$OPTIONAL_SECRETS'));
-    expect(opt).toContain('"BOOKING_API_KEY" = @("agency-booking-api-key")');
+    // a local copy first, then the one secret in Booking's project (ctn-booking = 817810537198)
+    expect(opt).toContain('"BOOKING_API_KEY" = @("agency-booking-api-key", "projects/817810537198/secrets/booking-integration-key")');
   });
 
   it('the list is for managers and closers (it carries customers\' names)', () => {

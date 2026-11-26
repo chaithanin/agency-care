@@ -81,9 +81,12 @@ $OPTIONAL_SECRETS = [ordered]@{
   "GEMINI_API_KEY"      = @("agency-gemini-key")
   # Booking integration: without it /api/integrations/booking answers 503 (closed)
   "BOOKING_WEBHOOK_SECRET" = @("agency-booking-webhook-secret")
-  # Booking's read-only integration API key (bk_live_..., made in Booking -> Integrations) for the
-  # CRM 360 quotation report (2026-11-26). Optional: until it exists the report says "not connected".
-  "BOOKING_API_KEY" = @("agency-booking-api-key")
+  # Booking's read-only integration API key (bk_live_..., Booking -> Integrations, key "Agency Care")
+  # for the CRM 360 quotation report (2026-11-26). It is the SAME key Booking's agency-care-sync job
+  # already uses, read straight from Booking's project (owner chose one copy, so one rotation): this
+  # service's account was given secretAccessor on that one secret only. A local copy, if one is ever
+  # made, wins. Optional: without either, the report says "not connected".
+  "BOOKING_API_KEY" = @("agency-booking-api-key", "projects/817810537198/secrets/booking-integration-key")
   # Mango RE, read only (2026-10-17). The SAME two secrets CollectPro logs in with - there is one
   # Mango account and one password, and a second copy would be a second thing to rotate.
   # Optional on purpose: without them the Mango section says "not connected" instead of failing the
