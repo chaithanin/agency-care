@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Chip, CircularProgress, Stack, Table, TableBody, TableCell, TableHead,
+  Alert, Box, Button, Chip, CircularProgress, Stack, Table, TableBody, TableCell, TableHead,
   TableRow, Typography,
 } from '@mui/material';
+import { useNavigate } from 'react-router-dom';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { formatDate, formatMoney } from '../../utils/format';
@@ -18,6 +20,7 @@ const STATUS_TONE: Record<string, 'default' | 'info' | 'success' | 'error' | 'wa
 /** What has been spent on this agency, from the expense claims already filed against it. */
 export default function AgencyExpensesTab({ agencyId }: { agencyId: string }) {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [rows, setRows] = useState<AgencyExpense[] | null>(null);
   const [err, setErr] = useState('');
 
@@ -38,6 +41,11 @@ export default function AgencyExpensesTab({ agencyId }: { agencyId: string }) {
 
   return (
     <Stack spacing={2}>
+      {/* the expense form, opened with this agency chosen (2026-11-26) */}
+      <Stack direction="row" justifyContent="flex-end">
+        <Button size="small" variant="contained" startIcon={<AddRoundedIcon />}
+          onClick={() => navigate(`/expenses?new=1&agencyId=${encodeURIComponent(agencyId)}`)}>New expense</Button>
+      </Stack>
       {ownOnly && (
         <Alert severity="info">
           These are your own claims against this agency. A manager sees everyone&apos;s.

@@ -5,7 +5,7 @@ import { can } from '../auth/roleAccess';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid, TableContainer,
-  CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead, Alert,
+  CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import EditIcon from '@mui/icons-material/Edit';
@@ -16,7 +16,7 @@ import ChatBubbleIcon from '@mui/icons-material/ChatBubbleOutline';
 import StorefrontIcon from '@mui/icons-material/Storefront';
 import GridViewIcon from '@mui/icons-material/GridView';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import { api, errMsg, refusalMsg } from '../api/client';
+import { api, errMsg } from '../api/client';
 import AgencyTimeline from '../components/AgencyTimeline';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
@@ -29,9 +29,14 @@ import AgencyContactsCard from '../components/agency/AgencyContactsCard';
 import AgencyDocumentsTab from '../components/agency/AgencyDocumentsTab';
 import AgencyExpensesTab from '../components/agency/AgencyExpensesTab';
 import AgencyTasksTab from '../components/agency/AgencyTasksTab';
-import AgencyRateCard from '../components/AgencyRateCard';
+import AgencyStaffTab from '../components/agency/AgencyStaffTab';
+import AgencyCommissionTab from '../components/agency/AgencyCommissionTab';
+import AddTaskDialog from '../components/AddTaskDialog';
+import CustomerFormDialog from '../components/CustomerFormDialog';
+import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
+import PersonAddAlt1RoundedIcon from '@mui/icons-material/PersonAddAlt1Rounded';
 import DrillDown from '../components/DrillDown';
-import { formatDate as fmtDate, formatMoney } from '../utils/format';
+import { formatDate as fmtDate } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
 import { businessToday } from '../utils/today';
 import type { AgencyTask } from '../utils/agencyProfile';
@@ -184,6 +189,8 @@ export default function AgencyDetailPage() {
   // Timeline kinds pre-selected when a figure opens the Activity tab; a plain tab click clears them.
   const [timelineTypes, setTimelineTypes] = useState<string[] | undefined>(undefined);
   const openRows: OpenRows = (t, types) => { setTimelineTypes(types); setTab(t); };
+  const [taskOpen, setTaskOpen] = useState(false);
+  const [tabKey, setTabKey] = useState(0);
 
   const load = () => {
     setLoading(true); setError('');
@@ -287,19 +294,33 @@ export default function AgencyDetailPage() {
               </Grid>
             )}
 
+            {/* A task can be raised on this agency from EVERY tab (owner, 2026-11-26: "each section ...
+                we can add activities to there like task"). Adding one remounts the tab, so the Tasks
+                tab and the timeline show it at once. */}
+            {tab !== 'Overview' && (
+              <Stack direction="row" justifyContent="flex-end" sx={{ mb: 1.5 }}>
+                <Button size="small" variant="outlined" startIcon={<AddTaskRoundedIcon />} onClick={() => setTaskOpen(true)}>
+                  Add task
+                </Button>
+              </Stack>
+            )}
+            <Box key={tabKey}>
             {tab === 'Visits' && <AgencyVisitsTab agencyId={String(id)} />}
             {/* Keyed by the pre-selected kinds: the timeline reads them once, when it mounts. */}
             {tab === 'Activity' && <AgencyTimeline key={(timelineTypes ?? []).join(',')} agencyId={String(id)} initialTypes={timelineTypes} />}
-            {tab === 'Leads & Deals' && <AgencyLeadsTab agencyId={String(id)} />}
+            {tab === 'Leads & Deals' && <AgencyLeadsTab agency={a} />}
             {tab === 'Staff' && <AgencyStaffTab agencyId={String(id)} />}
             {tab === 'Tasks' && <AgencyTasksTab agencyId={String(id)} />}
             {tab === 'Expenses' && <AgencyExpensesTab agencyId={String(id)} />}
-            {tab === 'Assessments' && <AgencyAssessmentsTab agencyId={String(id)} />}
+            {tab === 'Assessments' && <AgencyAssessmentsTab agencyId={String(id)} agencyName={a.name} />}
             {tab === 'Commission' && <AgencyCommissionTab agencyId={String(id)} />}
             {tab === 'Promotions' && <AgencyPromotionsTab agencyId={String(id)} />}
             {tab === 'Documents' && <AgencyDocumentsTab agency={a} />}
             {tab === 'Mango Sales' && <AgencyMangoSalesTab agencyId={String(id)} />}
+            </Box>
           </Paper>
+          <AddTaskDialog open={taskOpen} onClose={() => setTaskOpen(false)} agencyId={String(id)}
+            originLabel={a.name} defaultTitle={`Follow up: ${a.name}`} onCreated={() => setTabKey((k) => k + 1)} />
         </Grid>
 
         {/* Right — Last Visit (computed), then the people, then the agency's own details */}
@@ -355,16 +376,35 @@ export default function AgencyDetailPage() {
 }
 
 // ── Leads & Deals owned by this agency ──────────────────────────────────────
-function AgencyLeadsTab({ agencyId }: { agencyId: string }) {
+// "New lead" opens the shared customer form with this agency already chosen (owner, 2026-11-26:
+// add data from the section itself), and the list reloads when it is saved.
+function AgencyLeadsTab({ agency }: { agency: { id: string; name: string; code?: string | null } }) {
   const navigate = useNavigate();
   const [rows, setRows] = useState<any[] | null>(null);
-  useEffect(() => {
-    api.get('/customer-leads', { params: { agencyId, limit: 200 } })
+  const [adding, setAdding] = useState(false);
+  const load = () => {
+    api.get('/customer-leads', { params: { agencyId: agency.id, limit: 200 } })
       .then((r) => setRows(Array.isArray(r.data) ? r.data : (r.data?.items ?? []))).catch(() => setRows([]));
-  }, [agencyId]);
+  };
+  useEffect(load, [agency.id]);
+  const head = (
+    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+      <Typography variant="body2" color="text.secondary">{rows?.length ? `${rows.length} customer${rows.length === 1 ? '' : 's'} from this agency` : 'No leads linked to this agency yet.'}</Typography>
+      <Stack direction="row" spacing={1}>
+        <Button size="small" variant="outlined" onClick={() => navigate(`/deals?agencyId=${agency.id}`)}>Deals board</Button>
+        <Button size="small" variant="contained" startIcon={<PersonAddAlt1RoundedIcon />} onClick={() => setAdding(true)}>New lead</Button>
+      </Stack>
+    </Stack>
+  );
+  const dialog = adding && (
+    <CustomerFormDialog presetLeadType="agency" presetAgency={{ id: agency.id, name: agency.name, code: agency.code ?? null }}
+      onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />
+  );
   if (!rows) return <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>;
-  if (!rows.length) return <Typography variant="body2" color="text.secondary">No leads linked to this agency yet.</Typography>;
+  if (!rows.length) return <>{head}{dialog}</>;
   return (
+    <>
+    {head}
     <TableContainer sx={{ overflowX: 'auto' }}>
     <Table size="small">
       <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
@@ -382,80 +422,7 @@ function AgencyLeadsTab({ agencyId }: { agencyId: string }) {
       </TableBody>
     </Table>
     </TableContainer>
-  );
-}
-
-// ── Agency office staff ─────────────────────────────────────────────────────
-function AgencyStaffTab({ agencyId }: { agencyId: string }) {
-  const [rows, setRows] = useState<any[] | null>(null);
-  /**
-   * A refusal is not an empty list. Swallowing the 403 made this tab state "No staff recorded for
-   * this agency", which is not merely unhelpful - it is untrue, and it reads as a fact about the
-   * agency rather than about the reader's own access. Say which it is.
-   */
-  const [refusal, setRefusal] = useState<string | null>(null);
-  useEffect(() => {
-    api.get(`/agencies/${agencyId}/staff`)
-      .then((r) => setRows(r.data ?? []))
-      .catch((e) => { setRefusal(refusalMsg(e)); setRows([]); });
-  }, [agencyId]);
-  if (!rows) return <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>;
-  if (refusal) return <Alert severity="info" sx={{ mt: 1 }}>{refusal}</Alert>;
-  if (!rows.length) return <Typography variant="body2" color="text.secondary">No staff recorded for this agency.</Typography>;
-  return (
-    <TableContainer sx={{ overflowX: 'auto' }}>
-    <Table size="small">
-      <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
-        <TableCell>Name</TableCell><TableCell>Position</TableCell><TableCell>Phone</TableCell><TableCell>Email</TableCell>
-      </TableRow></TableHead>
-      <TableBody>
-        {rows.map((s) => (
-          <TableRow key={s.id} hover>
-            <TableCell><Typography variant="body2" fontWeight={600}>{s.name}</Typography></TableCell>
-            <TableCell>{s.position || '—'}</TableCell>
-            <TableCell>{s.phone || '—'}</TableCell>
-            <TableCell>{s.email || '—'}</TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
-    </TableContainer>
-  );
-}
-
-// ── Commission / Bonus history ──────────────────────────────────────────────
-function AgencyCommissionTab({ agencyId }: { agencyId: string }) {
-  const [rows, setRows] = useState<any[] | null>(null);
-  useEffect(() => {
-    api.get(`/agencies/${agencyId}/commissions`).then((r) => setRows(r.data ?? [])).catch(() => setRows([]));
-  }, [agencyId]);
-  if (!rows) return <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>;
-  if (!rows.length) return (
-    <>
-      <AgencyRateCard agencyId={agencyId} />
-      <Typography variant="body2" color="text.secondary">No commission or bonus entries.</Typography>
-    </>
-  );
-  return (
-    <>
-    <AgencyRateCard agencyId={agencyId} />
-    <TableContainer sx={{ overflowX: 'auto' }}>
-    <Table size="small">
-      <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
-        <TableCell>Type</TableCell><TableCell align="right">Amount</TableCell><TableCell>Period</TableCell><TableCell>Remarks</TableCell>
-      </TableRow></TableHead>
-      <TableBody>
-        {rows.map((c) => (
-          <TableRow key={c.id} hover>
-            <TableCell><Chip size="small" label={c.type} /></TableCell>
-            <TableCell align="right">{formatMoney(c.amount)}</TableCell>
-            <TableCell>{fmtDate(c.periodDate)}</TableCell>
-            <TableCell>{c.description || '—'}</TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
-    </TableContainer>
+    {dialog}
     </>
   );
 }

@@ -12,6 +12,7 @@
  * different statements about an agency, and the spec closes on exactly that risk.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Grid,
   MenuItem, Paper, Rating, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField,
@@ -160,6 +161,16 @@ export default function SaleAssessmentPage() {
       .then((r) => setHistory(r.data))
       .catch((e) => setSearchErr(errMsg(e)));
   };
+
+  // `?agencyId=&name=` - opened from an agency's Assessments tab: that agency is already chosen (2026-11-26)
+  const [searchParams] = useSearchParams();
+  useEffect(() => {
+    const agencyId = searchParams.get('agencyId');
+    if (!agencyId) return;
+    setSubjectType('agency');
+    choose({ id: agencyId, name: searchParams.get('name') || null, average: null, count: 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const save = (send: boolean) => {
     if (!chosen) return;
