@@ -34,12 +34,14 @@ function Tile({ src, alt, size, onClick }: { src: string; alt: string; size: num
   );
 }
 
-export default function PhotoStrip({ photos, size = 56, limit = STRIP_LIMIT, label }: {
+export default function PhotoStrip({ photos, size = 56, limit = STRIP_LIMIT, label, wrap = false }: {
   photos?: unknown;
   size?: number;
   limit?: number;
   /** Something to name the photos in the viewer, e.g. the row's title. */
   label?: string;
+  /** Let large tiles go onto a second line instead of pushing a phone screen sideways. */
+  wrap?: boolean;
 }) {
   const { shown, more, total } = photoStrip(photos, limit);
   const all = photoStrip(photos, Number.MAX_SAFE_INTEGER).shown;
@@ -63,7 +65,7 @@ export default function PhotoStrip({ photos, size = 56, limit = STRIP_LIMIT, lab
 
   return (
     <>
-      <Stack direction="row" spacing={0.6} sx={{ mt: 0.75 }} flexWrap="nowrap">
+      <Stack direction="row" spacing={0.6} sx={{ mt: 0.75 }} flexWrap={wrap ? 'wrap' : 'nowrap'} useFlexGap={wrap}>
         {shown.map((url, i) => (
           <Tile key={url} src={url} size={size}
             alt={`${label ? `${label} — ` : ''}photo ${i + 1} of ${total}`}

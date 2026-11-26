@@ -20,6 +20,13 @@ import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import EmailIcon from '@mui/icons-material/EmailOutlined';
 import TodayIcon from '@mui/icons-material/Today';
 import CampaignIcon from '@mui/icons-material/Campaign';
+import PhoneInTalkIcon from '@mui/icons-material/PhoneInTalkRounded';
+import SmsIcon from '@mui/icons-material/SmsRounded';
+import PlaceIcon from '@mui/icons-material/PlaceRounded';
+import StorefrontIcon from '@mui/icons-material/StorefrontRounded';
+import GroupsIcon from '@mui/icons-material/GroupsRounded';
+import BusinessIcon from '@mui/icons-material/BusinessRounded';
+import { alpha } from '@mui/material/styles';
 import { api, errMsg } from '../api/client';
 import FeedDetailDialog from '../components/FeedDetailDialog';
 import PhotoStrip from '../components/PhotoStrip';
@@ -36,11 +43,21 @@ function relTime(d?: string) {
   if (!d) return '';
   const diff = Date.now() - new Date(d).getTime();
   const m = Math.round(diff / 60000);
+  // "1 hours ago" was on every card in the 2026-11-26 screenshot
+  const ago = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'} ago`;
   if (m < 1) return 'just now';
-  if (m < 60) return `${m} minutes ago`;
-  const h = Math.round(m / 60); if (h < 24) return `${h} hours ago`;
-  const dd = Math.round(h / 24); if (dd < 30) return `${dd} days ago`;
-  return `${Math.round(dd / 30)} months ago`;
+  if (m < 60) return ago(m, 'minute');
+  const h = Math.round(m / 60); if (h < 24) return ago(h, 'hour');
+  const dd = Math.round(h / 24); if (dd < 30) return ago(dd, 'day');
+  return ago(Math.round(dd / 30), 'month');
+}
+
+/** "26 Nov, 14:05" — the clock time a manager checks a report against, beside the relative one. */
+function clockTime(d?: string) {
+  if (!d) return '';
+  const t = new Date(d);
+  if (Number.isNaN(t.getTime())) return '';
+  return t.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' });
 }
 const TYPE_ICON: Record<string, any> = { conversation: ChatIcon, deal: HandshakeIcon, task: TaskAltIcon, task_completed: TaskAltIcon, assigned: EventIcon, activity: EventIcon, case: ReportProblemIcon, expense: PaymentsIcon, quotation: DescriptionIcon, announcement: CampaignIcon };
 const PRIORITY_COLOR: Record<string, string> = { normal: '#0369A1', important: '#F59E0B', urgent: '#EF4444', critical: '#991B1B' };
@@ -54,7 +71,49 @@ const RANGE_PRESETS: { label: string; get: () => { from: string; to: string } }[
   { label: '7 days', get: () => ({ from: businessDaysAgo(6), to: businessToday() }) },
   { label: 'This month', get: () => monthRange(businessToday()) },
 ];
-const FEED_FILTERS = ['All', 'Announcement', 'Activity', 'Task', 'General Note', 'Expense', 'Case', 'Deal'];
+// 'Call' and 'Text' are kinds the server filters on (a Call / Text plan once it is recorded)
+const FEED_FILTERS = ['All', 'Announcement', 'Activity', 'Call', 'Text', 'Visit', 'Task', 'General Note', 'Expense', 'Case', 'Deal'];
+
+/**
+ * The colour and icon of each kind of feed card (owner, 2026-11-26: a call and a text are not the
+ * same activity, and a card should say which at a glance). `kind` comes from the server for plans,
+ * reports and check-ins; every other card falls back to its `type`.
+ */
+const KIND_STYLE: Record<string, { color: string; icon: typeof EventIcon; label?: string }> = {
+  call: { color: '#2563EB', icon: PhoneInTalkIcon },
+  text: { color: '#7C3AED', icon: SmsIcon },
+  call_text: { color: '#4F46E5', icon: PhoneInTalkIcon },
+  line: { color: '#06C755', icon: SmsIcon },
+  visit: { color: '#059669', icon: PlaceIcon },
+  checkin: { color: '#0D9488', icon: PlaceIcon },
+  visit_us: { color: '#0891B2', icon: StorefrontIcon },
+  bring_customer: { color: '#D97706', icon: GroupsIcon },
+  event: { color: '#DB2777', icon: EventIcon },
+  plan: { color: '#64748B', icon: EventIcon },
+  other: { color: '#64748B', icon: EventIcon },
+  announcement: { color: '#0369A1', icon: CampaignIcon, label: 'Announcement' },
+  task_completed: { color: '#16A34A', icon: TaskAltIcon, label: 'Task done' },
+  assigned: { color: '#EA580C', icon: TaskAltIcon, label: 'Task' },
+  booking: { color: '#9333EA', icon: ReceiptIcon, label: 'Booking' },
+  deposit: { color: '#9333EA', icon: PaymentsIcon, label: 'Deposit' },
+  office_visit: { color: '#0891B2', icon: StorefrontIcon, label: 'Office visit' },
+  agency: { color: '#475569', icon: BusinessIcon, label: 'Agency' },
+  agency_location: { color: '#475569', icon: PlaceIcon, label: 'Agency location' },
+  appointment: { color: '#0EA5E9', icon: TodayIcon, label: 'Appointment' },
+  customer_lead: { color: '#475569', icon: PersonIcon, label: 'Customer' },
+  conversation: { color: '#475569', icon: ChatIcon, label: 'General Note' },
+  deal: { color: '#B45309', icon: HandshakeIcon, label: 'Deal' },
+  case: { color: '#DC2626', icon: ReportProblemIcon, label: 'Case' },
+  expense: { color: '#475569', icon: PaymentsIcon, label: 'Expense' },
+  quotation: { color: '#475569', icon: DescriptionIcon, label: 'Quotation' },
+};
+
+/** The chip on a card: the server's kind when it sent one, else the record type in words. */
+function kindOf(p: any): { color: string; icon: typeof EventIcon; label: string } {
+  const s = KIND_STYLE[p.kind] ?? KIND_STYLE[p.type] ?? { color: '#64748B', icon: TYPE_ICON[p.type] ?? EventIcon };
+  const fallback = String(p.type ?? '').replace(/_/g, ' ');
+  return { ...s, label: p.kindLabel ?? s.label ?? (fallback.charAt(0).toUpperCase() + fallback.slice(1)) };
+}
 
 // Manager quick actions — access to every module.
 // Conversation/Quotation/Sales Order/Case/Contract are per-customer record tabs
@@ -125,7 +184,7 @@ export default function HomePage() {
   const feedWords = feedSearch.toLowerCase().split(/\s+/).filter(Boolean);
   const shownFeed = feedWords.length
     ? feed.filter((p: any) => {
-        const hay = [p.actor, p.title, p.customerName, p.description, p.type].filter(Boolean).join(' ').toLowerCase();
+        const hay = [p.actor, p.title, p.customerName, p.description, p.type, p.kindLabel, ...(p.details ?? [])].filter(Boolean).join(' ').toLowerCase();
         return feedWords.every((w) => hay.includes(w));
       })
     : feed;
@@ -289,47 +348,76 @@ export default function HomePage() {
               : (
                 <Stack spacing={1.5}>
                   {shownFeed.map((p) => {
-                    const Icon = TYPE_ICON[p.type] ?? EventIcon;
+                    const k = kindOf(p);
+                    const Icon = k.icon;
                     const isAnn = p.type === 'announcement';
+                    const accent = isAnn && (p.status === 'critical' || p.status === 'urgent') ? '#DC2626' : k.color;
                     return (
                       <Paper key={p.id} variant="outlined"
                         onClick={() => (p.link ? navigate(p.link) : setFeedDetailId(p.id))}
                         sx={{
-                          p: 1.5, cursor: 'pointer',
+                          p: { xs: 1.5, sm: 2 }, cursor: 'pointer', borderRadius: 2,
+                          // the kind's colour down the left edge: a column of calls reads differently from a column of visits
+                          borderLeft: 4, borderLeftColor: accent,
                           transition: 'border-color .15s, box-shadow .15s',
-                          '&:hover': { borderColor: 'primary.main', boxShadow: 1 },
-                          ...(isAnn ? { borderLeft: 3, borderLeftColor: p.status === 'critical' || p.status === 'urgent' ? 'error.main' : 'primary.main' } : {}),
+                          '&:hover': { boxShadow: 2 },
                         }}>
-                        <Stack direction="row" spacing={1.5}>
-                          {/* รูปพนักงาน + ป้ายเล็กบอกประเภทงาน — เห็นทั้งคนและงานพร้อมกัน */}
+                        <Stack direction="row" spacing={{ xs: 1.5, sm: 2 }} alignItems="flex-start">
+                          {/* the person, large enough to recognise; the small badge is what they did */}
                           <Badge
                             overlap="circular"
                             anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
                             badgeContent={
                               <Box sx={{
-                                bgcolor: 'background.paper', borderRadius: '50%', p: '2px',
-                                display: 'flex', border: '1px solid', borderColor: 'divider',
+                                bgcolor: accent, borderRadius: '50%', p: '4px', display: 'flex',
+                                border: '2px solid', borderColor: 'background.paper',
                               }}>
-                                <Icon sx={{ fontSize: 11, color: 'text.secondary' }} />
+                                <Icon sx={{ fontSize: 14, color: '#fff' }} />
                               </Box>
                             }>
                             <Avatar src={p.actorPhoto || undefined}
-                              sx={{ width: 36, height: 36, bgcolor: 'primary.light', fontSize: 13, fontWeight: 700 }}>
-                              {p.actor ? initials(p.actor) : <Icon fontSize="small" />}
+                              sx={{ width: { xs: 48, sm: 60 }, height: { xs: 48, sm: 60 }, bgcolor: alpha(accent, 0.15), color: accent, fontSize: 18, fontWeight: 700 }}>
+                              {p.actor ? initials(p.actor) : <Icon />}
                             </Avatar>
                           </Badge>
                           <Box sx={{ flex: 1, minWidth: 0 }}>
-                            <Stack direction="row" justifyContent="space-between">
-                              <Typography variant="body2" fontWeight={700}>{p.actor ?? 'System'} · <span style={{ textTransform: 'capitalize', fontWeight: 400 }}>{p.type === 'conversation' ? 'General Note' : String(p.type).replace('_', ' ')}</span></Typography>
-                              <Typography variant="caption" color="text.disabled" sx={{ whiteSpace: 'nowrap' }}>{relTime(p.occurredAt)}</Typography>
+                            <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                              <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap sx={{ minWidth: 0 }}>
+                                <Typography variant="subtitle1" fontWeight={700} sx={{ lineHeight: 1.3 }}>{p.actor ?? 'System'}</Typography>
+                                <Chip size="small" icon={<Icon sx={{ fontSize: '15px !important', color: `${accent} !important` }} />} label={k.label}
+                                  sx={{ height: 22, fontWeight: 700, fontSize: 12, color: accent, bgcolor: alpha(accent, 0.1), border: 'none' }} />
+                                {(p.count ?? 1) > 1 && (
+                                  <Chip size="small" variant="outlined" label={`${p.count} updates`} sx={{ height: 20, fontSize: 11 }} />
+                                )}
+                              </Stack>
+                              <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
+                                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', whiteSpace: 'nowrap', fontWeight: 600 }}>{clockTime(p.occurredAt)}</Typography>
+                                <Typography variant="caption" color="text.disabled" sx={{ display: 'block', whiteSpace: 'nowrap' }}>{relTime(p.occurredAt)}</Typography>
+                              </Box>
                             </Stack>
-                            <Paper variant="outlined" sx={{ p: 1, mt: 0.5, bgcolor: 'action.hover' }}>
-                              <Typography variant="body2" fontWeight={600} noWrap>{p.title}</Typography>
-                              {p.customerName && <Typography variant="caption" color="text.secondary">🏢 {p.customerName}</Typography>}
-                              {p.status && <Chip size="small" label={p.status} sx={{ ml: 0.5, height: 16, fontSize: 9 }} />}
-                              {p.description && <Typography variant="caption" color="text.secondary" sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{p.description}</Typography>}
-                              <PhotoStrip photos={p.photos} label={p.title} />
-                            </Paper>
+
+                            <Typography variant="body1" fontWeight={600} sx={{ mt: 0.5, lineHeight: 1.35, overflowWrap: 'anywhere' }}>{p.title}</Typography>
+
+                            {p.customerName && (
+                              <Stack direction="row" alignItems="center" spacing={0.75} sx={{ mt: 0.5, minWidth: 0 }}>
+                                <BusinessIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
+                                <Typography variant="body2" fontWeight={600} color="primary.main" noWrap>{p.customerName}</Typography>
+                                {p.status && <Chip size="small" label={String(p.status).replace(/_/g, ' ')} sx={{ height: 18, fontSize: 10, textTransform: 'capitalize' }} />}
+                              </Stack>
+                            )}
+                            {!p.customerName && p.status && <Chip size="small" label={String(p.status).replace(/_/g, ' ')} sx={{ mt: 0.5, height: 18, fontSize: 10, textTransform: 'capitalize' }} />}
+
+                            {Array.isArray(p.details) && p.details.length > 0 && (
+                              <Box component="ul" sx={{ m: 0, mt: 0.75, pl: 2.5, color: 'text.secondary' }}>
+                                {p.details.map((d: string, i: number) => (
+                                  <Typography key={i} component="li" variant="body2" sx={{ lineHeight: 1.5 }}>{d}</Typography>
+                                ))}
+                              </Box>
+                            )}
+                            {p.description && (
+                              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{p.description}</Typography>
+                            )}
+                            <PhotoStrip photos={p.photos} label={p.title} size={96} wrap />
                           </Box>
                         </Stack>
                       </Paper>
