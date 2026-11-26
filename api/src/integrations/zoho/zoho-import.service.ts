@@ -350,6 +350,146 @@ export class ZohoImportService {
     return { removed: removable.length, kept, unlinked: links.length };
   }
 
+  // ─── Review: the Zoho records the import would not decide alone (one key → several customers) ───
+
+  /** Every review case across completed batches, with the decisions already taken. */
+  private async reviewState() {
+    const batches = await this.prisma.importBatch.findMany({
+      where: { source: IMPORT_SOURCE, status: 'completed' }, orderBy: { createdAt: 'asc' },
+    });
+    const caseBatch = new Map<string, string>();
+    const decided = new Map<string, Record<string, unknown>>();
+    for (const b of batches) {
+      const e = (b.errors ?? {}) as Record<string, unknown>;
+      for (const id of (e.reviewIds as string[] | undefined) ?? []) caseBatch.set(id, b.id);
+      for (const [id, d] of Object.entries((e.reviewed as Record<string, Record<string, unknown>> | undefined) ?? {})) decided.set(id, d);
+    }
+    return { caseBatch, decided };
+  }
+
+  private async zohoRecordFor(zohoId: string, names: Map<string, string>) {
+    const m = /^zoho:(Leads|Contacts):(\d+)$/.exec(zohoId);
+    if (!m) throw new BadRequestException('Not a Zoho record id');
+    const module = m[1] as ZohoModule;
+    const fields = module === 'Leads' ? LEAD_FIELDS : CONTACT_FIELDS;
+    const r = await this.zoho.get(`/crm/v4/${module}/${m[2]}?fields=${fields.join(',')}`);
+    const d = ((r.body?.data as Record<string, unknown>[] | undefined) ?? [])[0];
+    if (r.status !== 200 || !d) return null;
+    return { module, d, rec: this.toRecord(module, d, names) };
+  }
+
+  private async zohoUserNames() {
+    const u = await this.zoho.get('/crm/v4/users?type=AllUsers&per_page=200');
+    return new Map<string, string>(((u.body?.users as Record<string, unknown>[]) ?? []).map((x) => [String(x.id), String(x.full_name ?? x.id)]));
+  }
+
+  /** The customers a Zoho record's email or phone points at, and which key matched each. */
+  private async customerIndex(): Promise<CustomerIndex> {
+    return buildIndex(await this.prisma.customerLead.findMany({ select: { id: true, email: true, phone: true, mobile: true } }));
+  }
+
+  private async candidatesFor(rec: ZohoRecord, given?: CustomerIndex) {
+    const idx = given ?? (await this.customerIndex());
+    const why = new Map<string, Set<string>>();
+    for (const e of emailKeysOf(rec)) for (const id of idx.byEmail.get(e) ?? []) why.set(id, (why.get(id) ?? new Set()).add('email'));
+    for (const p of phoneKeysOf(rec.phones)) for (const id of idx.byPhone.get(p) ?? []) why.set(id, (why.get(id) ?? new Set()).add('phone'));
+    return why;
+  }
+
+  /**
+   * The open review cases (owner, 2026-11-26: "make the review screen for the 28"). Zoho's record
+   * is read live, beside the Agency Care customers its email or phone matches. Managers and
+   * administrators see this — the same people who see every customer.
+   */
+  async reviewList() {
+    const { caseBatch, decided } = await this.reviewState();
+    const open = [...caseBatch.keys()].filter((id) => !decided.has(id));
+    const names = await this.zohoUserNames();
+    const idx = open.length ? await this.customerIndex() : null;
+    const cases = [];
+    for (const zohoId of open) {
+      const z = await this.zohoRecordFor(zohoId, names);
+      if (!z) { cases.push({ zohoId, missingInZoho: true, zoho: null, candidates: [] }); continue; }
+      const why = await this.candidatesFor(z.rec, idx ?? undefined);
+      const rows = why.size ? await this.prisma.customerLead.findMany({
+        where: { id: { in: [...why.keys()] } },
+        select: { id: true, name: true, email: true, phone: true, mobile: true, leadType: true, source: true, status: true, ownerIds: true, dataSource: true, dataScope: true, createdAt: true },
+      }) : [];
+      const empIds = [...new Set(rows.flatMap((r) => r.ownerIds ?? []))];
+      const emps = empIds.length ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }) : [];
+      const empName = new Map(emps.map((e) => [e.id, e.name]));
+      const s = (k: string) => (typeof z.d[k] === 'string' ? (z.d[k] as string) : null);
+      cases.push({
+        zohoId,
+        missingInZoho: false,
+        zoho: {
+          module: z.module,
+          name: s('Full_Name') ?? [s('First_Name'), s('Last_Name')].filter(Boolean).join(' '),
+          email: s('Email'), fbEmail: s('Email_FB_Profile'),
+          phone: s('Phone'), mobile: s('Mobile'), whatsapp: s('Whatsapp_Number'), fbPhone: s('Phone_FB_Profile'),
+          leadSource: s('Lead_Source'), leadStatus: s('Lead_Status'), owner: z.rec.ownerName, created: s('Created_Time'),
+        },
+        candidates: rows.map((c) => ({
+          ...c, matchedBy: [...(why.get(c.id) ?? [])], owners: (c.ownerIds ?? []).map((id) => empName.get(id) ?? id),
+        })),
+      });
+    }
+    return { open: cases, decided: decided.size };
+  }
+
+  /** One decision on one case: link to one of ITS candidates, create a new Online Lead, or skip. */
+  async reviewDecide(userId: string, zohoId: string, body: { action?: string; customerId?: string }) {
+    const action = body?.action;
+    if (action !== 'link' && action !== 'new' && action !== 'skip') throw new BadRequestException('action must be link, new or skip');
+    const { caseBatch, decided } = await this.reviewState();
+    const batchId = caseBatch.get(zohoId);
+    if (!batchId) throw new BadRequestException('Not a review case');
+    if (decided.has(zohoId)) throw new ConflictException('Already decided');
+
+    let customerId: string | null = null;
+    if (action !== 'skip') {
+      const names = await this.zohoUserNames();
+      const z = await this.zohoRecordFor(zohoId, names);
+      if (!z) throw new BadRequestException('The record is no longer in Zoho');
+      if (action === 'link') {
+        const why = await this.candidatesFor(z.rec);
+        if (!body.customerId || !why.has(body.customerId)) throw new BadRequestException('That customer is not one this Zoho record matches');
+        customerId = body.customerId;
+        const existing = await this.prisma.customerLead.findUnique({ where: { id: customerId }, select: { email: true, phone: true, mobile: true } });
+        const fill = existing ? blanksToFill(existing, z.d) : {};
+        if (Object.keys(fill).length) await this.prisma.customerLead.update({ where: { id: customerId }, data: fill });
+        await this.prisma.customerRecord.create({
+          data: {
+            customerLeadId: customerId, kind: 'zoho_link', createdById: userId,
+            data: { zohoId, by: 'review', filled: fill, importBatchId: batchId, attribution: attributionFrom(z.d), interest: interestFrom(z.d) } as never,
+          },
+        });
+      } else {
+        const emps = await this.prisma.employee.findMany({ where: { code: { in: [...new Set(Object.values(OWNER_MAP))] } }, select: { id: true, code: true } });
+        const empId = OWNER_MAP[z.rec.ownerName ?? ''] ? emps.find((e) => e.code === OWNER_MAP[z.rec.ownerName ?? ''])?.id : undefined;
+        const now = new Date();
+        const scope = scopeOf(z.rec.createdTime, z.module === 'Leads' ? z.rec.leadStatus : null, now);
+        const created = await this.prisma.customerLead.create({
+          data: { ...customerFromZoho(z.module, z.d, { ownerIds: empId ? [empId] : [], batchId, userId, now, scope }), ownerName: null } as never,
+          select: { id: true },
+        });
+        customerId = created.id;
+        const att = attributionFrom(z.d);
+        if (att) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'attribution', data: att as never, createdById: userId } });
+        const interest = interestFrom(z.d);
+        if (interest) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_interest', data: interest as never, createdById: userId } });
+        if (z.rec.ownerName) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_owner', data: { name: z.rec.ownerName } as never, createdById: userId } });
+      }
+    }
+
+    const b = await this.prisma.importBatch.findUnique({ where: { id: batchId } });
+    const e = ((b?.errors ?? {}) as Record<string, unknown>);
+    const reviewed = { ...((e.reviewed as Record<string, unknown>) ?? {}), [zohoId]: { action, customerId, by: userId, at: new Date().toISOString() } };
+    await this.prisma.importBatch.update({ where: { id: batchId }, data: { errors: { ...e, reviewed } as never } });
+    this.audit.log(userId, action === 'skip' ? 'update' : 'create', 'zoho_review', customerId ?? undefined, { zohoId, action });
+    return { ok: true, action, customerId };
+  }
+
   async importBatches() {
     const rows = await this.prisma.importBatch.findMany({ where: { source: IMPORT_SOURCE }, orderBy: { createdAt: 'desc' }, take: 20 });
     return rows.map((b) => ({
