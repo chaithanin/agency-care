@@ -64,7 +64,8 @@ describe('every caller of the agency staff list shows the refusal', () => {
   // re-introducing `.catch(() => setX([]))` is the regression, and it is silent by nature.
   const cases: [string, string[], string][] = [
     ['the deal Agent field', ['pages', 'DealsPage.tsx'], 'setStaffRefusal(refusalMsg(e))'],
-    ['the agency Staff tab', ['pages', 'AgencyDetailPage.tsx'], 'setRefusal(refusalMsg(e))'],
+    // moved out of AgencyDetailPage on 2026-11-26 when it gained add / edit (same rule, new file)
+    ['the agency Staff tab', ['components', 'agency', 'AgencyStaffTab.tsx'], 'setRefusal(refusalMsg(e))'],
     ['the visit Agent field', ['components', 'AddVisitDialog.tsx'], 'setAgentRefusal(refusalMsg(e))'],
   ];
 
@@ -86,7 +87,7 @@ describe('every caller of the agency staff list shows the refusal', () => {
   });
 
   it('the agency tab no longer claims the agency has no staff when the reader was refused', () => {
-    const src = WEB('pages', 'AgencyDetailPage.tsx');
+    const src = WEB('components', 'agency', 'AgencyStaffTab.tsx');
     const refusalAt = src.indexOf('if (refusal)');
     const emptyAt = src.indexOf('No staff recorded for this agency');
     expect(refusalAt).toBeGreaterThan(-1);

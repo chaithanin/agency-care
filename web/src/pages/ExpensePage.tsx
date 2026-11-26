@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Table, TableHead,
   TableRow, TableCell, TableBody, Button, TextField, Select, MenuItem,
@@ -90,6 +91,16 @@ export default function ExpensePage() {
   const [approvers, setApprovers] = useState<{ id: string; name: string }[]>([]);
   const [filterAgency, setFilterAgency] = useState('');
   const [historyFor, setHistoryFor] = useState<Expense | null>(null);
+  // `?new=1&agencyId=` - opened from an agency's Expenses tab: the form, with that agency chosen (2026-11-26)
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get('new') !== '1') return;
+    const agencyId = searchParams.get('agencyId') ?? '';
+    setForm({ ...EMPTY_FORM, agencyId });
+    setShowForm(true);
+    setSearchParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [history, setHistory] = useState<Decision[] | null>(null);
 
   const load = async () => {

@@ -36,7 +36,7 @@ const STATUS_LABEL: Record<string, string> = {
  * Every average is printed with the number of ratings behind it, and an agency nobody has
  * rated says so rather than showing 0 — a zero reads as a bad score, not as no score.
  */
-export default function AgencyAssessmentsTab({ agencyId }: { agencyId: string }) {
+export default function AgencyAssessmentsTab({ agencyId, agencyName }: { agencyId: string; agencyName?: string }) {
   const navigate = useNavigate();
   const [data, setData] = useState<History | null>(null);
   const [err, setErr] = useState('');
@@ -60,7 +60,7 @@ export default function AgencyAssessmentsTab({ agencyId }: { agencyId: string })
         <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
           {data.average != null && <Rating value={data.average} precision={0.1} readOnly size="small" />}
           <Typography variant="h6" fontWeight={800}>{ratingText(data.average, data.count)}</Typography>
-          <Button size="small" startIcon={<OpenInNewIcon />} onClick={() => navigate('/sale-assessment')}>
+          <Button size="small" startIcon={<OpenInNewIcon />} onClick={() => navigate(`/sale-assessments?agencyId=${encodeURIComponent(agencyId)}&name=${encodeURIComponent(agencyName ?? '')}`)}>
             Rate this agency
           </Button>
         </Stack>

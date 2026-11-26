@@ -92,13 +92,22 @@ const empty: CustomerForm = {
 
 const LANGS = ['', 'Eng', 'Tha', 'Rus', 'Ind', 'Chi'];
 
-export default function CustomerFormDialog({ id, presetLeadType, onClose, onSaved }: { id?: string; presetLeadType?: string; onClose: () => void; onSaved: () => void }) {
+export default function CustomerFormDialog({ id, presetLeadType, presetAgency, onClose, onSaved }: {
+  id?: string; presetLeadType?: string;
+  /** A new lead opened from an agency's page arrives with that agency chosen (2026-11-26). */
+  presetAgency?: { id: string; name: string; code?: string | null };
+  onClose: () => void; onSaved: () => void;
+}) {
   const [form, setForm] = useState<CustomerForm>(empty);
   // Baseline for the unsaved-changes guard: the empty (or preset) form for a new lead, the loaded record when editing
   const [baseForm, setBaseForm] = useState<CustomerForm>(empty);
   useEffect(() => {
     if (!id && presetLeadType) { setForm((f) => ({ ...f, leadType: presetLeadType })); setBaseForm((f) => ({ ...f, leadType: presetLeadType })); }
-  }, [id, presetLeadType]);
+    if (!id && presetAgency) {
+      const a = { leadType: 'agency', agencyId: presetAgency.id, agencyName: presetAgency.name, agencyCode: presetAgency.code ?? '' };
+      setForm((f) => ({ ...f, ...a })); setBaseForm((f) => ({ ...f, ...a }));
+    }
+  }, [id, presetLeadType, presetAgency?.id]);
   // Auto-save draft (#11) — only for new contacts (not while editing an existing one)
   const draft = useDraft<CustomerForm>(id ? null : 'new-lead', form, !id);
   const [draftHandled, setDraftHandled] = useState(false);
