@@ -326,6 +326,41 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('Meta assets table ready');
   }
 
+  /**
+   * Campaigns, ad sets and ads mirrored from Meta (2026-11-26, Meta Ads Management Center phase 1).
+   * Additive only. To undo: DROP TABLE "meta_ad_objects";
+   */
+  private async ensureMetaAdObjects() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "meta_ad_objects" (
+         "id" TEXT PRIMARY KEY,
+         "level" TEXT NOT NULL,
+         "meta_id" TEXT NOT NULL,
+         "account" TEXT NOT NULL,
+         "account_id" TEXT NOT NULL,
+         "campaign_id" TEXT,
+         "adset_id" TEXT,
+         "name" TEXT NOT NULL,
+         "status" TEXT,
+         "effective_status" TEXT,
+         "objective" TEXT,
+         "optimization" TEXT,
+         "daily_budget" DECIMAL(16,0),
+         "lifetime_budget" DECIMAL(16,0),
+         "start_time" TIMESTAMPTZ,
+         "stop_time" TIMESTAMPTZ,
+         "created_time" TIMESTAMPTZ,
+         "creative" JSONB,
+         "synced_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`meta_ad_objects table: ${(e as Error).message}`));
+    await this.$executeRawUnsafe(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "meta_ad_objects_level_meta_id_key" ON "meta_ad_objects"("level", "meta_id")',
+    ).catch(() => undefined);
+    await this.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "meta_ad_objects_account_id_level_idx" ON "meta_ad_objects"("account_id", "level")').catch(() => undefined);
+    await this.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "meta_ad_objects_campaign_id_idx" ON "meta_ad_objects"("campaign_id")').catch(() => undefined);
+    this.logger.log('Meta ad objects table ready');
+  }
+
   private async ensureMetaAdInsights() {
     await this.$executeRawUnsafe(
       `CREATE TABLE IF NOT EXISTS "meta_ad_insights" (
@@ -369,6 +404,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureMetaAdInsights();
     await this.ensureIntegrationConnections();
     await this.ensureMetaAssets();
+    await this.ensureMetaAdObjects();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
     // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม

@@ -2,7 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { CatchCron } from '../common/catch-cron';
-import { MetaAdsClient, MetaInsightRow } from './meta-ads.client';
+import { MetaAccount, MetaAdsClient, MetaInsightRow } from './meta-ads.client';
+import { CATALOG_FIELDS, EDGE, ObjectLevel, ObjectRow, toObjectRow } from './meta-catalog.rules';
 
 /**
  * Pulling the Marketing Report's figures from Meta (owner, 2026-10-30: "ต่อ Meta API").
@@ -65,11 +66,12 @@ export class MetaAdsSync {
   }
 
   /** Returns what happened, so a person who pressed Sync is told rather than left guessing. */
-  async run(days = this.windowDays): Promise<{ accounts: number; rows: number; from: string; to: string; days: number }> {
+  async run(days = this.windowDays): Promise<{ accounts: number; rows: number; objects: number; from: string; to: string; days: number }> {
     await this.client.refresh(true);
     const until = bangkokDay(0);
     const since = bangkokDay(-(days - 1));
     let rows = 0;
+    let objects = 0;
 
     for (const account of this.client.accounts) {
       for (const level of ['campaign', 'ad'] as const) {
@@ -84,12 +86,42 @@ export class MetaAdsSync {
         await this.upsert(withStatus);
         rows += withStatus.length;
       }
+      // campaigns, ad sets and ads (2026-11-26): a failure here never costs the report its figures
+      objects += await this.catalog(account).catch((e) => {
+        this.logger.warn(`Meta ads sync: campaigns, ad sets and ads not read for ${account.label} — ${(e as Error).message}`);
+        return 0;
+      });
     }
 
     this.logger.log(
       `Meta ads sync: ${rows} row(s) from ${this.client.accounts.length} account(s), ${since} to ${until} (token from ${this.client.source})`,
     );
-    return { accounts: this.client.accounts.length, rows, from: since, to: until, days };
+    this.logger.log(`Meta ads sync: ${objects} campaign(s), ad set(s) and ad(s) mirrored`);
+    return { accounts: this.client.accounts.length, rows, objects, from: since, to: until, days };
+  }
+
+  /**
+   * Campaigns, ad sets and ads for one account, into `meta_ad_objects` (Meta Ads Management Center
+   * phase 1). Read from Meta and written here only — nothing goes back. Upserted on (level, meta id),
+   * so a re-run rewrites the same rows; `syncedAt` says when each was last returned by Meta.
+   */
+  private async catalog(account: MetaAccount): Promise<number> {
+    let n = 0;
+    for (const level of ['campaign', 'adset', 'ad'] as ObjectLevel[]) {
+      const raw = await this.client.list(account, EDGE[level], CATALOG_FIELDS[level]);
+      const rows = raw.map((r) => toObjectRow(level, account, r)).filter((r): r is ObjectRow => !!r);
+      for (let i = 0; i < rows.length; i += 50) {
+        const now = new Date();
+        await this.prisma.$transaction(rows.slice(i, i + 50).map((r) => {
+          const data = { ...r, creative: (r.creative ?? undefined) as never, syncedAt: now };
+          return this.prisma.metaAdObject.upsert({
+            where: { level_metaId: { level: r.level, metaId: r.metaId } }, create: data, update: data,
+          });
+        }));
+      }
+      n += rows.length;
+    }
+    return n;
   }
 
   /**
