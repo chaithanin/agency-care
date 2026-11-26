@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Autocomplete, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, FormControl, FormControlLabel, Grid, MenuItem, Paper, Radio, RadioGroup, Stack, Tab,
   Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography,
 } from '@mui/material';
 import SchoolIcon from '@mui/icons-material/School';
 import AddIcon from '@mui/icons-material/Add';
 import WorkspacePremiumIcon from '@mui/icons-material/WorkspacePremium';
-import { errMsg } from '../api/client';
+import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
@@ -16,8 +16,97 @@ import { CardSkeleton, TableSkeleton, TableSkeletonBlock } from '../components/S
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import {
-  SOURCE_TYPES, TAttemptRow, TClientQuestion, TCourse, TOutstanding, TQuestionInput, trainingTest,
+  SOURCE_TYPES, TAttendees, TAttemptRow, TClientQuestion, TCourse, TOutstanding, TQuestionInput, trainingTest,
 } from '../api/trainingTest';
+
+interface EmpOption { id: string; name: string; code: string }
+/** The people a course can be given to — the same picker every assignment uses. */
+function useEmployeeOptions() {
+  const [emps, setEmps] = useState<EmpOption[]>([]);
+  useEffect(() => { api.get<EmpOption[]>('/employees/options').then((r) => setEmps(r.data ?? [])).catch(() => setEmps([])); }, []);
+  return emps;
+}
+
+const STATUS_CHIP: Record<string, { label: string; color: 'success' | 'error' | 'default' }> = {
+  passed: { label: 'Passed', color: 'success' },
+  failed: { label: 'Not passed', color: 'error' },
+  not_taken: { label: 'Not taken yet', color: 'default' },
+};
+
+/**
+ * Who attends a course and whether they passed (owner, 2026-11-26: "add a few people to attend the
+ * course and see if they passed or not"). Adding people goes through the course's existing assign
+ * route, which notifies each of them; the list is the server's — passed if any attempt passed.
+ */
+function AttendeesDialog({ course, onClose }: { course: TCourse; onClose: () => void }) {
+  const emps = useEmployeeOptions();
+  const [data, setData] = useState<TAttendees | null>(null);
+  const [error, setError] = useState('');
+  const [adding, setAdding] = useState<EmpOption[]>([]);
+  const [due, setDue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => {
+    trainingTest.attendees(course.id).then((r) => { setData(r); setError(''); }).catch((e) => setError(errMsg(e)));
+  }, [course.id]);
+  useEffect(load, [load]);
+  const add = async () => {
+    if (!adding.length) return;
+    setBusy(true); setError('');
+    try { await trainingTest.assign(course.id, adding.map((e) => e.id), due); setAdding([]); load(); }
+    catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+  const already = new Set((data?.rows ?? []).filter((r) => r.assigned).map((r) => r.employeeId));
+  return (
+    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle>Attendees — {course.title}
+        <Typography variant="caption" color="text.secondary" display="block">Pass mark {course.passingScore}% · each person added is notified</Typography>
+      </DialogTitle>
+      <DialogContent dividers>
+        {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'flex-start' }} mb={2}>
+          <Autocomplete multiple size="small" sx={{ flex: 1 }} options={emps.filter((e) => !already.has(e.id))} value={adding}
+            onChange={(_, v) => setAdding(v)} getOptionLabel={(e) => `${e.name} (${e.code})`} isOptionEqualToValue={(a, b) => a.id === b.id}
+            renderInput={(p) => <TextField {...p} label="Add people" />} />
+          <TextField size="small" type="date" label="Complete by" value={due} onChange={(e) => setDue(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <Button variant="contained" onClick={add} disabled={busy || !adding.length}>{busy ? 'Adding…' : 'Add'}</Button>
+        </Stack>
+        {!data ? <TableSkeletonBlock rows={4} /> : !data.rows.length ? (
+          <Typography variant="body2" color="text.secondary">Nobody is on this course yet. Add the people who should take it.</Typography>
+        ) : (
+          <>
+            <Stack direction="row" gap={1} mb={1} flexWrap="wrap">
+              <Chip size="small" label={`${data.summary.total} people`} />
+              <Chip size="small" color="success" label={`${data.summary.passed} passed`} />
+              <Chip size="small" color="error" variant="outlined" label={`${data.summary.failed} not passed`} />
+              <Chip size="small" variant="outlined" label={`${data.summary.notTaken} not taken`} />
+            </Stack>
+            <Box sx={{ overflowX: 'auto' }}>
+              <Table size="small">
+                <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
+                  <TableCell>Person</TableCell><TableCell>Result</TableCell><TableCell align="right">Best score</TableCell>
+                  <TableCell align="right">Attempts</TableCell><TableCell>Last attempt</TableCell><TableCell>Complete by</TableCell>
+                </TableRow></TableHead>
+                <TableBody>
+                  {data.rows.map((r) => (
+                    <TableRow key={r.employeeId}>
+                      <TableCell>{r.name}<Typography variant="caption" color="text.secondary" display="block">{r.code}{r.assigned ? '' : ' · took it without being added'}</Typography></TableCell>
+                      <TableCell><Chip size="small" label={STATUS_CHIP[r.status].label} color={STATUS_CHIP[r.status].color} variant={r.status === 'passed' ? 'filled' : 'outlined'} /></TableCell>
+                      <TableCell align="right">{r.bestScore === null ? '—' : `${r.bestScore}%`}</TableCell>
+                      <TableCell align="right">{r.attempts || '—'}</TableCell>
+                      <TableCell>{r.lastAttemptAt ? formatDate(r.lastAttemptAt) : '—'}</TableCell>
+                      <TableCell>{r.dueDate ? formatDate(r.dueDate) : '—'}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Box>
+          </>
+        )}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
+  );
+}
 import { canOwnTrainingContent } from '../utils/trainingAccess';
 
 /**
@@ -137,6 +226,7 @@ function CoursesTab({ isManager }: { isManager: boolean }) {
   const [loading, setLoading] = useState(true);
   const [create, setCreate] = useState(false);
   const [take, setTake] = useState<TCourse | null>(null);
+  const [attendeesOf, setAttendeesOf] = useState<TCourse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -159,7 +249,10 @@ function CoursesTab({ isManager }: { isManager: boolean }) {
                 <Chip size="small" label={SOURCE_TYPES.find((s) => s.key === c.sourceType)?.label ?? c.sourceType} sx={{ mb: 1 }} />
                 <Typography variant="subtitle1" fontWeight={800}>{c.title}</Typography>
                 <Typography variant="caption" color="text.secondary">v{c.version} · pass {c.passingScore}%</Typography>
-                <Box mt={1.5}><Button size="small" variant="contained" onClick={() => setTake(c)}>Take the test</Button></Box>
+                <Stack direction="row" gap={1} mt={1.5} flexWrap="wrap">
+                  <Button size="small" variant="contained" onClick={() => setTake(c)}>Take the test</Button>
+                  {isManager && <Button size="small" variant="outlined" onClick={() => setAttendeesOf(c)}>Attendees</Button>}
+                </Stack>
               </Paper>
             </Grid>
           ))}
@@ -176,6 +269,7 @@ function CoursesTab({ isManager }: { isManager: boolean }) {
       )}
       {create && <CreateCourseDialog onClose={() => setCreate(false)} onDone={() => { setCreate(false); load(); }} />}
       {take && <TakeTestDialog course={take} onClose={() => setTake(null)} />}
+      {attendeesOf && <AttendeesDialog course={attendeesOf} onClose={() => setAttendeesOf(null)} />}
     </Box>
   );
 }
@@ -252,6 +346,10 @@ function CreateCourseDialog({ onClose, onDone }: { onClose: () => void; onDone: 
   const [questions, setQuestions] = useState<TQuestionInput[]>([blankQuestion(), blankQuestion(), blankQuestion(), blankQuestion(), blankQuestion()]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  // Attendees chosen with the course (owner, 2026-11-26) — assigned, and notified, once it exists.
+  const emps = useEmployeeOptions();
+  const [attendees, setAttendees] = useState<EmpOption[]>([]);
+  const [attendDue, setAttendDue] = useState('');
 
   // Unsaved-changes guard + auto-saved draft for a new course (UX-017).
   const typed = !!(form.title.trim() || form.material.trim() || form.sourceRef.trim()
@@ -270,8 +368,16 @@ function CreateCourseDialog({ onClose, onDone }: { onClose: () => void; onDone: 
     if (!form.material.trim()) { setErr('Enter the learning material.'); return; }
     if (!Number.isFinite(form.passingScore) || form.passingScore < 0 || form.passingScore > 100) { setErr('Passing % must be between 0 and 100.'); return; }
     setBusy(true); setErr('');
-    try { await trainingTest.create({ ...form, questions }); draft.clear(); onDone(); }
-    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    let created: TCourse | null = null;
+    try { created = await trainingTest.create({ ...form, questions }); draft.clear(); }
+    catch (e) { setErr(errMsg(e)); setBusy(false); return; }
+    // The course exists now. If assigning fails, say so rather than lose the course behind an error.
+    if (attendees.length && created?.id) {
+      try { await trainingTest.assign(created.id, attendees.map((a) => a.id), attendDue); }
+      catch (e) { setBusy(false); setErr(`The course was created, but the attendees were not added: ${errMsg(e)} — add them from the course's Attendees button.`); return; }
+    }
+    setBusy(false);
+    onDone();
   };
 
   return (
@@ -298,6 +404,14 @@ function CreateCourseDialog({ onClose, onDone }: { onClose: () => void; onDone: 
           <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Passing %" inputProps={{ min: 0, max: 100 }} value={form.passingScore} onChange={(e) => setForm({ ...form, passingScore: Number(e.target.value) })} /></Grid>
           <Grid item xs={12}><TextField fullWidth size="small" label="Reference (optional link)" value={form.sourceRef} onChange={(e) => setForm({ ...form, sourceRef: e.target.value })} /></Grid>
           <Grid item xs={12}><TextField fullWidth size="small" label="Learning material" required multiline minRows={4} value={form.material} onChange={(e) => setForm({ ...form, material: e.target.value })} /></Grid>
+          <Grid item xs={12} sm={8}>
+            <Autocomplete multiple size="small" options={emps} value={attendees} onChange={(_, v) => setAttendees(v)}
+              getOptionLabel={(e) => `${e.name} (${e.code})`} isOptionEqualToValue={(a, b) => a.id === b.id}
+              renderInput={(p) => <TextField {...p} label="Attendees (optional)" helperText="Each is notified; see who passed from the course's Attendees button" />} />
+          </Grid>
+          <Grid item xs={12} sm={4}>
+            <TextField fullWidth size="small" type="date" label="Complete by" value={attendDue} onChange={(e) => setAttendDue(e.target.value)} InputLabelProps={{ shrink: true }} disabled={!attendees.length} />
+          </Grid>
         </Grid>
         <Divider sx={{ my: 2 }}><Chip label="5 Questions" size="small" /></Divider>
         {questions.map((q, i) => (

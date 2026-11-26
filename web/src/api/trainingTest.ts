@@ -39,7 +39,17 @@ export interface TOutstanding {
   note?: string;
 }
 
+/** A person on a course and how they did (owner, 2026-11-26). */
+export interface TAttendee {
+  employeeId: string; name: string; code: string; assigned: boolean; dueDate: string | null;
+  status: 'passed' | 'failed' | 'not_taken'; bestScore: number | null; attempts: number; lastAttemptAt: string | null;
+}
+export interface TAttendees { rows: TAttendee[]; summary: { total: number; passed: number; failed: number; notTaken: number } }
+
 export const trainingTest = {
+  attendees: (id: string) => api.get<TAttendees>(`/training-test/courses/${id}/attendees`).then((r) => r.data),
+  /** Each person is notified (course_assigned); re-assigning only moves the due date. */
+  assign: (id: string, employeeIds: string[], dueDate?: string) => api.post(`/training-test/courses/${id}/assign`, { employeeIds, dueDate: dueDate || undefined }).then((r) => r.data),
   courses: () => api.get<TCourse[]>('/training-test/courses').then((r) => r.data),
   learnerCourse: (id: string) => api.get<{ course: TCourse; questions: TClientQuestion[] }>(`/training-test/courses/${id}`).then((r) => r.data),
   create: (b: { title: string; sourceType: string; sourceRef?: string; material: string; passingScore?: number; questions: TQuestionInput[] }) => api.post<TCourse>('/training-test/courses', b).then((r) => r.data),

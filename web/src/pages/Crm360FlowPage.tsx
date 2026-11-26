@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useTheme } from '@mui/material';
+import { Button, useTheme } from '@mui/material';
 import {
   Box, Menu, MenuItem, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent,
   IconButton, List, ListItemButton, ListItemText, LinearProgress, Tooltip,
@@ -20,7 +20,7 @@ import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import { exportCsv } from '../utils/csvExport';
 import { exportTableToPdf } from '../utils/exportPdf';
-import { businessMonth } from '../utils/today';
+import { businessMonth, businessToday, shiftYmd } from '../utils/today';
 import LoadError from '../components/LoadError';
 import PeriodSnapshot from '../components/PeriodSnapshot';
 import RecordActions from '../components/RecordActions';
@@ -611,32 +611,43 @@ function FilterMenu({ label, value, options, onChange }: { label: string; value:
 
 function DateFilter({ preset, from, to, onChange }: { preset: string; from: string; to: string; onChange: (p: string, f: string, t: string) => void }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  // The range being typed, applied by Search (owner, 2026-11-26: "add search from this date to this
+  // date"). It used to sit inside the DATE menu and reload the whole report on every keystroke.
+  const [f, setF] = useState(from);
+  const [t, setT] = useState(to);
+  useEffect(() => { setF(from); setT(to); }, [from, to]);
   const presets = [{ k: 'today', label: 'Today' }, { k: 'yesterday', label: 'Yesterday' }, { k: '7d', label: 'Last 7 days' }, { k: '30d', label: 'Last 30 days' }, { k: 'month', label: 'This month' }, { k: 'all', label: 'All time' }];
-  const iso = (d: Date) => d.toISOString().slice(0, 10);
   const apply = (k: string) => {
-    const n = new Date(); let f = ''; let t = '';
-    if (k === 'today') { f = iso(n); t = iso(n); }
-    else if (k === 'yesterday') { const y = new Date(n); y.setDate(y.getDate() - 1); f = iso(y); t = iso(y); }
-    else if (k === '7d') { const s = new Date(n); s.setDate(s.getDate() - 6); f = iso(s); t = iso(n); }
-    else if (k === '30d') { const s = new Date(n); s.setDate(s.getDate() - 29); f = iso(s); t = iso(n); }
-    else if (k === 'month') { f = iso(new Date(n.getFullYear(), n.getMonth(), 1)); t = iso(n); }
-    onChange(k, f, t); setAnchor(null);
+    // Bangkok's today, not the browser's UTC date — before 07:00 the old `toISOString()` gave yesterday
+    const today = businessToday(); let a = ''; let b = '';
+    if (k === 'today') { a = today; b = today; }
+    else if (k === 'yesterday') { a = shiftYmd(today, -1); b = a; }
+    else if (k === '7d') { a = shiftYmd(today, -6); b = today; }
+    else if (k === '30d') { a = shiftYmd(today, -29); b = today; }
+    else if (k === 'month') { a = `${today.slice(0, 8)}01`; b = today; }
+    onChange(k, a, b); setAnchor(null);
   };
+  const valid = !!f && !!t && f <= t;
+  const dirty = preset !== 'custom' || f !== from || t !== to;
   const display = preset === 'custom' ? `${from || '…'} → ${to || '…'}` : (presets.find((p) => p.k === preset)?.label ?? 'Today');
+  const input = { fontSize: 12, p: 0.5, border: '1px solid', borderColor: 'divider', borderRadius: 1, fontFamily: 'inherit', color: 'text.primary', bgcolor: 'background.paper' } as const;
   return (
     <>
       <FilterPill label="DATE" value={display} active={preset !== 'today'} onClick={(e) => setAnchor(e.currentTarget)} />
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} sx={{ '& .MuiPaper-root': { minWidth: 220, mt: 0.5 } }}>
         {presets.map((p) => <MenuItem key={p.k} dense selected={preset === p.k} onClick={() => apply(p.k)} sx={{ fontSize: 13 }}>{p.label}</MenuItem>)}
-        <Box sx={{ px: 2, py: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
-          <Typography sx={{ fontSize: 10.5, fontWeight: 700, color: 'text.secondary', mb: 0.75 }}>CUSTOM RANGE</Typography>
-          <Stack direction="row" gap={1} alignItems="center">
-            <Box component="input" type="date" value={from} onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange('custom', e.target.value, to)} sx={{ fontSize: 12, p: 0.5, border: '1px solid', borderColor: 'divider', borderRadius: 1, fontFamily: 'inherit', color: 'text.primary', bgcolor: 'background.paper' }} />
-            <Typography sx={{ fontSize: 12, color: 'text.disabled' }}>→</Typography>
-            <Box component="input" type="date" value={to} onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange('custom', from, e.target.value)} sx={{ fontSize: 12, p: 0.5, border: '1px solid', borderColor: 'divider', borderRadius: 1, fontFamily: 'inherit', color: 'text.primary', bgcolor: 'background.paper' }} />
-          </Stack>
-        </Box>
       </Menu>
+      <Stack component="form" direction="row" gap={0.75} alignItems="center" flexWrap="wrap"
+        onSubmit={(e: React.FormEvent) => { e.preventDefault(); if (valid) onChange('custom', f, t); }}>
+        <Typography sx={{ fontSize: 10.5, fontWeight: 700, color: 'text.secondary' }}>FROM</Typography>
+        <Box component="input" type="date" aria-label="From date" value={f} max={t || undefined}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setF(e.target.value)} sx={input} />
+        <Typography sx={{ fontSize: 10.5, fontWeight: 700, color: 'text.secondary' }}>TO</Typography>
+        <Box component="input" type="date" aria-label="To date" value={t} min={f || undefined}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setT(e.target.value)} sx={input} />
+        <Button type="submit" size="small" variant="contained" disabled={!valid || !dirty} sx={{ minWidth: 0, px: 1.5 }}>Search</Button>
+        {!!f && !!t && f > t && <Typography sx={{ fontSize: 11, color: 'error.main' }}>From must be on or before To</Typography>}
+      </Stack>
     </>
   );
 }

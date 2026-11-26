@@ -5,6 +5,8 @@ import {
 } from '@mui/material';
 import HowToRegRoundedIcon from '@mui/icons-material/HowToRegRounded';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
+import AgencyRequestDialog from '../components/agency/AgencyRequestDialog';
 import { errMsg } from '../api/client';
 import { agencyApproval, type ApprovalRow, type ApprovalStatus } from '../api/agencyApproval';
 import { useAuth } from '../auth/AuthContext';
@@ -47,6 +49,8 @@ export default function AgencyApprovalsPage() {
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [rejecting, setRejecting] = useState<ApprovalRow | null>(null);
+  // New request (owner, 2026-11-26): `undefined` closed, `null` open with no agency chosen, a row = preset
+  const [requestFor, setRequestFor] = useState<{ id: string; name: string } | null | undefined>(undefined);
 
   const load = useCallback(() => {
     setRows(null);
@@ -104,7 +108,10 @@ export default function AgencyApprovalsPage() {
 
       <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} mb={1}>
         <Typography variant="h5" fontWeight={800}>Agency Approvals</Typography>
-        <Button size="small" startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
+        <Stack direction="row" gap={1}>
+          <Button size="small" variant="contained" startIcon={<AddTaskRoundedIcon />} onClick={() => setRequestFor(null)}>New request</Button>
+          <Button size="small" startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
+        </Stack>
       </Stack>
 
       <Typography variant="body2" color="text.secondary" mb={2} maxWidth="70ch">
@@ -150,7 +157,7 @@ export default function AgencyApprovalsPage() {
                 <TableCell>Zone</TableCell>
                 <TableCell>Added by</TableCell>
                 <TableCell>Created</TableCell>
-                {canDecide && tab !== 'approved' && <TableCell align="right">Decision</TableCell>}
+                <TableCell align="right">{canDecide && tab !== 'approved' ? 'Decision' : ''}</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -163,18 +170,24 @@ export default function AgencyApprovalsPage() {
                   <TableCell>{r.zone || '—'}</TableCell>
                   <TableCell>{r.addedBy?.name ?? '—'}</TableCell>
                   <TableCell>{formatDate(r.createdAt)}</TableCell>
-                  {canDecide && tab !== 'approved' && (
-                    <TableCell align="right">
-                      <Stack direction="row" gap={0.5} justifyContent="flex-end">
-                        <Button size="small" variant="contained" disabled={busy} onClick={() => approve(r)}>
-                          Approve
-                        </Button>
-                        <Button size="small" color="warning" disabled={busy} onClick={() => setRejecting(r)}>
-                          Send back
-                        </Button>
-                      </Stack>
-                    </TableCell>
-                  )}
+                  <TableCell align="right">
+                    <Stack direction="row" gap={0.5} justifyContent="flex-end" flexWrap="wrap">
+                      {/* a request about THIS agency to several people — every row, every tab */}
+                      <Button size="small" startIcon={<AddTaskRoundedIcon />} onClick={() => setRequestFor({ id: r.id, name: r.name })}>
+                        Request
+                      </Button>
+                      {canDecide && tab !== 'approved' && (
+                        <>
+                          <Button size="small" variant="contained" disabled={busy} onClick={() => approve(r)}>
+                            Approve
+                          </Button>
+                          <Button size="small" color="warning" disabled={busy} onClick={() => setRejecting(r)}>
+                            Send back
+                          </Button>
+                        </>
+                      )}
+                    </Stack>
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -184,6 +197,8 @@ export default function AgencyApprovalsPage() {
           </Box>
         </Paper>
       )}
+
+      <AgencyRequestDialog open={requestFor !== undefined} agency={requestFor ?? null} onClose={() => setRequestFor(undefined)} />
 
       <ReasonDialog
         open={!!rejecting}

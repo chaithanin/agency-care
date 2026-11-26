@@ -24,6 +24,7 @@ import StaffName from '../components/StaffName';
 import WorkflowStartFields, { EMPTY_START, SUBJECT_LABEL, StartForm, startPayload } from '../components/workflow/WorkflowStartFields';
 import { useAuth } from '../auth/AuthContext';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
+import { TASK_TYPES } from '../utils/taskTypes';
 
 // owner 'role' = people holding assigneeRole; otherwise the staff tagged when the workflow starts
 interface Step { title: string; tag?: string; offsetDays?: number; description?: string; owner?: 'tagged' | 'role'; assigneeRole?: string }
@@ -40,7 +41,6 @@ interface Emp { id: string; name: string; code: string; isActive?: boolean }
 type TplForm = { name: string; category: string; description: string; steps: Step[] };
 const EMPTY_TPL: TplForm = { name: '', category: 'general', description: '', steps: [{ title: '', tag: '', offsetDays: 0 }] };
 
-const TAGS = ['', 'call', 'visit', 'orientation', 'customer', 'followup', 'followup_hold', 'delivery', 'event', 'other'];
 const CATEGORIES = ['general', 'agency', 'customer', 'onboarding', 'appointment'];
 // who does a step: '' = the tagged staff; otherwise a role (server list: workflow-step-owner.rules.ts)
 const STEP_ROLES: [string, string][] = [['manager', 'Manager'], ['closer', 'Closer'], ['sales', 'Sales'], ['admin', 'Admin'], ['hr', 'HR'], ['marketing', 'Marketing']];
@@ -405,7 +405,8 @@ export default function WorkflowsPage() {
                 <FormControl size="small" sx={{ width: 120 }}>
                   <InputLabel>Tag</InputLabel>
                   <Select value={s.tag ?? ''} label="Tag" onChange={e => setStep(i, { tag: e.target.value })}>
-                    {TAGS.map(t => <MenuItem key={t} value={t}>{t || '—'}</MenuItem>)}
+                    <MenuItem value="">—</MenuItem>
+                    {TASK_TYPES.map((t) => <MenuItem key={t.key} value={t.key}>{t.label}</MenuItem>)}
                   </Select>
                 </FormControl>
                 <TextField size="small" label="+days" type="number" inputProps={{ min: 0 }} value={s.offsetDays ?? 0} onChange={e => setStep(i, { offsetDays: Number(e.target.value) })} sx={{ width: 76 }} />

@@ -35,6 +35,7 @@ import TablePager from '../components/TablePager';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
+import { TASK_TYPES, taskTypeLabel } from '../utils/taskTypes';
 
 interface Task {
   id: string;
@@ -84,7 +85,6 @@ const EMPTY_TASK_FORM = {
 type TaskForm = typeof EMPTY_TASK_FORM;
 type EditTaskForm = { title: string; description: string; dueDate: string; priority: string; tag: string; customerName: string; assignedToId: string };
 
-const TASK_TAGS = ['call', 'visit', 'orientation', 'customer', 'followup', 'followup_hold', 'delivery', 'event', 'meeting', 'training', 'internal', 'other'];
 
 export default function TasksPage() {
   const { user } = useAuth();
@@ -344,7 +344,7 @@ export default function TasksPage() {
                 <InputLabel>{t('task.tag')}</InputLabel>
                 <Select value={filterTag} label={t('task.tag')} onChange={(e) => setFilterTag(e.target.value)}>
                   <MenuItem value="">{t('c.all')}</MenuItem>
-                  {TASK_TAGS.map((tg) => <MenuItem key={tg} value={tg}>{tg}</MenuItem>)}
+                  {TASK_TYPES.map((tg) => <MenuItem key={tg.key} value={tg.key}>{tg.label}</MenuItem>)}
                 </Select>
               </FormControl>
               <TextField size="small" type="date" label={t('pl.dateFrom')} value={filterFrom}
@@ -388,7 +388,7 @@ export default function TasksPage() {
                       <Chip size="small" label={priorityLabel(tk.priority)} color={statusColor(tk.priority, 'priority')} />
                       <Chip size="small" label={t(`tk.${tk.status}`)} color={statusColor(tk.status)} variant="outlined" />
                       <Chip size="small" label={t(`tk.${tk.type}`)} variant="outlined" />
-                      {tk.tag && <Chip size="small" label={tk.tag} variant="outlined" color="info" />}
+                      {tk.tag && <Chip size="small" label={taskTypeLabel(tk.tag)} variant="outlined" color="info" />}
                       {!!tk.carryCount && tk.carryCount > 0 && tk.status !== 'done' && tk.status !== 'cancelled' && (
                         <Chip size="small" label={`${tk.carryCount} days overdue`} sx={{ bgcolor: agingColor(tk.carryCount), color: '#fff', fontWeight: 700 }} />
                       )}
@@ -579,7 +579,7 @@ export default function TasksPage() {
                 <Select value={form.tag} label={t('task.tag')}
                   onChange={(e) => setForm({ ...form, tag: e.target.value })}>
                   <MenuItem value="">{t('c.none')}</MenuItem>
-                  {TASK_TAGS.map((tg) => <MenuItem key={tg} value={tg}>{tg}</MenuItem>)}
+                  {TASK_TYPES.map((tg) => <MenuItem key={tg.key} value={tg.key}>{tg.label}</MenuItem>)}
                 </Select>
               </FormControl>
               <TextField size="small" label={t('task.customerName')} value={form.customerName}
@@ -673,7 +673,7 @@ export default function TasksPage() {
                 <Select value={editForm.tag} label={t('task.tag')}
                   onChange={(e) => setEditForm({ ...editForm, tag: e.target.value })}>
                   <MenuItem value="">{t('c.none')}</MenuItem>
-                  {TASK_TAGS.map((tg) => <MenuItem key={tg} value={tg}>{tg}</MenuItem>)}
+                  {TASK_TYPES.map((tg) => <MenuItem key={tg.key} value={tg.key}>{tg.label}</MenuItem>)}
                 </Select>
               </FormControl>
               <TextField size="small" label={t('task.customerName')} value={editForm.customerName}
