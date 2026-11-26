@@ -63,10 +63,13 @@ export type KindTally = { new: number; existing: number; blank: number };
 export const emptyKind = (): KindTally => ({ new: 0, existing: 0, blank: 0 });
 
 /** New / Existing strictly from what was recorded — an unanswered visit is counted as blank, never guessed. */
+/** Which side of a New / Existing tally a visit counts on. The drill-down tags read this too. */
+export function kindKeyOf(customerKind: string | null | undefined): keyof KindTally {
+  return customerKind === 'new' ? 'new' : customerKind === 'existing' ? 'existing' : 'blank';
+}
+
 export function countKind(t: KindTally, customerKind: string | null | undefined): void {
-  if (customerKind === 'new') t.new++;
-  else if (customerKind === 'existing') t.existing++;
-  else t.blank++;
+  t[kindKeyOf(customerKind)]++;
 }
 
 export type ModeTally = Record<MeetingMode, number>;

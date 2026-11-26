@@ -169,7 +169,9 @@ describe('the dialog sends it to the right address', () => {
 
   it('and does not send the origins the deal route fills in itself', () => {
     // Sending them as well would let a body disagree with the deal it was raised from.
-    expect(DIALOG).toContain("...(dealId ? {} : { customerLeadId, depositId, onboardingId })");
+    // 2026-11-26: the non-deal branch also carries agencyId / customerName (CRM 360 tasks on an
+    // agency or a customer with no lead); the deal branch still sends nothing of its own.
+    expect(DIALOG).toContain("...(dealId ? {} : { customerLeadId, depositId, onboardingId, agencyId, customerName })");
   });
 
   it('the deal dialog passes the deal and refreshes the panel the task lands in', () => {

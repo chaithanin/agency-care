@@ -15,9 +15,26 @@ export interface PeriodSnapshot {
   from: string;
   to: string;
   customers: { total: number; newCustomers: number; agencyBrought: number };
-  closed: { deals: number; units: number; value: number };
-  holding: { startedInPeriod: number; liveNow: number; units: number; amount: number };
+  /**
+   * Sold in the period. Since 2026-11-26 these are MANGO's rooms by book date (owner's choice), with
+   * `source` saying so; Agency Care's own won deals are the fallback only when Mango is not connected.
+   */
+  closed: { deals: number; units: number; value: number; cancelled: number; source: 'mango' | 'agency_care' };
+  /**
+   * The Holding / Reservation bucket of the deal board, as it stands now (owner, 2026-11-26), with
+   * how many of those entered it inside the period. `startedInPeriod` is that same count, kept under
+   * its old name for any reader that still asks for it.
+   */
+  holding: {
+    liveNow: number; holding: number; reservation: number; enteredInPeriod: number;
+    startedInPeriod: number; units: number; amount: number;
+  };
   basis: { customers: string; closed: string; holding: string };
+}
+
+/** Mango's totals for the period, as the strip shows them. */
+export function closedFromMango(t: { rooms: number; value: number; cancelled: number }): PeriodSnapshot['closed'] {
+  return { deals: t.rooms, units: t.rooms, value: t.value, cancelled: t.cancelled, source: 'mango' };
 }
 
 export interface SnapshotVisit {
@@ -68,6 +85,8 @@ export function closedTally(rows: SalesListRow[]): PeriodSnapshot['closed'] {
     deals: rows.length,
     units: rows.reduce((n, r) => n + (r.units || 0), 0),
     value: rows.reduce((n, r) => n + (r.value || 0), 0),
+    cancelled: 0,
+    source: 'agency_care',
   };
 }
 
@@ -89,7 +108,12 @@ export interface SnapshotHolding {
  * "Live" is `isLive` from the holding rules, so a holding stored as active whose expiry has passed
  * is not counted as holding a unit. Reading the stored status directly would keep counting it.
  */
-export function holdingTally(holdings: SnapshotHolding[], now: Date): PeriodSnapshot['holding'] {
+/**
+ * The Holding Units table, tallied. NOT what the strip shows since 2026-11-26 — that table is empty in
+ * practice and the owner chose the deal board's Holding / Reservation column (deals/holding-bucket.rules.ts).
+ * Kept, with its tests, for the Holding Units page and in case that table comes into use.
+ */
+export function holdingTally(holdings: SnapshotHolding[], now: Date): { startedInPeriod: number; liveNow: number; units: number; amount: number } {
   let startedInPeriod = 0;
   let liveNow = 0;
   let amount = 0;
@@ -110,12 +134,19 @@ export const PERIOD_SNAPSHOT_BASIS = {
     'Distinct customers who came in during the period — a customer who visited three times counts '
     + 'once. Identified by their lead record, or by name and phone when there is none.',
   closed:
-    'Deals closed in the period, from the same rows and won stages as Closed Deals, valued through '
-    + 'the same rule.',
+    'Rooms booked in Mango in the period (by book date), cancellations not counted, valued at the net '
+    + 'price — the same figures as the Mango sales report. When Mango is not connected, the deals '
+    + 'moved to a won stage in Agency Care are shown instead.',
   holding:
-    'Holdings that STARTED in the period, with the number still live counted as of now — a holding '
-    + 'past its expiry is not counted as holding a unit even if its stored status still says active.',
+    'Deals sitting in the Holding / Reservation column of the deal board right now — the same deals '
+    + 'the CRM 360° card lists — and how many of them entered that column during the period.',
 };
+
+/** Which figure the drill-down is listing. */
+export type SnapshotFigure = 'customers' | 'closed' | 'holding';
+export function isSnapshotFigure(v: unknown): v is SnapshotFigure {
+  return v === 'customers' || v === 'closed' || v === 'holding';
+}
 
 /** Re-exported so a caller does not reach into the holding module for the one helper it needs. */
 export { effectiveStatus };
