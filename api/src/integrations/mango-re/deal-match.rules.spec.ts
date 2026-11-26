@@ -334,3 +334,16 @@ describe('Harmonia building names (owner, 2026-11-26: "APUS=A, Castro=B")', () =
     expect(matchDeal(deal({ projectName: 'Harmonia City Garden', unit: 'Castro 114' }), idx, HEALTHY).status).toBe('not_in_mango');
   });
 });
+
+describe('Harmonia building names, all four (owner, 2026-11-26: A=APOLLO, B=BARCELON, C=CORSICA, D=DELOS)', () => {
+  it('each name gives its letter inside Harmonia', () => {
+    expect(dealUnitKeysIn('Apollo 215', 'Harmonia City Garden')).toContain('A215');
+    expect(dealUnitKeysIn('Barcelona 301', 'Harmonia City Garden')).toContain('B301');
+    expect(dealUnitKeysIn('BARCELON 301', 'Harmonia City Garden')).toContain('B301');
+    expect(dealUnitKeysIn('Corsica 412', 'Harmonia City Garden')).toContain('C412');
+    expect(dealUnitKeysIn('Delos 118', 'Harmonia City Garden')).toContain('D118');
+  });
+  it('CONTROL — a name with no letter given adds nothing', () => {
+    expect(dealUnitKeysIn('Eden 101', 'Harmonia City Garden')).toEqual(dealUnitKeys('Eden 101'));
+  });
+});
