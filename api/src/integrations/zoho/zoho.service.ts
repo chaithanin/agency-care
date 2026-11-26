@@ -181,6 +181,19 @@ export class ZohoService {
     return { ok, orgName: o ? String(o.company_name ?? '') : null, edition: o ? String(o.zia_portal_id ? 'CRM Plus' : (o.type ?? '')) : null, counts };
   }
 
+  /**
+   * A read from Zoho's CRM API, for the import (2026-11-26). GET only, a `/crm/` path only, on the
+   * connection's own API host; the token is used here and never returned.
+   */
+  async get(path: string): Promise<{ status: number; body: Record<string, unknown> | null }> {
+    if (!/^\/crm\/v\d(\.\d)?\//.test(path)) throw new BadRequestException('Only Zoho CRM API paths are read');
+    const { token, apiDomain } = await this.accessToken();
+    const r = await this.fetchTimed(`${apiDomain}${path}`, { headers: { Authorization: `Zoho-oauthtoken ${token}` } });
+    // 204 = no records
+    const body = r.status === 204 ? null : ((await r.json().catch(() => null)) as Record<string, unknown> | null);
+    return { status: r.status, body };
+  }
+
   /** Revoke at Zoho, then forget. A failed revoke still forgets, and says so. */
   async disconnect(userId: string) {
     const row = await this.prisma.integrationConnection.findUnique({ where: { provider: PROVIDER } });

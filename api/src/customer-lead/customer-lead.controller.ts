@@ -53,9 +53,20 @@ export class CustomerLeadController {
   }
 
   // distinct filter option values (Type/Source/Group/Classification/Owner/Tags)
+  /**
+   * The Contacts page. Customers' contact people follow the customer list's rule (owner decision
+   * 6, 2026-11-26): managers and admins see every one; anyone else only those of the customers they
+   * own. It used to hand every signed-in account every customer contact's phone and email.
+   * Agency contacts are business details, not customers', and stay visible as before.
+   */
   @Get('all-contacts')
-  allContacts(@Query('search') search?: string, @Query('owner') owner?: string) {
-    return this.svc.allContacts({ search, owner });
+  async allContacts(@Req() req: ReqUser, @Query('search') search?: string, @Query('owner') owner?: string) {
+    const role = req.user.role ?? req.user.activeRole ?? 'sales';
+    const isManager = role === 'manager' || role === 'super_admin' || role === 'admin';
+    if (isManager) return this.svc.allContacts({ search, owner });
+    const emp = await this.prisma.employee.findFirst({ where: { userId: req.user.id }, select: { id: true } });
+    // no employee record → sees no customer contacts (safer than all)
+    return this.svc.allContacts({ search, viewerEmployeeId: emp?.id ?? '__none__' });
   }
 
   @Get('filter-options')

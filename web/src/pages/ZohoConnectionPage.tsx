@@ -31,6 +31,32 @@ interface Status {
   };
 }
 interface TestResult { ok: boolean; orgName: string | null; edition: string | null; counts: Record<string, number | string> }
+interface DryRun {
+  ranAt: string;
+  totals: { leads: number; contacts: number; read: number };
+  outcomes: Record<string, number>;
+  scope: { operational: number; legacy: number };
+  byChannel: Record<string, number>;
+  byStatus: { zohoStatus: string; count: number; becomes: string }[];
+  byOwner: { ownerId: string; name: string; active: boolean | null; count: number; operational: number }[];
+  zohoDuplicates: { records: number; groups: number };
+  attribution: { adCampaign: number; leadForm: number; socialLeadId: number };
+  createdRange: { first: string | null; last: string | null };
+  reviewIds: { conflict: string[]; multiple: string[] };
+}
+
+/** What each dry-run outcome means, in the plan's words (section 4). */
+const OUTCOME: [string, string][] = [
+  ['new', 'New Online Lead'],
+  ['new_no_contact', 'New Online Lead, no email or phone'],
+  ['link_email', 'Joins an existing customer (same email)'],
+  ['link_phone', 'Joins an existing customer (same phone)'],
+  ['update_existing', 'Already imported (would update)'],
+  ['review_conflict', 'Review: email and phone point at two customers'],
+  ['review_multiple', 'Review: one key matches several customers'],
+  ['excluded_duplicated', 'Not imported (Zoho status Duplicated)'],
+];
+const n = (v: number) => v.toLocaleString('en-US');
 
 const CONNECT_ROLES = ['admin', 'super_admin'] as const;
 
@@ -43,12 +69,20 @@ export default function ZohoConnectionPage() {
   const [busy, setBusy] = useState(false);
   const [test, setTest] = useState<TestResult | null>(null);
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [dry, setDry] = useState<DryRun | null>(null);
+  const [dryBusy, setDryBusy] = useState(false);
+  const canDryRun = can(user, ['admin', 'super_admin', 'manager']);
 
   const load = useCallback(() => {
     setError('');
     api.get<Status>('/integrations/zoho/status').then((r) => setData(r.data)).catch((e) => setError(errMsg(e)));
   }, []);
   useEffect(load, [load]);
+  // the last dry run's report, once connected
+  useEffect(() => {
+    if (!data?.connection) return;
+    api.get<{ report: DryRun | null }>('/integrations/zoho/dry-run/latest').then((r) => setDry(r.data.report)).catch(() => undefined);
+  }, [data?.connection]);
 
   // the callback lands back here with ?connected=1 or ?error=…
   useEffect(() => {
@@ -70,6 +104,14 @@ export default function ZohoConnectionPage() {
     setBusy(true); setTest(null);
     try { const r = await api.post<TestResult>('/integrations/zoho/test'); setTest(r.data); load(); }
     catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+  const runDry = async () => {
+    setDryBusy(true);
+    try {
+      const r = await api.post<DryRun>('/integrations/zoho/dry-run', {}, { timeout: 280_000 });
+      setDry(r.data);
+      toast.success('Dry run finished — nothing was imported');
+    } catch (e) { toast.error(errMsg(e)); } finally { setDryBusy(false); }
   };
   const disconnect = async () => {
     const ok = await confirmAction({
@@ -144,6 +186,79 @@ export default function ZohoConnectionPage() {
             </Stack>
             {!canConnect && <Typography variant="caption" color="text.secondary" display="block" mt={1}>Connecting is for an administrator.</Typography>}
           </Paper>
+
+          {c && (
+            <Paper variant="outlined" sx={{ p: 2 }}>
+              <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+                <Box sx={{ flex: 1, minWidth: 220 }}>
+                  <Typography fontWeight={700}>Import dry run</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Stage 1 of the import plan: reads every Zoho lead and contact and every customer here, and reports what an
+                    import would do. Writes nothing.
+                  </Typography>
+                </Box>
+                {canDryRun && (
+                  <Button variant="contained" onClick={runDry} disabled={dryBusy}>
+                    {dryBusy ? 'Reading Zoho…' : dry ? 'Run again' : 'Run dry run'}
+                  </Button>
+                )}
+              </Stack>
+              {dryBusy && <Typography variant="caption" color="text.secondary" display="block" mt={1}>About 9,000 records — this takes up to a minute.</Typography>}
+              {dry && (
+                <Box mt={2}>
+                  <Typography variant="caption" color="text.secondary" display="block" mb={1}>
+                    Ran {formatDateTime(dry.ranAt)} · read {n(dry.totals.leads)} leads and {n(dry.totals.contacts)} contacts ·
+                    created in Zoho {dry.createdRange.first ? formatDateTime(dry.createdRange.first) : '—'} to {dry.createdRange.last ? formatDateTime(dry.createdRange.last) : '—'}
+                  </Typography>
+                  <Table size="small">
+                    <TableBody>
+                      {OUTCOME.map(([k, label]) => (
+                        <TableRow key={k}><TableCell>{label}</TableCell><TableCell align="right" sx={{ fontWeight: 700 }}>{n(dry.outcomes[k] ?? 0)}</TableCell></TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                  <Stack direction="row" gap={1} flexWrap="wrap" mt={1.5}>
+                    <Chip color="primary" label={`Operational ${n(dry.scope.operational)}`} />
+                    <Chip variant="outlined" label={`Legacy (import page) ${n(dry.scope.legacy)}`} />
+                    <Chip variant="outlined" label={`Shared email/phone inside Zoho: ${n(dry.zohoDuplicates.records)} records in ${n(dry.zohoDuplicates.groups)} groups`} />
+                  </Stack>
+                  <Typography variant="subtitle2" fontWeight={700} mt={2}>Channel</Typography>
+                  <Stack direction="row" gap={0.75} flexWrap="wrap" mt={0.5}>
+                    {Object.entries(dry.byChannel).sort((a, b) => b[1] - a[1]).map(([ch, v]) => <Chip key={ch} size="small" label={`${ch} ${n(v)}`} />)}
+                  </Stack>
+                  <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
+                    Facebook campaign on {n(dry.attribution.adCampaign)} · lead form on {n(dry.attribution.leadForm)} · LeadChain id on {n(dry.attribution.socialLeadId)}
+                  </Typography>
+                  <Typography variant="subtitle2" fontWeight={700} mt={2}>Zoho status → Agency Care</Typography>
+                  <Table size="small">
+                    <TableBody>
+                      {dry.byStatus.map((x) => (
+                        <TableRow key={x.zohoStatus}><TableCell>{x.zohoStatus}</TableCell><TableCell>{x.becomes}</TableCell><TableCell align="right">{n(x.count)}</TableCell></TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                  <Typography variant="subtitle2" fontWeight={700} mt={2}>Owners (to map before the import)</Typography>
+                  <Table size="small">
+                    <TableBody>
+                      {dry.byOwner.map((o) => (
+                        <TableRow key={o.ownerId}>
+                          <TableCell>{o.name}</TableCell>
+                          <TableCell>{o.active === null ? '—' : o.active ? 'active in Zoho' : 'inactive'}</TableCell>
+                          <TableCell align="right">{n(o.count)}</TableCell>
+                          <TableCell align="right" sx={{ color: 'text.secondary' }}>{n(o.operational)} operational</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                  {(dry.reviewIds.conflict.length + dry.reviewIds.multiple.length) > 0 && (
+                    <Typography variant="caption" color="text.secondary" display="block" mt={1}>
+                      Review cases go to a review screen in stage 2; their Zoho ids are kept with this report.
+                    </Typography>
+                  )}
+                </Box>
+              )}
+            </Paper>
+          )}
 
           {test && (
             <Paper variant="outlined" sx={{ p: 2 }}>

@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { CurrentUser, Public, Roles } from '../../auth/guards';
 import type { RequestUser } from '../../common/current-user.decorator';
 import { ZohoService } from './zoho.service';
+import { ZohoImportService } from './zoho-import.service';
 
 /**
  * Settings → Integrations → Zoho CRM (owner, 2026-11-26). Connecting and disconnecting are for
@@ -10,7 +11,7 @@ import { ZohoService } from './zoho.service';
  */
 @Controller('integrations/zoho')
 export class ZohoController {
-  constructor(private readonly zoho: ZohoService) {}
+  constructor(private readonly zoho: ZohoService, private readonly importer: ZohoImportService) {}
 
   private base(req: Request): string {
     return (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
@@ -54,6 +55,19 @@ export class ZohoController {
   @Post('test')
   test(@CurrentUser() user: RequestUser) {
     return this.zoho.test(user.id);
+  }
+
+  /** Stage 1 of the import plan: reads Zoho and Agency Care, writes no customer. Counts only. */
+  @Roles('admin', 'super_admin', 'manager')
+  @Post('dry-run')
+  dryRun(@CurrentUser() user: RequestUser) {
+    return this.importer.dryRun(user.id);
+  }
+
+  @Roles('admin', 'super_admin', 'manager')
+  @Get('dry-run/latest')
+  latestDryRun() {
+    return this.importer.latest();
   }
 
   @Roles('admin', 'super_admin')
