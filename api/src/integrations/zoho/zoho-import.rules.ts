@@ -1,0 +1,241 @@
+import { phoneKeys } from '../../calling/agency-phone-match.rules';
+
+/**
+ * Zoho → Online Lead, the rules (import plan approved 2026-11-26: https://claude.ai/artifact/R9Ntpx8oMKAduP1AdpCDsS).
+ * No I/O. The dry run and, later, the import call these and nothing else decides.
+ *
+ *  - Every record becomes an Online Lead (`leadType` online) — owner decision 2.
+ *  - A record joins an existing customer only when ONE key points at exactly ONE customer:
+ *    the Zoho id, then email, then phone. A name is never a key. Anything less sure → review.
+ *  - Operational only when created in the last 12 months AND its status is open; else legacy.
+ *  - Status "Duplicated" is not imported.
+ */
+
+export type ZohoModule = 'Leads' | 'Contacts';
+
+/** The fields read from Zoho — only what the plan maps (no IP, location, browser, GA client ids). */
+export const LEAD_FIELDS = [
+  'First_Name', 'Last_Name', 'Full_Name', 'Email', 'Phone', 'Mobile', 'Whatsapp_Number',
+  'Lead_Source', 'Lead_Status', 'Owner', 'Created_Time', 'Modified_Time',
+  'Ad_Campaign', 'Ad_Set', 'Ads', 'Lead_Form', 'Facebook_Page', 'leadchain0__Social_Lead_ID',
+  'Project_Interest', 'Unit_Type', 'Buy_or_Rent', 'Budget1',
+] as const;
+export const CONTACT_FIELDS = [
+  'First_Name', 'Last_Name', 'Full_Name', 'Email', 'Phone', 'Mobile',
+  'Lead_Source', 'Owner', 'Created_Time', 'Modified_Time',
+] as const;
+
+export interface ZohoRecord {
+  module: ZohoModule;
+  id: string;
+  email?: string | null;
+  phones: (string | null | undefined)[];
+  leadSource?: string | null;
+  leadStatus?: string | null;
+  ownerId?: string | null;
+  ownerName?: string | null;
+  createdTime?: string | null;
+  hasAdCampaign?: boolean;
+  hasLeadForm?: boolean;
+  hasSocialLeadId?: boolean;
+}
+
+export const EXCLUDED_STATUSES = new Set(['Duplicated']);
+
+/** Statuses after which nobody is working the lead. Everything else (and no status) is open. */
+const ENDED = new Set([
+  'Not Interested', "Can't Contact", 'Junk Lead', 'Lost Lead', 'Low Budget', 'Not Qualified',
+  'None Active', 'Job Seeker',
+]);
+
+export function statusOf(zohoStatus: string | null | undefined): { status: 'active' | 'ended'; open: boolean } {
+  const s = String(zohoStatus ?? '').trim();
+  return ENDED.has(s) ? { status: 'ended', open: false } : { status: 'active', open: true };
+}
+
+/** Lead_Source → Agency Care's online channel. Unknown or web → other (the text is kept in `source`). */
+export function channelOf(leadSource: string | null | undefined): string {
+  const s = String(leadSource ?? '').trim().toLowerCase();
+  if (!s) return 'other';
+  if (s.startsWith('facebook') || s.startsWith('fb :') || s.startsWith('fb:')) return 'facebook';
+  if (s.startsWith('instagram')) return 'instagram';
+  if (s.startsWith('line oa') || s.startsWith('line -') || s === 'line employee') return 'line_official';
+  if (s.startsWith('whatsapp')) return 'whatsapp';
+  if (s.startsWith('google ads') || s.startsWith('google adwords')) return 'google_ads';
+  if (s.startsWith('tiktok')) return 'tiktok';
+  return 'other';
+}
+
+const YEAR_MS = 365 * 86_400_000;
+
+export function scopeOf(createdTime: string | null | undefined, zohoStatus: string | null | undefined, now: Date): 'operational' | 'legacy' {
+  const t = createdTime ? Date.parse(createdTime) : NaN;
+  const recent = Number.isFinite(t) && now.getTime() - t <= YEAR_MS;
+  return recent && statusOf(zohoStatus).open ? 'operational' : 'legacy';
+}
+
+export function emailKey(v: string | null | undefined): string | null {
+  const s = String(v ?? '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : null;
+}
+
+export function phoneKeysOf(values: (string | null | undefined)[]): string[] {
+  return [...new Set(values.flatMap((v) => phoneKeys(v)))];
+}
+
+export function externalIdOf(r: { module: ZohoModule; id: string }): string {
+  return `zoho:${r.module}:${r.id}`;
+}
+
+/** Agency Care's customers, indexed by the three keys. */
+export interface CustomerIndex {
+  byExternal: Map<string, string>;
+  byEmail: Map<string, Set<string>>;
+  byPhone: Map<string, Set<string>>;
+}
+
+export function buildIndex(customers: { id: string; email?: string | null; phone?: string | null; mobile?: string | null; externalRecordId?: string | null }[]): CustomerIndex {
+  const idx: CustomerIndex = { byExternal: new Map(), byEmail: new Map(), byPhone: new Map() };
+  const add = (m: Map<string, Set<string>>, k: string, id: string) => { const s = m.get(k) ?? new Set(); s.add(id); m.set(k, s); };
+  for (const c of customers) {
+    if (c.externalRecordId) idx.byExternal.set(c.externalRecordId, c.id);
+    const e = emailKey(c.email);
+    if (e) add(idx.byEmail, e, c.id);
+    for (const p of phoneKeysOf([c.phone, c.mobile])) add(idx.byPhone, p, c.id);
+  }
+  return idx;
+}
+
+export type Outcome =
+  | 'excluded_duplicated'
+  | 'update_existing'
+  | 'link_email'
+  | 'link_phone'
+  | 'review_conflict'
+  | 'review_multiple'
+  | 'new'
+  | 'new_no_contact';
+
+/** What would happen to one Zoho record. */
+export function classify(r: ZohoRecord, idx: CustomerIndex): { outcome: Outcome; customerId?: string } {
+  if (r.module === 'Leads' && EXCLUDED_STATUSES.has(String(r.leadStatus ?? '').trim())) return { outcome: 'excluded_duplicated' };
+  const existing = idx.byExternal.get(externalIdOf(r));
+  if (existing) return { outcome: 'update_existing', customerId: existing };
+
+  const e = emailKey(r.email);
+  const byEmail = e ? idx.byEmail.get(e) ?? new Set<string>() : new Set<string>();
+  const byPhone = new Set<string>();
+  for (const p of phoneKeysOf(r.phones)) for (const id of idx.byPhone.get(p) ?? []) byPhone.add(id);
+
+  if (byEmail.size > 1 || byPhone.size > 1) return { outcome: 'review_multiple' };
+  const [em] = [...byEmail];
+  const [ph] = [...byPhone];
+  if (em && ph && em !== ph) return { outcome: 'review_conflict' };
+  if (em) return { outcome: 'link_email', customerId: em };
+  if (ph) return { outcome: 'link_phone', customerId: ph };
+  const hasContact = !!e || phoneKeysOf(r.phones).length > 0;
+  return { outcome: hasContact ? 'new' : 'new_no_contact' };
+}
+
+/**
+ * Zoho records that share an email or phone with another Zoho record. Imported as they are they
+ * would become two customers; the import keeps the oldest and links the rest to it. Counted here.
+ */
+export function zohoInternalDuplicates(records: ZohoRecord[]): { records: number; groups: number } {
+  const parent = new Map<string, string>();
+  const find = (x: string): string => { const p = parent.get(x) ?? x; if (p === x) return x; const r = find(p); parent.set(x, r); return r; };
+  const union = (a: string, b: string) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
+  const owner = new Map<string, string>();
+  for (const r of records) {
+    const me = externalIdOf(r);
+    parent.set(me, parent.get(me) ?? me);
+    const keys = [...(emailKey(r.email) ? [`e:${emailKey(r.email)}`] : []), ...phoneKeysOf(r.phones).map((p) => `p:${p}`)];
+    for (const k of keys) { const o = owner.get(k); if (o) union(me, o); else owner.set(k, me); }
+  }
+  const sizes = new Map<string, number>();
+  for (const r of records) { const root = find(externalIdOf(r)); sizes.set(root, (sizes.get(root) ?? 0) + 1); }
+  let groups = 0, inGroups = 0;
+  for (const n of sizes.values()) if (n > 1) { groups++; inGroups += n; }
+  return { records: inGroups, groups };
+}
+
+export interface DryRunReport {
+  ranAt: string;
+  totals: { leads: number; contacts: number; read: number };
+  outcomes: Record<Outcome, number>;
+  scope: { operational: number; legacy: number };
+  byChannel: Record<string, number>;
+  byStatus: { zohoStatus: string; count: number; becomes: string }[];
+  byOwner: { ownerId: string; name: string; active: boolean | null; count: number; operational: number }[];
+  zohoDuplicates: { records: number; groups: number };
+  attribution: { adCampaign: number; leadForm: number; socialLeadId: number };
+  createdRange: { first: string | null; last: string | null };
+  /** Zoho ids only (no names, emails or phones), so a manager can open the review cases in Zoho. */
+  reviewIds: { conflict: string[]; multiple: string[] };
+}
+
+/** The whole report — counts and Zoho ids only. No name, email or phone leaves this function. */
+export function buildReport(records: ZohoRecord[], idx: CustomerIndex, users: Map<string, boolean>, now: Date): DryRunReport {
+  const outcomes = {
+    excluded_duplicated: 0, update_existing: 0, link_email: 0, link_phone: 0,
+    review_conflict: 0, review_multiple: 0, new: 0, new_no_contact: 0,
+  } as Record<Outcome, number>;
+  const scope = { operational: 0, legacy: 0 };
+  const byChannel: Record<string, number> = {};
+  const status = new Map<string, number>();
+  const owner = new Map<string, { name: string; count: number; operational: number }>();
+  const reviewIds = { conflict: [] as string[], multiple: [] as string[] };
+  let ad = 0, form = 0, social = 0;
+  let first: string | null = null, last: string | null = null;
+  const imported: ZohoRecord[] = [];
+
+  for (const r of records) {
+    const { outcome } = classify(r, idx);
+    outcomes[outcome]++;
+    if (r.module === 'Leads') status.set(String(r.leadStatus ?? '').trim() || '(no status)', (status.get(String(r.leadStatus ?? '').trim() || '(no status)') ?? 0) + 1);
+    if (outcome === 'excluded_duplicated') continue;
+    imported.push(r);
+    if (outcome === 'review_conflict' && reviewIds.conflict.length < 50) reviewIds.conflict.push(externalIdOf(r));
+    if (outcome === 'review_multiple' && reviewIds.multiple.length < 50) reviewIds.multiple.push(externalIdOf(r));
+    const sc = scopeOf(r.createdTime, r.module === 'Leads' ? r.leadStatus : null, now);
+    scope[sc]++;
+    const ch = channelOf(r.leadSource);
+    byChannel[ch] = (byChannel[ch] ?? 0) + 1;
+    const oid = r.ownerId ?? '(none)';
+    const o = owner.get(oid) ?? { name: r.ownerName ?? '(none)', count: 0, operational: 0 };
+    o.count++;
+    if (sc === 'operational') o.operational++;
+    owner.set(oid, o);
+    if (r.hasAdCampaign) ad++;
+    if (r.hasLeadForm) form++;
+    if (r.hasSocialLeadId) social++;
+    if (r.createdTime) {
+      if (!first || r.createdTime < first) first = r.createdTime;
+      if (!last || r.createdTime > last) last = r.createdTime;
+    }
+  }
+
+  return {
+    ranAt: now.toISOString(),
+    totals: {
+      leads: records.filter((r) => r.module === 'Leads').length,
+      contacts: records.filter((r) => r.module === 'Contacts').length,
+      read: records.length,
+    },
+    outcomes,
+    scope,
+    byChannel,
+    byStatus: [...status.entries()].sort((a, b) => b[1] - a[1]).map(([zohoStatus, count]) => ({
+      zohoStatus,
+      count,
+      becomes: EXCLUDED_STATUSES.has(zohoStatus) ? 'not imported' : statusOf(zohoStatus === '(no status)' ? null : zohoStatus).status,
+    })),
+    byOwner: [...owner.entries()].sort((a, b) => b[1].count - a[1].count).map(([ownerId, o]) => ({
+      ownerId, name: o.name, active: users.has(ownerId) ? users.get(ownerId)! : null, count: o.count, operational: o.operational,
+    })),
+    zohoDuplicates: zohoInternalDuplicates(imported),
+    attribution: { adCampaign: ad, leadForm: form, socialLeadId: social },
+    createdRange: { first, last },
+    reviewIds,
+  };
+}

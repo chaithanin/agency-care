@@ -1048,7 +1048,7 @@ export class CustomerLeadService {
   }
 
   // Global contacts list (all customer_records of kind 'contact', joined with company name)
-  async allContacts(params: { search?: string; owner?: string }) {
+  async allContacts(params: { search?: string; owner?: string; viewerEmployeeId?: string }) {
     // 1) ผู้ติดต่อรายบุคคล (CustomerRecord kind='contact' — สร้างเอง/import จาก Venio)
     const recs = await this.prisma.customerRecord.findMany({
       where: { kind: 'contact' }, orderBy: { updatedAt: 'desc' }, take: 2000,
@@ -1056,7 +1056,11 @@ export class CustomerLeadService {
     const leadIds = [...new Set(recs.map((r) => r.customerLeadId))];
     const leads = await this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true, ownerIds: true } });
     const leadMap = new Map(leads.map((l) => [l.id, l]));
-    const personRows = recs.map((r) => {
+    // a non-manager sees only the contacts of customers they own (the customer list's rule)
+    const visibleRecs = params.viewerEmployeeId
+      ? recs.filter((r) => (leadMap.get(r.customerLeadId)?.ownerIds ?? []).includes(params.viewerEmployeeId!))
+      : recs;
+    const personRows = visibleRecs.map((r) => {
       const d: any = r.data ?? {};
       const lead = leadMap.get(r.customerLeadId);
       return {
