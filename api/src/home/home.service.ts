@@ -1,13 +1,13 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { activityLabel, activityReportTitle } from '../common/activity-label';
 import { RequestUser } from '../common/current-user.decorator';
 import { businessDay, businessDayStart, businessInstants, dayRangeFilter, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rules';
 import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
 import { checkinGpsLabel, officeVisitPurposeLabel, photoUrls } from './feed.rules';
 import { labelFromKey, prettyValue } from './pretty-value';
+import { bangkokDay, feedKindOf, foldFeed, planChange, reportHeadline, shortDay } from './feed-describe.rules';
 import { SELLING_POSITIONS } from '../common/positions';
 import { NotificationService } from '../notification/notification.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -116,7 +116,7 @@ export class HomeService {
     }
 
     // visit reports (activity)
-    if (!type || type === 'activity') {
+    if (!type || ['activity', 'call', 'text'].includes(type)) {
       const reports = await this.prisma.visitReport.findMany({
         where: { summary: { not: null } }, orderBy: { createdAt: 'desc' }, take: 60,
         include: {
@@ -129,15 +129,19 @@ export class HomeService {
         },
       });
       for (const r of reports) {
+        // The plan knows what this was — a Call / Text report is not a visit to the office, and once
+        // recorded, a call is not a text either (owner, 2026-11-26: "split it for 2 activities").
+        const kind = feedKindOf(r.visitPlan);
+        const recipient = (r as { recipientName?: string | null }).recipientName?.trim();
         posts.push({
           id: `vr-${r.id}`, type: 'activity',
+          kind: kind.kind, kindLabel: kind.label,
           occurredAt: r.createdAt,
           actor: r.visitPlan?.employee?.name,
           actorPhoto: r.visitPlan?.employee?.user?.photoUrl ?? null,
-          // The plan knows what this was — a Call / Text report is not a visit to the office
-          title: activityLabel(r.visitPlan),
+          title: reportHeadline(r.visitPlan),
           customerName: r.visitPlan?.agency?.name ?? '',
-          description: r.summary ?? '',
+          description: [recipient ? `Spoke with ${recipient}` : null, r.summary].filter(Boolean).join(' · '),
         });
       }
     }
@@ -218,9 +222,9 @@ export class HomeService {
     }
 
     // Agency / Appointment / Plan activity (add / edit / delete) — everything sale/closer do in the system (from audit log)
-    if (!type || ['agency', 'appointment', 'plan', 'activity'].includes(type)) {
+    if (!type || ['agency', 'appointment', 'plan', 'activity', 'call', 'text'].includes(type)) {
       const entWhere = type
-        ? { entity: type === 'plan' ? { in: ['visit_plan', 'plans'] } : type }
+        ? { entity: type === 'plan' ? { in: ['visit_plan', 'plans'] } : ['call', 'text'].includes(type) ? 'visit_plan' : type }
         : { entity: { in: ['agency', 'appointment', 'booking', 'office_visit', 'customer_lead', 'visit_plan', 'plans', 'agency_location'] } };
       const audits = await this.prisma.auditLog.findMany({
         where: entWhere as any,
@@ -230,10 +234,47 @@ export class HomeService {
       const agIds = [...new Set(audits.filter((a) => a.entity === 'agency').map((a) => a.entityId).filter(Boolean) as string[])];
       const ags = agIds.length ? await this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true } }) : [];
       const agMap = new Map(ags.map((a) => [a.id, a.name]));
+      // A plan's audit rows carry only what changed — `{ changes: ['checklist'], checklist }` — so
+      // the agency, the date and the kind come from the plan itself. A bulk-create row keys on an
+      // agency or an employee id instead; that simply finds no plan and falls back to its metadata.
+      const planIds = [...new Set(audits.filter((a) => a.entity === 'visit_plan').map((a) => a.entityId).filter(Boolean) as string[])];
+      const plans = planIds.length ? await this.prisma.visitPlan.findMany({
+        where: { id: { in: planIds } },
+        select: {
+          id: true, planDate: true, workflowTemplate: true, actionType: true,
+          communicationType: true, communicationPlatform: true, communicationPlatformOther: true,
+          agency: { select: { name: true } },
+        },
+      }).catch(() => [] as any[]) : [];
+      const planMap = new Map((plans as any[]).map((p) => [p.id, p]));
       const verb: Record<string, string> = { create: 'added', update: 'edited', delete: 'deleted', assign: 'assigned', unassign: 'unassigned', restore: 'restored', approve: 'approved', login: 'logged in', impersonate: 'impersonated' };
-      const entLabel: Record<string, string> = { agency: 'Agency', appointment: 'Appointment', booking: 'Booking', office_visit: 'Office visit', customer_lead: 'Customer', visit_plan: 'Site Visit plan', plans: 'Plan', agency_location: 'Agency location' };
+      const entLabel: Record<string, string> = { agency: 'Agency', appointment: 'Appointment', booking: 'Booking', office_visit: 'Office visit', customer_lead: 'Customer', plans: 'Plan', agency_location: 'Agency location' };
       for (const a of audits as any[]) {
         const meta: any = a.metadata ?? {};
+        if (a.entity === 'visit_plan') {
+          const plan = a.entityId ? planMap.get(a.entityId) : undefined;
+          const kind = plan
+            ? feedKindOf(plan)
+            : feedKindOf({ actionType: meta.after?.actionType ?? null });
+          const noun = `${kind.label} plan`;
+          const change = planChange(a.action, meta, noun);
+          const day = shortDay(plan?.planDate);
+          posts.push({
+            id: `au-${a.id}`, type: 'visit_plan', kind: kind.kind, kindLabel: kind.label,
+            occurredAt: a.createdAt,
+            actor: a.user?.name,
+            actorPhoto: a.user?.photoUrl ?? null,
+            title: change.text,
+            customerName: plan?.agency?.name ?? meta.after?.agency ?? meta.agencyName ?? '',
+            // a create already says the date in its title
+            description: a.action !== 'create' && day ? `Plan date: ${day}` : '',
+            // One person's edits to one plan on one day are one card (see foldFeed).
+            ...(a.action === 'update' && a.entityId
+              ? { foldKey: `plan|${a.userId ?? ''}|${a.entityId}|${bangkokDay(a.createdAt)}`, changeKey: change.key, foldNoun: noun }
+              : {}),
+          });
+          continue;
+        }
         const name = a.entity === 'agency'
           ? (a.entityId ? agMap.get(a.entityId) : undefined)
           : (meta.agencyName || meta.customerName || meta.apptNo || '');
@@ -244,8 +285,11 @@ export class HomeService {
           actorPhoto: a.user?.photoUrl ?? null,
           title: `${verb[a.action] ?? a.action} ${entLabel[a.entity] ?? a.entity}`,
           customerName: name ?? '',
-          description: changes.length ? `Changed: ${changes.join(', ')}` : (meta.action || ''),
+          description: changes.length ? `Changed: ${changes.map((c) => labelFromKey(c).toLowerCase()).join(', ')}` : (meta.action || ''),
           status: meta.status,
+          ...(a.action === 'update' && a.entityId
+            ? { foldKey: `${a.entity}|${a.userId ?? ''}|${a.entityId}|${bangkokDay(a.createdAt)}`, changeKey: changes.join(','), line: changes.length ? `Changed ${changes.map((c) => labelFromKey(c).toLowerCase()).join(', ')}` : undefined, foldNoun: entLabel[a.entity] ?? a.entity }
+            : {}),
         });
       }
     }
@@ -262,13 +306,14 @@ export class HomeService {
       }).catch(() => [] as any[]);
       for (const c of checkins as any[]) {
         const photos = photoUrls(c.photos);
+        const dist = typeof c.distanceMeters === 'number' ? `${Math.round(c.distanceMeters)} m from the agency` : null;
         posts.push({
-          id: `ci-${c.id}`, type: 'visit', occurredAt: c.checkinAt,
+          id: `ci-${c.id}`, type: 'visit', kind: 'checkin', kindLabel: 'Check-in', occurredAt: c.checkinAt,
           actor: c.employee?.name,
           actorPhoto: c.employee?.user?.photoUrl ?? null,
-          title: 'Site Visit check-in',
+          title: `Checked in for a ${feedKindOf(c.visitPlan).label}`,
           customerName: c.visitPlan?.agency?.name ?? '',
-          description: `${c.distanceMeters ?? '?'} m · ${c.gpsStatus ?? ''}`,
+          description: [dist, checkinGpsLabel(c.gpsStatus)].filter(Boolean).join(' · '),
           status: 'done',
           photos,
           photoCount: photos.length,
@@ -321,7 +366,16 @@ export class HomeService {
         });
     inRange.sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
     void emp; // scope filtering hook (Me/team) — extend when owners are populated
-    return inRange.slice(0, limit);
+    // "Call" and "Text" are kinds, not sources: the plan rows above were fetched for both.
+    const kinded = type === 'call' || type === 'text' ? inRange.filter((p) => p.kind === type) : inRange;
+    // Fold BEFORE the limit, so 40 cards means 40 things that happened, not 40 checklist ticks.
+    const folded = foldFeed(kinded, (head: any, n) => `${n} updates to the ${head.foldNoun ?? 'record'}`);
+    return folded.slice(0, limit).map((p: any) => {
+      // folding bookkeeping, not something the page shows
+      const out = { ...p };
+      for (const k of ['foldKey', 'changeKey', 'foldNoun', 'line']) delete out[k];
+      return out;
+    });
   }
 
   /** "Your Performance This Week" — user's counts this week. */
@@ -883,6 +937,7 @@ export class HomeService {
             recipientName: true, interestLevel: true, newLeads: true, nextVisitDate: true,
             purposes: true, visitType: true,
             visitPlan: { select: { id: true, planDate: true, status: true, workflowTemplate: true, actionType: true,
+              communicationType: true, communicationPlatform: true, communicationPlatformOther: true,
               agency: { select: { name: true, code: true } },
               employee: { select: { name: true, user: { select: { photoUrl: true } } } } } } },
         });
@@ -890,7 +945,8 @@ export class HomeService {
         const purposes = Array.isArray(r.purposes) ? r.purposes.filter(Boolean).join(' · ') : '';
         return {
           kind: 'visit_report',
-          title: activityReportTitle(r.visitPlan),
+          // the same words as the feed card it was opened from: "Phone call report", "Text via LINE report"
+          title: `${reportHeadline(r.visitPlan)} report`,
           actor: r.visitPlan?.employee?.name,
           actorPhoto: r.visitPlan?.employee?.user?.photoUrl ?? null,
           occurredAt: r.createdAt,

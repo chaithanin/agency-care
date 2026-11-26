@@ -22,21 +22,26 @@ const MATRIX = fs.readFileSync(web('pages', 'AgencyMatrixPage.tsx'), 'utf8');
 const PROFILE = fs.readFileSync(api('agency', 'agency-profile.util.ts'), 'utf8');
 
 describe('a report is titled by what it actually was', () => {
+  // 2026-11-26: the feed now goes one step further and tells a Call from a Text, so the card and the
+  // dialog read the plan through `reportHeadline` (feed-describe.rules.ts), which itself starts from
+  // `activityKindOf` here. The rule held below is unchanged: ask the plan, never a constant.
   it('the feed card asks the plan instead of saying "Site Visit"', () => {
-    expect(HOME).toMatch(/title: activityLabel\(r\.visitPlan\)/);
+    expect(HOME).toMatch(/title: reportHeadline\(r\.visitPlan\)/);
     expect(HOME).not.toMatch(/title: 'Site Visit',/);
   });
 
   it('and so does the report opened from it', () => {
-    expect(HOME).toMatch(/title: activityReportTitle\(r\.visitPlan\)/);
+    expect(HOME).toMatch(/title: `\$\{reportHeadline\(r\.visitPlan\)\} report`/);
     expect(HOME).not.toMatch(/title: 'Site Visit report'/);
   });
 
-  it('the report query actually reads the two fields the label needs', () => {
+  it('the report query actually reads the fields the label needs', () => {
     // selecting a narrower set than the helper reads is how this silently goes back to a constant
     const vr = HOME.slice(HOME.indexOf('      vr: async () => {'), HOME.indexOf('      bk: async () => {'));
     expect(vr).toMatch(/workflowTemplate: true/);
     expect(vr).toMatch(/actionType: true/);
+    expect(vr).toMatch(/communicationType: true/);
+    expect(vr).toMatch(/communicationPlatform: true/);
   });
 
   it('there is one place that decides the kind, not one per screen', () => {
