@@ -16,6 +16,9 @@ export type ZohoModule = 'Leads' | 'Contacts';
 /** The fields read from Zoho — only what the plan maps (no IP, location, browser, GA client ids). */
 export const LEAD_FIELDS = [
   'First_Name', 'Last_Name', 'Full_Name', 'Email', 'Phone', 'Mobile', 'Whatsapp_Number',
+  // the Facebook lead form's own contact fields (owner, 2026-11-26): 1,202 leads with no other
+  // email or phone carry one of these
+  'Phone_FB_Profile', 'Email_FB_Profile',
   'Lead_Source', 'Lead_Status', 'Owner', 'Created_Time', 'Modified_Time',
   'Ad_Campaign', 'Ad_Set', 'Ads', 'Lead_Form', 'Facebook_Page', 'leadchain0__Social_Lead_ID',
   'Project_Interest', 'Unit_Type', 'Buy_or_Rent', 'Budget1',
@@ -29,6 +32,8 @@ export interface ZohoRecord {
   module: ZohoModule;
   id: string;
   email?: string | null;
+  /** Further emails (the Facebook form's), matched like the main one. */
+  altEmails?: (string | null | undefined)[];
   phones: (string | null | undefined)[];
   leadSource?: string | null;
   leadStatus?: string | null;
@@ -79,6 +84,11 @@ export function emailKey(v: string | null | undefined): string | null {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : null;
 }
 
+/** Every usable email key of a Zoho record: its Email, then the Facebook form's. */
+export function emailKeysOf(r: Pick<ZohoRecord, 'email' | 'altEmails'>): string[] {
+  return [...new Set([r.email, ...(r.altEmails ?? [])].map((e) => emailKey(e)).filter((e): e is string => !!e))];
+}
+
 export function phoneKeysOf(values: (string | null | undefined)[]): string[] {
   return [...new Set(values.flatMap((v) => phoneKeys(v)))];
 }
@@ -122,8 +132,9 @@ export function classify(r: ZohoRecord, idx: CustomerIndex): { outcome: Outcome;
   const existing = idx.byExternal.get(externalIdOf(r));
   if (existing) return { outcome: 'update_existing', customerId: existing };
 
-  const e = emailKey(r.email);
-  const byEmail = e ? idx.byEmail.get(e) ?? new Set<string>() : new Set<string>();
+  const emails = emailKeysOf(r);
+  const byEmail = new Set<string>();
+  for (const e of emails) for (const id of idx.byEmail.get(e) ?? []) byEmail.add(id);
   const byPhone = new Set<string>();
   for (const p of phoneKeysOf(r.phones)) for (const id of idx.byPhone.get(p) ?? []) byPhone.add(id);
 
@@ -133,7 +144,7 @@ export function classify(r: ZohoRecord, idx: CustomerIndex): { outcome: Outcome;
   if (em && ph && em !== ph) return { outcome: 'review_conflict' };
   if (em) return { outcome: 'link_email', customerId: em };
   if (ph) return { outcome: 'link_phone', customerId: ph };
-  const hasContact = !!e || phoneKeysOf(r.phones).length > 0;
+  const hasContact = emails.length > 0 || phoneKeysOf(r.phones).length > 0;
   return { outcome: hasContact ? 'new' : 'new_no_contact' };
 }
 
@@ -149,7 +160,7 @@ export function zohoInternalDuplicates(records: ZohoRecord[]): { records: number
   for (const r of records) {
     const me = externalIdOf(r);
     parent.set(me, parent.get(me) ?? me);
-    const keys = [...(emailKey(r.email) ? [`e:${emailKey(r.email)}`] : []), ...phoneKeysOf(r.phones).map((p) => `p:${p}`)];
+    const keys = [...emailKeysOf(r).map((e) => `e:${e}`), ...phoneKeysOf(r.phones).map((p) => `p:${p}`)];
     for (const k of keys) { const o = owner.get(k); if (o) union(me, o); else owner.set(k, me); }
   }
   const sizes = new Map<string, number>();

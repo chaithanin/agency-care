@@ -48,6 +48,13 @@ describe('matching — one key to exactly one customer, never a name', () => {
     expect(Object.keys(rec())).not.toContain('name');
     expect(classify(rec({ email: null, phones: ['not a phone'] }), idx).outcome).toBe('new_no_contact');
   });
+  it('the Facebook form fields count as email and phone (26 Nov: 1,202 leads have only these)', () => {
+    expect(classify(rec({ altEmails: ['ANN@example.com'] }), idx)).toEqual({ outcome: 'link_email', customerId: 'c1' });
+    expect(classify(rec({ phones: [null, null, null, '+66 81 234 5678'] }), idx)).toEqual({ outcome: 'link_phone', customerId: 'c1' });
+    expect(classify(rec({ altEmails: ['fbonly@example.com'] }), idx).outcome).toBe('new');
+    // two emails pointing at two customers is no single match
+    expect(classify(rec({ email: 'ann@example.com', altEmails: ['bob@example.com'] }), idx).outcome).toBe('review_multiple');
+  });
   it('status Duplicated is not imported', () => {
     expect(classify(rec({ leadStatus: 'Duplicated', email: 'ann@example.com' }), idx).outcome).toBe('excluded_duplicated');
     expect(classify(rec({ module: 'Contacts', leadStatus: 'Duplicated', email: 'new2@example.com' }), idx).outcome).toBe('new');
