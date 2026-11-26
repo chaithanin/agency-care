@@ -166,10 +166,16 @@ export function dealUnitKeys(unit: unknown): string[] {
  * Building NAMES the team types where Mango uses letters (owner, 2026-11-26: "APUS=A, Castro=B"
  * for Harmonia, where Mango's buildings are อาคาร A to D). Only inside that project: "A" elsewhere
  * is some other building. "APU" is the same name typed short ("Apu 103" is on production).
- * Buildings C and D have no name here yet — their deals keep matching only if typed with the letter.
+ * EDEN and FLORENCE were named too, with no letter, and Mango has no sale in a building beyond D;
+ * they are left out until their letter is known.
  */
 const BUILDING_ALIASES: { project: string; names: Record<string, string> }[] = [
-  { project: 'Harmonia City Garden', names: { APUS: 'A', APU: 'A', CASTRO: 'B' } },
+  // the buildings' own names (owner, 2026-11-26: A=APOLLO, B=BARCELON, C=CORSICA, D=DELOS),
+  // and the names given first the same day (APUS=A, Castro=B), which deals on production carry
+  {
+    project: 'Harmonia City Garden',
+    names: { APOLLO: 'A', APUS: 'A', APU: 'A', BARCELON: 'B', BARCELONA: 'B', CASTRO: 'B', CORSICA: 'C', DELOS: 'D' },
+  },
 ];
 
 /** `dealUnitKeys`, plus the Mango letter for a building the team names, inside its project. */
