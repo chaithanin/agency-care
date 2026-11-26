@@ -12,6 +12,7 @@ import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
 import { formatDateTime } from '../utils/format';
+import ZohoReviewPanel from '../components/ZohoReviewPanel';
 
 /**
  * Settings → Integrations → Zoho CRM (owner, 2026-11-26: "a Connect button in Agency Care").
@@ -357,6 +358,9 @@ export default function ZohoConnectionPage() {
               )}
             </Paper>
           )}
+
+          {/* the records the import left for a person (owner, 2026-11-26) */}
+          {c && batches.some((b) => b.status === 'completed' && b.review > 0) && <ZohoReviewPanel canDecide={canDryRun} />}
 
           {test && (
             <Paper variant="outlined" sx={{ p: 2 }}>

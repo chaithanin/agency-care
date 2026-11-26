@@ -94,6 +94,19 @@ export class ZohoController {
     return this.importer.undoImport(user.id, batchId);
   }
 
+  /** The review cases, Zoho beside the matching customers (managers and admins see every customer). */
+  @Roles('admin', 'super_admin', 'manager')
+  @Get('review')
+  reviewList() {
+    return this.importer.reviewList();
+  }
+
+  @Roles('admin', 'super_admin', 'manager')
+  @Post('review/:zohoId')
+  reviewDecide(@CurrentUser() user: RequestUser, @Param('zohoId') zohoId: string, @Body() body: { action?: string; customerId?: string }) {
+    return this.importer.reviewDecide(user.id, zohoId, body);
+  }
+
   @Roles('admin', 'super_admin', 'manager')
   @Get('import/batches')
   importBatches() {
