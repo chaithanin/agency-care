@@ -19,8 +19,12 @@ export const LIST_CAP = {
   board: 2000,
   /** Closed Deals, with its own stats. */
   closedDeals: 3000,
-  /** The leads list, which paginates in memory after merging agency rows in. */
-  leads: 3000,
+  /**
+   * The leads list, which paginates in memory after merging agency rows in. Raised from 3,000 on
+   * 2026-11-26: the Zoho import took the list past it, and the scan is now light (only the fields
+   * filters, segments and sorting read; full rows for one page) — a guard, not a working limit.
+   */
+  leads: 50_000,
   /** The deal report's source rows. */
   dealReport: 5000,
 } as const;

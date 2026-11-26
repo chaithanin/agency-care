@@ -81,6 +81,13 @@ export class ZohoController {
     return this.importer.runImport(user.id, Number(body?.limit ?? 50));
   }
 
+  /** One-off repair of the Zoho owner names (see the service); idempotent. */
+  @Roles('admin', 'super_admin')
+  @Post('import/repair-owner-names')
+  repairOwnerNames(@CurrentUser() user: RequestUser) {
+    return this.importer.repairOwnerNames(user.id);
+  }
+
   @Roles('admin', 'super_admin')
   @Post('import/:batchId/undo')
   undoImport(@CurrentUser() user: RequestUser, @Param('batchId') batchId: string) {

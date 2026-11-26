@@ -200,18 +200,7 @@ export class ZohoImportService {
       for (const { module, d, r } of raw) {
         const { outcome, customerId } = classify(r, idx);
         if (outcome === 'excluded_duplicated') { res.skippedDuplicated++; continue; }
-        if (outcome === 'update_existing') {
-          res.alreadyImported++;
-          // the first batch (26 Nov) stored no Zoho owner name — COQL gives the owner's id only;
-          // fill it in on records this import created, never on anyone else's
-          if (customerId && r.ownerName) {
-            await this.prisma.customerLead.updateMany({
-              where: { id: customerId, dataSource: 'zoho_import', ownerName: null },
-              data: { ownerName: r.ownerName },
-            });
-          }
-          continue;
-        }
+        if (outcome === 'update_existing') { res.alreadyImported++; continue; }
         if (outcome === 'review_conflict' || outcome === 'review_multiple') { res.review++; reviewIds.push(externalIdOf(r)); continue; }
         if (done >= limit) { res.remaining++; continue; }
 
@@ -235,14 +224,16 @@ export class ZohoImportService {
         const empId = OWNER_MAP[ownerName] ? empByCode.get(OWNER_MAP[ownerName]) : undefined;
         const scope = scopeOf(r.createdTime, module === 'Leads' ? r.leadStatus : null, now);
         const created = await this.prisma.customerLead.create({
-          // the Zoho owner's NAME, kept as who handled the lead before (COQL gives the id only)
-          data: { ...customerFromZoho(module, d, { ownerIds: empId ? [empId] : [], batchId: batch.id, userId, now, scope }), ownerName: r.ownerName ?? null } as never,
+          // owner_name stays blank: a free-text owner makes a lead count as owned, and these must
+          // reach the unassigned list (decision 4). The Zoho owner is kept as a record below.
+          data: { ...customerFromZoho(module, d, { ownerIds: empId ? [empId] : [], batchId: batch.id, userId, now, scope }), ownerName: null } as never,
           select: { id: true },
         });
         const att = attributionFrom(d);
         if (att) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'attribution', data: att as never, createdById: userId } });
         const interest = interestFrom(d);
         if (interest) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_interest', data: interest as never, createdById: userId } });
+        if (r.ownerName) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_owner', data: { name: r.ownerName } as never, createdById: userId } });
         // later Zoho records with the same email or phone join this customer (oldest first)
         idx.byExternal.set(externalIdOf(r), created.id);
         for (const e of emailKeysOf(r)) if (!idx.byEmail.has(e)) idx.byEmail.set(e, new Set([created.id]));
@@ -291,6 +282,33 @@ export class ZohoImportService {
    * given them a deal, task, visit or appointment — those are listed and kept), and the links it
    * made (blank fields it filled are put back to blank if still unchanged).
    */
+  /**
+   * Repair (26 Nov): #406 wrote the Zoho owner's name into `owner_name`, and the customer list counts
+   * a lead with any `owner_name` as owned — so ~4,000 leads with no seller left the unassigned
+   * list. Moves each name into a `zoho_owner` record (kept, shown on the customer) and clears
+   * `owner_name` on Zoho imports. Only rows this import created; idempotent.
+   */
+  async repairOwnerNames(userId: string) {
+    const stale = await this.prisma.customerLead.findMany({
+      where: { dataSource: 'zoho_import', ownerName: { not: null } },
+      select: { id: true, ownerName: true },
+    });
+    if (!stale.length) return { moved: 0 };
+    const ids = stale.map((s) => s.id);
+    const have = new Set((await this.prisma.customerRecord.findMany({
+      where: { kind: 'zoho_owner', customerLeadId: { in: ids } }, select: { customerLeadId: true },
+    })).map((r) => r.customerLeadId));
+    const toCreate = stale.filter((s) => s.ownerName && !have.has(s.id));
+    if (toCreate.length) {
+      await this.prisma.customerRecord.createMany({
+        data: toCreate.map((s) => ({ customerLeadId: s.id, kind: 'zoho_owner', data: { name: s.ownerName } as never, createdById: userId })),
+      });
+    }
+    await this.prisma.customerLead.updateMany({ where: { id: { in: ids }, dataSource: 'zoho_import' }, data: { ownerName: null } });
+    this.audit.log(userId, 'update', 'zoho_import', undefined, { action: 'repair_owner_names', moved: ids.length });
+    return { moved: ids.length };
+  }
+
   async undoImport(userId: string, batchId: string) {
     const batch = await this.prisma.importBatch.findUnique({ where: { id: batchId } });
     if (!batch || batch.source !== IMPORT_SOURCE) throw new BadRequestException('Not a Zoho import batch');
