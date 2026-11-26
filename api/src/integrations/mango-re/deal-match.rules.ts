@@ -162,6 +162,30 @@ export function dealUnitKeys(unit: unknown): string[] {
   return [...keys];
 }
 
+/**
+ * Building NAMES the team types where Mango uses letters (owner, 2026-11-26: "APUS=A, Castro=B"
+ * for Harmonia, where Mango's buildings are อาคาร A to D). Only inside that project: "A" elsewhere
+ * is some other building. "APU" is the same name typed short ("Apu 103" is on production).
+ * Buildings C and D have no name here yet — their deals keep matching only if typed with the letter.
+ */
+const BUILDING_ALIASES: { project: string; names: Record<string, string> }[] = [
+  { project: 'Harmonia City Garden', names: { APUS: 'A', APU: 'A', CASTRO: 'B' } },
+];
+
+/** `dealUnitKeys`, plus the Mango letter for a building the team names, inside its project. */
+export function dealUnitKeysIn(unit: unknown, project: unknown): string[] {
+  const keys = dealUnitKeys(unit);
+  const alias = BUILDING_ALIASES.find((a) => projectsAgree(project, a.project));
+  if (!alias) return keys;
+  const out = new Set(keys);
+  for (const k of keys) {
+    const m = k.match(/^([A-Z]+)(\d+)$/);
+    const letter = m ? alias.names[m[1]] : undefined;
+    if (m && letter) out.add(`${letter}${m[2]}`);
+  }
+  return [...out];
+}
+
 /** Just the room numbers a deal names — the last resort, inside one project only. */
 function dealRoomNumbers(unit: unknown): string[] {
   return [...new Set(dealUnitKeys(unit).map((k) => k.replace(/^[A-Z]+/, '')).filter(Boolean))];
@@ -252,7 +276,7 @@ export function matchDeal(deal: DealToMatch, index: Index, health: MangoHealth):
     // candidate in the project is a Mango problem (or a room number shared by two buildings) —
     // reporting no match is honest, picking one is not.
     const hasProject = normaliseKey(deal.projectName).length >= 4;
-    for (const key of dealUnitKeys(deal.unit)) {
+    for (const key of dealUnitKeysIn(deal.unit, deal.projectName)) {
       const cands = index.byUnit.get(key) ?? [];
       const inProject = hasProject ? cands.filter((r) => projectsAgree(deal.projectName, r.projectName)) : [];
       if (inProject.length === 1) { row = inProject[0]; on = 'project_and_unit'; break; }
@@ -271,7 +295,7 @@ export function matchDeal(deal: DealToMatch, index: Index, health: MangoHealth):
       // project's only building names a building Mango has no sale in — no match. A longer prefix
       // ("VTR909") is the team's nickname for the building and does not count against it.
       const only = [...buildings][0] ?? '';
-      const letters = dealUnitKeys(deal.unit).map((k) => (k.match(/^([A-Z]+)\d/) ?? [])[1]).filter((x): x is string => !!x);
+      const letters = dealUnitKeysIn(deal.unit, deal.projectName).map((k) => (k.match(/^([A-Z]+)\d/) ?? [])[1]).filter((x): x is string => !!x);
       const otherBuilding = letters.some((l) => l.length === 1 && only.length === 1 && l !== only);
       for (const room of otherBuilding ? [] : dealRoomNumbers(deal.unit)) {
         const inProject = (index.byRoom.get(room) ?? []).filter((r) => projectsAgree(deal.projectName, r.projectName));

@@ -1,6 +1,6 @@
 import {
   MANGO_MATCH_BASIS, MANGO_ONLY_BASIS, indexMango, mangoDateOf, mangoUnusable, matchDeal,
-  moneyAgrees, normaliseKey, projectKey, reconcile, windowOf, projectsAgree, dealUnitKeys, buildingKey,
+  moneyAgrees, normaliseKey, projectKey, reconcile, windowOf, projectsAgree, dealUnitKeys, dealUnitKeysIn, buildingKey,
 } from './deal-match.rules';
 
 /**
@@ -310,5 +310,27 @@ describe('matching the way the two systems really write a room', () => {
     expect(dealUnitKeys('A609- A610')).toEqual(expect.arrayContaining(['A609', 'A610']));
     expect(dealUnitKeys('LOVE IT A710')).toContain('A710');
     expect(buildingKey('อาคาร A')).toBe('A');
+  });
+});
+
+describe('Harmonia building names (owner, 2026-11-26: "APUS=A, Castro=B")', () => {
+  const harmonia = (o: Partial<Parameters<typeof indexMango>[0][number]> = {}) =>
+    mango({ projectName: 'Harmonia City Garden Pattaya', building: '\u0e2d\u0e32\u0e04\u0e32\u0e23 A', room: '802', ...o });
+
+  it('APUS 802 is Mango building A, room 802; Castro 114 is building B', () => {
+    const idx = indexMango([harmonia({ docno: 'A802' }), harmonia({ docno: 'A803', room: '803' }), harmonia({ docno: 'B114', building: '\u0e2d\u0e32\u0e04\u0e32\u0e23 B', room: '114' })]);
+    expect(matchDeal(deal({ projectName: 'Harmonia City Garden', unit: 'APUS 802-803' }), idx, HEALTHY).docno).toBe('A802');
+    expect(matchDeal(deal({ projectName: 'Harmonia City Garden', unit: 'Castro 114' }), idx, HEALTHY).docno).toBe('B114');
+    expect(matchDeal(deal({ projectName: 'Harmonia City Garden', unit: 'Apu 803' }), idx, HEALTHY).docno).toBe('A803');
+  });
+
+  it('CONTROL — the names mean nothing outside Harmonia', () => {
+    expect(dealUnitKeysIn('APUS 802', 'Love It')).not.toContain('A802');
+    expect(dealUnitKeysIn('APUS 802', 'Harmonia City Garden')).toContain('A802');
+  });
+
+  it('CONTROL — Castro never takes building A\'s room', () => {
+    const idx = indexMango([harmonia({ docno: 'A114', room: '114' })]);
+    expect(matchDeal(deal({ projectName: 'Harmonia City Garden', unit: 'Castro 114' }), idx, HEALTHY).status).toBe('not_in_mango');
   });
 });
