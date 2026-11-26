@@ -14,7 +14,11 @@ const IV_LEN = 12;
 const TAG_LEN = 16;
 
 function keyFromEnv(): Buffer {
-  const raw = process.env.SOCIAL_TOKEN_KEY;
+  return keyFrom(process.env.SOCIAL_TOKEN_KEY);
+}
+
+/** A 32-byte key from a configured value; below 16 characters, the dev-only derived key. */
+function keyFrom(raw: string | undefined): Buffer {
   if (raw && raw.length >= 16) {
     // Accept either a 32-byte base64 key or any passphrase → hash to 32 bytes.
     try {
@@ -41,7 +45,32 @@ export function encryptToken(plain: string): string {
 }
 
 export function decryptToken(payload: string): string {
-  const key = keyFromEnv();
+  return decryptWith(keyFromEnv(), payload);
+}
+
+/**
+ * The same AES-256-GCM under a key the CALLER names (2026-11-26, Zoho): an integration's tokens
+ * must not share Social's key, because Social's key is not set in production and setting it would
+ * strand the mock accounts' ciphertext. These refuse to work without a configured key — there is no
+ * dev fallback for a real refresh token.
+ */
+export function isKeyConfigured(raw: string | undefined): boolean {
+  return !!raw && raw.length >= 16;
+}
+export function encryptWithKey(raw: string | undefined, plain: string): string {
+  if (!isKeyConfigured(raw)) throw new Error('Encryption key is not configured');
+  const key = keyFrom(raw);
+  const iv = randomBytes(IV_LEN);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), enc]).toString('base64');
+}
+export function decryptWithKey(raw: string | undefined, payload: string): string {
+  if (!isKeyConfigured(raw)) throw new Error('Encryption key is not configured');
+  return decryptWith(keyFrom(raw), payload);
+}
+
+function decryptWith(key: Buffer, payload: string): string {
   const buf = Buffer.from(payload, 'base64');
   const iv = buf.subarray(0, IV_LEN);
   const tag = buf.subarray(IV_LEN, IV_LEN + TAG_LEN);

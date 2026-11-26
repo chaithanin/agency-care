@@ -4002,6 +4002,28 @@ model SocialPostAnalytics {
 }
 
 // OAuth CSRF state + PKCE verifier, short-lived.
+/// One connected external account per provider (2026-11-26, Zoho CRM first). The refresh token is
+/// AES-256-GCM ciphertext under INTEGRATION_TOKEN_KEY; it is never selected into a response.
+model IntegrationConnection {
+  id            String    @id @default(cuid())
+  provider      String    @unique // zoho
+  status        String    @default("active") // active | error
+  accountLabel  String?   @map("account_label") // the organisation's name, read from the provider
+  accountId     String?   @map("account_id")
+  accountsUrl   String?   @map("accounts_url") // the provider's OAuth host for this data centre
+  apiDomain     String?   @map("api_domain")
+  scopes        String[]  @default([])
+  refreshCipher String?   @map("refresh_cipher")
+  connectedById String?   @map("connected_by_id") // User id
+  connectedAt   DateTime? @map("connected_at")
+  lastCheckedAt DateTime? @map("last_checked_at")
+  lastError     String?   @map("last_error")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@map("integration_connections")
+}
+
 model SocialOauthState {
   id           String   @id @default(cuid())
   state        String   @unique

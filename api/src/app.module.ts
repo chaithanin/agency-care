@@ -116,6 +116,7 @@ import { TagModule } from './tag/tag.module';
 import { ChatModule } from './chat/chat.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { MarketingReportModule } from './marketing-report/marketing-report.module';
+import { ZohoModule } from './integrations/zoho/zoho.module';
 
 @Module({
   imports: [
@@ -246,6 +247,7 @@ import { MarketingReportModule } from './marketing-report/marketing-report.modul
     SearchModule,
     AssistantModule,
     MarketingReportModule,
+    ZohoModule,
     SocialModule,
     AgencyLocationModule,
     InsightsModule,
