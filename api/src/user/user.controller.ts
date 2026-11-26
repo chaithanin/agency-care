@@ -67,6 +67,12 @@ export class UserController {
     return this.service.create(dto, actorId);
   }
 
+  /** Who has no working profile picture, and what fixes it — read only (2026-11-26). */
+  @Get('line-photo-problems')
+  linePhotoProblems() {
+    return this.service.linePhotoProblems();
+  }
+
   @Patch(':id')
   update(@Param('id') id: string, @Body() dto: UpdateUserDto, @CurrentUser('id') actorId: string) {
     return this.service.update(id, dto, actorId);

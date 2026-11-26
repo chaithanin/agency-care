@@ -6,6 +6,7 @@ import { AuditService } from '../audit/audit.service';
 import { LineService } from '../notification/line.service';
 import { CreateUserDto, ResetPasswordDto, UpdateUserDto } from './dto/user.dto';
 import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
+import { PROBLEM_TEXT, PhotoProblem, PhotoState, isLinePhoto, photoAlive, photoProblem, photoState } from './line-photo.rules';
 
 /**
  * `role` narrows `GET /users/options` — the exact counterpart of `positionWhere` for
@@ -71,6 +72,42 @@ export class UserService {
       action: 'sync-line-photos', total: emps.length, updated, skipped, noProfile,
     });
     return { total: emps.length, updated, skipped, noProfile, details };
+  }
+
+  /**
+   * Active people whose profile picture does not show, each with what fixes it (owner, 2026-11-26).
+   * Read only: nothing is updated. Uploaded photos are not checked; LINE pictures are fetched once
+   * each to see whether LINE still serves them, and LINE is asked for a current profile only for
+   * the ones that do not show.
+   */
+  async linePhotoProblems() {
+    const users = await this.prisma.user.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true, email: true, photoUrl: true, employee: { select: { lineUserId: true } } },
+      orderBy: { name: 'asc' },
+    });
+    const states = new Map<string, PhotoState>();
+    const lineUsers = users.filter((u) => isLinePhoto(u.photoUrl));
+    for (let i = 0; i < lineUsers.length; i += 8) {
+      await Promise.all(lineUsers.slice(i, i + 8).map(async (u) => {
+        states.set(u.id, photoState(u.photoUrl, await photoAlive(u.photoUrl!)));
+      }));
+    }
+    const problems: { userId: string; name: string; email: string; photo: PhotoState; problem: PhotoProblem; fix: string }[] = [];
+    for (const u of users) {
+      const state = states.get(u.id) ?? photoState(u.photoUrl, null);
+      const linked = !!u.employee?.lineUserId;
+      if (photoProblem(state, linked, true) === null) continue;
+      const shares = linked && this.line.enabled ? !!(await this.line.getProfile(u.employee!.lineUserId!))?.pictureUrl : null;
+      const problem = photoProblem(state, linked, shares);
+      if (problem) problems.push({ userId: u.id, name: u.name, email: u.email, photo: state, problem, fix: PROBLEM_TEXT[problem] });
+    }
+    return {
+      checked: users.length,
+      lineChecked: lineUsers.length,
+      lineEnabled: this.line.enabled,
+      problems,
+    };
   }
 
   /**
