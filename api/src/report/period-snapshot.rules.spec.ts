@@ -1,5 +1,5 @@
 import {
-  PERIOD_SNAPSHOT_BASIS, closedTally, customerIdentity, customerTally, holdingTally,
+  PERIOD_SNAPSHOT_BASIS, closedFromMango, closedTally, customerIdentity, customerTally, holdingTally,
 } from './period-snapshot.rules';
 import type { SalesListRow } from './sales-list.rules';
 
@@ -69,11 +69,18 @@ describe('deals closed', () => {
   });
 
   it('counts deals, units and value from the rows themselves', () => {
-    expect(closedTally([row(100, 1), row(250, 2)])).toEqual({ deals: 2, units: 3, value: 350 });
+    expect(closedTally([row(100, 1), row(250, 2)])).toEqual({ deals: 2, units: 3, value: 350, cancelled: 0, source: 'agency_care' });
   });
 
   it('is all zeros on an empty period, not a crash', () => {
-    expect(closedTally([])).toEqual({ deals: 0, units: 0, value: 0 });
+    expect(closedTally([])).toEqual({ deals: 0, units: 0, value: 0, cancelled: 0, source: 'agency_care' });
+  });
+
+  // 2026-11-26: the strip shows Mango's rooms when Mango is connected; Agency Care's won deals are the
+  // fallback. The figure says which it is, so the page can name its source.
+  it('Mango totals become the figure, cancellations shown beside it, and the source is named', () => {
+    expect(closedFromMango({ rooms: 5, value: 19_035_435.8, cancelled: 4 }))
+      .toEqual({ deals: 5, units: 5, value: 19_035_435.8, cancelled: 4, source: 'mango' });
   });
 });
 
@@ -119,7 +126,8 @@ describe('holding — two questions, both answered', () => {
 describe('the basis travels with the figures', () => {
   it('each of the three says which question it answers', () => {
     expect(PERIOD_SNAPSHOT_BASIS.customers).toMatch(/counts once/i);
-    expect(PERIOD_SNAPSHOT_BASIS.closed).toMatch(/Closed Deals/);
-    expect(PERIOD_SNAPSHOT_BASIS.holding).toMatch(/expiry/i);
+    expect(PERIOD_SNAPSHOT_BASIS.closed).toMatch(/Mango/);
+    expect(PERIOD_SNAPSHOT_BASIS.closed).toMatch(/book date/);
+    expect(PERIOD_SNAPSHOT_BASIS.holding).toMatch(/Holding \/ Reservation column/);
   });
 });

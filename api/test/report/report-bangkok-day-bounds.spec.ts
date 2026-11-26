@@ -74,9 +74,11 @@ describe('every timestamp column in the file takes the instant pair', () => {
 
   const TIMESTAMP = ['visitAt', 'doneAt', 'stageChangedAt', 'startedAt', 'occurredAt'];
 
-  it('finds the seventeen converted bounds and no leftovers', () => {
+  it('finds the eighteen converted bounds and no leftovers', () => {
+    // 17 from the #327 sweep, +1 on 2026-11-26: the period-snapshot drill-down lists the office
+    // visits behind "Customers", bounded by the same `visitAt: tsRange` as the figure itself.
     const converted = [...code.matchAll(/:\s*(tsRange|inRange|businessRange\(from, to\))/g)];
-    expect(converted).toHaveLength(17);
+    expect(converted).toHaveLength(18);
   });
 
   it('no timestamp column is still bounded by a raw midnight pair', () => {
@@ -113,17 +115,23 @@ describe('the date-only columns keep their midnights', () => {
   });
 
   /**
-   * The one that would have gone wrong silently. `holdingUnit.startDate` is `@db.Date` and is
-   * compared in memory, so it never appears in a `where` a sweep would catch.
+   * The snapshot used to compare `holdingUnit.startDate` (`@db.Date`) against midnights in memory.
+   * Since 2026-11-26 it reads no holding unit at all — the owner chose the deal board's Holding /
+   * Reservation column — and every bound it has left is a TIMESTAMP: `visitAt`, `stageChangedAt`,
+   * the deal's `stageChangedAt` compared in memory by `holdingSummary`, and Mango's `bookDate`, which
+   * is stored as the Bangkok-midnight instant (17:00Z the day before). So the whole method takes the
+   * instant pair, and a midnight pair appearing in it again would be the bug pointing the other way.
    */
-  it('holdingUnit.startDate is still compared against midnights, not instants', () => {
-    expect(code).toContain('startedInPeriod: h.startDate >= gte && h.startDate < ltExcl');
-    // and `periodSnapshot` still defines that midnight pair alongside its instant one
+  it('the period snapshot bounds every column by the Bangkok instants', () => {
     const i = code.indexOf('async periodSnapshot(');
     expect(i).toBeGreaterThan(-1);
-    const body = code.slice(i, i + 900);
+    const end = code.indexOf('async periodSnapshotRows(');
+    const body = code.slice(i, end);
     expect(body).toContain('const tsRange = businessRange(from, to);');
-    expect(body).toContain('const gte = new Date(from);');
-    expect(body).toContain('const ltExcl = dayAfter(to);');
+    expect(body).not.toContain('holdingUnit');
+    expect(body).not.toContain('const gte = new Date(from);');
+    // Mango sales and the "entered in period" count both receive the instant pair
+    expect(body).toContain("mangoTotals(stored, 'book', tsRange.gte, tsRange.lt)");
+    expect(body).toContain('holdingSummary(hold, tsRange.gte, tsRange.lt)');
   });
 });

@@ -8,8 +8,12 @@ import { KANBAN_STAGES } from '../common/kanban-stages';
 import { broughtACustomer, broughtNoCustomer } from '../common/agency-brought';
 import {
   DirectLane, KindTally, MEETING_MODES, ModeTally, countKind, directLaneOf, emptyKind, emptyModes,
-  meetingModeOf, withAppointment,
+  kindKeyOf, meetingModeOf, withAppointment,
 } from './crm360.lanes';
+import { DrillTags, DrillVisit, TAG } from './drill.rules';
+import {
+  HOLDING_DEAL_SELECT, HOLDING_STAGE_KEYS, HoldingRow, holdingRow, holdingSummary, sortHoldingRows,
+} from '../deals/holding-bucket.rules';
 import { buildDemand } from './demand';
 import { openDeals, openStageKeys } from './opportunities';
 import { splitValues } from '../deals/deal-kind';
@@ -128,7 +132,7 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true, appointmentId: true, meetingMode: true, location: true },
+      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true, appointmentId: true, meetingMode: true, location: true, leadId: true },
       take: 5000,
     }).catch(reads.emptyOn('office visits'));
 
@@ -163,6 +167,29 @@ export class Crm360Service {
 
     const totalVisitors = visits.length;
     const agencyVisitors = visits.filter((v) => v.agencyId).length;
+
+    // The visits behind every figure (see drill.rules.ts): tagged at the line that counts them.
+    const drill = new DrillTags();
+    const refs = new Map<string, DrillVisit>();
+    const ref = (v: (typeof visits)[number]): DrillVisit => {
+      let r = refs.get(v.id);
+      if (!r) {
+        const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
+        const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
+        const labels = [...new Set(purposeTokens(v.purpose).map(purposeLabel))].sort();
+        r = {
+          id: v.id, date: v.visitAt, customer: v.customerName, status: v.status,
+          agencyId: v.agencyId ?? null,
+          agency: v.agencyId ? (aName.get(v.agencyId) ?? null) : ((v.newAgencyName ?? '').trim() || null),
+          leadId: v.leadId ?? null,
+          pic: names.length ? names.join(', ') : '—',
+          purpose: labels.length ? labels.join(', ') : '—',
+        };
+        refs.set(v.id, r);
+      }
+      return r;
+    };
+    for (const v of visits) drill.tag(ref(v), TAG.all, v.agencyId ? TAG.agency : TAG.direct);
 
     const tally = (getKey: (v: (typeof visits)[number]) => string | null | undefined): [string, number][] => {
       const m = new Map<string, number>();
@@ -210,8 +237,9 @@ export class Crm360Service {
       if (!v.agencyId) continue;
       const name = aName.get(v.agencyId) ?? '—';
       const row = avMap.get(name) ?? { withCustomer: 0, withoutCustomer: 0 };
-      if (broughtACustomer(v)) row.withCustomer++;
-      else if (broughtNoCustomer(v)) row.withoutCustomer++;
+      drill.tag(ref(v), TAG.agencyName(name));
+      if (broughtACustomer(v)) { row.withCustomer++; drill.tag(ref(v), TAG.agencyName(name, 'with')); }
+      else if (broughtNoCustomer(v)) { row.withoutCustomer++; drill.tag(ref(v), TAG.agencyName(name, 'without')); }
       avMap.set(name, row);
     }
     const agencyVisits = [...avMap.entries()]
@@ -314,49 +342,76 @@ export class Crm360Service {
       };
     };
 
-    // Holding and Reservation are one stage now — the sub status (or the lead's report status)
-    // decides which side a lead counts on, so both panels keep their own numbers.
-    const sideOfLead = (l: (typeof snapLeads)[number]) =>
-      bucketForStage(stageOfLead(l), bkByLead.get(l.id)?.subStatus ?? subStatusForReportStatus(l.reportStatus));
-    const holdingLeads = snapLeads.filter((l) => sideOfLead(l) === 'holding');
-    const reserveLeads = snapLeads.filter((l) => sideOfLead(l) === 'reservation');
-    const reservationValue = sumMoney(reserveLeads.map((l) => rowOfLead(l).value));
-
-    // Holding / Reservation are ONE column on the board (Phase 1), so the dashboard reports them as one
-    // bucket too (owner, 2026-09-28): everything sitting in it right now, with the Holding vs Reservation
-    // split, where it came from, and new vs returning. The separate figures above are kept for the older
-    // dashboard page, which still reads them.
-    const hrLeads = [...holdingLeads, ...reserveLeads];
-    const hrValue = sumMoney(hrLeads.map((l) => rowOfLead(l).value));
+    // ── Holding / Reservation: the DEALS in that column of the board (owner, 2026-11-26) ──────────
+    // This used to count customers by their latest deal or their report status, which missed every
+    // deal with no linked customer (2 of the 8 on the board that day) and counted customers marked
+    // "holding" who had no deal. The bucket is decided in deals/holding-bucket.rules.ts, which the
+    // report strip reads too, so the two can no longer disagree.
+    const hrAnd: Record<string, unknown>[] = [];
+    if (f.project) hrAnd.push({ OR: [{ projectName: f.project }, { interestedProjects: { has: f.project } }] });
+    if (f.ownerId) hrAnd.push({ OR: [{ saleId: f.ownerId }, { closerId: f.ownerId }] });
+    if (teamUserIds) hrAnd.push({ OR: [{ saleId: { in: [...teamUserIds] } }, { closerId: { in: [...teamUserIds] } }] });
+    const hrDeals = await this.prisma.booking.findMany({
+      where: {
+        deletedAt: null, dataScope: { not: 'legacy' }, status: { in: HOLDING_STAGE_KEYS },
+        ...(f.agencyId ? { agencyId: f.agencyId } : {}),
+        ...(hrAnd.length ? { AND: hrAnd } : {}),
+      },
+      select: HOLDING_DEAL_SELECT,
+      take: 2000,
+    }).catch(reads.emptyOn('the deals on hold'));
+    const hrUserIds = [...new Set(hrDeals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
+    const hrAgencyIds = [...new Set(hrDeals.map((d) => d.agencyId).filter(Boolean))] as string[];
+    const [hrUsers, hrAgencies] = await Promise.all([
+      hrUserIds.length ? this.prisma.user.findMany({ where: { id: { in: hrUserIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('the sellers on hold deals')) : [],
+      hrAgencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: hrAgencyIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('the agencies on hold deals')) : [],
+    ]);
+    const leadTypeOf = new Map(snapLeads.map((l) => [l.id, l.leadType ?? null]));
+    const hrAll: HoldingRow[] = sortHoldingRows(hrDeals
+      .map((d) => holdingRow(d, {
+        user: new Map(hrUsers.map((u) => [u.id, u.name])),
+        agency: new Map(hrAgencies.map((a) => [a.id, a.name])),
+        leadType: leadTypeOf,
+      }))
+      .filter((r): r is HoldingRow => !!r));
+    const hrSum = holdingSummary(hrAll, instants.gte, instants.lt);
+    const holdingOnly = hrAll.filter((r) => r.side !== 'reservation');
+    const reserveOnly = hrAll.filter((r) => r.side === 'reservation');
+    const reservationValue = sumMoney(reserveOnly.map((r) => r.value));
+    const hrValue = sumMoney(hrAll.map((r) => r.value));
     const hrSource: Record<'agency' | 'walkin' | 'online' | 'call', number> = { agency: 0, walkin: 0, online: 0, call: 0 };
     const hrKind = { new: 0, existing: 0 };
-    for (const l of hrLeads) {
-      hrSource[sourceOfLead(l)]++;
-      if (wonLeadSet.has(l.id)) hrKind.existing++; else hrKind.new++;
+    for (const r of hrAll) {
+      hrSource[r.source]++;
+      if (r.leadId && wonLeadSet.has(r.leadId)) hrKind.existing++; else hrKind.new++;
     }
-    const hrRows = hrLeads
-      .map((l) => ({ ...rowOfLead(l), status: sideOfLead(l) === 'reservation' ? 'Reservation' : 'Holding' }))
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 16);
+    // Every row, not the top 16 — the table is the drill-down for the figures above it.
+    const hrRows = hrAll.map((r) => ({ ...r, kind: r.leadId && wonLeadSet.has(r.leadId) ? 'existing' : 'new' }));
 
     const holdingSplit = { agency: { new: 0, existing: 0 }, direct: { new: 0, existing: 0 } };
-    for (const l of holdingLeads) {
-      const lane = l.agencyId ? 'agency' : 'direct';
-      if (wonLeadSet.has(l.id)) holdingSplit[lane].existing++; else holdingSplit[lane].new++;
+    for (const r of holdingOnly) {
+      const lane = r.agencyId ? 'agency' : 'direct';
+      if (r.leadId && wonLeadSet.has(r.leadId)) holdingSplit[lane].existing++; else holdingSplit[lane].new++;
     }
     const reservationSplit = { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0, call: 0 } };
-    for (const l of reserveLeads) {
-      if (wonLeadSet.has(l.id)) reservationSplit.kind.existing++; else reservationSplit.kind.new++;
-      reservationSplit.source[sourceOfLead(l)]++;
+    for (const r of reserveOnly) {
+      if (r.leadId && wonLeadSet.has(r.leadId)) reservationSplit.kind.existing++; else reservationSplit.kind.new++;
+      reservationSplit.source[r.source]++;
     }
+    const oldRow = (r: HoldingRow) => ({ agency: r.agency, customer: r.customer, project: r.project, room: r.room, value: r.value });
 
-    // Online Lead Stage — ONLINE leads only, by current stage bucket (live snapshot)
+    // Online Lead Stage — ONLINE leads only, by current stage bucket (live snapshot). The leads are
+    // returned with the bucket each one was counted in, so a bar opens exactly its own customers.
     const buckets: Record<string, number> = {};
+    const onlineLeads: { id: string; name: string; bucket: string; agency: string | null }[] = [];
     for (const l of snapLeads) {
       if (l.leadType !== 'online') continue;
       // the merged stage needs the sub status, which a lead carries as its reportStatus
       const bk = bucketForStage(stageOfLead(l), subStatusForReportStatus(l.reportStatus));
-      if (bk) buckets[bk] = (buckets[bk] ?? 0) + 1;
+      if (bk) {
+        buckets[bk] = (buckets[bk] ?? 0) + 1;
+        onlineLeads.push({ id: l.id, name: l.name ?? '—', bucket: bk, agency: l.agencyName ?? null });
+      }
     }
 
     // demand — interested project × quota category, sourced from OFFICE VISITS (where Sales actually
@@ -370,6 +425,7 @@ export class Crm360Service {
     for (const v of visits) {
       for (const label of purposeTokens(v.purpose).map(purposeLabel)) {
         purposeChipCount.set(label, (purposeChipCount.get(label) ?? 0) + 1);
+        drill.tag(ref(v), TAG.purpose(label));
       }
     }
     const discussion: [string, number][] | null = purposeChipCount.size ? this.topN([...purposeChipCount.entries()], 10) : null;
@@ -393,6 +449,7 @@ export class Crm360Service {
         else if (broughtNoCustomer(v)) vf.agencyBrought.no++;
       } else {
         const lane = directLaneOf(v);
+        drill.tag(ref(v), TAG.directLane(lane));
         if (lane !== 'walkin') vf.customers[lane]++;
         else {
           vf.customers.walkin++;
@@ -400,6 +457,7 @@ export class Crm360Service {
           // left uncounted rather than inferred — consistent with the Agency table's blank rule.
           if (v.customerKind === 'new') vf.walkinKind.new++;
           else if (v.customerKind === 'existing') vf.walkinKind.old++;
+          drill.tag(ref(v), TAG.walkinKind(kindKeyOf(v.customerKind)));
         }
       }
     }
@@ -429,6 +487,8 @@ export class Crm360Service {
       if (customer === 'yes') abBrought[lane].yes++;
       else if (customer === 'no') abBrought[lane].no++;
       else abBrought[lane].blank++;
+      drill.tag(ref(v), TAG.apptLane(lane), TAG.brought(lane, customer ?? 'blank'));
+      if (customer === 'yes') drill.tag(ref(v), TAG.broughtKind(lane, kindKeyOf(v.customerKind)));
       // list every assigned salesperson (multi-assignee), not just the primary
       const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
       const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
@@ -488,9 +548,11 @@ export class Crm360Service {
     for (const v of visits) {
       const mode = meetingModeOf(v);
       byMode.all[mode]++;
-      if (v.agencyId) { byMode.agency[mode]++; continue; }
+      drill.tag(ref(v), TAG.mode('all', mode));
+      if (v.agencyId) { byMode.agency[mode]++; drill.tag(ref(v), TAG.mode('agency', mode)); continue; }
       const lane = directLaneOf(v);
       byMode[lane][mode]++;
+      drill.tag(ref(v), TAG.mode(lane, mode), TAG.mode('direct', mode));
       if (lane === 'walkin') {
         directBranch.walkin.total++;
         countKind(directBranch.walkin.kind, v.customerKind);
@@ -498,6 +560,7 @@ export class Crm360Service {
         const side: 'with' | 'without' = withAppointment(v) ? 'with' : 'without';
         directBranch[lane].appt[side]++;
         countKind(directBranch[lane].kind[side], v.customerKind);
+        drill.tag(ref(v), TAG.directSide(lane, side), TAG.directKind(lane, side, kindKeyOf(v.customerKind)));
       }
     }
 
@@ -515,6 +578,7 @@ export class Crm360Service {
       const key = `${pic}|${agency}|${purpose}`;
       const row = naMap.get(key) ?? { pic, agency, purpose, count: 0, visits: [] as PicVisit[] };
       row.count++;
+      drill.tag(ref(v), TAG.newAgency);
       row.visits.push({ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status });
       naMap.set(key, row);
     }
@@ -537,6 +601,7 @@ export class Crm360Service {
       const raw = (v.onlineChannel ?? '').trim();
       const key = !raw ? 'unspecified' : CH_KEYS.has(raw) ? raw : 'other';
       chCount.set(key, (chCount.get(key) ?? 0) + 1);
+      drill.tag(ref(v), TAG.channel(key));
     }
     const labelOf = (k: string) =>
       k === 'other' ? 'Other' : k === 'unspecified' ? 'Not specified' : (CH_KNOWN.find(([kk]) => kk === k)?.[1] ?? k);
@@ -564,7 +629,7 @@ export class Crm360Service {
         topTeamCount: topTeam?.[1] ?? 0,
         topPurpose: topPurpose ? purposeLabel(topPurpose[0]) : null,
         topPurposePct: topPurpose ? Math.round((topPurpose[1] / totalPurposeHits) * 100) : 0,
-        reservations: reserveLeads.length,
+        reservations: reserveOnly.length,
         // the count and the value of the SAME open-deal array — never filtered apart
         opportunities,
         pipelineValue,
@@ -576,11 +641,12 @@ export class Crm360Service {
       agencyVisits,
       purposePic,
       onlineLeadStage: buckets,
+      onlineLeads,
       roomStatus: {
-        holdingTotal: holdingLeads.length,
-        holdingAgency: holdingLeads.filter((l) => l.agencyId).length,
-        holdingDirect: holdingLeads.filter((l) => !l.agencyId).length,
-        reservationCount: reserveLeads.length,
+        holdingTotal: holdingOnly.length,
+        holdingAgency: holdingOnly.filter((r) => r.agencyId).length,
+        holdingDirect: holdingOnly.filter((r) => !r.agencyId).length,
+        reservationCount: reserveOnly.length,
         reservationValue,
         opportunities,
         pipelineValue,
@@ -588,17 +654,18 @@ export class Crm360Service {
         rentalOpportunities,
         holdingSplit,
         reservationSplit,
-        holdingRows: holdingLeads.slice(0, 12).map(rowOfLead),
-        reservationRows: reserveLeads.slice(0, 12).map(rowOfLead),
-        // the merged view (2026-09-28)
-        hrTotal: hrLeads.length,
-        hrHolding: holdingLeads.length,
-        hrReservation: reserveLeads.length,
+        holdingRows: holdingOnly.slice(0, 12).map(oldRow),
+        reservationRows: reserveOnly.slice(0, 12).map(oldRow),
+        // the merged view (2026-09-28); deal-based since 2026-11-26
+        hrTotal: hrSum.total,
+        hrHolding: hrSum.holding + hrSum.unsorted,
+        hrReservation: hrSum.reservation,
         hrValue,
         hrSource,
         hrKind,
         hrRows,
       },
+      drill: drill.toJSON(),
       demand,
       discussion,
       visitorFlow,

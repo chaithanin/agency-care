@@ -13,8 +13,10 @@ function db() {
     { id: 'l2', name: 'B', agencyId: null, leadType: 'online', reportStatus: 'holding', dealStages: [], dealValue: 2000000, ownerIds: [], createdAt: new Date(), updatedAt: new Date() },
     { id: 'l3', name: 'C', agencyId: null, leadType: 'walk_in', reportStatus: 'reservation', dealStages: [], dealValue: 3000000, ownerIds: [], createdAt: new Date(), updatedAt: new Date() },
   ];
+  // Since 2026-11-26 the bucket is read from the DEALS (deals/holding-bucket.rules.ts), so the agency
+  // that brought l1 is the deal's own `agencyId`, as it is on a real agency deal.
   const bookings = [
-    { leadId: 'l1', status: 'holding_reservation', subStatus: 'holding', projectName: 'Sky', interestedProjects: [], unit: 'A101', sellingPrice: 1000000, discount: 0, customerName: 'A', agentName: null },
+    { leadId: 'l1', agencyId: 'ag1', status: 'holding_reservation', subStatus: 'holding', projectName: 'Sky', interestedProjects: [], unit: 'A101', sellingPrice: 1000000, discount: 0, customerName: 'A', agentName: null },
     { leadId: 'l2', status: 'holding_reservation', subStatus: 'holding', projectName: 'Sky', interestedProjects: [], unit: 'A102', sellingPrice: 2000000, discount: 0, customerName: 'B', agentName: null },
     { leadId: 'l3', status: 'holding_reservation', subStatus: 'reservation', projectName: 'Sea', interestedProjects: [], unit: 'B201', sellingPrice: 3000000, discount: 0, customerName: 'C', agentName: null },
     // l3 has an earlier won deal → a returning customer
@@ -71,6 +73,40 @@ describe('Holding / Reservation as one bucket', () => {
     const out: any = await new Crm360Service(db()).daily(ADMIN, { period: 'all' } as never);
     expect(out.roomStatus.holdingTotal).toBe(2);
     expect(out.roomStatus.reservationCount).toBe(1);
+  });
+});
+
+describe('the bucket is the deals on the board, not the customers (2026-11-26)', () => {
+  /** The two shapes the customer-based count got wrong. */
+  function db2() {
+    const base: any = db();
+    base.booking.findMany = jest.fn().mockResolvedValue([
+      // a deal with NO linked customer — on the board, and missed by the old count
+      { id: 'd9', leadId: null, agencyId: 'ag1', status: 'holding_reservation', subStatus: 'reservation', projectName: 'Sky', interestedProjects: [], unit: 'C1', roomType: '1 Bed', sellingPrice: 5_000_000, discount: 0, customerName: 'Mr. Sameer', agentName: 'Baljinder', saleId: 'u9', closerId: null, stageChangedAt: new Date('2026-11-20T03:00:00Z') },
+      // a merged-stage deal with no sub status — still in the column, so still counted
+      { id: 'd8', leadId: null, agencyId: null, status: 'holding_reservation', subStatus: null, projectName: 'Sea', interestedProjects: [], unit: 'D2', sellingPrice: 1_000_000, discount: 0, customerName: 'X', agentName: null },
+    ]);
+    // a customer marked "holding" with no deal — NOT on the board, so not counted
+    base.customerLead.findMany = jest.fn().mockResolvedValue([
+      { id: 'l7', name: 'Ghost', agencyId: null, leadType: null, reportStatus: 'holding', dealStages: [], dealValue: 9_000_000, ownerIds: [] },
+    ]);
+    return base as never;
+  }
+
+  it('counts the deal with no customer, the unsorted one, and not the customer with no deal', async () => {
+    const out: any = await new Crm360Service(db2()).daily(ADMIN, { period: 'all' } as never);
+    expect(out.roomStatus.hrTotal).toBe(2);
+    expect(out.roomStatus.hrRows.map((r: any) => r.customer)).toEqual(['Mr. Sameer', 'X']);
+    expect(out.roomStatus.hrRows.map((r: any) => r.customer)).not.toContain('Ghost');
+  });
+
+  it('each row carries the seller, the agent, the room type, the date and where it opens', async () => {
+    const out: any = await new Crm360Service(db2()).daily(ADMIN, { period: 'all' } as never);
+    const r = out.roomStatus.hrRows[0];
+    expect(r).toMatchObject({
+      sale: 'Nick', agent: 'Baljinder', roomType: '1 Bed', agencyId: 'ag1',
+      since: '2026-11-20T03:00:00.000Z', link: '/deals?open=d9', status: 'Reservation',
+    });
   });
 });
 

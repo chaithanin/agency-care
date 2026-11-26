@@ -1,5 +1,6 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Query } from '@nestjs/common';
 import { ReportService } from './report.service';
+import { isSnapshotFigure } from './period-snapshot.rules';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
 import { bangkokToday, dayStringOr } from '../common/day-range';
@@ -147,6 +148,21 @@ export class ReportController {
     const today = bangkokToday();
     const firstOfMonth = today.slice(0, 8) + '01';
     return this.service.periodSnapshot(dayStringOr(from, firstOfMonth), dayStringOr(to, today));
+  }
+
+  /** The records behind one figure of the strip (owner, 2026-11-26): customers, closed or holding. */
+  @Roles('admin', 'closer', 'manager', 'sales')
+  @Get('period-snapshot/rows')
+  periodSnapshotRows(
+    @CurrentUser() user: RequestUser,
+    @Query('figure') figure?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    if (!isSnapshotFigure(figure)) throw new BadRequestException('figure must be customers, closed or holding');
+    const today = bangkokToday();
+    const firstOfMonth = today.slice(0, 8) + '01';
+    return this.service.periodSnapshotRows(dayStringOr(from, firstOfMonth), dayStringOr(to, today), figure, user);
   }
 
   @Roles('admin', 'closer')

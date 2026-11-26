@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { SELLING_POSITIONS, FIELD_VISIT_POSITIONS } from '../common/positions';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReadTally } from '../common/partial-read';
@@ -20,8 +20,14 @@ import {
 } from './sale-agency-status.rules';
 import { AGENCY_ACTIVITY_BASIS, agencyActivityRows } from './agency-activity.rules';
 import {
-  PERIOD_SNAPSHOT_BASIS, PeriodSnapshot, closedTally, customerTally, holdingTally,
+  PERIOD_SNAPSHOT_BASIS, PeriodSnapshot, SnapshotFigure, closedFromMango, closedTally, customerIdentity,
+  customerTally,
 } from './period-snapshot.rules';
+import {
+  HOLDING_DEAL_SELECT, HOLDING_STAGE_KEYS, HoldingRow, holdingRow, holdingSummary, sortHoldingRows,
+} from '../deals/holding-bucket.rules';
+import { MangoSaleRow, soldIn, totals as mangoTotals } from '../integrations/mango-re/mango-sales.rules';
+import { ADMIN_OR_CLOSER_ROLES, can } from '../common/role-access';
 import {
   SELLER_DASHBOARD_BASIS, agencyCustomerRows, agentsBroughtRows, callPerformanceRows,
   planVsActualRows, projectSalesRows, sellerIdsOf,
@@ -1570,19 +1576,10 @@ export class ReportService {
    * for all three already existed — this method only reads them.
    */
   async periodSnapshot(from: string, to: string): Promise<PeriodSnapshot> {
-    // `visitAt` and `stageChangedAt` are timestamps and take the instant pair.
+    // Every bound here is a TIMESTAMP — `visitAt`, `stageChangedAt`, Mango's `bookDate` (stored as
+    // the Bangkok midnight instant) — so all of them take the Bangkok instant pair.
     const tsRange = businessRange(from, to);
-    // ⚠️ `gte`/`ltExcl` STAY as midnights, for `holdingUnit.startDate` further down — that column
-    // is `@db.Date`, and it is compared in memory rather than in a query, so converting it would
-    // have moved which holdings count as "started in period" with nothing on screen to show it.
-    const gte = new Date(from);
-    const ltExcl = dayAfter(to);
-    const now = new Date();
-
-    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }))
-      .map((s) => s.key);
-
-    const [visits, wonBookings, holdings] = await Promise.all([
+    const [visits, closed, hold] = await Promise.all([
       this.prisma.officeVisit.findMany({
         where: { visitAt: tsRange, deletedAt: null },
         select: {
@@ -1590,39 +1587,134 @@ export class ReportService {
           agencyId: true, broughtCustomer: true,
         },
       }),
-      this.prisma.booking.findMany({
-        where: {
-          deletedAt: null,
-          status: { in: wonKeys.length ? wonKeys : ['completed'] },
-          stageChangedAt: tsRange,
-        },
-        take: 5000,
-      }),
-      // Every holding, not only the ones in range: "live now" is a question about this moment and
-      // filtering by the date range would answer a different one and call it the same.
-      this.prisma.holdingUnit.findMany({
-        select: { status: true, expiresAt: true, holdingAmount: true, startDate: true },
-      }),
+      this.snapshotClosed(tsRange),
+      this.snapshotHolding(tsRange),
     ]);
-
-    const names = { user: new Map<string, string>(), agency: new Map<string, string>() };
-    const closed = closedTally(wonBookings.map((b) => salesListRow(b as never, names)));
-
+    const h = holdingSummary(hold);
+    const entered = holdingSummary(hold, tsRange.gte, tsRange.lt).enteredInPeriod;
     return {
       from, to,
       customers: customerTally(visits),
-      closed,
-      holding: holdingTally(
-        holdings.map((h) => ({
-          status: h.status,
-          expiresAt: h.expiresAt,
-          holdingAmount: h.holdingAmount,
-          startedInPeriod: h.startDate >= gte && h.startDate < ltExcl,
-        })),
-        now,
-      ),
+      closed: closed.figure,
+      holding: {
+        liveNow: h.total,
+        holding: h.holding + h.unsorted,
+        reservation: h.reservation,
+        enteredInPeriod: entered,
+        startedInPeriod: entered,
+        units: h.units,
+        amount: h.value,
+      },
       basis: PERIOD_SNAPSHOT_BASIS,
     };
+  }
+
+  /**
+   * Sold in the period (owner, 2026-11-26): Mango's rooms by book date, which is what the sales team
+   * counts and what the Mango sales report shows. Agency Care's won deals are the fallback only when
+   * Mango is not connected — a figure of 0 while 5 rooms sold is what the owner reported.
+   */
+  private async snapshotClosed(tsRange: { gte: Date; lt: Date }) {
+    if (mangoConnected()) {
+      const stored = await this.prisma.mangoSale.findMany({ take: 20000 }) as unknown as MangoSaleRow[];
+      const t = mangoTotals(stored, 'book', tsRange.gte, tsRange.lt);
+      return { figure: closedFromMango(t), mango: soldIn(stored, 'book', tsRange.gte, tsRange.lt), deals: [] as never[] };
+    }
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }))
+      .map((s) => s.key);
+    const won = await this.prisma.booking.findMany({
+      where: { deletedAt: null, status: { in: wonKeys.length ? wonKeys : ['completed'] }, stageChangedAt: tsRange },
+      take: 5000,
+    });
+    const names = { user: new Map<string, string>(), agency: new Map<string, string>() };
+    return { figure: closedTally(won.map((b) => salesListRow(b as never, names))), mango: [] as MangoSaleRow[], deals: won };
+  }
+
+  /** The deals in the Holding / Reservation column now — the rule CRM 360° reads too. */
+  private async snapshotHolding(_tsRange: { gte: Date; lt: Date }): Promise<HoldingRow[]> {
+    const deals = await this.prisma.booking.findMany({
+      where: { deletedAt: null, dataScope: { not: 'legacy' }, status: { in: HOLDING_STAGE_KEYS } },
+      select: HOLDING_DEAL_SELECT,
+      take: 2000,
+    });
+    const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
+    const agencyIds = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
+    const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
+    const [users, agencies, leads] = await Promise.all([
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+      leadIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, leadType: true } }) : [],
+    ]);
+    const names = {
+      user: new Map(users.map((u) => [u.id, u.name])),
+      agency: new Map(agencies.map((a) => [a.id, a.name])),
+      leadType: new Map(leads.map((l) => [l.id, l.leadType ?? null])),
+    };
+    return sortHoldingRows(deals.map((d) => holdingRow(d, names)).filter((r): r is HoldingRow => !!r));
+  }
+
+  /**
+   * The records behind one figure of the strip, so a number can be opened (owner, 2026-11-26).
+   *
+   * Built from the same three readers as the figures, so a list can never hold a different set from
+   * the number it was opened from. Mango rows carry buyers' names, so the sold list is given only to
+   * the roles that may read Mango sales (`GET /mango-sales`); everyone else still sees the figure.
+   */
+  async periodSnapshotRows(from: string, to: string, figure: SnapshotFigure, user: RequestUser) {
+    const tsRange = businessRange(from, to);
+    if (figure === 'holding') {
+      return { figure, basis: PERIOD_SNAPSHOT_BASIS.holding, holding: await this.snapshotHolding(tsRange) };
+    }
+    if (figure === 'closed') {
+      if (!can(user, ADMIN_OR_CLOSER_ROLES)) {
+        throw new ForbiddenException('The sold-room list carries buyers’ names and is open to managers and closers');
+      }
+      const c = await this.snapshotClosed(tsRange);
+      return {
+        figure,
+        basis: PERIOD_SNAPSHOT_BASIS.closed,
+        source: c.figure.source,
+        sold: c.mango
+          .slice()
+          .sort((a, b) => (new Date(b.bookDate ?? 0).getTime() - new Date(a.bookDate ?? 0).getTime()))
+          .map((r) => ({
+            id: `${r.maincode}:${r.docno}`, date: r.bookDate, project: r.projectName, building: r.building,
+            room: r.room, roomType: r.roomType, customer: r.customerName, seller: r.saleName,
+            company: r.maincode, bookNumber: r.bookNumber, contractNumber: r.contractNumber, value: r.netAmount,
+          })),
+        deals: c.deals.map((b) => ({ id: b.id, date: b.stageChangedAt, customer: b.customerName, project: b.projectName, room: b.unit, link: `/deals?open=${b.id}` })),
+      };
+    }
+    // customers: one row per person (the figure counts people, not visits), latest visit first
+    const visits = await this.prisma.officeVisit.findMany({
+      where: { visitAt: tsRange, deletedAt: null },
+      select: {
+        id: true, visitAt: true, leadId: true, customerName: true, customerPhone: true, customerKind: true,
+        agencyId: true, broughtCustomer: true, saleId: true, purpose: true, status: true,
+      },
+      orderBy: { visitAt: 'desc' },
+    });
+    const agencyIds = [...new Set(visits.map((v) => v.agencyId).filter(Boolean))] as string[];
+    const saleIds = [...new Set(visits.map((v) => v.saleId).filter(Boolean))] as string[];
+    const [agencies, users] = await Promise.all([
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+      saleIds.length ? this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const aName = new Map(agencies.map((a) => [a.id, a.name]));
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    const people = new Map<string, Record<string, unknown>>();
+    visits.forEach((v, i) => {
+      const key = customerIdentity(v, i);
+      const seen = people.get(key);
+      if (seen) { seen.visits = (seen.visits as number) + 1; return; }
+      people.set(key, {
+        id: v.id, date: v.visitAt, customer: v.customerName, leadId: v.leadId,
+        kind: v.customerKind ?? null, agencyId: v.agencyId, agency: v.agencyId ? aName.get(v.agencyId) ?? null : null,
+        brought: v.agencyId && v.broughtCustomer === 'yes', seller: v.saleId ? uName.get(v.saleId) ?? null : null,
+        status: v.status, visits: 1, link: `/office-visits?open=${v.id}`,
+      });
+    });
+    return { figure, basis: PERIOD_SNAPSHOT_BASIS.customers, customers: [...people.values()] };
   }
 
   /**

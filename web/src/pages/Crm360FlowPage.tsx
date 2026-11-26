@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useTheme } from '@mui/material';
 import {
   Box, Menu, MenuItem, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent,
@@ -22,12 +23,19 @@ import { exportTableToPdf } from '../utils/exportPdf';
 import { businessMonth } from '../utils/today';
 import LoadError from '../components/LoadError';
 import PeriodSnapshot from '../components/PeriodSnapshot';
+import RecordActions from '../components/RecordActions';
 import { CardSkeleton } from '../components/Skeletons';
 import { statusLabel } from '../utils/status';
 import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
 
 // ── PIC·Purpose drill-down: report(s) behind one dashboard row (read-only slim summary, no photos) ──
-type PicVisitRef = { id: string; date: string; customer: string | null; status: string };
+// The extra fields come with the tagged drill-down (2026-11-26); the PIC·Purpose rows send only the first four.
+type PicVisitRef = {
+  id: string; date: string; customer: string | null; status: string;
+  agency?: string | null; agencyId?: string | null; leadId?: string | null; pic?: string; purpose?: string;
+};
+/** Every figure's visits, tagged by the server where it counted them (api/src/crm360/drill.rules.ts). */
+type DrillPayload = { visits: PicVisitRef[]; tags: Record<string, number[]> };
 // QTY = completed / total reports (completed = the visit's My Day status is 'completed').
 const qtyDone = (visits: PicVisitRef[]) => visits.filter((v) => v.status === 'completed').length;
 const qtyColor = (visits: PicVisitRef[]) => {
@@ -41,7 +49,8 @@ function SummaryRow({ label, value }: { label: string; value?: React.ReactNode }
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 1, py: 0.45, borderTop: '1px solid', borderColor: 'divider' }}>
       <Typography variant="caption" color="text.secondary">{label}</Typography>
-      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{value}</Typography>
+      {/* a div, not a <p>: the Sales row puts person chips (divs) in here */}
+      <Typography component="div" variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{value}</Typography>
     </Box>
   );
 }
@@ -111,8 +120,8 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
               <List dense disablePadding sx={{ mb: 1 }}>
                 {visits.map((vv) => (
                   <ListItemButton key={vv.id} selected={vv.id === selId} onClick={() => setSelId(vv.id)} sx={{ borderRadius: 1 }}>
-                    <ListItemText primary={`${formatDate(vv.date)} · ${vv.customer ?? '—'}`}
-                      secondary={isPending(vv) ? `● Pending (${statusLabel(vv.status)})` : `✓ ${statusLabel(vv.status)}`}
+                    <ListItemText primary={`${formatDate(vv.date)} · ${vv.customer ?? '—'}${vv.agency ? ` · ${vv.agency}` : ''}`}
+                      secondary={`${isPending(vv) ? `● Pending (${statusLabel(vv.status)})` : `✓ ${statusLabel(vv.status)}`}${vv.pic && vv.pic !== '—' ? ` · ${vv.pic}` : ''}${vv.purpose && vv.purpose !== '—' ? ` · ${vv.purpose}` : ''}`}
                       primaryTypographyProps={{ fontSize: 13 }}
                       secondaryTypographyProps={{ fontSize: 11, sx: { color: isPending(vv) ? '#ef4444' : '#16a34a', fontWeight: isPending(vv) ? 700 : 500 } }} />
                   </ListItemButton>
@@ -150,6 +159,13 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
             <SummaryRow label="Next appointment" value={v.nextAction} />
             <SummaryRow label="Status" value={statusLabel(v.status)} />
             <SummaryRow label="Recorded by" value={v.createdByName} />
+            {/* go to the activity itself, to edit it, add to it or assign something on it (2026-11-26) */}
+            <Box sx={{ mt: 1.5 }}>
+              <RecordActions r={{
+                link: `/office-visits?open=${v.id}`, openLabel: 'Open visit',
+                agencyId: v.agencyId, agencyName: v.agencyName, leadId: v.leadId, customerName: v.customerName,
+              }} />
+            </Box>
           </Box>
         )}
       </DialogContent>
@@ -192,31 +208,51 @@ const MODE_ITEMS: { key: keyof ModeTally; label: string; color: string }[] = [
 const addKind = (a: KindTally, b: KindTally): KindTally => ({ new: a.new + b.new, existing: a.existing + b.existing, blank: a.blank + b.blank });
 
 /** "Marina Office 5 · Online Meeting 1 · Project Visit 0" — how a lane's visits were held. */
-function ModeLine({ t, dense }: { t?: ModeTally; dense?: boolean }) {
+/**
+ * A figure that opens its records (owner, 2026-11-26). Zero opens nothing, so a click never lands on
+ * an empty list; everything else is underlined on hover and keyboard-reachable.
+ */
+function Pick({ n, onPick, children, sx }: { n: number; onPick?: () => void; children: React.ReactNode; sx?: object }) {
+  const live = !!onPick && n > 0;
+  return (
+    <Box component="span" role={live ? 'button' : undefined} tabIndex={live ? 0 : undefined}
+      onClick={live ? (e: React.MouseEvent) => { e.stopPropagation(); onPick!(); } : undefined}
+      onKeyDown={live ? (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick!(); } } : undefined}
+      sx={{ ...(live ? { cursor: 'pointer', borderRadius: 0.5, '&:hover': { textDecoration: 'underline', bgcolor: 'action.hover' } } : {}), ...sx }}>
+      {children}
+    </Box>
+  );
+}
+
+/** "Marina Office 5 · Online Meeting 1 · Project Visit 0" — how a lane's visits were held. */
+function ModeLine({ t, dense, onPick }: { t?: ModeTally; dense?: boolean; onPick?: (mode: keyof ModeTally, label: string) => void }) {
   if (!t) return null;
   return (
     <Stack direction="row" gap={dense ? 1 : 1.5} flexWrap="wrap" justifyContent="center" sx={{ mt: dense ? 1 : 1.5 }}>
       {MODE_ITEMS.map((m) => (
-        <Stack key={m.key} direction="row" alignItems="center" gap={0.6}>
-          <Box sx={{ width: 8, height: 8, borderRadius: '2px', bgcolor: m.color, flex: 'none' }} />
-          <Typography sx={{ fontSize: dense ? 10.5 : 11, color: 'text.secondary' }}>{m.label}</Typography>
-          <Typography sx={{ fontSize: dense ? 10.5 : 11, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace' }}>{t[m.key]}</Typography>
-        </Stack>
+        <Pick key={m.key} n={t[m.key]} onPick={onPick ? () => onPick(m.key, m.label) : undefined}>
+          <Stack direction="row" alignItems="center" gap={0.6}>
+            <Box sx={{ width: 8, height: 8, borderRadius: '2px', bgcolor: m.color, flex: 'none' }} />
+            <Typography sx={{ fontSize: dense ? 10.5 : 11, color: 'text.secondary' }}>{m.label}</Typography>
+            <Typography sx={{ fontSize: dense ? 10.5 : 11, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace' }}>{t[m.key]}</Typography>
+          </Stack>
+        </Pick>
       ))}
     </Stack>
   );
 }
 
 /** "New 3 · Existing 1" (+ how many were not answered — never guessed). */
-function KindLine({ label, k }: { label: string; k?: KindTally }) {
+function KindLine({ label, k, onPick }: { label: string; k?: KindTally; onPick?: (kind: keyof KindTally, label: string) => void }) {
   if (!k) return null;
+  const pick = (kind: keyof KindTally, l: string) => (onPick ? () => onPick(kind, l) : undefined);
   return (
-    <Typography sx={{ fontSize: 11, mt: 0.75 }}>
+    <Typography component="div" sx={{ fontSize: 11, mt: 0.75 }}>
       <Box component="span" sx={{ color: 'text.secondary' }}>{label}: </Box>
-      <Box component="span" sx={{ fontWeight: 700 }}>New {k.new}</Box>
+      <Pick n={k.new} onPick={pick('new', 'New')} sx={{ fontWeight: 700 }}>New {k.new}</Pick>
       {' · '}
-      <Box component="span" sx={{ fontWeight: 700 }}>Existing {k.existing}</Box>
-      {k.blank > 0 && <Box component="span" sx={{ color: 'text.disabled' }}> · not recorded {k.blank}</Box>}
+      <Pick n={k.existing} onPick={pick('existing', 'Existing')} sx={{ fontWeight: 700 }}>Existing {k.existing}</Pick>
+      {k.blank > 0 && <Pick n={k.blank} onPick={pick('blank', 'Not recorded')} sx={{ color: 'text.disabled' }}> · not recorded {k.blank}</Pick>}
     </Typography>
   );
 }
@@ -253,8 +289,10 @@ function CountPill({ children, tone = 'gray' }: { children: React.ReactNode; ton
 
 /** KPI card — dark (hero), gold (highlight) or plain outlined. */
 /** Donut via conic-gradient + legend with value + pct. */
-function Donut({ size = 104, segments, center, label, tight = false }: {
-  size?: number; segments: { color: string; value: number; name: string; pct?: string }[]; center: React.ReactNode; label: string; tight?: boolean;
+function Donut({ size = 104, segments, center, label, tight = false, onPick }: {
+  size?: number; segments: { color: string; value: number; name: string; pct?: string; tag?: string }[]; center: React.ReactNode; label: string; tight?: boolean;
+  /** Open the records behind a slice — called with the slice's tag. */
+  onPick?: (tag: string, name: string) => void;
 }) {
   const t = useTheme();
   const total = segments.reduce((s, x) => s + x.value, 0) || 1;
@@ -270,13 +308,15 @@ function Donut({ size = 104, segments, center, label, tight = false }: {
       </Box>
       <Box sx={{ flex: 1, display: 'grid', gap: 1.1 }}>
         {segments.map((s) => (
-          <Stack key={s.name} direction="row" alignItems="center" gap={1.1} sx={{ fontSize: 11.5 }}>
-            <Box sx={{ width: 10, height: 10, borderRadius: '3px', bgcolor: s.color, flex: 'none' }} />
-            <Typography sx={{ flex: tight ? 'none' : 1, fontSize: 11.5 }}>{s.name}</Typography>
-            <Typography sx={{ fontSize: 11.5, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace' }}>{s.value}</Typography>
-            <Typography sx={{ fontSize: 10.5, color: 'text.disabled', width: tight ? 'auto' : 44, textAlign: tight ? 'left' : 'right', fontFamily: 'ui-monospace,Menlo,monospace', flex: 'none' }}>{s.pct ?? '—'}</Typography>
-            {tight && <Box sx={{ flex: 1 }} />}
-          </Stack>
+          <Pick key={s.name} n={s.value} onPick={onPick && s.tag ? () => onPick(s.tag!, s.name) : undefined}>
+            <Stack direction="row" alignItems="center" gap={1.1} sx={{ fontSize: 11.5 }}>
+              <Box sx={{ width: 10, height: 10, borderRadius: '3px', bgcolor: s.color, flex: 'none' }} />
+              <Typography sx={{ flex: tight ? 'none' : 1, fontSize: 11.5 }}>{s.name}</Typography>
+              <Typography sx={{ fontSize: 11.5, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace' }}>{s.value}</Typography>
+              <Typography sx={{ fontSize: 10.5, color: 'text.disabled', width: tight ? 'auto' : 44, textAlign: tight ? 'left' : 'right', fontFamily: 'ui-monospace,Menlo,monospace', flex: 'none' }}>{s.pct ?? '—'}</Typography>
+              {tight && <Box sx={{ flex: 1 }} />}
+            </Stack>
+          </Pick>
         ))}
       </Box>
     </Stack>
@@ -377,6 +417,137 @@ function DetailTable({ head, rows, cols, minWidth = 460 }: { head: React.ReactNo
         </Box>
       </Box>
     </Card>
+  );
+}
+
+/** One deal in the Holding / Reservation column, as the server sends it (deals/holding-bucket.rules.ts). */
+type HoldingRowT = {
+  id: string; bookingNo: string | null; side: 'holding' | 'reservation' | 'unsorted'; status: string;
+  agencyId: string | null; agency: string; agent: string; customer: string; leadId: string | null;
+  project: string; room: string; roomType: string; value: number; units: number;
+  sale: string; closer: string; since: string | null; source: 'agency' | 'walkin' | 'online' | 'call';
+  kind?: 'new' | 'existing'; link: string;
+};
+type HoldingFilter ={ side?: 'holding' | 'reservation'; source?: HoldingRowT['source']; kind?: 'new' | 'existing'; label: string } | null;
+
+/**
+ * Holding / Reservation — detail (owner, 2026-11-26): sales person, closer, room type, the date and
+ * time it went on hold, and the agency's agent, with the agency name opening the agency profile and
+ * each row able to open the deal or raise a task on the agency or the customer.
+ *
+ * It lists EVERY deal in the bucket (it used to stop at 16), so it is also the drill-down for the
+ * figures in the card above it: clicking "3 Holding" or "Agency 5" filters this table to them.
+ */
+function HoldingTable({ rows, total, filter, onClear }: { rows: HoldingRowT[]; total: number; filter: HoldingFilter; onClear: () => void }) {
+  const navigate = useNavigate();
+  const t = useTheme();
+  const [sel, setSel] = useState<HoldingRowT | null>(null);
+  const shown = rows.filter((r) => !filter
+    || ((!filter.side || (filter.side === 'holding' ? r.side !== 'reservation' : r.side === 'reservation'))
+      && (!filter.source || r.source === filter.source)
+      && (!filter.kind || r.kind === filter.kind)));
+  const cols = ['Status', 'Agency', 'Agent', 'Customer', 'Project', 'Room', 'Type', 'Sales', 'Closer', 'On hold since', 'Value'];
+  const tpl = '.9fr 1.4fr 1fr 1.3fr 1.1fr .6fr .8fr .9fr .9fr 1.15fr .8fr';
+  return (
+    <Card sx={{ p: 0 }}>
+      <Box sx={{ px: 2.25, pt: 1.75, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Box sx={{ flex: 1, minWidth: 200 }}>
+          <Typography sx={{ fontSize: 13, fontWeight: 700 }}>Holding / Reservation — detail</Typography>
+          <Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.4 }}>Deals in the bucket now, largest value first · click a row to open the deal or add a task</Typography>
+        </Box>
+        {filter && (
+          <Box component="span" onClick={onClear} role="button" tabIndex={0}
+            sx={{ fontSize: 11, fontWeight: 700, color: 'primary.main', bgcolor: alpha(t.palette.primary.main, 0.1), borderRadius: 999, px: 1.25, py: 0.4, cursor: 'pointer' }}>
+            {filter.label} · {shown.length} ✕
+          </Box>
+        )}
+        <CountPill>{total} total</CountPill>
+      </Box>
+      {shown.length === 0 ? (
+        <Typography sx={{ fontSize: 12, color: 'text.secondary', p: 2.25 }}>No deal is on hold{filter ? ' under this filter' : ''}.</Typography>
+      ) : (
+        <Box sx={{ overflowX: 'auto' }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: tpl, minWidth: 1180 }}>
+            {cols.map((c, i) => (
+              <Box key={c} sx={{ bgcolor: 'primary.main', color: '#fff', fontSize: 10.5, fontWeight: 700, px: 1.25, py: 1.1, textAlign: i === cols.length - 1 ? 'right' : 'left' }}>{c}</Box>
+            ))}
+            {shown.map((r, ri) => {
+              const bg = ri % 2 ? alpha(t.palette.text.primary, 0.02) : undefined;
+              const cell = { fontSize: 11.5, px: 1.25, py: 1.1, borderBottom: '1px solid', borderColor: 'divider', bgcolor: bg, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', cursor: 'pointer' } as const;
+              const open = () => setSel(r);
+              return [
+                <Box key={`${r.id}-s`} sx={cell} onClick={open}>{r.status}</Box>,
+                <Box key={`${r.id}-a`} sx={cell} onClick={open} title={r.agency}>
+                  {r.agencyId
+                    ? <Box component="span" role="link" tabIndex={0} onClick={(e) => { e.stopPropagation(); navigate(`/agencies/${r.agencyId}`); }}
+                        sx={{ color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}>{r.agency}</Box>
+                    : r.agency}
+                </Box>,
+                <Box key={`${r.id}-g`} sx={cell} onClick={open} title={r.agent}>{r.agent}</Box>,
+                <Box key={`${r.id}-c`} sx={cell} onClick={open} title={r.customer}>{r.customer}</Box>,
+                <Box key={`${r.id}-p`} sx={cell} onClick={open} title={r.project}>{r.project}</Box>,
+                <Box key={`${r.id}-r`} sx={cell} onClick={open}>{r.room}</Box>,
+                <Box key={`${r.id}-t`} sx={cell} onClick={open}>{r.roomType}</Box>,
+                <Box key={`${r.id}-sa`} sx={cell} onClick={open} title={r.sale}>{r.sale}</Box>,
+                <Box key={`${r.id}-cl`} sx={cell} onClick={open} title={r.closer}>{r.closer}</Box>,
+                <Box key={`${r.id}-d`} sx={cell} onClick={open}>{r.since ? formatDateTime(r.since) : '—'}</Box>,
+                <Box key={`${r.id}-v`} sx={{ ...cell, textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 600 }} onClick={open}>{formatMoneyShort(r.value)}</Box>,
+              ];
+            })}
+          </Box>
+        </Box>
+      )}
+      {sel && (
+        <Dialog open onClose={() => setSel(null)} maxWidth="sm" fullWidth>
+          <DialogTitle sx={{ pr: 6 }}>
+            <Typography sx={{ fontWeight: 700, fontSize: 16 }}>{sel.customer}</Typography>
+            <Typography variant="caption" color="text.secondary">{sel.status}{sel.bookingNo ? ` · ${sel.bookingNo}` : ''}</Typography>
+            <Tooltip title="Close"><IconButton onClick={() => setSel(null)} aria-label="Close" sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton></Tooltip>
+          </DialogTitle>
+          <DialogContent dividers>
+            <SummaryRow label="Agency" value={sel.agency} />
+            <SummaryRow label="Agent" value={sel.agent} />
+            <SummaryRow label="Project / Room" value={`${sel.project} · ${sel.room}`} />
+            <SummaryRow label="Room type" value={sel.roomType} />
+            <SummaryRow label="Sales" value={sel.sale} />
+            <SummaryRow label="Closer" value={sel.closer} />
+            <SummaryRow label="On hold since" value={sel.since ? formatDateTime(sel.since) : undefined} />
+            <SummaryRow label="Value" value={formatMoneyShort(sel.value)} />
+            <Box sx={{ mt: 1.5 }}>
+              <RecordActions r={{
+                link: sel.link, openLabel: 'Open deal', dealId: sel.id,
+                agencyId: sel.agencyId, agencyName: sel.agency !== '—' ? sel.agency : null,
+                leadId: sel.leadId, customerName: sel.customer !== '—' ? sel.customer : null,
+              }} />
+            </Box>
+          </DialogContent>
+        </Dialog>
+      )}
+    </Card>
+  );
+}
+
+/** The online customers behind one bar of Online Lead Stage. */
+function LeadListModal({ title, leads, onClose }: { title: string; leads: { id: string; name: string; agency: string | null }[]; onClose: () => void }) {
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ pr: 6 }}>
+        <Typography sx={{ fontWeight: 700, fontSize: 16 }}>Online leads · {title}</Typography>
+        <Typography variant="caption" color="text.secondary">{leads.length} customer{leads.length === 1 ? '' : 's'} at this stage now</Typography>
+        <Tooltip title="Close"><IconButton onClick={onClose} aria-label="Close" sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton></Tooltip>
+      </DialogTitle>
+      <DialogContent dividers>
+        {leads.map((l) => (
+          <Box key={l.id} sx={{ py: 1, borderTop: '1px solid', borderColor: 'divider' }}>
+            <Typography variant="body2" fontWeight={700}>{l.name}</Typography>
+            {l.agency && <Typography variant="caption" color="text.secondary">{l.agency}</Typography>}
+            <Box sx={{ mt: 0.75 }}>
+              <RecordActions r={{ link: `/customers/${l.id}`, openLabel: 'Open customer', leadId: l.id, customerName: l.name }} />
+            </Box>
+          </Box>
+        ))}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -488,7 +659,7 @@ type Crm360Data = {
   roomStatus: { hrTotal: number; hrHolding: number; hrReservation: number; hrValue: number;
     hrSource: { agency: number; walkin: number; online: number; call: number };
     hrKind: { new: number; existing: number };
-    hrRows: { agency: string; customer: string; project: string; room: string; value: number; status: string }[];
+    hrRows: HoldingRowT[];
     holdingTotal: number; holdingAgency: number; holdingDirect: number; reservationCount: number; reservationValue: number; opportunities: number; pipelineValue: number; rentalPipelineValue?: number; rentalOpportunities?: number; holdingSplit?: { agency: { new: number; existing: number }; direct: { new: number; existing: number } }; reservationSplit?: { kind: { new: number; existing: number }; source: { agency: number; walkin: number; online: number } }; holdingRows: Row5[]; reservationRows: Row5[] };
   demand: { categories: string[]; projects: { name: string; total: number; bars: number[] }[] } | null;
   discussion: [string, number][] | null;
@@ -524,6 +695,10 @@ type Crm360Data = {
   newAgencyBranch: {
     picPurpose: { pic: string; agency: string; purpose: string; count: number; visits: PicVisitRef[] }[];
   } | null;
+  /** The visits behind every figure (2026-11-26). Absent from an older server: the figures just stay plain. */
+  drill?: DrillPayload;
+  /** The online customers behind Online Lead Stage, each with the bucket it was counted in. */
+  onlineLeads?: { id: string; name: string; bucket: string; agency: string | null }[];
 };
 
 export default function Crm360FlowPage() {
@@ -551,6 +726,8 @@ export default function Crm360FlowPage() {
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [picModal, setPicModal] = useState<{ pic: string; purpose: string; visits: PicVisitRef[] } | null>(null);
+  const [leadModal, setLeadModal] = useState<{ title: string; leads: { id: string; name: string; agency: string | null }[] } | null>(null);
+  const [hrFilter, setHrFilter] = useState<HoldingFilter>(null);
   useEffect(() => {
     const params: Record<string, string> = {};
     if (dateFrom) params.dateFrom = dateFrom;
@@ -640,10 +817,11 @@ export default function Crm360FlowPage() {
     { k: 'Reservations', v: String(K?.reservations ?? 0), m: moneyB(data?.roomStatus.reservationValue ?? 0) },
   ];
   const ols = data?.onlineLeadStage;
+  // `key` is the bucket the server counted each lead in, so a bar opens exactly its own leads
   const stages = [
-    { n: 'Open', v: ols?.open ?? 0, c: h.blue }, { n: '1st', v: ols?.followUp1 ?? 0, c: h.gold }, { n: '2nd', v: ols?.followUp2 ?? 0, c: h.green },
-    { n: '3rd', v: ols?.followUp3 ?? 0, c: h.blueDark }, { n: 'Holding', v: ols?.holding ?? 0, c: h.purple }, { n: 'Reservation', v: ols?.reservation ?? 0, c: h.green },
-    { n: 'Missed', v: ols?.missed ?? 0, c: h.sky }, { n: 'Closed Deal', v: ols?.closedDeals ?? 0, c: h.red }, { n: 'Cancelled', v: ols?.cancelled ?? 0, c: h.slate },
+    { n: 'Open', key: 'open', v: ols?.open ?? 0, c: h.blue }, { n: '1st', key: 'followUp1', v: ols?.followUp1 ?? 0, c: h.gold }, { n: '2nd', key: 'followUp2', v: ols?.followUp2 ?? 0, c: h.green },
+    { n: '3rd', key: 'followUp3', v: ols?.followUp3 ?? 0, c: h.blueDark }, { n: 'Holding', key: 'holding', v: ols?.holding ?? 0, c: h.purple }, { n: 'Reservation', key: 'reservation', v: ols?.reservation ?? 0, c: h.green },
+    { n: 'Missed', key: 'missed', v: ols?.missed ?? 0, c: h.sky }, { n: 'Closed Deal', key: 'closedDeals', v: ols?.closedDeals ?? 0, c: h.red }, { n: 'Cancelled', key: 'cancelled', v: ols?.cancelled ?? 0, c: h.slate },
   ];
   const stageMax = Math.max(1, ...stages.map((s) => s.v));
   // Hero split — sourced from the Visit-Type sub-totals so it always reconciles with the branch donuts,
@@ -693,8 +871,32 @@ export default function Crm360FlowPage() {
   const hrSource = data?.roomStatus.hrSource ?? { agency: 0, walkin: 0, online: 0, call: 0 };
   const hrKind = data?.roomStatus.hrKind ?? { new: 0, existing: 0 };
   const hrSrcTotal = Math.max(1, hrSource.agency + hrSource.walkin + hrSource.online + hrSource.call);
-  const hrRows = (data?.roomStatus.hrRows ?? []).map((r) => [r.status, r.agency, r.customer, r.project, r.room, moneyScreen(r.value)]);
-  const agencyVisitsRows = (data?.agencyVisits ?? []).map((a) => [a.name, <Box component="span" sx={{ color: 'primary.main' }} key="w">{a.withCustomer}</Box>, <Box component="span" sx={{ color: 'warning.main' }} key="o">{a.withoutCustomer}</Box>]);
+  const hrRows = data?.roomStatus.hrRows ?? [];
+
+  // ── the records behind a number (owner, 2026-11-26) ──────────────────────────────────────────
+  // Every figure on this page that counts office visits opens the visits the SERVER counted in it —
+  // `data.drill` is tagged at the line that does the counting (api/src/crm360/drill.rules.ts), so
+  // the list and the number come from one statement and cannot disagree.
+  const drillOf = (tag: string): PicVisitRef[] => {
+    const d = data?.drill;
+    if (!d) return [];
+    return (d.tags[tag] ?? []).map((i) => d.visits[i]).filter(Boolean);
+  };
+  const openTag = (tag: string, title: string, sub: string) => {
+    const visits = drillOf(tag);
+    if (visits.length) setPicModal({ pic: title, purpose: sub, visits });
+  };
+  // a picker only when the server sent the tags; an older response leaves the figures as plain text
+  const tagPick = (tag: string, title: string, sub: string) => (data?.drill ? () => openTag(tag, title, sub) : undefined);
+  const focusHolding = (f: HoldingFilter) => {
+    setHrFilter(f);
+    document.getElementById('crm360-holding-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const agencyVisitsRows = (data?.agencyVisits ?? []).map((a) => [
+    <Pick key="n" n={a.withCustomer + a.withoutCustomer} onPick={tagPick(`agencyName:${a.name}`, a.name, 'All visits')}>{a.name}</Pick>,
+    <Pick key="w" n={a.withCustomer} onPick={tagPick(`agencyName:${a.name}:with`, a.name, 'Came with a customer')} sx={{ color: 'primary.main' }}>{a.withCustomer}</Pick>,
+    <Pick key="o" n={a.withoutCustomer} onPick={tagPick(`agencyName:${a.name}:without`, a.name, 'Came without a customer')} sx={{ color: 'warning.main' }}>{a.withoutCustomer}</Pick>,
+  ]);
   // Demand legend — the NAMES come from the server, which is also what indexes the bars, so the two
   // cannot drift apart. They used to be two separate lists that happened to be in the same order.
   // The palette is a frontend choice and is read modulo its length: a category the server adds gets
@@ -818,7 +1020,9 @@ export default function Crm360FlowPage() {
           <Stack direction="row" gap={1.1} flexWrap="wrap">
             {discussion.length === 0 && <Typography sx={{ fontSize: 12, color: 'text.disabled' }}>No purpose data in this period.</Typography>}
             {discussion.map(([name, n], i) => (
-              <Stack key={name} direction="row" alignItems="baseline" gap={1} sx={{ bgcolor: i === 0 ? alpha(h.gold, 0.12) : 'transparent', border: '1px solid', borderColor: i === 0 ? alpha(h.gold, 0.5) : 'divider', borderRadius: 999, px: 1.75, py: 0.85 }}>
+              <Stack key={name} direction="row" alignItems="baseline" gap={1}
+                onClick={tagPick(`purpose:${name}`, 'Purpose of Visit', String(name))}
+                sx={{ bgcolor: i === 0 ? alpha(h.gold, 0.12) : 'transparent', border: '1px solid', borderColor: i === 0 ? alpha(h.gold, 0.5) : 'divider', borderRadius: 999, px: 1.75, py: 0.85, ...(data?.drill ? { cursor: 'pointer', '&:hover': { borderColor: 'warning.main', boxShadow: 1 } } : {}) }}>
                 <Typography sx={{ fontSize: 12 }}>{name}</Typography>
                 <Typography sx={{ fontSize: 12, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace', color: 'warning.dark' }}>{n}</Typography>
               </Stack>
@@ -850,12 +1054,17 @@ export default function Crm360FlowPage() {
             {/* total visitor hero */}
             <Box sx={{ maxWidth: 440, mx: 'auto', bgcolor: 'background.paper', color: 'text.primary', border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 2.25 }}>
               <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.16em', color: 'text.secondary', textAlign: 'center' }}>TOTAL VISITORS</Typography>
-              <Typography sx={{ fontSize: 44, fontWeight: 700, textAlign: 'center', lineHeight: 1.05, mt: 0.5 }}>{heroTotal}</Typography>
+              <Box sx={{ textAlign: 'center' }}>
+                <Pick n={heroTotal} onPick={tagPick('all', 'Total visitors', periodShort)}>
+                  <Typography component="span" sx={{ fontSize: 44, fontWeight: 700, lineHeight: 1.05, mt: 0.5, display: 'inline-block' }}>{heroTotal}</Typography>
+                </Pick>
+              </Box>
               <Typography sx={{ fontSize: 11, color: h.green, textAlign: 'center' }}>visitors · {periodShort}</Typography>
               <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5, mt: 1.75 }}>
-                {[['● REGISTERED AGENCY', heroAgency, h.blue], ['● DIRECT CUSTOMER', heroCustomer, h.gold]].map(([lab, val, col]) => (
-                  <Box key={lab as string} sx={{ bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider', borderRadius: 1.25, p: 1.5, textAlign: 'center' }}>
-                    <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.1em', color: col as string }}>{lab}</Typography>
+                {([['● REGISTERED AGENCY', heroAgency, h.blue, 'agency', 'Registered agency'], ['● DIRECT CUSTOMER', heroCustomer, h.gold, 'direct', 'Direct customer']] as const).map(([lab, val, col, tag, title]) => (
+                  <Box key={lab} onClick={tagPick(tag, title, periodShort)}
+                    sx={{ bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider', borderRadius: 1.25, p: 1.5, textAlign: 'center', ...(data?.drill && val > 0 ? { cursor: 'pointer', '&:hover': { borderColor: col } } : {}) }}>
+                    <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.1em', color: col }}>{lab}</Typography>
                     <Typography sx={{ fontSize: 26, fontWeight: 700, mt: 0.5 }}>{val}</Typography>
                   </Box>
                 ))}
@@ -864,7 +1073,7 @@ export default function Crm360FlowPage() {
               <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.12em', color: 'text.secondary', textAlign: 'center', mt: 1.75 }}>
                 BY MEETING TYPE{mm?.filter ? ' · FILTERED' : ''}
               </Typography>
-              <ModeLine t={mm?.all} dense />
+              <ModeLine t={mm?.all} dense onPick={data?.drill ? (m, l) => openTag(`mode:all:${m}`, 'Meeting type', l) : undefined} />
             </Box>
 
             {/* two branches — sized to content (no forced equal-height stretch), divider spans the row */}
@@ -874,11 +1083,11 @@ export default function Crm360FlowPage() {
                 <Typography sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11, letterSpacing: '.12em', color: 'primary.main', textAlign: 'center', fontWeight: 700, mb: 1.25 }}>AGENCY BRANCH</Typography>
                 {/* overview: all agency visits split with / without appointment */}
                 <Card title="W &amp; W/O Appointment" sx={{ height: 'auto' }}>
-                  <Donut tight center={String(abApptTotal)} label="AGENCY" segments={[
-                    { name: 'W Appt.', value: abApptWith, pct: pct(abApptWith, abApptTotal || 1), color: h.green },
-                    { name: 'W/O Appt.', value: abApptWithout, pct: pct(abApptWithout, abApptTotal || 1), color: h.blue },
+                  <Donut tight center={String(abApptTotal)} label="AGENCY" onPick={(tag, name) => openTag(tag, 'Agency visits', name)} segments={[
+                    { name: 'W Appt.', value: abApptWith, pct: pct(abApptWith, abApptTotal || 1), color: h.green, tag: 'ab:with' },
+                    { name: 'W/O Appt.', value: abApptWithout, pct: pct(abApptWithout, abApptTotal || 1), color: h.blue, tag: 'ab:without' },
                   ]} />
-                  <ModeLine t={mm?.agency} dense />
+                  <ModeLine t={mm?.agency} dense onPick={data?.drill ? (m, l) => openTag(`mode:agency:${m}`, 'Agency visits', l) : undefined} />
                 </Card>
                 {/* Two lanes stacked: With Appointment · Without Appointment — each = bring/not donut + PIC·Purpose */}
                 {AGENCY_LANES.map((lane) => {
@@ -888,15 +1097,18 @@ export default function Crm360FlowPage() {
                   return (
                     <Card key={lane.key} sx={{ mt: 2.5, height: 'auto' }}>
                       <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>{lane.label}</Typography>
-                      <Donut tight size={92} center={String(brTotal)} label="TOTAL" segments={[
-                        { name: 'Bring Customer', value: br.yes, pct: pct(br.yes, brTotal || 1), color: h.blue },
-                        { name: 'Not Bring Customer', value: br.no, pct: pct(br.no, brTotal || 1), color: h.gold },
+                      <Donut tight size={92} center={String(brTotal)} label="TOTAL" onPick={(tag, name) => openTag(tag, `Agency · ${lane.label}`, name)} segments={[
+                        { name: 'Bring Customer', value: br.yes, pct: pct(br.yes, brTotal || 1), color: h.blue, tag: `ab:${lane.key}:brought:yes` },
+                        { name: 'Not Bring Customer', value: br.no, pct: pct(br.no, brTotal || 1), color: h.gold, tag: `ab:${lane.key}:brought:no` },
                       ]} />
                       {br.blank > 0 && (
-                        <Typography sx={{ fontSize: 10.5, color: 'text.disabled', mt: 1 }}>Not recorded: {br.blank} <Box component="span" sx={{ opacity: 0.7 }}>(bring-customer answer not yet filled)</Box></Typography>
+                        <Pick n={br.blank} onPick={tagPick(`ab:${lane.key}:brought:blank`, `Agency · ${lane.label}`, 'Bring-customer not recorded')}>
+                          <Typography component="span" sx={{ fontSize: 10.5, color: 'text.disabled', mt: 1, display: 'inline-block' }}>Not recorded: {br.blank} <Box component="span" sx={{ opacity: 0.7 }}>(bring-customer answer not yet filled)</Box></Typography>
+                        </Pick>
                       )}
                       {/* the customer the agency brought — new or existing */}
-                      <KindLine label="Customer brought" k={ab?.broughtKind?.[lane.key]} />
+                      <KindLine label="Customer brought" k={ab?.broughtKind?.[lane.key]}
+                        onPick={data?.drill ? (k, l) => openTag(`ab:${lane.key}:kind:${k}`, `Agency · ${lane.label}`, `Customer brought · ${l}`) : undefined} />
                       <Typography sx={{ fontSize: 10, letterSpacing: '.1em', color: 'text.disabled', fontWeight: 700, mt: 2, mb: 0.5 }}>PIC · PURPOSE</Typography>
                       {rows.length === 0 ? (
                         <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>No agency visits {periodShort}.</Typography>
@@ -933,12 +1145,13 @@ export default function Crm360FlowPage() {
                 {/* Overview — Online · Call · Walk-in (laid out like the Agency "W & W/O Appointment" card) */}
                 <Card sx={{ height: 'auto' }}>
                   <Typography sx={{ fontSize: 13, fontWeight: 700, textAlign: 'center' }}>Direct Customers</Typography>
-                  <Donut tight center={String(vfCustTotal)} label="CUSTOMER" segments={[
-                    { name: 'Online', value: vf.customers.online, pct: pct(vf.customers.online, vfCustTotal || 1), color: h.blue },
-                    { name: 'Call', value: vfCall, pct: pct(vfCall, vfCustTotal || 1), color: h.purple },
-                    { name: 'Walk-in', value: vf.customers.walkin, pct: pct(vf.customers.walkin, vfCustTotal || 1), color: h.green },
+                  <Donut tight center={String(vfCustTotal)} label="CUSTOMER" onPick={(tag, name) => openTag(tag, 'Direct customers', name)} segments={[
+                    { name: 'Online', value: vf.customers.online, pct: pct(vf.customers.online, vfCustTotal || 1), color: h.blue, tag: 'direct:online' },
+                    { name: 'Call', value: vfCall, pct: pct(vfCall, vfCustTotal || 1), color: h.purple, tag: 'direct:call' },
+                    { name: 'Walk-in', value: vf.customers.walkin, pct: pct(vf.customers.walkin, vfCustTotal || 1), color: h.green, tag: 'direct:walkin' },
                   ]} />
-                  <ModeLine t={mm ? { marina_office: mm.online.marina_office + mm.call.marina_office + mm.walkin.marina_office, online_meeting: mm.online.online_meeting + mm.call.online_meeting + mm.walkin.online_meeting, project_visit: mm.online.project_visit + mm.call.project_visit + mm.walkin.project_visit } : undefined} dense />
+                  <ModeLine t={mm ? { marina_office: mm.online.marina_office + mm.call.marina_office + mm.walkin.marina_office, online_meeting: mm.online.online_meeting + mm.call.online_meeting + mm.walkin.online_meeting, project_visit: mm.online.project_visit + mm.call.project_visit + mm.walkin.project_visit } : undefined} dense
+                    onPick={data?.drill ? (m, l) => openTag(`mode:direct:${m}`, 'Direct customers', l) : undefined} />
                 </Card>
                 {/* Online and Call lanes — each: With / Without Appointment, New / Existing, then PIC · Purpose */}
                 {DIRECT_LANES.map((lane) => {
@@ -947,13 +1160,15 @@ export default function Crm360FlowPage() {
                   return (
                     <Card key={lane.key} sx={{ mt: 2.5, height: 'auto' }}>
                       <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>{lane.label}</Typography>
-                      <Donut tight size={92} center={String(tot)} label="TOTAL" segments={[
-                        { name: 'W Appt.', value: d.appt.with, pct: pct(d.appt.with, tot || 1), color: h.green },
-                        { name: 'W/O Appt.', value: d.appt.without, pct: pct(d.appt.without, tot || 1), color: lane.color },
+                      <Donut tight size={92} center={String(tot)} label="TOTAL" onPick={(tag, name) => openTag(tag, lane.label, name)} segments={[
+                        { name: 'W Appt.', value: d.appt.with, pct: pct(d.appt.with, tot || 1), color: h.green, tag: `direct:${lane.key}:with` },
+                        { name: 'W/O Appt.', value: d.appt.without, pct: pct(d.appt.without, tot || 1), color: lane.color, tag: `direct:${lane.key}:without` },
                       ]} />
-                      <KindLine label="With appointment" k={d.kind.with} />
-                      <KindLine label="Without appointment" k={d.kind.without} />
-                      <ModeLine t={mm?.[lane.key]} dense />
+                      <KindLine label="With appointment" k={d.kind.with}
+                        onPick={data?.drill ? (k, l) => openTag(`direct:${lane.key}:with:kind:${k}`, lane.label, `With appointment · ${l}`) : undefined} />
+                      <KindLine label="Without appointment" k={d.kind.without}
+                        onPick={data?.drill ? (k, l) => openTag(`direct:${lane.key}:without:kind:${k}`, lane.label, `Without appointment · ${l}`) : undefined} />
+                      <ModeLine t={mm?.[lane.key]} dense onPick={data?.drill ? (m, l) => openTag(`mode:${lane.key}:${m}`, lane.label, l) : undefined} />
                       {lane.key === 'online' && (
                         <Box sx={{ mt: 2 }}>
                           <Typography sx={{ fontSize: 10, letterSpacing: '.1em', color: 'text.disabled', fontWeight: 700, mb: 0.5 }}>ONLINE CHANNELS · {channels.total}</Typography>
@@ -963,7 +1178,8 @@ export default function Crm360FlowPage() {
                             <Box sx={{ overflowX: 'auto' }}>
                               <Stack direction="row" alignItems="flex-end" justifyContent="center" gap={1.25} sx={{ minWidth: 'min-content', px: 1 }}>
                                 {channels.items.map((c) => (
-                                  <Stack key={c.key} alignItems="center" sx={{ width: 40, flex: 'none' }}>
+                                  <Stack key={c.key} alignItems="center" onClick={tagPick(`channel:${c.key}`, 'Online channel', c.label)}
+                                    sx={{ width: 40, flex: 'none', ...(data?.drill && c.count > 0 ? { cursor: 'pointer', borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } } : {}) }}>
                                     <Typography sx={{ fontSize: 11, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace', mb: 0.4 }}>{c.count}</Typography>
                                     <Box sx={{ width: 22, height: 90, display: 'flex', alignItems: 'flex-end' }}>
                                       <Box sx={{ width: '100%', height: `${Math.max(6, (c.count / channelMax) * 100)}%`, bgcolor: channelColor(c.key), borderRadius: '3px 3px 0 0' }} />
@@ -985,11 +1201,17 @@ export default function Crm360FlowPage() {
                 {/* Walk-in — no appointment by definition, so New / Old only */}
                 <Card sx={{ mt: 2.5, height: 'auto' }}>
                   <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>Walk-in <Box component="span" sx={{ fontWeight: 400, color: 'text.disabled' }}>· without appointment</Box></Typography>
-                  <Donut tight size={92} center={String(vfWalkTotal)} label="WALK-IN" segments={[{ name: 'Old Customer', value: vf.walkinKind.old, pct: pct(vf.walkinKind.old, vfWalkTotal || 1), color: h.blue }, { name: 'New Customer', value: vf.walkinKind.new, pct: pct(vf.walkinKind.new, vfWalkTotal || 1), color: h.gold }]} />
+                  <Donut tight size={92} center={String(vfWalkTotal)} label="WALK-IN" onPick={(tag, name) => openTag(tag, 'Walk-in', name)}
+                    segments={[
+                      { name: 'Old Customer', value: vf.walkinKind.old, pct: pct(vf.walkinKind.old, vfWalkTotal || 1), color: h.blue, tag: 'direct:walkin:kind:existing' },
+                      { name: 'New Customer', value: vf.walkinKind.new, pct: pct(vf.walkinKind.new, vfWalkTotal || 1), color: h.gold, tag: 'direct:walkin:kind:new' },
+                    ]} />
                   {(db?.walkin.kind.blank ?? 0) > 0 && (
-                    <Typography sx={{ fontSize: 10.5, color: 'text.disabled', mt: 1 }}>Not recorded: {db?.walkin.kind.blank}</Typography>
+                    <Pick n={db?.walkin.kind.blank ?? 0} onPick={tagPick('direct:walkin:kind:blank', 'Walk-in', 'New / Old not recorded')}>
+                      <Typography component="span" sx={{ fontSize: 10.5, color: 'text.disabled', mt: 1, display: 'inline-block' }}>Not recorded: {db?.walkin.kind.blank}</Typography>
+                    </Pick>
                   )}
-                  <ModeLine t={mm?.walkin} dense />
+                  <ModeLine t={mm?.walkin} dense onPick={data?.drill ? (m, l) => openTag(`mode:walkin:${m}`, 'Walk-in', l) : undefined} />
                   <Box sx={{ mt: 2 }}>
                     <CustomerPurposeTable title="Purpose and PIC" sub="walk-in customers" rows={data?.customerBranch?.picPurpose.walkin ?? []} period={periodShort} onRow={setPicModal} bare />
                   </Box>
@@ -1007,19 +1229,26 @@ export default function Crm360FlowPage() {
             split stays visible, because each deal still carries which of the two it is. */}
         <Card title="Holding / Reservation" right={<CountPill tone="blue">{hrValueB}</CountPill>}>
           <Stack direction="row" alignItems="baseline" gap={1.5} sx={{ mt: 0.5 }}>
-            <Typography sx={{ fontSize: 32, fontWeight: 700, lineHeight: 1 }}>{hrTotal}</Typography>
-            <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>in the bucket now · {hrValueB} value</Typography>
+            <Pick n={hrTotal} onPick={() => focusHolding(null)}>
+              <Typography component="span" sx={{ fontSize: 32, fontWeight: 700, lineHeight: 1 }}>{hrTotal}</Typography>
+            </Pick>
+            <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>deals in the bucket now · {hrValueB} value</Typography>
           </Stack>
           <Stack direction="row" gap={2} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
-            <Typography sx={{ fontSize: 11.5 }}><b>{hrHolding}</b> Holding</Typography>
-            <Typography sx={{ fontSize: 11.5 }}><b>{hrReservation}</b> Reservation</Typography>
-            <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>New {hrKind.new} · Existing {hrKind.existing}</Typography>
+            <Pick n={hrHolding} onPick={() => focusHolding({ side: 'holding', label: 'Holding' })}><Typography component="span" sx={{ fontSize: 11.5 }}><b>{hrHolding}</b> Holding</Typography></Pick>
+            <Pick n={hrReservation} onPick={() => focusHolding({ side: 'reservation', label: 'Reservation' })}><Typography component="span" sx={{ fontSize: 11.5 }}><b>{hrReservation}</b> Reservation</Typography></Pick>
+            <Typography component="div" sx={{ fontSize: 11.5, color: 'text.secondary' }}>
+              <Pick n={hrKind.new} onPick={() => focusHolding({ kind: 'new', label: 'New customers' })}>New {hrKind.new}</Pick>
+              {' · '}
+              <Pick n={hrKind.existing} onPick={() => focusHolding({ kind: 'existing', label: 'Existing customers' })}>Existing {hrKind.existing}</Pick>
+            </Typography>
           </Stack>
           <Box sx={{ display: 'grid', gap: 1.1, mt: 1.75 }}>
-            <SplitBar label="Agency" value={hrSource.agency} segs={[{ pct: pctI(hrSource.agency, hrSrcTotal), color: h.gold }]} />
-            <SplitBar label="Walk-in" value={hrSource.walkin} segs={[{ pct: pctI(hrSource.walkin, hrSrcTotal), color: h.green }]} />
-            <SplitBar label="Online" value={hrSource.online} segs={[{ pct: pctI(hrSource.online, hrSrcTotal), color: h.blue }]} />
-            <SplitBar label="Call" value={hrSource.call} segs={[{ pct: pctI(hrSource.call, hrSrcTotal), color: h.purple }]} />
+            {([['agency', 'Agency', h.gold], ['walkin', 'Walk-in', h.green], ['online', 'Online', h.blue], ['call', 'Call', h.purple]] as const).map(([key, label, color]) => (
+              <Pick key={key} n={hrSource[key]} onPick={() => focusHolding({ source: key, label: `Source: ${label}` })} sx={{ display: 'block' }}>
+                <SplitBar label={label} value={hrSource[key]} segs={[{ pct: pctI(hrSource[key], hrSrcTotal), color }]} />
+              </Pick>
+            ))}
           </Box>
         </Card>
 
@@ -1030,11 +1259,13 @@ export default function Crm360FlowPage() {
           </Stack>
           <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '8px 10px', mt: 1.75 }}>
             {stages.map((s) => (
-              <Stack key={s.n} direction="row" alignItems="center" gap={0.75}>
-                <Box sx={{ width: 9, height: 9, bgcolor: s.c, flex: 'none' }} />
-                <Typography sx={{ fontSize: 11 }}>{s.n}</Typography>
-                <Typography sx={{ fontSize: 10.5, color: 'text.secondary', fontFamily: 'ui-monospace,Menlo,monospace' }}>{s.v}</Typography>
-              </Stack>
+              <Pick key={s.n} n={s.v} onPick={data?.onlineLeads ? () => setLeadModal({ title: s.n, leads: (data.onlineLeads ?? []).filter((l) => l.bucket === s.key) }) : undefined}>
+                <Stack direction="row" alignItems="center" gap={0.75}>
+                  <Box sx={{ width: 9, height: 9, bgcolor: s.c, flex: 'none' }} />
+                  <Typography sx={{ fontSize: 11 }}>{s.n}</Typography>
+                  <Typography sx={{ fontSize: 10.5, color: 'text.secondary', fontFamily: 'ui-monospace,Menlo,monospace' }}>{s.v}</Typography>
+                </Stack>
+              </Pick>
             ))}
           </Box>
         </Card>
@@ -1058,11 +1289,9 @@ export default function Crm360FlowPage() {
       </Box>
 
       {/* One table, with the status on each row — the two lists were the same column on the board. */}
-      <DetailTable
-        head={<><Box sx={{ flex: 1 }}><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Holding / Reservation — detail</Typography><Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.4 }}>Units in the bucket now, largest value first{hrRows.length < hrTotal ? ` · showing ${hrRows.length} of ${hrTotal}` : ''}</Typography></Box><CountPill>{hrTotal} total</CountPill></>}
-        cols={[{ label: 'Status', w: '.7fr' }, { label: 'Agency Name', w: '1.2fr' }, { label: 'Customer', w: '1.2fr' }, { label: 'Project', w: '1.1fr' }, { label: 'Room', align: 'right', w: '.7fr' }, { label: 'Value', align: 'right', w: '.8fr' }]}
-        rows={hrRows}
-      />
+      <Box id="crm360-holding-table" sx={{ mt: 2.75, scrollMarginTop: 80 }}>
+        <HoldingTable rows={hrRows} total={hrTotal} filter={hrFilter} onClear={() => setHrFilter(null)} />
+      </Box>
 
       {/* ── 03 demand ── */}
       <SectionHead no="03" title="Demand — interested project vs. quota" color={h.green} />
@@ -1104,6 +1333,7 @@ export default function Crm360FlowPage() {
       {picModal && (
         <PicVisitModal pic={picModal.pic} purpose={picModal.purpose} period={periodShort} visits={picModal.visits} onClose={() => setPicModal(null)} />
       )}
+      {leadModal && <LeadListModal title={leadModal.title} leads={leadModal.leads} onClose={() => setLeadModal(null)} />}
     </Box>
   );
 }

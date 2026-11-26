@@ -31,6 +31,13 @@ export interface TaskOriginProps {
    * dialog looks the same either way; only the address changes.
    */
   dealId?: string;
+  /**
+   * An agency the task is about (CRM 360°, 2026-11-26: "assign a task on the agency"). `POST /tasks`
+   * already accepts it; the task then shows on the agency and opens from it.
+   */
+  agencyId?: string;
+  /** A customer with no lead record yet — kept as the task's customer name. */
+  customerName?: string;
   /** What the dialog says it is attaching the task to, e.g. the lead's name. */
   originLabel?: string;
 }
@@ -49,7 +56,7 @@ const PRIORITIES = ['low', 'medium', 'high'];
 
 export default function AddTaskDialog({
   open, onClose, onCreated, defaultTitle, originLabel,
-  customerLeadId, depositId, onboardingId, dealId,
+  customerLeadId, depositId, onboardingId, dealId, agencyId, customerName,
 }: Props) {
   const [title, setTitle] = useState(defaultTitle ?? '');
   const [assignedToId, setAssignedToId] = useState('');
@@ -80,7 +87,7 @@ export default function AddTaskDialog({
         dueDate: dueDate || undefined,
         priority,
         assignedToId: assignedToId || undefined,
-        ...(dealId ? {} : { customerLeadId, depositId, onboardingId }),
+        ...(dealId ? {} : { customerLeadId, depositId, onboardingId, agencyId, customerName }),
       });
       onCreated?.();
       onClose();
