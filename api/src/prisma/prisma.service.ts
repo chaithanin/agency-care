@@ -361,6 +361,41 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('Meta ad objects table ready');
   }
 
+  /**
+   * Lead Ads leads as they arrived (2026-11-26, Meta Ads Management Center phase 2). Additive only.
+   * To undo: DROP TABLE "meta_lead_events";
+   */
+  private async ensureMetaLeadEvents() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "meta_lead_events" (
+         "id" TEXT PRIMARY KEY,
+         "leadgen_id" TEXT NOT NULL,
+         "page_id" TEXT,
+         "form_id" TEXT,
+         "form_name" TEXT,
+         "campaign_id" TEXT,
+         "campaign_name" TEXT,
+         "ad_id" TEXT,
+         "ad_name" TEXT,
+         "platform" TEXT,
+         "organic" BOOLEAN NOT NULL DEFAULT false,
+         "lead_created_at" TIMESTAMPTZ,
+         "received_via" TEXT NOT NULL,
+         "outcome" TEXT NOT NULL,
+         "customer_lead_id" TEXT,
+         "candidates" TEXT[] NOT NULL DEFAULT '{}',
+         "answers" JSONB,
+         "error" TEXT,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`meta_lead_events table: ${(e as Error).message}`));
+    await this.$executeRawUnsafe(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "meta_lead_events_leadgen_id_key" ON "meta_lead_events"("leadgen_id")',
+    ).catch(() => undefined);
+    await this.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "meta_lead_events_lead_created_at_idx" ON "meta_lead_events"("lead_created_at")').catch(() => undefined);
+    await this.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "meta_lead_events_campaign_id_idx" ON "meta_lead_events"("campaign_id")').catch(() => undefined);
+    this.logger.log('Meta lead events table ready');
+  }
+
   private async ensureMetaAdInsights() {
     await this.$executeRawUnsafe(
       `CREATE TABLE IF NOT EXISTS "meta_ad_insights" (
@@ -405,6 +440,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureIntegrationConnections();
     await this.ensureMetaAssets();
     await this.ensureMetaAdObjects();
+    await this.ensureMetaLeadEvents();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
     // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม

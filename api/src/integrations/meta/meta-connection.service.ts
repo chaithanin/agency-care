@@ -280,6 +280,23 @@ export class MetaConnectionService {
     return { ok: true };
   }
 
+  /** The saved token, for the Lead Ads intake on this server. Never sent to a browser. */
+  async systemToken(): Promise<string | null> {
+    const row = await this.row();
+    return row && row.status !== 'disabled' ? this.tokenOf(row) : null;
+  }
+
+  /** One GET, with whichever token the caller holds (the system user's, or a Page's obtained by it). */
+  async read(token: string, path: string, params: Record<string, string> = {}) {
+    const r = await this.get(path, token, params);
+    return r.ok ? { ok: true as const, body: r.body ?? {} } : { ok: false as const, error: graphError(r.status, r.body) };
+  }
+
+  /** Every page of a list edge, with whichever token the caller holds. */
+  async readAll(token: string, path: string, params: Record<string, string>) {
+    return this.getAll(path, token, params);
+  }
+
   /**
    * What the Marketing Report's client uses: the saved token, and the enabled ad accounts under
    * their labels. Null when nothing is saved here, so the client falls back to the deploy secret.

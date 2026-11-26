@@ -105,6 +105,9 @@ $OPTIONAL_SECRETS = [ordered]@{
   # call carries appsecret_proof, and phase 2's webhooks can check Meta's signature. Without it
   # phase 1 still reads; the Settings page says it is not set.
   "META_APP_SECRET" = @("agency-meta-app-secret")
+  # The word Meta's webhook setup sends back to prove the callback URL is ours (phase 2, Lead Ads).
+  # Optional: without it the webhook refuses to subscribe and leads still arrive by the 15-minute read.
+  "META_WEBHOOK_VERIFY_TOKEN" = @("agency-meta-webhook-verify-token")
   # Zoho CRM connection (2026-11-26). The client of the "Agency Care" app in Zoho API Console, and
   # the key the refresh token is encrypted with. Optional: until all three exist, Settings -> Zoho
   # CRM says which is missing and nothing can connect. Read-only scopes; nothing is imported yet.

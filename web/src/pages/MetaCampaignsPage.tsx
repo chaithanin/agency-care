@@ -21,7 +21,7 @@ interface Sums { spend: number; impressions: number; clicks: number; linkClicks:
 interface CampaignRow extends Sums {
   metaId: string; name: string; account: string; objective: string | null; effectiveStatus: string | null; group: Group;
   currency: string; dailyBudget: number | null; lifetimeBudget: number | null; startTime: string | null; stopTime: string | null;
-  createdTime: string | null; adsets: number; ads: number;
+  createdTime: string | null; adsets: number; ads: number; inAgencyCare?: number;
 }
 interface ListResult {
   days: number; since: string; through: string; lastSyncedAt: string | null; accounts: string[];
@@ -149,7 +149,7 @@ export default function MetaCampaignsPage() {
     <Box>
       <Typography variant="h5" fontWeight={700}>Meta Campaigns</Typography>
       <Typography variant="body2" color="text.secondary" mb={2}>
-        Campaigns, ad sets and ads as Meta has them, with what they spent. Read only — figures are Meta’s own.
+        Campaigns, ad sets and ads as Meta has them, with what they spent. Read only. “Leads (Meta)” is Meta’s own count; “In Agency Care” is the Lead Ads leads that reached Online Lead.
       </Typography>
 
       {error && <LoadError what="the campaigns" error={error} onRetry={load} />}
@@ -202,7 +202,8 @@ export default function MetaCampaignsPage() {
                   <TableCell>Status</TableCell>
                   <TableCell>Budget</TableCell>
                   <TableCell align="right">Spent</TableCell>
-                  <TableCell align="right">Leads</TableCell>
+                  <TableCell align="right">Leads (Meta)</TableCell>
+                  <TableCell align="right">In Agency Care</TableCell>
                   <TableCell align="right">Cost / lead</TableCell>
                   <TableCell align="right">Clicks</TableCell>
                   <TableCell>Ad sets · ads</TableCell>
@@ -221,13 +222,14 @@ export default function MetaCampaignsPage() {
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{budget(c, c.currency)}</TableCell>
                     <TableCell align="right">{money(c.spend, c.currency)}</TableCell>
                     <TableCell align="right">{num(c.leads)}</TableCell>
+                    <TableCell align="right">{num(c.inAgencyCare ?? 0)}</TableCell>
                     <TableCell align="right">{money(c.costPerLead, c.currency)}</TableCell>
                     <TableCell align="right">{num(c.clicks)}</TableCell>
                     <TableCell>{c.adsets} · {c.ads}</TableCell>
                   </TableRow>
                 ))}
                 {!rows.length && (
-                  <TableRow><TableCell colSpan={8}><Typography variant="body2" color="text.secondary">No campaigns match.</Typography></TableCell></TableRow>
+                  <TableRow><TableCell colSpan={9}><Typography variant="body2" color="text.secondary">No campaigns match.</Typography></TableCell></TableRow>
                 )}
               </TableBody>
             </Table>

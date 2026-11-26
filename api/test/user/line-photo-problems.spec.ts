@@ -56,7 +56,7 @@ describe('the list', () => {
   });
 
   it('is an admin GET beside the other user routes, declared before :id', () => {
-    const c = readFileSync(join(__dirname, '..', '..', 'src', 'user', 'user.controller.ts'), 'utf8');
+    const c = readFileSync(join(__dirname, '..', '..', 'src', 'user', 'user.controller.ts'), 'utf8').replace(/\r\n/g, '\n');
     expect(c).toMatch(/@Roles\('admin'\)\n@Controller\('users'\)/);
     expect(c.indexOf("@Get('line-photo-problems')")).toBeLessThan(c.indexOf("@Patch(':id')"));
   });
