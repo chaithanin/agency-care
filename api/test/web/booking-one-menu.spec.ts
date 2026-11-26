@@ -59,7 +59,8 @@ describe('the tab is the path', () => {
 
   it('each tab renders the page it always was, embedded under the one title', () => {
     expect(HUB).toContain("{tab === 'bookings' && <BookingPage embedded />}");
-    expect(HUB).toContain("{tab === 'holding' && <HoldingUnitsPage embedded />}");
+    // the board's holds sit above the register since 2026-11-26 (the register alone read 0)
+    expect(HUB).toContain("{tab === 'holding' && <><BoardHoldingPanel /><HoldingUnitsPage embedded /></>}");
     expect(HUB).toContain("{tab === 'sold' && <ClosedDealsPage embedded />}");
   });
 });

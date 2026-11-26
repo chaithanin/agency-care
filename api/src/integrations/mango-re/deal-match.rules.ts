@@ -48,6 +48,8 @@ export interface MangoRowToMatch {
   projectName?: string | null;
   unitCode?: string | null;
   room?: string | null;
+  /** "A", "B", "อาคาร A", "Apollo" — Mango keeps the building apart from the room number. */
+  building?: string | null;
   customerName?: string | null;
   saleName?: string | null;
   bookDate?: Date | string | null;
@@ -98,6 +100,73 @@ export function projectKey(v: unknown): string {
   return normaliseKey(v).slice(0, 12);
 }
 
+/**
+ * Do two project names name the same project? (2026-11-26: 0 of 109 sold deals matched.)
+ *
+ * Ours says "Love It", Mango says "Love It Wongamat Beach Pattaya". `projectKey` cut both to twelve
+ * characters — "LOVEIT" against "LOVEITWONGAM" — so they never agreed, and every Love It deal fell
+ * through to the unit-only rule, where a room number shared by two buildings refuses to match. One
+ * name being the start of the other is the rule now, with four characters at least so "A" or "The"
+ * cannot agree with everything.
+ */
+export function projectsAgree(a: unknown, b: unknown): boolean {
+  const ka = normaliseKey(a);
+  const kb = normaliseKey(b);
+  if (ka.length < 4 || kb.length < 4) return false;
+  return ka.startsWith(kb) || kb.startsWith(ka);
+}
+
+/** Cyrillic capitals that look exactly like Latin ones — "А713" was typed with a Cyrillic А. */
+const LOOKALIKE: Record<string, string> = {
+  'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'Н': 'H', 'К': 'K', 'М': 'M', 'О': 'O', 'Р': 'P', 'Т': 'T', 'Х': 'X',
+};
+const foldLookalikes = (v: string) => v.toUpperCase().replace(/[АВСЕНКМОРТХ]/g, (c) => LOOKALIKE[c] ?? c);
+
+/** The building as a key: "อาคาร A" → "A", "Apollo" → "APOLLO" (the Thai word for "building" is dropped). */
+export function buildingKey(v: unknown): string {
+  return foldLookalikes(clean(v)).replace(/[^A-Z0-9]/g, '');
+}
+
+/** "408-409" → ["408", "409"]; "1201" → ["1201"]. A range wider than 20 rooms is not a range of rooms. */
+function expandRooms(room: unknown): string[] {
+  const r = clean(room);
+  const m = r.match(/^(\d+)\s*-\s*(\d+)$/);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (b > a && b - a <= 20) return Array.from({ length: b - a + 1 }, (_, i) => String(a + i));
+  }
+  return r ? [r] : [];
+}
+
+/**
+ * The units a deal names, as keys (2026-11-26). Typed by people, so: "B320", "B 416", "LOV B824",
+ * "LOVE IT A710", "B 101, B 104", "APUS 802-803", "Castro 114", "А713" (Cyrillic). Each building
+ * letter-run plus number becomes one key — a leading project word without a number ("LOV") is
+ * dropped by the pattern itself — and a range gives each room in it. The whole text, normalised,
+ * is kept as well, so anything that matched before still does.
+ */
+export function dealUnitKeys(unit: unknown): string[] {
+  const text = foldLookalikes(clean(unit));
+  const keys = new Set<string>();
+  const whole = normaliseKey(text);
+  if (whole) keys.add(whole);
+  const re = /([A-Z]*)\s*[-/]?\s*(\d+)(?:\s*-\s*(\d+))?/g;
+  for (const m of text.matchAll(re)) {
+    const prefix = m[1] ?? '';
+    const from = Number(m[2]);
+    const to = m[3] ? Number(m[3]) : from;
+    const rooms = to > from && to - from <= 20 ? Array.from({ length: to - from + 1 }, (_, i) => String(from + i)) : [m[2]];
+    for (const r of rooms) keys.add(`${prefix}${r}`);
+  }
+  return [...keys];
+}
+
+/** Just the room numbers a deal names — the last resort, inside one project only. */
+function dealRoomNumbers(unit: unknown): string[] {
+  return [...new Set(dealUnitKeys(unit).map((k) => k.replace(/^[A-Z]+/, '')).filter(Boolean))];
+}
+
 /** Money agrees within the larger of ฿1 and 0.5% — Mango and our forms round differently. */
 export function moneyAgrees(ours: number, theirs: number): boolean {
   const tolerance = Math.max(1, Math.abs(theirs) * 0.005);
@@ -113,20 +182,31 @@ interface Index {
   byContract: Map<string, MangoRowToMatch>;
   byProjectUnit: Map<string, MangoRowToMatch[]>;
   byUnit: Map<string, MangoRowToMatch[]>;
+  /** Bare room number → rows, for the last-resort match inside one project. */
+  byRoom: Map<string, MangoRowToMatch[]>;
+  rows: MangoRowToMatch[];
 }
 
 function unitKeysOf(r: MangoRowToMatch): string[] {
-  return [...new Set([normaliseKey(r.room), normaliseKey(r.unitCode)].filter(Boolean))];
+  const keys = [normaliseKey(r.room), normaliseKey(r.unitCode)];
+  // Mango keeps the building apart ("B" + "320"); ours is typed together ("B320"). Index both.
+  const b = buildingKey(r.building);
+  for (const room of expandRooms(r.room)) {
+    keys.push(normaliseKey(room));
+    if (b) keys.push(`${b}${normaliseKey(room)}`);
+  }
+  return [...new Set(keys.filter(Boolean))];
 }
 
 export function indexMango(rows: MangoRowToMatch[]): Index {
   const byContract = new Map<string, MangoRowToMatch>();
   const byProjectUnit = new Map<string, MangoRowToMatch[]>();
   const byUnit = new Map<string, MangoRowToMatch[]>();
+  const byRoom = new Map<string, MangoRowToMatch[]>();
   const push = (m: Map<string, MangoRowToMatch[]>, k: string, r: MangoRowToMatch) => {
     if (!k) return;
     const list = m.get(k) ?? [];
-    list.push(r);
+    if (!list.includes(r)) list.push(r);
     m.set(k, list);
   };
   for (const r of rows) {
@@ -140,8 +220,9 @@ export function indexMango(rows: MangoRowToMatch[]): Index {
       push(byProjectUnit, `${projectKey(r.projectName)}|${u}`, r);
       push(byUnit, u, r);
     }
+    for (const room of expandRooms(r.room)) push(byRoom, normaliseKey(room), r);
   }
-  return { byContract, byProjectUnit, byUnit };
+  return { byContract, byProjectUnit, byUnit, byRoom, rows };
 }
 
 const NO_MATCH: DealMatch = {
@@ -166,16 +247,36 @@ export function matchDeal(deal: DealToMatch, index: Index, health: MangoHealth):
   let on: DealMatch['on'] = row ? 'contract_number' : null;
 
   if (!row) {
-    const unit = normaliseKey(deal.unit);
-    if (unit) {
-      const pu = index.byProjectUnit.get(`${projectKey(deal.projectName)}|${unit}`) ?? [];
-      if (pu.length === 1) { row = pu[0]; on = 'project_and_unit'; }
-      else if (pu.length === 0) {
-        const u = index.byUnit.get(unit) ?? [];
-        if (u.length === 1) { row = u[0]; on = 'unit_only'; }
+    // Each unit the deal names, in the order typed. Inside the deal's project first; the unit alone
+    // only when no row of that project has it and exactly one row anywhere does. More than one
+    // candidate in the project is a Mango problem (or a room number shared by two buildings) —
+    // reporting no match is honest, picking one is not.
+    const hasProject = normaliseKey(deal.projectName).length >= 4;
+    for (const key of dealUnitKeys(deal.unit)) {
+      const cands = index.byUnit.get(key) ?? [];
+      const inProject = hasProject ? cands.filter((r) => projectsAgree(deal.projectName, r.projectName)) : [];
+      if (inProject.length === 1) { row = inProject[0]; on = 'project_and_unit'; break; }
+      if (inProject.length > 1) continue;
+      if (cands.length === 1) { row = cands[0]; on = 'unit_only'; break; }
+    }
+    // Last resort, and only inside a project Mango knows as ONE building: the bare room number, when
+    // that project has exactly one room with it — a single-building project whose building we spell differently ("VTR909"
+    // against Mango's "อาคาร A" + "909").
+    const buildings = hasProject
+      ? new Set(index.rows.filter((r) => projectsAgree(deal.projectName, r.projectName)).map((r) => buildingKey(r.building)))
+      : new Set<string>();
+    // never across buildings: B320 must not take A320's sale because B320 is not in Mango yet
+    if (!row && hasProject && buildings.size <= 1) {
+      // A single letter in front of the number IS a building ("B320"); one that differs from the
+      // project's only building names a building Mango has no sale in — no match. A longer prefix
+      // ("VTR909") is the team's nickname for the building and does not count against it.
+      const only = [...buildings][0] ?? '';
+      const letters = dealUnitKeys(deal.unit).map((k) => (k.match(/^([A-Z]+)\d/) ?? [])[1]).filter((x): x is string => !!x);
+      const otherBuilding = letters.some((l) => l.length === 1 && only.length === 1 && l !== only);
+      for (const room of otherBuilding ? [] : dealRoomNumbers(deal.unit)) {
+        const inProject = (index.byRoom.get(room) ?? []).filter((r) => projectsAgree(deal.projectName, r.projectName));
+        if (inProject.length === 1) { row = inProject[0]; on = 'project_and_unit'; break; }
       }
-      // pu.length > 1 — two Mango rows for one room in one project is a Mango problem; reporting
-      // no match is honest, picking one is not
     }
   }
 

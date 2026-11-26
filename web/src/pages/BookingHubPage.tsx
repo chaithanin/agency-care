@@ -3,6 +3,7 @@ import { Box, Tab, Tabs, Typography } from '@mui/material';
 import BookingPage from './BookingPage';
 import HoldingUnitsPage from './HoldingUnitsPage';
 import ClosedDealsPage from './ClosedDealsPage';
+import BoardHoldingPanel from '../components/BoardHoldingPanel';
 import { BOOKING_TABS, BookingTab, pathForBookingTab, bookingTabForPath } from '../utils/bookingTabs';
 
 /**
@@ -43,7 +44,8 @@ export default function BookingHubPage() {
         {BOOKING_TABS.map((t) => <Tab key={t} value={t} label={LABEL[t]} />)}
       </Tabs>
       {tab === 'bookings' && <BookingPage embedded />}
-      {tab === 'holding' && <HoldingUnitsPage embedded />}
+      {/* the board's holds first — the register below is deposits and refunds, and nobody fills it (2026-11-26) */}
+      {tab === 'holding' && <><BoardHoldingPanel /><HoldingUnitsPage embedded /></>}
       {tab === 'sold' && <ClosedDealsPage embedded />}
     </Box>
   );

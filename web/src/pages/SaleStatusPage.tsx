@@ -70,12 +70,39 @@ type Resp = {
   mangoAvailable: boolean;
 };
 
-const Card = ({ label, value, sub, warn }: { label: string; value: string; sub?: string; warn?: boolean }) => (
-  <Paper variant="outlined" sx={{ p: 1.5, minWidth: 140, flex: '1 1 140px', borderLeft: '4px solid', borderColor: warn ? 'warning.main' : 'primary.main' }}>
+/**
+ * A summary figure that opens its rows (owner, 2026-11-26: "make this dashboard interactive — when I
+ * click the number it opens the data"). Every figure here is answered by the table below, so a click
+ * sets the filter that produces exactly those rows and opens the sellers they belong to.
+ */
+const Card = ({ label, value, sub, warn, active, onClick }: {
+  label: string; value: string; sub?: string; warn?: boolean; active?: boolean; onClick?: () => void;
+}) => (
+  <Paper variant="outlined" onClick={onClick} role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined}
+    onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
+    sx={{
+      p: 1.5, minWidth: 140, flex: '1 1 140px', borderLeft: '4px solid', borderColor: warn ? 'warning.main' : 'primary.main',
+      cursor: onClick ? 'pointer' : undefined, outline: active ? '2px solid' : undefined, outlineColor: 'primary.main',
+      transition: 'background-color .15s', '&:hover': onClick ? { bgcolor: 'action.hover' } : undefined,
+    }}>
     <Typography variant="h5" fontWeight={800} color={warn ? 'warning.main' : 'primary.main'}>{value}</Typography>
     <Typography variant="body2" fontWeight={600}>{label}</Typography>
     {sub && <Typography variant="caption" color="text.secondary">{sub}</Typography>}
   </Paper>
+);
+
+/** A number in a table cell that opens the records behind it. Zero stays a plain dash. */
+const NumLink = ({ n, children, onClick, title }: { n: number; children?: React.ReactNode; onClick: () => void; title: string }) => (
+  n ? (
+    <Tooltip title={title}>
+      <Box component="span" role="link" tabIndex={0}
+        onClick={(e) => { e.stopPropagation(); onClick(); }}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); onClick(); } }}
+        sx={{ color: 'primary.main', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted' }}>
+        {children ?? n}
+      </Box>
+    </Tooltip>
+  ) : <>—</>
 );
 
 const PARENT_COLS = 11;
@@ -153,19 +180,38 @@ export default function SaleStatusPage() {
     exportCsv([...SALE_STATUS_HEADERS], [...rows, [], ...saleStatusNotes(meta).map((n) => [n])], 'sale-status');
   };
 
+  /** A summary card: set the filter that yields its rows, open every seller they belong to, show the table. */
+  const showRows = (booking: string) => {
+    setQ(''); setSaleFilter(''); setStatusFilter(''); setBookingFilter(booking);
+    const ids = new Set(rows.filter((r) =>
+      booking === 'with' ? r.ctn.booked > 0 : booking === 'without' ? r.ctn.booked === 0
+        : booking === 'disagree' ? r.disagreement.length > 0 : true).map((r) => r.saleId));
+    setOpen(Object.fromEntries([...ids].map((id) => [id, booking !== ''])));
+    pg.pager.onPageChange(null, 0);
+    setTimeout(() => document.getElementById('sale-status-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  };
+  // the agency's own records: the Deals board filtered to it, or its Booking / Mango tab
+  const openDeals = (agencyId: string) => nav(`/deals?agencyId=${encodeURIComponent(agencyId)}`);
+  const openTab = (agencyId: string, tab: string) => nav(`/agencies/${agencyId}?tab=${encodeURIComponent(tab)}`);
+
   if (err) return <LoadError what="the sale status report" error={err} onRetry={load} />;
 
   return (
     <Box>
       {data && (
         <Stack direction="row" gap={1.5} flexWrap="wrap" useFlexGap mb={2}>
-          <Card label="Salespeople" value={String(data.summary.sellers)} />
+          <Card label="Salespeople" value={String(data.summary.sellers)} onClick={() => showRows('')} active={!hasFilter} />
           {/* distinct, and it says so — the rows below are more when an agency has several sellers */}
-          <Card label="Agencies" value={String(data.summary.agencies)} sub={`${data.summary.rows} rows — an agency can have several sellers`} />
-          <Card label="With a booking" value={String(data.summary.agenciesWithBooking)} sub="a room Booked in CTN" />
-          <Card label="Without" value={String(data.summary.agenciesWithoutBooking)} />
-          <Card label="Rooms booked" value={String(data.summary.roomsBooked)} />
-          <Card label="Disagreements" value={String(data.summary.disagreements)} sub="the three sources differ" warn={data.summary.disagreements > 0} />
+          <Card label="Agencies" value={String(data.summary.agencies)} sub={`${data.summary.rows} rows — an agency can have several sellers`}
+            onClick={() => showRows('')} />
+          <Card label="With a booking" value={String(data.summary.agenciesWithBooking)} sub="a room Booked in CTN"
+            onClick={() => showRows('with')} active={bookingFilter === 'with'} />
+          <Card label="Without" value={String(data.summary.agenciesWithoutBooking)}
+            onClick={() => showRows('without')} active={bookingFilter === 'without'} />
+          <Card label="Rooms booked" value={String(data.summary.roomsBooked)} sub="the agencies they were booked through"
+            onClick={() => showRows('with')} />
+          <Card label="Disagreements" value={String(data.summary.disagreements)} sub="the three sources differ" warn={data.summary.disagreements > 0}
+            onClick={() => showRows('disagree')} active={bookingFilter === 'disagree'} />
         </Stack>
       )}
 
@@ -228,7 +274,7 @@ export default function SaleStatusPage() {
         </Stack>
       </Stack>
 
-      <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2, overflowX: 'auto' }}>
+      <TableContainer id="sale-status-table" component={Paper} variant="outlined" sx={{ borderRadius: 2, overflowX: 'auto', scrollMarginTop: 80 }}>
         <Table size="small" stickyHeader>
           <TableHead>
             <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
@@ -354,12 +400,15 @@ export default function SaleStatusPage() {
                                     <TableCell><Chip size="small" variant="outlined" label={r.agencyStatus} /></TableCell>
                                     <TableCell align="center">{r.ctn.rooms || '—'}</TableCell>
                                     <TableCell align="center">
-                                      {r.ctn.booked > 0 ? <Chip size="small" color="success" label={r.ctn.booked} /> : '—'}
+                                      {r.ctn.booked > 0
+                                        ? <Chip size="small" color="success" label={r.ctn.booked} title="Open the units sold, on the agency's Booking tab"
+                                            onClick={(e) => { e.stopPropagation(); openTab(r.agencyId, 'Booking'); }} />
+                                        : '—'}
                                     </TableCell>
-                                    <TableCell align="center">{r.deal.total || '—'}</TableCell>
-                                    <TableCell align="center">{r.deal.won || '—'}</TableCell>
+                                    <TableCell align="center"><NumLink n={r.deal.total} title="Open this agency's deals" onClick={() => openDeals(r.agencyId)} /></TableCell>
+                                    <TableCell align="center"><NumLink n={r.deal.won} title="Open this agency's deals" onClick={() => openDeals(r.agencyId)} /></TableCell>
                                     <TableCell align="right">{r.deal.value > 0 ? formatMoneyShort(r.deal.value) : '—'}</TableCell>
-                                    <TableCell align="center">{r.mango.sales || '—'}</TableCell>
+                                    <TableCell align="center"><NumLink n={r.mango.sales} title="Open the agency's Mango sales" onClick={() => openTab(r.agencyId, 'Mango Sales')} /></TableCell>
                                     <TableCell align="right">{r.mango.value > 0 ? formatMoneyShort(r.mango.value) : '—'}</TableCell>
                                     <TableCell>
                                       <Typography variant="caption" color="text.secondary" noWrap>

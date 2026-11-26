@@ -1483,9 +1483,15 @@ export class ReportService {
     const names = { user: new Map<string, string>(), agency: new Map<string, string>() };
     const dealRows = deals.map((d) => salesListRow(d as never, names));
     const index = indexMango(mangoRows as never);
+    // the linked project's name when no "Other" name was typed — the match needs a project
+    const projectIds = [...new Set(deals.map((d) => d.projectId).filter(Boolean))] as string[];
+    const projectNameOf = new Map(
+      (projectIds.length ? await this.prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true } }) : [])
+        .map((p) => [p.id, p.name]),
+    );
     const mango = deals.map((d, i) => {
       const m = matchDeal(
-        { id: d.id, bookingNo: d.bookingNo, projectName: d.projectName, unit: d.unit, value: dealRows[i].value },
+        { id: d.id, bookingNo: d.bookingNo, projectName: d.projectName || (d.projectId ? projectNameOf.get(d.projectId) ?? null : null), unit: d.unit, value: dealRows[i].value },
         index,
         { connected: mangoConnected(), rows: (mangoRows as unknown[]).length },
       );

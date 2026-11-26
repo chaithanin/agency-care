@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import AgencyMangoSalesTab from '../components/agency/AgencyMangoSalesTab';
 import { useAuth } from '../auth/AuthContext';
 import { can } from '../auth/roleAccess';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid, TableContainer,
   CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead,
@@ -189,7 +189,15 @@ export default function AgencyDetailPage() {
   const [a, setA] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<TabName>('Overview');
+  // `?tab=Booking` / `?tab=Mango Sales` — a report's number opens the agency on the tab that holds
+  // the records behind it (owner, 2026-11-26: "when I click the number it opens the data").
+  const [sp] = useSearchParams();
+  const [tab, setTab] = useState<TabName>(() => {
+    const t = sp.get('tab');
+    if (t === 'Mango Sales' && can(user, MANGO_SALES_ROLES)) return t;
+    if (t === 'Booking' && can(user, BOOKING_TAB_ROLES)) return t;
+    return t && (TABS as readonly string[]).includes(t) ? (t as TabName) : 'Overview';
+  });
   // Timeline kinds pre-selected when a figure opens the Activity tab; a plain tab click clears them.
   const [timelineTypes, setTimelineTypes] = useState<string[] | undefined>(undefined);
   const openRows: OpenRows = (t, types) => { setTimelineTypes(types); setTab(t); };

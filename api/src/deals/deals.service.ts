@@ -1487,6 +1487,14 @@ export class DealsService {
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
     const agencyIds = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
     const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
+    // The project a deal was entered against is `projectId`; `projectName` holds only a typed
+    // "Other" project. Reading the name alone left 38 of 109 sold deals with no project, which is
+    // half of what the Mango match needs (2026-11-26).
+    const projectIds = [...new Set(deals.map((d) => d.projectId).filter(Boolean))] as string[];
+    const projectNameOf = new Map(
+      (projectIds.length ? await this.prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true } }) : [])
+        .map((p) => [p.id, p.name]),
+    );
     const [users, agencies, leads] = await Promise.all([
       // photoUrl (owner, 2026-10-02): management asked for the staff face beside the name in every
       // report, and it was on Seller Performance only.
@@ -1510,7 +1518,7 @@ export class DealsService {
       closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
       closerPhotoUrl: d.closerId ? uPhoto.get(d.closerId) ?? null : null,
       nationality: d.leadId ? leadNat.get(d.leadId) ?? null : null,
-      projectName: d.projectName ?? null,
+      projectName: d.projectName || (d.projectId ? projectNameOf.get(d.projectId) ?? null : null),
       units: d.unitCount ?? 1,
       // A2 — this row's own worth: a sale's net price, a rental's total contract rent
       dealType: dealTypeOf(d),

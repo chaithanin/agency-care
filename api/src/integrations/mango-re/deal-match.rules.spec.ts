@@ -1,6 +1,6 @@
 import {
   MANGO_MATCH_BASIS, MANGO_ONLY_BASIS, indexMango, mangoDateOf, mangoUnusable, matchDeal,
-  moneyAgrees, normaliseKey, projectKey, reconcile, windowOf,
+  moneyAgrees, normaliseKey, projectKey, reconcile, windowOf, projectsAgree, dealUnitKeys, buildingKey,
 } from './deal-match.rules';
 
 /**
@@ -249,5 +249,66 @@ describe('the comparison window', () => {
   it('a single deal still makes a usable two-month window', () => {
     const w = windowOf(['2026-10-15T00:00:00Z'])!;
     expect(w.to.getTime() - w.from.getTime()).toBe(2 * 31 * 86_400_000);
+  });
+});
+
+/**
+ * 2026-11-26: 0 of 109 sold deals matched on production. Three causes, each pinned here with the
+ * shapes the live data actually had.
+ */
+describe('matching the way the two systems really write a room', () => {
+  const loveIt = (o: Partial<Parameters<typeof indexMango>[0][number]> = {}) =>
+    mango({ projectName: 'Love It Wongamat Beach Pattaya', building: 'B', room: '320', ...o });
+
+  it('a short project name agrees with Mango\'s long one, and nothing shorter than 4 letters agrees', () => {
+    expect(projectsAgree('Love It', 'Love It Wongamat Beach Pattaya')).toBe(true);
+    expect(projectsAgree('Marina Golden Bay', 'MARINA GOLDEN BAY 1')).toBe(true);
+    expect(projectsAgree('The', 'The Cloud')).toBe(false);
+    expect(projectsAgree('Love It', 'Olympus City Garden')).toBe(false);
+    expect(projectsAgree(null, 'Love It')).toBe(false);
+  });
+
+  it('our "B320" is Mango\'s building B + room 320', () => {
+    const m = matchDeal(deal({ projectName: 'Love It', unit: 'B320' }), indexMango([loveIt()]), HEALTHY);
+    expect(m.on).toBe('project_and_unit');
+  });
+
+  it('spaces, a project word in front, and a Cyrillic letter do not stop it', () => {
+    const idx = indexMango([loveIt({ docno: 'A713', building: 'A', room: '713' }), loveIt({ docno: 'B824', room: '824' }), loveIt({ docno: 'B416', room: '416' })]);
+    expect(matchDeal(deal({ projectName: 'Love It', unit: 'B 416' }), idx, HEALTHY).docno).toBe('B416');
+    expect(matchDeal(deal({ projectName: 'Love It', unit: 'LOV B824' }), idx, HEALTHY).docno).toBe('B824');
+    expect(matchDeal(deal({ projectName: 'Love It', unit: 'А713' }), idx, HEALTHY).docno).toBe('A713');
+  });
+
+  it('a Mango room range covers each room in it, and a deal listing two units finds one', () => {
+    const idx = indexMango([loveIt({ docno: 'R', room: '408-409' })]);
+    expect(matchDeal(deal({ projectName: 'Love It', unit: 'B409' }), idx, HEALTHY).docno).toBe('R');
+    expect(matchDeal(deal({ projectName: 'Love It', unit: 'B 101, B 409' }), idx, HEALTHY).docno).toBe('R');
+  });
+
+  it('CONTROL — building A\'s room never takes building B\'s deal', () => {
+    // B320 is not in Mango yet; A320 is. The bare number must not cross buildings.
+    const idx = indexMango([loveIt({ docno: 'A320', building: 'A' }), loveIt({ docno: 'OTHER', building: 'A', room: '999' })]);
+    expect(matchDeal(deal({ projectName: 'Love It', unit: 'B320' }), idx, HEALTHY).status).toBe('not_in_mango');
+  });
+
+  it('in a one-building project the room number alone is enough ("VTR909" against อาคาร A + 909)', () => {
+    const idx = indexMango([
+      mango({ docno: 'M909', building: 'อาคาร A', room: '909' }),
+      mango({ docno: 'M912', building: 'อาคาร A', room: '912' }),
+    ]);
+    expect(matchDeal(deal({ unit: 'VTR909' }), idx, HEALTHY).docno).toBe('M909');
+  });
+
+  it('two candidates inside the project is still no match', () => {
+    const idx = indexMango([loveIt({ docno: 'X' }), loveIt({ docno: 'Y' })]);
+    expect(matchDeal(deal({ projectName: 'Love It', unit: 'B320' }), idx, HEALTHY).status).toBe('not_in_mango');
+  });
+
+  it('dealUnitKeys reads the shapes typed on production', () => {
+    expect(dealUnitKeys('APUS 802-803')).toEqual(expect.arrayContaining(['APUS802', 'APUS803']));
+    expect(dealUnitKeys('A609- A610')).toEqual(expect.arrayContaining(['A609', 'A610']));
+    expect(dealUnitKeys('LOVE IT A710')).toContain('A710');
+    expect(buildingKey('อาคาร A')).toBe('A');
   });
 });
