@@ -102,20 +102,30 @@ describe('the report', () => {
 });
 
 describe('the dry run writes no customer', () => {
+  const fakeZoho = (leads: unknown[], contacts: unknown[], counts: { Leads: number; Contacts: number }) => ({
+    coql: jest.fn(async (q: string) => {
+      const data = q.includes(' from Leads ') ? leads : contacts;
+      // one page, then nothing more
+      return { status: 200, body: { data: q.includes('where id > 0 ') ? data : [], info: { more_records: false } } };
+    }),
+    get: jest.fn(async (path: string) => {
+      if (path.startsWith('/crm/v4/users')) return { status: 200, body: { users: [{ id: 'u1', status: 'active', full_name: 'X' }] } };
+      if (path === '/crm/v4/Leads/actions/count') return { status: 200, body: { count: counts.Leads } };
+      if (path === '/crm/v4/Contacts/actions/count') return { status: 200, body: { count: counts.Contacts } };
+      return { status: 404, body: null };
+    }),
+  });
+  const deny = (writes: string[], name: string) => new Proxy({}, { get: (_t, op) => { if (['findMany', 'findFirst', 'findUnique', 'count'].includes(String(op))) return async () => []; return () => { writes.push(`${name}.${String(op)}`); throw new Error(`write to ${name}`); }; } });
+
   it('reads Zoho and customers; its only write is the report row', async () => {
-    const page = (data: unknown[], more = false) => ({ status: 200, body: { data, info: { more_records: more } } });
-    const zoho: any = {
-      get: jest.fn(async (path: string) => {
-        if (path.startsWith('/crm/v4/Leads')) return page([{ id: 'L1', Email: 'a@b.co', Lead_Status: 'Active', Created_Time: '2026-11-01T00:00:00+07:00', Owner: { id: 'u1', name: 'X' } }]);
-        if (path.startsWith('/crm/v4/Contacts')) return page([{ id: 'C1', Phone: '0811111111', Created_Time: '2024-01-01T00:00:00+07:00' }]);
-        if (path.startsWith('/crm/v4/users')) return { status: 200, body: { users: [{ id: 'u1', status: 'active' }] } };
-        return { status: 404, body: null };
-      }),
-    };
+    const zoho: any = fakeZoho(
+      [{ id: 'L1', Email: 'a@b.co', Lead_Status: 'Active', Created_Time: '2026-11-01T00:00:00+07:00', Owner: { id: 'u1' } }],
+      [{ id: 'C1', Phone: '0811111111', Created_Time: '2024-01-01T00:00:00+07:00' }],
+      { Leads: 1, Contacts: 1 },
+    );
     const writes: string[] = [];
-    const deny = (name: string) => new Proxy({}, { get: (_t, op) => { if (['findMany', 'findFirst', 'findUnique', 'count'].includes(String(op))) return async () => []; return () => { writes.push(`${name}.${String(op)}`); throw new Error(`write to ${name}`); }; } });
     const prisma: any = {
-      customerLead: deny('customerLead'), customerRecord: deny('customerRecord'), task: deny('task'),
+      customerLead: deny(writes, 'customerLead'), customerRecord: deny(writes, 'customerRecord'), task: deny(writes, 'task'),
       importBatch: { create: jest.fn(async () => ({})), findFirst: jest.fn() },
     };
     const svc = new ZohoImportService(prisma, zoho, { log: jest.fn() } as any);
@@ -125,6 +135,23 @@ describe('the dry run writes no customer', () => {
     expect(prisma.importBatch.create.mock.calls[0][0].data).toMatchObject({ source: 'zoho_dry_run', status: 'dry_run' });
     expect(report.totals).toEqual({ leads: 1, contacts: 1, read: 2 });
     expect(report.scope).toEqual({ operational: 1, legacy: 1 });
+    expect(report.byOwner[0].name).toBe('X'); // COQL gives the id only; the name comes from the user list
+    expect(report.integrity).toEqual({ Leads: { read: 1, zoho: 1, ok: true }, Contacts: { read: 1, zoho: 1, ok: true } });
+  });
+
+  it('the same record served twice is counted once; a read that does not match the Zoho count is flagged', async () => {
+    // 26 Nov: page tokens re-served pages and 8,433 leads read as 15,560
+    const lead = { id: 'L1', Email: 'a@b.co', Created_Time: '2026-11-01T00:00:00+07:00' };
+    const zoho: any = fakeZoho([lead, { ...lead }], [], { Leads: 2, Contacts: 0 });
+    const prisma: any = { customerLead: { findMany: async () => [] }, importBatch: { create: jest.fn(async () => ({})) } };
+    const report = await new ZohoImportService(prisma, zoho, { log: jest.fn() } as any).dryRun('u1');
+    expect(report.totals.leads).toBe(1);
+    expect(report.integrity!.Leads).toEqual({ read: 1, zoho: 2, ok: false });
+  });
+
+  it('only a COQL select is ever sent', () => {
+    const svc = readFileSync(join(__dirname, '..', '..', 'src', 'integrations', 'zoho', 'zoho.service.ts'), 'utf8');
+    expect(svc).toMatch(/Only a COQL select is sent/);
   });
 
   it('managers may run it; the routes are above nothing that could shadow them', () => {

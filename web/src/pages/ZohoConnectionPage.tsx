@@ -43,6 +43,7 @@ interface DryRun {
   attribution: { adCampaign: number; leadForm: number; socialLeadId: number };
   createdRange: { first: string | null; last: string | null };
   reviewIds: { conflict: string[]; multiple: string[] };
+  integrity?: Record<string, { read: number; zoho: number | null; ok: boolean }>;
 }
 
 /** What each dry-run outcome means, in the plan's words (section 4). */
@@ -206,6 +207,18 @@ export default function ZohoConnectionPage() {
               {dryBusy && <Typography variant="caption" color="text.secondary" display="block" mt={1}>About 9,000 records — this takes up to a minute.</Typography>}
               {dry && (
                 <Box mt={2}>
+                  {/* a read that does not add up to Zoho's own count is not a result (26 Nov: 15,560 read for 8,433) */}
+                  {!dry.integrity ? (
+                    <Alert severity="warning" sx={{ mb: 1.5 }}>This report predates the count check — run the dry run again before using its figures.</Alert>
+                  ) : Object.values(dry.integrity).some((x) => !x.ok) ? (
+                    <Alert severity="error" sx={{ mb: 1.5 }}>
+                      The records read do not match Zoho's own count ({Object.entries(dry.integrity).map(([m, x]) => `${m}: read ${n(x.read)}, Zoho ${x.zoho === null ? '?' : n(x.zoho)}`).join(' · ')}). These figures are not to be used.
+                    </Alert>
+                  ) : (
+                    <Alert severity="success" sx={{ mb: 1.5 }}>
+                      Every record read once: {Object.entries(dry.integrity).map(([m, x]) => `${m} ${n(x.read)} of ${n(x.zoho ?? 0)}`).join(' · ')}.
+                    </Alert>
+                  )}
                   <Typography variant="caption" color="text.secondary" display="block" mb={1}>
                     Ran {formatDateTime(dry.ranAt)} · read {n(dry.totals.leads)} leads and {n(dry.totals.contacts)} contacts ·
                     created in Zoho {dry.createdRange.first ? formatDateTime(dry.createdRange.first) : '—'} to {dry.createdRange.last ? formatDateTime(dry.createdRange.last) : '—'}

@@ -194,6 +194,23 @@ export class ZohoService {
     return { status: r.status, body };
   }
 
+  /**
+   * A COQL query — Zoho's SELECT language, read-only by nature (COQL has no write statement). Only a
+   * `select … from …` is sent. Used for paging by id: Zoho's list API stops at 2,000 records and its
+   * page tokens re-served pages (15,560 rows read for 8,433 leads on 26 Nov).
+   */
+  async coql(selectQuery: string): Promise<{ status: number; body: Record<string, unknown> | null }> {
+    if (!/^\s*select\s[\s\S]+\sfrom\s/i.test(selectQuery)) throw new BadRequestException('Only a COQL select is sent');
+    const { token, apiDomain } = await this.accessToken();
+    const r = await this.fetchTimed(`${apiDomain}/crm/v4/coql`, {
+      method: 'POST',
+      headers: { Authorization: `Zoho-oauthtoken ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ select_query: selectQuery }),
+    });
+    const body = r.status === 204 ? null : ((await r.json().catch(() => null)) as Record<string, unknown> | null);
+    return { status: r.status, body };
+  }
+
   /** Revoke at Zoho, then forget. A failed revoke still forgets, and says so. */
   async disconnect(userId: string) {
     const row = await this.prisma.integrationConnection.findUnique({ where: { provider: PROVIDER } });

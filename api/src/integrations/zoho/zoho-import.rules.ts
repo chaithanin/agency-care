@@ -172,6 +172,8 @@ export interface DryRunReport {
   createdRange: { first: string | null; last: string | null };
   /** Zoho ids only (no names, emails or phones), so a manager can open the review cases in Zoho. */
   reviewIds: { conflict: string[]; multiple: string[] };
+  /** Records read against Zoho's own count, per module. Not ok = the figures are not to be trusted. */
+  integrity?: Record<string, { read: number; zoho: number | null; ok: boolean }>;
 }
 
 /** The whole report — counts and Zoho ids only. No name, email or phone leaves this function. */
