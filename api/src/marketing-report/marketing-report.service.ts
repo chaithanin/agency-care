@@ -183,8 +183,10 @@ export class MarketingReportService {
   }
 
   /** Whether the connector is wired, and what it would do — for the admin status panel. */
-  connection() {
+  async connection() {
+    await this.ads.refresh();
     return {
+      source: this.ads.source,
       connected: this.ads.connected,
       accounts: this.ads.accounts.map((a) => a.label),
       tokenRejected: this.ads.tokenRejected,

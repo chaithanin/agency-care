@@ -52,6 +52,7 @@ export class MetaAdsSync {
   @Cron('0 8,12,15 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async scheduled() {
+    await this.client.refresh(true);
     if (!this.client.connected) {
       this.logger.log('Meta ads sync: not configured — set META_ADS_TOKEN and META_AD_ACCOUNTS. The report is showing its snapshot.');
       return;
@@ -65,6 +66,7 @@ export class MetaAdsSync {
 
   /** Returns what happened, so a person who pressed Sync is told rather than left guessing. */
   async run(days = this.windowDays): Promise<{ accounts: number; rows: number; from: string; to: string; days: number }> {
+    await this.client.refresh(true);
     const until = bangkokDay(0);
     const since = bangkokDay(-(days - 1));
     let rows = 0;
@@ -85,7 +87,7 @@ export class MetaAdsSync {
     }
 
     this.logger.log(
-      `Meta ads sync: ${rows} row(s) from ${this.client.accounts.length} account(s), ${since} to ${until}`,
+      `Meta ads sync: ${rows} row(s) from ${this.client.accounts.length} account(s), ${since} to ${until} (token from ${this.client.source})`,
     );
     return { accounts: this.client.accounts.length, rows, from: since, to: until, days };
   }

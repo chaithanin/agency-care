@@ -158,6 +158,16 @@ export default function SettingsPage() {
                 href="/settings/integrations/zoho"
               />
             </Grid>
+            {/* Meta, read-only (2026-11-26) — the system-user token stays encrypted on the server */}
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<LinkRoundedIcon />}
+                iconBg="#0866FF"
+                title="Meta (Facebook, Instagram, WhatsApp)"
+                desc="Save the system-user token and choose which ad accounts and Pages Agency Care reads"
+                href="/settings/integrations/meta"
+              />
+            </Grid>
             {/* Imported sales carry the seller as text. When the name matches nobody, the money
                 sits in the sales report under nobody until an administrator maps it here. */}
             <Grid item xs={12} sm={6} md={4}>

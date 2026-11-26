@@ -1,4 +1,5 @@
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { META_CREDENTIALS, MetaCredentials, appSecretProof } from '../integrations/meta/meta.rules';
 
 /**
  * Meta Marketing API — daily ad figures for the Marketing Report (owner, 2026-10-30: "ต่อ Meta API").
@@ -129,25 +130,60 @@ export function countLeads(actions: Action[] | undefined): number {
 export class MetaAdsClient {
   private readonly logger = new Logger('MetaAdsClient');
 
-  get token(): string { return process.env.META_ADS_TOKEN ?? ''; }
-  get accounts(): MetaAccount[] { return parseAccounts(process.env.META_AD_ACCOUNTS); }
+  /**
+   * The token an administrator saved on Settings -> Integrations -> Meta (2026-11-26), and the ad
+   * accounts enabled there. It wins over the deploy secret when present; with nothing saved, the
+   * client reads `META_ADS_TOKEN` and `META_AD_ACCOUNTS` exactly as before. With no ad account
+   * enabled on the page, the deploy's account list is used, so saving a token alone switches the
+   * report on for the three accounts the owner already chose.
+   */
+  constructor(@Optional() @Inject(META_CREDENTIALS) private readonly saved?: MetaCredentials) {}
+  private stored: { token: string; accounts: MetaAccount[] } | null = null;
+  private storedAt = 0;
+
+  /** Re-read the saved token — at most once a minute, unless forced. Never throws. */
+  async refresh(force = false): Promise<void> {
+    if (!this.saved) return;
+    if (!force && Date.now() - this.storedAt < 60_000) return;
+    this.stored = await this.saved.credentials().catch(() => null);
+    this.storedAt = Date.now();
+  }
+
+  get token(): string { return this.stored?.token || process.env.META_ADS_TOKEN || ''; }
+  get accounts(): MetaAccount[] {
+    return this.stored?.accounts.length ? this.stored.accounts : parseAccounts(process.env.META_AD_ACCOUNTS);
+  }
+  get source(): 'settings' | 'secret' | 'none' {
+    return this.stored?.token ? 'settings' : process.env.META_ADS_TOKEN ? 'secret' : 'none';
+  }
   get version(): string { return process.env.META_API_VERSION || META_API_VERSION; }
   get connected(): boolean { return !!this.token && this.accounts.length > 0; }
+
+  /** `&appsecret_proof=` when META_APP_SECRET is set; an app with "Require App Secret" needs it. */
+  private get proof(): string {
+    const p = appSecretProof(this.token, process.env.META_APP_SECRET);
+    return p ? `&appsecret_proof=${p}` : '';
+  }
 
   /**
    * Meta refused this instance's token. Latched for the life of the process, for the same reason
    * SureMDM's is: Cloud Run reads a secret only when an instance starts, so a running process keeps
    * holding the rejected token however many times it tries. A deploy gives a fresh process.
+   *
+   * The latch belongs to the token it was raised for: a different token saved on the Settings page
+   * is tried at once, with no deploy.
    */
   private tokenRejectedWhy = '';
-  get tokenRejected(): boolean { return !!this.tokenRejectedWhy; }
-  get rejectionReason(): string { return this.tokenRejectedWhy; }
+  private rejectedToken = '';
+  get tokenRejected(): boolean { return !!this.tokenRejectedWhy && this.rejectedToken === this.token; }
+  get rejectionReason(): string { return this.tokenRejected ? this.tokenRejectedWhy : ''; }
 
   private assertUsable() {
     if (!this.connected) throw new ServiceUnavailableException('Meta Ads is not configured — set META_ADS_TOKEN and META_AD_ACCOUNTS.');
     if (this.tokenRejected) {
       throw new ServiceUnavailableException(
-        `Meta rejected this instance's token (${this.tokenRejectedWhy}). Add a new version of the `
+        `Meta rejected this instance's token (${this.tokenRejectedWhy}). Save a new token on `
+        + 'Settings -> Integrations -> Meta, which applies at once; or add a new version of the '
         + 'token secret and deploy — Cloud Run reads secrets only when an instance starts, so a '
         + 'running instance keeps the rejected one.',
       );
@@ -172,7 +208,7 @@ export class MetaAdsClient {
     let url: string | null = `https://graph.facebook.com/${this.version}/act_${account.id}/insights`
       + `?level=${level}&time_increment=1&limit=500&fields=${encodeURIComponent(fields)}`
       + `&time_range=${encodeURIComponent(JSON.stringify({ since, until }))}`
-      + `&access_token=${encodeURIComponent(this.token)}`;
+      + `&access_token=${encodeURIComponent(this.token)}${this.proof}`;
 
     // Meta pages its results; following `paging.next` is the only way to get a full month back
     while (url) {
@@ -186,7 +222,7 @@ export class MetaAdsClient {
         const err = body.error;
         const why = `${err?.code ?? res.status} ${err?.message ?? 'request failed'}`;
         // 190 = the token: expired, revoked, or the password behind it changed
-        if (err?.code === 190) this.tokenRejectedWhy = why;
+        if (err?.code === 190) { this.tokenRejectedWhy = why; this.rejectedToken = this.token; }
         this.logger.error(`Meta insights failed for ${account.label} (${level}): ${why}`);
         throw new ServiceUnavailableException(`Meta refused the request: ${why}`);
       }
@@ -227,7 +263,7 @@ export class MetaAdsClient {
     this.assertUsable();
     const edge = level === 'campaign' ? 'campaigns' : 'ads';
     const url = `https://graph.facebook.com/${this.version}/act_${account.id}/${edge}`
-      + `?fields=id,effective_status&limit=500&access_token=${encodeURIComponent(this.token)}`;
+      + `?fields=id,effective_status&limit=500&access_token=${encodeURIComponent(this.token)}${this.proof}`;
     const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
     const body = (await res.json().catch(() => ({}))) as { data?: { id?: string; effective_status?: string }[]; error?: { code?: number; message?: string } };
     if (!res.ok || body.error) {

@@ -101,6 +101,10 @@ $OPTIONAL_SECRETS = [ordered]@{
   # rest: until the secret exists the report falls back to its committed snapshot and the page
   # says so, so this costs nothing while it is unset.
   "META_ADS_TOKEN" = @("agency-meta-ads-token")
+  # The Meta app's secret (2026-11-26, Meta Ads Management Center). Optional: with it every Graph
+  # call carries appsecret_proof, and phase 2's webhooks can check Meta's signature. Without it
+  # phase 1 still reads; the Settings page says it is not set.
+  "META_APP_SECRET" = @("agency-meta-app-secret")
   # Zoho CRM connection (2026-11-26). The client of the "Agency Care" app in Zoho API Console, and
   # the key the refresh token is encrypted with. Optional: until all three exist, Settings -> Zoho
   # CRM says which is missing and nothing can connect. Read-only scopes; nothing is imported yet.

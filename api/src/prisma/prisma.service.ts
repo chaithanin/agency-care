@@ -295,6 +295,37 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('Integration connections table ready');
   }
 
+  /**
+   * Meta assets (2026-11-26, Meta Ads Management Center phase 1): what the system user can see,
+   * and which of it an administrator enabled. Additive only. To undo: DROP TABLE "meta_assets";
+   */
+  private async ensureMetaAssets() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "meta_assets" (
+         "id" TEXT PRIMARY KEY,
+         "kind" TEXT NOT NULL,
+         "meta_id" TEXT NOT NULL,
+         "name" TEXT NOT NULL,
+         "label" TEXT,
+         "parent_id" TEXT,
+         "business_id" TEXT,
+         "business_name" TEXT,
+         "currency" TEXT,
+         "status" TEXT,
+         "tasks" TEXT[] NOT NULL DEFAULT '{}',
+         "enabled" BOOLEAN NOT NULL DEFAULT false,
+         "visible" BOOLEAN NOT NULL DEFAULT true,
+         "raw" JSONB,
+         "last_seen_at" TIMESTAMPTZ,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`meta_assets table: ${(e as Error).message}`));
+    await this.$executeRawUnsafe(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "meta_assets_kind_meta_id_key" ON "meta_assets"("kind", "meta_id")',
+    ).catch(() => undefined);
+    this.logger.log('Meta assets table ready');
+  }
+
   private async ensureMetaAdInsights() {
     await this.$executeRawUnsafe(
       `CREATE TABLE IF NOT EXISTS "meta_ad_insights" (
@@ -337,6 +368,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.enablePgvector();
     await this.ensureMetaAdInsights();
     await this.ensureIntegrationConnections();
+    await this.ensureMetaAssets();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
     // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม

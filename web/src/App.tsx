@@ -134,6 +134,7 @@ const ReportsHub = lazy(() => import('./pages/ReportsHub'));
 const SocialHub = lazy(() => import('./pages/social/SocialHub'));
 const SocialSettingsPage = lazy(() => import('./pages/social/SocialSettingsPage'));
 const ZohoConnectionPage = lazy(() => import('./pages/ZohoConnectionPage'));
+const MetaConnectionPage = lazy(() => import('./pages/MetaConnectionPage'));
 
 function Splash() {
   return (
@@ -421,6 +422,7 @@ export default function App() {
         <Route path="/social" element={<SocialHub />} />
         <Route path="/settings/integrations/social" element={<SocialSettingsPage />} />
         <Route path="/settings/integrations/zoho" element={<ZohoConnectionPage />} />
+        <Route path="/settings/integrations/meta" element={<MetaConnectionPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/chat/:conversationId" element={<ChatPage />} />
