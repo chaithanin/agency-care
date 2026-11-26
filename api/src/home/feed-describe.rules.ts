@@ -196,6 +196,9 @@ export function foldFeed<T extends Foldable>(rows: T[], subject: (row: T, n: num
   }
   for (const g of groups.values()) {
     if ((g.head.count ?? 1) < 2) continue;
+    // Three checklist ticks are one fact — the checklist as it now stands — so the card says that
+    // fact as its headline (with the "3 updates" count beside it), not "3 updates" over one bullet.
+    if (g.lines.length === 1) continue;
     // Oldest first reads as what happened, in order.
     const lines = [...g.lines].reverse();
     // Too many: the newest are listed and the earlier ones counted, so the card ends on the latest.
@@ -206,6 +209,11 @@ export function foldFeed<T extends Foldable>(rows: T[], subject: (row: T, n: num
     g.head.title = subject(g.head, g.head.count ?? 1);
   }
   return out;
+}
+
+/** "updated" → "Updated". */
+export function capitalise(s: string): string {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
 /** The Bangkok day of an instant, as the folding window. */

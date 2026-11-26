@@ -7,7 +7,7 @@ import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rule
 import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
 import { checkinGpsLabel, officeVisitPurposeLabel, photoUrls } from './feed.rules';
 import { labelFromKey, prettyValue } from './pretty-value';
-import { bangkokDay, feedKindOf, foldFeed, planChange, reportHeadline, shortDay } from './feed-describe.rules';
+import { bangkokDay, capitalise, feedKindOf, foldFeed, planChange, reportHeadline, shortDay } from './feed-describe.rules';
 import { SELLING_POSITIONS } from '../common/positions';
 import { NotificationService } from '../notification/notification.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -247,7 +247,17 @@ export class HomeService {
         },
       }).catch(() => [] as any[]) : [];
       const planMap = new Map((plans as any[]).map((p) => [p.id, p]));
-      const verb: Record<string, string> = { create: 'added', update: 'edited', delete: 'deleted', assign: 'assigned', unassign: 'unassigned', restore: 'restored', approve: 'approved', login: 'logged in', impersonate: 'impersonated' };
+      // Office visit edits carry `{ changes: [...] }` and no name either — 32 of the first 200 live
+      // rows read "edited Office visit" with nothing after it. The visit itself knows who came.
+      const ovIds = [...new Set(audits.filter((a) => a.entity === 'office_visit').map((a) => a.entityId).filter(Boolean) as string[])];
+      const ovs = ovIds.length ? await this.prisma.officeVisit.findMany({
+        where: { id: { in: ovIds } }, select: { id: true, customerName: true, agencyId: true, purpose: true, visitAt: true },
+      }).catch(() => [] as any[]) : [];
+      const ovAgIds = [...new Set((ovs as any[]).map((o) => o.agencyId).filter(Boolean) as string[])];
+      const ovAgs = ovAgIds.length ? await this.prisma.agency.findMany({ where: { id: { in: ovAgIds } }, select: { id: true, name: true } }) : [];
+      const ovAgMap = new Map(ovAgs.map((x) => [x.id, x.name]));
+      const ovMap = new Map((ovs as any[]).map((o) => [o.id, o]));
+      const verb: Record<string, string> = { create: 'added', update: 'updated', delete: 'deleted', assign: 'assigned', unassign: 'unassigned', restore: 'restored', approve: 'approved', login: 'logged in', impersonate: 'impersonated' };
       const entLabel: Record<string, string> = { agency: 'Agency', appointment: 'Appointment', booking: 'Booking', office_visit: 'Office visit', customer_lead: 'Customer', plans: 'Plan', agency_location: 'Agency location' };
       for (const a of audits as any[]) {
         const meta: any = a.metadata ?? {};
@@ -275,20 +285,30 @@ export class HomeService {
           });
           continue;
         }
+        const ov = a.entity === 'office_visit' && a.entityId ? ovMap.get(a.entityId) : undefined;
+        const ovAgency = ov?.agencyId ? ovAgMap.get(ov.agencyId) : undefined;
         const name = a.entity === 'agency'
           ? (a.entityId ? agMap.get(a.entityId) : undefined)
-          : (meta.agencyName || meta.customerName || meta.apptNo || '');
+          : ov
+            ? [ov.customerName, ovAgency].filter(Boolean).join(' · ')
+            : (meta.agencyName || meta.customerName || meta.apptNo || '');
         const changes: string[] = Array.isArray(meta.changes) ? meta.changes : [];
+        const noun = String(entLabel[a.entity] ?? a.entity.replace(/_/g, ' ')).toLowerCase();
+        const changedLine = changes.length ? `Changed ${changes.map((c) => labelFromKey(c).toLowerCase()).join(', ')}` : '';
         posts.push({
           id: `au-${a.id}`, type: a.entity, occurredAt: a.createdAt,
           actor: a.user?.name,
           actorPhoto: a.user?.photoUrl ?? null,
-          title: `${verb[a.action] ?? a.action} ${entLabel[a.entity] ?? a.entity}`,
+          // "Updated an office visit", not "edited Office visit"
+          title: `${capitalise(verb[a.action] ?? a.action)} ${/^[aeiou]/.test(noun) ? 'an' : 'a'} ${noun}`,
           customerName: name ?? '',
-          description: changes.length ? `Changed: ${changes.map((c) => labelFromKey(c).toLowerCase()).join(', ')}` : (meta.action || ''),
+          description: [
+            ov ? [officeVisitPurposeLabel(ov.purpose), shortDay(ov.visitAt)].filter(Boolean).join(' · ') : '',
+            changedLine || meta.action || '',
+          ].filter(Boolean).join(' — '),
           status: meta.status,
           ...(a.action === 'update' && a.entityId
-            ? { foldKey: `${a.entity}|${a.userId ?? ''}|${a.entityId}|${bangkokDay(a.createdAt)}`, changeKey: changes.join(','), line: changes.length ? `Changed ${changes.map((c) => labelFromKey(c).toLowerCase()).join(', ')}` : undefined, foldNoun: entLabel[a.entity] ?? a.entity }
+            ? { foldKey: `${a.entity}|${a.userId ?? ''}|${a.entityId}|${bangkokDay(a.createdAt)}`, changeKey: changes.join(','), line: changedLine || undefined, foldNoun: noun }
             : {}),
         });
       }
