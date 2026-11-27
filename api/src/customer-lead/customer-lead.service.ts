@@ -15,6 +15,9 @@ import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { TagService } from '../tag/tag.service';
 import { businessInstants, dayRangeFilter } from '../common/day-range';
 import { originWhere } from './origin.rules';
+import { cleanContact } from '../online-sale/online-sale.rules';
+import { markFirstContact } from '../online-sale/first-contact';
+import { CLOSED_LEAD_STATES } from './lead-status';
 import { UnitHoldService } from '../deals/unit-hold.service';
 
 const DAY = 86400000;
@@ -881,7 +884,7 @@ export class CustomerLeadService {
       }
     }
     // #5 ปิด Lead → ต้องมีเหตุผล (Closed Reason) + บันทึกเวลา
-    const CLOSED_STATES = ['closed', 'ended', 'lost'];
+    const CLOSED_STATES: readonly string[] = CLOSED_LEAD_STATES;
     const isClosing = dto.status && CLOSED_STATES.includes(dto.status);
     // capture the previous state once — needed for WF7 (close) / WF8 (reopen) transition detection
     const prev = (dto.status !== undefined || isClosing)
@@ -1174,12 +1177,60 @@ export class CustomerLeadService {
     };
   }
 
+  /**
+   * Online Sale phase 1 (owner, 2026-11-27): "Contacted" — how the customer was reached, a note, and
+   * the next follow-up. Anyone working the customer may record it (the notes rule). A real contact
+   * (not a note: writing "called, no answer" is not an answer — review, 2026-11-27) moves
+   * `lastContactedAt` and, the first time, `firstContactedAt`, which the 1-hour target is measured by.
+   * No next follow-up given = the current one is kept; an explicit null clears it.
+   */
+  async recordContact(customerLeadId: string, body: { method?: unknown; note?: unknown; nextFollowUpAt?: unknown }, user?: EditUser) {
+    await this.assertCustomerRecordAccess(customerLeadId, user);
+    const now = new Date();
+    const c = cleanContact(body ?? {}, now);
+    if ('error' in c) throw new BadRequestException(c.error);
+    const lead = await this.prisma.customerLead.findUnique({ where: { id: customerLeadId }, select: { id: true } });
+    if (!lead) throw new NotFoundException('Customer not found');
+    const reached = c.method !== 'note';
+    const [, updated] = await this.prisma.$transaction([
+      this.prisma.customerRecord.create({
+        data: { customerLeadId, kind: 'contact_log', data: { method: c.method, note: c.note } as never, createdById: user?.id ?? null },
+      }),
+      this.prisma.customerLead.update({
+        where: { id: customerLeadId },
+        data: {
+          ...(reached ? { lastContactedAt: now } : {}),
+          ...(c.nextFollowUpAt !== undefined ? { nextFollowUpAt: c.nextFollowUpAt } : {}),
+        },
+        select: { id: true, lastContactedAt: true, firstContactedAt: true, nextFollowUpAt: true },
+      }),
+    ]);
+    // the first answer: one conditional write, so two saves at once cannot both stamp it
+    if (reached && (await markFirstContact(this.prisma, customerLeadId, now)) && !updated.firstContactedAt) updated.firstContactedAt = now;
+    if (user?.id) void this.audit.log(user.id, 'update', 'customer_lead', customerLeadId, { action: 'contacted', method: c.method });
+    return updated;
+  }
+
+  /** The customer's WhatsApp messages (Online Sale phase 1), oldest first, read-only. Same people as the notes. */
+  async whatsappMessages(customerLeadId: string, user?: EditUser) {
+    await this.assertCustomerRecordAccess(customerLeadId, user);
+    const rows = await this.prisma.waMessage.findMany({
+      where: { customerLeadId },
+      orderBy: { sentAt: 'desc' },
+      take: 300,
+      select: { id: true, direction: true, type: true, text: true, sentAt: true, status: true },
+    }).catch(() => []);
+    return rows.reverse();
+  }
+
   async recordCounts(customerLeadId: string, user?: EditUser) {
     await this.assertCustomerRecordAccess(customerLeadId, user);
-    const grouped = await this.prisma.customerRecord.groupBy({
-      by: ['kind'], where: { customerLeadId }, _count: { _all: true },
-    });
-    return Object.fromEntries(grouped.map((g) => [g.kind, g._count._all]));
+    const [grouped, whatsapp] = await Promise.all([
+      this.prisma.customerRecord.groupBy({ by: ['kind'], where: { customerLeadId }, _count: { _all: true } }),
+      // Online Sale (2026-11-27): the customer page shows a WhatsApp tab when there are messages
+      Promise.resolve().then(() => this.prisma.waMessage.count({ where: { customerLeadId } })).catch(() => 0),
+    ]);
+    return { ...Object.fromEntries(grouped.map((g) => [g.kind, g._count._all])), ...(whatsapp ? { whatsapp } : {}) };
   }
 
   /**

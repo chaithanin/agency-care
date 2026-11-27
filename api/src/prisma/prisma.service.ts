@@ -314,6 +314,29 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   /**
+   * Online Sale phase 1 (2026-11-27): the first-response target of an online lead and when it was
+   * first answered, plus the two marks that stop the reminder and the escalation repeating.
+   * Additive only. To undo: ALTER TABLE "customer_leads" DROP COLUMN "response_due_at",
+   *   DROP COLUMN "first_contacted_at", DROP COLUMN "response_alerted_at", DROP COLUMN "response_escalated_at";
+   */
+  private async ensureOnlineSaleColumns() {
+    for (const col of [
+      '"response_due_at" TIMESTAMPTZ',
+      '"first_contacted_at" TIMESTAMPTZ',
+      '"response_alerted_at" TIMESTAMPTZ',
+      '"response_escalated_at" TIMESTAMPTZ',
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS ${col}`)
+        .catch((e) => this.logger.warn(`customer_leads online-sale column: ${(e as Error).message}`));
+    }
+    // the reminder job reads only leads still waiting for their first answer
+    await this.$executeRawUnsafe(
+      'CREATE INDEX IF NOT EXISTS "customer_leads_response_due_open_idx" ON "customer_leads"("response_due_at") WHERE "first_contacted_at" IS NULL AND "response_due_at" IS NOT NULL',
+    ).catch(() => undefined);
+    this.logger.log('Online Sale columns ready');
+  }
+
+  /**
    * Zoho stage 3 (2026-11-27): a read-only copy of Zoho's calls, meetings, tasks, notes and deals,
    * shown on the customer. Never Agency Care tasks or deals. `customer_lead_id` is filled by the
    * sync from the customer's Zoho id (no foreign key, like meta_lead_events: an undone import's
@@ -667,6 +690,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureMetaAdInsights();
     await this.ensureIntegrationConnections();
     await this.ensureZohoActivities();
+    await this.ensureOnlineSaleColumns();
     await this.ensureMetaAssets();
     await this.ensureMetaAdObjects();
     await this.ensureMetaLeadEvents();

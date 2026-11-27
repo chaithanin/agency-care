@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { markFirstContact } from '../../online-sale/first-contact';
 import { AuditService } from '../../audit/audit.service';
 import { buildIndex, phoneKeysOf } from '../zoho/zoho-import.rules';
 import { MetaConnectionService } from './meta-connection.service';
@@ -161,6 +162,8 @@ export class MetaWhatsAppService {
         status: 'sent', customerLeadId: lastIn.customerLeadId, sentById: userId,
       },
     });
+    // a reply is an answer: Online Sale's 1-hour target stops here too (review, 2026-11-27)
+    await markFirstContact(this.prisma, lastIn.customerLeadId);
     this.audit.log(userId, 'create', 'wa_message', wamid, { waId, length: body.length });
     return { ok: true, wamid };
   }

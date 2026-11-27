@@ -2694,6 +2694,12 @@ model CustomerLead {
   followupEscalatedDays Int?      @map("followup_escalated_days")
   followupEscalatedFor  DateTime? @map("followup_escalated_for")
   lastContactedAt       DateTime? @map("last_contacted_at")
+  /// Online Sale (2026-11-27): when an online lead that arrived automatically must be answered, when
+  /// it first was, and the marks that stop its reminder / escalation repeating.
+  responseDueAt         DateTime? @map("response_due_at")
+  firstContactedAt      DateTime? @map("first_contacted_at")
+  responseAlertedAt     DateTime? @map("response_alerted_at")
+  responseEscalatedAt   DateTime? @map("response_escalated_at")
   lostReason            String?   @map("lost_reason") // เหตุผลตอนปิด/เสียโอกาส (Lost Price/Competitor/No Budget/Not Interested/Duplicate)
   closedAt              DateTime? @map("closed_at")
   ongoingAppointments   Int       @default(0) @map("ongoing_appointments")

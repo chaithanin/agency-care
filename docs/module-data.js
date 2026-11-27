@@ -32,6 +32,10 @@ const GROUPS = [
     ['Complaint Management', '/help-requests?category=complaint', 'The complaint queue. <b>Over SLA</b> counts open complaints past their deadline in clock time, not working hours.', ''],
     ['Assessment Dashboard', '/assessment-dashboard', 'Every average is shown with the number of ratings behind it, because a 5.00 from a single rating says far less than a 4.2 from forty.', ''],
   ]],
+  ['Online Sale', 'online', 'Online Sale staff (by position) and managers and above (owner, 27 Nov 2026). Every online lead from Zoho, Facebook and Instagram Lead Ads and WhatsApp, in one queue.', [
+    ['Online Leads', '/online-sale', 'The online-lead queue: No seller yet, Mine, Due, Overdue and All, filtered by where each lead came from. Tick leads and Assign them to a Sales, Closer or Online Sale person, who gets one message listing them (LINE or in-app, as they chose). Contacted records how the customer was reached and the next follow-up. A new online lead must be answered within 1 hour (09:00–18:00): its seller, or Online Sale staff while it has none, is reminded when the hour comes, and managers are told an hour later.', ''],
+    ['Online Dashboard', '/online-sale/dashboard', 'Online leads for the last 7, 30 or 90 days by where they came from and by day: how many have a seller, how many became a viewing or a deal, the backlog with no seller, and the share answered within 1 hour (only leads that had the target; the November Zoho import is history). Each number opens its leads.', ''],
+  ]],
   ['Agency', 'agencies', 'The agencies that bring customers - who they are, who looks after them, and how they are brought on.', [
     ['Agencies', '/agencies', 'Four tabs over the same agencies: All Agencies, Focus List, New Acquisition and Scores.', ''],
     ['Agency Matrix', '/agency-matrix', 'A month of activity per agency per seller, one cell per day. Activity types are Plan, Call / Text, LINE, Visit Agency, Visit Us, Bring Customer, Event, Office, Booth and Other; the tabs narrow it to NEED ANS, NEED CONTRACT or REPORT. Each edit is kept as a version, with its date, author and status.', ''],
@@ -134,6 +138,8 @@ const OTHER = [
     ['Promotion', '/promotions', 'Same page as Master Data › Promotions.'],
     ['Request Help', '/help-requests', 'Same page as Help Requests.'],
     ['Task', '/tasks', 'Same page as Tasks &amp; Reminders.'],
+    ['Online Leads', '/online-sale', 'Same page as Online Sale › Online Leads. Online Sale staff only.'],
+    ['Online Dashboard', '/online-sale/dashboard', 'Same page as Online Sale › Online Dashboard. Online Sale staff only.'],
   ]],
   ['Staff menu', [
     ['Marketing Materials', '/inventory', 'Same page as Master Data › Marketing Materials.'],

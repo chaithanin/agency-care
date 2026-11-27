@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { markFirstContact } from '../online-sale/first-contact';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -434,6 +435,8 @@ export class GalleryAppointmentService {
 
     if (before.leadId) {
       await this.prisma.customerLead.update({ where: { id: before.leadId }, data: { lastContactedAt: now } }).catch(() => {});
+      // the customer came in: Online Sale's 1-hour target is met if it was still running
+      await markFirstContact(this.prisma, before.leadId, now);
     }
     this.realtime.emitChange('appointments');
     void this.audit.log(user.id, 'update', 'appointment', id, { changes: ['status'], status: 'checked_in', visitNo: visit.visitNo });

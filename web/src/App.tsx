@@ -12,6 +12,8 @@ import LoginPage from './pages/LoginPage';
 import LineLinkPage from './pages/LineLinkPage';
 // Marketing pages: the system administrator only, for now (owner, 2026-11-27)
 import { MarketingOnly } from './auth/marketingAccess';
+// Online Sale (owner, 2026-11-27): Online Sale staff and managers
+import { OnlineSaleOnly } from './auth/onlineSaleAccess';
 
 // Route-level code-splitting (#20): every page below loads on demand, so the initial
 // bundle no longer ships all ~85 pages. Each becomes its own async chunk.
@@ -134,6 +136,8 @@ const AgencyHub = lazy(() => import('./pages/AgencyHub'));
 const SalesAgencyListPage = lazy(() => import('./pages/SalesAgencyListPage'));
 const ReportsHub = lazy(() => import('./pages/ReportsHub'));
 const SocialHub = lazy(() => import('./pages/social/SocialHub'));
+const OnlineLeadsPage = lazy(() => import('./pages/online-sale/OnlineLeadsPage'));
+const OnlineDashboardPage = lazy(() => import('./pages/online-sale/OnlineDashboardPage'));
 const SocialSettingsPage = lazy(() => import('./pages/social/SocialSettingsPage'));
 const ZohoConnectionPage = lazy(() => import('./pages/ZohoConnectionPage'));
 const MetaConnectionPage = lazy(() => import('./pages/MetaConnectionPage'));
@@ -443,6 +447,8 @@ export default function App() {
         <Route path="/marketing/audiences" element={<MarketingOnly><MetaAudiencesPage /></MarketingOnly>} />
         <Route path="/marketing/creatives" element={<MarketingOnly><CreativeLibraryPage /></MarketingOnly>} />
         <Route path="/marketing/results" element={<MarketingOnly><CampaignResultsPage /></MarketingOnly>} />
+        <Route path="/online-sale" element={<OnlineSaleOnly><OnlineLeadsPage /></OnlineSaleOnly>} />
+        <Route path="/online-sale/dashboard" element={<OnlineSaleOnly><OnlineDashboardPage /></OnlineSaleOnly>} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/chat/:conversationId" element={<ChatPage />} />

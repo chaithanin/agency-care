@@ -154,6 +154,18 @@ export class CustomerLeadController {
     return this.svc.listRecords(id, kind, req.user);
   }
 
+  /** Online Sale phase 1: "Contacted" — method, note, next follow-up. The first one meets the 1-hour target. */
+  @Post(':id/contacts')
+  recordContact(@Req() req: ReqUser, @Param('id') id: string, @Body() body: { method?: unknown; note?: unknown; nextFollowUpAt?: unknown }) {
+    return this.svc.recordContact(id, body, req.user);
+  }
+
+  /** Online Sale phase 1: the customer's WhatsApp conversation, read-only. */
+  @Get(':id/whatsapp')
+  whatsapp(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.whatsappMessages(id, req.user);
+  }
+
   /** Zoho stage 3: the customer's Zoho calls, meetings, tasks, notes and deals, read-only. */
   @Get(':id/zoho-history')
   zohoHistory(@Req() req: ReqUser, @Param('id') id: string) {

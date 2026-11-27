@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'crypto';
+import { intakeTarget } from '../../online-sale/online-sale.rules';
 import { CustomerIndex, emailKey, emailKeysOf, phoneKeysOf } from '../zoho/zoho-import.rules';
 
 /**
@@ -118,6 +119,8 @@ export function customerFromLead(lead: MetaLead, contact: ReturnType<typeof cont
     externalRecordId: externalIdOfLead(lead.id),
     importedAt: ctx.now,
     originalCreatedAt: created && !Number.isNaN(created.getTime()) ? created : null,
+    // Online Sale (2026-11-27): answer within 1 hour of when the customer filled the form
+    responseDueAt: intakeTarget(created && !Number.isNaN(created.getTime()) ? created : null, ctx.now),
     dataScope: 'operational',
     reportEligible: true,
   };
