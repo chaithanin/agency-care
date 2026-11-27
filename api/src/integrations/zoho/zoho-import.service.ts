@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger } from '@nes
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { ZohoService } from './zoho.service';
+import { intakeTarget } from '../../online-sale/online-sale.rules';
 import {
   CONTACT_FIELDS, CustomerIndex, DryRunReport, LEAD_FIELDS, OWNER_MAP, ZohoModule, ZohoRecord, attributionFrom,
   blanksToFill, buildIndex, buildReport, classify, customerFromZoho, emailKeysOf, externalIdOf, interestFrom,
@@ -380,7 +381,7 @@ export class ZohoImportService {
    */
   async createOnlineLead(
     module: ZohoModule, d: Record<string, unknown>, r: ZohoRecord,
-    ctx: { batchId: string; userId: string; now: Date; empByCode: Map<string, string> }, idx?: CustomerIndex,
+    ctx: { batchId: string; userId: string; now: Date; empByCode: Map<string, string>; withResponseTarget?: boolean }, idx?: CustomerIndex,
   ): Promise<string> {
     const ownerName = r.ownerName ?? '';
     const empId = OWNER_MAP[ownerName] ? ctx.empByCode.get(OWNER_MAP[ownerName]) : undefined;
@@ -388,7 +389,13 @@ export class ZohoImportService {
     const created = await this.prisma.customerLead.create({
       // owner_name stays blank: a free-text owner makes a lead count as owned, and these must
       // reach the unassigned list (decision 4). The Zoho owner is kept as a record below.
-      data: { ...customerFromZoho(module, d, { ownerIds: empId ? [empId] : [], batchId: ctx.batchId, userId: ctx.userId, now: ctx.now, scope }), ownerName: null } as never,
+      data: {
+        ...customerFromZoho(module, d, { ownerIds: empId ? [empId] : [], batchId: ctx.batchId, userId: ctx.userId, now: ctx.now, scope }),
+        ownerName: null,
+        // Online Sale (2026-11-27): a lead the SYNC brings in is answered within 1 hour of when it
+        // reached Zoho; the November import and review decisions are history and get no target
+        ...(ctx.withResponseTarget ? { responseDueAt: intakeTarget(r.createdTime ? new Date(r.createdTime) : null, ctx.now) } : {}),
+      } as never,
       select: { id: true },
     });
     const att = attributionFrom(d);

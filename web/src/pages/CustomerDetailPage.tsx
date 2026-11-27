@@ -29,6 +29,9 @@ import LeadPhotosTab from '../components/LeadPhotosTab';
 import OfficeVisitReportsTab from '../components/OfficeVisitReportsTab';
 import LeadConversationsTab from '../components/LeadConversationsTab';
 import ZohoHistoryTab from '../components/ZohoHistoryTab';
+import CustomerWhatsAppTab from '../components/CustomerWhatsAppTab';
+import ContactLogDialog from '../components/ContactLogDialog';
+import ContactLogList from '../components/ContactLogList';
 import { ORIGIN_LABEL, originOf } from '../utils/origin';
 import { useAuth, featureOn } from '../auth/AuthContext';
 import { channelLabel } from '../api/officeVisits';
@@ -57,7 +60,7 @@ interface ProjectShown {
 }
 
 const TABS = ['Home', 'General Note', 'Office Visit Reports', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'Photo report', 'Activity', 'Quotation', 'Sales Order', 'Contract'];
-const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo report', 'Activity', 'Office Visit Reports', 'Conversations', 'Quotation', 'Sales Order', 'Contract', 'Zoho']);
+const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo report', 'Activity', 'Office Visit Reports', 'Conversations', 'Quotation', 'Sales Order', 'Contract', 'Zoho', 'WhatsApp']);
 // map tab name → generic record kind (Quotation/Sales Order use the custom QuotationTab)
 const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', Task: 'task', 'General Note': 'conversation', Contract: 'contract' };
 const QUOTE_KIND: Record<string, string> = { Quotation: 'quotation', 'Sales Order': 'sales_order' };
@@ -94,7 +97,11 @@ export default function CustomerDetailPage() {
   const [counts, setCounts] = useState<Record<string, number>>({});
   // Zoho stage 3 (2026-11-27): a customer imported from Zoho, or joined to a Zoho record, has a Zoho tab
   const fromZoho = c?.dataSource === 'zoho_import' || (counts.zoho_link ?? 0) > 0;
-  const tabsShown = fromZoho ? [...visibleTabs, 'Zoho'] : visibleTabs;
+  // Online Sale (2026-11-27): a customer who wrote to the company WhatsApp has a WhatsApp tab
+  const onWhatsApp = c?.dataSource === 'meta_whatsapp' || (counts.whatsapp ?? 0) > 0;
+  const tabsShown = [...visibleTabs, ...(fromZoho ? ['Zoho'] : []), ...(onWhatsApp ? ['WhatsApp'] : [])];
+  const [contactOpen, setContactOpen] = useState(false);
+  const [contactSaved, setContactSaved] = useState(0);
   // FR09 - which projects this customer was presented or taken to. Derived on the server from
   // their appointments, so it cannot disagree with the appointments themselves.
   const [shown, setShown] = useState<{ appointments: number; projects: ProjectShown[]; emptyText: string } | null>(null);
@@ -215,6 +222,10 @@ export default function CustomerDetailPage() {
                     : c.agencyName} /></Grid>
                   <Grid item xs={6}><InfoRow label="Next Follow-up" value={c.nextFollowUpAt ? formatDate(c.nextFollowUpAt) : '—'} /></Grid>
                   <Grid item xs={6}><InfoRow label="Last Contacted" value={c.lastContactedAt ? formatDate(c.lastContactedAt) : '—'} /></Grid>
+                  <Grid item xs={12}>
+                    <Button size="small" variant="outlined" onClick={() => setContactOpen(true)}>Contacted…</Button>
+                    <ContactLogList customerId={c.id} reloadKey={contactSaved} />
+                  </Grid>
                   <Grid item xs={12}><MarketingConsentRow lead={c} onChanged={load} /></Grid>
                 </Grid>
                 {(c.qualBudget || c.qualProject || c.qualUnitType || c.qualTimeline || c.qualPurpose) && (
@@ -277,6 +288,7 @@ export default function CustomerDetailPage() {
             {tab === 'Office Visit Reports' && <OfficeVisitReportsTab leadId={c.id} />}
             {tab === 'Conversations' && <LeadConversationsTab leadId={c.id} />}
             {tab === 'Zoho' && <ZohoHistoryTab customerId={c.id} />}
+            {tab === 'WhatsApp' && <CustomerWhatsAppTab customerId={c.id} />}
             {QUOTE_KIND[tab] && <QuotationTab customerId={c.id} kind={QUOTE_KIND[tab]} />}
             {tab === 'Activity' && (
               <Box>
@@ -359,6 +371,7 @@ export default function CustomerDetailPage() {
           onSaved={(dealId) => { setRepeatOpen(false); navigate(`/deals?open=${dealId}`); }}
           onOpenDeal={(dealId) => navigate(`/deals?open=${dealId}`)} />
       )}
+      <ContactLogDialog open={contactOpen} leadId={c.id} leadName={c.name} onClose={() => setContactOpen(false)} onSaved={() => { load(); setContactSaved((n) => n + 1); }} />
     </Box>
   );
 }

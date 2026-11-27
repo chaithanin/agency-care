@@ -117,6 +117,7 @@ import { ChatModule } from './chat/chat.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { MarketingReportModule } from './marketing-report/marketing-report.module';
 import { ZohoModule } from './integrations/zoho/zoho.module';
+import { OnlineSaleModule } from './online-sale/online-sale.module';
 import { MetaModule } from './integrations/meta/meta.module';
 import { MarketingCenterModule } from './marketing-center/marketing-center.module';
 import { SocialCenterModule } from './social-center/social-center.module';
@@ -251,6 +252,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     AssistantModule,
     MarketingReportModule,
     ZohoModule,
+    OnlineSaleModule,
     MetaModule,
     MarketingCenterModule,
     SocialCenterModule,

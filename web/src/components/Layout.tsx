@@ -92,6 +92,8 @@ import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
+import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
+import { seesOnlineSale } from '../auth/onlineSaleAccess';
 import DirectionsWalkRoundedIcon from '@mui/icons-material/DirectionsWalkRounded';
 import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
 import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
@@ -275,6 +277,12 @@ export default function Layout({ children }: { children: ReactNode }) {
   // Marketing: the system administrator only, for now (owner, 2026-11-27; was admin, super_admin,
   // manager and marketing). One list, shared with the page guard: auth/marketingAccess.tsx
   const seesMarketing = can(user, MARKETING_PREVIEW_ROLES);
+  // Online Sale (owner, 2026-11-27): Online Sale staff by position, and managers and up
+  const seesOnline = seesOnlineSale(user);
+  const onlineSaleItems: NavEntry[] = [
+    { to: '/online-sale', label: 'Online Leads', icon: <SupportAgentRoundedIcon /> },
+    { to: '/online-sale/dashboard', label: 'Online Dashboard', icon: <InsightsRoundedIcon /> },
+  ];
   const marketingItems: NavEntry[] = [
     // Social Media Center (owner, 2026-11-27): Marketing and managers only, like the API under /social
     { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
@@ -311,6 +319,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     ] },
+    { key: 'online', label: 'Online Sale', visible: seesOnline, items: onlineSaleItems },
     { key: 'sales', label: 'Sales', items: [
       { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
       // renamed: the board is the lead funnel, and a closed deal is a sold deal
@@ -464,7 +473,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   // different optional keys, so adding `hidden` to some of them produced a union TypeScript
   // could not assign to itself. The same widening is why the lines below already read
   // `it as { adminOnly?: boolean }`; naming the shape once is the smaller of the two evils.
-  const navItems: NavEntry[] = isManager ? managerGroups.flatMap((g) => g.items as NavEntry[]) : (isStaff ? [...staffNav, ...(seesMarketing ? marketingItems : [])] : salesNav) as NavEntry[];
+  const navItems: NavEntry[] = isManager ? managerGroups.flatMap((g) => g.items as NavEntry[]) : (isStaff ? [...staffNav, ...(seesMarketing ? marketingItems : [])] : [...salesNav, ...(seesOnline ? onlineSaleItems : [])]) as NavEntry[];
   /**
    * The flat sales/staff menu rendered `navItems` straight, so it applied NEITHER `adminOnly`
    * NOR `hidden` - both of which the grouped manager menu has always applied. A `hidden` entry in

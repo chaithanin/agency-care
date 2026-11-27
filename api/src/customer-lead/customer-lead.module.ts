@@ -11,5 +11,7 @@ import { TagModule } from '../tag/tag.module';
   imports: [PrismaModule, VenioModule, DealsModule, AutomationModule, TagModule],
   controllers: [CustomerLeadController],
   providers: [CustomerLeadService],
+  // Online Sale assigns through the same update as the customer page (2026-11-27)
+  exports: [CustomerLeadService],
 })
 export class CustomerLeadModule {}
