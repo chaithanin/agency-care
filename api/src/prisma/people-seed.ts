@@ -52,6 +52,11 @@ export const POSITIONS: { code: string; name: string; dept: string }[] = [
   { code: 'DIRECTOR', name: 'Director', dept: 'MANAGEMENT' },
   { code: 'CEO', name: 'CEO', dept: 'MANAGEMENT' },
   { code: 'BUSINESSMAN', name: 'Businessman', dept: 'MANAGEMENT' },
+  // Online Sale (owner, 2026-11-27): the Online Sale tab and its reminders follow Employee.position
+  // 'online_sale', and the master had no position that set it — choosing any position here wrote
+  // 'sales' over it. APPEND ONLY: the seed id is the index (seed_pos_NNN), so an entry inserted
+  // above would take an id that already exists and silently never be created.
+  { code: 'ONLINE_SALE', name: 'Online Sale', dept: 'SALES' },
 ];
 
 export const ZONES: { code: string; name: string }[] = [
@@ -101,8 +106,10 @@ export const DEFAULT_PERMISSIONS: Record<string, boolean> = {
  * agency_support_manager ลบแผนได้, businessman ไม่ต้องมีแผน) จึงต้องเซ็ตคู่กันไว้
  * ไม่งั้นเลือกตำแหน่งในฟอร์มใหม่แล้วสิทธิ์จะไม่ขยับ
  */
-export function legacyPositionFor(positionCode?: string | null): 'sales' | 'closer' | 'agency_support' | 'agency_support_manager' | 'businessman' {
+export function legacyPositionFor(positionCode?: string | null): 'sales' | 'closer' | 'agency_support' | 'agency_support_manager' | 'businessman' | 'online_sale' {
   switch (positionCode) {
+    case 'ONLINE_SALE':
+      return 'online_sale';
     case 'CLOSER':
     case 'CLOSING_MANAGER':
       return 'closer';
