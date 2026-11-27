@@ -58,7 +58,9 @@ export class SocialPostService {
 
   private async resolveAccounts(targets: TargetSel[]) {
     const ids = [...new Set(targets.map((t) => t.accountId))];
-    const accounts = await this.prisma.socialAccount.findMany({ where: { id: { in: ids } }, select: { id: true, platform: true, status: true } });
+    // connection_type 'oauth' only: a Social Center manual account must never become an API target the
+    // 30-second worker would try to publish (owner, 2026-11-27)
+    const accounts = await this.prisma.socialAccount.findMany({ where: { id: { in: ids }, connectionType: 'oauth' }, select: { id: true, platform: true, status: true } });
     return new Map(accounts.map((a) => [a.id, a]));
   }
 

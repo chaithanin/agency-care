@@ -144,6 +144,7 @@ const AdDraftEditorPage = lazy(() => import('./pages/AdDraftEditorPage'));
 const MetaAudiencesPage = lazy(() => import('./pages/MetaAudiencesPage'));
 const CreativeLibraryPage = lazy(() => import('./pages/CreativeLibraryPage'));
 const CampaignResultsPage = lazy(() => import('./pages/CampaignResultsPage'));
+const SocialCenterPage = lazy(() => import('./pages/social-center/SocialCenterPage'));
 
 function Splash() {
   return (
@@ -441,6 +442,8 @@ export default function App() {
         <Route path="/marketing/audiences" element={<MetaAudiencesPage />} />
         <Route path="/marketing/creatives" element={<CreativeLibraryPage />} />
         <Route path="/marketing/results" element={<CampaignResultsPage />} />
+        <Route path="/social-center" element={<SocialCenterPage />} />
+        <Route path="/social-center/:tab" element={<SocialCenterPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/chat/:conversationId" element={<ChatPage />} />
