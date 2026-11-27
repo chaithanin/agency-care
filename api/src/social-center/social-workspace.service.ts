@@ -3,7 +3,8 @@ import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import type { RequestUser } from '../common/current-user.decorator';
-import { TYPE_LABEL, seesAllAccounts } from './social-center.rules';
+import { SOCIAL_CENTER_ROLES, TYPE_LABEL, seesAllAccounts } from './social-center.rules';
+import { can } from '../common/role-access';
 import { MediaRef, PostPlatform, postProblems, resolveFor } from './social-post.rules';
 import { EXPORT_COLUMNS, STATUS_LABEL, TaskAction, TaskStatus, evidenceProblem, openUrl, stepsFor, tally, transition } from './social-task.rules';
 import { officialPlan } from './social-official.rules';
@@ -59,7 +60,12 @@ export class SocialWorkspaceService {
     const mine = await this.myAccounts(me);
     if (mine) { const not = [...ids].filter((id) => !mine.has(id)); if (not.length) throw new ForbiddenException(`${not.length} of the chosen accounts are not assigned to you`); }
     const assigneeOverride = str(body.assigneeId, 40) || null;
-    if (assigneeOverride && !(await this.prisma.user.findUnique({ where: { id: assigneeOverride }, select: { isActive: true } }))?.isActive) throw new BadRequestException('Choose an active person');
+    // security review: only a manager gives tasks to someone else, and only to a Social Center person
+    if (assigneeOverride && assigneeOverride !== me.id && !seesAllAccounts(me)) throw new ForbiddenException('Only a manager assigns tasks to someone else');
+    if (assigneeOverride) {
+      const u = await this.prisma.user.findUnique({ where: { id: assigneeOverride }, select: { isActive: true, role: true, activeRole: true } });
+      if (!u?.isActive || !can(u as never, SOCIAL_CENTER_ROLES)) throw new BadRequestException('Choose an active marketing person or manager');
+    }
 
     const accounts = await this.prisma.socialAccount.findMany({
       where: { id: { in: [...ids] }, deletedAt: null, connectionType: { in: ['manual', 'meta'] } },
@@ -101,8 +107,8 @@ export class SocialWorkspaceService {
     if (!b) throw new NotFoundException('Batch not found');
     const post = await this.prisma.socialPost.findUnique({ where: { id: b.postId }, include: { variants: true } });
     if (!post || post.approvalState !== 'approved') throw new BadRequestException('The post is not approved now, so nothing can be prepared from it');
-    const failed = await this.prisma.socialPublishingTask.findMany({ where: { batchId, status: 'failed' }, include: { account: true } });
     const mine = await this.myAccounts(me);
+    const failed = await this.prisma.socialPublishingTask.findMany({ where: { batchId, status: 'failed', ...(mine ? { accountId: { in: [...mine] } } : {}) }, include: { account: true } });
     const content = { body: post.body, hashtags: post.hashtags, platforms: post.platforms as PostPlatform[], media: (post.media as unknown as MediaRef[]) ?? [] };
     const variants = post.variants.map((v) => ({ platform: v.platform as PostPlatform, accountId: v.accountId, body: v.body, hashtags: v.hashtags }));
     let fixed = 0;
@@ -136,6 +142,8 @@ export class SocialWorkspaceService {
     if (!t) throw new NotFoundException('Task not found');
     const manager = seesAllAccounts(me);
     if (!manager && t.assigneeId !== me.id) throw new ForbiddenException('This task is assigned to someone else');
+    // and the account must still be theirs: an unassigned person's open tasks stop being actionable
+    if (!manager && !(await this.myAccounts(me))?.has(t.accountId)) throw new ForbiddenException('This account is no longer assigned to you');
     if ((action === 'cancel' || action === 'reopen') && !manager) throw new ForbiddenException('A manager cancels or reopens a task');
     const from = t.status; // read before the write, which changes it
     const step = transition(t.mode, from, action);
@@ -147,7 +155,8 @@ export class SocialWorkspaceService {
       const why = evidenceProblem(t.platform, body.evidenceUrl);
       if (why) throw new BadRequestException(why);
       const fileId = str(body.evidenceFileId, 40) || null;
-      if (fileId && !(await this.prisma.socialMediaFile.findUnique({ where: { id: fileId }, select: { id: true } }))) throw new BadRequestException('The screenshot is not one uploaded here');
+      const f = fileId ? await this.prisma.socialMediaFile.findUnique({ where: { id: fileId }, select: { uploadedById: true, kind: true } }) : null;
+      if (fileId && (!f || f.kind !== 'image' || (f.uploadedById !== me.id && !manager))) throw new BadRequestException('The screenshot must be an image you uploaded');
       Object.assign(data, { confirmedAt: new Date(), confirmedById: me.id, evidenceUrl: String(body.evidenceUrl).trim(), evidenceFileId: fileId, error: null });
     }
     if (action === 'fail') { if (!note) throw new BadRequestException('Say what went wrong'); data.error = note; }
@@ -174,7 +183,8 @@ export class SocialWorkspaceService {
 
   async batches(me: RequestUser) {
     const mine = await this.myAccounts(me);
-    const rows = await this.prisma.socialPublishingBatch.findMany({ orderBy: { createdAt: 'desc' }, take: 200, include: { post: { select: { title: true, body: true, campaignId: true } } } });
+    // filtered in the query, so a marketing user's batches are not crowded out by 200 newer ones of others
+    const rows = await this.prisma.socialPublishingBatch.findMany({ where: mine ? { tasks: { some: { accountId: { in: [...mine] } } } } : {}, orderBy: { createdAt: 'desc' }, take: 200, include: { post: { select: { title: true, body: true, campaignId: true } } } });
     const tasks = await this.prisma.socialPublishingTask.findMany({ where: { batchId: { in: rows.map((b) => b.id) }, ...(mine ? { accountId: { in: [...mine] } } : {}) }, select: { batchId: true, status: true } });
     const names = await this.names(rows.map((b) => b.createdById));
     return {

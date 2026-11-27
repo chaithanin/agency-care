@@ -3976,6 +3976,7 @@ model SocialPost {
   project       String?
   templateId    String?   @map("template_id")
   approvalState String    @default("draft") @map("approval_state") // draft | pending | approved | rejected | archived
+  editorIds     String[]  @default([]) @map("editor_ids") // everyone who wrote or edited the current version (and a template's author): none of them approves it
   version       Int       @default(1)
   submittedAt   DateTime? @map("submitted_at")
   approvedAt    DateTime? @map("approved_at")
@@ -6264,6 +6265,7 @@ model SocialPublishingTask {
   externalUrl    String?   @map("external_url") // official: Meta's permalink
   attempts       Int       @default(0)
   nextAttemptAt  DateTime? @map("next_attempt_at") // official: when to try Meta again
+  claimedUntil   DateTime? @map("claimed_until") // official: a run is sending it; nobody else touches it until then
   remindedAt     DateTime? @map("reminded_at")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")

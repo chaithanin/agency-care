@@ -15,6 +15,9 @@ import type { TaskAction } from './social-task.rules';
  * Social Media Management Center (owner, 2026-11-27). Marketing and managers reach it; what each
  * may DO (manage accounts, approve, publish for an account) is decided in the services.
  */
+/** Query values as plain strings only: `?status[not]=x` must never reach Prisma as an operator (security review). */
+const qs = (q: Record<string, unknown>) => Object.fromEntries(Object.entries(q ?? {}).filter(([, v]) => typeof v === 'string')) as Record<string, string>;
+
 @Roles(...SOCIAL_CENTER_ROLES)
 @Controller('social-center')
 export class SocialCenterController {
@@ -28,7 +31,7 @@ export class SocialCenterController {
 
   // ── phase 1: accounts and groups ──
   @Get('accounts')
-  list(@Query() q: Record<string, string>) { return this.accounts.list(q); }
+  list(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.accounts.list(me, qs(q)); }
 
   @Get('staff')
   staff() { return this.accounts.staff(); }
@@ -62,7 +65,7 @@ export class SocialCenterController {
 
   // ── phase 2: posts, approval, templates, campaigns ──
   @Get('posts')
-  listPosts(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.posts.list(me, q); }
+  listPosts(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.posts.list(me, qs(q)); }
 
   @Post('posts')
   createPost(@CurrentUser() me: RequestUser, @Body() body: Record<string, unknown>) { return this.posts.create(me, body); }
@@ -137,7 +140,7 @@ export class SocialCenterController {
   }
 
   @Get('tasks')
-  tasks(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.work.tasks(me, q); }
+  tasks(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.work.tasks(me, qs(q)); }
 
   @Get('tasks/:id')
   task(@CurrentUser() me: RequestUser, @Param('id') id: string) { return this.work.task(me, id); }
@@ -149,11 +152,11 @@ export class SocialCenterController {
   }
 
   @Get('history')
-  history(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.work.history(me, q); }
+  history(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.work.history(me, qs(q)); }
 
   // ── phase 4: calendar, schedules, dashboard ──
   @Get('calendar')
-  calendar(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.plan.calendar(me, q); }
+  calendar(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.plan.calendar(me, qs(q)); }
 
   @Get('schedules')
   schedules() { return this.plan.schedules(); }
@@ -165,7 +168,7 @@ export class SocialCenterController {
   updateSchedule(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) { return this.plan.saveSchedule(me, id, body); }
 
   @Get('dashboard')
-  dashboard(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.plan.dashboard(me, q); }
+  dashboard(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.plan.dashboard(me, qs(q)); }
 
   // ── phase 5: official publishing to Pages and Instagram professional accounts ──
   @Get('settings')

@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import type { RequestUser } from '../common/current-user.decorator';
 import {
-  BULK_ACTIONS, BulkAction, GROUP_KINDS, MANUAL_TYPES, MAX_BULK, ManualType, TYPE_LABEL, canManageAccounts, cleanManualAccount, parseCsv, typeFromCsv,
+  BULK_ACTIONS, BulkAction, GROUP_KINDS, MANUAL_TYPES, MAX_BULK, ManualType, TYPE_LABEL, canManageAccounts, cleanManualAccount, parseCsv, seesAllAccounts, typeFromCsv,
 } from './social-center.rules';
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -29,12 +29,12 @@ export class SocialAccountsService {
     const roles = ['marketing', 'manager', 'super_admin', 'admin'] as never[];
     const rows = await this.prisma.user.findMany({
       where: { isActive: true, OR: [{ role: { in: roles } }, { activeRole: { in: roles } }] },
-      select: { id: true, name: true, email: true, role: true }, orderBy: { name: 'asc' },
+      select: { id: true, name: true }, orderBy: { name: 'asc' },
     });
     return { staff: rows };
   }
 
-  async list(q: { search?: string; platform?: string; status?: string; groupId?: string; assigneeId?: string; connection?: string }) {
+  async list(me: RequestUser, q: { search?: string; platform?: string; status?: string; groupId?: string; assigneeId?: string; connection?: string }) {
     const where: Record<string, unknown> = { connectionType: { in: q.connection === 'manual' || q.connection === 'meta' ? [q.connection] : ['manual', 'meta'] }, deletedAt: null };
     if (q.platform === 'facebook' || q.platform === 'instagram') where.platform = q.platform;
     if (q.status === 'active') where.status = 'active';
@@ -45,6 +45,8 @@ export class SocialAccountsService {
     }
     if (q.groupId) where.memberships = { some: { groupId: q.groupId } };
     if (q.assigneeId) where.assignees = { some: { userId: q.assigneeId } };
+    // security review: marketing staff see the accounts assigned to them, managers all
+    if (!seesAllAccounts(me)) where.AND = [{ assignees: { some: { userId: me.id } } }];
     const rows = await this.prisma.socialAccount.findMany({
       where, orderBy: [{ platform: 'asc' }, { accountName: 'asc' }], take: 2000,
       select: {
