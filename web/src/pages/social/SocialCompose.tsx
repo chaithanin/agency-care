@@ -11,6 +11,7 @@ import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
 import SaveRoundedIcon from '@mui/icons-material/SaveRounded';
 import DeleteRoundedIcon from '@mui/icons-material/DeleteOutline';
 import { api, errMsg } from '../../api/client';
+import AuthImg from '../../components/AuthImg';
 import LoadError from '../../components/LoadError';
 import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
 import { toast } from '../../components/toast';
@@ -139,7 +140,10 @@ export default function SocialCompose({ onDone }: { onDone: () => void }) {
               {media.map((m, i) => (
                 <Box key={i} sx={{ position: 'relative' }}>
                   {m.kind === 'image'
-                    ? <Avatar variant="rounded" src={m.url} sx={{ width: 72, height: 72 }} />
+                    // a phase-0 upload lives in the private bucket and is read with the person's login
+                    ? (m.url.startsWith('/social/media/')
+                      ? <Box sx={{ width: 72, height: 72, borderRadius: 1, overflow: 'hidden', display: 'grid', placeItems: 'center', bgcolor: 'action.hover' }}><AuthImg path={m.url} alt={m.name || 'media'} sx={{ width: 72, height: 72, objectFit: 'cover' }} /></Box>
+                      : <Avatar variant="rounded" src={m.url} sx={{ width: 72, height: 72 }} />)
                     : <Box sx={{ width: 72, height: 72, borderRadius: 1, bgcolor: '#000', color: '#fff', display: 'grid', placeItems: 'center', fontSize: 11 }}>🎬 video</Box>}
                   <Tooltip title="Remove media">
                     <IconButton size="small" aria-label={`Remove ${m.name || 'media'}`} onClick={() => setMedia((mm) => mm.filter((_, j) => j !== i))}

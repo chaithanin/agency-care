@@ -9,7 +9,7 @@ import RefreshRoundedIcon from '@mui/icons-material/Refresh';
 import LinkOffRoundedIcon from '@mui/icons-material/LinkOffRounded';
 import AutorenewRoundedIcon from '@mui/icons-material/AutorenewRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import { statusColor } from '../../utils/status';
 import { formatDate } from '../../utils/format';
@@ -21,6 +21,10 @@ import { TableSkeleton } from '../../components/Skeletons';
 import { toast } from '../../components/toast';
 import { useRealtime } from '../../realtime/realtime';
 import { PLATFORMS, PLATFORM_META, Platform } from './platforms';
+
+/** Owner, 2026-11-27: Facebook and Instagram come through the company's ONE Meta connection (Settings → Meta). */
+const VIA_META: Platform[] = ['facebook', 'instagram'];
+const META_SETTINGS = '/settings/integrations/meta';
 
 interface Account {
   id: string; platform: Platform; accountName: string; username?: string; profileImageUrl?: string;
@@ -45,6 +49,7 @@ export default function SocialSettingsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [addAnchor, setAddAnchor] = useState<null | HTMLElement>(null);
   const [sp, setSp] = useSearchParams();
+  const navigate = useNavigate();
 
   const load = () => {
     setLoading(true);
@@ -63,6 +68,7 @@ export default function SocialSettingsPage() {
 
   const connect = async (platform: Platform) => {
     setAddAnchor(null);
+    if (VIA_META.includes(platform)) { navigate(META_SETTINGS); return; }
     try { const { data } = await api.get<{ url: string }>(`/social/oauth/${platform}/connect`); window.location.href = data.url; }
     catch (e) { toast.error(errMsg(e)); }
   };
@@ -89,13 +95,13 @@ export default function SocialSettingsPage() {
         <Typography variant="h5" fontWeight={800} sx={{ flex: 1 }}>Social Media Connections</Typography>
         <Button variant="contained" startIcon={<LinkRoundedIcon />} onClick={(e) => setAddAnchor(e.currentTarget)}>Connect Account</Button>
         <Menu anchorEl={addAnchor} open={Boolean(addAnchor)} onClose={() => setAddAnchor(null)}>
-          {PLATFORMS.map((p) => <MenuItem key={p} onClick={() => connect(p)}>{PLATFORM_META[p].emoji}&nbsp; Connect {PLATFORM_META[p].label}</MenuItem>)}
+          {PLATFORMS.map((p) => <MenuItem key={p} onClick={() => connect(p)}>{PLATFORM_META[p].emoji}&nbsp; {VIA_META.includes(p) ? `${PLATFORM_META[p].label}: on Settings → Meta` : `Connect ${PLATFORM_META[p].label}`}</MenuItem>)}
           <Divider />
           {PLATFORMS.map((p) => <MenuItem key={`m-${p}`} onClick={() => seedMock(p)}><ScienceRoundedIcon fontSize="small" sx={{ mr: 1 }} />Add mock {PLATFORM_META[p].label}</MenuItem>)}
         </Menu>
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Connect your Facebook Pages, Instagram, TikTok and X accounts here. Connected accounts appear automatically on the Social Media page for publishing.
+        TikTok and X accounts are connected here. Facebook Pages and Instagram accounts are connected once for the company on Settings → Meta. Connected accounts appear on the Social Media page for publishing.
       </Typography>
 
       {/* Per-platform connect cards */}
@@ -104,7 +110,7 @@ export default function SocialSettingsPage() {
           <Paper key={p} variant="outlined" sx={{ p: 1.5, borderRadius: 3, minWidth: 180, flex: 1, borderTop: `3px solid ${PLATFORM_META[p].color}` }}>
             <Typography fontWeight={800} sx={{ color: PLATFORM_META[p].color }}>{PLATFORM_META[p].emoji} {PLATFORM_META[p].label}</Typography>
             <Typography variant="caption" color="text.secondary">{byPlatform(p).filter((a) => a.status === 'active').length} active · {byPlatform(p).length} total</Typography>
-            <Button size="small" fullWidth variant="outlined" startIcon={<LinkRoundedIcon />} sx={{ mt: 1 }} onClick={() => connect(p)}>Connect {PLATFORM_META[p].label}</Button>
+            <Button size="small" fullWidth variant="outlined" startIcon={<LinkRoundedIcon />} sx={{ mt: 1 }} onClick={() => connect(p)}>{VIA_META.includes(p) ? 'Open Settings → Meta' : `Connect ${PLATFORM_META[p].label}`}</Button>
           </Paper>
         ))}
       </Stack>
