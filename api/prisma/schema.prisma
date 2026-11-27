@@ -3930,8 +3930,22 @@ model SocialAccount {
   lastSyncAt      DateTime? @map("last_sync_at")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
+  // Social Media Management Center (2026-11-27). manual = a personal profile/account, guided publishing
+  // only, NO credential of any kind; meta = a Page / IG professional account from Settings -> Meta;
+  // oauth = the older Social Media module's own connections (and its mock accounts).
+  connectionType  String    @default("oauth") @map("connection_type")
+  accountType     String?   @map("account_type") // facebook_profile | instagram_personal | facebook_page | instagram_professional
+  profileUrl      String?   @map("profile_url")
+  ownerName       String?   @map("owner_name")
+  notes           String?
+  deactivatedAt   DateTime? @map("deactivated_at")
+  deletedAt       DateTime? @map("deleted_at") // soft delete: history stays readable
+  lastConfirmedAt DateTime? @map("last_confirmed_at") // last post a person confirmed (manual) or Meta returned (meta)
+  createdById     String?   @map("created_by_id")
 
-  targets SocialPostTarget[]
+  targets     SocialPostTarget[]
+  memberships SocialAccountMembership[]
+  assignees   SocialAccountAssignee[]
 
   @@unique([platform, accountRef]) // no duplicate connection of the same provider account
   @@index([platform, status])
@@ -6100,4 +6114,47 @@ model SocialMediaFile {
   createdAt    DateTime @default(now()) @map("created_at")
 
   @@map("social_media_files")
+}
+
+/// Social Center account groups (2026-11-27, phase 1): by campaign, brand, project or team.
+model SocialAccountGroup {
+  id          String   @id @default(cuid())
+  name        String
+  kind        String // campaign | brand | project | team
+  description String?
+  archived    Boolean  @default(false)
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  memberships SocialAccountMembership[]
+
+  @@unique([kind, name])
+  @@map("social_account_groups")
+}
+
+model SocialAccountMembership {
+  id        String             @id @default(cuid())
+  groupId   String             @map("group_id")
+  accountId String             @map("account_id")
+  createdAt DateTime           @default(now()) @map("created_at")
+  group     SocialAccountGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  account   SocialAccount      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, accountId])
+  @@index([accountId])
+  @@map("social_account_memberships")
+}
+
+/// Which staff publish for which account (phase 1). Marketing staff prepare and publish only for these.
+model SocialAccountAssignee {
+  id        String        @id @default(cuid())
+  accountId String        @map("account_id")
+  userId    String        @map("user_id")
+  createdAt DateTime      @default(now()) @map("created_at")
+  account   SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, userId])
+  @@index([userId])
+  @@map("social_account_assignees")
 }

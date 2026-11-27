@@ -31,7 +31,8 @@ export class SocialAccountService {
   } as const;
 
   async list(opts: { activeOnly?: boolean } = {}) {
-    const where = opts.activeOnly ? { status: 'active' } : {};
+    // only this module's own connections: Social Center manual and Meta accounts are not API connections here
+    const where = opts.activeOnly ? { status: 'active', connectionType: 'oauth' } : { connectionType: 'oauth' };
     const rows = await this.prisma.socialAccount.findMany({ where, orderBy: [{ platform: 'asc' }, { createdAt: 'asc' }], select: this.safeSelect });
     // "Connected By" name — resolve user names in one query (no relation defined on the model).
     const ids = [...new Set(rows.map((r) => r.connectedById).filter(Boolean) as string[])];
@@ -47,7 +48,7 @@ export class SocialAccountService {
   }
 
   async summary() {
-    const rows = await this.prisma.socialAccount.groupBy({ by: ['platform', 'status'], _count: true });
+    const rows = await this.prisma.socialAccount.groupBy({ by: ['platform', 'status'], where: { connectionType: 'oauth' }, _count: true });
     const byPlatform: Record<string, number> = { facebook: 0, instagram: 0, tiktok: 0, x: 0 };
     let total = 0;
     for (const r of rows) if (r.status === 'active') { byPlatform[r.platform] = (byPlatform[r.platform] ?? 0) + r._count; total += r._count; }

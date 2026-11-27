@@ -96,6 +96,7 @@ const GROUPS = [
   ]],
   ['Marketing', 'marketing', 'Marketing staff, managers and administrators (owner, 27 Nov 2026: a Marketing menu for marketing and the levels above it).', [
     ['Social Media', '/social', 'The company\u2019s social accounts across five tabs: Dashboard, Accounts, Create Post, Posts and Analytics.', 'Managers and Marketing'],
+    ['Social Center', '/social-center', 'The Social Media Management Center for the company\u2019s personal Facebook profiles and Instagram accounts. <b>Accounts</b>: each account as a record (name, link, owner, notes), the staff who publish for it and the groups it is in (campaign, brand, project, team); search, filters, bulk select, switch off, and import from a CSV, checked before anything is created. No password or sign-in is ever kept: a personal account is published by a person.', 'Managers and Marketing'],
     ['Meta Campaigns', '/marketing/campaigns', 'Campaigns, ad sets and ads from the Meta ad accounts enabled on Settings › Meta, with what each spent and how many leads it brought over 7, 14, 30 or 90 days. Filter by running, paused or ended and by account; open a campaign to see its ad sets and ads. Read only: nothing here changes anything at Meta.', ''],
     ['Campaign Results', '/marketing/results', 'Meta\u2019s own figures (spend, leads Meta counted) beside what Agency Care recorded for the people each campaign brought: arrived, viewing, reservation, sale and revenue, with cost per arrived and per reservation and ROAS. The two sides are never added together. Outcomes count only through Lead Ads leads that carried the campaign\u2019s id; Online Leads from a Meta channel without it are one Unattributed line.', ''],
     ['Meta Leads', '/marketing/leads', 'Every Lead Ads lead from the Facebook and Instagram Pages enabled on Settings › Meta, read every 15 minutes, and what it became: a new Online Lead (unassigned), or a join to the customer it already was by email or phone. A lead is never taken twice, and nobody is messaged. Administrators can read new leads now or read back 90 days.', ''],
@@ -140,6 +141,7 @@ const OTHER = [
     ['Signed Forms', '/docs', 'Same page as Requests &amp; Documents › Signed Forms.'],
     ['Venio (previous data)', '/venio', 'Same page as the Venio group.'],
     ['Social Media', '/social', 'Same page as Marketing › Social Media. Marketing only.'],
+    ['Social Center', '/social-center', 'Same page as Marketing › Social Center. Marketing only.'],
     ['Meta Campaigns', '/marketing/campaigns', 'Same page as Marketing › Meta Campaigns. Marketing only.'],
     ['Campaign Results', '/marketing/results', 'Same page as Marketing › Campaign Results. Marketing only.'],
     ['Meta Leads', '/marketing/leads', 'Same page as Marketing › Meta Leads. Marketing only.'],

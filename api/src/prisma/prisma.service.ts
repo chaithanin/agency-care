@@ -545,6 +545,57 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('Marketing budgets, ad drafts and approvals tables ready');
   }
 
+  /**
+   * Social Media Management Center (2026-11-27). Additive only. To undo phase 1:
+   *   DROP TABLE "social_account_assignees", "social_account_memberships", "social_account_groups";
+   *   ALTER TABLE "social_accounts" DROP COLUMN "connection_type", DROP COLUMN "account_type", DROP COLUMN "profile_url",
+   *     DROP COLUMN "owner_name", DROP COLUMN "notes", DROP COLUMN "deactivated_at", DROP COLUMN "deleted_at",
+   *     DROP COLUMN "last_confirmed_at", DROP COLUMN "created_by_id";
+   * Existing rows read connection_type 'oauth' - exactly what they are - so nothing they do changes.
+   */
+  private async ensureSocialCenter() {
+    const run = (sql: string, what: string) => this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`${what}: ${(e as Error).message}`));
+    for (const col of [
+      `"connection_type" TEXT NOT NULL DEFAULT 'oauth'`, '"account_type" TEXT', '"profile_url" TEXT', '"owner_name" TEXT', '"notes" TEXT',
+      '"deactivated_at" TIMESTAMPTZ', '"deleted_at" TIMESTAMPTZ', '"last_confirmed_at" TIMESTAMPTZ', '"created_by_id" TEXT',
+    ]) await run(`ALTER TABLE "social_accounts" ADD COLUMN IF NOT EXISTS ${col}`, 'social_accounts columns');
+    await run('CREATE INDEX IF NOT EXISTS "social_accounts_connection_type_idx" ON "social_accounts"("connection_type", "platform")', 'social_accounts index');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "social_account_groups" (
+         "id" TEXT PRIMARY KEY,
+         "name" TEXT NOT NULL,
+         "kind" TEXT NOT NULL CHECK ("kind" IN ('campaign','brand','project','team')),
+         "description" TEXT,
+         "archived" BOOLEAN NOT NULL DEFAULT false,
+         "created_by_id" TEXT NOT NULL,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'social_account_groups table',
+    );
+    await run('CREATE UNIQUE INDEX IF NOT EXISTS "social_account_groups_kind_name_key" ON "social_account_groups"("kind", "name")', 'social_account_groups unique');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "social_account_memberships" (
+         "id" TEXT PRIMARY KEY,
+         "group_id" TEXT NOT NULL REFERENCES "social_account_groups"("id") ON DELETE CASCADE,
+         "account_id" TEXT NOT NULL REFERENCES "social_accounts"("id") ON DELETE CASCADE,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'social_account_memberships table',
+    );
+    await run('CREATE UNIQUE INDEX IF NOT EXISTS "social_account_memberships_group_id_account_id_key" ON "social_account_memberships"("group_id", "account_id")', 'memberships unique');
+    await run('CREATE INDEX IF NOT EXISTS "social_account_memberships_account_id_idx" ON "social_account_memberships"("account_id")', 'memberships index');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "social_account_assignees" (
+         "id" TEXT PRIMARY KEY,
+         "account_id" TEXT NOT NULL REFERENCES "social_accounts"("id") ON DELETE CASCADE,
+         "user_id" TEXT NOT NULL,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'social_account_assignees table',
+    );
+    await run('CREATE UNIQUE INDEX IF NOT EXISTS "social_account_assignees_account_id_user_id_key" ON "social_account_assignees"("account_id", "user_id")', 'assignees unique');
+    await run('CREATE INDEX IF NOT EXISTS "social_account_assignees_user_id_idx" ON "social_account_assignees"("user_id")', 'assignees index');
+    this.logger.log('Social Center account tables ready');
+  }
+
   private async ensureWaMessages() {
     await this.$executeRawUnsafe(
       `CREATE TABLE IF NOT EXISTS "wa_messages" (
@@ -5041,6 +5092,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     `).catch(() => {});
     await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "social_oauth_states_state" ON "social_oauth_states"("state")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_oauth_states_expires" ON "social_oauth_states"("expires_at")`).catch(() => {});
+    await this.ensureSocialCenter();
     // Social media files in the PRIVATE bucket (2026-11-27, Social Media Center phase 0). To undo: DROP TABLE "social_media_files".
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "social_media_files" (

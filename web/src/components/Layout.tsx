@@ -276,6 +276,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const marketingItems: NavEntry[] = [
     // Social Media Center (owner, 2026-11-27): Marketing and managers only, like the API under /social
     { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
+    // Social Media Management Center (owner, 2026-11-27): personal accounts, guided publishing
+    { to: '/social-center', label: 'Social Center', icon: <CampaignRoundedIcon sx={{ color: '#C13584' }} /> },
     { to: '/marketing/campaigns', label: 'Meta Campaigns', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
     { to: '/marketing/results', label: 'Campaign Results', icon: <InsightsRoundedIcon sx={{ color: '#0866FF' }} /> },
     { to: '/marketing/leads', label: 'Meta Leads', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },

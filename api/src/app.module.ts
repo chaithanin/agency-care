@@ -119,6 +119,7 @@ import { MarketingReportModule } from './marketing-report/marketing-report.modul
 import { ZohoModule } from './integrations/zoho/zoho.module';
 import { MetaModule } from './integrations/meta/meta.module';
 import { MarketingCenterModule } from './marketing-center/marketing-center.module';
+import { SocialCenterModule } from './social-center/social-center.module';
 
 @Module({
   imports: [
@@ -252,6 +253,7 @@ import { MarketingCenterModule } from './marketing-center/marketing-center.modul
     ZohoModule,
     MetaModule,
     MarketingCenterModule,
+    SocialCenterModule,
     SocialModule,
     AgencyLocationModule,
     InsightsModule,
