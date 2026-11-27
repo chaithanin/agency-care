@@ -444,6 +444,7 @@ export default function App() {
         <Route path="/marketing/results" element={<CampaignResultsPage />} />
         <Route path="/social-center" element={<SocialCenterPage />} />
         <Route path="/social-center/:tab" element={<SocialCenterPage />} />
+        <Route path="/social-center/:tab/:id" element={<SocialCenterPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/chat/:conversationId" element={<ChatPage />} />

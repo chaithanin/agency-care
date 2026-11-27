@@ -3965,8 +3965,22 @@ model SocialPost {
   idempotencyKey String?   @unique @map("idempotency_key")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
+  // Social Center (2026-11-27, phase 2). mode 'guided' = a Social Center post: never gets targets,
+  // never reaches status 'processing', so the API worker cannot publish it. 'api' = the older module.
+  mode          String    @default("api")
+  title         String?
+  platforms     String[]  @default([]) // facebook | instagram
+  hashtags      String?
+  campaignId    String?   @map("campaign_id")
+  project       String?
+  templateId    String?   @map("template_id")
+  approvalState String    @default("draft") @map("approval_state") // draft | pending | approved | rejected | archived
+  version       Int       @default(1)
+  submittedAt   DateTime? @map("submitted_at")
+  approvedAt    DateTime? @map("approved_at")
 
-  targets SocialPostTarget[]
+  targets  SocialPostTarget[]
+  variants SocialPostVariant[]
 
   @@index([status, scheduledAt])
   @@index([createdById])
@@ -6157,4 +6171,49 @@ model SocialAccountAssignee {
   @@unique([accountId, userId])
   @@index([userId])
   @@map("social_account_assignees")
+}
+
+/// Text for one platform, or for one account, of a Social Center post (phase 2). accountId '' = the platform's.
+model SocialPostVariant {
+  id        String     @id @default(cuid())
+  postId    String     @map("post_id")
+  platform  String // facebook | instagram
+  accountId String     @default("") @map("account_id")
+  body      String?
+  hashtags  String?
+  post      SocialPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, platform, accountId])
+  @@map("social_post_variants")
+}
+
+model SocialPostTemplate {
+  id            String   @id @default(cuid())
+  name          String
+  body          String   @default("")
+  facebookBody  String?  @map("facebook_body")
+  instagramBody String?  @map("instagram_body")
+  hashtags      String?
+  media         Json     @default("[]")
+  archived      Boolean  @default(false)
+  createdById   String   @map("created_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@map("social_post_templates")
+}
+
+model SocialCampaign {
+  id          String    @id @default(cuid())
+  name        String
+  project     String?
+  description String?
+  startsOn    DateTime? @map("starts_on") @db.Date
+  endsOn      DateTime? @map("ends_on") @db.Date
+  archived    Boolean   @default(false)
+  createdById String    @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@map("social_campaigns")
 }

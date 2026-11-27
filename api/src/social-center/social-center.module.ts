@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { PrismaModule } from '../prisma/prisma.module';
 import { SocialCenterController } from './social-center.controller';
 import { SocialAccountsService } from './social-accounts.service';
+import { SocialPostsService } from './social-posts.service';
+import { NotificationModule } from '../notification/notification.module';
 
 /**
  * Social Media Management Center (owner, 2026-11-27): manual personal accounts and guided
@@ -9,9 +11,9 @@ import { SocialAccountsService } from './social-accounts.service';
  * connections and their publishing queue.
  */
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, NotificationModule],
   controllers: [SocialCenterController],
-  providers: [SocialAccountsService],
+  providers: [SocialAccountsService, SocialPostsService],
   exports: [SocialAccountsService],
 })
 export class SocialCenterModule {}

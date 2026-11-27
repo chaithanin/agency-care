@@ -445,7 +445,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await run(
       `CREATE TABLE IF NOT EXISTS "marketing_approvals" (
          "id" TEXT PRIMARY KEY,
-         "subject_kind" TEXT NOT NULL CHECK ("subject_kind" IN ('budget','ad_draft')),
+         "subject_kind" TEXT NOT NULL CHECK ("subject_kind" IN ('budget','ad_draft','social_post')),
          "subject_id" TEXT NOT NULL,
          "version" INTEGER NOT NULL,
          "step" INTEGER NOT NULL CHECK ("step" IN (1, 2)),
@@ -458,6 +458,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // one decision per step per version: two people clicking at once cannot both approve step 1
     await run('CREATE UNIQUE INDEX IF NOT EXISTS "marketing_approvals_subject_kind_subject_id_version_step_key" ON "marketing_approvals"("subject_kind", "subject_id", "version", "step")', 'marketing_approvals unique');
     await run('CREATE INDEX IF NOT EXISTS "marketing_approvals_subject_kind_subject_id_idx" ON "marketing_approvals"("subject_kind", "subject_id")', 'marketing_approvals index');
+    // Social Center posts use the same chain (2026-11-27, phase 2): widen the subject check on an existing table.
+    // To undo: put back CHECK ("subject_kind" IN ('budget','ad_draft')) once no social_post row is left.
+    await run('ALTER TABLE "marketing_approvals" DROP CONSTRAINT IF EXISTS "marketing_approvals_subject_kind_check"', 'marketing_approvals check drop');
+    await run(`ALTER TABLE "marketing_approvals" ADD CONSTRAINT "marketing_approvals_subject_kind_check" CHECK ("subject_kind" IN ('budget','ad_draft','social_post'))`, 'marketing_approvals check add');
     // phase 4 (2026-11-27): what publishing created at Meta, and the log of every write to Meta
     for (const col of [
       '"meta_adset_id" TEXT', `"meta_ad_ids" TEXT[] NOT NULL DEFAULT '{}'`, '"meta_status" TEXT', '"meta_budget_satang" BIGINT',
@@ -593,6 +597,54 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     );
     await run('CREATE UNIQUE INDEX IF NOT EXISTS "social_account_assignees_account_id_user_id_key" ON "social_account_assignees"("account_id", "user_id")', 'assignees unique');
     await run('CREATE INDEX IF NOT EXISTS "social_account_assignees_user_id_idx" ON "social_account_assignees"("user_id")', 'assignees index');
+    // phase 2: posts, variants, templates, campaigns. To undo: DROP TABLE "social_post_variants", "social_post_templates",
+    // "social_campaigns"; ALTER TABLE "social_posts" DROP COLUMN "mode", ... (the columns below).
+    for (const col of [
+      `"mode" TEXT NOT NULL DEFAULT 'api'`, '"title" TEXT', `"platforms" TEXT[] NOT NULL DEFAULT '{}'`, '"hashtags" TEXT', '"campaign_id" TEXT', '"project" TEXT',
+      '"template_id" TEXT', `"approval_state" TEXT NOT NULL DEFAULT 'draft'`, '"version" INTEGER NOT NULL DEFAULT 1', '"submitted_at" TIMESTAMPTZ', '"approved_at" TIMESTAMPTZ',
+    ]) await run(`ALTER TABLE "social_posts" ADD COLUMN IF NOT EXISTS ${col}`, 'social_posts columns');
+    await run('CREATE INDEX IF NOT EXISTS "social_posts_mode_approval_state_idx" ON "social_posts"("mode", "approval_state")', 'social_posts index');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "social_post_variants" (
+         "id" TEXT PRIMARY KEY,
+         "post_id" TEXT NOT NULL REFERENCES "social_posts"("id") ON DELETE CASCADE,
+         "platform" TEXT NOT NULL CHECK ("platform" IN ('facebook','instagram')),
+         "account_id" TEXT NOT NULL DEFAULT '',
+         "body" TEXT,
+         "hashtags" TEXT)`,
+      'social_post_variants table',
+    );
+    await run('CREATE UNIQUE INDEX IF NOT EXISTS "social_post_variants_post_id_platform_account_id_key" ON "social_post_variants"("post_id", "platform", "account_id")', 'variants unique');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "social_post_templates" (
+         "id" TEXT PRIMARY KEY,
+         "name" TEXT NOT NULL,
+         "body" TEXT NOT NULL DEFAULT '',
+         "facebook_body" TEXT,
+         "instagram_body" TEXT,
+         "hashtags" TEXT,
+         "media" JSONB NOT NULL DEFAULT '[]',
+         "archived" BOOLEAN NOT NULL DEFAULT false,
+         "created_by_id" TEXT NOT NULL,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'social_post_templates table',
+    );
+    await run(
+      `CREATE TABLE IF NOT EXISTS "social_campaigns" (
+         "id" TEXT PRIMARY KEY,
+         "name" TEXT NOT NULL,
+         "project" TEXT,
+         "description" TEXT,
+         "starts_on" DATE,
+         "ends_on" DATE,
+         "archived" BOOLEAN NOT NULL DEFAULT false,
+         "created_by_id" TEXT NOT NULL,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         CHECK ("ends_on" IS NULL OR "starts_on" IS NULL OR "ends_on" >= "starts_on"))`,
+      'social_campaigns table',
+    );
     this.logger.log('Social Center account tables ready');
   }
 
