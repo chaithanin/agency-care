@@ -707,6 +707,23 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       'social_task_events table',
     );
     await run('CREATE INDEX IF NOT EXISTS "social_task_events_task_id_idx" ON "social_task_events"("task_id")', 'task events index');
+    // phase 4: repeating schedules. To undo: DROP TABLE "social_schedules".
+    await run(
+      `CREATE TABLE IF NOT EXISTS "social_schedules" (
+         "id" TEXT PRIMARY KEY,
+         "name" TEXT NOT NULL,
+         "template_id" TEXT NOT NULL,
+         "weekdays" INTEGER[] NOT NULL DEFAULT '{}',
+         "time" TEXT NOT NULL CHECK ("time" ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+         "assignee_id" TEXT NOT NULL,
+         "campaign_id" TEXT,
+         "active" BOOLEAN NOT NULL DEFAULT true,
+         "last_run_on" TEXT,
+         "created_by_id" TEXT NOT NULL,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'social_schedules table',
+    );
     this.logger.log('Social Center account tables ready');
   }
 

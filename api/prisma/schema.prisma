@@ -6291,3 +6291,22 @@ model SocialTaskEvent {
   @@index([taskId])
   @@map("social_task_events")
 }
+
+/// A repeating preparation (Social Center phase 4): on these Bangkok weekdays at this time, start a draft
+/// post from a template and tell the person who prepares it. It never publishes anything.
+model SocialSchedule {
+  id          String   @id @default(cuid())
+  name        String
+  templateId  String   @map("template_id")
+  weekdays    Int[]    @default([]) // 0 = Sunday ... 6 = Saturday, Bangkok
+  time        String // HH:MM Bangkok
+  assigneeId  String   @map("assignee_id")
+  campaignId  String?  @map("campaign_id")
+  active      Boolean  @default(true)
+  lastRunOn   String?  @map("last_run_on") // YYYY-MM-DD Bangkok: once a day at most
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("social_schedules")
+}
