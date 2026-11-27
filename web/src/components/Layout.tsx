@@ -274,6 +274,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const MARKETING_UP = ['admin', 'super_admin', 'manager', 'marketing'];
   const seesMarketing = can(user, MARKETING_UP);
   const marketingItems: NavEntry[] = [
+    // Social Media Center (owner, 2026-11-27): Marketing and managers only, like the API under /social
+    { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
     { to: '/marketing/campaigns', label: 'Meta Campaigns', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
     { to: '/marketing/results', label: 'Campaign Results', icon: <InsightsRoundedIcon sx={{ color: '#0866FF' }} /> },
     { to: '/marketing/leads', label: 'Meta Leads', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
@@ -394,7 +396,6 @@ export default function Layout({ children }: { children: ReactNode }) {
       // respond.io, hidden on the owner's instruction (2026-10-26). `hidden` rather than removing
       // the line, so turning it back on is one flag and not an archaeology exercise.
       { to: '/conversations', label: 'Conversations', icon: <ForumRoundedIcon />, hidden: !featureOn(user, 'respondIo') },
-      { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
       { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
       { to: '/broadcast', label: 'LINE Broadcast', icon: <CampaignRoundedIcon sx={{ color: '#06C755' }} /> },
       { to: '/calls', label: 'Call Log', icon: <CallRoundedIcon /> },
@@ -452,7 +453,6 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/docs', label: 'Signed Forms', icon: <FolderSpecialRoundedIcon /> },
     { to: '/venio', label: 'Venio (previous data)', icon: <HandshakeRoundedIcon /> },
     { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
-    { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
     { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
   ];
   // flat list — used to look up the current page label (export) + render the sales/staff menu

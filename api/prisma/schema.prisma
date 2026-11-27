@@ -6086,3 +6086,18 @@ model CreativeAsset {
   @@index([archived, kind])
   @@map("creative_assets")
 }
+
+/// A social media upload in the PRIVATE bucket (2026-11-27, Social Media Center phase 0). Read back
+/// only through GET /social/media/:id. The type is decided from the file's first bytes.
+model SocialMediaFile {
+  id           String   @id @default(cuid())
+  path         String
+  name         String
+  mime         String
+  kind         String // image | video
+  size         Int
+  uploadedById String   @map("uploaded_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@map("social_media_files")
+}

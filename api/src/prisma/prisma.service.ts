@@ -5041,6 +5041,19 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     `).catch(() => {});
     await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "social_oauth_states_state" ON "social_oauth_states"("state")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_oauth_states_expires" ON "social_oauth_states"("expires_at")`).catch(() => {});
+    // Social media files in the PRIVATE bucket (2026-11-27, Social Media Center phase 0). To undo: DROP TABLE "social_media_files".
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "social_media_files" (
+        "id" TEXT PRIMARY KEY,
+        "path" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "mime" TEXT NOT NULL,
+        "kind" TEXT NOT NULL CHECK ("kind" IN ('image','video')),
+        "size" INTEGER NOT NULL,
+        "uploaded_by_id" TEXT NOT NULL,
+        "created_at" TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `).catch((e) => this.logger.warn(`social_media_files table: ${(e as Error).message}`));
     /**
      * agency_onboarding_participants (FR13, 2026-10-12) — the other sellers on one onboarding.
      *

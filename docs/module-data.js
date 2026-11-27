@@ -95,6 +95,7 @@ const GROUPS = [
     ['Venio (Deals · Expense · Insights)', '/venio', 'The previous system\u2019s data: Legacy Data, Deals, Expense, Insights and Conversation Sync.', ''],
   ]],
   ['Marketing', 'marketing', 'Marketing staff, managers and administrators (owner, 27 Nov 2026: a Marketing menu for marketing and the levels above it).', [
+    ['Social Media', '/social', 'The company\u2019s social accounts across five tabs: Dashboard, Accounts, Create Post, Posts and Analytics.', 'Managers and Marketing'],
     ['Meta Campaigns', '/marketing/campaigns', 'Campaigns, ad sets and ads from the Meta ad accounts enabled on Settings › Meta, with what each spent and how many leads it brought over 7, 14, 30 or 90 days. Filter by running, paused or ended and by account; open a campaign to see its ad sets and ads. Read only: nothing here changes anything at Meta.', ''],
     ['Campaign Results', '/marketing/results', 'Meta\u2019s own figures (spend, leads Meta counted) beside what Agency Care recorded for the people each campaign brought: arrived, viewing, reservation, sale and revenue, with cost per arrived and per reservation and ROAS. The two sides are never added together. Outcomes count only through Lead Ads leads that carried the campaign\u2019s id; Online Leads from a Meta channel without it are one Unattributed line.', ''],
     ['Meta Leads', '/marketing/leads', 'Every Lead Ads lead from the Facebook and Instagram Pages enabled on Settings › Meta, read every 15 minutes, and what it became: a new Online Lead (unassigned), or a join to the customer it already was by email or phone. A lead is never taken twice, and nobody is messaged. Administrators can read new leads now or read back 90 days.', ''],
@@ -106,7 +107,6 @@ const GROUPS = [
   ]],
   ['Communication', 'comms', 'Support Manager and above.', [
     ['Conversations', '/conversations', 'Customer conversations synced from respond.io, read-only.', ''],
-    ['Social Media', '/social', 'The company\u2019s social accounts across five tabs: Dashboard, Accounts, Create Post, Posts and Analytics.', ''],
     ['Notification Center', '/notification-center', 'What was sent, and what will be. The log covers In-App, Push, LINE, Email and SMS and can be filtered by type, status or date; alongside it are the <b>Notification Templates</b> and the <b>Escalation Notification Schedule</b> (Time, Notify To, Condition).', ''],
     ['LINE Broadcast', '/broadcast', 'Announcements sent over LINE, each listed with its delivery and read figures. Messages can be saved as templates and reused, and a broadcast can be approved before it is sent.', ''],
     ['Call Log', '/calls', 'Call history synced from the device fleet, with recordings and AI results where they exist. A banner on the page says so when the sync has stopped.', ''],
@@ -139,7 +139,7 @@ const OTHER = [
     ['Marketing Materials', '/inventory', 'Same page as Master Data › Marketing Materials.'],
     ['Signed Forms', '/docs', 'Same page as Requests &amp; Documents › Signed Forms.'],
     ['Venio (previous data)', '/venio', 'Same page as the Venio group.'],
-    ['Social Media', '/social', 'Same page as Communication › Social Media.'],
+    ['Social Media', '/social', 'Same page as Marketing › Social Media. Marketing only.'],
     ['Meta Campaigns', '/marketing/campaigns', 'Same page as Marketing › Meta Campaigns. Marketing only.'],
     ['Campaign Results', '/marketing/results', 'Same page as Marketing › Campaign Results. Marketing only.'],
     ['Meta Leads', '/marketing/leads', 'Same page as Marketing › Meta Leads. Marketing only.'],
