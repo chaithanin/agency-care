@@ -10,6 +10,8 @@ import PermissionGate from './components/PermissionGate';
 // Eager: pre-auth / public entry points — load instantly, no code-split.
 import LoginPage from './pages/LoginPage';
 import LineLinkPage from './pages/LineLinkPage';
+// Marketing pages: the system administrator only, for now (owner, 2026-11-27)
+import { MarketingOnly } from './auth/marketingAccess';
 
 // Route-level code-splitting (#20): every page below loads on demand, so the initial
 // bundle no longer ships all ~85 pages. Each becomes its own async chunk.
@@ -429,22 +431,22 @@ export default function App() {
         <Route path="/calls" element={<CallsPage />} />
         <Route path="/line-checker" element={<LineHealthPage />} />
         <Route path="/line-rich-menu" element={<LineRichMenuPage />} />
-        <Route path="/social" element={<SocialHub />} />
-        <Route path="/settings/integrations/social" element={<SocialSettingsPage />} />
+        <Route path="/social" element={<MarketingOnly><SocialHub /></MarketingOnly>} />
+        <Route path="/settings/integrations/social" element={<MarketingOnly><SocialSettingsPage /></MarketingOnly>} />
         <Route path="/settings/integrations/zoho" element={<ZohoConnectionPage />} />
         <Route path="/settings/integrations/meta" element={<MetaConnectionPage />} />
-        <Route path="/marketing/campaigns" element={<MetaCampaignsPage />} />
-        <Route path="/marketing/leads" element={<MetaLeadsPage />} />
-        <Route path="/marketing/whatsapp" element={<WhatsAppInboxPage />} />
-        <Route path="/marketing/budgets" element={<MarketingBudgetsPage />} />
-        <Route path="/marketing/drafts" element={<AdDraftsPage />} />
-        <Route path="/marketing/drafts/:id" element={<AdDraftEditorPage />} />
-        <Route path="/marketing/audiences" element={<MetaAudiencesPage />} />
-        <Route path="/marketing/creatives" element={<CreativeLibraryPage />} />
-        <Route path="/marketing/results" element={<CampaignResultsPage />} />
-        <Route path="/social-center" element={<SocialCenterPage />} />
-        <Route path="/social-center/:tab" element={<SocialCenterPage />} />
-        <Route path="/social-center/:tab/:id" element={<SocialCenterPage />} />
+        <Route path="/marketing/campaigns" element={<MarketingOnly><MetaCampaignsPage /></MarketingOnly>} />
+        <Route path="/marketing/leads" element={<MarketingOnly><MetaLeadsPage /></MarketingOnly>} />
+        <Route path="/marketing/whatsapp" element={<MarketingOnly><WhatsAppInboxPage /></MarketingOnly>} />
+        <Route path="/marketing/budgets" element={<MarketingOnly><MarketingBudgetsPage /></MarketingOnly>} />
+        <Route path="/marketing/drafts" element={<MarketingOnly><AdDraftsPage /></MarketingOnly>} />
+        <Route path="/marketing/drafts/:id" element={<MarketingOnly><AdDraftEditorPage /></MarketingOnly>} />
+        <Route path="/marketing/audiences" element={<MarketingOnly><MetaAudiencesPage /></MarketingOnly>} />
+        <Route path="/marketing/creatives" element={<MarketingOnly><CreativeLibraryPage /></MarketingOnly>} />
+        <Route path="/marketing/results" element={<MarketingOnly><CampaignResultsPage /></MarketingOnly>} />
+        <Route path="/social-center" element={<MarketingOnly><SocialCenterPage /></MarketingOnly>} />
+        <Route path="/social-center/:tab" element={<MarketingOnly><SocialCenterPage /></MarketingOnly>} />
+        <Route path="/social-center/:tab/:id" element={<MarketingOnly><SocialCenterPage /></MarketingOnly>} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/chat/:conversationId" element={<ChatPage />} />

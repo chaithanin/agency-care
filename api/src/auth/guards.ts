@@ -16,6 +16,7 @@ export const CurrentUser = createParamDecorator(
 );
 import { AuthGuard } from '@nestjs/passport';
 import { UserRole } from '@prisma/client';
+import { isMarketingPath, marketingAllowed } from '../common/marketing-preview';
 
 // ---- @Public() ทำให้ route ไม่ต้อง auth ----
 export const IS_PUBLIC_KEY = 'isPublic';
@@ -105,6 +106,13 @@ export class RolesGuard implements CanActivate {
     // Read Only เขียนอะไรไม่ได้เลย ไม่ว่า endpoint นั้นจะเปิดให้ใครก็ตาม
     if (user?.role === 'read_only' && !READ_METHODS.includes(String(req.method).toUpperCase())) {
       throw new ForbiddenException('This account is read-only and cannot make changes');
+    }
+
+    // Marketing: the system administrator only, for now (owner, 2026-11-27). Before the manager
+    // bypass below, which would otherwise let every manager in. Public routes (webhooks, signed
+    // media links) carry no user and are not touched.
+    if (user && isMarketingPath(req.originalUrl ?? req.url) && !marketingAllowed(user)) {
+      throw new ForbiddenException('Marketing is open to the system administrator only for now');
     }
 
     if (!required || required.length === 0) return true;
