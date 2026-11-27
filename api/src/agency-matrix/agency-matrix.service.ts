@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { markFirstContact } from '../online-sale/first-contact';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
@@ -994,6 +995,8 @@ export class AgencyMatrixService {
         where: { id: existing.id },
         data: { lastContactedAt: date, ownerIds: { set: [employeeId] } },
       }).catch(() => {});
+      // the customer came with the agency: Online Sale's 1-hour target is met if it was still running
+      await markFirstContact(this.prisma, existing.id, date);
       return existing.id;
     }
     return null;

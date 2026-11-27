@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { leadAssignedTitle, leadCreatedTitle, leadLink, leadNoticeBody, taskAssignedBody, taskLink } from '../notification/notify-templates';
+import { markFirstContact } from '../online-sale/first-contact';
 import { SETTLED_PLAN_STATUS } from '../common/overdue-plan';
 import { businessDay, businessDayStart } from '../common/day-range';
 import { PrismaService } from '../prisma/prisma.service';
@@ -138,6 +139,8 @@ export class WorkflowService {
       where: { id: leadId },
       data: { lastContactedAt: new Date(), ...(followUp && !isNaN(followUp.getTime()) ? { nextFollowUpAt: followUp } : {}) },
     }).catch(() => {});
+    // an activity with the customer is an answer: Online Sale's 1-hour target stops here too
+    await markFirstContact(this.prisma, leadId);
   }
 
   // ── WF7: Lead Closed / Lost → timeline + notify owners & managers, cancel open auto-tasks ──

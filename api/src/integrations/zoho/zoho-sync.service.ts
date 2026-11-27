@@ -224,7 +224,7 @@ export class ZohoSyncService {
           res.leads.linked++;
           continue;
         }
-        await this.importer.createOnlineLead(module, d, r, { batchId: await batch(), userId: actor, now, empByCode }, idx);
+        await this.importer.createOnlineLead(module, d, r, { batchId: await batch(), userId: actor, now, empByCode, withResponseTarget: true }, idx);
         res.leads.created++;
       }
     } catch (e) {

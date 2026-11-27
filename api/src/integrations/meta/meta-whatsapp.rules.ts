@@ -5,6 +5,7 @@
  * number, and for every status change of a message we sent. Only numbers ENABLED on Settings ->
  * Meta are taken in (owner: the number is chosen later; it is built against Meta's test number).
  */
+import { intakeTarget } from '../../online-sale/online-sale.rules';
 
 export interface WaInbound {
   wamid: string; phoneNumberId: string; waId: string; profileName: string | null;
@@ -90,6 +91,8 @@ export function customerFromWa(m: Pick<WaInbound, 'waId' | 'profileName' | 'sent
     dataSource: 'meta_whatsapp',
     externalRecordId: externalIdOfWa(m.waId),
     importedAt: now,
+    // Online Sale (2026-11-27): answer within 1 hour of the first message
+    responseDueAt: intakeTarget(m.sentAt ? new Date(m.sentAt) : null, now),
     originalCreatedAt: m.sentAt,
     dataScope: 'operational',
     reportEligible: true,
