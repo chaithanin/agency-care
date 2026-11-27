@@ -6,6 +6,7 @@ import { SOCIAL_CENTER_ROLES } from './social-center.rules';
 import { SocialAccountsService } from './social-accounts.service';
 import { SocialPostsService } from './social-posts.service';
 import { SocialWorkspaceService } from './social-workspace.service';
+import { SocialPlanService } from './social-plan.service';
 import type { TaskAction } from './social-task.rules';
 
 /**
@@ -19,6 +20,7 @@ export class SocialCenterController {
     private readonly accounts: SocialAccountsService,
     private readonly posts: SocialPostsService,
     private readonly work: SocialWorkspaceService,
+    private readonly plan: SocialPlanService,
   ) {}
 
   // ── phase 1: accounts and groups ──
@@ -145,4 +147,20 @@ export class SocialCenterController {
 
   @Get('history')
   history(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.work.history(me, q); }
+
+  // ── phase 4: calendar, schedules, dashboard ──
+  @Get('calendar')
+  calendar(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.plan.calendar(me, q); }
+
+  @Get('schedules')
+  schedules() { return this.plan.schedules(); }
+
+  @Post('schedules')
+  createSchedule(@CurrentUser() me: RequestUser, @Body() body: Record<string, unknown>) { return this.plan.saveSchedule(me, null, body); }
+
+  @Patch('schedules/:id')
+  updateSchedule(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) { return this.plan.saveSchedule(me, id, body); }
+
+  @Get('dashboard')
+  dashboard(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.plan.dashboard(me, q); }
 }
