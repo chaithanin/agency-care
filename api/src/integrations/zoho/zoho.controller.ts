@@ -1,9 +1,11 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { CurrentUser, Public, Roles } from '../../auth/guards';
 import type { RequestUser } from '../../common/current-user.decorator';
+import { can } from '../../common/role-access';
 import { ZohoService } from './zoho.service';
 import { ZohoImportService } from './zoho-import.service';
+import { ZohoSyncService } from './zoho-sync.service';
 
 /**
  * Settings → Integrations → Zoho CRM (owner, 2026-11-26). Connecting and disconnecting are for
@@ -11,7 +13,11 @@ import { ZohoImportService } from './zoho-import.service';
  */
 @Controller('integrations/zoho')
 export class ZohoController {
-  constructor(private readonly zoho: ZohoService, private readonly importer: ZohoImportService) {}
+  constructor(
+    private readonly zoho: ZohoService,
+    private readonly importer: ZohoImportService,
+    private readonly sync: ZohoSyncService,
+  ) {}
 
   private base(req: Request): string {
     return (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
@@ -111,6 +117,50 @@ export class ZohoController {
   @Get('import/batches')
   importBatches() {
     return this.importer.importBatches();
+  }
+
+  // ─── stages 3 and 4 (2026-11-27) ───
+
+  /**
+   * RolesGuard lets every manager past any @Roles list, so an administrators-only action says so
+   * itself (security review, 2026-11-27): these three write customers or start a large read.
+   */
+  private adminOnly(user: RequestUser) {
+    if (!can(user, ['admin', 'super_admin'])) throw new ForbiddenException('This is for an administrator');
+  }
+
+  /** The sync's switch, where it got to, and how much history is held. */
+  @Roles('admin', 'super_admin', 'manager')
+  @Get('sync')
+  syncState() {
+    return this.sync.state();
+  }
+
+  /** Stage 3's first read of every Zoho activity, in the background. Writes no customer. */
+  @Roles('admin', 'super_admin')
+  @Post('history/load')
+  loadHistory(@CurrentUser() user: RequestUser, @Body() body: { confirm?: boolean }) {
+    this.adminOnly(user);
+    if (body?.confirm !== true) throw new BadRequestException('Send confirm: true to load the history');
+    return this.sync.loadHistory(user.id);
+  }
+
+  /** Stage 4's switch. Writes customers every 30 minutes once on, so administrators only. */
+  @Roles('admin', 'super_admin')
+  @Post('sync/enabled')
+  setSyncEnabled(@CurrentUser() user: RequestUser, @Body() body: { enabled?: unknown }) {
+    this.adminOnly(user);
+    if (typeof body?.enabled !== 'boolean') throw new BadRequestException('enabled must be true or false');
+    return this.sync.setEnabled(user.id, body.enabled);
+  }
+
+  /** One sync run now, switch on or off — the way to try it once before switching it on. */
+  @Roles('admin', 'super_admin')
+  @Post('sync/run')
+  runSync(@CurrentUser() user: RequestUser, @Body() body: { confirm?: boolean }) {
+    this.adminOnly(user);
+    if (body?.confirm !== true) throw new BadRequestException('Send confirm: true to run the sync');
+    return this.sync.runSync('manual', user.id);
   }
 
   @Roles('admin', 'super_admin')

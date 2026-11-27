@@ -292,7 +292,63 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(
       'CREATE UNIQUE INDEX IF NOT EXISTS "integration_connections_provider_key" ON "integration_connections"("provider")',
     ).catch(() => undefined);
+    // Zoho stage 4 (2026-11-27): the 30-minute sync's switch (off by default) and where it got to.
+    // To undo: ALTER TABLE "integration_connections" DROP COLUMN "sync_enabled", DROP COLUMN "sync_enabled_by_id",
+    //   DROP COLUMN "sync_cursor", DROP COLUMN "last_sync_at", DROP COLUMN "last_sync_result", DROP COLUMN "history_loaded_at",
+    //   DROP COLUMN "sync_running_until";
+    for (const col of [
+      '"sync_enabled" BOOLEAN NOT NULL DEFAULT false',
+      '"sync_enabled_by_id" TEXT',
+      '"sync_cursor" TIMESTAMPTZ',
+      '"last_sync_at" TIMESTAMPTZ',
+      '"last_sync_result" JSONB',
+      '"history_loaded_at" TIMESTAMPTZ',
+      // held while one instance syncs, so a "Sync now" and the scheduled run on another instance
+      // (a canary) never write the same new lead twice; it lapses by itself if an instance dies
+      '"sync_running_until" TIMESTAMPTZ',
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "integration_connections" ADD COLUMN IF NOT EXISTS ${col}`)
+        .catch((e) => this.logger.warn(`integration_connections column: ${(e as Error).message}`));
+    }
     this.logger.log('Integration connections table ready');
+  }
+
+  /**
+   * Zoho stage 3 (2026-11-27): a read-only copy of Zoho's calls, meetings, tasks, notes and deals,
+   * shown on the customer. Never Agency Care tasks or deals. `customer_lead_id` is filled by the
+   * sync from the customer's Zoho id (no foreign key, like meta_lead_events: an undone import's
+   * customers simply let go of their rows). Additive only. To undo: DROP TABLE "zoho_activities";
+   */
+  private async ensureZohoActivities() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "zoho_activities" (
+         "module" TEXT NOT NULL,
+         "zoho_id" TEXT NOT NULL,
+         "parent_ref" TEXT,
+         "customer_lead_id" TEXT,
+         "title" TEXT,
+         "body" TEXT,
+         "kind" TEXT,
+         "status" TEXT,
+         "occurred_at" TIMESTAMPTZ,
+         "duration_sec" INTEGER,
+         "amount" DECIMAL(16,2),
+         "zoho_owner" TEXT,
+         "zoho_created_at" TIMESTAMPTZ,
+         "zoho_modified_at" TIMESTAMPTZ,
+         "synced_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         PRIMARY KEY ("module", "zoho_id"))`,
+    ).catch((e) => this.logger.warn(`zoho_activities table: ${(e as Error).message}`));
+    await this.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "zoho_activities_customer_lead_id_idx" ON "zoho_activities"("customer_lead_id", "occurred_at")').catch(() => undefined);
+    await this.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "zoho_activities_parent_ref_idx" ON "zoho_activities"("parent_ref")').catch(() => undefined);
+    // the relink after every sync looks each activity's parent up by Zoho id, ~13,000 times: both
+    // lookups need an index (a small partial one for the ~550 link records).
+    // To undo: DROP INDEX "customer_leads_external_record_id_idx"; DROP INDEX "customer_records_zoho_link_zoho_id_idx";
+    await this.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "customer_leads_external_record_id_idx" ON "customer_leads"("external_record_id")').catch(() => undefined);
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "customer_records_zoho_link_zoho_id_idx" ON "customer_records" (("data"->>'zohoId')) WHERE "kind" = 'zoho_link'`,
+    ).catch(() => undefined);
+    this.logger.log('Zoho activities table ready');
   }
 
   /**
@@ -610,6 +666,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.enablePgvector();
     await this.ensureMetaAdInsights();
     await this.ensureIntegrationConnections();
+    await this.ensureZohoActivities();
     await this.ensureMetaAssets();
     await this.ensureMetaAdObjects();
     await this.ensureMetaLeadEvents();

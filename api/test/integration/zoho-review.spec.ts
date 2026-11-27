@@ -12,6 +12,9 @@ function setup() {
   const records: any[] = [];
   const batch: any = { id: 'B1', source: 'zoho_import', status: 'completed', createdAt: new Date(), errors: { reviewIds: ['zoho:Leads:900'] } };
   const prisma: any = {
+    // the one-writer claim (2026-11-27) and the history relink: always free here
+    integrationConnection: { updateMany: async () => ({ count: 1 }), findUnique: async () => ({ id: 'z' }) },
+    $executeRawUnsafe: async () => 0,
     importBatch: {
       findMany: async () => [batch],
       findUnique: async () => batch,

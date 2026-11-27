@@ -18,6 +18,9 @@ function fakeDb(seed: { customers?: any[] } = {}) {
   const tasks: any[] = [];
   const pick = (o: any, select?: any) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, o[k]])) : o);
   const prisma: any = {
+    // the one-writer claim (2026-11-27) and the history relink: always free here
+    integrationConnection: { updateMany: async () => ({ count: 1 }), findUnique: async () => ({ id: 'z' }) },
+    $executeRawUnsafe: async () => 0,
     customerLead: {
       findMany: async ({ where, select }: any = {}) => customers
         .filter((c) => !where || ((!where.importBatchId || c.importBatchId === where.importBatchId) && (!where.dataSource || c.dataSource === where.dataSource)))

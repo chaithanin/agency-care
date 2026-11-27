@@ -154,6 +154,12 @@ export class CustomerLeadController {
     return this.svc.listRecords(id, kind, req.user);
   }
 
+  /** Zoho stage 3: the customer's Zoho calls, meetings, tasks, notes and deals, read-only. */
+  @Get(':id/zoho-history')
+  zohoHistory(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.zohoHistory(id, req.user);
+  }
+
   @Get(':id/record-counts')
   recordCounts(@Req() req: ReqUser, @Param('id') id: string) {
     return this.svc.recordCounts(id, req.user);
