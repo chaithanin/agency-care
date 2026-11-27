@@ -42,6 +42,7 @@ import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatDateTime } from '../utils/format';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import StaffName from '../components/StaffName';
+import { ORIGINS, ORIGIN_LABEL } from '../utils/origin';
 
 interface Row {
   id: string; name: string; companyType?: string; languageTag?: string; primaryType: string; status: string;
@@ -188,6 +189,8 @@ export default function CustomerManagementPage() {
   const search = sp.get('search') ?? '';
   const fType = sp.get('type') ?? '';
   const fSource = sp.get('source') ?? '';
+  // where the customer came FROM: Zoho, Lead Ads, WhatsApp, an import, or created here (2026-11-27)
+  const fOrigin = sp.get('origin') ?? '';
   const fStatus = sp.get('status') ?? '';
   const fOwnerTags = sp.get('tags') ?? '';
   const fClassification = sp.get('classification') ?? '';
@@ -222,6 +225,7 @@ export default function CustomerManagementPage() {
     if (search) q.search = search;
     if (fType) q.type = fType;
     if (fSource) q.source = fSource;
+    if (fOrigin) q.origin = fOrigin;
     if (fStatus) q.status = fStatus;
     if (fOwnerTags) q.tags = fOwnerTags;
     if (fClassification) q.classification = fClassification;
@@ -245,7 +249,7 @@ export default function CustomerManagementPage() {
       const q: Record<string, string> = { primary, segment, scope, sort, dir, limit: '200' };
       if (primary !== 'all') q.primaryType = primary;
       if (search) q.search = search;
-      if (fType) q.type = fType; if (fSource) q.source = fSource; if (fStatus) q.status = fStatus;
+      if (fType) q.type = fType; if (fSource) q.source = fSource; if (fOrigin) q.origin = fOrigin; if (fStatus) q.status = fStatus;
       if (fOwnerTags) q.tags = fOwnerTags; if (fClassification) q.classification = fClassification;
       if (fGroup) q.group = fGroup; if (fOwner) q.owner = fOwner; if (fInterested) q.interestedIn = fInterested;
       if (fFollowup) q.followup = fFollowup; if (fRecent) q.recent = fRecent;
@@ -298,7 +302,7 @@ export default function CustomerManagementPage() {
   const rows = (data?.items ?? []).filter(
     (r) => regFilter === 'all' || (!isAgencyRow(r) && !leadRegistration(r).complete),
   );
-  const filtersActive = !!(search || fType || fSource || fStatus || fOwnerTags || fClassification || fGroup || fOwner || fInterested
+  const filtersActive = !!(search || fType || fSource || fOrigin || fStatus || fOwnerTags || fClassification || fGroup || fOwner || fInterested
     || fFollowup || fRecent || fFrom || fTo || fAgeMin || fAgeMax || primary !== 'all' || segment !== 'all' || regFilter !== 'all');
   const clearFilters = () => {
     const n = new URLSearchParams();
@@ -306,8 +310,8 @@ export default function CustomerManagementPage() {
     setSp(n, { replace: true }); setRegFilter('all');
   };
   const visibleCols = 1 + COLUMNS.filter((c) => show(c.k)).length;
-  const barFilterKeys = ['type', 'tags', 'source', 'interestedIn', 'classification', 'group', 'owner', 'from', 'to', 'ageMin', 'ageMax', 'status'];
-  const barFilterCount = [fType, fOwnerTags, fSource, fInterested, fClassification, fGroup, fOwner, fFrom, fTo, fStatus].filter(Boolean).length + (fAgeMin || fAgeMax ? 1 : 0);
+  const barFilterKeys = ['type', 'tags', 'source', 'origin', 'interestedIn', 'classification', 'group', 'owner', 'from', 'to', 'ageMin', 'ageMax', 'status'];
+  const barFilterCount = [fType, fOwnerTags, fSource, fOrigin, fInterested, fClassification, fGroup, fOwner, fFrom, fTo, fStatus].filter(Boolean).length + (fAgeMin || fAgeMax ? 1 : 0);
   const clearBarFilters = () => { const n = new URLSearchParams(sp); [...barFilterKeys, 'page'].forEach((k) => n.delete(k)); setSp(n, { replace: true }); };
 
   return (
@@ -419,6 +423,7 @@ export default function CustomerManagementPage() {
           <MultiFilterSelect label="Type" value={fType} options={opts.types.length ? opts.types : ['Individual', 'Business']} onChange={(v) => setParam('type', v)} />
           <MultiFilterSelect label="Tags" value={fOwnerTags} options={opts.tags} onChange={(v) => setParam('tags', v)} />
           <MultiFilterSelect label="Source" value={fSource} options={opts.sources} onChange={(v) => setParam('source', v)} />
+          <MultiFilterSelect label="Came from" value={fOrigin} options={ORIGINS.map((o) => o.key)} labels={ORIGIN_LABEL} onChange={(v) => setParam('origin', v)} />
           <MultiFilterSelect label="Interested In" value={fInterested} options={opts.interestedIn} onChange={(v) => setParam('interestedIn', v)} />
           <MultiFilterSelect label="Language" value={fClassification} options={opts.classifications.length ? opts.classifications : ['Chi', 'Eng', 'Ind', 'Rus', 'Tha']} onChange={(v) => setParam('classification', v)} />
           <MultiFilterSelect label="Group" value={fGroup} options={opts.groups} onChange={(v) => setParam('group', v)} />
@@ -825,7 +830,7 @@ function FilterSelect({ label, value, options, onChange }: { label: string; valu
 }
 
 // multi-select filter with Select All
-function MultiFilterSelect({ label, value, options, onChange }: { label: string; value: string; options: string[]; onChange: (v: string) => void }) {
+function MultiFilterSelect({ label, value, options, onChange, labels }: { label: string; value: string; options: string[]; onChange: (v: string) => void; labels?: Record<string, string> }) {
   const [anchor, setAnchor] = useState<null | HTMLElement>(null);
   const sel = value ? value.split(',').filter(Boolean) : [];
   const allSel = options.length > 0 && sel.length >= options.length;
@@ -843,7 +848,7 @@ function MultiFilterSelect({ label, value, options, onChange }: { label: string;
         {options.map((o) => (
           <MenuItem key={o} onClick={() => toggle(o)} dense>
             <Checkbox size="small" checked={sel.includes(o)} sx={{ p: 0.5, mr: 0.5 }} />
-            <ListItemText primary={o} primaryTypographyProps={{ fontSize: 13 }} />
+            <ListItemText primary={labels?.[o] ?? o} primaryTypographyProps={{ fontSize: 13 }} />
           </MenuItem>
         ))}
         {!options.length && <MenuItem disabled>No options</MenuItem>}
