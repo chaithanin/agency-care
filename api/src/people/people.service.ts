@@ -214,7 +214,10 @@ export class PeopleService {
       'departmentId', 'positionId', 'teamId', 'zoneId', 'reportsToId'] as const) {
       if (dto[k] !== undefined) data[k] = (dto as any)[k] || null;
     }
-    if (dto.positionId !== undefined) {
+    // Only when the position actually CHANGES (owner, 2026-11-27): the edit form sends positionId
+    // with every save, and recomputing it then wrote 'sales' over a position set elsewhere (an
+    // Online Sale person lost the tab and its reminders by having their phone number edited).
+    if (dto.positionId !== undefined && (dto.positionId || null) !== emp.positionId) {
       const legacy = await this.legacyPositionOf(dto.positionId);
       if (legacy) data.position = legacy;
     }
