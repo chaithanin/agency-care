@@ -36,6 +36,15 @@ export class SocialPostService {
     return status;
   }
 
+  /**
+   * A Social Center post (mode 'guided', 2026-11-27) is published by a person, never by this module:
+   * every write route here refuses one, so it can never get targets or reach 'processing'.
+   */
+  private async assertApiPost(id: string) {
+    const p = await this.prisma.socialPost.findUnique({ where: { id }, select: { mode: true } });
+    if (p?.mode === 'guided') throw new BadRequestException('This post belongs to the Social Center and is published there.');
+  }
+
   async create(input: CreatePostInput, userId?: string) {
     if (input.idempotencyKey) {
       const dup = await this.prisma.socialPost.findUnique({ where: { idempotencyKey: input.idempotencyKey }, select: { id: true } });
@@ -76,6 +85,7 @@ export class SocialPostService {
   }
 
   async update(id: string, input: CreatePostInput, userId?: string) {
+    await this.assertApiPost(id);
     const post = await this.prisma.socialPost.findUnique({ where: { id }, select: { status: true } });
     if (!post) throw new NotFoundException('Post not found.');
     if (['processing', 'published', 'partially_published'].includes(post.status)) {
@@ -114,7 +124,7 @@ export class SocialPostService {
   }
 
   async list(filter: { platform?: string; status?: string; accountId?: string; q?: string; createdById?: string; limit?: number }) {
-    const where: any = {};
+    const where: any = { mode: 'api' }; // Social Center (guided) posts are listed in the Social Center, not here
     if (filter.status) where.status = filter.status;
     if (filter.createdById) where.createdById = filter.createdById;
     if (filter.q) where.body = { contains: filter.q, mode: 'insensitive' };
@@ -131,6 +141,7 @@ export class SocialPostService {
   /** Enqueue: only ACTIVE accounts publish; inactive ones are skipped (marked failed) so the rest proceed.
    * (Change request item 26 — per-target validation; partial success preserved.) */
   async publish(id: string, userId?: string) {
+    await this.assertApiPost(id);
     const post = await this.get(id);
     if (['processing'].includes(post.status)) return post; // idempotent — already running
     if (!post.targets.length) throw new BadRequestException('Select at least one account to publish to.');
@@ -162,6 +173,7 @@ export class SocialPostService {
   }
 
   async schedule(id: string, at: string, timezone: string | undefined, userId?: string) {
+    await this.assertApiPost(id);
     const when = new Date(at);
     if (isNaN(when.getTime()) || when.getTime() < Date.now() - 60000) throw new BadRequestException('Schedule time must be in the future.');
     const post = await this.get(id);
@@ -174,6 +186,7 @@ export class SocialPostService {
   }
 
   async cancel(id: string, userId?: string) {
+    await this.assertApiPost(id);
     await this.prisma.socialPostTarget.updateMany({ where: { postId: id, status: { in: ['pending', 'retrying'] } }, data: { status: 'cancelled' } });
     await this.prisma.socialPost.update({ where: { id }, data: { status: 'cancelled' } });
     this.audit.log(userId, 'update', 'social_post', id, { action: 'cancel' }).catch?.(() => {});
@@ -183,6 +196,7 @@ export class SocialPostService {
 
   /** Retry only the failed targets — partial-success recovery without re-posting the successes. */
   async retryFailed(id: string, userId?: string) {
+    await this.assertApiPost(id);
     const n = await this.prisma.socialPostTarget.updateMany({
       where: { postId: id, status: 'failed' },
       data: { status: 'pending', nextAttemptAt: new Date(), errorCode: null, errorMessage: null },
@@ -195,6 +209,7 @@ export class SocialPostService {
   }
 
   async remove(id: string, userId?: string) {
+    await this.assertApiPost(id);
     await this.prisma.socialPost.delete({ where: { id } }).catch(() => { throw new NotFoundException('Post not found.'); });
     this.audit.log(userId, 'delete', 'social_post', id).catch?.(() => {});
     this.realtime.emitChange('social', { id });

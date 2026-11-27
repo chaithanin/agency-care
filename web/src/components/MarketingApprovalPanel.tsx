@@ -29,8 +29,10 @@ export function PlanChip({ state, step }: { state: string; step?: number | null 
   return <Chip size="small" color={PLAN_STATE_COLOR[state] ?? 'default'} label={label} />;
 }
 
-export default function MarketingApprovalPanel({ kind, id, chain, onDone }: {
-  kind: 'budgets' | 'drafts'; id: string; chain: ChainView; onDone: () => void;
+export default function MarketingApprovalPanel({ kind, id, chain, onDone, decideUrl }: {
+  kind?: 'budgets' | 'drafts'; id: string; chain: ChainView; onDone: () => void;
+  /** Where the decision goes, for a subject outside the Marketing Center (Social Center posts). */
+  decideUrl?: string;
 }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -38,7 +40,7 @@ export default function MarketingApprovalPanel({ kind, id, chain, onDone }: {
   const decide = async (decision: 'approved' | 'rejected') => {
     setBusy(true);
     try {
-      await api.post(`/marketing-center/${kind}/${id}/decide`, { decision, note });
+      await api.post(decideUrl ?? `/marketing-center/${kind}/${id}/decide`, { decision, note });
       toast.success(decision === 'approved' ? `Step ${chain.waitingStep} approved` : 'Rejected');
       setNote('');
       onDone();

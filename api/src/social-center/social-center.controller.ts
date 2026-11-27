@@ -3,6 +3,7 @@ import { CurrentUser, Roles } from '../auth/guards';
 import type { RequestUser } from '../common/current-user.decorator';
 import { SOCIAL_CENTER_ROLES } from './social-center.rules';
 import { SocialAccountsService } from './social-accounts.service';
+import { SocialPostsService } from './social-posts.service';
 
 /**
  * Social Media Management Center (owner, 2026-11-27). Marketing and managers reach it; what each
@@ -11,7 +12,7 @@ import { SocialAccountsService } from './social-accounts.service';
 @Roles(...SOCIAL_CENTER_ROLES)
 @Controller('social-center')
 export class SocialCenterController {
-  constructor(private readonly accounts: SocialAccountsService) {}
+  constructor(private readonly accounts: SocialAccountsService, private readonly posts: SocialPostsService) {}
 
   // ── phase 1: accounts and groups ──
   @Get('accounts')
@@ -46,4 +47,59 @@ export class SocialCenterController {
 
   @Patch('groups/:id')
   updateGroup(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) { return this.accounts.saveGroup(me, id, body); }
+
+  // ── phase 2: posts, approval, templates, campaigns ──
+  @Get('posts')
+  listPosts(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.posts.list(me, q); }
+
+  @Post('posts')
+  createPost(@CurrentUser() me: RequestUser, @Body() body: Record<string, unknown>) { return this.posts.create(me, body); }
+
+  @Post('posts/from-template/:templateId')
+  fromTemplate(@CurrentUser() me: RequestUser, @Param('templateId') id: string) { return this.posts.postFromTemplate(me, id); }
+
+  @Get('posts/:id')
+  getPost(@CurrentUser() me: RequestUser, @Param('id') id: string) { return this.posts.get(me, id); }
+
+  @Patch('posts/:id')
+  updatePost(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) { return this.posts.update(me, id, body); }
+
+  @Post('posts/:id/duplicate')
+  duplicate(@CurrentUser() me: RequestUser, @Param('id') id: string) { return this.posts.duplicate(me, id); }
+
+  @Post('posts/:id/submit')
+  submit(@CurrentUser() me: RequestUser, @Param('id') id: string) { return this.posts.submit(me, id); }
+
+  @Post('posts/:id/decide')
+  decide(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) { return this.posts.decide(me, id, body); }
+
+  @Post('posts/:id/archive')
+  archive(@CurrentUser() me: RequestUser, @Param('id') id: string) { return this.posts.archive(me, id); }
+
+  @Post('posts/:id/save-as-template')
+  saveAsTemplate(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) { return this.posts.templateFromPost(me, id, body); }
+
+  @Get('approvals')
+  approvals(@CurrentUser() me: RequestUser) { return this.posts.approvals(me); }
+
+  @Get('templates')
+  templates() { return this.posts.templates(); }
+
+  @Post('templates')
+  createTemplate(@CurrentUser() me: RequestUser, @Body() body: Record<string, unknown>) { return this.posts.saveTemplate(me, null, body); }
+
+  @Patch('templates/:id')
+  updateTemplate(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) { return this.posts.saveTemplate(me, id, body); }
+
+  @Get('campaigns')
+  campaigns() { return this.posts.campaigns(); }
+
+  @Post('campaigns')
+  createCampaign(@CurrentUser() me: RequestUser, @Body() body: Record<string, unknown>) { return this.posts.saveCampaign(me, null, body); }
+
+  @Patch('campaigns/:id')
+  updateCampaign(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) { return this.posts.saveCampaign(me, id, body); }
+
+  @Post('media/from-creative/:attachmentId')
+  fromCreative(@CurrentUser() me: RequestUser, @Param('attachmentId') id: string) { return this.posts.mediaFromCreative(me, id); }
 }
