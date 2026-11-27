@@ -645,6 +645,68 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
          CHECK ("ends_on" IS NULL OR "starts_on" IS NULL OR "ends_on" >= "starts_on"))`,
       'social_campaigns table',
     );
+    // phase 3: batches, tasks, task events. To undo: DROP TABLE "social_task_events", "social_publishing_tasks", "social_publishing_batches".
+    await run(
+      `CREATE TABLE IF NOT EXISTS "social_publishing_batches" (
+         "id" TEXT PRIMARY KEY,
+         "post_id" TEXT NOT NULL REFERENCES "social_posts"("id") ON DELETE CASCADE,
+         "post_version" INTEGER NOT NULL,
+         "title" TEXT NOT NULL,
+         "intended_at" TIMESTAMPTZ,
+         "created_by_id" TEXT NOT NULL,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'social_publishing_batches table',
+    );
+    await run('CREATE INDEX IF NOT EXISTS "social_publishing_batches_post_id_idx" ON "social_publishing_batches"("post_id")', 'batches index');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "social_publishing_tasks" (
+         "id" TEXT PRIMARY KEY,
+         "batch_id" TEXT NOT NULL REFERENCES "social_publishing_batches"("id") ON DELETE CASCADE,
+         "post_id" TEXT NOT NULL REFERENCES "social_posts"("id") ON DELETE CASCADE,
+         "account_id" TEXT NOT NULL REFERENCES "social_accounts"("id"),
+         "platform" TEXT NOT NULL,
+         "mode" TEXT NOT NULL DEFAULT 'manual' CHECK ("mode" IN ('manual','official')),
+         "body" TEXT NOT NULL DEFAULT '',
+         "hashtags" TEXT,
+         "caption" TEXT NOT NULL DEFAULT '',
+         "media" JSONB NOT NULL DEFAULT '[]',
+         "intended_at" TIMESTAMPTZ,
+         "assignee_id" TEXT,
+         "status" TEXT NOT NULL DEFAULT 'ready' CHECK ("status" IN ('ready','in_progress','confirmed','failed','cancelled','queued','published')),
+         "error" TEXT,
+         "started_at" TIMESTAMPTZ,
+         "started_by_id" TEXT,
+         "confirmed_at" TIMESTAMPTZ,
+         "confirmed_by_id" TEXT,
+         "evidence_url" TEXT,
+         "evidence_file_id" TEXT,
+         "external_id" TEXT,
+         "external_url" TEXT,
+         "attempts" INTEGER NOT NULL DEFAULT 0,
+         "reminded_at" TIMESTAMPTZ,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         -- a person's confirmation is never the same thing as Meta's: only an official task can be 'published'
+         CHECK ("status" <> 'published' OR "mode" = 'official'),
+         CHECK ("status" <> 'confirmed' OR "mode" = 'manual'))`,
+      'social_publishing_tasks table',
+    );
+    await run('CREATE UNIQUE INDEX IF NOT EXISTS "social_publishing_tasks_batch_id_account_id_key" ON "social_publishing_tasks"("batch_id", "account_id")', 'tasks unique');
+    await run('CREATE INDEX IF NOT EXISTS "social_publishing_tasks_assignee_id_status_intended_at_idx" ON "social_publishing_tasks"("assignee_id", "status", "intended_at")', 'tasks index 1');
+    await run('CREATE INDEX IF NOT EXISTS "social_publishing_tasks_status_intended_at_idx" ON "social_publishing_tasks"("status", "intended_at")', 'tasks index 2');
+    await run('CREATE INDEX IF NOT EXISTS "social_publishing_tasks_account_id_confirmed_at_idx" ON "social_publishing_tasks"("account_id", "confirmed_at")', 'tasks index 3');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "social_task_events" (
+         "id" TEXT PRIMARY KEY,
+         "task_id" TEXT NOT NULL REFERENCES "social_publishing_tasks"("id") ON DELETE CASCADE,
+         "from_status" TEXT NOT NULL,
+         "to_status" TEXT NOT NULL,
+         "by_id" TEXT NOT NULL,
+         "note" TEXT,
+         "at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'social_task_events table',
+    );
+    await run('CREATE INDEX IF NOT EXISTS "social_task_events_task_id_idx" ON "social_task_events"("task_id")', 'task events index');
     this.logger.log('Social Center account tables ready');
   }
 

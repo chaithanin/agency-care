@@ -3,6 +3,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { SocialCenterController } from './social-center.controller';
 import { SocialAccountsService } from './social-accounts.service';
 import { SocialPostsService } from './social-posts.service';
+import { SocialWorkspaceService } from './social-workspace.service';
 import { NotificationModule } from '../notification/notification.module';
 
 /**
@@ -13,7 +14,7 @@ import { NotificationModule } from '../notification/notification.module';
 @Module({
   imports: [PrismaModule, NotificationModule],
   controllers: [SocialCenterController],
-  providers: [SocialAccountsService, SocialPostsService],
+  providers: [SocialAccountsService, SocialPostsService, SocialWorkspaceService],
   exports: [SocialAccountsService],
 })
 export class SocialCenterModule {}

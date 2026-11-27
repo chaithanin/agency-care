@@ -10,10 +10,12 @@ import { Box, CircularProgress, Tab, Tabs, Typography } from '@mui/material';
  * the person posts and confirms. It never signs in to Facebook or Instagram on anyone's behalf.
  */
 const TABS = [
+  { key: 'workspace', label: 'Workspace', page: lazy(() => import('./SocialWorkspaceTab')) },
   { key: 'posts', label: 'Posts', page: lazy(() => import('./SocialPostsTab')) },
   { key: 'approvals', label: 'Approvals', page: lazy(() => import('./SocialApprovalsTab')) },
   { key: 'templates', label: 'Templates', page: lazy(() => import('./SocialTemplatesTab')) },
   { key: 'campaigns', label: 'Campaigns', page: lazy(() => import('./SocialCampaignsTab')) },
+  { key: 'history', label: 'History', page: lazy(() => import('./SocialHistoryTab')) },
   { key: 'accounts', label: 'Accounts', page: lazy(() => import('./SocialAccountsTab')) },
 ] as const;
 type Key = (typeof TABS)[number]['key'];

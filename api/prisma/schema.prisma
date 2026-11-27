@@ -3946,6 +3946,7 @@ model SocialAccount {
   targets     SocialPostTarget[]
   memberships SocialAccountMembership[]
   assignees   SocialAccountAssignee[]
+  tasks       SocialPublishingTask[]
 
   @@unique([platform, accountRef]) // no duplicate connection of the same provider account
   @@index([platform, status])
@@ -3981,6 +3982,8 @@ model SocialPost {
 
   targets  SocialPostTarget[]
   variants SocialPostVariant[]
+  batches  SocialPublishingBatch[]
+  tasks    SocialPublishingTask[]
 
   @@index([status, scheduledAt])
   @@index([createdById])
@@ -6216,4 +6219,75 @@ model SocialCampaign {
   updatedAt   DateTime  @updatedAt @map("updated_at")
 
   @@map("social_campaigns")
+}
+
+/// One approved post prepared for a set of accounts (Social Center phase 3).
+model SocialPublishingBatch {
+  id          String    @id @default(cuid())
+  postId      String    @map("post_id")
+  postVersion Int       @map("post_version")
+  title       String
+  intendedAt  DateTime? @map("intended_at")
+  createdById String    @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  post        SocialPost             @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tasks       SocialPublishingTask[]
+
+  @@index([postId])
+  @@map("social_publishing_batches")
+}
+
+/// One account's task in a batch. manual = a person publishes and confirms (their word, not Meta's);
+/// official = phase 5, published through Meta and confirmed by Meta's answer.
+model SocialPublishingTask {
+  id             String    @id @default(cuid())
+  batchId        String    @map("batch_id")
+  postId         String    @map("post_id")
+  accountId      String    @map("account_id")
+  platform       String
+  mode           String    @default("manual") // manual | official
+  body           String    @default("")
+  hashtags       String?
+  caption        String    @default("") // body + hashtags, exactly as approved: what the person pastes
+  media          Json      @default("[]")
+  intendedAt     DateTime? @map("intended_at")
+  assigneeId     String?   @map("assignee_id")
+  status         String    @default("ready") // ready | in_progress | confirmed | failed | cancelled | queued | published
+  error          String?
+  startedAt      DateTime? @map("started_at")
+  startedById    String?   @map("started_by_id")
+  confirmedAt    DateTime? @map("confirmed_at")
+  confirmedById  String?   @map("confirmed_by_id")
+  evidenceUrl    String?   @map("evidence_url")
+  evidenceFileId String?   @map("evidence_file_id")
+  externalId     String?   @map("external_id") // official: Meta's post id
+  externalUrl    String?   @map("external_url") // official: Meta's permalink
+  attempts       Int       @default(0)
+  remindedAt     DateTime? @map("reminded_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  batch          SocialPublishingBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  post           SocialPost            @relation(fields: [postId], references: [id], onDelete: Cascade)
+  account        SocialAccount         @relation(fields: [accountId], references: [id])
+  events         SocialTaskEvent[]
+
+  @@unique([batchId, accountId])
+  @@index([assigneeId, status, intendedAt])
+  @@index([status, intendedAt])
+  @@index([accountId, confirmedAt])
+  @@map("social_publishing_tasks")
+}
+
+model SocialTaskEvent {
+  id         String               @id @default(cuid())
+  taskId     String               @map("task_id")
+  fromStatus String               @map("from_status")
+  toStatus   String               @map("to_status")
+  byId       String               @map("by_id")
+  note       String?
+  at         DateTime             @default(now())
+  task       SocialPublishingTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@map("social_task_events")
 }
