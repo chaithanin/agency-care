@@ -1,8 +1,9 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { EmployeeService } from './employee.service';
 import { CreateEmployeeDto, UpdateEmployeeDto } from './dto/employee.dto';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+import { LOGIN_EDITORS, isLoginEditor } from '../people/login-editors';
 
 @Roles('admin', 'closer')
 @Controller('employees')
@@ -44,8 +45,13 @@ export class EmployeeController {
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateEmployeeDto) {
-    return this.service.update(id, dto);
+  update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UpdateEmployeeDto) {
+    // the login email and which account is linked are the LOGIN side: the same people as the one staff
+    // page allows (review, 2026-11-27 — this older route let a closer change both)
+    if ((dto.email !== undefined || dto.userId !== undefined) && !isLoginEditor(user)) {
+      throw new ForbiddenException(`Only ${LOGIN_EDITORS.join(', ')} can change the login account`);
+    }
+    return this.service.update(id, dto, user.id);
   }
 
   @Patch(':id/active')

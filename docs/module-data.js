@@ -86,13 +86,13 @@ const GROUPS = [
     ['Master Data', '/master-data', 'The lists the rest of the app chooses from: Visit Type, Task Type, Agency Type, Priority and Reason Code, plus Regions and Branches.', ''],
   ]],
   ['Team', 'team', 'Support Manager and above.', [
-    ['Employees', '/employees', 'Staff profiles and their logins. Each employee has a Position, a team, the agencies they manage, and their messaging IDs for LINE, Telegram, WhatsApp and WeChat Work. Agencies released when somebody is disabled can be restored here, or returned to the pool.', ''],
+    ['Employees', '/employees', 'Staff and their logins in one place. One Edit covers the profile (name, phone, LINE, photo, code), the work (department, position, team, zone, reports-to) and, for managers and administrators, the login (email, system role, extra roles, active, reset password, view as user). The position chosen here also sets what the person can do, such as Online Sale or Closer. Agencies released when somebody is disabled can be restored here, or returned to the pool.', ''],
     ['Staff Calendar', '/staff-calendar', 'Schedule entries for staff.', ''],
     ['Teams', '/team', 'Teams overview - per team and per member: sellers, agencies, agency visits, visited us, tasks pending and done, units sold and holding, and the planned visit count.', ''],
     ['Departments', '/people/master?tab=departments', 'Department is where someone belongs, Position is their job title, and System Role is what they may do in the app.', ''],
     ['Positions', '/people/master?tab=positions', 'A tab of the same People master-data page.', ''],
     ['Zones', '/people/master?tab=zones', 'A tab of the same People master-data page.', ''],
-    ['User Permissions', '/users', 'Accounts and their roles, including restricting a seller so their dashboard, reports and data show only a named scope.', 'Admin only'],
+    ['Login accounts', '/employees?tab=accounts', 'The Accounts only tab of Employees: login accounts that have no staff profile yet. Create, edit, reset the password or delete them here; link one to a person with + Add Employee. The old /users address opens this tab.', 'Admin only'],
     ['Roles', '/people/roles', 'Moving people onto the System Roles set. It shows who is still on the old roles beside their Department and Position, and moves them over.', 'Admin only'],
   ]],
   ['Venio (previous data)', 'venio', 'Records carried over from Venio, the system used before this one. Read-only history.', [

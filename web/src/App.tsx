@@ -44,7 +44,6 @@ const SchedulingPage = lazy(() => import('./pages/SchedulingPage'));
 const MyDayPage = lazy(() => import('./pages/MyDayPage'));
 const SellerPerformancePage = lazy(() => import('./pages/SellerPerformancePage'));
 const PipelinePage = lazy(() => import('./pages/PipelinePage'));
-const UsersPage = lazy(() => import('./pages/UsersPage'));
 const PeopleMasterPage = lazy(() => import('./pages/PeopleMasterPage'));
 const RolesPage = lazy(() => import('./pages/RolesPage'));
 const AgencyTransfersPage = lazy(() => import('./pages/AgencyTransfersPage'));
@@ -274,7 +273,8 @@ export default function App() {
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/seller-performance" element={<SellerPerformancePage />} />
             <Route path="/pipeline" element={<PipelinePage />} />
-            {['manager', 'super_admin', 'admin'].includes(user.role) && <Route path="/users" element={<UsersPage />} />}
+            {/* one staff page (owner, 2026-11-27): login accounts are the Employees page's second tab */}
+            {['manager', 'super_admin', 'admin'].includes(user.role) && <Route path="/users" element={<Navigate to="/employees?tab=accounts" replace />} />}
             <Route path="/analytics" element={<Navigate to="/ai-center?section=insight" replace />} />
             {/* Phase 5 — folded into Visits. The routes STAY: people have them bookmarked and
                 EmployeeFilePage links to one of them. `?legacy=1` still renders the original page,

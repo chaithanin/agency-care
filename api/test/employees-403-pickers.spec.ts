@@ -90,7 +90,8 @@ describe('what `options` is allowed to expose', () => {
   });
 
   it('the full list keeps its email/role/status payload and its admin-only guard', () => {
-    expect(SERVICE).toContain('user: { select: { email: true, role: true, isActive: true, photoUrl: true } }');
+    // + id and additionalRoles (2026-11-27): the one staff dialog edits the login from this row
+    expect(SERVICE).toContain('user: { select: { id: true, email: true, role: true, additionalRoles: true, isActive: true, photoUrl: true } }');
     expect(CONTROLLER).toContain("@Roles('admin', 'closer')");
   });
 });

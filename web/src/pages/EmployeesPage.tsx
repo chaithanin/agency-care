@@ -33,6 +33,8 @@ import {
   Avatar,
   Grid,
   useMediaQuery,
+  Tabs,
+  Tab,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import GroupsIcon from '@mui/icons-material/Groups';
@@ -54,6 +56,10 @@ import { api, errMsg } from '../api/client';
 import { toast } from '../components/toast';
 import { useT } from '../i18n';
 import AddEmployeeDialog from '../components/AddEmployeeDialog';
+import StaffEditDialog, { type StaffRow } from '../components/StaffEditDialog';
+import UsersPage from './UsersPage';
+import { useSearchParams } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
@@ -62,7 +68,6 @@ import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
-import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 interface UserOption {
   id: string;
@@ -193,7 +198,37 @@ const posColor = (p?: string) => POSITIONS.find((x) => x.value === p)?.color ?? 
 const DOW_TH = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 const DOW_EN = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
+/**
+ * Staff and login accounts in ONE place (owner, 2026-11-27: "edit everything in one place, no
+ * switching back and forth"). A person's profile, work and login are edited together in
+ * StaffEditDialog; the second tab holds only login accounts that have no staff profile yet — the
+ * old Users & Permissions page, narrowed to them. /users now lands here.
+ */
 export default function EmployeesPage() {
+  const { user } = useAuth();
+  const [params, setParams] = useSearchParams();
+  // the permanent role, as the /users endpoints check it — an extra admin role is not enough
+  const showAccounts = !!user && ['manager', 'super_admin', 'admin'].includes(user.role);
+  const tab = showAccounts && params.get('tab') === 'accounts' ? 'accounts' : 'staff';
+  const go = (v: string) => {
+    const next = new URLSearchParams(params); // keep the rest of the address
+    if (v === 'staff') next.delete('tab'); else next.set('tab', v);
+    setParams(next, { replace: true });
+  };
+  return (
+    <Box>
+      {showAccounts && (
+        <Tabs value={tab} onChange={(_, v) => go(v)} sx={{ mb: 2 }}>
+          <Tab value="staff" label="Staff" />
+          <Tab value="accounts" label="Accounts only" />
+        </Tabs>
+      )}
+      {tab === 'accounts' ? <UsersPage embedded /> : <StaffList />}
+    </Box>
+  );
+}
+
+function StaffList() {
   const { t, lang } = useT();
   const isMobile = useMediaQuery('(max-width:600px)');
   const [rows, setRows] = useState<Employee[]>([]);
@@ -203,21 +238,10 @@ export default function EmployeesPage() {
   const [addEmployeeOpen, setAddEmployeeOpen] = useState(false);
   const [form, setForm] = useState({ ...emptyCreate });
   const [edit, setEdit] = useState<Employee | null>(null);
-  const [editEmail, setEditEmail] = useState('');
-  const [editLinkUserId, setEditLinkUserId] = useState('');
   const [error, setError] = useState('');
   const [notifyMsg, setNotifyMsg] = useState('');
   const [notifying, setNotifying] = useState(false);
   const [deleteFor, setDeleteFor] = useState<Employee | null>(null);
-  // Snapshot of the employee when the edit dialog opened — the unsaved-changes guard compares against it.
-  const [editInitial, setEditInitial] = useState<string>('');
-  const editSnapshot = edit ? JSON.stringify({ edit, editEmail, editLinkUserId }) : '';
-  useEffect(() => {
-    if (edit && !editInitial) setEditInitial(editSnapshot);
-    if (!edit && editInitial) setEditInitial('');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edit]);
-  const guardEdit = useUnsavedGuard(!!edit && !!editInitial && editSnapshot !== editInitial);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -371,33 +395,6 @@ export default function EmployeesPage() {
     }
   };
 
-  const saveEdit = async () => {
-    if (!edit || saving) return;
-    setError('');
-    setSaving(true);
-    try {
-      await api.patch(`/employees/${edit.id}`, {
-        code: edit.code?.trim() || undefined,
-        name: edit.name,
-        phone: edit.phone || undefined,
-        zone: edit.zone || undefined,
-        lineUserId: edit.lineUserId || undefined,
-        position: edit.position,
-        teamId: edit.teamId ?? '',
-        inTraining: edit.inTraining,
-        isActive: edit.isActive,
-        ...(edit.user && editEmail ? { email: editEmail } : {}),
-        ...(!edit.user && editLinkUserId ? { userId: editLinkUserId } : {}),
-      });
-      setEdit(null);
-      load();
-      loadUsers();
-    } catch (e) {
-      setError(errMsg(e));
-    } finally {
-      setSaving(false);
-    }
-  };
 
   // ── Team management: edit team inline in the table + create/delete teams ──
   const [teamDlgOpen, setTeamDlgOpen] = useState(false);
@@ -626,7 +623,7 @@ export default function EmployeesPage() {
                     <VisibilityIcon fontSize="small" />
                   </IconButton>
                 </Tooltip>
-                <Tooltip title="Edit employee"><IconButton size="small" aria-label="Edit employee" onClick={(ev) => { ev.stopPropagation(); setError(''); setEditEmail(e.user?.email ?? ''); setEditLinkUserId(''); setEdit({ ...e }); }}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                <Tooltip title="Edit employee"><IconButton size="small" aria-label="Edit employee" onClick={(ev) => { ev.stopPropagation(); setError(''); setEdit(e); }}><EditIcon fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title="Restore released agencies">
                   <IconButton size="small" color="secondary" aria-label="Restore released agencies" onClick={(ev) => { ev.stopPropagation(); openRestore(e); }}>
                     <SettingsBackupRestoreIcon fontSize="small" />
@@ -708,7 +705,7 @@ export default function EmployeesPage() {
                         <VisibilityIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
-                    <Tooltip title="Edit employee"><IconButton size="small" aria-label="Edit employee" onClick={(ev) => { ev.stopPropagation(); setError(''); setEditEmail(e.user?.email ?? ''); setEditLinkUserId(''); setEdit({ ...e }); }}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                    <Tooltip title="Edit employee"><IconButton size="small" aria-label="Edit employee" onClick={(ev) => { ev.stopPropagation(); setError(''); setEdit(e); }}><EditIcon fontSize="small" /></IconButton></Tooltip>
                     <Tooltip title="Restore released agencies">
                       <IconButton size="small" color="secondary" aria-label="Restore released agencies" onClick={(ev) => { ev.stopPropagation(); openRestore(e); }}>
                         <SettingsBackupRestoreIcon fontSize="small" />
@@ -1030,73 +1027,9 @@ export default function EmployeesPage() {
         </DialogActions>
       </Dialog>
 
-      {/* ---- Edit employee ---- */}
-      <Dialog open={!!edit} onClose={guardEdit(() => setEdit(null))} fullWidth maxWidth="sm">
-        <DialogTitle>{t('emp.editTitle')}: {edit?.code}</DialogTitle>
-        <DialogContent>
-          {edit && (
-            <Stack spacing={2} mt={1}>
-              {error && <Alert severity="error">{error}</Alert>}
-              <Stack direction="row" spacing={2}>
-                <TextField label={t('emp.empCode')} placeholder="SALE-001" value={edit.code ?? ''} onChange={(e) => setEdit({ ...edit, code: e.target.value })} sx={{ flex: 1 }} />
-                <TextField label={t('d.fullName')} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} sx={{ flex: 2 }} />
-              </Stack>
-              <Stack direction="row" spacing={2}>
-                <TextField label={t('c.phone')} value={edit.phone ?? ''} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} sx={{ flex: 1 }} />
-                <TextField label={t('c.zone')} value={edit.zone ?? ''} onChange={(e) => setEdit({ ...edit, zone: e.target.value })} sx={{ flex: 1 }} />
-              </Stack>
-              <Stack direction="row" spacing={2}>
-                <TextField select label={t('c.position')} value={edit.position ?? 'sales'} onChange={(e) => setEdit({ ...edit, position: e.target.value })} sx={{ flex: 1 }}>
-                  {POSITIONS.map((p) => <MenuItem key={p.value} value={p.value}>{p.label}</MenuItem>)}
-                </TextField>
-                <TextField select label={t('c.team')} value={edit.teamId ?? ''} onChange={(e) => setEdit({ ...edit, teamId: e.target.value })} sx={{ flex: 1 }}>
-                  <MenuItem value="">{t('emp.noTeam')}</MenuItem>
-                  {teams.map((tm) => <MenuItem key={tm.id} value={tm.id}>{tm.name}</MenuItem>)}
-                </TextField>
-              </Stack>
-              <TextField label="LINE User ID" value={edit.lineUserId ?? ''} onChange={(e) => setEdit({ ...edit, lineUserId: e.target.value })} placeholder="Uxxxxxxxx..." />
-              {edit.user ? (
-                <TextField
-                  label={t('emp.emailEdit')}
-                  type="email"
-                  value={editEmail}
-                  onChange={(e) => setEditEmail(e.target.value)}
-                />
-              ) : (
-                <Box sx={{ p: 1.5, border: '1px dashed', borderColor: 'divider', borderRadius: 1 }}>
-                  <Stack direction="row" alignItems="center" gap={1} mb={1}>
-                    <LinkIcon fontSize="small" color="action" />
-                    <Typography variant="subtitle2">Link to Existing User</Typography>
-                  </Stack>
-                  <FormControl size="small" fullWidth>
-                    <InputLabel>Select User (No Staff Profile)</InputLabel>
-                    <Select
-                      value={editLinkUserId}
-                      label="Select User (No Staff Profile)"
-                      onChange={(e) => setEditLinkUserId(e.target.value)}
-                    >
-                      <MenuItem value=""><em>— No Link —</em></MenuItem>
-                      {users.filter((u) => !u.employee).map((u) => (
-                        <MenuItem key={u.id} value={u.id}>
-                          {u.name} &lt;{u.email}&gt; [{u.role}]
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                </Box>
-              )}
-              <Stack direction="row" spacing={2}>
-                <FormControlLabel control={<Checkbox checked={!!edit.inTraining} onChange={(e) => setEdit({ ...edit, inTraining: e.target.checked })} />} label={t('emp.training2')} />
-                <FormControlLabel control={<Checkbox checked={edit.isActive} onChange={(e) => setEdit({ ...edit, isActive: e.target.checked })} />} label={t('emp.activeUse')} />
-              </Stack>
-            </Stack>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={guardEdit(() => setEdit(null))}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveEdit} disabled={saving}>{t('common.save')}</Button>
-        </DialogActions>
-      </Dialog>
+      {/* ---- Edit: profile, work and login in ONE dialog (owner, 2026-11-27) ---- */}
+      <StaffEditDialog staff={edit as StaffRow | null} accounts={users.filter((u) => !u.employee)}
+        onClose={() => setEdit(null)} onSaved={() => { load(); loadUsers(); }} />
 
       {/* ---- Manage teams (create/delete) ---- */}
       <Dialog open={teamDlgOpen} onClose={() => setTeamDlgOpen(false)} fullWidth maxWidth="xs">

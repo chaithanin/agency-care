@@ -398,7 +398,6 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/people/master?tab=departments', label: 'Departments', icon: <HubRoundedIcon /> },
       { to: '/people/master?tab=positions', label: 'Positions', icon: <AssignmentRoundedIcon /> },
       { to: '/people/master?tab=zones', label: 'Zones', icon: <MyLocationRoundedIcon /> },
-      { to: '/users', label: 'User Permissions', icon: <AccountCircleRoundedIcon />, adminOnly: true },
       { to: '/people/roles', label: 'Roles', icon: <HowToVoteRoundedIcon />, adminOnly: true },
     ] },
     { key: 'venio', label: 'Venio (previous data)', items: [
