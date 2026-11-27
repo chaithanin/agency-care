@@ -117,7 +117,9 @@ describe('the flat Sales menu actually applies the flag', () => {
     // The gap this change had to close first: `navItems.map(...)` applied neither `adminOnly` nor
     // `hidden`, so three of the nine would have stayed on screen for exactly the people whose menu
     // they are in.
-    expect(LAYOUT).toContain(': visibleNavItems.map((n) => renderNavItem(n))}');
+    // (2026-11-27) the Marketing pages are taken out here and rendered under their own heading
+    // below - from the same list, so they are still the filtered entries.
+    expect(LAYOUT).toContain(': visibleNavItems.filter((n) => !marketingItems.some((m) => m.to === n.to)).map((n) => renderNavItem(n))}');
     expect(LAYOUT).not.toContain(': navItems.map((n) => renderNavItem(n))}');
   });
 

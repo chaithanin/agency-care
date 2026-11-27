@@ -37,7 +37,9 @@ export type AttachEntity =
   | 'approval_request'
   | 'leave_request'
   // Marketing Center phase 3 (2026-11-27): the image each ad in a draft will show.
-  | 'ad_draft';
+  | 'ad_draft'
+  // A creative in the Marketing library (2026-11-27): its images and videos.
+  | 'creative_asset';
 
 interface AttachmentRow {
   id: string;

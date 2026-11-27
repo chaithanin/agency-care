@@ -24,6 +24,7 @@ import { can } from '../auth/roleAccess';
 interface Ad {
   name: string; pageId: string; instagramId?: string | null; message: string; headline?: string | null; description?: string | null;
   cta: string; link?: string | null; leadFormId?: string | null; image?: { attachmentId?: string | null; name?: string | null } | null;
+  creativeAssetId?: string | null;
 }
 interface Spec {
   campaign: { name: string; objective: string; specialAdCategories: string[] };
@@ -67,6 +68,11 @@ export default function AdDraftEditorPage() {
   const [opts, setOpts] = useState<Options | null>(null);
   const [forms, setForms] = useState<Record<string, { id: string; name: string; status: string }[] | string>>({});
   const [files, setFiles] = useState<{ id: string; name: string; contentType?: string | null }[]>([]);
+  // phase 5: creatives from the library, with their image files
+  const [library, setLibrary] = useState<{ id: string; name: string; headline: string | null; body: string | null; description: string | null; images: { id: string; name: string }[] }[]>([]);
+  useEffect(() => {
+    api.get<{ creatives: typeof library }>('/marketing-center/creatives/picker').then((r) => setLibrary(r.data.creatives)).catch(() => setLibrary([]));
+  }, []);
   const [budgetText, setBudgetText] = useState('');
   const [budgetKind, setBudgetKind] = useState<'daily' | 'lifetime'>('daily');
   const [error, setError] = useState('');
@@ -246,6 +252,22 @@ export default function AdDraftEditorPage() {
                   )}
                 </Stack>
                 <Stack gap={2}>
+                  {!!library.length && (
+                    <TextField size="small" select label="From the creative library (optional)" value={ad.creativeAssetId ?? ''} disabled={!editable}
+                      onChange={(e) => {
+                        const c = library.find((x) => x.id === e.target.value);
+                        if (!c) { setAd(i, { creativeAssetId: null }); return; }
+                        const img = c.images[0];
+                        setAd(i, {
+                          creativeAssetId: c.id, name: ad.name || c.name, message: c.body ?? ad.message, headline: c.headline ?? ad.headline, description: c.description ?? ad.description,
+                          image: img ? { attachmentId: img.id, name: img.name } : ad.image,
+                        });
+                      }}
+                      helperText="Fills the text and image from the library; you can still change them here.">
+                      <MenuItem value="">None</MenuItem>
+                      {library.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
+                    </TextField>
+                  )}
                   <TextField size="small" label="Ad name" value={ad.name} disabled={!editable} onChange={(e) => setAd(i, { name: e.target.value })} />
                   <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
                     <TextField size="small" select fullWidth label="Facebook Page" value={ad.pageId} disabled={!editable} onChange={(e) => setAd(i, { pageId: e.target.value, instagramId: null, leadFormId: '' })}
@@ -275,11 +297,12 @@ export default function AdDraftEditorPage() {
                       <TextField size="small" fullWidth label="Link (https://…)" value={ad.link ?? ''} disabled={!editable} onChange={(e) => setAd(i, { link: e.target.value })} />
                     )}
                   </Stack>
-                  <TextField size="small" select label="Image" value={ad.image?.attachmentId ?? ''} disabled={!editable || isNew}
-                    onChange={(e) => { const file = files.find((x) => x.id === e.target.value); setAd(i, { image: file ? { attachmentId: file.id, name: file.name } : null }); }}
+                  <TextField size="small" select label="Image" value={ad.image?.attachmentId ?? ''} disabled={!editable || (isNew && !ad.creativeAssetId)}
+                    onChange={(e) => { const file = [...files, ...(library.find((c) => c.id === ad.creativeAssetId)?.images ?? [])].find((x) => x.id === e.target.value); setAd(i, { image: file ? { attachmentId: file.id, name: file.name } : null }); }}
                     helperText={isNew ? 'Save the draft first, then add images below' : !files.length ? 'Add an image under Images, then choose it here' : undefined}>
                     <MenuItem value="">None</MenuItem>
                     {files.filter((x) => !x.contentType || x.contentType.startsWith('image/')).map((x) => <MenuItem key={x.id} value={x.id}>{x.name}</MenuItem>)}
+                    {(library.find((c) => c.id === ad.creativeAssetId)?.images ?? []).map((x) => <MenuItem key={x.id} value={x.id}>{x.name} (library)</MenuItem>)}
                   </TextField>
                 </Stack>
               </Paper>

@@ -58,7 +58,7 @@ describe('the rules', () => {
     expect([...ATTACHABLE]).toEqual([
       'visit_plan', 'agency_promotion', 'promotion_template', 'task', 'conversation_log',
       'expense', 'document', 'notification_template', 'booking', 'advertising_request',
-      'sale_assessment', 'promotion_terms_template', 'material_request', 'approval_request', 'leave_request', 'ad_draft',
+      'sale_assessment', 'promotion_terms_template', 'material_request', 'approval_request', 'leave_request', 'ad_draft', 'creative_asset',
     ]);
     expect(isAttachable('visit_plan')).toBe(true);
     expect(isAttachable('advertising_request')).toBe(true);
