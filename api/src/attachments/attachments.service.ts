@@ -15,12 +15,14 @@ import { planAccess } from '../visit/visit-access';
 import { ownsAdRequest } from '../advertising/advertising-access';
 // Who may see a marketing material request - the request's own rule, asked rather than copied.
 import { canTouchMaterialFiles } from '../material-request/material-request.rules';
+import { PLANNER_ROLES } from '../marketing-center/marketing-plan.rules';
 
 /** Record kinds whose own service decides who counts as management; see `assertRecordAccess`. */
 // `approval_request` (2026-11-18): a request is between its requester, its approver and the people
 // tagged on it. An administrator who is none of those does not see it in a queue, so does not see
 // its files either.
-const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request', 'approval_request'];
+// `ad_draft` (2026-11-27): the Marketing Center's own people - marketing staff and managers - and not a closer.
+const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request', 'approval_request', 'ad_draft'];
 /** Management for those kinds - the same three roles AdvertisingService and the material request rules use. */
 const REQUEST_MANAGERS: readonly string[] = ['manager', 'super_admin', 'admin'];
 
@@ -187,6 +189,12 @@ export class AttachmentsService {
       if (!leave) throw new NotFoundException('Leave request not found');
       if (actor.employeeId && leave.employeeId === actor.employeeId) return;
       throw new ForbiddenException('This leave request is not yours');
+    }
+    if (entity === 'ad_draft') {
+      const draft = await this.db.adDraft.findUnique({ where: { id: entityId }, select: { id: true } });
+      if (!draft) throw new NotFoundException('Draft not found');
+      if ((PLANNER_ROLES as readonly string[]).includes(actor.role ?? '')) return;
+      throw new ForbiddenException('Only marketing staff and managers work with ad drafts');
     }
     // agency_promotion, promotion_template and notification_template are management records: they
     // belong to nobody in particular, so there is no owner rule to fall back on.

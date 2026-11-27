@@ -100,6 +100,8 @@ const GROUPS = [
     ['Meta Campaigns', '/marketing/campaigns', 'Campaigns, ad sets and ads from the Meta ad accounts enabled on Settings › Meta, with what each spent and how many leads it brought over 7, 14, 30 or 90 days. Filter by running, paused or ended and by account; open a campaign to see its ad sets and ads. Read only: nothing here changes anything at Meta.', 'Managers and Marketing'],
     ['Meta Leads', '/marketing/leads', 'Every Lead Ads lead from the Facebook and Instagram Pages enabled on Settings › Meta, read every 15 minutes, and what it became: a new Online Lead (unassigned), or a join to the customer it already was by email or phone. A lead is never taken twice, and nobody is messaged. Administrators can read new leads now or read back 90 days.', 'Managers and Marketing'],
     ['WhatsApp Inbox', '/marketing/whatsapp', 'Messages to the WhatsApp number enabled on Settings › Meta, one conversation per sender. A new sender becomes an unassigned Online Lead; a known phone joins its customer. Replies are allowed only within 24 hours of the customer\u2019s last message, and only once replies are switched on for the chosen number.', 'Managers and Marketing'],
+    ['Ad Budgets', '/marketing/budgets', 'Budgets for a month or a year, for all of Meta, one ad account or one campaign. A budget counts once a manager (step 1) and a super admin (step 2) have approved it; nobody approves their own. Spend beside it is Meta\u2019s figure, and an alert goes out at 50, 80 and 100% of the approved amount. Changing an approved budget sends it back for approval, and spend is checked against the old amount until then.', 'Managers and Marketing'],
+    ['Ad Drafts', '/marketing/drafts', 'Campaigns written here first: the campaign, one ad set (budget, dates, countries, ages) and its ads (Page, text, image, and an instant form or a link). Every draft needs step 1 (a manager) and step 2 (a different person, a super admin); a change after it was sent starts the approval again. The page shows what still stops a draft from being sent and how it fits the month\u2019s approved budget. Nothing reaches Meta from here.', 'Managers and Marketing'],
     ['Notification Center', '/notification-center', 'What was sent, and what will be. The log covers In-App, Push, LINE, Email and SMS and can be filtered by type, status or date; alongside it are the <b>Notification Templates</b> and the <b>Escalation Notification Schedule</b> (Time, Notify To, Condition).', ''],
     ['LINE Broadcast', '/broadcast', 'Announcements sent over LINE, each listed with its delivery and read figures. Messages can be saved as templates and reused, and a broadcast can be approved before it is sent.', ''],
     ['Call Log', '/calls', 'Call history synced from the device fleet, with recordings and AI results where they exist. A banner on the page says so when the sync has stopped.', ''],
@@ -136,6 +138,8 @@ const OTHER = [
     ['Meta Campaigns', '/marketing/campaigns', 'Same page as Communication › Meta Campaigns. Marketing only.'],
     ['Meta Leads', '/marketing/leads', 'Same page as Communication › Meta Leads. Marketing only.'],
     ['WhatsApp Inbox', '/marketing/whatsapp', 'Same page as Communication › WhatsApp Inbox. Marketing only.'],
+    ['Ad Budgets', '/marketing/budgets', 'Same page as Communication › Ad Budgets. Marketing only.'],
+    ['Ad Drafts', '/marketing/drafts', 'Same page as Communication › Ad Drafts. Marketing only.'],
     ['Notification Center', '/notification-center', 'Same page as Communication › Notification Center.'],
   ]],
 ];

@@ -47,6 +47,26 @@ export class MetaLeadsService {
     return r.ok && typeof r.body.access_token === 'string' ? (r.body.access_token as string) : sys;
   }
 
+  /**
+   * The instant forms on one ENABLED Page, for the ad draft editor (phase 3). Read only. An error is
+   * returned in words rather than thrown, so the editor can still be used with a form id typed in.
+   */
+  async forms(pageId: string): Promise<{ forms: { id: string; name: string; status: string }[]; error?: string }> {
+    if (!/^\d+$/.test(pageId)) return { forms: [], error: 'Not a Page id' };
+    const page = (await this.enabledPages()).find((p) => p.metaId === pageId);
+    if (!page) return { forms: [], error: 'That Page is not enabled on Settings → Meta' };
+    const sys = await this.conn.systemToken();
+    if (!sys) return { forms: [], error: 'Meta is not connected' };
+    const token = await this.pageToken(sys, pageId);
+    const r = await this.conn.readAll(token, `/${pageId}/leadgen_forms`, { fields: 'id,name,status', limit: '100' });
+    if (!r.ok) return { forms: [], error: r.error.message };
+    return {
+      forms: r.rows
+        .map((f) => ({ id: String(f.id ?? ''), name: String(f.name ?? ''), status: String(f.status ?? '') }))
+        .filter((f) => /^\d+$/.test(f.id)),
+    };
+  }
+
   private async index(): Promise<CustomerIndex> {
     const rows = await this.prisma.customerLead.findMany({ select: { id: true, email: true, phone: true, mobile: true, externalRecordId: true } });
     return buildIndex(rows);

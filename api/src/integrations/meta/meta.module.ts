@@ -12,6 +12,6 @@ import { META_CREDENTIALS } from './meta.rules';
   imports: [PrismaModule],
   controllers: [MetaController, MetaWebhookController],
   providers: [MetaConnectionService, MetaLeadsService, MetaWhatsAppService, { provide: META_CREDENTIALS, useExisting: MetaConnectionService }],
-  exports: [MetaConnectionService, META_CREDENTIALS],
+  exports: [MetaConnectionService, META_CREDENTIALS, MetaLeadsService],
 })
 export class MetaModule {}

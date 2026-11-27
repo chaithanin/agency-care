@@ -400,6 +400,67 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    * WhatsApp messages on an enabled business number (2026-11-26, Meta Ads Management Center phase 2).
    * Additive only. To undo: DROP TABLE "wa_messages";
    */
+  /** Marketing Center phase 3 (2026-11-27): budgets, ad drafts, and the two-step approval of both. */
+  private async ensureMarketingPlan() {
+    const run = (sql: string, what: string) => this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`${what}: ${(e as Error).message}`));
+    await run(
+      `CREATE TABLE IF NOT EXISTS "marketing_budgets" (
+         "id" TEXT PRIMARY KEY,
+         "period" TEXT NOT NULL,
+         "scope_kind" TEXT NOT NULL,
+         "scope_id" TEXT NOT NULL DEFAULT '',
+         "scope_name" TEXT NOT NULL DEFAULT '',
+         "amount_satang" BIGINT NOT NULL CHECK ("amount_satang" > 0),
+         "approved_satang" BIGINT,
+         "note" TEXT,
+         "state" TEXT NOT NULL DEFAULT 'draft' CHECK ("state" IN ('draft','pending','approved','rejected','archived')),
+         "version" INTEGER NOT NULL DEFAULT 1,
+         "alerted_pct" INTEGER NOT NULL DEFAULT 0,
+         "created_by_id" TEXT NOT NULL,
+         "submitted_at" TIMESTAMPTZ,
+         "approved_at" TIMESTAMPTZ,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'marketing_budgets table',
+    );
+    await run('CREATE UNIQUE INDEX IF NOT EXISTS "marketing_budgets_period_scope_kind_scope_id_key" ON "marketing_budgets"("period", "scope_kind", "scope_id")', 'marketing_budgets index');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "ad_drafts" (
+         "id" TEXT PRIMARY KEY,
+         "name" TEXT NOT NULL,
+         "account_id" TEXT NOT NULL,
+         "spec" JSONB NOT NULL,
+         "state" TEXT NOT NULL DEFAULT 'draft' CHECK ("state" IN ('draft','pending','approved','rejected','published','archived')),
+         "version" INTEGER NOT NULL DEFAULT 1,
+         "created_by_id" TEXT NOT NULL,
+         "submitted_at" TIMESTAMPTZ,
+         "approved_at" TIMESTAMPTZ,
+         "meta_campaign_id" TEXT,
+         "published_at" TIMESTAMPTZ,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'ad_drafts table',
+    );
+    await run('CREATE INDEX IF NOT EXISTS "ad_drafts_state_idx" ON "ad_drafts"("state")', 'ad_drafts index');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "marketing_approvals" (
+         "id" TEXT PRIMARY KEY,
+         "subject_kind" TEXT NOT NULL CHECK ("subject_kind" IN ('budget','ad_draft')),
+         "subject_id" TEXT NOT NULL,
+         "version" INTEGER NOT NULL,
+         "step" INTEGER NOT NULL CHECK ("step" IN (1, 2)),
+         "decision" TEXT NOT NULL CHECK ("decision" IN ('approved','rejected')),
+         "note" TEXT,
+         "decider_id" TEXT NOT NULL,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'marketing_approvals table',
+    );
+    // one decision per step per version: two people clicking at once cannot both approve step 1
+    await run('CREATE UNIQUE INDEX IF NOT EXISTS "marketing_approvals_subject_kind_subject_id_version_step_key" ON "marketing_approvals"("subject_kind", "subject_id", "version", "step")', 'marketing_approvals unique');
+    await run('CREATE INDEX IF NOT EXISTS "marketing_approvals_subject_kind_subject_id_idx" ON "marketing_approvals"("subject_kind", "subject_id")', 'marketing_approvals index');
+    this.logger.log('Marketing budgets, ad drafts and approvals tables ready');
+  }
+
   private async ensureWaMessages() {
     await this.$executeRawUnsafe(
       `CREATE TABLE IF NOT EXISTS "wa_messages" (
@@ -469,6 +530,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureMetaAdObjects();
     await this.ensureMetaLeadEvents();
     await this.ensureWaMessages();
+    await this.ensureMarketingPlan();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
     // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม

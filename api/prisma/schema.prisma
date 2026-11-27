@@ -5931,3 +5931,64 @@ model AgencySaleCustomer {
   @@index([customerLeadId])
   @@map("agency_sale_customers")
 }
+
+// ============================================================
+// Marketing Center phase 3 (2026-11-27): budgets, ad drafts and their two-step approval.
+// Created by inline SQL in prisma.service.ts (ensureMarketingPlan). Nothing here calls Meta.
+// ============================================================
+model MarketingBudget {
+  id             String    @id @default(cuid())
+  period         String // YYYY-MM or YYYY
+  scopeKind      String    @map("scope_kind") // all | account | campaign
+  scopeId        String    @default("") @map("scope_id") // '' for all; an ad account id (no act_) or a campaign id
+  scopeName      String    @default("") @map("scope_name")
+  amountSatang   BigInt    @map("amount_satang") // what is asked for now
+  approvedSatang BigInt?   @map("approved_satang") // the last amount both steps approved; spend is checked against this
+  note           String?
+  state          String    @default("draft") // draft | pending | approved | rejected | archived
+  version        Int       @default(1)
+  alertedPct     Int       @default(0) @map("alerted_pct") // 0 | 50 | 80 | 100 - the last alert line sent
+  createdById    String    @map("created_by_id")
+  submittedAt    DateTime? @map("submitted_at")
+  approvedAt     DateTime? @map("approved_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@unique([period, scopeKind, scopeId])
+  @@map("marketing_budgets")
+}
+
+model AdDraft {
+  id             String    @id @default(cuid())
+  name           String
+  accountId      String    @map("account_id") // the Meta ad account, without act_
+  spec           Json // DraftSpec in marketing-plan.rules.ts
+  state          String    @default("draft") // draft | pending | approved | rejected | published | archived
+  version        Int       @default(1)
+  createdById    String    @map("created_by_id")
+  submittedAt    DateTime? @map("submitted_at")
+  approvedAt     DateTime? @map("approved_at")
+  metaCampaignId String?   @map("meta_campaign_id") // null until phase 4 publishes it
+  publishedAt    DateTime? @map("published_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([state])
+  @@map("ad_drafts")
+}
+
+model MarketingApproval {
+  id          String   @id @default(cuid())
+  subjectKind String   @map("subject_kind") // budget | ad_draft
+  subjectId   String   @map("subject_id")
+  version     Int // the version of the subject that was decided
+  step        Int // 1 | 2
+  decision    String // approved | rejected
+  note        String?
+  deciderId   String   @map("decider_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([subjectKind, subjectId, version, step])
+  @@index([subjectKind, subjectId])
+  @@map("marketing_approvals")
+}

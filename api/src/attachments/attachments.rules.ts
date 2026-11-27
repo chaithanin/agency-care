@@ -43,6 +43,9 @@ export const ATTACHABLE = [
   'approval_request',
   // A leave request (2026-11-18): the medical certificate behind a sick leave, and the like.
   'leave_request',
+  // An ad draft in the Marketing Center (2026-11-27, Meta phase 3): the image each ad will show.
+  // Marketing staff and managers only - see marketing-center/marketing-plan.rules.ts.
+  'ad_draft',
   // NOT help_request: it already has its own uploader with an auth-checked download, and two ways
   // to attach a file to one record is worse than one. What it was missing - WHO attached the file
   // and WHEN (FR-05) - is now stamped on its own attachment entries instead.
