@@ -1,9 +1,12 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { CurrentUser, Roles } from '../auth/guards';
 import type { RequestUser } from '../common/current-user.decorator';
 import { SOCIAL_CENTER_ROLES } from './social-center.rules';
 import { SocialAccountsService } from './social-accounts.service';
 import { SocialPostsService } from './social-posts.service';
+import { SocialWorkspaceService } from './social-workspace.service';
+import type { TaskAction } from './social-task.rules';
 
 /**
  * Social Media Management Center (owner, 2026-11-27). Marketing and managers reach it; what each
@@ -12,7 +15,11 @@ import { SocialPostsService } from './social-posts.service';
 @Roles(...SOCIAL_CENTER_ROLES)
 @Controller('social-center')
 export class SocialCenterController {
-  constructor(private readonly accounts: SocialAccountsService, private readonly posts: SocialPostsService) {}
+  constructor(
+    private readonly accounts: SocialAccountsService,
+    private readonly posts: SocialPostsService,
+    private readonly work: SocialWorkspaceService,
+  ) {}
 
   // ── phase 1: accounts and groups ──
   @Get('accounts')
@@ -102,4 +109,40 @@ export class SocialCenterController {
 
   @Post('media/from-creative/:attachmentId')
   fromCreative(@CurrentUser() me: RequestUser, @Param('attachmentId') id: string) { return this.posts.mediaFromCreative(me, id); }
+
+  // ── phase 3: workspace, guided publishing, history ──
+  @Get('approved-posts')
+  approvedPosts() { return this.work.approvedPosts(); }
+
+  @Post('batches')
+  prepare(@CurrentUser() me: RequestUser, @Body() body: Record<string, unknown>) { return this.work.prepare(me, body); }
+
+  @Get('batches')
+  batches(@CurrentUser() me: RequestUser) { return this.work.batches(me); }
+
+  @Post('batches/:id/retry')
+  retry(@CurrentUser() me: RequestUser, @Param('id') id: string) { return this.work.retry(me, id); }
+
+  @Get('batches/:id/export.xlsx')
+  async exportXlsx(@CurrentUser() me: RequestUser, @Param('id') id: string, @Res() res: Response) {
+    const f = await this.work.exportXlsx(me, id);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${f.name}"`);
+    res.send(f.buffer);
+  }
+
+  @Get('tasks')
+  tasks(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.work.tasks(me, q); }
+
+  @Get('tasks/:id')
+  task(@CurrentUser() me: RequestUser, @Param('id') id: string) { return this.work.task(me, id); }
+
+  @Post('tasks/:id/:action')
+  act(@CurrentUser() me: RequestUser, @Param('id') id: string, @Param('action') action: string, @Body() body: Record<string, unknown>) {
+    if (!['start', 'confirm', 'fail', 'cancel', 'reopen'].includes(action)) throw new BadRequestException('Unknown step');
+    return this.work.act(me, id, action as TaskAction, body ?? {});
+  }
+
+  @Get('history')
+  history(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.work.history(me, q); }
 }
