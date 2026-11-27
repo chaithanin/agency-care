@@ -325,11 +325,21 @@ export class ZohoImportService {
       `UPDATE "zoho_activities" a SET "customer_lead_id" = t."cid"
          FROM (
            SELECT x."module", x."zoho_id", COALESCE(
-             (SELECT c."id" FROM "customer_leads" c WHERE c."external_record_id" = x."parent_ref" ORDER BY c."created_at" LIMIT 1),
+             (SELECT c."id" FROM "customer_leads" c WHERE c."external_record_id" IN (x."lead_ref", x."contact_ref", x."parent_ref") ORDER BY c."created_at" LIMIT 1),
              (SELECT r."customer_lead_id" FROM "customer_records" r
-               WHERE r."kind" = 'zoho_link' AND r."data"->>'zohoId' = x."parent_ref" ORDER BY r."created_at" LIMIT 1)
+               WHERE r."kind" = 'zoho_link' AND r."data"->>'zohoId' IN (x."lead_ref", x."contact_ref", x."parent_ref") ORDER BY r."created_at" LIMIT 1),
+             -- a note whose parent's module Zoho did not name may be on a Zoho deal
+             (SELECT d."customer_lead_id" FROM "zoho_activities" d WHERE d."module" = 'Deals' AND d."zoho_id" = x."any_id" LIMIT 1)
            ) AS "cid"
-           FROM "zoho_activities" x
+           FROM (
+             -- 'zoho:*:<id>' (a note, module unknown) is tried as a lead, a contact and a deal: Zoho
+             -- record ids are unique across modules, so at most one of them can match
+             SELECT y.*,
+                    CASE WHEN y."parent_ref" LIKE 'zoho:*:%' THEN 'zoho:Leads:' || substr(y."parent_ref", 8) END AS "lead_ref",
+                    CASE WHEN y."parent_ref" LIKE 'zoho:*:%' THEN 'zoho:Contacts:' || substr(y."parent_ref", 8) END AS "contact_ref",
+                    CASE WHEN y."parent_ref" LIKE 'zoho:*:%' THEN substr(y."parent_ref", 8) END AS "any_id"
+               FROM "zoho_activities" y
+           ) x
           WHERE x."parent_ref" IS NULL OR x."parent_ref" NOT LIKE 'zoho:Deals:%'
          ) t
         WHERE a."module" = t."module" AND a."zoho_id" = t."zoho_id" AND a."customer_lead_id" IS DISTINCT FROM t."cid"`,

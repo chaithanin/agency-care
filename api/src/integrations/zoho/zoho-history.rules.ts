@@ -165,13 +165,21 @@ export function coqlParentRef(module: CoqlHistoryModule, via: 'Leads' | 'Contact
   return id ? `zoho:${via}:${id}` : null;
 }
 
-/** The parent of a note from the list API: `$se_module` names its module (older answers), or Parent_Id.module does. */
+/**
+ * The parent of a note from the list API: `$se_module` names its module (older answers), or
+ * Parent_Id.module does. When neither comes back (27 Nov 2026: the first load joined 0 of 1,538
+ * notes to a customer — asking for named `fields` leaves `$se_module` out), the parent's id alone
+ * is kept as `zoho:*:<id>`; Zoho record ids are unique across modules, so the relink matches it
+ * against leads, contacts and deals.
+ */
+export const ANY_MODULE = '*';
 export function noteParentRef(d: Raw): string | null {
   const parent = (d.Parent_Id ?? null) as Raw | null;
   const mod = typeof d.$se_module === 'string' ? d.$se_module
     : typeof (parent?.module as Raw | undefined)?.api_name === 'string' ? String((parent!.module as Raw).api_name) : null;
   const id = idOf(parent);
-  return mod && id && /^[A-Za-z_]+$/.test(mod) ? `zoho:${mod}:${id}` : null;
+  if (!id) return null;
+  return mod && /^[A-Za-z_]+$/.test(mod) ? `zoho:${mod}:${id}` : `zoho:${ANY_MODULE}:${id}`;
 }
 
 export function toActivityRow(module: HistoryModule, d: Raw, parentRef: string | null, names: Map<string, string>): ActivityRow | null {

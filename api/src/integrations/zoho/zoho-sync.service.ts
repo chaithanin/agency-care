@@ -65,8 +65,9 @@ export class ZohoSyncService {
 
   async state() {
     const row = await this.prisma.integrationConnection.findUnique({ where: { provider: PROVIDER } }).catch(() => null);
-    const counts = await this.prisma.$queryRawUnsafe<{ module: string; total: bigint; linked: bigint }[]>(
-      `SELECT module, count(*) AS total, count(customer_lead_id) AS linked FROM "zoho_activities" GROUP BY module`,
+    const counts = await this.prisma.$queryRawUnsafe<{ module: string; total: bigint; linked: bigint; no_parent: bigint }[]>(
+      // no_parent: rows Zoho gave no parent for, which can never reach a customer (27 Nov: notes)
+      `SELECT module, count(*) AS total, count(customer_lead_id) AS linked, count(*) FILTER (WHERE parent_ref IS NULL) AS no_parent FROM "zoho_activities" GROUP BY module`,
     ).catch(() => []);
     return {
       connected: row?.status === 'active',
@@ -78,7 +79,7 @@ export class ZohoSyncService {
       historyLoadedAt: row?.historyLoadedAt ?? null,
       // this instance, or another one holding the claim
       running: this.running || (!!row?.syncRunningUntil && row.syncRunningUntil.getTime() > Date.now()),
-      history: Object.fromEntries(counts.map((c) => [c.module, { total: Number(c.total), linked: Number(c.linked) }])),
+      history: Object.fromEntries(counts.map((c) => [c.module, { total: Number(c.total), linked: Number(c.linked), noParent: Number(c.no_parent ?? 0) }])),
     };
   }
 
