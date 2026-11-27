@@ -4,7 +4,7 @@ import { MetaConnectionService } from '../../src/integrations/meta/meta-connecti
 import { MetaAdsClient } from '../../src/marketing-report/meta-ads.client';
 import {
   adAccountsFrom, appSecretProof, classifyPermissions, cleanLabel, grantedPermissions, initialAdAccount, pagesFrom,
-  tokenShapeError,
+  tokenShapeError, businessesFrom,
 } from '../../src/integrations/meta/meta.rules';
 
 /**
@@ -177,6 +177,34 @@ describe('the assets the system user can see', () => {
     const r = await svc.discover('u1');
     expect(r.warnings.join()).toMatch(/Pages: 2 Service temporarily unavailable/);
     expect(prisma.assets.filter((a) => a.kind === 'page' || a.kind === 'instagram').every((a) => a.visible)).toBe(true);
+  });
+
+  it('a system user (empty /me/businesses) still finds WhatsApp, through its ad accounts’ business — owned and shared (27 Nov 2026)', async () => {
+    const { svc, prisma } = setup();
+    graph(GOOD);
+    await svc.saveToken('u1', TOKEN);
+    graph({
+      ...GOOD,
+      '/me/businesses': { body: { data: [] } },
+      '/9/owned_whatsapp_business_accounts': { body: { data: [{ id: '941382911794343', name: 'Global Top Group' }] } },
+      '/9/client_whatsapp_business_accounts': { body: { data: [{ id: '301', name: 'Shared WhatsApp' }] } },
+      '/941382911794343/phone_numbers': { body: { data: [{ id: '777', display_phone_number: '+66 80 000 0000', verified_name: 'Global Top Group' }] } },
+    });
+    const r = await svc.discover('u1');
+    expect(r.found).toMatchObject({ whatsapp_business: 2, whatsapp_number: 1 });
+    expect(prisma.assets.find((a) => a.metaId === '941382911794343')).toMatchObject({ kind: 'whatsapp_business', businessName: 'GTG marketing 2021', enabled: false });
+    expect(prisma.assets.find((a) => a.metaId === '777')).toMatchObject({ kind: 'whatsapp_number', parentId: '941382911794343', enabled: false });
+  });
+
+  it('no business anywhere, or none with WhatsApp, is said out loud — not an empty list and silence', async () => {
+    const { svc } = setup();
+    graph(GOOD);
+    await svc.saveToken('u1', TOKEN);
+    graph({ ...GOOD, '/me/businesses': { body: { data: [] } }, '/me/adaccounts': { body: { data: [] } } });
+    expect((await svc.discover('u1')).warnings.join()).toMatch(/named no business/);
+    graph({ ...GOOD, '/9/owned_whatsapp_business_accounts': { body: { data: [] } } });
+    expect((await svc.discover('u1')).warnings.join()).toMatch(/none found in GTG marketing 2021/);
+    expect(businessesFrom([{ id: '9', name: 'A' }, { id: '9' }, null, { id: 'x' }, { id: 10, name: 'B' }])).toEqual([{ id: '9', name: 'A' }, { id: '10', name: 'B' }]);
   });
 
   it('a label cannot break the report’s account list', () => {
