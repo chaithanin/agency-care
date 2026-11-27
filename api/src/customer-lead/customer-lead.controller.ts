@@ -132,6 +132,12 @@ export class CustomerLeadController {
     return this.svc.projectsShown(id, req.user);
   }
 
+  /** Marketing consent (2026-11-27, Meta phase 5): its own route, so who and when are always kept. */
+  @Patch(':id/marketing-consent')
+  marketingConsent(@Req() req: ReqUser, @Param('id') id: string, @Body() body: { consent?: unknown }) {
+    return this.svc.setMarketingConsent(id, body?.consent, req.user);
+  }
+
   @Patch(':id')
   update(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: any) {
     return this.svc.update(id, dto, req.user);

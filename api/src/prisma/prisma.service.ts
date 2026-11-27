@@ -481,6 +481,47 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     );
     await run('CREATE UNIQUE INDEX IF NOT EXISTS "meta_write_log_key_key" ON "meta_write_log"("key")', 'meta_write_log unique');
     await run('CREATE INDEX IF NOT EXISTS "meta_write_log_draft_id_idx" ON "meta_write_log"("draft_id")', 'meta_write_log index');
+    // phase 5 (2026-11-27): marketing consent - only these customers are ever sent to Meta, hashed
+    for (const col of ['"marketing_consent" BOOLEAN NOT NULL DEFAULT false', '"marketing_consent_at" TIMESTAMPTZ', '"marketing_consent_by_id" TEXT']) {
+      await run(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS ${col}`, 'customer_leads consent');
+    }
+    await run(
+      `CREATE TABLE IF NOT EXISTS "capi_events" (
+         "id" TEXT PRIMARY KEY,
+         "event_id" TEXT NOT NULL,
+         "customer_lead_id" TEXT NOT NULL,
+         "stage" TEXT NOT NULL,
+         "event_time" TIMESTAMPTZ NOT NULL,
+         "dataset_id" TEXT,
+         "status" TEXT NOT NULL CHECK ("status" IN ('sent','failed')),
+         "attempts" INTEGER NOT NULL DEFAULT 0,
+         "error" TEXT,
+         "sent_at" TIMESTAMPTZ,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'capi_events table',
+    );
+    await run('CREATE UNIQUE INDEX IF NOT EXISTS "capi_events_event_id_key" ON "capi_events"("event_id")', 'capi_events unique');
+    await run('CREATE INDEX IF NOT EXISTS "capi_events_stage_status_idx" ON "capi_events"("stage", "status")', 'capi_events index');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "meta_audiences" (
+         "id" TEXT PRIMARY KEY,
+         "name" TEXT NOT NULL,
+         "account_id" TEXT NOT NULL,
+         "kind" TEXT NOT NULL DEFAULT 'customer_list' CHECK ("kind" IN ('customer_list','lookalike')),
+         "filter" JSONB NOT NULL DEFAULT '{}',
+         "source_id" TEXT,
+         "lookalike" JSONB,
+         "meta_audience_id" TEXT,
+         "last_synced_at" TIMESTAMPTZ,
+         "last_count" INTEGER,
+         "last_error" TEXT,
+         "syncs" INTEGER NOT NULL DEFAULT 0,
+         "created_by_id" TEXT NOT NULL,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'meta_audiences table',
+    );
     this.logger.log('Marketing budgets, ad drafts and approvals tables ready');
   }
 
