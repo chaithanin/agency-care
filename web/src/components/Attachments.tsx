@@ -35,7 +35,9 @@ export type AttachEntity =
   | 'material_request'
   // An approval request and a leave request (2026-11-18) - see ATTACHABLE on the server.
   | 'approval_request'
-  | 'leave_request';
+  | 'leave_request'
+  // Marketing Center phase 3 (2026-11-27): the image each ad in a draft will show.
+  | 'ad_draft';
 
 interface AttachmentRow {
   id: string;

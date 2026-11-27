@@ -290,7 +290,7 @@ describe('a closer and the files on a request', () => {
     expect(s).toContain('if (isAttachManager(actor.role) && !SELF_GOVERNED.includes(entity)) return;');
     // 2026-11-18: approval_request joined the list (test/approvals/approval-request-tags.spec.ts);
     // a visit is still not on it, which is what this control is about
-    expect(s).toContain("const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request', 'approval_request'];");
+    expect(s).toContain("const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request', 'approval_request', 'ad_draft'];");
     expect(s).not.toMatch(/SELF_GOVERNED: readonly string\[\] = \[[^\]]*'visit_plan'/);
   });
 });
