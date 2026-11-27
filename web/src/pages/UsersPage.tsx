@@ -56,7 +56,12 @@ interface PhotoReport {
   problems: { userId: string; name: string; email: string; photo: string; problem: string; fix: string }[];
 }
 
-export default function UsersPage() {
+/**
+ * Login accounts. Since 2026-11-27 this is the "Accounts only" tab of the Employees page
+ * (`embedded`), narrowed to accounts with NO staff profile — a person who has one is edited in
+ * the one staff dialog there, so nothing is edited in two places.
+ */
+export default function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useT();
   const { user: me, startImpersonation } = useAuth();
   const [rows, setRows] = useState<User[]>([]);
@@ -220,7 +225,8 @@ export default function UsersPage() {
   const { query, setQuery, filter, active: searching } = useTextFilter<User>(
     (u) => [u.name, u.email, roleLabel[u.role] ?? u.role, u.employee?.name, u.employee?.code],
   );
-  const shown = filter(rows);
+  const base = embedded ? rows.filter((u) => !u.employee) : rows;
+  const shown = filter(base);
   const pg = usePagination(shown, 'users');
 
   /*
@@ -237,7 +243,9 @@ export default function UsersPage() {
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
-        <Typography variant="h5" fontWeight={700}>{t('nav.users')}</Typography>
+        {embedded
+          ? <Typography variant="body2" color="text.secondary">Login accounts with no staff profile yet. To give one a profile, use + Add Employee → Link existing user.</Typography>
+          : <Typography variant="h5" fontWeight={700}>{t('nav.users')}</Typography>}
         <Stack direction="row" spacing={1}>
           <Button variant="outlined" color="success" disabled={syncing}
             startIcon={syncing ? <CircularProgress size={16} /> : undefined}
@@ -259,7 +267,7 @@ export default function UsersPage() {
           placeholder="Search name, email, role or linked employee" width={320} />
         {searching && (
           <Typography variant="caption" color="text.secondary">
-            {shown.length} of {rows.length}
+            {shown.length} of {base.length}
           </Typography>
         )}
       </Stack>

@@ -5199,6 +5199,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         cuid('pos', i), pos.code, pos.name, pos.dept, (i + 1) * 10,
       ).catch(() => {});
     }
+    // one Position field on the staff page (owner, 2026-11-27): make the two agree once, the rules'
+    // field winning — see people/position-align-fixup.ts for the rule and the undo
+    const { runPositionAlign } = await import('../people/position-align-fixup');
+    await runPositionAlign(this, this.logger);
 
     // ── Social Media Management / Social Publisher (docs/social-media/*) ──
     await this.$executeRawUnsafe(`

@@ -1,9 +1,12 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import * as argon2 from 'argon2';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { DEFAULT_PERMISSIONS, PERMISSION_KEYS, legacyPositionFor } from '../prisma/people-seed';
+import { EmployeeService } from '../employee/employee.service';
+import { UserService } from '../user/user.service';
+import { LOGIN_EDITORS, isLoginEditor } from './login-editors';
 
 export interface CreateEmployeeDto {
   // User account
@@ -25,6 +28,9 @@ export interface CreateEmployeeDto {
   reportsToId?: string;
   permissions?: Record<string, boolean>;
   isActive?: boolean;
+  zone?: string;
+  inTraining?: boolean;
+  additionalRoles?: string[];
 }
 
 /**
@@ -33,7 +39,12 @@ export interface CreateEmployeeDto {
  */
 @Injectable()
 export class PeopleService {
-  constructor(private prisma: PrismaService, private audit: AuditService) {}
+  constructor(
+    private prisma: PrismaService,
+    private audit: AuditService,
+    private employees: EmployeeService,
+    private users: UserService,
+  ) {}
 
   // ── master data ────────────────────────────────────────────────────────
   listDepartments() {
@@ -206,39 +217,83 @@ export class PeopleService {
     };
   }
 
+  /**
+   * The one staff page (owner, 2026-11-27: "edit everything in one place"). One save covers the staff
+   * record, the work fields and the login account — each through the writer that already owns its
+   * rules, so no rule is written twice:
+   *   - EmployeeService.update: code unique, LINE id normalised, linking an account, name copied over
+   *   - UserService.update: email normalised and unique, role with its active role, Active carried to
+   *     the staff record (the Employees dialog used to switch the staff record off and leave the login on)
+   *   - here: department, position (setting the old position field only when it CHANGES), zone,
+   *     reports-to, nickname, photo
+   * Everything that can be refused is checked BEFORE the first write — including that every chosen
+   * department / position / zone / manager still exists (one deleted while the dialog was open would
+   * otherwise fail AFTER the profile had been saved).
+   */
   async updateEmployeeProfile(user: RequestUser, id: string, dto: Partial<CreateEmployeeDto>) {
-    const emp = await this.prisma.employee.findUnique({ where: { id } });
+    const emp = await this.prisma.employee.findUnique({ where: { id }, include: { user: { select: { email: true } } } });
     if (!emp) throw new NotFoundException('Employee not found');
-    const data: any = {};
-    for (const k of ['name', 'nickname', 'phone', 'lineUserId', 'photoUrl',
-      'departmentId', 'positionId', 'teamId', 'zoneId', 'reportsToId'] as const) {
-      if (dto[k] !== undefined) data[k] = (dto as any)[k] || null;
+
+    // the RIGHTS side: login, linked account, roles, and the department (which grants hr / marketing)
+    const touchesRights = dto.email !== undefined || dto.systemRole !== undefined || dto.additionalRoles !== undefined
+      || dto.existingUserId !== undefined || dto.departmentId !== undefined;
+    if (touchesRights && !isLoginEditor(user)) {
+      throw new ForbiddenException(`Only ${LOGIN_EDITORS.join(', ')} can change the login, the roles or the department`);
     }
-    // Only when the position actually CHANGES (owner, 2026-11-27): the edit form sends positionId
-    // with every save, and recomputing it then wrote 'sales' over a position set elsewhere (an
-    // Online Sale person lost the tab and its reminders by having their phone number edited).
+    // never the primary admin, never yourself — the same guard as the row toggle
+    if (dto.isActive === false) this.employees.assertCanDisable(emp, 'disable', user.id);
+    if (dto.reportsToId && dto.reportsToId === id) throw new BadRequestException('An employee cannot report to themselves');
+    const userId = dto.existingUserId !== undefined ? (dto.existingUserId || null) : emp.userId;
+    const email = dto.email !== undefined && dto.email.trim() ? dto.email : undefined;
+    if (email && !userId) throw new BadRequestException('This employee has no login account yet');
+    if (email && userId) await this.users.checkEmail(userId, email);
+    if (dto.code !== undefined) await this.employees.checkCode(id, dto.code);
+    const exists = async (what: string, id2: string | undefined, find: (x: string) => Promise<unknown>) => {
+      if (id2 && !(await find(id2))) throw new BadRequestException(`That ${what} no longer exists — reopen the form`);
+    };
+    await exists('department', dto.departmentId, (x) => this.prisma.department.findUnique({ where: { id: x }, select: { id: true } }));
+    await exists('position', dto.positionId, (x) => this.prisma.jobPosition.findUnique({ where: { id: x }, select: { id: true } }));
+    await exists('zone', dto.zoneId, (x) => this.prisma.workZone.findUnique({ where: { id: x }, select: { id: true } }));
+    await exists('manager', dto.reportsToId, (x) => this.prisma.employee.findUnique({ where: { id: x }, select: { id: true } }));
+
+    // 1. the staff record
+    const staff: Record<string, unknown> = {};
+    for (const k of ['code', 'name', 'phone', 'lineUserId', 'zone', 'teamId', 'inTraining'] as const) {
+      if (dto[k] !== undefined) staff[k] = dto[k];
+    }
+    if (dto.existingUserId !== undefined) staff.userId = dto.existingUserId || '';
+    if (Object.keys(staff).length) await this.employees.update(id, staff as never, user.id);
+
+    // 2. the work fields from the master lists
+    const data: Record<string, unknown> = {};
+    for (const k of ['nickname', 'photoUrl', 'departmentId', 'positionId', 'zoneId', 'reportsToId'] as const) {
+      if (dto[k] !== undefined) data[k] = dto[k] || null;
+    }
+    // Only when the position actually CHANGES (owner, 2026-11-27): the form sends positionId with
+    // every save, and recomputing it then wrote 'sales' over a position set elsewhere.
     if (dto.positionId !== undefined && (dto.positionId || null) !== emp.positionId) {
       const legacy = await this.legacyPositionOf(dto.positionId);
       if (legacy) data.position = legacy;
     }
     if (dto.permissions) data.permissions = { ...DEFAULT_PERMISSIONS, ...dto.permissions };
-    if (dto.isActive !== undefined) data.isActive = dto.isActive;
-    // กัน loop: ห้ามให้ตัวเองเป็นหัวหน้าตัวเอง
-    if (data.reportsToId === id) throw new BadRequestException('An employee cannot report to themselves');
+    // with a login, Active goes through the account (step 3), which carries it to this record
+    if (dto.isActive !== undefined && !userId) data.isActive = dto.isActive;
+    if (Object.keys(data).length) await this.prisma.employee.update({ where: { id }, data: data as never });
 
-    const updated = await this.prisma.employee.update({ where: { id }, data });
-    if (emp.userId && (dto.isActive !== undefined || dto.name || dto.systemRole)) {
-      await this.prisma.user.update({
-        where: { id: emp.userId },
-        data: {
-          ...(dto.name ? { name: dto.name } : {}),
-          ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
-          ...(dto.systemRole ? { role: dto.systemRole as never, activeRole: dto.systemRole as never } : {}),
-        },
-      }).catch(() => {});
+    // 3. the login account
+    if (userId) {
+      const login: Record<string, unknown> = {};
+      if (email) login.email = email;
+      if (dto.systemRole !== undefined) login.role = dto.systemRole;
+      if (dto.additionalRoles !== undefined) login.additionalRoles = dto.additionalRoles;
+      if (dto.isActive !== undefined) login.isActive = dto.isActive;
+      if (dto.photoUrl !== undefined) login.photoUrl = dto.photoUrl || null; // the account photo is the one shown
+      if (Object.keys(login).length) await this.users.update(userId, login as never, user.id);
     }
-    await this.audit.log(user.id, 'update', 'employee', id, { changes: Object.keys(data) }).catch(() => {});
-    return updated;
+
+    const changes = Object.keys(dto).filter((k) => (dto as Record<string, unknown>)[k] !== undefined);
+    await this.audit.log(user.id, 'update', 'employee', id, { changes }).catch(() => {});
+    return this.prisma.employee.findUnique({ where: { id } });
   }
 
   // ── ย้าย System Role ชุดเดิม → ชุดใหม่ ─────────────────────────────────

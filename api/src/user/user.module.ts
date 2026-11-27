@@ -7,5 +7,7 @@ import { NotificationModule } from '../notification/notification.module';
   imports: [NotificationModule],
   controllers: [UserController],
   providers: [UserService],
+  // the one staff page (People) saves login fields through UserService — one writer for email/role rules
+  exports: [UserService],
 })
 export class UserModule {}

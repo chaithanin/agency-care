@@ -84,6 +84,9 @@ const BY_DESIGN: Record<string, string> = {
   '/line': 'landing page for a link inside the LINE app, not for in-app navigation',
   '/line-link': 'the same, for per-person account linking',
   '/line-connection': 'reached from Layout.tsx and PushBanner.tsx when a connection is missing',
+  // the one staff page (owner, 2026-11-27): the old Users & Permissions address, kept for bookmarks,
+  // redirects to the Employees page's "Accounts only" tab, which IS documented
+  '/users': 'redirects to /employees?tab=accounts',
   // Folded legacy routes: the old URL stays alive so bookmarks and old links still land somewhere,
   // and FoldedRoute sends the visitor to the view that replaced it (`?legacy=1` still renders the
   // original). Documenting these as screens would describe the app as it was. All three found by
