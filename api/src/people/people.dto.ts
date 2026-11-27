@@ -49,4 +49,8 @@ export class EmployeeBodyDto {
   @IsOptional() @IsString() reportsToId?: string;
   @IsOptional() @IsBooleanRecord() permissions?: Record<string, boolean>;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  // ── the one staff page (owner, 2026-11-27): everything about a person edited in one save ──
+  @IsOptional() @IsString() @MaxLength(100) zone?: string; // the free-text area, beside the zone list
+  @IsOptional() @IsBoolean() inTraining?: boolean;
+  @IsOptional() @IsArray() @IsString({ each: true }) additionalRoles?: string[];
 }

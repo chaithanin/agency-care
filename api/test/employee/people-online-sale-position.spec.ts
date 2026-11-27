@@ -16,7 +16,10 @@ function fake(emp: any) {
     jobPosition: { findUnique: async ({ where }: any) => (positions[where.id] ? { code: positions[where.id] } : null) },
     user: { update: jest.fn(async () => ({})) },
   };
-  return { svc: new PeopleService(prisma, { log: jest.fn(async () => undefined) } as any), prisma, emp };
+  // the profile and login writers are faked: this spec is about the position rule
+  const employees = { update: jest.fn(async () => ({})), checkCode: jest.fn(async (_i: string, c: string) => c) };
+  const users = { update: jest.fn(async () => ({})), checkEmail: jest.fn(async (_i: string, e: string) => e) };
+  return { svc: new PeopleService(prisma, { log: jest.fn(async () => undefined) } as any, employees as any, users as any), prisma, emp, employees };
 }
 const admin = { id: 'a1', role: 'admin', activeRole: 'admin' } as any;
 
@@ -30,10 +33,10 @@ describe('the Online Sale position on the People page', () => {
   });
 
   it('saving the profile with the SAME position leaves the position alone', async () => {
-    const { svc, emp } = fake({ id: 'e1', userId: 'u1', positionId: 'pSales', position: 'online_sale', name: 'Osman' });
+    const { svc, emp, employees } = fake({ id: 'e1', userId: 'u1', positionId: 'pSales', position: 'online_sale', name: 'Osman' });
     await svc.updateEmployeeProfile(admin, 'e1', { positionId: 'pSales', phone: '0800000000' } as any);
     expect(emp.position).toBe('online_sale');
-    expect(emp.phone).toBe('0800000000');
+    expect(employees.update).toHaveBeenCalledWith('e1', { phone: '0800000000' }, 'a1'); // the phone still saved
   });
 
   it('choosing a different position still sets the old field with it', async () => {

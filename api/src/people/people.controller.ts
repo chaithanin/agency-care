@@ -88,7 +88,9 @@ export class PeopleController {
     return this.svc.createEmployee(user, body as CreateEmployeeDto);
   }
 
-  @Roles('manager', 'super_admin', 'admin')
+  // closers could edit staff on the Employees page and still can; the RIGHTS side (login, roles,
+  // department) is checked in the service against the permanent role — people/login-editors.ts
+  @Roles('manager', 'super_admin', 'admin', 'closer')
   @Patch('employees/:id')
   updateEmployee(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: EmployeeBodyDto) {
     return this.svc.updateEmployeeProfile(user, id, body);

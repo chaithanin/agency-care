@@ -10,7 +10,6 @@ import {
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
-import ManageAccountsRoundedIcon from '@mui/icons-material/ManageAccountsRounded';
 import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
 import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
@@ -112,22 +111,11 @@ export default function SettingsPage() {
               <SettingCard
                 icon={<GroupsRoundedIcon />}
                 iconBg="#1976d2"
-                title="Employees"
-                desc="Manage sales team, leave days, and LINE"
+                title="Employees & Users"
+                desc="Profile, position, login, role and password — all in one place"
                 href="/employees"
               />
             </Grid>
-            {can(user, ADMIN_ROLES) && (
-              <Grid item xs={12} sm={6} md={4}>
-                <SettingCard
-                  icon={<ManageAccountsRoundedIcon />}
-                  iconBg="#7b1fa2"
-                  title="Users & Permissions"
-                  desc="User accounts, roles, and passwords"
-                  href="/users"
-                />
-              </Grid>
-            )}
           </Grid>
         </Box>
       )}

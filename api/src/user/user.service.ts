@@ -185,16 +185,19 @@ export class UserService {
     return { id: u.id, email: u.email, name: u.name, role: u.role, isActive: u.isActive };
   }
 
+  /** A login email: no '@' gets the local domain; not another account's. Also used by the one staff page. */
+  async checkEmail(id: string, raw: string): Promise<string> {
+    const email = raw.includes('@') ? raw.trim() : `${raw.trim()}@agencycare.local`;
+    const dup = await this.prisma.user.findFirst({ where: { email, NOT: { id } } });
+    if (dup) throw new BadRequestException(`Email ${email} is already in use`);
+    return email;
+  }
+
   async update(id: string, dto: UpdateUserDto, actorId?: string) {
     const before = await this.getOrThrow(id);
 
     // แก้ email — normalize (ไม่มี @ → เติม domain) + กันซ้ำกับ user คนอื่น
-    let email: string | undefined;
-    if (dto.email !== undefined && dto.email.trim() !== '') {
-      email = dto.email.includes('@') ? dto.email.trim() : `${dto.email.trim()}@agencycare.local`;
-      const dup = await this.prisma.user.findFirst({ where: { email, NOT: { id } } });
-      if (dup) throw new BadRequestException(`Email ${email} is already in use`);
-    }
+    const email = dto.email !== undefined && dto.email.trim() !== '' ? await this.checkEmail(id, dto.email) : undefined;
 
     const u = await this.prisma.user.update({
       where: { id },

@@ -65,7 +65,7 @@ export class EmployeeService {
       where: positionWhere(position),
       orderBy: { code: 'asc' },
       include: {
-        user: { select: { email: true, role: true, isActive: true, photoUrl: true } },
+        user: { select: { id: true, email: true, role: true, additionalRoles: true, isActive: true, photoUrl: true } },
         team: { select: { id: true, name: true } },
         // นับเฉพาะร้านที่ยัง active (ที่ดูแลอยู่จริง) — ให้ตรงกับปุ่ม reset/disable
         _count: { select: { assignments: { where: { isActive: true } } } },
@@ -216,18 +216,24 @@ export class EmployeeService {
     });
   }
 
-  async update(id: string, dto: UpdateEmployeeDto) {
+  /** A staff code: not empty, not another person's. Returns it trimmed. Also used by the one staff page. */
+  async checkCode(id: string, raw: string): Promise<string> {
+    const code = raw.trim();
+    if (!code) throw new BadRequestException('Employee code cannot be empty');
+    const dup = await this.prisma.employee.findFirst({ where: { code, NOT: { id } } });
+    if (dup) throw new BadRequestException(`Employee code ${code} is already in use`);
+    return code;
+  }
+
+  async update(id: string, dto: UpdateEmployeeDto, actorId?: string) {
     const emp = await this.get(id);
+    // switching someone off here also switches their login off (below), so the same guard as the row
+    // toggle: never the primary admin, never yourself (review, 2026-11-27)
+    if (dto.isActive === false) this.assertCanDisable(emp, 'disable', actorId);
     const { email, userId: linkUserId, ...rest } = dto;
 
     // แก้ CODE — กันซ้ำกับพนักงานคนอื่น (code เป็น unique)
-    if (rest.code !== undefined) {
-      const code = rest.code.trim();
-      if (!code) throw new BadRequestException('Employee code cannot be empty');
-      const dup = await this.prisma.employee.findFirst({ where: { code, NOT: { id } } });
-      if (dup) throw new BadRequestException(`Employee code ${code} is already in use`);
-      rest.code = code;
-    }
+    if (rest.code !== undefined) rest.code = await this.checkCode(id, rest.code);
 
     if (email) {
       if (!emp.userId) throw new BadRequestException('This employee has no login account yet');
@@ -257,6 +263,11 @@ export class EmployeeService {
     if (rest.name !== undefined && nameSyncUserId) {
       await this.prisma.user.update({ where: { id: nameSyncUserId }, data: { name: rest.name } });
     }
+    // Active switches the LOGIN too, as the row toggle (setActive) does — this path used to switch the
+    // staff record off and leave the account able to sign in (review, 2026-11-27)
+    if (rest.isActive !== undefined && nameSyncUserId) {
+      await this.prisma.user.update({ where: { id: nameSyncUserId }, data: { isActive: rest.isActive } });
+    }
 
     // teamId and lineUserId: '' -> null (see normaliseLineUserId for why the second one matters)
     const data = {
@@ -269,7 +280,8 @@ export class EmployeeService {
   }
 
   // กันล็อกเอาต์: ห้ามปิด/ลบเฉพาะ (1) บัญชี admin หลักสำหรับกู้คืน (2) ตัวเอง
-  private assertCanDisable(
+  /** The primary admin and your own account cannot be switched off or deleted. Also used by the one staff page. */
+  assertCanDisable(
     emp: { userId?: string | null; user?: { email?: string } | null },
     action: string,
     currentUserId?: string,
