@@ -132,6 +132,7 @@ import { useAuth, featureOn, type Role } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { api } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
+import { MARKETING_PREVIEW_ROLES } from '../auth/marketingAccess';
 
 const DRAWER_WIDTH = 252;
 
@@ -271,8 +272,9 @@ export default function Layout({ children }: { children: ReactNode }) {
    * the marketing staff menu. Who sees it is the same four roles every /marketing-center route
    * already requires on the server - the menu only follows that.
    */
-  const MARKETING_UP = ['admin', 'super_admin', 'manager', 'marketing'];
-  const seesMarketing = can(user, MARKETING_UP);
+  // Marketing: the system administrator only, for now (owner, 2026-11-27; was admin, super_admin,
+  // manager and marketing). One list, shared with the page guard: auth/marketingAccess.tsx
+  const seesMarketing = can(user, MARKETING_PREVIEW_ROLES);
   const marketingItems: NavEntry[] = [
     { to: '/marketing/campaigns', label: 'Meta Campaigns', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
     { to: '/marketing/results', label: 'Campaign Results', icon: <InsightsRoundedIcon sx={{ color: '#0866FF' }} /> },

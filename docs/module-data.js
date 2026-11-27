@@ -94,7 +94,7 @@ const GROUPS = [
   ['Venio (previous data)', 'venio', 'Records carried over from Venio, the system used before this one. Read-only history.', [
     ['Venio (Deals · Expense · Insights)', '/venio', 'The previous system\u2019s data: Legacy Data, Deals, Expense, Insights and Conversation Sync.', ''],
   ]],
-  ['Marketing', 'marketing', 'Marketing staff, managers and administrators (owner, 27 Nov 2026: a Marketing menu for marketing and the levels above it).', [
+  ['Marketing', 'marketing', 'The system administrator (Super Admin) only, for now: owner, 27 Nov 2026. It opens to marketing staff, managers and administrators later; until then a direct link explains that it is not open yet.', [
     ['Meta Campaigns', '/marketing/campaigns', 'Campaigns, ad sets and ads from the Meta ad accounts enabled on Settings › Meta, with what each spent and how many leads it brought over 7, 14, 30 or 90 days. Filter by running, paused or ended and by account; open a campaign to see its ad sets and ads. Read only: nothing here changes anything at Meta.', ''],
     ['Campaign Results', '/marketing/results', 'Meta\u2019s own figures (spend, leads Meta counted) beside what Agency Care recorded for the people each campaign brought: arrived, viewing, reservation, sale and revenue, with cost per arrived and per reservation and ROAS. The two sides are never added together. Outcomes count only through Lead Ads leads that carried the campaign\u2019s id; Online Leads from a Meta channel without it are one Unattributed line.', ''],
     ['Meta Leads', '/marketing/leads', 'Every Lead Ads lead from the Facebook and Instagram Pages enabled on Settings › Meta, read every 15 minutes, and what it became: a new Online Lead (unassigned), or a join to the customer it already was by email or phone. A lead is never taken twice, and nobody is messaged. Administrators can read new leads now or read back 90 days.', ''],
@@ -140,14 +140,14 @@ const OTHER = [
     ['Signed Forms', '/docs', 'Same page as Requests &amp; Documents › Signed Forms.'],
     ['Venio (previous data)', '/venio', 'Same page as the Venio group.'],
     ['Social Media', '/social', 'Same page as Communication › Social Media.'],
-    ['Meta Campaigns', '/marketing/campaigns', 'Same page as Marketing › Meta Campaigns. Marketing only.'],
-    ['Campaign Results', '/marketing/results', 'Same page as Marketing › Campaign Results. Marketing only.'],
-    ['Meta Leads', '/marketing/leads', 'Same page as Marketing › Meta Leads. Marketing only.'],
-    ['WhatsApp Inbox', '/marketing/whatsapp', 'Same page as Marketing › WhatsApp Inbox. Marketing only.'],
-    ['Ad Budgets', '/marketing/budgets', 'Same page as Marketing › Ad Budgets. Marketing only.'],
-    ['Ad Drafts', '/marketing/drafts', 'Same page as Marketing › Ad Drafts. Marketing only.'],
-    ['Creative Library', '/marketing/creatives', 'Same page as Marketing › Creative Library. Marketing only.'],
-    ['Audiences &amp; Conversions', '/marketing/audiences', 'Same page as Marketing › Audiences &amp; Conversions. Marketing only.'],
+    ['Meta Campaigns', '/marketing/campaigns', 'Same page as Marketing › Meta Campaigns. Not open to staff yet: the system administrator only, for now.'],
+    ['Campaign Results', '/marketing/results', 'Same page as Marketing › Campaign Results. Not open to staff yet: the system administrator only, for now.'],
+    ['Meta Leads', '/marketing/leads', 'Same page as Marketing › Meta Leads. Not open to staff yet: the system administrator only, for now.'],
+    ['WhatsApp Inbox', '/marketing/whatsapp', 'Same page as Marketing › WhatsApp Inbox. Not open to staff yet: the system administrator only, for now.'],
+    ['Ad Budgets', '/marketing/budgets', 'Same page as Marketing › Ad Budgets. Not open to staff yet: the system administrator only, for now.'],
+    ['Ad Drafts', '/marketing/drafts', 'Same page as Marketing › Ad Drafts. Not open to staff yet: the system administrator only, for now.'],
+    ['Creative Library', '/marketing/creatives', 'Same page as Marketing › Creative Library. Not open to staff yet: the system administrator only, for now.'],
+    ['Audiences &amp; Conversions', '/marketing/audiences', 'Same page as Marketing › Audiences &amp; Conversions. Not open to staff yet: the system administrator only, for now.'],
     ['Notification Center', '/notification-center', 'Same page as Communication › Notification Center.'],
   ]],
 ];
