@@ -45,6 +45,7 @@ const KINDS: { kind: string; title: string; note: string }[] = [
   { kind: 'instagram', title: 'Instagram accounts', note: 'Linked to a Page; read for results.' },
   { kind: 'whatsapp_business', title: 'WhatsApp Business Accounts', note: 'The accounts that hold the numbers below.' },
   { kind: 'whatsapp_number', title: 'WhatsApp numbers', note: 'Messages to an enabled number reach the WhatsApp Inbox. Enable only the number chosen for customers (the test number until then).' },
+  { kind: 'dataset', title: 'Datasets (pixels)', note: 'Where the Conversions API sends CRM events (phase 5). Enable one; only customers with marketing consent are sent, hashed.' },
 ];
 
 function SourceAlert({ s }: { s: Status }) {

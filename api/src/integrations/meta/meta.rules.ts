@@ -52,8 +52,8 @@ export const WRITE_PERMISSIONS = new Set([
   'whatsapp_business_messaging', 'publish_video', 'catalog_management',
 ]);
 
-export type AssetKind = 'ad_account' | 'page' | 'instagram' | 'whatsapp_business' | 'whatsapp_number';
-export const ASSET_KINDS: readonly AssetKind[] = ['ad_account', 'page', 'instagram', 'whatsapp_business', 'whatsapp_number'];
+export type AssetKind = 'ad_account' | 'page' | 'instagram' | 'whatsapp_business' | 'whatsapp_number' | 'dataset';
+export const ASSET_KINDS: readonly AssetKind[] = ['ad_account', 'page', 'instagram', 'whatsapp_business', 'whatsapp_number', 'dataset'];
 
 /**
  * A pasted token, checked for shape before anything is sent anywhere. Meta tokens are long runs of
@@ -198,6 +198,20 @@ export function whatsappNumbersFrom(rows: Record<string, unknown>[], waba: { id:
       name: [str(r.display_phone_number), str(r.verified_name)].filter(Boolean).join(' \u00b7 ') || (str(r.id) ?? ''),
       parentId: waba.id, businessId: null, businessName: waba.businessName, currency: null,
       status: str(r.quality_rating), tasks: [], raw: { displayPhoneNumber: str(r.display_phone_number), verifiedName: str(r.verified_name) },
+    }))
+    .filter((a) => /^\d+$/.test(a.metaId));
+}
+
+/**
+ * A Meta dataset (pixel) an ad account can use (phase 5, 2026-11-27): where the Conversions API sends
+ * CRM events. Several ad accounts may share one; it is listed once.
+ */
+export function datasetsFrom(rows: Record<string, unknown>[], account: { id: string; name: string | null }): DiscoveredAsset[] {
+  return rows
+    .map((r) => ({
+      kind: 'dataset' as const, metaId: str(r.id) ?? '', name: str(r.name) ?? (str(r.id) ?? ''),
+      parentId: account.id, businessId: null, businessName: account.name, currency: null, status: null, tasks: [],
+      raw: { lastFiredTime: str(r.last_fired_time) },
     }))
     .filter((a) => /^\d+$/.test(a.metaId));
 }

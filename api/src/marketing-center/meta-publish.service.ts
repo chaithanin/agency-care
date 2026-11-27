@@ -45,9 +45,9 @@ export class MetaPublishService {
    * One POST to the Graph API, logged under `key`. A key that is already done returns what it
    * created; one still running is refused; a failed or stale one is tried again.
    */
-  private async write(
+  async write(
     token: string, key: string, step: WriteStep, path: string, params: Record<string, string>,
-    ctx: { draftId: string; userId: string }, pick: (body: Record<string, unknown>) => string | null,
+    ctx: { draftId: string | null; userId: string }, pick: (body: Record<string, unknown>) => string | null,
   ): Promise<string> {
     if (writesDisabled()) throw new ForbiddenException('Writing to Meta is switched off on the server (META_WRITES_DISABLED)');
     const prev = await this.prisma.metaWriteLog.findUnique({ where: { key } });

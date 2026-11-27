@@ -42,7 +42,7 @@ export function whyNotPublish(
 }
 
 /** The step names, in the order they run. A key per step makes a retry resume, not repeat. */
-export type WriteStep = 'image' | 'campaign' | 'adset' | 'creative' | 'ad' | 'status' | 'budget';
+export type WriteStep = 'image' | 'campaign' | 'adset' | 'creative' | 'ad' | 'status' | 'budget' | 'audience' | 'audience_users';
 export const writeKey = (draftId: string, version: number, step: WriteStep, index = 0, extra = '') =>
   `draft:${draftId}:v${version}:${step}:${index}${extra ? `:${extra}` : ''}`;
 

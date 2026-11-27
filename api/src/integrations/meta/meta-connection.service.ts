@@ -6,7 +6,7 @@ import { parseAccounts } from '../../marketing-report/meta-ads.client';
 import {
   ASSET_KINDS, AssetKind, DiscoveredAsset, META_GRAPH_VERSION, adAccountsFrom, appSecretProof, classifyPermissions,
   cleanLabel, grantedPermissions, graphError, initialAdAccount, isTokenError, pagesFrom, tokenShapeError,
-  whatsappAccountsFrom, whatsappNumbersFrom,
+  whatsappAccountsFrom, whatsappNumbersFrom, datasetsFrom,
 } from './meta.rules';
 
 const PROVIDER = 'meta';
@@ -195,6 +195,15 @@ export class MetaConnectionService {
     });
     if (acts.ok) found.push(...adAccountsFrom(acts.rows)); else warnings.push(`Ad accounts: ${acts.error.message}`);
 
+    // phase 5: the datasets (pixels) each ad account can use, for the Conversions API
+    let datasetsRead = acts.ok;
+    for (const acc of acts.ok ? adAccountsFrom(acts.rows) : []) {
+      const px = await this.getAll(`/act_${acc.metaId}/adspixels`, token, { fields: 'id,name,last_fired_time', limit: '100' });
+      if (px.ok) {
+        for (const d of datasetsFrom(px.rows, { id: acc.metaId, name: acc.name })) if (!found.some((f) => f.kind === 'dataset' && f.metaId === d.metaId)) found.push(d);
+      } else { datasetsRead = false; warnings.push(`Datasets (${acc.name}): ${px.error.message}`); }
+    }
+
     const pages = await this.getAll('/me/accounts', token, {
       fields: 'id,name,category,tasks,instagram_business_account{id,username,name}', limit: '200',
     });
@@ -226,6 +235,7 @@ export class MetaConnectionService {
     // for Pages must not make every Page look as if it had been removed
     const readKinds = new Set<AssetKind>([
       ...(acts.ok ? ['ad_account' as const] : []),
+      ...(datasetsRead ? ['dataset' as const] : []),
       ...(pages.ok ? ['page' as const, 'instagram' as const] : []),
       ...(biz.ok ? ['whatsapp_business' as const, 'whatsapp_number' as const] : []),
     ]);

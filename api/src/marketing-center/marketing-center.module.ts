@@ -8,12 +8,15 @@ import { MarketingCenterService } from './marketing-center.service';
 import { MarketingPlanController } from './marketing-plan.controller';
 import { MarketingPlanService } from './marketing-plan.service';
 import { MetaPublishService } from './meta-publish.service';
+import { MetaCapiService } from './meta-capi.service';
+import { MetaAudienceService } from './meta-audience.service';
+import { MarketingDataController } from './marketing-data.controller';
 
 /** Marketing Center: campaigns (phase 1, read only), budgets, drafts, approvals (phase 3), publishing (phase 4). */
 @Module({
   imports: [PrismaModule, NotificationModule, MetaModule, StorageModule],
-  controllers: [MarketingCenterController, MarketingPlanController],
-  providers: [MarketingCenterService, MarketingPlanService, MetaPublishService],
+  controllers: [MarketingCenterController, MarketingPlanController, MarketingDataController],
+  providers: [MarketingCenterService, MarketingPlanService, MetaPublishService, MetaCapiService, MetaAudienceService],
   exports: [MarketingPlanService],
 })
 export class MarketingCenterModule {}

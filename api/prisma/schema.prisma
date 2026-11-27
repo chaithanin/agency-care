@@ -2644,6 +2644,10 @@ model PushSubscription {
 // ─── Customer / Lead Management (CRM) ────────────────────────────────
 model CustomerLead {
   id                    String    @id @default(cuid())
+  /// Marketing consent (2026-11-27, Meta phase 5): only a customer with this ON is ever sent to Meta, and only hashed.
+  marketingConsent      Boolean   @default(false) @map("marketing_consent")
+  marketingConsentAt    DateTime? @map("marketing_consent_at")
+  marketingConsentById  String?   @map("marketing_consent_by_id")
   name                  String
   businessNameEn        String?   @map("business_name_en")
   // Individual-contact fields — a Lead can be a person with no company (marketing leads)
@@ -6017,4 +6021,45 @@ model MetaWriteLog {
 
   @@index([draftId])
   @@map("meta_write_log")
+}
+
+/// Conversions API: one CRM stage of one customer sent to Meta (2026-11-27, phase 5). No PII here.
+model CapiEvent {
+  id             String    @id @default(cuid())
+  eventId        String    @unique @map("event_id") // ac:<customer>:<stage> - Meta dedupes on it too
+  customerLeadId String    @map("customer_lead_id")
+  stage          String // Lead | Viewing | Reservation | Purchase
+  eventTime      DateTime  @map("event_time")
+  datasetId      String?   @map("dataset_id")
+  status         String // sent | failed
+  attempts       Int       @default(0)
+  error          String?
+  sentAt         DateTime? @map("sent_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([stage, status])
+  @@map("capi_events")
+}
+
+/// A customer-list audience at Meta (2026-11-27, phase 5): who is in it is a FILTER, applied to
+/// consenting customers only, and sent hashed. Lookalikes point at their source.
+model MetaAudience {
+  id             String    @id @default(cuid())
+  name           String
+  accountId      String    @map("account_id")
+  kind           String    @default("customer_list") // customer_list | lookalike
+  filter         Json      @default("{}")
+  sourceId       String?   @map("source_id") // lookalike: the customer-list audience it is made from
+  lookalike      Json? // { country, ratio }
+  metaAudienceId String?   @map("meta_audience_id")
+  lastSyncedAt   DateTime? @map("last_synced_at")
+  lastCount      Int?      @map("last_count")
+  lastError      String?   @map("last_error")
+  syncs          Int       @default(0)
+  createdById    String    @map("created_by_id")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@map("meta_audiences")
 }

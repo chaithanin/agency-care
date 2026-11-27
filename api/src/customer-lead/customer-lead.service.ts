@@ -798,6 +798,22 @@ export class CustomerLeadService {
     return false;
   }
 
+  /**
+   * Marketing consent (owner, 2026-11-27, Meta phase 5). Whoever may edit the customer may record it
+   * or withdraw it; who and when are kept, and the audit log keeps every change.
+   */
+  async setMarketingConsent(id: string, consent: unknown, user?: EditUser) {
+    if (typeof consent !== 'boolean') throw new BadRequestException('Consent is on or off');
+    await this.assertLeadAccess(id, user);
+    const row = await this.prisma.customerLead.update({
+      where: { id },
+      data: { marketingConsent: consent, marketingConsentAt: new Date(), marketingConsentById: user?.id ?? null },
+      select: { id: true, marketingConsent: true, marketingConsentAt: true },
+    });
+    if (user?.id) void this.audit.log(user.id, 'update', 'customer_lead', id, { marketingConsent: consent });
+    return row;
+  }
+
   /** As above, but throws. Used where the lead itself is being changed. */
   private async assertLeadAccess(id: string, user?: EditUser) {
     if (await this.canEditLead(id, user)) return;
@@ -1172,6 +1188,8 @@ export class CustomerLeadService {
     'id', 'createdAt', 'updatedAt',
     'dataSource', 'dataScope', 'reportEligible', 'importBatchId', 'importedByUserId', 'importedAt',
     'originalCreatedAt', 'externalRecordId', 'activatedAt', 'activatedByUserId', 'venioDealNo',
+    // set only through setMarketingConsent, which records who and when
+    'marketingConsent', 'marketingConsentAt', 'marketingConsentById',
   ];
   private clean(dto: any) {
     const d: any = { ...dto };

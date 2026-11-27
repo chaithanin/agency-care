@@ -22,6 +22,7 @@ import CustomerFormDialog from '../components/CustomerFormDialog';
 import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
 import AddTaskDialog from '../components/AddTaskDialog';
 import CustomerRecords from '../components/CustomerRecords';
+import MarketingConsentRow from '../components/MarketingConsentRow';
 import QuotationTab from '../components/QuotationTab';
 import DealTimeline from '../components/DealTimeline';
 import LeadPhotosTab from '../components/LeadPhotosTab';
@@ -208,6 +209,7 @@ export default function CustomerDetailPage() {
                     : c.agencyName} /></Grid>
                   <Grid item xs={6}><InfoRow label="Next Follow-up" value={c.nextFollowUpAt ? formatDate(c.nextFollowUpAt) : '—'} /></Grid>
                   <Grid item xs={6}><InfoRow label="Last Contacted" value={c.lastContactedAt ? formatDate(c.lastContactedAt) : '—'} /></Grid>
+                  <Grid item xs={12}><MarketingConsentRow lead={c} onChanged={load} /></Grid>
                 </Grid>
                 {(c.qualBudget || c.qualProject || c.qualUnitType || c.qualTimeline || c.qualPurpose) && (
                   <>
