@@ -1,0 +1,180 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, Box, Button, Chip, FormControlLabel, Paper, Stack, Switch, Table, TableBody, TableCell, TableRow, Typography } from '@mui/material';
+import { api, errMsg } from '../api/client';
+import { confirmAction } from './confirm';
+import { toast } from './toast';
+import { formatDateTime } from '../utils/format';
+
+/**
+ * Zoho stages 3 and 4 (owner, 2026-11-27), on Settings → Zoho CRM.
+ *
+ * Stage 3 — "Load history": a one-off read of Zoho's calls, meetings, tasks, notes and deals into a
+ * read-only copy shown on each customer. Stage 4 — the 30-minute sync: new and changed Zoho leads
+ * and activities, one way, with the import's own rules. It is OFF until an administrator switches
+ * it on; "Sync now" runs it once, so it can be tried first.
+ */
+interface SyncResult {
+  trigger: 'cron' | 'manual';
+  startedAt: string;
+  finishedAt?: string;
+  since: string;
+  leads: { read: number; created: number; linked: number; updated: number; review: number; skippedDuplicated: number };
+  activities: Record<string, number>;
+  ok: boolean;
+  error?: string;
+  warnings: string[];
+}
+interface SyncState {
+  connected: boolean;
+  enabled: boolean;
+  disabledByServer: boolean;
+  cursor: string | null;
+  lastSyncAt: string | null;
+  lastResult: SyncResult | null;
+  historyLoadedAt: string | null;
+  running: boolean;
+  history: Record<string, { total: number; linked: number }>;
+}
+
+const MODULE_LABEL: Record<string, string> = { Calls: 'Calls', Events: 'Meetings', Tasks: 'Tasks', Notes: 'Notes', Deals: 'Zoho deals' };
+const n = (v: number) => v.toLocaleString('en-US');
+
+export default function ZohoSyncPanel({ canAct, onImported }: { canAct: boolean; onImported?: () => void }) {
+  const [s, setS] = useState<SyncState | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    api.get<SyncState>('/integrations/zoho/sync').then((r) => setS(r.data)).catch(() => setS(null));
+  }, []);
+  useEffect(load, [load]);
+  // a history load or a sync is running: look again every 10 seconds until it ends
+  useEffect(() => {
+    if (!s?.running) return;
+    const t = setInterval(load, 10_000);
+    return () => clearInterval(t);
+  }, [s?.running, load]);
+
+  const loadHistory = async () => {
+    const ok = await confirmAction({
+      title: 'Load the Zoho history?',
+      message: 'Reads every call, meeting, task, note and deal Zoho holds for a lead or contact (about 13,000) and shows them read-only on the customer. Creates no task, deal or customer, and changes nothing in Zoho. Runs in the background for a few minutes.',
+      confirmLabel: 'Load history',
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await api.post('/integrations/zoho/history/load', { confirm: true });
+      toast.success('Loading the Zoho history in the background');
+      load();
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  const toggle = async (enabled: boolean) => {
+    const ok = await confirmAction(enabled ? {
+      title: 'Switch the Zoho sync on?',
+      message: 'Every 30 minutes Agency Care reads the leads and activities Zoho changed. A new lead becomes an Online Lead (Moonoy Admin\'s and Osman\'s to Osman, the rest unassigned); one that matches a customer joins it; an unsure one goes to review; one already here only gets its blank email or phone filled. No message or reminder is sent, and nothing is written to Zoho. New leads are imported under your name.',
+      confirmLabel: 'Switch on',
+    } : {
+      title: 'Switch the Zoho sync off?',
+      message: 'Nothing more is read from Zoho until it is switched on again; it then catches up from where it stopped.',
+      confirmLabel: 'Switch off',
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const r = await api.post<SyncState>('/integrations/zoho/sync/enabled', { enabled });
+      setS(r.data);
+      toast.success(enabled ? 'The Zoho sync is on — it runs at :05 and :35 past each hour' : 'The Zoho sync is off');
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  const runNow = async () => {
+    const ok = await confirmAction({
+      title: 'Run the Zoho sync once now?',
+      message: 'Reads what Zoho changed since the last run and applies it the same way the 30-minute sync does. Creates Online Leads for new Zoho leads; sends no message.',
+      confirmLabel: 'Sync now',
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const r = await api.post<SyncResult>('/integrations/zoho/sync/run', { confirm: true }, { timeout: 280_000 });
+      if (r.data.ok) toast.success(`Synced: ${r.data.leads.created} new, ${r.data.leads.linked} joined, ${r.data.leads.review} to review`);
+      else toast.error(`The sync failed: ${r.data.error ?? 'unknown error'}`);
+      load(); onImported?.();
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  if (!s?.connected) return null;
+  const r = s.lastResult;
+  const history = Object.entries(s.history);
+
+  return (
+    <Paper variant="outlined" sx={{ p: 2 }}>
+      <Typography fontWeight={700}>History and sync</Typography>
+      <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>
+        Stages 3 and 4 of the plan. Zoho stays where new leads arrive; Agency Care reads from it one way and never writes back.
+      </Typography>
+
+      <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+        <Box sx={{ flex: 1, minWidth: 220 }}>
+          <Typography variant="subtitle2" fontWeight={700}>Activity history</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {s.historyLoadedAt ? `Loaded ${formatDateTime(s.historyLoadedAt)}` : 'Not loaded yet'} · shown read-only on the customer's Zoho tab
+          </Typography>
+        </Box>
+        {canAct && (
+          <Button variant="outlined" onClick={loadHistory} disabled={busy || s.running || s.disabledByServer}>
+            {s.running ? 'Working…' : s.historyLoadedAt ? 'Load again' : 'Load history'}
+          </Button>
+        )}
+      </Stack>
+      {history.length > 0 && (
+        <Stack direction="row" gap={0.75} flexWrap="wrap" mt={1}>
+          {history.map(([m, v]) => (
+            <Chip key={m} size="small" variant="outlined" label={`${MODULE_LABEL[m] ?? m} ${n(v.total)} · ${n(v.linked)} on a customer`} />
+          ))}
+        </Stack>
+      )}
+
+      <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap" mt={2}>
+        <Box sx={{ flex: 1, minWidth: 220 }}>
+          <Typography variant="subtitle2" fontWeight={700}>Sync every 30 minutes</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {s.cursor ? `Up to ${formatDateTime(s.cursor)}` : 'Starts from the last import when switched on'}
+            {s.lastSyncAt ? ` · last run ${formatDateTime(s.lastSyncAt)}` : ''}
+          </Typography>
+        </Box>
+        <FormControlLabel
+          control={<Switch checked={s.enabled} disabled={!canAct || busy || s.disabledByServer} onChange={(e) => toggle(e.target.checked)} />}
+          label={s.enabled ? 'On' : 'Off'}
+        />
+        {canAct && <Button variant="outlined" onClick={runNow} disabled={busy || s.running || s.disabledByServer}>Sync now</Button>}
+      </Stack>
+      {s.disabledByServer && <Alert severity="warning" sx={{ mt: 1 }}>The server has the sync turned off (ZOHO_SYNC_DISABLED); the switch, Sync now and Load history do nothing until that is removed.</Alert>}
+      {!canAct && <Typography variant="caption" color="text.secondary" display="block" mt={1}>Switching the sync and loading the history are for an administrator.</Typography>}
+
+      {r && (
+        <Box mt={1.5}>
+          {r.ok
+            ? <Alert severity="success" sx={{ py: 0 }}>Last run {r.trigger === 'cron' ? '(scheduled)' : '(by hand)'} finished {r.finishedAt ? formatDateTime(r.finishedAt) : ''}.</Alert>
+            : <Alert severity="error" sx={{ py: 0 }}>Last run failed: {r.error}. Nothing was skipped — the next run reads the same period again.</Alert>}
+          <Table size="small" sx={{ mt: 1 }}>
+            <TableBody>
+              <TableRow><TableCell>Zoho leads and contacts changed</TableCell><TableCell align="right">{n(r.leads.read)}</TableCell></TableRow>
+              <TableRow><TableCell>New Online Leads</TableCell><TableCell align="right">{n(r.leads.created)}</TableCell></TableRow>
+              <TableRow><TableCell>Joined to an existing customer</TableCell><TableCell align="right">{n(r.leads.linked)}</TableCell></TableRow>
+              <TableRow><TableCell>Already here, blank email or phone filled</TableCell><TableCell align="right">{n(r.leads.updated)}</TableCell></TableRow>
+              <TableRow><TableCell>Sent to review</TableCell><TableCell align="right">{n(r.leads.review)}</TableCell></TableRow>
+              <TableRow><TableCell>Activities read</TableCell><TableCell align="right">{Object.entries(r.activities).map(([m, v]) => `${MODULE_LABEL[m] ?? m} ${n(v)}`).join(' · ') || '0'}</TableCell></TableRow>
+            </TableBody>
+          </Table>
+          {r.warnings.length > 0 && (
+            <Alert severity="warning" sx={{ mt: 1 }}>
+              {r.warnings.map((w) => <div key={w}>{w}</div>)}
+            </Alert>
+          )}
+        </Box>
+      )}
+    </Paper>
+  );
+}

@@ -13,6 +13,7 @@ import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
 import { formatDateTime } from '../utils/format';
 import ZohoReviewPanel from '../components/ZohoReviewPanel';
+import ZohoSyncPanel from '../components/ZohoSyncPanel';
 
 /**
  * Settings → Integrations → Zoho CRM (owner, 2026-11-26: "a Connect button in Agency Care").
@@ -358,6 +359,9 @@ export default function ZohoConnectionPage() {
               )}
             </Paper>
           )}
+
+          {/* stages 3 and 4 (owner, 2026-11-27): the activity history and the 30-minute sync, once an import is done */}
+          {c && batches.some((b) => b.status === 'completed') && <ZohoSyncPanel canAct={canConnect} onImported={loadBatches} />}
 
           {/* the records the import left for a person (owner, 2026-11-26) */}
           {c && batches.some((b) => b.status === 'completed' && b.review > 0) && <ZohoReviewPanel canDecide={canDryRun} />}

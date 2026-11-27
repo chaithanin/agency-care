@@ -134,6 +134,8 @@ export class LegacyService {
     }
     if (params.source === 'venio') where.push(`data_source = 'venio_import'`);
     if (params.source === 'excel') where.push(`data_source = 'excel_import'`);
+    // Zoho (2026-11-27): the 4,009 legacy Zoho leads had no filter of their own
+    if (params.source === 'zoho') where.push(`data_source = 'zoho_import'`);
     if (params.assigned === 'unassigned') {
       where.push(type === 'customer_leads' ? `(owner_ids IS NULL OR cardinality(owner_ids) = 0)` : `sale_id IS NULL`);
     }
@@ -169,11 +171,12 @@ export class LegacyService {
       const total = await this.count(table, `data_scope = 'legacy'`);
       const venio = await this.count(table, `data_scope = 'legacy' AND data_source = 'venio_import'`);
       const excel = await this.count(table, `data_scope = 'legacy' AND data_source = 'excel_import'`);
+      const zoho = await this.count(table, `data_scope = 'legacy' AND data_source = 'zoho_import'`);
       const unassigned = await this.count(table, `data_scope = 'legacy' AND ` +
         (table === 'customer_leads' ? `(owner_ids IS NULL OR cardinality(owner_ids) = 0)`
           : table === 'bookings' ? `sale_id IS NULL` : `1=0`));
       const activated = await this.count(table, `data_scope = 'legacy' AND activated_at IS NOT NULL`);
-      s[key] = { total, venio, excel, unassigned, activated };
+      s[key] = { total, venio, excel, zoho, unassigned, activated };
     }
     return s;
   }
