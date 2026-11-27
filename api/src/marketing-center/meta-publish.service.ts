@@ -107,10 +107,14 @@ export class MetaPublishService {
     return d;
   }
 
-  /** The image bytes of a draft's attachment — only an attachment ON this draft. */
-  private async imageBytes(draftId: string, attachmentId: string | null | undefined) {
+  /**
+   * The image bytes for an ad: a file on THIS draft, or on the library creative this ad names
+   * (phase 5). Any other attachment id is refused - a draft cannot publish someone else's file.
+   */
+  private async imageBytes(draftId: string, attachmentId: string | null | undefined, creativeAssetId?: string | null) {
     const a = attachmentId ? await this.prisma.attachment.findUnique({ where: { id: attachmentId } }) : null;
-    if (!a || a.entity !== 'ad_draft' || a.entityId !== draftId) throw new BadRequestException('An ad’s image is not a file on this draft');
+    const mine = !!a && ((a.entity === 'ad_draft' && a.entityId === draftId) || (a.entity === 'creative_asset' && !!creativeAssetId && a.entityId === creativeAssetId));
+    if (!a || !mine) throw new BadRequestException('An ad’s image is not a file on this draft or its library creative');
     if (a.contentType && !a.contentType.startsWith('image/')) throw new BadRequestException(`${a.name} is not an image`);
     const { buffer } = await this.storage.getPrivate(a.path);
     return { bytes: buffer.toString('base64'), name: a.name };
@@ -138,7 +142,7 @@ export class MetaPublishService {
       const key = k('image', i);
       const done = await this.prisma.metaWriteLog.findUnique({ where: { key } });
       if (done?.status === 'done' && done.metaId) { hashes.push(done.metaId); continue; }
-      const img = await this.imageBytes(id, ad.image?.attachmentId);
+      const img = await this.imageBytes(id, ad.image?.attachmentId, ad.creativeAssetId);
       hashes.push(await this.write(token!, key, 'image', `${acct}/adimages`, { bytes: img.bytes, name: img.name }, ctx, (b) => {
         const images = b.images as Record<string, { hash?: string }> | undefined;
         return Object.values(images ?? {})[0]?.hash ?? null;

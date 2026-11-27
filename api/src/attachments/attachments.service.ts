@@ -22,7 +22,7 @@ import { PLANNER_ROLES } from '../marketing-center/marketing-plan.rules';
 // tagged on it. An administrator who is none of those does not see it in a queue, so does not see
 // its files either.
 // `ad_draft` (2026-11-27): the Marketing Center's own people - marketing staff and managers - and not a closer.
-const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request', 'approval_request', 'ad_draft'];
+const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request', 'approval_request', 'ad_draft', 'creative_asset'];
 /** Management for those kinds - the same three roles AdvertisingService and the material request rules use. */
 const REQUEST_MANAGERS: readonly string[] = ['manager', 'super_admin', 'admin'];
 
@@ -189,6 +189,12 @@ export class AttachmentsService {
       if (!leave) throw new NotFoundException('Leave request not found');
       if (actor.employeeId && leave.employeeId === actor.employeeId) return;
       throw new ForbiddenException('This leave request is not yours');
+    }
+    if (entity === 'creative_asset') {
+      const c = await this.db.creativeAsset.findUnique({ where: { id: entityId }, select: { id: true } });
+      if (!c) throw new NotFoundException('Creative not found');
+      if ((PLANNER_ROLES as readonly string[]).includes(actor.role ?? '')) return;
+      throw new ForbiddenException('Only marketing staff and managers work with the creative library');
     }
     if (entity === 'ad_draft') {
       const draft = await this.db.adDraft.findUnique({ where: { id: entityId }, select: { id: true } });

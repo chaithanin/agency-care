@@ -6063,3 +6063,26 @@ model MetaAudience {
 
   @@map("meta_audiences")
 }
+
+/// Creative library (2026-11-27, Meta phase 5): images, videos and ad copy, with versions. Files are
+/// attachments on it (entity `creative_asset`); where it is used is read from ad_drafts.spec.
+model CreativeAsset {
+  id          String   @id @default(cuid())
+  name        String
+  kind        String   @default("image") // image | video | copy
+  language    String? // th | en | zh | ru | other
+  project     String?
+  headline    String?
+  body        String?
+  description String?
+  tags        String[] @default([])
+  version     Int      @default(1)
+  previousId  String?  @map("previous_id") // the version this one replaced
+  archived    Boolean  @default(false)
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([archived, kind])
+  @@map("creative_assets")
+}

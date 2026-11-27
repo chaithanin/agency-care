@@ -265,6 +265,25 @@ export default function Layout({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
+  /**
+   * Marketing (owner, 2026-11-27: "a new tab named Marketing, for marketing and higher levels").
+   * One list, used by both menus: a group of its own in the manager menu, and a headed section in
+   * the marketing staff menu. Who sees it is the same four roles every /marketing-center route
+   * already requires on the server - the menu only follows that.
+   */
+  const MARKETING_UP = ['admin', 'super_admin', 'manager', 'marketing'];
+  const seesMarketing = can(user, MARKETING_UP);
+  const marketingItems: NavEntry[] = [
+    { to: '/marketing/campaigns', label: 'Meta Campaigns', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
+    { to: '/marketing/results', label: 'Campaign Results', icon: <InsightsRoundedIcon sx={{ color: '#0866FF' }} /> },
+    { to: '/marketing/leads', label: 'Meta Leads', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
+    { to: '/marketing/whatsapp', label: 'WhatsApp Inbox', icon: <ForumRoundedIcon sx={{ color: '#25D366' }} /> },
+    { to: '/marketing/budgets', label: 'Ad Budgets', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
+    { to: '/marketing/drafts', label: 'Ad Drafts', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
+    { to: '/marketing/creatives', label: 'Creative Library', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
+    { to: '/marketing/audiences', label: 'Audiences & Conversions', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} /> },
+  ];
+
   // Manager menu — organized into collapsible groups (duplicate pages merged into hubs)
   const managerGroups = [
     // ── Phase 5 · Cleanup — the four domains of the restructure: Sales · Agency · Activity ·
@@ -370,21 +389,12 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'venio', label: 'Venio (previous data)', items: [
       { to: '/venio', label: 'Venio (Deals · Expense · Insights)', icon: <HandshakeRoundedIcon /> },
     ] },
+    { key: 'marketing', label: 'Marketing', visible: seesMarketing, items: marketingItems },
     { key: 'comms', label: 'Communication', visible: isSupportManagerUp, items: [
       // respond.io, hidden on the owner's instruction (2026-10-26). `hidden` rather than removing
       // the line, so turning it back on is one flag and not an archaeology exercise.
       { to: '/conversations', label: 'Conversations', icon: <ForumRoundedIcon />, hidden: !featureOn(user, 'respondIo') },
       { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
-      // Meta Ads Management Center phase 1 (2026-11-26): read only; marketing and managers
-      { to: '/marketing/campaigns', label: 'Meta Campaigns', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['admin', 'super_admin', 'manager', 'marketing']) },
-      // phase 2 (2026-11-26): Lead Ads leads as they arrived, and what each became
-      { to: '/marketing/leads', label: 'Meta Leads', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['admin', 'super_admin', 'manager', 'marketing']) },
-      { to: '/marketing/whatsapp', label: 'WhatsApp Inbox', icon: <ForumRoundedIcon sx={{ color: '#25D366' }} />, hidden: !can(user, ['admin', 'super_admin', 'manager', 'marketing']) },
-      // phase 3 (2026-11-27): budgets and drafts, two-step approval; nothing here reaches Meta
-      { to: '/marketing/budgets', label: 'Ad Budgets', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['admin', 'super_admin', 'manager', 'marketing']) },
-      { to: '/marketing/drafts', label: 'Ad Drafts', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['admin', 'super_admin', 'manager', 'marketing']) },
-      // phase 5 (2026-11-27): consenting customers only, hashed
-      { to: '/marketing/audiences', label: 'Audiences & Conversions', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['admin', 'super_admin', 'manager', 'marketing']) },
       { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
       { to: '/broadcast', label: 'LINE Broadcast', icon: <CampaignRoundedIcon sx={{ color: '#06C755' }} /> },
       { to: '/calls', label: 'Call Log', icon: <CallRoundedIcon /> },
@@ -443,13 +453,6 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/venio', label: 'Venio (previous data)', icon: <HandshakeRoundedIcon /> },
     { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
     { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
-    // Meta Ads Management Center phase 1 (2026-11-26): marketing only — HR shares this menu
-    { to: '/marketing/campaigns', label: 'Meta Campaigns', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['marketing']) },
-    { to: '/marketing/leads', label: 'Meta Leads', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['marketing']) },
-    { to: '/marketing/whatsapp', label: 'WhatsApp Inbox', icon: <ForumRoundedIcon sx={{ color: '#25D366' }} />, hidden: !can(user, ['marketing']) },
-    { to: '/marketing/budgets', label: 'Ad Budgets', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['marketing']) },
-    { to: '/marketing/drafts', label: 'Ad Drafts', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['marketing']) },
-    { to: '/marketing/audiences', label: 'Audiences & Conversions', icon: <CampaignRoundedIcon sx={{ color: '#0866FF' }} />, hidden: !can(user, ['marketing']) },
     { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
   ];
   // flat list — used to look up the current page label (export) + render the sales/staff menu
@@ -457,7 +460,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   // different optional keys, so adding `hidden` to some of them produced a union TypeScript
   // could not assign to itself. The same widening is why the lines below already read
   // `it as { adminOnly?: boolean }`; naming the shape once is the smaller of the two evils.
-  const navItems: NavEntry[] = isManager ? managerGroups.flatMap((g) => g.items as NavEntry[]) : (isStaff ? staffNav : salesNav) as NavEntry[];
+  const navItems: NavEntry[] = isManager ? managerGroups.flatMap((g) => g.items as NavEntry[]) : (isStaff ? [...staffNav, ...(seesMarketing ? marketingItems : [])] : salesNav) as NavEntry[];
   /**
    * The flat sales/staff menu rendered `navItems` straight, so it applied NEITHER `adminOnly`
    * NOR `hidden` - both of which the grouped manager menu has always applied. A `hidden` entry in
@@ -653,7 +656,18 @@ export default function Layout({ children }: { children: ReactNode }) {
                 </Box>
               );
             })
-          : visibleNavItems.map((n) => renderNavItem(n))}
+          : visibleNavItems.filter((n) => !marketingItems.some((m) => m.to === n.to)).map((n) => renderNavItem(n))}
+        {/* the Marketing section of the staff menu (the manager menu has it as a group above) */}
+        {menuHits === null && !isManager && isStaff && seesMarketing && (
+          <>
+            <ListItemText
+              primary="Marketing"
+              sx={{ px: 2, pt: 1.5, pb: 0.5 }}
+              primaryTypographyProps={{ fontSize: 13, fontWeight: 800, sx: { letterSpacing: 0.6, textTransform: 'uppercase', color: marketingItems.some((m) => m.to === loc.pathname) ? 'primary.main' : 'text.secondary' } }}
+            />
+            {marketingItems.map((n) => renderNavItem(n))}
+          </>
+        )}
       </List>
 
       {/* User card */}

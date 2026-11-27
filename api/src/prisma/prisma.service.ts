@@ -522,6 +522,26 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
       'meta_audiences table',
     );
+    await run(
+      `CREATE TABLE IF NOT EXISTS "creative_assets" (
+         "id" TEXT PRIMARY KEY,
+         "name" TEXT NOT NULL,
+         "kind" TEXT NOT NULL DEFAULT 'image' CHECK ("kind" IN ('image','video','copy')),
+         "language" TEXT,
+         "project" TEXT,
+         "headline" TEXT,
+         "body" TEXT,
+         "description" TEXT,
+         "tags" TEXT[] NOT NULL DEFAULT '{}',
+         "version" INTEGER NOT NULL DEFAULT 1,
+         "previous_id" TEXT,
+         "archived" BOOLEAN NOT NULL DEFAULT false,
+         "created_by_id" TEXT NOT NULL,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'creative_assets table',
+    );
+    await run('CREATE INDEX IF NOT EXISTS "creative_assets_archived_kind_idx" ON "creative_assets"("archived", "kind")', 'creative_assets index');
     this.logger.log('Marketing budgets, ad drafts and approvals tables ready');
   }
 

@@ -46,6 +46,8 @@ export const ATTACHABLE = [
   // An ad draft in the Marketing Center (2026-11-27, Meta phase 3): the image each ad will show.
   // Marketing staff and managers only - see marketing-center/marketing-plan.rules.ts.
   'ad_draft',
+  // A creative in the Marketing Center library (2026-11-27, phase 5): its images and videos.
+  'creative_asset',
   // NOT help_request: it already has its own uploader with an auth-checked download, and two ways
   // to attach a file to one record is worse than one. What it was missing - WHO attached the file
   // and WHEN (FR-05) - is now stamped on its own attachment entries instead.
