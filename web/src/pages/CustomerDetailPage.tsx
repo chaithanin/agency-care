@@ -28,6 +28,7 @@ import DealTimeline from '../components/DealTimeline';
 import LeadPhotosTab from '../components/LeadPhotosTab';
 import OfficeVisitReportsTab from '../components/OfficeVisitReportsTab';
 import LeadConversationsTab from '../components/LeadConversationsTab';
+import ZohoHistoryTab from '../components/ZohoHistoryTab';
 import { useAuth, featureOn } from '../auth/AuthContext';
 import { channelLabel } from '../api/officeVisits';
 import LoadError from '../components/LoadError';
@@ -55,7 +56,7 @@ interface ProjectShown {
 }
 
 const TABS = ['Home', 'General Note', 'Office Visit Reports', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'Photo report', 'Activity', 'Quotation', 'Sales Order', 'Contract'];
-const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo report', 'Activity', 'Office Visit Reports', 'Conversations', 'Quotation', 'Sales Order', 'Contract']);
+const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo report', 'Activity', 'Office Visit Reports', 'Conversations', 'Quotation', 'Sales Order', 'Contract', 'Zoho']);
 // map tab name → generic record kind (Quotation/Sales Order use the custom QuotationTab)
 const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', Task: 'task', 'General Note': 'conversation', Contract: 'contract' };
 const QUOTE_KIND: Record<string, string> = { Quotation: 'quotation', 'Sales Order': 'sales_order' };
@@ -90,6 +91,9 @@ export default function CustomerDetailPage() {
   const [convertOpen, setConvertOpen] = useState(false);
   const [repeatOpen, setRepeatOpen] = useState(false);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  // Zoho stage 3 (2026-11-27): a customer imported from Zoho, or joined to a Zoho record, has a Zoho tab
+  const fromZoho = c?.dataSource === 'zoho_import' || (counts.zoho_link ?? 0) > 0;
+  const tabsShown = fromZoho ? [...visibleTabs, 'Zoho'] : visibleTabs;
   // FR09 - which projects this customer was presented or taken to. Derived on the server from
   // their appointments, so it cannot disagree with the appointments themselves.
   const [shown, setShown] = useState<{ appointments: number; projects: ProjectShown[]; emptyText: string } | null>(null);
@@ -184,7 +188,7 @@ export default function CustomerDetailPage() {
         <Grid item xs={12} md={8}>
           <Paper sx={{ mb: 2 }}>
             <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto">
-              {visibleTabs.map((tname) => (
+              {tabsShown.map((tname) => (
                 <Tab key={tname} value={tname}
                   label={<Stack direction="row" spacing={0.5} alignItems="center"><span>{tname}</span>{!IMPLEMENTED.has(tname) && <Chip label="soon" size="small" sx={{ height: 14, fontSize: 8 }} />}</Stack>} />
               ))}
@@ -270,6 +274,7 @@ export default function CustomerDetailPage() {
             {tab === 'Photo report' && <LeadPhotosTab leadId={c.id} />}
             {tab === 'Office Visit Reports' && <OfficeVisitReportsTab leadId={c.id} />}
             {tab === 'Conversations' && <LeadConversationsTab leadId={c.id} />}
+            {tab === 'Zoho' && <ZohoHistoryTab customerId={c.id} />}
             {QUOTE_KIND[tab] && <QuotationTab customerId={c.id} kind={QUOTE_KIND[tab]} />}
             {tab === 'Activity' && (
               <Box>

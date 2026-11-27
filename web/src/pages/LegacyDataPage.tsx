@@ -18,14 +18,14 @@ interface Row {
   data_source: string; original_created_at?: string | null; created_at?: string | null;
   activated_at?: string | null; status?: string | null;
 }
-interface SummaryPart { total: number; venio: number; excel: number; unassigned: number; activated: number }
+interface SummaryPart { total: number; venio: number; excel: number; zoho?: number; unassigned: number; activated: number }
 type Summary = Record<'customers' | 'deals' | 'agencies', SummaryPart>;
 
 const SOURCE_LABEL: Record<string, string> = {
-  venio_import: 'Venio', excel_import: 'Excel', unknown_import: 'Unknown source', system: 'Created in system',
+  venio_import: 'Venio', excel_import: 'Excel', zoho_import: 'Zoho', unknown_import: 'Unknown source', system: 'Created in system',
 };
 const TABS = [
-  { k: '', l: 'All' }, { k: 'venio', l: 'Venio' }, { k: 'excel', l: 'Excel' },
+  { k: '', l: 'All' }, { k: 'venio', l: 'Venio' }, { k: 'excel', l: 'Excel' }, { k: 'zoho', l: 'Zoho' },
   { k: 'unassigned', l: 'Not assigned yet' }, { k: 'activated', l: 'Brought back into use' },
 ];
 const NO_ROWS: Row[] = [];
@@ -45,7 +45,7 @@ export default function LegacyDataPage() {
   const loadRows = useCallback(() => {
     setRows(null); setRowsError('');
     const params: Record<string, string> = { type };
-    if (tab === 'venio' || tab === 'excel') params.source = tab;
+    if (tab === 'venio' || tab === 'excel' || tab === 'zoho') params.source = tab;
     if (tab === 'unassigned' || tab === 'activated') params.assigned = tab;
     if (search.trim()) params.search = search.trim();
     api.get<Row[]>('/legacy/records', { params }).then((r) => setRows(r.data)).catch((e) => { setRows([]); setRowsError(errMsg(e)); });
@@ -60,6 +60,7 @@ export default function LegacyDataPage() {
     { l: 'All legacy records', v: part?.total, c: '#475569' },
     { l: 'From Venio', v: part?.venio, c: '#2563EB' },
     { l: 'From Excel', v: part?.excel, c: '#16A34A' },
+    { l: 'From Zoho', v: part?.zoho, c: '#7C3AED' },
     { l: 'No one responsible yet', v: part?.unassigned, c: '#EA580C' },
   ];
 
@@ -67,7 +68,7 @@ export default function LegacyDataPage() {
     <Box>
       <Typography variant="h5" fontWeight={800}>Legacy customer data</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Records imported from Venio and Excel — kept here for search and reference only.
+        Records imported from Venio, Excel and Zoho — kept here for search and reference only.
         They do not appear in Customers or Deals, and they are not counted in any report.
       </Typography>
 
@@ -81,7 +82,7 @@ export default function LegacyDataPage() {
       {/* 4 กล่องสรุป */}
       <Grid container spacing={2} sx={{ mb: 2 }}>
         {BOXES.map((b) => (
-          <Grid item xs={6} md={3} key={b.l}>
+          <Grid item xs={6} md={12 / 5} key={b.l}>
             <Paper variant="outlined" sx={{ p: 2, textAlign: 'center', borderTop: `4px solid ${b.c}` }}>
               <Typography variant="h4" fontWeight={800} sx={{ color: b.c }}>{b.v ?? '—'}</Typography>
               <Typography variant="caption" color="text.secondary">{b.l}</Typography>

@@ -4054,10 +4054,44 @@ model IntegrationConnection {
   connectedAt   DateTime? @map("connected_at")
   lastCheckedAt DateTime? @map("last_checked_at")
   lastError     String?   @map("last_error")
+  /// Zoho stage 4 (2026-11-27): the 30-minute sync, off until an administrator switches it on.
+  syncEnabled     Boolean   @default(false) @map("sync_enabled")
+  syncEnabledById String?   @map("sync_enabled_by_id") // User id; new Online Leads are imported under them
+  syncCursor      DateTime? @map("sync_cursor")
+  lastSyncAt      DateTime? @map("last_sync_at")
+  lastSyncResult  Json?     @map("last_sync_result")
+  historyLoadedAt DateTime? @map("history_loaded_at")
+  /// One instance at a time: a "Sync now" and the scheduled run elsewhere (a canary) never both write
+  syncRunningUntil DateTime? @map("sync_running_until")
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
   @@map("integration_connections")
+}
+
+/// Zoho stage 3 (2026-11-27): a read-only copy of Zoho's calls, meetings, tasks, notes and deals,
+/// shown on the customer. Never Agency Care tasks or deals.
+model ZohoActivity {
+  module         String // Calls | Events | Tasks | Notes | Deals
+  zohoId         String    @map("zoho_id")
+  parentRef      String?   @map("parent_ref") // zoho:Leads:<id> | zoho:Contacts:<id> | zoho:Deals:<id>
+  customerLeadId String?   @map("customer_lead_id")
+  title          String?
+  body           String?
+  kind           String? // call type, meeting venue, task priority
+  status         String? // call result, task status, deal stage
+  occurredAt     DateTime? @map("occurred_at")
+  durationSec    Int?      @map("duration_sec")
+  amount         Decimal?  @db.Decimal(16, 2)
+  zohoOwner      String?   @map("zoho_owner")
+  zohoCreatedAt  DateTime? @map("zoho_created_at")
+  zohoModifiedAt DateTime? @map("zoho_modified_at")
+  syncedAt       DateTime  @default(now()) @map("synced_at")
+
+  @@id([module, zohoId])
+  @@index([customerLeadId, occurredAt])
+  @@index([parentRef])
+  @@map("zoho_activities")
 }
 
 /// What the Meta system user can see (2026-11-26, Meta Ads Management Center phase 1). Read from

@@ -28,6 +28,9 @@ export interface ImportResult {
 /** Above this, a run continues in the background: ~8,400 records take longer than one request may. */
 const BACKGROUND_ABOVE = 200;
 
+/** How long one claim holds other writers off; a long run renews it as it goes. */
+const RUN_CLAIM_MS = 15 * 60_000;
+
 const DRY_RUN_SOURCE = 'zoho_dry_run';
 /** 2,000 a page; a cap far above today's ~8,700 records so a loop can never run away. */
 const MAX_PAGES = 50;
@@ -55,11 +58,21 @@ export class ZohoImportService {
    * is kept once by its id, and the total is checked against Zoho's own count — a read that does
    * not add up is reported as incomplete, never as figures.
    */
-  private async readAll(module: ZohoModule, fields: readonly string[]): Promise<{ rows: Record<string, unknown>[]; zohoCount: number | null }> {
+  /** Is a dry run or import running? The sync waits for it rather than write beside it. */
+  get busy(): boolean {
+    return this.running;
+  }
+
+  /**
+   * `changedSince` (stage 4) adds `Modified_Time >= …`: only what Zoho changed since then. The count
+   * check then compares against nothing — Zoho has no count for a filter — and is left null.
+   */
+  async readAll(module: ZohoModule, fields: readonly string[], changedSince?: string): Promise<{ rows: Record<string, unknown>[]; zohoCount: number | null }> {
     const byId = new Map<string, Record<string, unknown>>();
     let last = '0';
     for (let page = 1; page <= MAX_PAGES; page++) {
-      const r = await this.zoho.coql(`select ${fields.join(', ')} from ${module} where id > ${last} order by id asc limit ${PAGE}`);
+      const where = changedSince ? `(id > ${last} and Modified_Time >= '${changedSince}')` : `id > ${last}`;
+      const r = await this.zoho.coql(`select ${fields.join(', ')} from ${module} where ${where} order by id asc limit ${PAGE}`);
       if (r.status === 204) break;
       if (r.status !== 200) throw new BadRequestException(`Zoho ${module} page ${page} answered ${r.status}`);
       const data = Array.isArray(r.body?.data) ? (r.body!.data as Record<string, unknown>[]) : [];
@@ -71,12 +84,13 @@ export class ZohoImportService {
       last = next;
       if (page === MAX_PAGES) throw new BadRequestException(`Zoho ${module} has more than ${MAX_PAGES * PAGE} records — stopped`);
     }
+    if (changedSince) return { rows: [...byId.values()], zohoCount: null };
     const c = await this.zoho.get(`/crm/v4/${module}/actions/count`);
     const zohoCount = c.status === 200 && typeof c.body?.count === 'number' ? (c.body.count as number) : null;
     return { rows: [...byId.values()], zohoCount };
   }
 
-  private toRecord(module: ZohoModule, d: Record<string, unknown>, names: Map<string, string>): ZohoRecord {
+  toRecord(module: ZohoModule, d: Record<string, unknown>, names: Map<string, string>): ZohoRecord {
     const owner = (d.Owner ?? {}) as Record<string, unknown>;
     const s = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : null);
     return {
@@ -157,7 +171,10 @@ export class ZohoImportService {
     if (!Number.isInteger(limit) || limit < 1) throw new BadRequestException('limit must be a positive whole number');
     this.running = true;
     let background = false;
+    let claim: Date | null = null;
     try {
+      // the sync writes the same customers: never both at once, on any instance (review, 2026-11-27)
+      claim = await this.claimRun();
       const [leads, contacts, usersRes, customers] = await Promise.all([
         this.readAll('Leads', LEAD_FIELDS),
         this.readAll('Contacts', CONTACT_FIELDS),
@@ -205,39 +222,13 @@ export class ZohoImportService {
         if (done >= limit) { res.remaining++; continue; }
 
         if ((outcome === 'link_email' || outcome === 'link_phone') && customerId) {
-          const existing = await this.prisma.customerLead.findUnique({ where: { id: customerId }, select: { email: true, phone: true, mobile: true } });
-          const fill = existing ? blanksToFill(existing, d) : {};
-          if (Object.keys(fill).length) await this.prisma.customerLead.update({ where: { id: customerId }, data: fill });
-          await this.prisma.customerRecord.create({
-            data: {
-              customerLeadId: customerId, kind: 'zoho_link', createdById: userId,
-              data: { zohoId: externalIdOf(r), by: outcome === 'link_email' ? 'email' : 'phone', filled: fill, importBatchId: batch.id, attribution: attributionFrom(d), interest: interestFrom(d) } as never,
-            },
-          });
-          idx.byExternal.set(externalIdOf(r), customerId);
+          await this.linkZohoRecord(customerId, d, r, outcome === 'link_email' ? 'email' : 'phone', batch.id, userId, idx);
           res.linked++; done++;
           continue;
         }
 
         // a new Online Lead
-        const ownerName = r.ownerName ?? '';
-        const empId = OWNER_MAP[ownerName] ? empByCode.get(OWNER_MAP[ownerName]) : undefined;
-        const scope = scopeOf(r.createdTime, module === 'Leads' ? r.leadStatus : null, now);
-        const created = await this.prisma.customerLead.create({
-          // owner_name stays blank: a free-text owner makes a lead count as owned, and these must
-          // reach the unassigned list (decision 4). The Zoho owner is kept as a record below.
-          data: { ...customerFromZoho(module, d, { ownerIds: empId ? [empId] : [], batchId: batch.id, userId, now, scope }), ownerName: null } as never,
-          select: { id: true },
-        });
-        const att = attributionFrom(d);
-        if (att) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'attribution', data: att as never, createdById: userId } });
-        const interest = interestFrom(d);
-        if (interest) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_interest', data: interest as never, createdById: userId } });
-        if (r.ownerName) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_owner', data: { name: r.ownerName } as never, createdById: userId } });
-        // later Zoho records with the same email or phone join this customer (oldest first)
-        idx.byExternal.set(externalIdOf(r), created.id);
-        for (const e of emailKeysOf(r)) if (!idx.byEmail.has(e)) idx.byEmail.set(e, new Set([created.id]));
-        for (const p of phoneKeysOf(r.phones)) if (!idx.byPhone.has(p)) idx.byPhone.set(p, new Set([created.id]));
+        await this.createOnlineLead(module, d, r, { batchId: batch.id, userId, now, empByCode }, idx);
         res.created++; done++;
         // progress for the batch list while a large run is under way
         if (background && done % 200 === 0) {
@@ -268,13 +259,161 @@ export class ZohoImportService {
               data: { status: 'failed', createdCount: res.created, updatedCount: res.linked, errors: { result: res, error: (e as Error).message } as never },
             }).catch(() => undefined);
           })
-          .finally(() => { this.running = false; });
+          .finally(async () => { await this.releaseRun(claim); this.running = false; });
         return { ...res, running: true };
       }
       return await work();
     } finally {
-      if (!background) this.running = false;
+      if (!background) {
+        await this.releaseRun(claim);
+        this.running = false;
+      }
     }
+  }
+
+  // ─── one writer at a time, across instances (security review, 2026-11-27) ───
+
+  /**
+   * Claim the right to write customers from Zoho. The import, a review decision, an Undo and the
+   * 30-minute sync all take it: each builds its own match index, nothing unique stops two of them
+   * creating the same lead, and a canary is a second instance. One UPDATE … WHERE, so of two asking
+   * together exactly one wins. Returns the claim (to renew or release it), or null when there is no
+   * Zoho connection row at all — then no sync can be running either.
+   */
+  async claimRun(): Promise<Date | null> {
+    const now = new Date();
+    const until = new Date(now.getTime() + RUN_CLAIM_MS);
+    const r = await this.prisma.integrationConnection.updateMany({
+      where: { provider: 'zoho', OR: [{ syncRunningUntil: null }, { syncRunningUntil: { lt: now } }] },
+      data: { syncRunningUntil: until },
+    });
+    if (r.count === 1) return until;
+    const row = await this.prisma.integrationConnection.findUnique({ where: { provider: 'zoho' }, select: { id: true } });
+    if (!row) return null;
+    throw new ConflictException('Zoho data is being synced or imported right now — try again in a few minutes');
+  }
+
+  /** Hold the claim longer. Only the holder can: a claim that lapsed to someone else stops this run. */
+  async renewRun(claim: Date | null): Promise<Date | null> {
+    if (!claim) return null;
+    const until = new Date(Date.now() + RUN_CLAIM_MS);
+    const r = await this.prisma.integrationConnection.updateMany({
+      where: { provider: 'zoho', syncRunningUntil: claim },
+      data: { syncRunningUntil: until },
+    });
+    if (r.count !== 1) throw new ConflictException('This run took too long and another run has started — stopped');
+    return until;
+  }
+
+  /** Let go — only of our own claim, never another run's. */
+  async releaseRun(claim: Date | null) {
+    if (!claim) return;
+    await this.prisma.integrationConnection.updateMany({
+      where: { provider: 'zoho', syncRunningUntil: claim },
+      data: { syncRunningUntil: null },
+    }).catch(() => undefined);
+  }
+
+  /**
+   * Re-decide which customer every copied Zoho activity belongs to, from scratch: the customer
+   * carrying its parent's Zoho id, else the customer a `zoho_link` joined it to, else (a note on a
+   * Zoho deal) the deal's customer — else nobody. Recomputed rather than only filled, so an undone
+   * link or an activity moved to another lead in Zoho never stays on the wrong customer.
+   */
+  async relinkActivities() {
+    await this.prisma.$executeRawUnsafe(
+      `UPDATE "zoho_activities" a SET "customer_lead_id" = t."cid"
+         FROM (
+           SELECT x."module", x."zoho_id", COALESCE(
+             (SELECT c."id" FROM "customer_leads" c WHERE c."external_record_id" = x."parent_ref" ORDER BY c."created_at" LIMIT 1),
+             (SELECT r."customer_lead_id" FROM "customer_records" r
+               WHERE r."kind" = 'zoho_link' AND r."data"->>'zohoId' = x."parent_ref" ORDER BY r."created_at" LIMIT 1)
+           ) AS "cid"
+           FROM "zoho_activities" x
+          WHERE x."parent_ref" IS NULL OR x."parent_ref" NOT LIKE 'zoho:Deals:%'
+         ) t
+        WHERE a."module" = t."module" AND a."zoho_id" = t."zoho_id" AND a."customer_lead_id" IS DISTINCT FROM t."cid"`,
+    );
+    await this.prisma.$executeRawUnsafe(
+      `UPDATE "zoho_activities" n SET "customer_lead_id" = (
+          SELECT d."customer_lead_id" FROM "zoho_activities" d
+           WHERE d."module" = 'Deals' AND n."parent_ref" = 'zoho:Deals:' || d."zoho_id" LIMIT 1)
+        WHERE n."parent_ref" LIKE 'zoho:Deals:%'
+          AND n."customer_lead_id" IS DISTINCT FROM (
+          SELECT d."customer_lead_id" FROM "zoho_activities" d
+           WHERE d."module" = 'Deals' AND n."parent_ref" = 'zoho:Deals:' || d."zoho_id" LIMIT 1)`,
+    );
+  }
+
+  /**
+   * Join a Zoho record to an existing customer (one key, one customer): fill only the customer's
+   * BLANK email / phone / mobile, and keep a `zoho_link` record. Shared by the import and the sync,
+   * so the two can never join by different rules.
+   */
+  async linkZohoRecord(customerId: string, d: Record<string, unknown>, r: ZohoRecord, by: string, batchId: string, userId: string, idx?: CustomerIndex) {
+    const existing = await this.prisma.customerLead.findUnique({ where: { id: customerId }, select: { email: true, phone: true, mobile: true } });
+    const fill = existing ? blanksToFill(existing, d) : {};
+    if (Object.keys(fill).length) await this.prisma.customerLead.update({ where: { id: customerId }, data: fill });
+    await this.prisma.customerRecord.create({
+      data: {
+        customerLeadId: customerId, kind: 'zoho_link', createdById: userId,
+        data: { zohoId: externalIdOf(r), by, filled: fill, importBatchId: batchId, attribution: attributionFrom(d), interest: interestFrom(d) } as never,
+      },
+    });
+    idx?.byExternal.set(externalIdOf(r), customerId);
+  }
+
+  /**
+   * A new Online Lead from a Zoho record, written directly — never through the customer screen's
+   * create — so no notification, workflow or reminder fires, and no follow-up date is set. Shared by
+   * the import and the sync.
+   */
+  async createOnlineLead(
+    module: ZohoModule, d: Record<string, unknown>, r: ZohoRecord,
+    ctx: { batchId: string; userId: string; now: Date; empByCode: Map<string, string> }, idx?: CustomerIndex,
+  ): Promise<string> {
+    const ownerName = r.ownerName ?? '';
+    const empId = OWNER_MAP[ownerName] ? ctx.empByCode.get(OWNER_MAP[ownerName]) : undefined;
+    const scope = scopeOf(r.createdTime, module === 'Leads' ? r.leadStatus : null, ctx.now);
+    const created = await this.prisma.customerLead.create({
+      // owner_name stays blank: a free-text owner makes a lead count as owned, and these must
+      // reach the unassigned list (decision 4). The Zoho owner is kept as a record below.
+      data: { ...customerFromZoho(module, d, { ownerIds: empId ? [empId] : [], batchId: ctx.batchId, userId: ctx.userId, now: ctx.now, scope }), ownerName: null } as never,
+      select: { id: true },
+    });
+    const att = attributionFrom(d);
+    if (att) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'attribution', data: att as never, createdById: ctx.userId } });
+    const interest = interestFrom(d);
+    if (interest) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_interest', data: interest as never, createdById: ctx.userId } });
+    if (r.ownerName) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_owner', data: { name: r.ownerName } as never, createdById: ctx.userId } });
+    if (idx) {
+      // later Zoho records with the same email or phone join this customer (oldest first)
+      idx.byExternal.set(externalIdOf(r), created.id);
+      for (const e of emailKeysOf(r)) if (!idx.byEmail.has(e)) idx.byEmail.set(e, new Set([created.id]));
+      for (const p of phoneKeysOf(r.phones)) if (!idx.byPhone.has(p)) idx.byPhone.set(p, new Set([created.id]));
+    }
+    return created.id;
+  }
+
+  /** OWNER_MAP's employee codes → employee ids, as they are now. */
+  async ownerEmployees(): Promise<Map<string, string>> {
+    const codes = [...new Set(Object.values(OWNER_MAP))];
+    const emps = await this.prisma.employee.findMany({ where: { code: { in: codes } }, select: { id: true, code: true } });
+    return new Map(emps.map((e) => [e.code as string, e.id]));
+  }
+
+  /**
+   * Every key the import and the sync match on: customers' own ids, emails and phones, plus the
+   * Zoho records already joined to a customer by a `zoho_link`.
+   */
+  async matchIndex(): Promise<CustomerIndex> {
+    const idx = buildIndex(await this.prisma.customerLead.findMany({ select: { id: true, email: true, phone: true, mobile: true, externalRecordId: true } }));
+    const links = await this.prisma.customerRecord.findMany({ where: { kind: 'zoho_link' }, select: { customerLeadId: true, data: true } });
+    for (const l of links) {
+      const zid = (l.data as Record<string, unknown>)?.zohoId;
+      if (typeof zid === 'string') idx.byExternal.set(zid, l.customerLeadId);
+    }
+    return idx;
   }
 
   /**
@@ -310,6 +449,18 @@ export class ZohoImportService {
   }
 
   async undoImport(userId: string, batchId: string) {
+    const claim = await this.claimRun();
+    try {
+      const out = await this.undoImportClaimed(userId, batchId);
+      // the activities of removed customers and undone links let go of them now, not at the next sync
+      await this.relinkActivities().catch((e) => this.logger.warn(`Zoho history relink after undo: ${(e as Error).message}`));
+      return out;
+    } finally {
+      await this.releaseRun(claim);
+    }
+  }
+
+  private async undoImportClaimed(userId: string, batchId: string) {
     const batch = await this.prisma.importBatch.findUnique({ where: { id: batchId } });
     if (!batch || batch.source !== IMPORT_SOURCE) throw new BadRequestException('Not a Zoho import batch');
     if (batch.status === 'rolled_back') return { removed: 0, kept: [], unlinked: 0 };
@@ -378,7 +529,7 @@ export class ZohoImportService {
     return { module, d, rec: this.toRecord(module, d, names) };
   }
 
-  private async zohoUserNames() {
+  async zohoUserNames() {
     const u = await this.zoho.get('/crm/v4/users?type=AllUsers&per_page=200');
     return new Map<string, string>(((u.body?.users as Record<string, unknown>[]) ?? []).map((x) => [String(x.id), String(x.full_name ?? x.id)]));
   }
@@ -439,6 +590,17 @@ export class ZohoImportService {
 
   /** One decision on one case: link to one of ITS candidates, create a new Online Lead, or skip. */
   async reviewDecide(userId: string, zohoId: string, body: { action?: string; customerId?: string }) {
+    const claim = await this.claimRun();
+    try {
+      const out = await this.reviewDecideClaimed(userId, zohoId, body);
+      if (out.customerId) await this.relinkActivities().catch((e) => this.logger.warn(`Zoho history relink after review: ${(e as Error).message}`));
+      return out;
+    } finally {
+      await this.releaseRun(claim);
+    }
+  }
+
+  private async reviewDecideClaimed(userId: string, zohoId: string, body: { action?: string; customerId?: string }) {
     const action = body?.action;
     if (action !== 'link' && action !== 'new' && action !== 'skip') throw new BadRequestException('action must be link, new or skip');
     const { caseBatch, decided } = await this.reviewState();

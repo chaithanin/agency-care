@@ -1136,6 +1136,40 @@ export class CustomerLeadService {
   }
 
   // counts per kind (for tab badges on the detail page)
+  /**
+   * Zoho stage 3 (2026-11-27): what Zoho holds about this customer, read-only — its calls,
+   * meetings, tasks, notes and deals (copied by the Zoho sync), and the Zoho owner, campaign and
+   * interest kept by the import. The same people who may read the customer's notes may read this.
+   * A `zoho_link`'s filled-in email and phone are not sent: the customer's own fields show them.
+   */
+  async zohoHistory(customerLeadId: string, user?: EditUser) {
+    await this.assertCustomerRecordAccess(customerLeadId, user);
+    const [activities, total, records] = await Promise.all([
+      this.prisma.zohoActivity.findMany({
+        where: { customerLeadId },
+        orderBy: [{ occurredAt: { sort: 'desc', nulls: 'last' } }, { zohoId: 'desc' }],
+        take: 500,
+      }).catch(() => []),
+      this.prisma.zohoActivity.count({ where: { customerLeadId } }).catch(() => 0),
+      this.prisma.customerRecord.findMany({
+        where: { customerLeadId, kind: { in: ['zoho_owner', 'attribution', 'zoho_interest', 'zoho_link'] } },
+        select: { kind: true, data: true, createdAt: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+    const data = (k: string) => records.filter((r) => r.kind === k).map((r) => (r.data ?? {}) as Record<string, unknown>);
+    const links = data('zoho_link');
+    const attribution = data('attribution').find((a) => a.source === 'zoho') ?? (links.find((l) => l.attribution)?.attribution as Record<string, unknown> | undefined) ?? null;
+    return {
+      total,
+      activities: activities.map((a) => ({ ...a, amount: a.amount === null ? null : Number(a.amount) })),
+      zohoOwner: (data('zoho_owner')[0]?.name as string | undefined) ?? null,
+      attribution,
+      interest: data('zoho_interest')[0] ?? (links.find((l) => l.interest)?.interest as Record<string, unknown> | undefined) ?? null,
+      links: links.map((l) => ({ zohoId: l.zohoId ?? null, by: l.by ?? null })),
+    };
+  }
+
   async recordCounts(customerLeadId: string, user?: EditUser) {
     await this.assertCustomerRecordAccess(customerLeadId, user);
     const grouped = await this.prisma.customerRecord.groupBy({
