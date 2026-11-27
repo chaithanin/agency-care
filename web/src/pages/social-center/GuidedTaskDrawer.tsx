@@ -18,7 +18,7 @@ export interface TaskDetail {
   id: string; platform: 'facebook' | 'instagram'; mode: string; status: string; statusLabel: string; error: string | null;
   account: { id: string; name: string; handle: string | null; profileUrl: string | null; type: string | null };
   assignee: { id: string; name: string } | null; intendedAt: string | null; confirmedAt: string | null; confirmedBy: string | null;
-  evidenceUrl: string | null; overdue: boolean; caption: string; body: string; hashtags: string | null;
+  evidenceUrl: string | null; externalUrl?: string | null; overdue: boolean; caption: string; body: string; hashtags: string | null;
   media: { id: string; url: string; mime: string; kind: string; name?: string | null }[];
   openUrl: string; steps: string[]; canAct: boolean; isManager: boolean;
   events: { from: string; to: string; by: string; at: string; note: string | null }[];
@@ -69,7 +69,7 @@ export default function GuidedTaskDrawer({ taskId, onClose, onChanged }: { taskI
   return (
     <Drawer anchor="right" open={!!taskId} onClose={onClose} PaperProps={{ sx: { width: { xs: '100%', sm: 520 }, p: 2 } }}>
       <Stack direction="row" alignItems="center" mb={1}>
-        <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }}>Publish by hand</Typography>
+        <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }}>{t?.mode === 'official' ? 'Through Meta' : 'Publish by hand'}</Typography>
         <IconButton aria-label="Close" onClick={onClose}><CloseRoundedIcon /></IconButton>
       </Stack>
       {error && <Alert severity="error">{error}</Alert>}
@@ -95,7 +95,15 @@ export default function GuidedTaskDrawer({ taskId, onClose, onChanged }: { taskI
             </Alert>
           )}
 
-          <Button variant="contained" href={t.openUrl} target="_blank" rel="noopener noreferrer" disabled={!open}>Open {t.account.profileUrl ? `${t.account.name} on ${name}` : name}</Button>
+          {t.mode === 'official' && (
+            <Alert severity={t.status === 'published' ? 'success' : t.status === 'failed' ? 'error' : 'info'}>
+              {t.status === 'published'
+                ? <>Published through Meta{t.confirmedAt ? ` on ${formatDateTime(t.confirmedAt)}` : ''}. Meta returned the post.{t.externalUrl && <> <Link href={t.externalUrl} target="_blank" rel="noopener noreferrer">Open the post</Link></>}</>
+                : t.status === 'queued' ? 'Queued: this account is connected through Meta and is published automatically at the intended time. Nobody posts it by hand.'
+                  : 'This account is connected through Meta; nobody posts it by hand.'}
+            </Alert>
+          )}
+          {t.mode === 'manual' && <Button variant="contained" href={t.openUrl} target="_blank" rel="noopener noreferrer" disabled={!open}>Open {t.account.profileUrl ? `${t.account.name} on ${name}` : name}</Button>}
 
           <Box>
             <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5}>
@@ -124,10 +132,10 @@ export default function GuidedTaskDrawer({ taskId, onClose, onChanged }: { taskI
             </Box>
           )}
 
-          <Box>
+          {t.mode === 'manual' && !!t.steps.length && <Box>
             <Typography variant="subtitle2" fontWeight={700} mb={0.5}>Steps</Typography>
             <ol style={{ margin: 0, paddingLeft: 20 }}>{t.steps.map((s) => <li key={s}><Typography variant="body2">{s}</Typography></li>)}</ol>
-          </Box>
+          </Box>}
 
           {open && t.canAct && (
             <>
@@ -151,6 +159,7 @@ export default function GuidedTaskDrawer({ taskId, onClose, onChanged }: { taskI
             </Stack>
           )}
 
+          {t.isManager && t.mode === 'official' && ['queued', 'failed'].includes(t.status) && <Button color="inherit" disabled={busy} onClick={() => act('cancel', { note: 'Cancelled' }, 'Cancelled')}>Cancel this task</Button>}
           {!!t.events.length && (
             <Box>
               <Typography variant="subtitle2" fontWeight={700} mb={0.5}>History</Typography>

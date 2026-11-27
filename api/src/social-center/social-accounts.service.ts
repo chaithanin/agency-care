@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import type { RequestUser } from '../common/current-user.decorator';
 import {
-  BULK_ACTIONS, BulkAction, GROUP_KINDS, MANUAL_TYPES, MAX_BULK, ManualType, canManageAccounts, cleanManualAccount, parseCsv, typeFromCsv,
+  BULK_ACTIONS, BulkAction, GROUP_KINDS, MANUAL_TYPES, MAX_BULK, ManualType, TYPE_LABEL, canManageAccounts, cleanManualAccount, parseCsv, typeFromCsv,
 } from './social-center.rules';
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -59,7 +59,7 @@ export class SocialAccountsService {
     return {
       accounts: rows.map((r) => ({
         id: r.id, platform: r.platform, connectionType: r.connectionType, accountType: r.accountType,
-        typeLabel: r.accountType && r.accountType in MANUAL_TYPES ? MANUAL_TYPES[r.accountType as ManualType].label : r.accountType,
+        typeLabel: r.accountType ? TYPE_LABEL[r.accountType] ?? r.accountType : null,
         name: r.accountName, handle: r.username, profileUrl: r.profileUrl, ownerName: r.ownerName, notes: r.notes,
         status: r.status, lastConfirmedAt: r.lastConfirmedAt, createdAt: r.createdAt,
         groups: r.memberships.map((m) => m.group),

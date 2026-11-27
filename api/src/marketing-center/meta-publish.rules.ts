@@ -42,7 +42,9 @@ export function whyNotPublish(
 }
 
 /** The step names, in the order they run. A key per step makes a retry resume, not repeat. */
-export type WriteStep = 'image' | 'campaign' | 'adset' | 'creative' | 'ad' | 'status' | 'budget' | 'audience' | 'audience_users';
+export type WriteStep = 'image' | 'campaign' | 'adset' | 'creative' | 'ad' | 'status' | 'budget' | 'audience' | 'audience_users'
+  // Social Center official publishing (2026-11-27, phase 5)
+  | 'social_post' | 'social_photo' | 'social_container' | 'social_publish';
 export const writeKey = (draftId: string, version: number, step: WriteStep, index = 0, extra = '') =>
   `draft:${draftId}:v${version}:${step}:${index}${extra ? `:${extra}` : ''}`;
 

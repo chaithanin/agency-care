@@ -707,6 +707,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       'social_task_events table',
     );
     await run('CREATE INDEX IF NOT EXISTS "social_task_events_task_id_idx" ON "social_task_events"("task_id")', 'task events index');
+    // phase 5: when an official task is tried again. To undo: ALTER TABLE "social_publishing_tasks" DROP COLUMN "next_attempt_at".
+    await run('ALTER TABLE "social_publishing_tasks" ADD COLUMN IF NOT EXISTS "next_attempt_at" TIMESTAMPTZ', 'tasks next_attempt_at');
     // phase 4: repeating schedules. To undo: DROP TABLE "social_schedules".
     await run(
       `CREATE TABLE IF NOT EXISTS "social_schedules" (

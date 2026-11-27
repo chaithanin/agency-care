@@ -37,6 +37,8 @@ export const PHASE2_PERMISSIONS = [
 
 /** Phase 4 (2026-11-27): create campaigns at Meta, always paused. */
 export const PHASE4_PERMISSIONS = ['ads_management'] as const;
+/** Social Center official publishing to Pages and Instagram professional accounts (2026-11-27). */
+export const SOCIAL_PERMISSIONS = ['pages_manage_posts', 'pages_read_engagement', 'instagram_basic', 'instagram_content_publish'] as const;
 
 export const REQUIRED_PERMISSIONS = ['ads_read'] as const;
 
@@ -99,6 +101,7 @@ export function classifyPermissions(granted: readonly string[]) {
     missingPhase1: PHASE1_PERMISSIONS.filter((p) => !has.has(p)),
     missingPhase2: PHASE2_PERMISSIONS.filter((p) => !has.has(p)),
     missingPhase4: PHASE4_PERMISSIONS.filter((p) => !has.has(p)),
+    missingSocial: SOCIAL_PERMISSIONS.filter((p) => !has.has(p)),
     write: granted.filter((p) => WRITE_PERMISSIONS.has(p)),
   };
 }

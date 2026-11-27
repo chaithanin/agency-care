@@ -29,7 +29,7 @@ interface Status {
   source: 'settings' | 'secret' | 'none';
   connection: null | {
     status: string; systemUser: string | null; systemUserId: string | null; permissions: string[];
-    missingRequired: string[]; missingPhase1: string[]; missingPhase2: string[]; missingPhase4?: string[]; writePermissions: string[];
+    missingRequired: string[]; missingPhase1: string[]; missingPhase2: string[]; missingPhase4?: string[]; missingSocial?: string[]; writePermissions: string[];
     connectedAt: string | null; connectedBy: string | null; lastCheckedAt: string | null; lastError: string | null;
   };
 }
@@ -184,6 +184,9 @@ export default function MetaConnectionPage() {
               )}
               {!!c.missingPhase2.length && (
                 <TableRow><TableCell sx={{ color: 'text.secondary' }}>Phase 2 will need</TableCell><TableCell>{c.missingPhase2.join(', ')}</TableCell></TableRow>
+              )}
+              {!!c.missingSocial?.length && (
+                <TableRow><TableCell sx={{ color: 'text.secondary' }}>Social Center publishing needs</TableCell><TableCell>{c.missingSocial.join(', ')}</TableCell></TableRow>
               )}
               {!!c.missingPhase4?.length && (
                 <TableRow><TableCell sx={{ color: 'text.secondary' }}>Publishing (phase 4) needs</TableCell><TableCell>{c.missingPhase4.join(', ')}</TableCell></TableRow>

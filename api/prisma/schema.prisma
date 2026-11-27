@@ -6263,6 +6263,7 @@ model SocialPublishingTask {
   externalId     String?   @map("external_id") // official: Meta's post id
   externalUrl    String?   @map("external_url") // official: Meta's permalink
   attempts       Int       @default(0)
+  nextAttemptAt  DateTime? @map("next_attempt_at") // official: when to try Meta again
   remindedAt     DateTime? @map("reminded_at")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
