@@ -64,7 +64,7 @@ export default function SocialWorkspaceTab() {
   const openPrep = () => {
     setPrep({ postId: '', accounts: [], groupIds: [], intendedAt: '', assigneeId: '' });
     api.get('/social-center/approved-posts').then((r) => setPosts(r.data.posts)).catch(() => setPosts([]));
-    api.get('/social-center/accounts', { params: { status: 'active', connection: 'manual' } }).then((r) => setAccounts(r.data.accounts)).catch(() => setAccounts([]));
+    api.get('/social-center/accounts', { params: { status: 'active' } }).then((r) => setAccounts(r.data.accounts)).catch(() => setAccounts([]));
     api.get('/social-center/groups').then((r) => setGroups(r.data.groups.filter((g: any) => !g.archived))).catch(() => setGroups([]));
     api.get('/social-center/staff').then((r) => setStaff(r.data.staff)).catch(() => setStaff([]));
   };
@@ -179,7 +179,7 @@ export default function SocialWorkspaceTab() {
                 {groups.map((g) => <MenuItem key={g.id} value={g.id}>{g.name} ({g.accounts})</MenuItem>)}
               </TextField>
               <Autocomplete multiple size="small" options={accounts.filter((a) => !chosenPost || chosenPost.platforms.includes(a.platform))} value={prep.accounts}
-                getOptionLabel={(a) => `${a.platform === 'instagram' ? 'IG' : 'FB'} · ${a.name}`} isOptionEqualToValue={(a, b) => a.id === b.id}
+                getOptionLabel={(a) => `${a.platform === 'instagram' ? 'IG' : 'FB'} · ${a.name}${a.connectionType === 'meta' ? ' (through Meta)' : ''}`} isOptionEqualToValue={(a, b) => a.id === b.id}
                 onChange={(_, v) => setPrep({ ...prep, accounts: v })} renderInput={(params) => <TextField {...params} label="And/or single accounts" />} />
               <Stack direction="row" gap={1}>
                 <Button size="small" onClick={() => setPrep({ ...prep, accounts: accounts.filter((a) => !chosenPost || chosenPost.platforms.includes(a.platform)) })}>Select every account</Button>
@@ -190,7 +190,7 @@ export default function SocialWorkspaceTab() {
                 helperText="Empty: each account's own assignee.">
                 <MenuItem value="">Each account's assignee</MenuItem>{staff.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
               </TextField>
-              <Alert severity="info">Each account gets its own task. Nothing is posted: the person assigned publishes it by hand and confirms with the post's link.</Alert>
+              <Alert severity="info">Each account gets its own task. A personal account is published by hand by the person assigned, who confirms with the post's link. A Page or professional account connected through Meta is queued and published by Meta at the intended time.</Alert>
             </Stack>
           )}
         </DialogContent>

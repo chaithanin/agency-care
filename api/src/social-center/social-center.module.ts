@@ -5,6 +5,9 @@ import { SocialAccountsService } from './social-accounts.service';
 import { SocialPostsService } from './social-posts.service';
 import { SocialWorkspaceService } from './social-workspace.service';
 import { SocialPlanService } from './social-plan.service';
+import { SocialOfficialService } from './social-official.service';
+import { MetaModule } from '../integrations/meta/meta.module';
+import { MarketingCenterModule } from '../marketing-center/marketing-center.module';
 import { NotificationModule } from '../notification/notification.module';
 
 /**
@@ -13,9 +16,9 @@ import { NotificationModule } from '../notification/notification.module';
  * connections and their publishing queue.
  */
 @Module({
-  imports: [PrismaModule, NotificationModule],
+  imports: [PrismaModule, NotificationModule, MetaModule, MarketingCenterModule],
   controllers: [SocialCenterController],
-  providers: [SocialAccountsService, SocialPostsService, SocialWorkspaceService, SocialPlanService],
+  providers: [SocialAccountsService, SocialPostsService, SocialWorkspaceService, SocialPlanService, SocialOfficialService],
   exports: [SocialAccountsService],
 })
 export class SocialCenterModule {}

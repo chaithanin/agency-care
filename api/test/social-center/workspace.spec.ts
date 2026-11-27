@@ -56,6 +56,7 @@ function setup(postOver: Record<string, unknown> = {}) {
     { id: 'a1', platform: 'facebook', connectionType: 'manual', status: 'active', deletedAt: null, assignees: [{ userId: 'k1' }], profileUrl: 'https://www.facebook.com/nok' },
     { id: 'a2', platform: 'instagram', connectionType: 'manual', status: 'active', deletedAt: null, assignees: [{ userId: 'k2' }] },
     { id: 'a3', platform: 'facebook', connectionType: 'manual', status: 'inactive', deletedAt: null, assignees: [] },
+    { id: 'a4', platform: 'instagram', connectionType: 'meta', status: 'active', deletedAt: null, assignees: [] },
   ];
   const tasks: any[] = [];
   const events: any[] = [];
@@ -124,5 +125,17 @@ describe('publishing by hand', () => {
     await expect(svc.act(mkt, 't1', 'fail', {})).rejects.toThrow(/what went wrong/);
     await svc.act(mkt, 't1', 'fail', { note: 'Facebook asked to verify the account' });
     expect(tasks[0]).toMatchObject({ status: 'failed', error: 'Facebook asked to verify the account' });
+  });
+});
+
+describe('an account connected through Meta (phase 5)', () => {
+  it('is queued for Meta, never handed to a person; what Meta will not take fails with the reason', async () => {
+    const a = setup();
+    await a.svc.prepare(mgr, { postId: 'p1', accountIds: ['a4'] });
+    expect(a.tasks[0]).toMatchObject({ mode: 'official', status: 'queued', error: null });
+    const b = setup({ media: [{ id: 'm2', url: '/social/media/m2', mime: 'image/png', kind: 'image' }] });
+    await b.svc.prepare(mgr, { postId: 'p1', accountIds: ['a4'] });
+    expect(b.tasks[0]).toMatchObject({ mode: 'official', status: 'failed', error: expect.stringMatching(/only JPEG/) });
+    await expect(a.svc.act(mgr, 't1', 'confirm', { evidenceUrl: 'https://www.instagram.com/p/x/' })).rejects.toThrow(/through Meta/);
   });
 });

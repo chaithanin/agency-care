@@ -7,6 +7,8 @@ import { SocialAccountsService } from './social-accounts.service';
 import { SocialPostsService } from './social-posts.service';
 import { SocialWorkspaceService } from './social-workspace.service';
 import { SocialPlanService } from './social-plan.service';
+import { SocialOfficialService } from './social-official.service';
+import { Public } from '../auth/guards';
 import type { TaskAction } from './social-task.rules';
 
 /**
@@ -21,6 +23,7 @@ export class SocialCenterController {
     private readonly posts: SocialPostsService,
     private readonly work: SocialWorkspaceService,
     private readonly plan: SocialPlanService,
+    private readonly official: SocialOfficialService,
   ) {}
 
   // ── phase 1: accounts and groups ──
@@ -163,4 +166,27 @@ export class SocialCenterController {
 
   @Get('dashboard')
   dashboard(@CurrentUser() me: RequestUser, @Query() q: Record<string, string>) { return this.plan.dashboard(me, q); }
+
+  // ── phase 5: official publishing to Pages and Instagram professional accounts ──
+  @Get('settings')
+  settings() { return this.official.settings(); }
+
+  @Post('official/sync')
+  syncOfficial(@CurrentUser() me: RequestUser) { return this.official.sync(me); }
+
+  /**
+   * The file behind a one-hour signed link, for Meta's servers to fetch (Instagram needs a public
+   * image_url). No login: the signature is the key. An EMPTY role list, because the class requires a
+   * Marketing role and RolesGuard does not look at @Public.
+   */
+  @Public()
+  @Roles()
+  @Get('public-media/:id')
+  async publicMedia(@Param('id') id: string, @Query('exp') exp: string, @Query('sig') sig: string, @Res() res: Response) {
+    const f = await this.official.publicMedia(id, exp, sig);
+    res.setHeader('Content-Type', f.mime);
+    res.setHeader('Cache-Control', 'private, max-age=600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(f.buffer);
+  }
 }

@@ -3,9 +3,10 @@ import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import type { RequestUser } from '../common/current-user.decorator';
-import { MANUAL_TYPES, ManualType, seesAllAccounts } from './social-center.rules';
+import { TYPE_LABEL, seesAllAccounts } from './social-center.rules';
 import { MediaRef, PostPlatform, postProblems, resolveFor } from './social-post.rules';
 import { EXPORT_COLUMNS, STATUS_LABEL, TaskAction, TaskStatus, evidenceProblem, openUrl, stepsFor, tally, transition } from './social-task.rules';
+import { officialPlan } from './social-official.rules';
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const MAX_ACCOUNTS = 1000;
@@ -76,15 +77,16 @@ export class SocialWorkspaceService {
       let error: string | null = null;
       if (!content.platforms.includes(platform)) error = `This post is not meant for ${platform === 'instagram' ? 'Instagram' : 'Facebook'}`;
       else if (a.status !== 'active') error = 'The account is switched off';
-      else if (a.connectionType === 'meta') error = 'Publishing through Meta comes with the official connection (phase 5)';
       else {
         const p = postProblems({ ...content, platforms: [platform] }, variants.filter((v) => v.platform === platform && (!v.accountId || v.accountId === a.id)));
         if (p.length) error = p.join('; ');
+        // a Page or professional account is published through Meta; check what Meta will take
+        else if (a.connectionType === 'meta') { const o = officialPlan(platform, content.media); if ('problem' in o) error = o.problem; }
       }
       return {
         batchId: batch.id, postId: post.id, accountId: a.id, platform, mode: a.connectionType === 'meta' ? 'official' : 'manual',
         body: r.body, hashtags: r.hashtags, caption: r.caption, media: content.media as never, intendedAt,
-        assigneeId: assigneeOverride ?? a.assignees[0]?.userId ?? me.id, status: error ? 'failed' : 'ready', error,
+        assigneeId: assigneeOverride ?? a.assignees[0]?.userId ?? me.id, status: error ? 'failed' : a.connectionType === 'meta' ? 'queued' : 'ready', error,
       };
     });
     if (rows.length) await this.prisma.socialPublishingTask.createMany({ data: rows, skipDuplicates: true });
@@ -109,15 +111,15 @@ export class SocialWorkspaceService {
       const platform = t.platform as PostPlatform;
       const problems = !content.platforms.includes(platform) ? ['not meant for this platform']
         : t.account.status !== 'active' || t.account.deletedAt ? ['The account is switched off']
-          : t.mode === 'official' ? ['Publishing through Meta comes with the official connection (phase 5)']
+          : t.mode === 'official' && 'problem' in officialPlan(platform, content.media) ? [(officialPlan(platform, content.media) as { problem: string }).problem]
             : postProblems({ ...content, platforms: [platform] }, variants.filter((v) => v.platform === platform && (!v.accountId || v.accountId === t.accountId)));
       if (problems.length) { await this.prisma.socialPublishingTask.update({ where: { id: t.id }, data: { error: problems.join('; ') } }); continue; }
       const r = resolveFor(content, variants, platform, t.accountId);
       const done = await this.prisma.socialPublishingTask.updateMany({
         where: { id: t.id, status: 'failed' },
-        data: { status: 'ready', error: null, body: r.body, hashtags: r.hashtags, caption: r.caption, media: content.media as never },
+        data: { status: t.mode === 'official' ? 'queued' : 'ready', error: null, attempts: 0, nextAttemptAt: null, body: r.body, hashtags: r.hashtags, caption: r.caption, media: content.media as never },
       });
-      if (done.count) { fixed += 1; await this.event(t.id, 'failed', 'ready', me.id, 'Preparation retried'); }
+      if (done.count) { fixed += 1; await this.event(t.id, 'failed', t.mode === 'official' ? 'queued' : 'ready', me.id, 'Preparation retried'); }
     }
     if (post.version !== b.postVersion) await this.prisma.socialPublishingBatch.update({ where: { id: batchId }, data: { postVersion: post.version } });
     this.audit.log(me.id, 'update', 'social_publishing_batch', batchId, { retried: failed.length, fixed });
@@ -162,7 +164,7 @@ export class SocialWorkspaceService {
   private shape(t: any, names: Map<string, string>) {
     return {
       id: t.id, batchId: t.batchId, postId: t.postId, platform: t.platform, mode: t.mode, status: t.status, statusLabel: STATUS_LABEL[t.status as TaskStatus] ?? t.status,
-      account: { id: t.account.id, name: t.account.accountName, handle: t.account.username, profileUrl: t.account.profileUrl, type: t.account.accountType && t.account.accountType in MANUAL_TYPES ? MANUAL_TYPES[t.account.accountType as ManualType].label : t.account.accountType },
+      account: { id: t.account.id, name: t.account.accountName, handle: t.account.username, profileUrl: t.account.profileUrl, type: t.account.accountType ? TYPE_LABEL[t.account.accountType] ?? t.account.accountType : null },
       assignee: t.assigneeId ? { id: t.assigneeId, name: names.get(t.assigneeId) ?? 'Unknown' } : null,
       intendedAt: t.intendedAt, error: t.error, confirmedAt: t.confirmedAt, confirmedBy: t.confirmedById ? names.get(t.confirmedById) ?? 'Unknown' : null,
       evidenceUrl: t.evidenceUrl, externalUrl: t.externalUrl ?? null, updatedAt: t.updatedAt,

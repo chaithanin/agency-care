@@ -20,6 +20,7 @@ const TABS = [
   { key: 'history', label: 'History', page: lazy(() => import('./SocialHistoryTab')) },
   { key: 'reports', label: 'Reports', page: lazy(() => import('./SocialReportsTab')) },
   { key: 'accounts', label: 'Accounts', page: lazy(() => import('./SocialAccountsTab')) },
+  { key: 'settings', label: 'Settings', page: lazy(() => import('./SocialSettingsTab')) },
 ] as const;
 type Key = (typeof TABS)[number]['key'];
 

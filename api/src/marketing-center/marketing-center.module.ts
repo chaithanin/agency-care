@@ -20,6 +20,6 @@ import { CampaignResultsService } from './campaign-results.service';
   imports: [PrismaModule, NotificationModule, MetaModule, StorageModule],
   controllers: [MarketingCenterController, MarketingPlanController, MarketingDataController, CreativeResultsController],
   providers: [MarketingCenterService, MarketingPlanService, MetaPublishService, MetaCapiService, MetaAudienceService, CreativeLibraryService, CampaignResultsService],
-  exports: [MarketingPlanService],
+  exports: [MarketingPlanService, MetaPublishService],
 })
 export class MarketingCenterModule {}

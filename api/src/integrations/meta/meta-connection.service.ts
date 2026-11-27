@@ -96,6 +96,7 @@ export class MetaConnectionService {
         missingPhase1: perms!.missingPhase1,
         missingPhase2: perms!.missingPhase2,
         missingPhase4: perms!.missingPhase4,
+        missingSocial: perms!.missingSocial,
         writePermissions: perms!.write,
         connectedAt: row.connectedAt,
         connectedBy: row.connectedById,

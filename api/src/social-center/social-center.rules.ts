@@ -33,6 +33,12 @@ export const MANUAL_TYPES = {
 export type ManualType = keyof typeof MANUAL_TYPES;
 export const isManualType = (v: unknown): v is ManualType => typeof v === 'string' && v in MANUAL_TYPES;
 
+/** Every account type in words, manual and connected alike. */
+export const TYPE_LABEL: Record<string, string> = {
+  facebook_profile: MANUAL_TYPES.facebook_profile.label, instagram_personal: MANUAL_TYPES.instagram_personal.label,
+  facebook_page: 'Facebook Page', instagram_professional: 'Instagram professional account',
+};
+
 /** Words that would mean a credential is being kept. No column or field of a manual account may be named so. */
 export const CREDENTIAL_WORDS = /pass(word)?|cookie|session|token|secret|otp|2fa|login/i;
 
