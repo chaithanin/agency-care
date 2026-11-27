@@ -14,6 +14,7 @@ import { CatchCron } from '../common/catch-cron';
 import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
 import { TagService } from '../tag/tag.service';
 import { businessInstants, dayRangeFilter } from '../common/day-range';
+import { originWhere } from './origin.rules';
 import { UnitHoldService } from '../deals/unit-hold.service';
 
 const DAY = 86400000;
@@ -117,7 +118,7 @@ export class CustomerLeadService {
 
   async list(params: {
     primaryType?: string; segment?: Segment; scope?: string; employeeId?: string; teamId?: string;
-    search?: string; type?: string; source?: string; owner?: string; classification?: string;
+    search?: string; type?: string; source?: string; origin?: string; owner?: string; classification?: string;
     group?: string; interestedIn?: string; status?: string; tags?: string;
     followup?: string; recent?: string; ageMin?: string; ageMax?: string;
     from?: string; to?: string; // ช่วงวันที่เพิ่มเข้าระบบ
@@ -140,6 +141,9 @@ export class CustomerLeadService {
     if (types?.length) where.companyType = { in: types };
     const sources = inList(params.source);
     if (sources?.length) where.source = { in: sources };
+    // where the customer came from: Zoho, Lead Ads, WhatsApp, an import, or created here (2026-11-27)
+    const origin = originWhere(inList(params.origin) ?? []);
+    if (origin) where.AND = [...((where.AND as Prisma.CustomerLeadWhereInput[] | undefined) ?? []), origin];
     const groups = inList(params.group);
     if (groups?.length) where.group = { in: groups };
     // Venio "Classification" filter = language/nationality → maps to languageTag

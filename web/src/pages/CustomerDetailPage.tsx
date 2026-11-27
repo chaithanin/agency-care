@@ -29,6 +29,7 @@ import LeadPhotosTab from '../components/LeadPhotosTab';
 import OfficeVisitReportsTab from '../components/OfficeVisitReportsTab';
 import LeadConversationsTab from '../components/LeadConversationsTab';
 import ZohoHistoryTab from '../components/ZohoHistoryTab';
+import { ORIGIN_LABEL, originOf } from '../utils/origin';
 import { useAuth, featureOn } from '../auth/AuthContext';
 import { channelLabel } from '../api/officeVisits';
 import LoadError from '../components/LoadError';
@@ -203,6 +204,7 @@ export default function CustomerDetailPage() {
                   <Grid item xs={6}><InfoRow label="Pipeline" value={PIPELINE_LABEL[c.primaryType]} /></Grid>
                   <Grid item xs={6}><InfoRow label="Status" value={c.status} /></Grid>
                   <Grid item xs={6}><InfoRow label="Source" value={sourceDisplay(c)} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Came from" value={ORIGIN_LABEL[originOf(c.dataSource, c.onlineChannel)]} /></Grid>
                   <Grid item xs={6}><InfoRow label="Interested In" value={(Array.isArray(c.interestedProjects) && c.interestedProjects.length) ? c.interestedProjects.join(', ') : c.interestedIn} /></Grid>
                   <Grid item xs={6}><InfoRow label="Sales" value={c.ownerName} /></Grid>
                   <Grid item xs={6}><InfoRow label="Closer" value={c.closerName} /></Grid>

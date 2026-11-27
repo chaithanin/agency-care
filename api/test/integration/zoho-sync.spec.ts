@@ -49,7 +49,11 @@ describe('the history rules', () => {
     expect(coqlParentRef('Deals', 'Contacts', { Contact_Name: { id: '333' } })).toBe('zoho:Contacts:333');
     expect(noteParentRef({ $se_module: 'Leads', Parent_Id: { id: '444', name: 'x' } })).toBe('zoho:Leads:444');
     expect(noteParentRef({ Parent_Id: { id: '555', module: { api_name: 'Deals' } } })).toBe('zoho:Deals:555');
-    expect(noteParentRef({ Parent_Id: { id: '556' } })).toBeNull();
+    // Zoho named no module (asking for named fields leaves $se_module out): the id alone is kept,
+    // and the relink tries it as a lead, a contact and a deal (27 Nov: 0 of 1,538 notes had joined)
+    expect(noteParentRef({ Parent_Id: { id: '556' } })).toBe('zoho:*:556');
+    expect(noteParentRef({ Parent_Id: { name: 'x', id: '557' } })).toBe('zoho:*:557');
+    expect(noteParentRef({ Parent_Id: null })).toBeNull();
     expect(coqlParentRef('Calls', 'Leads', { 'What_Id->Leads.id': 'not-an-id' })).toBeNull();
   });
 
@@ -321,7 +325,10 @@ describe('the history', () => {
     expect(insert).toContain('ON CONFLICT ("module", "zoho_id") DO UPDATE');
     // every row is re-decided (an undone link or a moved activity never stays on the wrong customer)
     const relink = db.raw.find((s) => s.includes('COALESCE('))!;
-    expect(relink).toContain('c."external_record_id" = x."parent_ref"');
+    expect(relink).toContain('c."external_record_id" IN (x."lead_ref", x."contact_ref", x."parent_ref")');
+    // a note with no module named is tried as a lead, a contact and a Zoho deal
+    expect(relink).toContain("'zoho:Leads:' || substr(y.\"parent_ref\", 8)");
+    expect(relink).toContain('d."zoho_id" = x."any_id"');
     expect(relink).toContain(`r."kind" = 'zoho_link'`);
     expect(relink).toContain('a."customer_lead_id" IS DISTINCT FROM t."cid"');
     expect(relink).not.toMatch(/customer_lead_id" IS NULL/);

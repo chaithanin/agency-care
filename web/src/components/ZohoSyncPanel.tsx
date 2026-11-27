@@ -33,7 +33,7 @@ interface SyncState {
   lastResult: SyncResult | null;
   historyLoadedAt: string | null;
   running: boolean;
-  history: Record<string, { total: number; linked: number }>;
+  history: Record<string, { total: number; linked: number; noParent?: number }>;
 }
 
 const MODULE_LABEL: Record<string, string> = { Calls: 'Calls', Events: 'Meetings', Tasks: 'Tasks', Notes: 'Notes', Deals: 'Zoho deals' };
@@ -131,7 +131,7 @@ export default function ZohoSyncPanel({ canAct, onImported }: { canAct: boolean;
       {history.length > 0 && (
         <Stack direction="row" gap={0.75} flexWrap="wrap" mt={1}>
           {history.map(([m, v]) => (
-            <Chip key={m} size="small" variant="outlined" label={`${MODULE_LABEL[m] ?? m} ${n(v.total)} · ${n(v.linked)} on a customer`} />
+            <Chip key={m} size="small" variant="outlined" label={`${MODULE_LABEL[m] ?? m} ${n(v.total)} · ${n(v.linked)} on a customer${v.noParent ? ` · ${n(v.noParent)} with no parent in Zoho` : ""}`} />
           ))}
         </Stack>
       )}
