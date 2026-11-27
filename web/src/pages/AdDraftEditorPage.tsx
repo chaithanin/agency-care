@@ -11,6 +11,8 @@ import { toast } from '../components/toast';
 import Attachments from '../components/Attachments';
 import MarketingApprovalPanel, { ChainView, PlanChip } from '../components/MarketingApprovalPanel';
 import { formatDateTime } from '../utils/format';
+import { useAuth } from '../auth/AuthContext';
+import { can } from '../auth/roleAccess';
 
 /**
  * Marketing Center → one ad draft (2026-11-27, Meta Ads Management Center phase 3).
@@ -35,6 +37,11 @@ interface Draft extends ChainView {
   id: string; name: string; accountId: string; spec: Spec; version: number; createdBy: string; updatedAt: string;
   metaCampaignId: string | null; problems: string[];
   budgetCheck: { month: string; ceiling: number | null; budgets: { budget: string; period: string; approved: number | null; spent: number | null; left: number | null; fits: boolean | null }[] };
+}
+interface Writes {
+  writesDisabled: boolean; metaStatus: string | null; metaBudget: number | null;
+  atMeta: { status: string | null; effectiveStatus: string | null; syncedAt: string } | null;
+  rows: { step: string; status: string; metaId: string | null; error: string | null; by: string; at: string }[];
 }
 interface Options { adAccounts: { id: string; name: string }[]; pages: { id: string; name: string }[]; instagram: { id: string; name: string; parentId: string | null }[] }
 
@@ -65,6 +72,10 @@ export default function AdDraftEditorPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const { user } = useAuth();
+  const publisher = can(user, ['manager', 'super_admin']);
+  const [writes, setWrites] = useState<Writes | null>(null);
+  const [newBudget, setNewBudget] = useState('');
 
   const load = useCallback(() => {
     if (isNew) return;
@@ -81,8 +92,13 @@ export default function AdDraftEditorPage() {
     if (isNew) return;
     api.get<{ id: string; name: string; contentType?: string | null }[]>(`/attachments/ad_draft/${id}`).then((r) => setFiles(r.data ?? [])).catch(() => setFiles([]));
   }, [id, isNew]);
+  const loadWrites = useCallback(() => {
+    if (isNew) return;
+    api.get<Writes>(`/marketing-center/drafts/${id}/writes`).then((r) => setWrites(r.data)).catch(() => setWrites(null));
+  }, [id, isNew]);
   useEffect(load, [load]);
   useEffect(loadFiles, [loadFiles]);
+  useEffect(() => { if (draft && ['approved', 'published'].includes(draft.state)) loadWrites(); }, [draft, loadWrites]);
   useEffect(() => {
     api.get<Options>('/marketing-center/drafts/options').then((r) => {
       setOpts(r.data);
@@ -129,9 +145,10 @@ export default function AdDraftEditorPage() {
       }
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
-  const post = async (path: string, done: string) => {
+  const post = async (path: string, done: string, body?: unknown) => {
     setBusy(true);
-    try { await api.post(`/marketing-center/drafts/${id}/${path}`); toast.success(done); load(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+    try { await api.post(`/marketing-center/drafts/${id}/${path}`, body); toast.success(done); load(); loadWrites(); }
+    catch (e) { toast.error(errMsg(e)); loadWrites(); } finally { setBusy(false); }
   };
 
   if (error) return <LoadError what="the draft" error={error} onRetry={load} />;
@@ -162,7 +179,7 @@ export default function AdDraftEditorPage() {
       {draft && ['pending', 'approved'].includes(draft.state) && editable && (
         <Alert severity="warning" sx={{ mb: 2 }}>Saving a change takes this back to draft. It then needs step 1 and step 2 again.</Alert>
       )}
-      {draft?.state === 'approved' && <Alert severity="success" sx={{ mb: 2 }}>Approved. Publishing to Meta comes in phase 4; every ad will be created paused.</Alert>}
+      {draft?.state === 'approved' && <Alert severity="success" sx={{ mb: 2 }}>Approved. A manager publishes it to Meta; everything is created paused, and turning it on is a separate step.</Alert>}
 
       <Grid container spacing={2}>
         <Grid item xs={12} md={8} sx={{ minWidth: 0 }}>
@@ -291,6 +308,50 @@ export default function AdDraftEditorPage() {
                   {b.fits === false ? ' — this draft does not fit.' : ''}
                 </Alert>
               ))}
+            </Paper>
+          )}
+          {draft && ['approved', 'published'].includes(draft.state) && (
+            <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+              <Typography variant="subtitle2" fontWeight={700} mb={1}>At Meta</Typography>
+              {writes?.writesDisabled && <Alert severity="warning" sx={{ mb: 1 }}>Writing to Meta is switched off on the server.</Alert>}
+              {draft.state === 'approved' && (
+                publisher
+                  ? <Button variant="contained" fullWidth disabled={busy || dirty || writes?.writesDisabled} onClick={() => post('publish', 'Published to Meta — paused')}>Publish to Meta (paused)</Button>
+                  : <Typography variant="body2" color="text.secondary">A manager publishes it.</Typography>
+              )}
+              {draft.state === 'published' && writes && (
+                <Stack gap={1}>
+                  <Typography variant="body2">
+                    Set here: <b>{writes.metaStatus === 'ACTIVE' ? 'On' : 'Paused'}</b>
+                    {writes.atMeta ? ` · Meta says ${(writes.atMeta.effectiveStatus ?? writes.atMeta.status ?? '').toLowerCase().replace(/_/g, ' ')} (synced ${formatDateTime(writes.atMeta.syncedAt)})` : ' · not in the ads sync yet'}
+                  </Typography>
+                  <Typography variant="body2">Ad set budget at Meta: {baht(writes.metaBudget)}{draft.spec.adset.dailyBudgetSatang ? ' a day' : ' in total'}</Typography>
+                  {publisher && (
+                    <>
+                      <Stack direction="row" gap={1}>
+                        {writes.metaStatus === 'ACTIVE'
+                          ? <Button variant="outlined" color="warning" disabled={busy} onClick={() => post('pause', 'Paused')}>Pause</Button>
+                          : <Button variant="contained" color="success" disabled={busy || writes.writesDisabled} onClick={() => post('activate', 'Turned on')}>Turn on</Button>}
+                      </Stack>
+                      <Stack direction="row" gap={1} alignItems="center">
+                        <TextField size="small" label="New budget (THB)" value={newBudget} onChange={(e) => setNewBudget(e.target.value)} inputProps={{ inputMode: 'decimal' }} />
+                        <Button disabled={busy || !newBudget.trim() || writes.writesDisabled} onClick={() => post('budget', 'Budget changed', { amount: newBudget }).then(() => setNewBudget(''))}>Change</Button>
+                      </Stack>
+                      <Typography variant="caption" color="text.secondary">Turning on needs room in an approved budget for the month. The budget can go down any time, and up only to the approved {baht((draft.spec.adset.dailyBudgetSatang ?? draft.spec.adset.lifetimeBudgetSatang ?? 0) / 100)}.</Typography>
+                    </>
+                  )}
+                </Stack>
+              )}
+              {!!writes?.rows.length && (
+                <Box mt={1.5}>
+                  <Typography variant="caption" fontWeight={700} display="block" mb={0.5}>Sent to Meta</Typography>
+                  {writes.rows.slice(0, 12).map((w, i) => (
+                    <Typography key={i} variant="caption" display="block" color={w.status === 'failed' ? 'error' : 'text.secondary'}>
+                      {formatDateTime(w.at)} · {w.step} · {w.status}{w.metaId && w.metaId !== 'ok' ? ` · ${w.metaId}` : ''} · {w.by}{w.error ? ` — ${w.error}` : ''}
+                    </Typography>
+                  ))}
+                </Box>
+              )}
             </Paper>
           )}
           {draft && (

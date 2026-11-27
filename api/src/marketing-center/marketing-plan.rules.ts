@@ -232,6 +232,11 @@ export function draftProblems(spec: DraftSpec, now = Date.now()): string[] {
   if (!Number.isNaN(end) && end <= now) p.push('The end date has already passed');
   if (!spec.adset.countries.length) p.push('Choose at least one country');
   if (spec.adset.ageMin > spec.adset.ageMax) p.push('The minimum age is above the maximum age');
+  if (spec.campaign.specialAdCategories.includes('HOUSING')) {
+    // Meta's housing rules: no age or gender targeting
+    if (spec.adset.ageMin !== 18 || spec.adset.ageMax !== 65) p.push('A housing ad cannot target by age: use 18 to 65');
+    if (spec.adset.genders.length) p.push('A housing ad cannot target by gender');
+  }
   if (!spec.ads.length) p.push('Add at least one ad');
   spec.ads.forEach((ad, i) => {
     const n = `Ad ${i + 1}`;

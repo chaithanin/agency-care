@@ -5970,6 +5970,13 @@ model AdDraft {
   approvedAt     DateTime? @map("approved_at")
   metaCampaignId String?   @map("meta_campaign_id") // null until phase 4 publishes it
   publishedAt    DateTime? @map("published_at")
+  // phase 4 (2026-11-27): what was created at Meta, and what we last set it to
+  metaAdsetId      String?   @map("meta_adset_id")
+  metaAdIds        String[]  @default([]) @map("meta_ad_ids")
+  metaStatus       String?   @map("meta_status") // PAUSED | ACTIVE - what Agency Care last set
+  metaBudgetSatang BigInt?   @map("meta_budget_satang") // the ad set budget at Meta now
+  publishedById    String?   @map("published_by_id")
+  activatedAt      DateTime? @map("activated_at")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
@@ -5991,4 +5998,23 @@ model MarketingApproval {
   @@unique([subjectKind, subjectId, version, step])
   @@index([subjectKind, subjectId])
   @@map("marketing_approvals")
+}
+
+/// Every write Agency Care makes to Meta (2026-11-27, phase 4). The key makes a retry resume.
+model MetaWriteLog {
+  id          String    @id @default(cuid())
+  key         String    @unique
+  draftId     String?   @map("draft_id")
+  step        String // image | campaign | adset | creative | ad | status | budget
+  path        String
+  request     Json
+  status      String    @default("pending") // pending | done | failed
+  metaId      String?   @map("meta_id")
+  error       String?
+  createdById String    @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([draftId])
+  @@map("meta_write_log")
 }
