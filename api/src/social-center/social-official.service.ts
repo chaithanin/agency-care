@@ -1,4 +1,5 @@
-import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { createHmac } from 'crypto';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -16,6 +17,8 @@ import {
 
 const BY_META = 'system:meta';
 const REEL_WAIT_MS = 15 * 60_000;
+/** How long a run holds a task while sending it: longer than the slowest set of Meta calls. */
+const CLAIM_MS = 10 * 60_000;
 /** Raised when a reel's container is still being processed: not a failure, come back in a minute. */
 class NotYet extends Error {}
 
@@ -38,7 +41,17 @@ export class SocialOfficialService {
     private readonly pub: MetaPublishService,
   ) {}
 
-  private get secret() { return process.env.INTEGRATION_TOKEN_KEY || process.env.JWT_ACCESS_SECRET || ''; }
+  /**
+   * The key that signs media links: its own secret when set, else one DERIVED from the integration key, so
+   * the encryption key itself is never the HMAC key. Never the JWT secret. Empty (links refused) when
+   * neither is long enough (security review, 2026-11-27).
+   */
+  private get secret() {
+    const own = process.env.SOCIAL_MEDIA_LINK_SECRET ?? '';
+    if (own.length >= 32) return own;
+    const base = process.env.INTEGRATION_TOKEN_KEY ?? '';
+    return base.length >= 16 ? createHmac('sha256', base).update('agency-care/social-media-links/v1').digest('hex') : '';
+  }
   private get base() { return (process.env.APP_URL || 'https://agency.chaithanin.com').replace(/\/$/, ''); }
 
   /** A one-hour link Meta's servers can fetch a file from. */
@@ -108,8 +121,10 @@ export class SocialOfficialService {
     const due = await this.prisma.socialPublishingTask.findMany({
       where: {
         mode: 'official', status: 'queued',
+        // the account must still be a live Meta account (security review): switching it off stops its queue
+        account: { connectionType: 'meta', status: 'active', deletedAt: null },
         OR: [{ intendedAt: null }, { intendedAt: { lte: new Date(now) } }],
-        AND: [{ OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: new Date(now) } }] }],
+        AND: [{ OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: new Date(now) } }] }, { OR: [{ claimedUntil: null }, { claimedUntil: { lt: new Date(now) } }] }],
       },
       orderBy: [{ intendedAt: 'asc' }, { createdAt: 'asc' }], take: 10,
       include: { account: true, batch: { select: { createdById: true } } },
@@ -126,6 +141,12 @@ export class SocialOfficialService {
   }
 
   private async publishOne(t: any, now: number): Promise<boolean> {
+    // claim it first: an overlapping run (a slow minute, or the canary) skips a task another run is sending
+    const claimed = await this.prisma.socialPublishingTask.updateMany({
+      where: { id: t.id, status: 'queued', OR: [{ claimedUntil: null }, { claimedUntil: { lt: new Date(now) } }] },
+      data: { claimedUntil: new Date(now + CLAIM_MS) },
+    });
+    if (!claimed.count) return false;
     const media = (t.media ?? []) as MediaRef[];
     const ctx = { draftId: null, userId: t.batch.createdById as string };
     const k = (step: string) => `social-task:${t.id}:${step}`;
@@ -189,8 +210,13 @@ export class SocialOfficialService {
 
       const done = await this.prisma.socialPublishingTask.updateMany({
         where: { id: t.id, status: 'queued' },
-        data: { status: 'published', externalId: postId, externalUrl: permalink, confirmedAt: new Date(now), error: null, nextAttemptAt: null },
+        data: { status: 'published', externalId: postId, externalUrl: permalink, confirmedAt: new Date(now), error: null, nextAttemptAt: null, claimedUntil: null },
       });
+      if (!done.count) {
+        // cancelled while Meta was posting it: the post IS live, so it is recorded on the task, not lost
+        await this.prisma.socialPublishingTask.update({ where: { id: t.id }, data: { externalId: postId, externalUrl: permalink, claimedUntil: null } });
+        await this.prisma.socialTaskEvent.create({ data: { taskId: t.id, fromStatus: t.status, toStatus: 'cancelled', byId: BY_META, note: `Meta published it after it was cancelled: ${permalink ?? postId}` } });
+      }
       if (done.count) {
         await this.prisma.socialTaskEvent.create({ data: { taskId: t.id, fromStatus: 'queued', toStatus: 'published', byId: BY_META, note: permalink ?? postId } });
         await this.prisma.socialAccount.update({ where: { id: t.accountId }, data: { lastConfirmedAt: new Date(now) } });
@@ -199,15 +225,22 @@ export class SocialOfficialService {
       return !!done.count;
     } catch (e) {
       if (e instanceof NotYet) {
-        await this.prisma.socialPublishingTask.update({ where: { id: t.id }, data: { nextAttemptAt: new Date(now + 60_000), startedAt: t.startedAt ?? new Date(now) } });
+        await this.prisma.socialPublishingTask.update({ where: { id: t.id }, data: { nextAttemptAt: new Date(now + 60_000), startedAt: t.startedAt ?? new Date(now), claimedUntil: null } });
         return false;
       }
+      if (e instanceof ConflictException) {
+        // another run is sending this step right now: not a failure, not an attempt
+        await this.prisma.socialPublishingTask.update({ where: { id: t.id }, data: { claimedUntil: null, nextAttemptAt: new Date(now + 60_000) } });
+        return false;
+      }
+      // No answer from Meta: it may have posted. A second try could post twice, so a person checks first.
+      const noAnswer = e instanceof ServiceUnavailableException && /No answer from Meta/.test((e as Error).message);
       const attempts = (t.attempts ?? 0) + 1;
-      const final = (e as { final?: boolean }).final || attempts >= MAX_OFFICIAL_ATTEMPTS;
-      const message = (e as Error).message.slice(0, 1000);
+      const final = (e as { final?: boolean }).final || noAnswer || attempts >= MAX_OFFICIAL_ATTEMPTS;
+      const message = (noAnswer ? `Meta did not answer, so it may have been posted. Check the Page or account before retrying. (${(e as Error).message})` : (e as Error).message).slice(0, 1000);
       await this.prisma.socialPublishingTask.updateMany({
         where: { id: t.id, status: 'queued' },
-        data: final ? { status: 'failed', attempts, error: message, nextAttemptAt: null } : { attempts, error: `${message} (attempt ${attempts} of ${MAX_OFFICIAL_ATTEMPTS})`, nextAttemptAt: new Date(now + retryAfterMs(attempts)) },
+        data: final ? { status: 'failed', attempts, error: message, nextAttemptAt: null, claimedUntil: null } : { attempts, error: `${message} (attempt ${attempts} of ${MAX_OFFICIAL_ATTEMPTS})`, nextAttemptAt: new Date(now + retryAfterMs(attempts)), claimedUntil: null },
       });
       if (final) await this.prisma.socialTaskEvent.create({ data: { taskId: t.id, fromStatus: 'queued', toStatus: 'failed', byId: BY_META, note: message } });
       this.logger.warn(`official task ${t.id}: ${message}`);

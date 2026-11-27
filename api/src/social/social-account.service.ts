@@ -137,6 +137,7 @@ export class SocialAccountService {
   }
 
   async testConnection(id: string) {
+    await this.assertOwnConnection(id);
     const built = await this.buildAuth(id);
     if (!built) throw new NotFoundException('Account not found or not connected.');
     const ok = await this.providers.get(built.platform).validateConnection(built.auth).catch(() => false);
@@ -146,13 +147,20 @@ export class SocialAccountService {
   }
 
   async disconnect(id: string, userId?: string) {
-    const a = await this.prisma.socialAccount.findUnique({ where: { id }, select: { id: true, platform: true } });
-    if (!a) throw new NotFoundException('Account not found.');
+    const a = await this.prisma.socialAccount.findUnique({ where: { id }, select: { id: true, platform: true, connectionType: true } });
+    // Social Center accounts (manual or Meta) are never disconnected from here (security review, 2026-11-27):
+    // any Marketing user could otherwise switch off an account they are not assigned to.
+    if (!a || a.connectionType !== 'oauth') throw new NotFoundException('Account not found.');
     // Clear tokens; keep the row for history but mark disconnected.
     await this.prisma.socialAccount.update({ where: { id }, data: { status: 'disconnected', tokenCipher: null, refreshCipher: null } });
     this.audit.log(userId, 'delete', 'social_account', id, { platform: a.platform }).catch?.(() => {});
     this.realtime.emitChange('social', { id });
     return { ok: true };
+  }
+
+  private async assertOwnConnection(id: string) {
+    const a = await this.prisma.socialAccount.findUnique({ where: { id }, select: { connectionType: true } });
+    if (!a || a.connectionType !== 'oauth') throw new NotFoundException('Account not found or not connected.');
   }
 
   /** Dev/QA helper: seed a mock connected account without a browser round-trip. */

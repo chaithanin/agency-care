@@ -35,10 +35,21 @@ describe('SocialAccountService — token safety', () => {
 
   it('disconnect clears the stored tokens', async () => {
     const update = jest.fn().mockResolvedValue({});
-    const prisma = { socialAccount: { findUnique: jest.fn().mockResolvedValue({ id: 'a1', platform: 'facebook' }), update } } as any;
+    const prisma = { socialAccount: { findUnique: jest.fn().mockResolvedValue({ id: 'a1', platform: 'facebook', connectionType: 'oauth' }), update } } as any;
     const svc = new SocialAccountService(prisma, providers(), audit(), realtime());
     await svc.disconnect('a1', 'u1');
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'disconnected', tokenCipher: null, refreshCipher: null }) }));
+  });
+
+  it('never disconnects or tests a Social Center account (security review, 2026-11-27)', async () => {
+    for (const connectionType of ['manual', 'meta']) {
+      const update = jest.fn();
+      const prisma = { socialAccount: { findUnique: jest.fn().mockResolvedValue({ id: 'a1', platform: 'facebook', connectionType }), update } } as any;
+      const svc = new SocialAccountService(prisma, providers(), audit(), realtime());
+      await expect(svc.disconnect('a1', 'u1')).rejects.toThrow(/not found/);
+      await expect(svc.testConnection('a1')).rejects.toThrow(/not found/);
+      expect(update).not.toHaveBeenCalled();
+    }
   });
 });
 

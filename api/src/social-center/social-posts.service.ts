@@ -11,6 +11,8 @@ import { mediaProblem, mediaUrl, sniffMedia } from '../social/social-media.rules
 import { MediaRef, PostContent, PostPlatform, Variant, campaignDatesProblem, cleanPostInput, normHashtags, postProblems, resolveFor } from './social-post.rules';
 
 const KIND = 'social_post';
+/** Security review, 2026-11-27: the writer of a post is not only its creator - anyone who edited this version is one. */
+const editedBy = (me: RequestUser, editorIds: string[] | null | undefined) => ((editorIds ?? []).includes(me.id) ? 'You wrote or edited this version, so someone else approves it' : null);
 const NEEDED = 'marketing_approval_needed';
 const DECIDED = 'marketing_approval_decided';
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -51,10 +53,10 @@ export class SocialPostsService {
     return new Map((await this.prisma.user.findMany({ where: { id: { in: u } }, select: { id: true, name: true } })).map((x) => [x.id, x.name]));
   }
 
-  private chain(me: RequestUser, state: string, version: number, createdById: string, all: (Decision & { note: string | null; createdAt: Date })[], names: Map<string, string>) {
+  private chain(me: RequestUser, state: string, version: number, createdById: string, all: (Decision & { note: string | null; createdAt: Date })[], names: Map<string, string>, editorIds: string[] = []) {
     const cur = currentDecisions(all, version);
     const step = state === 'pending' ? nextStep(cur) : null;
-    const why = step ? whyNotDecider(me, step, createdById, cur) : 'Nothing is waiting for a decision';
+    const why = step ? whyNotDecider(me, step, createdById, cur) ?? editedBy(me, editorIds) : 'Nothing is waiting for a decision';
     return {
       state, waitingStep: step, canDecide: !!step && !why, cannotDecideBecause: step ? why : null,
       history: all.map((d) => ({ version: d.version, step: d.step, decision: d.decision, note: d.note, at: d.createdAt, by: names.get(d.deciderId) ?? 'Unknown', current: d.version === version })),
@@ -76,7 +78,7 @@ export class SocialPostsService {
         id: r.id, title: r.title, excerpt: r.body.slice(0, 140), platforms: r.platforms, media: (r.media as unknown as MediaRef[]).length,
         campaign: camps.find((c) => c.id === r.campaignId) ?? null, project: r.project, version: r.version,
         createdBy: names.get(r.createdById ?? '') ?? 'Unknown', updatedAt: r.updatedAt,
-        ...this.chain(me, r.approvalState, r.version, r.createdById ?? '', decisions.filter((d) => d.subjectId === r.id), names),
+        ...this.chain(me, r.approvalState, r.version, r.createdById ?? '', decisions.filter((d) => d.subjectId === r.id), names, r.editorIds),
       })),
     };
   }
@@ -96,7 +98,7 @@ export class SocialPostsService {
       variants: variants.map((v) => ({ ...v, accountName: accs.find((a) => a.id === v.accountId)?.accountName ?? null })),
       preview: content.platforms.map((pl) => ({ platform: pl, ...resolveFor(content, variants, pl) })),
       problems: postProblems(content, variants),
-      ...this.chain(me, p.approvalState, p.version, p.createdById ?? '', decisions, names),
+      ...this.chain(me, p.approvalState, p.version, p.createdById ?? '', decisions, names, p.editorIds),
     };
   }
 
@@ -128,7 +130,7 @@ export class SocialPostsService {
     await this.assertCampaign(c.campaignId);
     const p = await this.prisma.socialPost.create({
       data: {
-        mode: 'guided', status: 'draft', approvalState: 'draft', version: 1, createdById: me.id,
+        mode: 'guided', status: 'draft', approvalState: 'draft', version: 1, createdById: me.id, editorIds: [me.id],
         title: c.title ?? null, body: c.body ?? '', hashtags: c.hashtags ?? null, platforms: c.platforms ?? ['facebook', 'instagram'],
         media: (c.media ?? []) as never, campaignId: c.campaignId ?? null, project: c.project ?? null,
       }, select: { id: true },
@@ -145,7 +147,8 @@ export class SocialPostsService {
     const c = cleanPostInput(body);
     await this.assertMedia(c.media);
     await this.assertCampaign(c.campaignId);
-    const data: Record<string, unknown> = { approvalState: next.state, version: next.version };
+    // a new version starts its own list of editors; edits within a draft add to it
+    const data: Record<string, unknown> = { approvalState: next.state, version: next.version, editorIds: next.version !== p.version ? [me.id] : [...new Set([...(p.editorIds ?? []), me.id])] };
     if (next.state === 'draft') { data.submittedAt = null; data.approvedAt = null; }
     for (const k of ['title', 'body', 'hashtags', 'platforms', 'campaignId', 'project'] as const) if (c[k] !== undefined) data[k] = c[k];
     if (c.media !== undefined) data.media = c.media;
@@ -162,7 +165,7 @@ export class SocialPostsService {
     const p = await this.load(id);
     const copy = await this.prisma.socialPost.create({
       data: {
-        mode: 'guided', status: 'draft', approvalState: 'draft', version: 1, createdById: me.id,
+        mode: 'guided', status: 'draft', approvalState: 'draft', version: 1, createdById: me.id, editorIds: [me.id, ...(p.editorIds ?? [])].filter((x, i, a) => a.indexOf(x) === i),
         title: p.title ? `${p.title} (copy)`.slice(0, 200) : null, body: p.body, hashtags: p.hashtags, platforms: p.platforms,
         media: p.media as never, campaignId: p.campaignId, project: p.project,
       }, select: { id: true },
@@ -209,7 +212,7 @@ export class SocialPostsService {
     const cur = currentDecisions(all, p.version);
     const step = nextStep(cur);
     if (!step) throw new BadRequestException('Nothing is waiting for a decision');
-    const why = whyNotDecider(me, step, p.createdById ?? '', cur);
+    const why = whyNotDecider(me, step, p.createdById ?? '', cur) ?? editedBy(me, p.editorIds);
     if (why) throw new ForbiddenException(why);
     const state = afterDecision(step, decision);
     try {
@@ -245,7 +248,7 @@ export class SocialPostsService {
       const cur = currentDecisions(all.filter((d) => d.subjectId === p.id), p.version);
       const step = nextStep(cur);
       if (!step) return [];
-      const why = whyNotDecider(me, step, p.createdById ?? '', cur);
+      const why = whyNotDecider(me, step, p.createdById ?? '', cur) ?? editedBy(me, p.editorIds);
       return [{ id: p.id, title: p.title, excerpt: p.body.slice(0, 140), platforms: p.platforms, step, mine: !why, cannotDecideBecause: why, by: names.get(p.createdById ?? '') ?? 'Unknown', submittedAt: p.submittedAt }];
     });
     const recent = await this.prisma.marketingApproval.findMany({ where: { subjectKind: KIND }, orderBy: { createdAt: 'desc' }, take: 30 });
@@ -296,7 +299,8 @@ export class SocialPostsService {
       ...(t.instagramBody ? [{ platform: 'instagram', accountId: '', body: t.instagramBody, hashtags: null }] : []),
     ];
     const out = await this.create(me, { title: t.name, body: t.body, hashtags: t.hashtags, media: t.media, variants, platforms: ['facebook', 'instagram'] });
-    await this.prisma.socialPost.update({ where: { id: out.id }, data: { templateId } });
+    // the template's author wrote this text too, so they do not approve it either
+    await this.prisma.socialPost.update({ where: { id: out.id }, data: { templateId, editorIds: [...new Set([me.id, t.createdById])] } });
     return out;
   }
 
