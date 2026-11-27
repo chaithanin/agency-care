@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Query }
 import { CurrentUser, Roles } from '../auth/guards';
 import type { RequestUser } from '../common/current-user.decorator';
 import { MarketingPlanService } from './marketing-plan.service';
+import { MetaPublishService } from './meta-publish.service';
 
 const PLANNERS = ['admin', 'super_admin', 'manager', 'marketing'] as const;
 type Kind = 'budget' | 'ad_draft';
@@ -18,7 +19,7 @@ const kindOf = (k: string): Kind => {
  */
 @Controller('marketing-center')
 export class MarketingPlanController {
-  constructor(private readonly svc: MarketingPlanService) {}
+  constructor(private readonly svc: MarketingPlanService, private readonly pub: MetaPublishService) {}
 
   @Roles(...PLANNERS)
   @Get('budgets')
@@ -59,6 +60,27 @@ export class MarketingPlanController {
   @Roles(...PLANNERS)
   @Get('approvals/waiting')
   waiting(@CurrentUser() me: RequestUser) { return this.svc.waiting(me); }
+
+  // ── phase 4 (2026-11-27): publishing. Who may is the service's rule (a manager), checked there. ──
+  @Roles(...PLANNERS)
+  @Get('drafts/:id/writes')
+  writes(@Param('id') id: string) { return this.pub.writes(id); }
+
+  @Roles('manager', 'super_admin')
+  @Post('drafts/:id/publish')
+  publish(@CurrentUser() me: RequestUser, @Param('id') id: string) { return this.pub.publish(me, id); }
+
+  @Roles('manager', 'super_admin')
+  @Post('drafts/:id/activate')
+  activate(@CurrentUser() me: RequestUser, @Param('id') id: string) { return this.pub.activate(me, id); }
+
+  @Roles('manager', 'super_admin')
+  @Post('drafts/:id/pause')
+  pause(@CurrentUser() me: RequestUser, @Param('id') id: string) { return this.pub.pause(me, id); }
+
+  @Roles('manager', 'super_admin')
+  @Post('drafts/:id/budget')
+  budget(@CurrentUser() me: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) { return this.pub.changeBudget(me, id, body); }
 
   @Roles(...PLANNERS)
   @Post(':kind/:id/submit')

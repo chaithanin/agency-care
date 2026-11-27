@@ -458,6 +458,29 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // one decision per step per version: two people clicking at once cannot both approve step 1
     await run('CREATE UNIQUE INDEX IF NOT EXISTS "marketing_approvals_subject_kind_subject_id_version_step_key" ON "marketing_approvals"("subject_kind", "subject_id", "version", "step")', 'marketing_approvals unique');
     await run('CREATE INDEX IF NOT EXISTS "marketing_approvals_subject_kind_subject_id_idx" ON "marketing_approvals"("subject_kind", "subject_id")', 'marketing_approvals index');
+    // phase 4 (2026-11-27): what publishing created at Meta, and the log of every write to Meta
+    for (const col of [
+      '"meta_adset_id" TEXT', `"meta_ad_ids" TEXT[] NOT NULL DEFAULT '{}'`, '"meta_status" TEXT', '"meta_budget_satang" BIGINT',
+      '"published_by_id" TEXT', '"activated_at" TIMESTAMPTZ',
+    ]) await run(`ALTER TABLE "ad_drafts" ADD COLUMN IF NOT EXISTS ${col}`, 'ad_drafts columns');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "meta_write_log" (
+         "id" TEXT PRIMARY KEY,
+         "key" TEXT NOT NULL,
+         "draft_id" TEXT,
+         "step" TEXT NOT NULL,
+         "path" TEXT NOT NULL,
+         "request" JSONB NOT NULL,
+         "status" TEXT NOT NULL DEFAULT 'pending' CHECK ("status" IN ('pending','done','failed')),
+         "meta_id" TEXT,
+         "error" TEXT,
+         "created_by_id" TEXT NOT NULL,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'meta_write_log table',
+    );
+    await run('CREATE UNIQUE INDEX IF NOT EXISTS "meta_write_log_key_key" ON "meta_write_log"("key")', 'meta_write_log unique');
+    await run('CREATE INDEX IF NOT EXISTS "meta_write_log_draft_id_idx" ON "meta_write_log"("draft_id")', 'meta_write_log index');
     this.logger.log('Marketing budgets, ad drafts and approvals tables ready');
   }
 

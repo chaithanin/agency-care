@@ -95,6 +95,7 @@ export class MetaConnectionService {
         missingRequired: perms!.missingRequired,
         missingPhase1: perms!.missingPhase1,
         missingPhase2: perms!.missingPhase2,
+        missingPhase4: perms!.missingPhase4,
         writePermissions: perms!.write,
         connectedAt: row.connectedAt,
         connectedBy: row.connectedById,
@@ -291,6 +292,12 @@ export class MetaConnectionService {
   async systemToken(): Promise<string | null> {
     const row = await this.row();
     return row && row.status !== 'disabled' ? this.tokenOf(row) : null;
+  }
+
+  /** The permissions the saved token had when it was last checked (Test or save). */
+  async grantedScopes(): Promise<string[]> {
+    const row = await this.row();
+    return row?.scopes ?? [];
   }
 
   /** One GET, with whichever token the caller holds (the system user's, or a Page's obtained by it). */

@@ -2,16 +2,18 @@ import { Module } from '@nestjs/common';
 import { PrismaModule } from '../prisma/prisma.module';
 import { NotificationModule } from '../notification/notification.module';
 import { MetaModule } from '../integrations/meta/meta.module';
+import { StorageModule } from '../storage/storage.module';
 import { MarketingCenterController } from './marketing-center.controller';
 import { MarketingCenterService } from './marketing-center.service';
 import { MarketingPlanController } from './marketing-plan.controller';
 import { MarketingPlanService } from './marketing-plan.service';
+import { MetaPublishService } from './meta-publish.service';
 
-/** Marketing Center: campaigns (phase 1, read only) and budgets, drafts, approvals (phase 3). */
+/** Marketing Center: campaigns (phase 1, read only), budgets, drafts, approvals (phase 3), publishing (phase 4). */
 @Module({
-  imports: [PrismaModule, NotificationModule, MetaModule],
+  imports: [PrismaModule, NotificationModule, MetaModule, StorageModule],
   controllers: [MarketingCenterController, MarketingPlanController],
-  providers: [MarketingCenterService, MarketingPlanService],
+  providers: [MarketingCenterService, MarketingPlanService, MetaPublishService],
   exports: [MarketingPlanService],
 })
 export class MarketingCenterModule {}

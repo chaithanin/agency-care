@@ -209,7 +209,7 @@ export class MarketingPlanService {
   }
 
   /** The budget check shown on a draft: what it could spend in a month against what is approved. */
-  private async budgetCheck(accountId: string, spec: ReturnType<typeof cleanSpec>) {
+  async budgetCheck(accountId: string, spec: ReturnType<typeof cleanSpec>) {
     const start = spec.adset.startTime ? bangkokDay(0, Date.parse(spec.adset.startTime)) : bangkokDay(0);
     const month = start.slice(0, 7);
     const mp = periodOf(month)!;

@@ -35,6 +35,9 @@ export const PHASE2_PERMISSIONS = [
   'whatsapp_business_management', 'whatsapp_business_messaging',
 ] as const;
 
+/** Phase 4 (2026-11-27): create campaigns at Meta, always paused. */
+export const PHASE4_PERMISSIONS = ['ads_management'] as const;
+
 export const REQUIRED_PERMISSIONS = ['ads_read'] as const;
 
 /**
@@ -95,6 +98,7 @@ export function classifyPermissions(granted: readonly string[]) {
     missingRequired: REQUIRED_PERMISSIONS.filter((p) => !has.has(p)),
     missingPhase1: PHASE1_PERMISSIONS.filter((p) => !has.has(p)),
     missingPhase2: PHASE2_PERMISSIONS.filter((p) => !has.has(p)),
+    missingPhase4: PHASE4_PERMISSIONS.filter((p) => !has.has(p)),
     write: granted.filter((p) => WRITE_PERMISSIONS.has(p)),
   };
 }
