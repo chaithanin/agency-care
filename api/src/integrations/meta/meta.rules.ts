@@ -178,6 +178,20 @@ export function pagesFrom(rows: Record<string, unknown>[]): DiscoveredAsset[] {
 }
 
 /** `/{business}/owned_whatsapp_business_accounts` rows → WhatsApp Business Accounts. */
+/**
+ * The businesses to look for WhatsApp accounts in, once each: `/me/businesses` rows and the
+ * `business{id,name}` of each ad account (a system user's `/me/businesses` is empty — 27 Nov 2026).
+ */
+export function businessesFrom(rows: (Record<string, unknown> | null | undefined)[]): { id: string; name: string | null }[] {
+  const out = new Map<string, string | null>();
+  for (const r of rows) {
+    const id = str(r?.id);
+    if (!id || !/^\d+$/.test(id)) continue;
+    if (!out.has(id) || !out.get(id)) out.set(id, str(r?.name));
+  }
+  return [...out.entries()].map(([id, name]) => ({ id, name }));
+}
+
 export function whatsappAccountsFrom(rows: Record<string, unknown>[], business: { id: string; name: string | null }): DiscoveredAsset[] {
   return rows
     .map((r) => ({

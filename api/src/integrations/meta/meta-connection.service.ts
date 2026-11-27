@@ -6,7 +6,7 @@ import { parseAccounts } from '../../marketing-report/meta-ads.client';
 import {
   ASSET_KINDS, AssetKind, DiscoveredAsset, META_GRAPH_VERSION, adAccountsFrom, appSecretProof, classifyPermissions,
   cleanLabel, grantedPermissions, graphError, initialAdAccount, isTokenError, pagesFrom, tokenShapeError,
-  whatsappAccountsFrom, whatsappNumbersFrom, datasetsFrom,
+  businessesFrom, whatsappAccountsFrom, whatsappNumbersFrom, datasetsFrom,
 } from './meta.rules';
 
 const PROVIDER = 'meta';
@@ -209,24 +209,35 @@ export class MetaConnectionService {
     });
     if (pages.ok) found.push(...pagesFrom(pages.rows)); else warnings.push(`Pages: ${pages.error.message}`);
 
+    // WhatsApp Business Accounts hang off a business, not off the token. A SYSTEM user's
+    // `/me/businesses` comes back EMPTY (found 27 Nov 2026: Pook_GTG could reach the "Global Top
+    // Group" account, owned by GTG marketing 2021, and discovery found none and said nothing). So the
+    // businesses are also taken from the ad accounts just read, and both the accounts a business owns
+    // and the ones shared with it (client) are read.
     const biz = await this.getAll('/me/businesses', token, { fields: 'id,name', limit: '100' });
-    if (biz.ok) {
-      for (const b of biz.rows) {
-        const id = String(b.id ?? '');
-        if (!/^\d+$/.test(id)) continue;
-        const wa = await this.getAll(`/${id}/owned_whatsapp_business_accounts`, token, { fields: 'id,name,currency', limit: '100' });
-        if (wa.ok) {
-          const accounts = whatsappAccountsFrom(wa.rows, { id, name: typeof b.name === 'string' ? b.name : null });
-          found.push(...accounts);
-          for (const acc of accounts) {
-            const nums = await this.getAll(`/${acc.metaId}/phone_numbers`, token, { fields: 'id,display_phone_number,verified_name,quality_rating', limit: '100' });
-            if (nums.ok) found.push(...whatsappNumbersFrom(nums.rows, { id: acc.metaId, businessName: acc.businessName }));
-            else warnings.push(`WhatsApp numbers (${acc.name}): ${nums.error.message}`);
-          }
-        } else warnings.push(`WhatsApp (${typeof b.name === 'string' ? b.name : id}): ${wa.error.message}`);
+    if (!biz.ok) warnings.push(`Businesses: ${biz.error.message}`);
+    const businesses = businessesFrom([...(biz.ok ? biz.rows : []), ...(acts.ok ? acts.rows.map((r) => r.business as Record<string, unknown>) : [])]);
+    let whatsappRead = businesses.length > 0;
+    if (!businesses.length) warnings.push('WhatsApp: Meta named no business for this token or its ad accounts, so no WhatsApp account could be looked up');
+    for (const b of businesses) {
+      for (const edge of ['owned_whatsapp_business_accounts', 'client_whatsapp_business_accounts']) {
+        const wa = await this.getAll(`/${b.id}/${edge}`, token, { fields: 'id,name,currency', limit: '100' });
+        if (!wa.ok) {
+          // a business that shares nothing with others may refuse the client edge; the owned one must work
+          if (edge === 'owned_whatsapp_business_accounts') { whatsappRead = false; warnings.push(`WhatsApp (${b.name ?? b.id}): ${wa.error.message}`); }
+          continue;
+        }
+        for (const acc of whatsappAccountsFrom(wa.rows, b)) {
+          if (found.some((f) => f.kind === 'whatsapp_business' && f.metaId === acc.metaId)) continue;
+          found.push(acc);
+          const nums = await this.getAll(`/${acc.metaId}/phone_numbers`, token, { fields: 'id,display_phone_number,verified_name,quality_rating', limit: '100' });
+          if (nums.ok) found.push(...whatsappNumbersFrom(nums.rows, { id: acc.metaId, businessName: acc.businessName }));
+          else { whatsappRead = false; warnings.push(`WhatsApp numbers (${acc.name}): ${nums.error.message}`); }
+        }
       }
-    } else {
-      warnings.push(`Businesses: ${biz.error.message}`);
+    }
+    if (whatsappRead && !found.some((f) => f.kind === 'whatsapp_business')) {
+      warnings.push(`WhatsApp: none found in ${businesses.map((b) => b.name ?? b.id).join(', ')} — assign the WhatsApp account to the system user in Business Settings`);
     }
 
     const configured = parseAccounts(process.env.META_AD_ACCOUNTS);
@@ -237,7 +248,7 @@ export class MetaConnectionService {
       ...(acts.ok ? ['ad_account' as const] : []),
       ...(datasetsRead ? ['dataset' as const] : []),
       ...(pages.ok ? ['page' as const, 'instagram' as const] : []),
-      ...(biz.ok ? ['whatsapp_business' as const, 'whatsapp_number' as const] : []),
+      ...(whatsappRead ? ['whatsapp_business' as const, 'whatsapp_number' as const] : []),
     ]);
     for (const a of found) {
       const existing = await this.prisma.metaAsset.findUnique({ where: { kind_metaId: { kind: a.kind, metaId: a.metaId } } });
