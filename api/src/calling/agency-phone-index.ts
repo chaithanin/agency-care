@@ -6,6 +6,7 @@ import {
   matchCallToAgency,
   otherPartyNumber,
   ourSideNumber,
+  phoneKey,
 } from './agency-phone-match.rules';
 
 /**
@@ -37,9 +38,9 @@ export async function loadAgencyPhoneIndex(
 export async function loadAgencyNumbers(
   db: PrismaService,
   ourExtra: readonly (string | null | undefined)[] = [],
-): Promise<{ numbers: AgencyNumber[]; formerStaff: { agencyId: string; raw: string | null }[]; ourNumbers: (string | null | undefined)[] }> {
+): Promise<{ numbers: AgencyNumber[]; formerStaff: { agencyId: string; raw: string | null }[]; ourNumbers: (string | null | undefined)[]; inactive: string[] }> {
   const [agencies, staff, deals, holdings, promotions, employees] = await Promise.all([
-    db.agency.findMany({ select: { id: true, phone: true, whatsapp: true } }),
+    db.agency.findMany({ select: { id: true, phone: true, whatsapp: true, status: true } }),
     db.agencyStaff.findMany({ where: { phone: { not: null } }, select: { agencyId: true, phone: true, isActive: true } }),
     db.booking.findMany({
       where: { agencyId: { not: null }, agentPhone: { not: null }, deletedAt: null },
@@ -67,6 +68,8 @@ export async function loadAgencyNumbers(
     numbers,
     formerStaff: staff.filter((s) => !s.isActive).map((s) => ({ agencyId: s.agencyId, raw: s.phone })),
     ourNumbers: [...employees.map((e) => e.phone), ...ourExtra],
+    // Only an explicit `inactive` closes an agency for the rule; a row that does not say stays open.
+    inactive: agencies.filter((a) => (a as { status?: string }).status === 'inactive').map((a) => a.id),
   };
 }
 
@@ -114,7 +117,7 @@ export async function linkUnlinkedCalls(
       continue;
     }
     // Why it stayed unlinked, for the log: a number on several agencies, or on none.
-    if (index.ownerCount(otherPartyNumber(r)) > 1) result.shared++;
+    if (index.contested.has(phoneKey(otherPartyNumber(r)) ?? '')) result.shared++;
     else result.unmatched++;
   }
 
@@ -137,6 +140,19 @@ export async function linkUnlinkedCalls(
 
 export const CALL_AGENCY_BACKFILL_KEY = 'call-agency-phone-link-v1';
 export const CALL_AGENCY_BACKFILL_TABLE = 'call_agency_backfill';
+
+/**
+ * Record links this system made, so they can be undone (the SQL is on runCallAgencyBackfill).
+ * The boot back-fill and the hourly job (calling.scheduler.ts) both write here; `linked_at` tells them apart.
+ */
+export async function recordCallLinks(db: PrismaService, agencyId: string, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  await db.$executeRawUnsafe(
+    `INSERT INTO "${CALL_AGENCY_BACKFILL_TABLE}" ("call_id", "agency_id")
+     SELECT unnest($1::text[]), $2 ON CONFLICT ("call_id") DO NOTHING`,
+    ids, agencyId,
+  );
+}
 
 /**
  * The one-time back-fill run at boot (prisma.service.ts): link the calls already in `call_history`
@@ -168,14 +184,7 @@ export async function runCallAgencyBackfill(
     const done = await db.$queryRawUnsafe<{ key: string }[]>(`SELECT "key" FROM "data_fixups" WHERE "key" = $1`, CALL_AGENCY_BACKFILL_KEY);
     if (done.length) { logger.log('Calls linked to agencies by phone number (linked earlier)'); return null; }
 
-    const r = await linkUnlinkedCalls(db, async (agencyId, ids) => {
-      if (!ids.length) return;
-      await db.$executeRawUnsafe(
-        `INSERT INTO "${CALL_AGENCY_BACKFILL_TABLE}" ("call_id", "agency_id")
-         SELECT unnest($1::text[]), $2 ON CONFLICT ("call_id") DO NOTHING`,
-        ids, agencyId,
-      );
-    });
+    const r = await linkUnlinkedCalls(db, (agencyId, ids) => recordCallLinks(db, agencyId, ids));
     const note = `linked ${r.linked} of ${r.scanned} unlinked call(s); ${r.shared} left unlinked because the number is on more than one agency; ${r.unmatched} on no agency`;
     await db.$executeRawUnsafe(
       `INSERT INTO "data_fixups" ("key", "note") VALUES ($1, $2) ON CONFLICT ("key") DO NOTHING`,

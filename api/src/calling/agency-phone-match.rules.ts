@@ -127,7 +127,12 @@ export interface AgencyNumber {
 export interface AgencyPhoneIndex {
   /** key -> every agency that has it. */
   readonly owners: ReadonlyMap<string, ReadonlySet<string>>;
-  /** The one agency with this number, or null when none or more than one has it. */
+  /**
+   * key -> its agencies, for a number the rule refuses to decide on: more than one agency has it
+   * and not exactly one of them is active. The Call Log's shared-numbers list is these.
+   */
+  readonly contested: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The one agency the number decides on (see buildAgencyPhoneIndex), or null. */
   match(raw: string | null | undefined): string | null;
   /** How many agencies have this number (0 when it is not a whole number). */
   ownerCount(raw: string | null | undefined): number;
@@ -141,12 +146,20 @@ export interface AgencyPhoneIndex {
  *                   number as a snapshot; the person no longer speaks for that agency, so it is not
  *                   the agency's number - unless the agency's own row lists it.
  *  - `ourNumbers`   numbers that are ours (employees, our devices). Never an agency's number.
+ *  - `inactive`     ids of agencies whose status is `inactive`.
+ *
+ * A number on ONE agency decides on it. A number on several decides on the one ACTIVE agency among
+ * them, if there is exactly one (owner, 2026-11-28): 44 of the 89 shared numbers were an active
+ * agency beside a closed copy of it - 40 of the closed ones made by one import on 21 Jul 2026 - and
+ * 79 calls were waiting on them. Two active agencies, or none, still decide on nobody.
  */
 export function buildAgencyPhoneIndex(input: {
   numbers: readonly AgencyNumber[];
   formerStaff?: readonly { agencyId: string; raw: string | null | undefined }[];
   ourNumbers?: readonly (string | null | undefined)[];
+  inactive?: Iterable<string>;
 }): AgencyPhoneIndex {
+  const closed = new Set(input.inactive ?? []);
   const ours = new Set((input.ourNumbers ?? []).flatMap((n) => phoneKeys(n)));
   const left = new Set((input.formerStaff ?? []).flatMap((s) => phoneKeys(s.raw).map((k) => `${s.agencyId} ${k}`)));
   const owners = new Map<string, Set<string>>();
@@ -160,13 +173,20 @@ export function buildAgencyPhoneIndex(input: {
       set.add(n.agencyId);
     }
   }
+  const decide = (set: ReadonlySet<string> | undefined): string | null => {
+    if (!set || !set.size) return null;
+    if (set.size === 1) return [...set][0];
+    const open = [...set].filter((id) => !closed.has(id));
+    return open.length === 1 ? open[0] : null;
+  };
+  const contested = new Map<string, Set<string>>();
+  for (const [k, set] of owners) if (set.size > 1 && !decide(set)) contested.set(k, set);
   return {
     owners,
+    contested,
     match(raw) {
       const k = phoneKey(raw);
-      if (!k) return null;
-      const set = owners.get(k);
-      return set && set.size === 1 ? [...set][0] : null;
+      return k ? decide(owners.get(k)) : null;
     },
     ownerCount(raw) {
       const k = phoneKey(raw);

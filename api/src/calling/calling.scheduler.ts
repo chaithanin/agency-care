@@ -3,6 +3,8 @@ import { Cron } from '@nestjs/schedule';
 import { CallingService } from './calling.service';
 import { SureMdmClient } from './suremdm.client';
 import { CatchCron } from '../common/catch-cron';
+import { PrismaService } from '../prisma/prisma.service';
+import { linkUnlinkedCalls, recordCallLinks } from './agency-phone-index';
 
 /**
  * Scheduled SureMDM call-log pull.
@@ -14,7 +16,7 @@ import { CatchCron } from '../common/catch-cron';
 export class CallingScheduler {
   private readonly logger = new Logger('CallingScheduler');
 
-  constructor(private readonly svc: CallingService, private readonly sure: SureMdmClient) {}
+  constructor(private readonly svc: CallingService, private readonly sure: SureMdmClient, private readonly prisma: PrismaService) {}
 
   @Cron('0 0 8-16 * * *', { name: 'suremdm-hourly-sync', timeZone: 'Asia/Bangkok' })
   @CatchCron()
@@ -43,6 +45,19 @@ export class CallingScheduler {
       );
     } catch (e) {
       this.logger.warn(`SureMDM scheduled sync failed: ${String(e).slice(0, 200)}`);
+    }
+    /**
+     * Then every call still without an agency, by the rule as it is NOW (2026-11-28). The sync only
+     * re-reads what SureMDM returns, so a call from before a rule change - or from before an agency
+     * got its number - stayed unlinked for good. Only `agency_id IS NULL` rows are written, and each
+     * link is recorded in call_agency_backfill so it can be undone. Inside the leased job, so a
+     * canary booting against the production database writes nothing.
+     */
+    try {
+      const r = await linkUnlinkedCalls(this.prisma, (agencyId, ids) => recordCallLinks(this.prisma, agencyId, ids));
+      if (r.linked) this.logger.log(`Calls linked to agencies after the sync: ${r.linked} of ${r.scanned} unlinked; ${r.shared} on a contested number`);
+    } catch (e) {
+      this.logger.warn(`linking unlinked calls failed: ${String(e).slice(0, 200)}`);
     }
   }
 }
