@@ -67,7 +67,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
     <div class="meta-row">
       <span><b>Product:</b> Agency Care</span>
       <span><b>Audience:</b> All roles</span>
-      <span><b>Destinations:</b> 112</span>
+      <span><b>Destinations:</b> 130</span>
       <span><b>Groups:</b> 13</span>
       <span><b>Version:</b> 1.0 EN</span>
     </div>
@@ -89,6 +89,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
 <a href="#g-comms">Communication</a>
 <a href="#g-system">System</a>
 <a href="#g-other">Sales &amp; Staff menus</a>
+<a href="#g-address">Opened by address only</a>
 </div></nav>
 
 <section>
@@ -101,6 +102,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
         <li><b>Access</b> names a restriction tighter than the group’s own rule. A group rule such as <i>Support Manager and above</i> applies to every row in it.</li>
         <li><b>What it is for</b> is taken from what the page itself states on screen. Where a row reads <span class="badge">see the role manual</span>, that page is already covered in the Administrator, Manager or Sales manual and is not re-described here.</li>
         <li>Several destinations are <b>the same page reached from two places</b> — Commission under both Sales and Reports, for instance. The table says so where that is the case.</li>
+        <li><b>Opened by address only</b>, the last section, lists the screens that are on no menu at all: what each one opens, and who can open it.</li>
       </ul>
     </div>
     <div class="note">Paths are the real routes. A path that carries a query string, such as <code>/people/master?tab=zones</code>, opens one page on a particular tab.</div>
@@ -380,9 +382,38 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
     </table></div>
   </div>
 </section>
+<section id="g-address">
+  <div class="wrap">
+    <h2><span class="num">15</span>Opened by address only</h2>
+    <p class="section-sub">Not on any menu. Each of these opens only by typing its address (or from a link elsewhere in the app, where one is named). Most are old addresses kept so that bookmarks still work; they open a tab of a page that is on the menu. A salesperson who types one of those old addresses is sent to their start page, the Agency Matrix.</p>
+    <div class="tbl-scroll"><table>
+      <thead><tr><th>Screen</th><th>Path</th><th>What it is for</th><th>Who can open it</th></tr></thead>
+      <tbody>
+        <tr><td><b>Contacts</b></td><td><code>/contacts</code></td><td>One list of contact people, searchable by name, company, phone or email: the contact people recorded on customers, plus the main contact of every active agency that has a phone number, an email or a manager name. Each row has Call, SMS and Email buttons and opens a side panel with phone, mobile, email, date of birth, company and tags. <b>Create Contact</b> adds a contact person (name, position, date of birth, phone, mobile, email, social account, tags) to a customer you are allowed to edit. Managers, super admins and administrators see the contacts of every customer; everyone else sees only those of the customers they own. Agency contacts are shown to everyone. The list reads the newest 2,000 customer contacts and up to 3,000 agencies.</td><td>Every signed-in account</td></tr>
+        <tr><td><b>Leads Registration Report</b></td><td><code>/leads-registration</code></td><td>How completely each customer lead has been registered. A lead is fully registered when it has all six of Name, Contact (a phone, mobile or email), National ID, Lead Type, Source and Owner, the same rule as the registration column on Lead Registration. The page shows Total leads, Fully registered, Incomplete and Registration rate, how many leads are missing each field, and a table of every lead with its status and what it is missing, narrowed by All, Incomplete or Registered and by search words. <b>Export PDF</b> and <b>Export CSV</b> save what is shown. Managers, super admins and administrators see every lead; everyone else sees only the leads assigned to them. <b>Back to Customers</b> returns to Lead Registration (/customers), which does not link here.</td><td>Every signed-in account</td></tr>
+        <tr><td><b>Office Visits</b></td><td><code>/office-visits</code></td><td>For everyone except a salesperson, this address opens the <b>Office Visits</b> tab of Activity Plan (/plans), keeping the visit, from and to it was given; with <code>?legacy=1</code> it shows the old stand-alone page instead. For a salesperson it IS the stand-alone page: their own office visit reports (as the seller, one of the sellers, or the person who logged it), from two days ago to today unless dates are chosen, filtered by type, by agency or customer activity and by search words, with <b>Create</b> to log one, <b>Export PDF</b>, and delete with a reason for a visit they logged. Visit entries on an agency’s timeline and on CRM 360° link here to open one visit.</td><td>Every signed-in account; what opens depends on the role</td></tr>
+        <tr><td><b>Activity Calendar (preview)</b></td><td><code>/activity-calendar</code></td><td>An early design preview, not a working screen. Everything on it is sample content written into the page: the appointments, the four totals and the statistics are not read from Agency Care, the calendar opens on June 2026, the Month, Week, Day and category buttons change only their own highlight, and <b>Export Calendar</b> does nothing. The working appointment calendar is Activity Calendar (/appointments).</td><td>Salespeople only; anyone else who types it is sent to Home</td></tr>
+        <tr><td><b>Modern Dashboard (preview)</b></td><td><code>/modern-dashboard</code></td><td>A design mock-up, not a working screen: nothing on it comes from Agency Care. It shows made-up sample content (a greeting to a sample person, a bulletin board, a shift monitor of sample team members, a travel-time card and a weather card) and its buttons and its own side menu lead nowhere. The working dashboards are Home (/home) and Dashboard (/dashboard).</td><td>Every signed-in account</td></tr>
+        <tr><td><b>KPI (old address)</b></td><td><code>/kpi</code></td><td>Opens the <b>KPI</b> tab of Reports (/reports): each seller’s results for a month against their targets. Setting targets is for administrators, super admins, managers and closers.</td><td>Every account except a salesperson</td></tr>
+        <tr><td><b>Analytics (old address)</b></td><td><code>/analytics</code></td><td>Opens the <b>Performance Insight</b> tab of AI Center (/ai-center): an AI analysis of the sales team (workload, agencies not visited, sales that dropped) turned into recommendations, run on request. Its data is for closers and above.</td><td>Every account except a salesperson</td></tr>
+        <tr><td><b>AI Risk (old address)</b></td><td><code>/ai-risk</code></td><td>Opens the <b>Risk</b> tab of AI Center (/ai-center): AI Risk Analysis of agencies and of sales performance. Its data is for closers and above.</td><td>Every account except a salesperson</td></tr>
+        <tr><td><b>AI Forecast (old address)</b></td><td><code>/ai-forecast</code></td><td>Opens the <b>Forecast</b> tab of AI Center (/ai-center): forecasts of KPI, workload and agency growth, predictive alerts, and a what-if scenario for adding sellers or changing the visit target. Its data is for closers and above.</td><td>Every account except a salesperson</td></tr>
+        <tr><td><b>AI Health (old address)</b></td><td><code>/ai-health</code></td><td>Opens the <b>Health</b> tab of AI Center (/ai-center): the AI Health Score for the organisation, the agencies and each employee. Its data is for closers and above.</td><td>Every account except a salesperson</td></tr>
+        <tr><td><b>Agency Acquisition (old address)</b></td><td><code>/agency-acquisition</code></td><td>Opens the <b>New Acquisition</b> tab of Agencies (/agencies): the Agency Acquisition Workflow, which tracks a new agency lead from first contact through to an active agency, as a dashboard, a pipeline and a list.</td><td>Every account except a salesperson</td></tr>
+        <tr><td><b>Agency Scores (old address)</b></td><td><code>/agency-scores</code></td><td>Opens the <b>Scores</b> tab of Agencies (/agencies): the Agency Report &amp; Score for a chosen month, covering visits, customers brought, the assigned seller, nationality, projects, paid ads and commission, with a grade per agency.</td><td>Every account except a salesperson</td></tr>
+        <tr><td><b>Assignment Planner (old address)</b></td><td><code>/assignment-planner</code></td><td>Opens Assignments (/assignments) on its first tab, Assignment Plans.</td><td>Every account except a salesperson</td></tr>
+        <tr><td><b>Auto Assign (old address)</b></td><td><code>/auto-assign</code></td><td>Opens Assignments (/assignments). It is meant to open the <b>Quick Auto-Assign</b> tab, but the page always starts on its first tab, Assignment Plans; Quick Auto-Assign is the second tab.</td><td>Every account except a salesperson</td></tr>
+        <tr><td><b>Quick Assign (old address)</b></td><td><code>/quick-assign</code></td><td>The same as /auto-assign: opens Assignments (/assignments) on Assignment Plans; Quick Auto-Assign is the second tab.</td><td>Every account except a salesperson</td></tr>
+        <tr><td><b>Venio Deals (old address)</b></td><td><code>/deals-venio</code></td><td>Opens the <b>Deals</b> tab of Venio (previous data) (/venio): the deals read from Venio, filtered by date and stage. A task or workflow can be started on a deal, and administrators, super admins and managers can import the deals into Agency Care (linked to an agency by its code).</td><td>Every account except a salesperson</td></tr>
+        <tr><td><b>Venio Expenses (old address)</b></td><td><code>/expenses-venio</code></td><td>Opens the <b>Expense</b> tab of Venio (previous data) (/venio): expenses carried over from Venio for a date range, with their total, read-only.</td><td>Every account except a salesperson</td></tr>
+        <tr><td><b>Venio Insights (old address)</b></td><td><code>/venio-insights</code></td><td>Opens the <b>Insights</b> tab of Venio (previous data) (/venio): figures worked out from the Venio deals and expenses, read-only.</td><td>Every account except a salesperson</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
 
 <footer><div class="wrap">
-  Agency Care — Module Reference · 112 destinations across 13 menu groups · generated from the application menu.
+  Agency Care — Module Reference · 130 destinations across 13 menu groups · generated from the application menu.
 </div></footer>
 </body>
 </html>

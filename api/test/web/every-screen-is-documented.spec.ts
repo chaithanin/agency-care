@@ -117,35 +117,25 @@ const BY_DESIGN: Record<string, string> = {
  * Found 2026-11-07 by sweeping for `to="…"`, `to: '…'`, `nav(…)`, `navigate(…)` and `href=…`
  * across web/src — a search whose first version reported zero hits for `/deals` and `/reports`,
  * which are plainly on the menu, because it did not match the `{ to: '/x' }` object form the menu
- * is written in. The counts below are from the corrected search, which finds 7 for `/deals`,
- * 10 for `/agencies` and 0 for an API-only path.
- *
- * None of them appear in a link the backend builds either, though that is weak evidence: the
- * backend barely builds links to app screens at all.
+ * is written in.
  *
  * Each needs one of three decisions from the owner: give it a menu entry, document it in
  * module-data.js, or delete the route and the page. This list is not an approval of anything.
+ *
+ * ── Decided 2026-11-28 ───────────────────────────────────────────────────────
+ *
+ * The owner decided the eighteen screens that were listed here are DOCUMENTED, not put on a menu
+ * and not deleted. They are now `ADDRESS_ONLY` in docs/module-data.js, so the manuals and the
+ * assistant describe them. Reading each route and page to write that turned up what the names did
+ * not say: thirteen were already old addresses that redirect to a tab of a documented page,
+ * /office-visits is linked from the agency timeline and CRM 360, and /activity-calendar and
+ * /modern-dashboard are mock-ups showing sample content — which the entries say.
+ *
+ * The list is empty and the mechanism stays: a screen added to App.tsx without a menu entry or a
+ * module-data line fails "NO route is undocumented" above until it is documented or listed here
+ * with a reason, and the ceiling below stops the list growing back without anyone noticing.
  */
-const PENDING_OWNER_DECISION: Record<string, string> = {
-  '/activity-calendar': 'Activity Calendar, with its own PDF export — utils/activityReport.ts',
-  '/agency-acquisition': 'agency acquisition pipeline',
-  '/agency-scores': 'agency scoring — one of the three auth inconsistencies left open on 2026-10-31',
-  '/ai-forecast': 'AI forecast; AiCenterPage names it in text but links nowhere',
-  '/ai-health': 'AI health; same',
-  '/ai-risk': 'AI risk; same',
-  '/analytics': 'analytics; same',
-  '/assignment-planner': 'assignment planner — a guide for it exists at the repo root',
-  '/auto-assign': 'automatic assignment',
-  '/contacts': 'contacts',
-  '/deals-venio': 'Venio deals view',
-  '/expenses-venio': 'Venio expenses view',
-  '/kpi': 'the KPI dashboard the visit workflow service feeds',
-  '/leads-registration': 'leads registration',
-  '/modern-dashboard': 'a second dashboard',
-  '/office-visits': 'office visits',
-  '/quick-assign': 'quick assignment',
-  '/venio-insights': 'Venio insights',
-};
+const PENDING_OWNER_DECISION: Record<string, string> = {};
 
 describe('every screen in the app is documented, or says why it is not', () => {
   const routes = appRoutes();
@@ -189,7 +179,9 @@ describe('every screen in the app is documented, or says why it is not', () => {
 
   it('records how many screens are still waiting for a decision', () => {
     // Deliberately asserted as a ceiling, not an equality: this number should only ever fall. It
-    // falls when a screen gets a menu entry, gets documented, or is deleted.
-    expect(Object.keys(PENDING_OWNER_DECISION).length).toBeLessThanOrEqual(18);
+    // falls when a screen gets a menu entry, gets documented, or is deleted. It was 18 until the
+    // owner's decision of 2026-11-28 documented all of them; a new entry here needs that ceiling
+    // raised on purpose, in a diff someone reads.
+    expect(Object.keys(PENDING_OWNER_DECISION).length).toBeLessThanOrEqual(0);
   });
 });
