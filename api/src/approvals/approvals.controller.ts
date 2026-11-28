@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Post, Patch, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, ForbiddenException, Get, Post, Patch, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { MessagingService } from '../notification/messaging.service';
@@ -7,6 +7,8 @@ import { ExpensesService } from '../expenses/expenses.service';
 import { can, effectiveRole } from '../common/role-access';
 import { APPROVER_ROLES } from './approvals.rules';
 import { canSeeRequest, cleanTagged } from './approval-request.rules';
+import { AgencyService } from '../agency/agency.service';
+import { AGENCY_APPROVER_ROLES, AGENCY_AWAITING_APPROVAL } from '../agency/agency-approval.rules';
 
 const APP_URL = () => process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -20,6 +22,7 @@ export class ApprovalsController {
     private readonly messaging: MessagingService,
     private readonly notif: NotificationService,
     private readonly expenses: ExpensesService,
+    private readonly agencies: AgencyService,
   ) {}
 
   /** Unified queue — returns all pending items across all modules */
@@ -81,9 +84,10 @@ export class ApprovalsController {
       results.push(...expenses.map(e => ({ ...e, _module: 'expense', _label: `Expense: ${e.employee.name} ฿${e.amount}` })));
     }
 
-    if (approver && (!module || module === 'agency')) {
+    // Agencies follow the agency routes' rule, not APPROVER_ROLES - see agency-approval.rules.ts.
+    if (can(req.user, AGENCY_APPROVER_ROLES) && (!module || module === 'agency')) {
       const agencies = await this.db.agency.findMany({
-        where: { approvalStatus: 'pending' },
+        where: { approvalStatus: AGENCY_AWAITING_APPROVAL },
         include: { addedBy: { select: { name: true } } },
         orderBy: { createdAt: 'asc' },
         take: 50,
@@ -158,10 +162,12 @@ export class ApprovalsController {
       );
     }
     if (module === 'agency') {
-      return this.db.agency.update({
-        where: { id },
-        data: { approvalStatus: action === 'approve' ? 'approved' : 'rejected' },
-      });
+      // Through AgencyService, so a decision made here is the one the Agency Approvals page makes:
+      // audited, onboarding started, the agency welcomed - and a rejection sends it back to draft.
+      if (!can(req.user, AGENCY_APPROVER_ROLES)) throw new ForbiddenException('Only an administrator decides on a new agency');
+      if (action === 'approve') return this.agencies.approveAgency(id, userId);
+      if (action === 'reject') return this.agencies.rejectAgency(id, userId, note);
+      throw new BadRequestException('action must be approve or reject');
     }
     if (module === 'request') {
       // เฉพาะผู้อนุมัติที่ถูก tag เท่านั้นที่ตัดสินได้
@@ -263,7 +269,7 @@ export class ApprovalsController {
       this.db.purchaseRequest.count({ where: { status: 'waiting_approval' } }),
       this.db.documentRecord.count({ where: { status: 'pending_approval' } }),
       this.db.expenseReport.count({ where: { status: 'pending' } }),
-      this.db.agency.count({ where: { approvalStatus: 'pending' } }),
+      this.db.agency.count({ where: { approvalStatus: AGENCY_AWAITING_APPROVAL } }),
     ]);
     return { leave: leaves, pr: prs, document: docs, expense: expenses, agency: agencies, total: leaves + prs + docs + expenses + agencies };
   }

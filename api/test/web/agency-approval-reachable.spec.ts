@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { AGENCY_APPROVER_ROLES } from '../../src/agency/agency-approval.rules';
 
 /**
  * A workflow with four endpoints, real consequences and no way in.
@@ -74,8 +75,10 @@ describe('what approving actually does is said before it is done', () => {
   });
 
   it('deciding is limited to the roles the server allows', () => {
-    const approve = CONTROLLER.slice(CONTROLLER.indexOf("@Patch(':id/approve')") - 120);
-    expect(approve).toMatch(/@Roles\('admin', 'super_admin'\)/);
+    // The routes read the shared rule (agency-approval.rules.ts, 2026-11-28), which the page mirrors.
+    const approve = CONTROLLER.slice(CONTROLLER.indexOf("@Patch(':id/approve')"), CONTROLLER.indexOf("@Patch(':id/approve')") + 120);
+    expect(approve).toMatch(/@Roles\(\.\.\.AGENCY_APPROVER_ROLES\)/);
+    expect([...AGENCY_APPROVER_ROLES]).toEqual(['admin', 'super_admin']);
     expect(PAGE).toMatch(/const canDecide = can\(user, \['admin', 'super_admin'\]\)/);
   });
 
