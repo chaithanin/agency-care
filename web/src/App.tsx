@@ -267,8 +267,8 @@ export default function App() {
             <Route path="/kpi" element={<Navigate to="/reports?section=kpi" replace />} />
             <Route path="/assignments" element={<AssignmentManagementPage />} />
             <Route path="/assignment-planner" element={<Navigate to="/assignments" replace />} />
-            <Route path="/auto-assign" element={<Navigate to="/assignments?tab=1" replace />} />
-            <Route path="/quick-assign" element={<Navigate to="/assignments?tab=1" replace />} />
+            <Route path="/auto-assign" element={<Navigate to="/assignments?tab=quick" replace />} />
+            <Route path="/quick-assign" element={<Navigate to="/assignments?tab=quick" replace />} />
             <Route path="/scheduling" element={<SchedulingPage />} />
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/seller-performance" element={<SellerPerformancePage />} />
