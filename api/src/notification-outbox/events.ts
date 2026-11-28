@@ -30,7 +30,7 @@ export const NOTIFICATION_EVENTS: EventDef[] = [
   { key: 'lead_status_changed', group: 'lead', label: 'Lead status changed' },
   // ── Online Sale (2026-11-27): the 1-hour first answer to an online lead ──
   { key: 'online_lead_response_due', group: 'lead', label: 'Online lead waiting for its first answer', description: 'The 1-hour target has come. Goes to the lead’s seller, or to Online Sale staff while nobody has it.', defaultLine: true },
-  { key: 'online_lead_overdue', group: 'lead', label: 'Online leads unanswered past the target', description: 'An hour past the 1-hour target with no answer. Goes to managers.', defaultLine: true },
+  { key: 'online_lead_overdue', group: 'lead', label: 'Online leads unanswered past the target', description: 'An hour past the 1-hour target with no answer. Goes to managers and Online Sale staff.', defaultLine: true },
   // ── Task (4) ──
   { key: 'task_assigned', group: 'task', label: 'Task assigned to me', defaultLine: true },
   { key: 'task_due_soon', group: 'task', label: 'Task due soon', defaultLine: true },

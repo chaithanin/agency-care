@@ -250,7 +250,8 @@ describe('the reminder job', () => {
     expect(due.map((c) => c[1][0]).sort()).toEqual(['uOS', 'uS1']);
     const over = ob.emit.mock.calls.filter((c) => c[0] === 'online_lead_overdue');
     expect(over).toHaveLength(1);
-    expect(over[0][1]).toEqual(['uM1', 'uM2']);
+    // managers AND Online Sale staff (owner, 2026-11-28) - a field seller or HR is not told
+    expect(over[0][1]).toEqual(['uM1', 'uM2', 'uOS']);
     expect((over[0] as any)[2].body).toContain('• Owned');
     // the next run sends nothing again for the same leads
     ob.emit.mockClear();
@@ -260,6 +261,25 @@ describe('the reminder job', () => {
     const lost = db.leads.find((l) => l.id === 'x');
     expect(lost.responseAlertedAt).toBeUndefined();
     expect(lost.responseEscalatedAt).toBeUndefined();
+  });
+
+  it('the escalation reaches Online Sale staff once, even one who is also a manager; not one who left', async () => {
+    const now = at('2026-11-27T12:00:00');
+    const db = fakeDb({
+      leads: [{ id: 'b', name: 'Late', leadType: 'online', ownerIds: ['eS1'], firstContactedAt: null, responseDueAt: at('2026-11-27T10:30:00'), responseAlertedAt: at('2026-11-27T10:30:00') }],
+      employees: [
+        { id: 'eS1', userId: 'uS1', position: 'sales', isActive: true, userActive: true, name: 'Nok' },
+        { id: 'eOS', userId: 'uM1', position: 'online_sale', isActive: true, userActive: true, name: 'Ploy (also a manager)' },
+        { id: 'eOS2', userId: 'uOS2', position: 'online_sale', isActive: true, userActive: true, name: 'Mint' },
+        { id: 'eOS3', userId: 'uOS3', position: 'online_sale', isActive: false, userActive: true, name: 'Left' },
+      ],
+    });
+    const ob = outbox();
+    const r = await service(db, ob).remind(now);
+    expect(r).toMatchObject({ late: 1 });
+    const over = ob.emit.mock.calls.filter((c) => c[0] === 'online_lead_overdue');
+    expect(over).toHaveLength(1);
+    expect(over[0][1]).toEqual(['uM1', 'uM2', 'uOS2']);
   });
 
   it('an owner who left (or whose login is off) is not "told": the lead goes to Online Sale staff', async () => {
