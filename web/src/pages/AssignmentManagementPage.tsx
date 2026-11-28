@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { ASSIGNMENT_TABS, assignmentTabFrom } from '../utils/assignmentTabs';
 import { useT } from '../i18n';
 import {
   Alert,
@@ -608,7 +610,17 @@ export default function AssignmentManagementPage() {
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
 
   // Main tab state
-  const [mainTab, setMainTab] = useState(0); // 0=plans, 1=quick assign, 2=history, 3=yearly
+  // The main tab lives in the address (2026-11-28), so /auto-assign and /quick-assign can open
+  // Quick Auto-Assign: they redirected to ?tab=1 and the page ignored it, always starting on
+  // Assignment Plans. A tab click pushes, so Back returns to the tab you were on (ActivityPlanPage).
+  const [params, setParams] = useSearchParams();
+  const mainTab = assignmentTabFrom(params.get('tab'));
+  const setMainTab = (v: number) => {
+    const next = new URLSearchParams(params);
+    if (v === 0) next.delete('tab');
+    else next.set('tab', ASSIGNMENT_TABS[v]);
+    setParams(next);
+  };
 
   // ─── Tab 1: Assignment Plans (from AssignmentPlannerPage) ─────────────────────
   const [plans, setPlans] = useState<PlanSummary[]>([]);
