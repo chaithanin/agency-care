@@ -431,7 +431,7 @@ export class HomeService {
   async overdue(userId: string) {
     const emp = await this.resolveEmployee(userId);
     if (!emp) return [];
-    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const today = businessDay().dateKey; // `dueDate` is a @db.Date; server midnight is UTC (2026-11-28)
     const tasks = await this.prisma.task.findMany({
       where: { assignedToId: emp.id, status: { not: 'done' }, dueDate: { lt: today } },
       orderBy: { dueDate: 'asc' }, take: 20,

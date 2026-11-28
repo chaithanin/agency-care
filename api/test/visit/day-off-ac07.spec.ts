@@ -257,7 +257,8 @@ describe('where the silencing happens', () => {
   });
 
   it('it looks at today, which is the day the reminder is about', () => {
-    expect(msg).toContain("const today = new Date().toISOString().slice(0, 10);");
+    // Bangkok's date since 2026-11-28 - the UTC one is still yesterday until 07:00
+    expect(msg).toContain('const today = bangkokToday();');
   });
 });
 

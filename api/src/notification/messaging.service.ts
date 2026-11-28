@@ -1,5 +1,6 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { bangkokToday } from '../common/day-range';
 import { silencedOnDayOff } from '../staff-schedule/day-off.rules';
 import { LineService } from './line.service';
 import { TelegramService } from './telegram.service';
@@ -39,7 +40,7 @@ export class MessagingService {
    * rule that will be missing from the thirteenth.
    */
   private async offToday(employeeId: string): Promise<boolean> {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = bangkokToday(); // Bangkok's date — the UTC one is yesterday until 07:00
     // Guarded as a whole, not just the promise: an unreadable schedule - for any reason - must
     // silence NOTHING. Failing the other way would drop real messages whenever one table hiccuped,
     // and nobody sees a message that did not arrive.
