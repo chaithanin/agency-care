@@ -203,7 +203,8 @@ export class OnlineSaleService {
   /**
    * Every 15 minutes, 08:00–20:45 Bangkok. A lead whose first-answer target has come is reminded
    * ONCE — to its seller, or to Online Sale staff while nobody has it. An hour past the target,
-   * managers are told ONCE. Each person gets one message per run listing the leads, not one each.
+   * managers AND Online Sale staff are told ONCE (Online Sale added by the owner, 2026-11-28: they
+   * are the ones who hand the lead on). Each person gets one message per run listing the leads.
    */
   @Cron('*/15 8-20 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron({ everySeconds: 900 })
@@ -222,12 +223,13 @@ export class OnlineSaleService {
     });
     let reminded = 0;
     const told = new Set<string>();
+    // only people who can act on it: an active employee with an active login (review, 2026-11-27)
+    const reachable = async (where: Prisma.EmployeeWhereInput) => this.prisma.employee.findMany({
+      where: { ...where, isActive: true, userId: { not: null }, user: { isActive: true } }, select: { id: true, userId: true },
+    });
+    const onlineSaleStaff = async () => reachable({ position: { in: [...ASSIGNER_POSITIONS] as never } });
     if (due.length) {
       const byUser = new Map<string, { id: string; name: string }[]>();
-      // only people who can act on it: an active employee with an active login (review, 2026-11-27)
-      const reachable = async (where: Prisma.EmployeeWhereInput) => this.prisma.employee.findMany({
-        where: { ...where, isActive: true, userId: { not: null }, user: { isActive: true } }, select: { id: true, userId: true },
-      });
       const owned = due.filter((l) => l.ownerIds?.length);
       const ownerEmps = owned.length ? await reachable({ id: { in: [...new Set(owned.flatMap((l) => l.ownerIds))] } }) : [];
       const userOf = new Map(ownerEmps.map((e) => [e.id, e.userId!]));
@@ -235,7 +237,7 @@ export class OnlineSaleService {
       const unowned = due.filter((l) => !l.ownerIds?.some((e) => userOf.has(e)));
       for (const l of owned) for (const e of l.ownerIds) { const u = userOf.get(e); if (u) byUser.set(u, [...(byUser.get(u) ?? []), l]); }
       if (unowned.length) {
-        for (const s of await reachable({ position: { in: [...ASSIGNER_POSITIONS] as never } })) byUser.set(s.userId!, [...(byUser.get(s.userId!) ?? []), ...unowned]);
+        for (const s of await onlineSaleStaff()) byUser.set(s.userId!, [...(byUser.get(s.userId!) ?? []), ...unowned]);
       }
       for (const [userId, list] of byUser) {
         const sent = await this.outbox.emit(DUE_EVENT, [userId], {
@@ -261,8 +263,9 @@ export class OnlineSaleService {
     });
     let escalated = 0;
     if (late.length) {
-      const managers = await this.outbox.managerUserIds();
-      escalated = await this.outbox.emit(OVERDUE_EVENT, managers, {
+      // managers and Online Sale staff, each once even if they are both
+      const to = [...new Set([...(await this.outbox.managerUserIds()), ...(await onlineSaleStaff()).map((e) => e.userId!)])];
+      escalated = await this.outbox.emit(OVERDUE_EVENT, to, {
         refId: `online-overdue:${refOf(late)}`,
         title: `${late.length} online ${late.length === 1 ? 'lead is' : 'leads are'} still unanswered an hour past the 1-hour target`,
         body: `${late.slice(0, 10).map((l) => `• ${l.name}`).join('\n')}${late.length > 10 ? `\n… and ${late.length - 10} more` : ''}`,
