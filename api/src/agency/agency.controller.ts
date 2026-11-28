@@ -8,6 +8,7 @@ import { CreateAgencyDto, UpdateAgencyDto } from './dto/agency.dto';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { StorageService } from '../storage/storage.service';
+import { AGENCY_APPROVER_ROLES, AGENCY_AWAITING_APPROVAL } from './agency-approval.rules';
 
 @Controller('agencies')
 export class AgencyController {
@@ -219,7 +220,7 @@ export class AgencyController {
   @Get('approval-queue')
   @Roles('admin', 'super_admin', 'manager', 'closer')
   approvalQueue(@Query('status') status?: string) {
-    return this.service.listByApprovalStatus(status ?? 'pending_approval');
+    return this.service.listByApprovalStatus(status ?? AGENCY_AWAITING_APPROVAL);
   }
 
   @Roles('admin', 'closer')
@@ -367,13 +368,13 @@ export class AgencyController {
   }
 
   @Patch(':id/approve')
-  @Roles('admin', 'super_admin')
+  @Roles(...AGENCY_APPROVER_ROLES)
   approveAgency(@Param('id') id: string, @CurrentUser() user: RequestUser) {
     return this.service.approveAgency(id, user.id);
   }
 
   @Patch(':id/reject-approval')
-  @Roles('admin', 'super_admin')
+  @Roles(...AGENCY_APPROVER_ROLES)
   rejectAgency(@Param('id') id: string, @CurrentUser() user: RequestUser, @Body() body: { reason?: string }) {
     return this.service.rejectAgency(id, user.id, body.reason);
   }

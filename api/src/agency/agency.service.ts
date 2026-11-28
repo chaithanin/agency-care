@@ -34,6 +34,7 @@ import { toCtnAgencyData, isSuspendedStatus } from '../integration/ctn-mapping';
 import { agencyRateChanges, canSetAgencyRate, readAgencyRateInput, RateChangeRow } from '../commission/agency-rate.rules';
 import { splitValues } from '../deals/deal-kind';
 import { sumMoney } from '../common/money';
+import { AGENCY_AWAITING_APPROVAL, assertAwaitingDecision, withoutApprovalStatus } from './agency-approval.rules';
 import { callTextWhere, physicalVisitWhere } from '../common/reporting-metrics';
 import {
   ATTENDED_APPOINTMENT_STATUSES, PHONE_CALLS_BASIS, officeVisitsOfAgencyWhere, phoneCallsWeMadeWhere, theyVisitedUsCount,
@@ -545,7 +546,8 @@ export class AgencyService {
   }
 
   async create(dto: CreateAgencyDto, userId?: string, user?: RequestUser) {
-    const rate = this.checkAgencyRate(dto, { agencyType: null, commissionRatePct: null }, user);
+    dto = withoutApprovalStatus(dto) as CreateAgencyDto; // decided only by submit / approve / reject
+    const rate =this.checkAgencyRate(dto, { agencyType: null, commissionRatePct: null }, user);
     // code ว่างได้ → gen ให้อัตโนมัติ (ไม่ชนกับ code เดิม)
     const code = dto.code?.trim() || `AG${Date.now().toString().slice(-8)}`;
     const dup = await this.prisma.agency.findUnique({ where: { code } });
@@ -937,6 +939,7 @@ export class AgencyService {
 
   async update(id: string, dto: UpdateAgencyDto, userId?: string, user?: RequestUser) {
     await this.assertCanEditAgency(id, user);
+    dto = withoutApprovalStatus(dto) as UpdateAgencyDto; // decided only by submit / approve / reject
     const before = await this.get(id);
     const rate = this.checkAgencyRate(dto, before, user);
     if (dto.totalUnitsSold !== undefined) {
@@ -1650,11 +1653,11 @@ export class AgencyService {
     if (!agency) throw new Error('Agency not found');
     const updated = await this.prisma.agency.update({
       where: { id },
-      data: { approvalStatus: 'pending_approval' },
+      data: { approvalStatus: AGENCY_AWAITING_APPROVAL },
     });
     await this.prisma.auditLog.create({
       data: { userId, action: 'update', entity: 'agency', entityId: id,
-        metadata: { changes: ['approvalStatus: draft → pending_approval'] } },
+        metadata: { changes: [`approvalStatus: ${agency.approvalStatus} → ${AGENCY_AWAITING_APPROVAL}`] } },
     });
     return updated;
   }
@@ -1667,7 +1670,8 @@ export class AgencyService {
         addedBy: { select: { id: true } },
       },
     });
-    if (!agency) throw new Error('Agency not found');
+    if (!agency) throw new NotFoundException('Agency not found');
+    assertAwaitingDecision(agency);
     const updated = await this.prisma.agency.update({
       where: { id },
       data: { approvalStatus: 'approved', pipelineStage: 'onboarding' },
@@ -1724,7 +1728,8 @@ export class AgencyService {
 
   async rejectAgency(id: string, userId: string, reason?: string) {
     const agency = await this.prisma.agency.findUnique({ where: { id } });
-    if (!agency) throw new Error('Agency not found');
+    if (!agency) throw new NotFoundException('Agency not found');
+    assertAwaitingDecision(agency);
     const updated = await this.prisma.agency.update({
       where: { id },
       data: { approvalStatus: 'draft' },
