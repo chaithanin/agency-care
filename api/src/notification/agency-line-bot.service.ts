@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { businessDay } from '../common/day-range';
 import { LineService } from './line.service';
 import { NotificationService } from './notification.service';
 import {
@@ -39,7 +40,7 @@ export class AgencyLineBotService {
   }
 
   private async promotions(agency: { id: string; name: string }) {
-    const today = new Date(new Date().toISOString().slice(0, 10));
+    const today = businessDay().dateKey; // Bangkok's date — the UTC one is yesterday until 07:00
     const promos = await this.db.agencyPromotion.findMany({
       where: { agencyId: agency.id, status: 'active', startDate: { lte: today }, endDate: { gte: today } },
       orderBy: { endDate: 'asc' },

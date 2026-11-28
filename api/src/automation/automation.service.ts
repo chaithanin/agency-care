@@ -105,7 +105,9 @@ export class WorkflowService {
       select: { id: true },
     });
     if (dup) return;
-    const today = new Date(); today.setHours(0, 0, 0, 0);
+    // Bangkok's date (2026-11-28): server midnight is UTC, so a lead assigned before 07:00 got a
+    // task due yesterday — overdue the moment it was made.
+    const today = businessDay().dateKey;
     const task = await this.prisma.task.create({
       data: {
         title: `Call customer: ${lead!.name}`,

@@ -7,6 +7,7 @@ import { PrService } from '../pr/pr.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
 import { CatchCron } from '../common/catch-cron';
+import { businessDay } from '../common/day-range';
 import { describeError } from '../common/swallow';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
 import {
@@ -482,7 +483,7 @@ export class ReminderService {
   private async prAlertForAdmins() {
     const [openPrs, overduePrs, managers] = await Promise.all([
       this.prisma.purchaseRequest.count({ where: { status: { in: ['submitted', 'waiting_approval', 'approved', 'purchasing', 'ordered', 'received'] } } }),
-      this.prisma.purchaseRequest.count({ where: { status: { in: ['submitted', 'waiting_approval', 'approved', 'purchasing', 'ordered', 'received'] }, dueDate: { lt: new Date() } } }),
+      this.prisma.purchaseRequest.count({ where: { status: { in: ['submitted', 'waiting_approval', 'approved', 'purchasing', 'ordered', 'received'] }, dueDate: { lt: businessDay().dateKey } } }), // due before today, as on the PR page
       this.prisma.user.findMany({
         where: { role: { in: ['manager', 'super_admin', 'admin'] }, isActive: true, employee: { lineUserId: { not: null } } },
         include: { employee: { select: { lineUserId: true } } },

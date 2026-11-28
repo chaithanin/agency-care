@@ -256,7 +256,9 @@ describe('the range that is built covers the whole of its last day', () => {
     const { db, calls } = spyDb();
     await new PrService(db as any, {} as any, {} as any).exportData({ from: '2026-10-01', to: '2026-10-31' });
     const range = calls.find((c) => c.model === 'purchaseRequest.findMany')!.args.where.createdAt;
-    expect(range.lt.toISOString()).toBe('2026-11-01T00:00:00.000Z');
+    // and since 2026-11-28 the days are Bangkok's: `createdAt` is a timestamp
+    expect(range.gte.toISOString()).toBe('2026-09-30T17:00:00.000Z');
+    expect(range.lt.toISOString()).toBe('2026-10-31T17:00:00.000Z');
     expect(range.lte).toBeUndefined();
   });
 

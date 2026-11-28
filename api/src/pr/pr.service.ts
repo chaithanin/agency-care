@@ -6,7 +6,7 @@ import { itemCodesOf, lineNamesOf, parseAgencyId, sumQty } from './pr-list.rules
 import { type PrItemInput, itemRow, itemsChanged, itemsToWrite, prUpdateData } from './pr-update.rules';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { prStatusEvent, recipients, refKey } from '../notification-outbox/emit.rules';
-import { dayRangeFilter } from '../common/day-range';
+import { businessDay, businessInstants, dayRangeFilter } from '../common/day-range';
 
 export type PrStatus =
   | 'draft' | 'submitted' | 'waiting_approval' | 'approved'
@@ -157,7 +157,8 @@ export class PrService {
     if (status) where.status = status;
     if (priority) where.priority = priority;
     if (department) where.department = department;
-    const created = dayRangeFilter(from, to);
+    // `createdAt` is a timestamp: the From–To days as Bangkok instants (2026-11-28).
+    const created = businessInstants(dayRangeFilter(from, to));
     if (created) where.createdAt = created;
     if (search) {
       const orSearch = [
@@ -495,12 +496,19 @@ ${message.slice(0, 200)}`,
       where.OR = [{ createdById: userId }, { responsible: { userId } }];
     }
 
+    /**
+     * Bangkok's day (2026-11-28). `dueDate` is a `@db.Date`, so it is compared with today's date
+     * key: `lt: new Date()` made a PR overdue on its own due date, from the first second of it.
+     * `closedAt` is a timestamp, compared with the instant today began in Bangkok — server-local
+     * midnight is UTC on Cloud Run, which dropped what was closed between 00:00 and 06:59.
+     */
+    const today = businessDay();
     const [total, open, overdue, completedToday, byStatus, byPriority, byDepartment, byResponsible, avgClosingDays] =
       await Promise.all([
         this.prisma.purchaseRequest.count({ where }),
         this.prisma.purchaseRequest.count({ where: { ...where, status: { in: OPEN_STATUSES } } }),
-        this.prisma.purchaseRequest.count({ where: { ...where, status: { in: OPEN_STATUSES }, dueDate: { lt: new Date() } } }),
-        this.prisma.purchaseRequest.count({ where: { ...where, status: 'completed', closedAt: { gte: new Date(new Date().setHours(0, 0, 0, 0)) } } }),
+        this.prisma.purchaseRequest.count({ where: { ...where, status: { in: OPEN_STATUSES }, dueDate: { lt: today.dateKey } } }),
+        this.prisma.purchaseRequest.count({ where: { ...where, status: 'completed', closedAt: { gte: today.start } } }),
         this.prisma.purchaseRequest.groupBy({ by: ['status'], where, _count: { _all: true } }),
         this.prisma.purchaseRequest.groupBy({ by: ['priority'], where, _count: { _all: true } }),
         this.prisma.purchaseRequest.groupBy({ by: ['department'], where, _count: { _all: true }, orderBy: { _count: { id: 'desc' } }, take: 10 }),
@@ -564,7 +572,7 @@ ${message.slice(0, 200)}`,
   async exportData(filters: { status?: string; from?: string; to?: string }) {
     const where: Record<string, unknown> = {};
     if (filters.status) where.status = filters.status;
-    const created = dayRangeFilter(filters.from, filters.to);
+    const created = businessInstants(dayRangeFilter(filters.from, filters.to)); // timestamp, Bangkok day
     if (created) where.createdAt = created;
     const rows = await this.prisma.purchaseRequest.findMany({
       where,

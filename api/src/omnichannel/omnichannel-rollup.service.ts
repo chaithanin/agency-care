@@ -4,6 +4,23 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RETENTION_MONTHS } from './omnichannel.constants';
 import { describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
+import { BUSINESS_TIME_ZONE, bangkokToday } from '../common/day-range';
+
+/**
+ * The day a stored row belongs to is the BANGKOK day (owner, 2026-11-28: "fix all").
+ *
+ * Every bucket here used `date(sent_at)`. The columns are `TIMESTAMP(3)` holding UTC, so that was
+ * the UTC day: a message at 06:30 Bangkok landed on the day before, and so did its response time.
+ * `AT TIME ZONE 'UTC'` reads the stored value as UTC, the second `AT TIME ZONE` gives Bangkok's
+ * wall clock, and `date()` of that is the Bangkok day. Correct ONLY for timestamp-without-time-zone
+ * columns — `omnichannel-bangkok-day.spec.ts` pins the DDL of each one this reads.
+ */
+export const bkkDate = (col: string) => `date((${col} AT TIME ZONE 'UTC') AT TIME ZONE '${BUSINESS_TIME_ZONE}')`;
+
+/** Written on every stored row, so rows from before the change are found and rebuilt. */
+export const DAY_BASIS = BUSINESS_TIME_ZONE;
+
+const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00.000Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 /**
  * ตัวคำนวณล่วงหน้า — respond.io ห้ามเรียกสดตอนผู้ใช้เปิดหน้า
@@ -54,7 +71,21 @@ export class OmnichannelRollupService implements OnApplicationBootstrap {
   @CatchCron()
   async hourly() {
     if (process.env.OMNICHANNEL_ROLLUP_DISABLED === 'true') return;
-    await this.rollup(30).catch((e) => this.logger.error(`rollup failed: ${describeError(e)}`));
+    await this.rollup(await this.windowDays()).catch((e) => this.logger.error(`rollup failed: ${describeError(e)}`));
+  }
+
+  /**
+   * 30 days, unless a stored row was bucketed on another day basis — then the whole history, once.
+   *
+   * Checked here, inside the leased hourly job, and not at boot: a canary boots against the
+   * production database and must not rewrite it. After the cutover the first tick heals the table;
+   * a row the previous revision writes meanwhile carries no basis and is caught the same way.
+   */
+  private async windowDays(): Promise<number> {
+    const stale = await this.prisma.$queryRawUnsafe<{ n: number }[]>(
+      `SELECT count(*)::int n FROM "omnichannel_daily_stats" WHERE "day_basis" IS DISTINCT FROM $1`, DAY_BASIS,
+    ).catch(() => [{ n: 0 }]);
+    return (stale[0]?.n ?? 0) > 0 ? RETENTION_MONTHS * 31 : 30;
   }
 
   /**
@@ -66,10 +97,10 @@ export class OmnichannelRollupService implements OnApplicationBootstrap {
     this.running = true;
     const started = Date.now();
     try {
-      const to = new Date();
-      const from = new Date(to.getTime() - days * 86_400_000);
-      const fromDay = from.toISOString().slice(0, 10);
-      const toDay = to.toISOString().slice(0, 10);
+      // Bangkok's today: from 00:00 to 06:59 local the UTC date is still yesterday, and today's
+      // bucket would not have been computed until seven in the morning.
+      const toDay = bangkokToday();
+      const fromDay = addDays(toDay, -days);
 
       const rows = await this.computeAndStore(fromDay, toDay);
       await this.prune();
@@ -132,16 +163,16 @@ burst AS (
 ),
 -- ทุกคู่ตอบกลับ (ไม่ใช่เฉพาะครั้งแรก) → Avg. Response
 resp AS (
-  SELECT date(in_at) d, channel,
+  SELECT ${bkkDate('in_at')} d, channel,
          count(*) FILTER (WHERE out_at IS NOT NULL)::int cnt,
          coalesce(sum(extract(epoch FROM (out_at - in_at)))::int, 0) sum_sec
     FROM paired
-   WHERE date(in_at) BETWEEN $1::date AND $2::date
+   WHERE ${bkkDate('in_at')} BETWEEN $1::date AND $2::date
    GROUP BY 1, 2
 ),
--- ครั้งแรกของแต่ละรอบ → Avg. First Response + SLA
+-- the first message of each round -> Avg. First Response + SLA
 first AS (
-  SELECT date(in_at) d, channel,
+  SELECT ${bkkDate('in_at')} d, channel,
          count(*) FILTER (WHERE out_at IS NOT NULL)::int cnt,
          coalesce(sum(extract(epoch FROM (out_at - in_at))) FILTER (WHERE out_at IS NOT NULL)::int, 0) sum_sec,
          count(*) FILTER (WHERE out_at IS NOT NULL AND extract(epoch FROM (out_at - in_at)) <= 300)::int w5,
@@ -149,31 +180,31 @@ first AS (
          count(*) FILTER (WHERE out_at IS NOT NULL AND extract(epoch FROM (out_at - in_at)) > 1800)::int o30,
          count(*) FILTER (WHERE out_at IS NULL)::int awaiting
     FROM burst
-   WHERE date(in_at) BETWEEN $1::date AND $2::date
+   WHERE ${bkkDate('in_at')} BETWEEN $1::date AND $2::date
    GROUP BY 1, 2
 ),
 vol AS (
-  SELECT date(sent_at) d, channel,
+  SELECT ${bkkDate('sent_at')} d, channel,
          count(*) FILTER (WHERE traffic = 'incoming')::int msg_in,
          count(*) FILTER (WHERE traffic = 'outgoing')::int msg_out
     FROM base
-   WHERE date(sent_at) BETWEEN $1::date AND $2::date
+   WHERE ${bkkDate('sent_at')} BETWEEN $1::date AND $2::date
    GROUP BY 1, 2
 ),
--- conversation "เปิด" = วันที่มีข้อความแรกของ contact นั้น
+-- a conversation "opens" on the day of that contact's first message
 opened AS (
   SELECT d, channel, count(*)::int cnt FROM (
     SELECT contact_id,
-           date(min(sent_at)) d,
+           ${bkkDate('min(sent_at)')} d,
            (array_agg(channel ORDER BY sent_at))[1] channel
       FROM base GROUP BY contact_id
   ) f WHERE d BETWEEN $1::date AND $2::date GROUP BY 1, 2
 ),
 newc AS (
-  SELECT date(remote_created_at) d, 'unknown'::text channel, count(*)::int cnt
+  SELECT ${bkkDate('remote_created_at')} d, 'unknown'::text channel, count(*)::int cnt
     FROM "respondio_contacts"
    WHERE remote_created_at IS NOT NULL
-     AND date(remote_created_at) BETWEEN $1::date AND $2::date
+     AND ${bkkDate('remote_created_at')} BETWEEN $1::date AND $2::date
    GROUP BY 1, 2
 ),
 keys AS (
@@ -212,7 +243,6 @@ SELECT k.d AS stat_date, k.channel,
       awaiting_reply: number; messages_in: number; messages_out: number;
     }
     const rows = await this.prisma.$queryRawUnsafe<Row[]>(sql, fromDay, toDay);
-    if (!rows.length) return 0;
 
     // แถวรวมทุกช่องทาง (channel = NULL) — คำนวณจากแถวรายช่องทาง ไม่ query ซ้ำ
     const totals = new Map<string, Row>();
@@ -242,23 +272,43 @@ SELECT k.d AS stat_date, k.channel,
       const i = params.length;
       values.push(`($${i + 1}::date,$${i + 2},NULL,$${i + 3}::int,$${i + 4}::int,0,` +
         `$${i + 5}::int,$${i + 6}::int,$${i + 7}::int,$${i + 8}::int,0,0,` +
-        `$${i + 9}::int,$${i + 10}::int,$${i + 11}::int,$${i + 12}::int,$${i + 13}::int,$${i + 14}::int,NOW())`);
+        `$${i + 9}::int,$${i + 10}::int,$${i + 11}::int,$${i + 12}::int,$${i + 13}::int,$${i + 14}::int,NOW(),$${i + 15})`);
       params.push(
         new Date(r.stat_date).toISOString().slice(0, 10), channel,
         r.new_contacts, r.conversations_opened,
         r.first_response_sum_sec, r.first_response_count, r.response_sum_sec, r.response_count,
         r.within_5min, r.within_15min, r.over_30min, r.awaiting_reply, r.messages_in, r.messages_out,
+        DAY_BASIS,
       );
     };
     for (const r of rows) push(r, r.channel);
     for (const [day, t] of totals) push({ ...t, stat_date: new Date(day) }, null);
 
-    await this.prisma.$executeRawUnsafe(`
+    /**
+     * DELETE the window, then INSERT it, in one transaction. An upsert alone only overwrites the
+     * (day, channel) pairs this run produced; a pair that no longer has data kept its old figures.
+     * Moving to the Bangkok day makes that the common case — an early-morning day's rows move to
+     * the day after — so a merge would have counted them twice. The deletion is bounded below by
+     * the window, except on the full rebuild, which clears every older row too, so nothing on the
+     * old basis survives it.
+     */
+    const full = fromDay <= addDays(toDay, -RETENTION_MONTHS * 31);
+    const clear = this.prisma.$executeRawUnsafe(
+      full
+        ? `DELETE FROM "omnichannel_daily_stats" WHERE "contact_type" IS NULL AND "stat_date" <= $1::date`
+        : `DELETE FROM "omnichannel_daily_stats" WHERE "contact_type" IS NULL AND "stat_date" BETWEEN $2::date AND $1::date`,
+      ...(full ? [toDay] : [toDay, fromDay]),
+    );
+    if (!values.length) {
+      await clear;
+      return 0;
+    }
+    const insert = this.prisma.$executeRawUnsafe(`
       INSERT INTO "omnichannel_daily_stats"
         ("stat_date","channel","contact_type","new_contacts","conversations_opened","conversations_resolved",
          "first_response_sum_sec","first_response_count","response_sum_sec","response_count",
          "resolution_sum_sec","resolution_count",
-         "within_5min","within_15min","over_30min","awaiting_reply","messages_in","messages_out","computed_at")
+         "within_5min","within_15min","over_30min","awaiting_reply","messages_in","messages_out","computed_at","day_basis")
       VALUES ${values.join(',')}
       -- ต้องตรงกับ expression index ที่สร้างไว้ใน PrismaService: Postgres ถือว่า NULL
       -- ไม่ซ้ำกับ NULL ถ้าใช้ unique ธรรมดา แถวรวม (channel IS NULL) จะซ้ำขึ้นเรื่อย ๆ ทุกชั่วโมง
@@ -275,7 +325,9 @@ SELECT k.d AS stat_date, k.channel,
         "awaiting_reply" = EXCLUDED."awaiting_reply",
         "messages_in" = EXCLUDED."messages_in",
         "messages_out" = EXCLUDED."messages_out",
-        "computed_at" = NOW()`, ...params);
+        "computed_at" = NOW(),
+        "day_basis" = EXCLUDED."day_basis"`, ...params);
+    await this.prisma.$transaction([clear, insert]);
 
     return values.length;
   }

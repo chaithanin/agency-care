@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { BUSINESS_TIME_ZONE, businessDayStart } from '../common/day-range';
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { STAGE_TO_BUCKET } from '../common/report-status-stage';
 import {
@@ -81,16 +82,16 @@ export class OmnichannelService {
   async overview(r: OmniRange) {
     const [stats, leads, reservations, closed, activeConv] = await Promise.all([
       this.sumStats(r),
-      this.prisma.customerLead.count({ where: { createdAt: { gte: new Date(r.from), lte: endOf(r.to) } } }),
+      this.prisma.customerLead.count({ where: { createdAt: periodInstants(r) } }),
       this.prisma.booking.count({
         // Reservation is now the merged stage + sub status (old un-remapped rows still match too)
         where: {
-          createdAt: { gte: new Date(r.from), lte: endOf(r.to) },
+          createdAt: periodInstants(r),
           OR: [{ status: MERGED_STAGE, subStatus: 'reservation' }, { status: 'reserve' }],
         },
       }),
       this.prisma.booking.count({
-        where: { createdAt: { gte: new Date(r.from), lte: endOf(r.to) }, status: 'completed' },
+        where: { createdAt: periodInstants(r), status: 'completed' },
       }),
       this.prisma.respondIoContact.count({ where: { status: 'open' } }),
     ]);
@@ -275,11 +276,11 @@ export class OmnichannelService {
    * CustomerLead จะไม่ปรากฏใน funnel ต้องแสดงจำนวนที่หลุดออกไป ไม่ใช่ซ่อนเงียบ ๆ
    */
   async funnel(r: OmniRange) {
-    const gte = new Date(r.from), lte = endOf(r.to);
+    const period = periodInstants(r);
     const [stageRows, contacts, linked, unreachable, lifecycles] = await Promise.all([
       this.prisma.booking.groupBy({
         by: ['status'], _count: { _all: true },
-        where: { createdAt: { gte, lte } },
+        where: { createdAt: period },
       }),
       this.prisma.respondIoContact.count(),
       this.prisma.respondIoContactLink.count({ where: { customerLeadId: { not: null } } }),
@@ -320,18 +321,18 @@ export class OmnichannelService {
     const rows = await this.prisma.$queryRawUnsafe<{ project: string; n: number }[]>(`
       SELECT p project, count(*)::int n
         FROM "customer_leads" l, LATERAL unnest(l."interested_projects") p
-       WHERE l."created_at" BETWEEN $1::date AND ($2::date + INTERVAL '1 day')
+       WHERE date((l."created_at" AT TIME ZONE 'UTC') AT TIME ZONE '${BUSINESS_TIME_ZONE}') BETWEEN $1::date AND $2::date
          AND coalesce(p,'') <> ''
        GROUP BY 1 ORDER BY 2 DESC LIMIT 12`, r.from, r.to).catch(() => []);
     return rows.map((x) => ({ project: x.project, value: x.n }));
   }
 
   async broadcasts(r: OmniRange) {
-    const gte = new Date(r.from), lte = endOf(r.to);
+    const period = periodInstants(r);
     const [sent, recipients] = await Promise.all([
       this.prisma.broadcast.aggregate({
         _count: { _all: true }, _sum: { sentCount: true },
-        where: { createdAt: { gte, lte } },
+        where: { createdAt: period },
       }),
       this.prisma.broadcastRecipient.groupBy({ by: ['status'], _count: { _all: true } }),
     ]);
@@ -421,6 +422,17 @@ export class OmnichannelService {
   }
 }
 
-const endOf = (d: string) => new Date(`${d}T23:59:59.999Z`);
+/**
+ * The From–To days as the instants they span in Bangkok (owner, 2026-11-28: "fix all").
+ *
+ * This was `new Date(from)` to `${to}T23:59:59.999Z` — UTC days. Bangkok is UTC+7, so a lead, a
+ * booking or a broadcast created between 00:00 and 06:59 local was counted on the day before,
+ * and the tab disagreed with every other report, which moved to the Bangkok day in #327 and on
+ * 2026-11-16. Half-open, so the last second of `to` is inside its own range.
+ */
+export const periodInstants = (r: { from: string; to: string }) => ({
+  gte: businessDayStart(new Date(r.from)),
+  lt: businessDayStart(new Date(new Date(r.to).getTime() + 86_400_000)),
+});
 const pct = (part: number, total: number): number | null =>
   total > 0 ? Math.round((part / total) * 100) : null;

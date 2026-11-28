@@ -4779,6 +4779,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `CREATE UNIQUE INDEX IF NOT EXISTS "omnichannel_daily_stats_date_channel_type_key"
          ON "omnichannel_daily_stats"("stat_date", coalesce("channel",''), coalesce("contact_type",''))`,
       `CREATE INDEX IF NOT EXISTS "omnichannel_daily_stats_stat_date_idx" ON "omnichannel_daily_stats"("stat_date")`,
+      // Which day a row was bucketed by (2026-11-28). NULL = the UTC day, before the change; the
+      // hourly rollup rebuilds the whole table once while any such row remains.
+      `ALTER TABLE "omnichannel_daily_stats" ADD COLUMN IF NOT EXISTS "day_basis" TEXT`,
       // ซ่อมเวลาย้อนหลังจาก messageId — idempotent, แถวที่มี sent_at แล้วไม่ถูกแตะ
       `UPDATE "respondio_messages"
           SET "sent_at" = to_timestamp("id" / 1000000.0)

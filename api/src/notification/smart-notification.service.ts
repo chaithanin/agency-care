@@ -16,7 +16,7 @@ import { NOTIFICATION_EVENTS } from '../notification-outbox/events';
 import { applicablePref, resolveChannels } from '../notification-outbox/channels';
 import { zeroOnError , describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
-import { businessInstants, dayRangeFilter } from '../common/day-range';
+import { businessDay, businessInstants, dayRangeFilter } from '../common/day-range';
 
 /** Who a scheduled message goes to. userId (the login) lets the person's own choice apply. */
 interface Recipient {
@@ -808,7 +808,10 @@ export class SmartNotificationService {
   @CatchCron()
   async runPrDueReminder() {
     if (!(await notifEnabled(this.prisma, SCHEDULED_JOB_KEYS.prDueSoon))) return;
-    const in3days = new Date(Date.now() + 3 * 86400000);
+    // `dueDate` is a `@db.Date`: the date three Bangkok days ahead (2026-11-28). It was `now + 3 days`,
+    // an instant; at 08:15 that is 01:15Z, so the window [D+3 01:15Z, D+4 01:15Z) held only the
+    // midnight of D+4 and the reminder went out four days early, never three.
+    const in3days = new Date(businessDay().dateKey.getTime() + 3 * 86400000);
     const in3daysEnd = new Date(in3days.getTime() + 86400000);
     const upcoming = await this.prisma.purchaseRequest.findMany({
       where: {
