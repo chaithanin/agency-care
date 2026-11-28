@@ -3,7 +3,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { randomUUID } from 'crypto';
 import { stripSystemFields } from '../common/sanitize';
 
-const ADMIN_ROLES = ['admin', 'super_admin'];
+import { DOC_APPROVER_ROLES } from './docs-approval.rules';
+
+const ADMIN_ROLES: readonly string[] = DOC_APPROVER_ROLES;
 const MANAGER_ROLES = ['admin', 'super_admin', 'closer'];
 
 type DocType = 'sva' | 'svr' | 'mpa';

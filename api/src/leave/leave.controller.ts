@@ -3,6 +3,7 @@ import { LeaveService } from './leave.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { can, ADMIN_OR_CLOSER_ROLES } from '../common/role-access';
+import { LEAVE_APPROVER_ROLES } from './leave-approval.rules';
 
 @Controller('leave')
 export class LeaveController {
@@ -71,14 +72,14 @@ export class LeaveController {
   }
 
   // อนุมัติ
-  @Roles('admin', 'super_admin', 'closer')
+  @Roles(...LEAVE_APPROVER_ROLES)
   @Patch(':id/approve')
   approve(@Param('id') id: string, @CurrentUser() user: RequestUser) {
     return this.service.approve(id, user.id);
   }
 
   // ปฏิเสธ
-  @Roles('admin', 'super_admin', 'closer')
+  @Roles(...LEAVE_APPROVER_ROLES)
   @Patch(':id/reject')
   reject(@Param('id') id: string, @CurrentUser() user: RequestUser, @Body() body: { reason?: string }) {
     return this.service.reject(id, user.id, body.reason);

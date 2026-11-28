@@ -9,10 +9,33 @@ import { APPROVER_ROLES } from './approvals.rules';
 import { canSeeRequest, cleanTagged } from './approval-request.rules';
 import { AgencyService } from '../agency/agency.service';
 import { AGENCY_APPROVER_ROLES, AGENCY_AWAITING_APPROVAL } from '../agency/agency-approval.rules';
+import { LeaveService } from '../leave/leave.service';
+import { LEAVE_APPROVER_ROLES } from '../leave/leave-approval.rules';
+import { PrService } from '../pr/pr.service';
+import { canApprovePr } from '../pr/pr-workflow';
+import { DocsService } from '../docs/docs.service';
+import { DOC_APPROVER_ROLES, DOC_REJECTED_STATUS } from '../docs/docs-approval.rules';
 
 const APP_URL = () => process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
-interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
+interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string; additionalRoles?: string[] } }
+
+/**
+ * Who may decide each kind of item in the Approval Center - the rule of the module's own page, so
+ * the Center is another door into the same decision, not a second rule (2026-11-28). The queue
+ * shows an item only to somebody who may decide it, and the action checks again. Before, the
+ * action checked no role at all for leave, PR and document: any signed-in account could approve.
+ */
+export function decides(user: ReqUser['user'], module: string): boolean {
+  switch (module) {
+    case 'leave': return can(user, LEAVE_APPROVER_ROLES);
+    case 'pr': return canApprovePr(user);
+    case 'document': return (DOC_APPROVER_ROLES as readonly string[]).includes(effectiveRole(user));
+    case 'expense': return can(user, APPROVER_ROLES); // ExpensesService.decide applies its own rules too
+    case 'agency': return can(user, AGENCY_APPROVER_ROLES);
+    default: return false;
+  }
+}
 
 @Controller('approvals')
 @UseGuards(JwtAuthGuard)
@@ -23,6 +46,9 @@ export class ApprovalsController {
     private readonly notif: NotificationService,
     private readonly expenses: ExpensesService,
     private readonly agencies: AgencyService,
+    private readonly leave: LeaveService,
+    private readonly prs: PrService,
+    private readonly docs: DocsService,
   ) {}
 
   /** Unified queue — returns all pending items across all modules */
@@ -36,12 +62,12 @@ export class ApprovalsController {
     // A request addressed to somebody is theirs to decide whatever their role (2026-11-18). The
     // dialog offers managers as approvers, and a manager is not in APPROVER_ROLES - so a request
     // sent to a manager waited in a queue the manager was shown as empty.
-    const approver = can(req.user, APPROVER_ROLES);
-    if (!approver && module && module !== 'request') return { items: [], total: 0 };
+    const wants = (m: string) => (!module || module === m) && decides(req.user, m);
+    if (module && module !== 'request' && !decides(req.user, module)) return { items: [], total: 0 };
 
     const results: unknown[] = [];
 
-    if (approver && (!module || module === 'leave')) {
+    if (wants('leave')) {
       const leaves = await this.db.leaveRequest.findMany({
         where: { status: 'pending' },
         include: { employee: { select: { id: true, name: true, code: true } } },
@@ -51,7 +77,7 @@ export class ApprovalsController {
       results.push(...leaves.map(l => ({ ...l, _module: 'leave', _label: `Leave: ${l.employee.name}` })));
     }
 
-    if (approver && (!module || module === 'pr')) {
+    if (wants('pr')) {
       const prs = await this.db.purchaseRequest.findMany({
         where: { status: 'waiting_approval' },
         include: { createdBy: { select: { id: true, name: true } } },
@@ -61,7 +87,7 @@ export class ApprovalsController {
       results.push(...prs.map(p => ({ ...p, _module: 'pr', _label: `PR: ${p.title}` })));
     }
 
-    if (approver && (!module || module === 'document')) {
+    if (wants('document')) {
       const docs = await this.db.documentRecord.findMany({
         where: { status: 'pending_approval' },
         include: {
@@ -74,7 +100,7 @@ export class ApprovalsController {
       results.push(...docs.map(d => ({ ...d, _module: 'document', _label: `Doc: ${d.docNumber ?? d.id.slice(0,8)} (${d.docType.toUpperCase()})` })));
     }
 
-    if (approver && (!module || module === 'expense')) {
+    if (wants('expense')) {
       const expenses = await this.db.expenseReport.findMany({
         where: { status: 'pending' },
         include: { employee: { select: { id: true, name: true, code: true } } },
@@ -84,8 +110,7 @@ export class ApprovalsController {
       results.push(...expenses.map(e => ({ ...e, _module: 'expense', _label: `Expense: ${e.employee.name} ฿${e.amount}` })));
     }
 
-    // Agencies follow the agency routes' rule, not APPROVER_ROLES - see agency-approval.rules.ts.
-    if (can(req.user, AGENCY_APPROVER_ROLES) && (!module || module === 'agency')) {
+    if (wants('agency')) {
       const agencies = await this.db.agency.findMany({
         where: { approvalStatus: AGENCY_AWAITING_APPROVAL },
         include: { addedBy: { select: { name: true } } },
@@ -129,28 +154,18 @@ export class ApprovalsController {
     const userId = req.user.id;
     const now = new Date();
 
-    if (module === 'leave') {
-      return this.db.leaveRequest.update({
-        where: { id },
-        data: {
-          status: action === 'approve' ? 'approved' : 'rejected',
-          approvedById: userId,
-          approvedAt: now,
-          ...(action === 'reject' && note ? { rejectedReason: note } : {}),
-        },
-      });
-    }
-    if (module === 'pr') {
-      return this.db.purchaseRequest.update({
-        where: { id },
-        data: { status: action === 'approve' ? 'approved' : 'rejected', approverId: userId, approvedAt: now },
-      });
-    }
-    if (module === 'document') {
-      return this.db.documentRecord.update({
-        where: { id },
-        data: { status: action === 'approve' ? 'approved' : 'cancelled', approvedById: userId, approvedAt: now },
-      });
+    // Leave, PR and document decide through their own services: the same rule, the same checks
+    // (a leave must still be pending, a PR rejection needs a reason, a document must be at a step
+    // that allows it) and the same record and notifications as their own pages (2026-11-28).
+    if (module === 'leave' || module === 'pr' || module === 'document') {
+      if (!decides(req.user, module)) throw new ForbiddenException(`You may not decide this ${module === 'pr' ? 'PR' : module}`);
+      if (action !== 'approve' && action !== 'reject') throw new BadRequestException('action must be approve or reject');
+      const approve = action === 'approve';
+      if (module === 'leave') return approve ? this.leave.approve(id, userId) : this.leave.reject(id, userId, note);
+      if (module === 'pr') {
+        return this.prs.changeStatus(id, userId, req.user.activeRole ?? req.user.role ?? '', approve ? 'approved' : 'rejected', note, req.user);
+      }
+      return this.docs.changeStatus(id, userId, effectiveRole(req.user), approve ? 'approved' : DOC_REJECTED_STATUS, note);
     }
     if (module === 'expense') {
       // Through the expenses service, so a decision made here notifies the person who raised it and
@@ -164,7 +179,7 @@ export class ApprovalsController {
     if (module === 'agency') {
       // Through AgencyService, so a decision made here is the one the Agency Approvals page makes:
       // audited, onboarding started, the agency welcomed - and a rejection sends it back to draft.
-      if (!can(req.user, AGENCY_APPROVER_ROLES)) throw new ForbiddenException('Only an administrator decides on a new agency');
+      if (!decides(req.user, 'agency')) throw new ForbiddenException('Only an administrator decides on a new agency');
       if (action === 'approve') return this.agencies.approveAgency(id, userId);
       if (action === 'reject') return this.agencies.rejectAgency(id, userId, note);
       throw new BadRequestException('action must be approve or reject');
