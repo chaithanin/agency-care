@@ -28,7 +28,8 @@ export function sharedNumbers(input: {
   agencies: readonly { id: string; name: string; code: string | null }[];
 }): SharedNumberRow[] {
   const shared = new Map<string, Set<string>>();
-  for (const [k, owners] of input.index.owners) if (owners.size > 1) shared.set(k, new Set(owners));
+  // the numbers the rule refuses to decide on - a closed copy beside one active agency is decided
+  for (const [k, owners] of input.index.contested) shared.set(k, new Set(owners));
   if (!shared.size) return [];
 
   const agencyById = new Map(input.agencies.map((a) => [a.id, a]));

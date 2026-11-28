@@ -233,7 +233,7 @@ export class CallingService {
     });
     const loaded = await loadAgencyNumbers(this.prisma, unlinked.map(ourSideNumber));
     const index = buildAgencyPhoneIndex(loaded);
-    const ids = [...new Set([...index.owners.values()].filter((s) => s.size > 1).flatMap((s) => [...s]))];
+    const ids = [...new Set([...index.contested.values()].flatMap((s) => [...s]))];
     const agencies = ids.length
       ? await this.prisma.agency.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, code: true } })
       : [];
