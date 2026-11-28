@@ -29,7 +29,7 @@ const {
   HeadingLevel, AlignmentType, WidthType, ShadingType, BorderStyle, LevelFormat, PageBreak,
   Header, Footer, PageNumber,
 } = require('docx');
-const { GROUPS, OTHER } = require('./module-data');
+const { GROUPS, OTHER, ADDRESS_ONLY } = require('./module-data');
 const { managerGroups, closerGroups, managerOnlyGroups, salesNav, staffNav, ADMIN_ONLY, COUNT } = require('./menu-data');
 
 const OUT = path.join(__dirname, 'Agency-Care-Manual.docx');
@@ -70,6 +70,7 @@ for (const [, , , rows] of GROUPS) {
 for (const [, rows] of OTHER) {
   for (const [, p, desc] of rows) if (!BY_PATH.has(p)) BY_PATH.set(p, { desc, access: '' });
 }
+for (const [, p, desc, access] of ADDRESS_ONLY[2]) if (!BY_PATH.has(p)) BY_PATH.set(p, { desc, access: access || '' });
 const BLURB = new Map(GROUPS.map(([label, , blurb]) => [label, blurb]));
 
 // ── building blocks ────────────────────────────────────────────────────────────────────────────
@@ -228,6 +229,10 @@ const children = [
     h2(label),
     screenTable(rows.map(([l, to]) => ({ label: l, to, adminOnly: false }))),
   ]),
+  // screens on no menu (owner, 2026-11-28): documented, not added to a menu, not deleted
+  h2(ADDRESS_ONLY[0]),
+  lead(ADDRESS_ONLY[1]),
+  screenTable(ADDRESS_ONLY[2].map(([l, to]) => ({ label: l, to, adminOnly: false }))),
 ];
 
 const doc = new Document({
@@ -276,7 +281,7 @@ Packer.toBuffer(doc).then((buf) => {
   console.log(`wrote ${OUT} - ${(buf.length / 1024).toFixed(0)} KB, ${tables} tables,`
     + ` ${children.filter((c) => c instanceof Paragraph).length} paragraphs`);
   console.log(`  parts: 6 · manager ${COUNT.MANAGER} / closer ${COUNT.CLOSER} / sales ${salesNav.length} / staff ${staffNav.length}`
-    + ` · reference ${GROUPS.reduce((n, g) => n + g[3].length, 0) + OTHER.reduce((n, g) => n + g[1].length, 0)} destinations`);
+    + ` · reference ${GROUPS.reduce((n, g) => n + g[3].length, 0) + OTHER.reduce((n, g) => n + g[1].length, 0)} destinations + ${ADDRESS_ONLY[2].length} by address only`);
   const bad = COLS.reduce((a, b) => a + b, 0) !== CONTENT_W;
   if (bad) { console.error('COLUMN WIDTHS DO NOT SUM TO THE CONTENT WIDTH'); process.exit(1); }
 });

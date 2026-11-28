@@ -24,7 +24,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { GROUPS, OTHER } = require('./module-data');
+const { GROUPS, OTHER, ADDRESS_ONLY } = require('./module-data');
 const { managerGroups, salesNav, staffNav, ADMIN_ONLY, COUNT } = require('./menu-data');
 
 const OUT = path.join(__dirname, '..', 'api', 'src', 'assistant', 'knowledge.generated.ts');
@@ -76,6 +76,17 @@ for (const [label, rows] of OTHER) {
   }
   lines.push('');
 }
+// Screens on no menu (owner, 2026-11-28). Asked where one is, the answer is "type its address",
+// and for the old addresses, which page and tab it opens - not a menu path that does not exist.
+{
+  const [label, blurb, rows] = ADDRESS_ONLY;
+  lines.push(`## ${text(label)}`);
+  if (blurb) lines.push(text(blurb));
+  for (const [name, p, desc, access] of rows) {
+    lines.push(`- **${text(name)}** (${p}) — ${text(desc)} Who can open it: ${text(access)}. On the menu for: ${reach(p)}; open it by typing the address.`);
+  }
+  lines.push('');
+}
 
 const body = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 const header = `/* eslint-disable */
@@ -94,4 +105,5 @@ fs.writeFileSync(OUT,
   + `export const KNOWLEDGE_TOKENS = ${Math.round(body.length / 4)};\n`, 'utf8');
 
 console.log(`wrote ${OUT} — ${body.length} chars, ~${Math.round(body.length / 4)} tokens, `
-  + `${GROUPS.reduce((n, g) => n + g[3].length, 0) + OTHER.reduce((n, g) => n + g[1].length, 0)} screens`);
+  + `${GROUPS.reduce((n, g) => n + g[3].length, 0) + OTHER.reduce((n, g) => n + g[1].length, 0)} on a menu, `
+  + `${ADDRESS_ONLY[2].length} opened by address only`);

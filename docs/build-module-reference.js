@@ -21,7 +21,7 @@ const STYLE = SIBLING.slice(SIBLING.indexOf('<style>'), SIBLING.indexOf('</style
 
 const OUT = path.join(__dirname, 'manual-5-modules.html');
 
-const { GROUPS, OTHER } = require('./module-data');
+const { GROUPS, OTHER, ADDRESS_ONLY } = require('./module-data');
 
 const esc = (s) => s.replace(/&(?!(amp|lt|gt|quot|#\d+);)/g, '&amp;');
 
@@ -63,6 +63,22 @@ for (const [heading, items] of OTHER) {
 }
 body += `  </div>\n</section>\n`;
 
+// Screens on no menu (owner, 2026-11-28): documented, not added to a menu, not deleted.
+{
+  const [title, rule, items] = ADDRESS_ONLY;
+  n += 1;
+  toc += `<a href="#g-address">${title}</a>\n`;
+  body += `<section id="g-address">\n  <div class="wrap">\n    <h2><span class="num">${String(n).padStart(2, '0')}</span>${title}</h2>\n`;
+  body += `    <p class="section-sub">${rule}</p>\n`;
+  body += `    <div class="tbl-scroll"><table>\n      <thead><tr><th>Screen</th><th>Path</th><th>What it is for</th><th>Who can open it</th></tr></thead>\n      <tbody>\n`;
+  for (const [label, to, d, a] of items) {
+    total += 1;
+    if (d) verified += 1;
+    body += `        <tr><td><b>${label}</b></td><td><code>${esc(to)}</code></td><td>${esc(d)}</td><td>${esc(a || '—')}</td></tr>\n`;
+  }
+  body += `      </tbody>\n    </table></div>\n  </div>\n</section>\n`;
+}
+
 const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -100,6 +116,7 @@ ${toc}</div></nav>
         <li><b>Access</b> names a restriction tighter than the group\u2019s own rule. A group rule such as <i>Support Manager and above</i> applies to every row in it.</li>
         <li><b>What it is for</b> is taken from what the page itself states on screen. Where a row reads <span class="badge">see the role manual</span>, that page is already covered in the Administrator, Manager or Sales manual and is not re-described here.</li>
         <li>Several destinations are <b>the same page reached from two places</b> \u2014 Commission under both Sales and Reports, for instance. The table says so where that is the case.</li>
+        <li><b>Opened by address only</b>, the last section, lists the screens that are on no menu at all: what each one opens, and who can open it.</li>
       </ul>
     </div>
     <div class="note">Paths are the real routes. A path that carries a query string, such as <code>/people/master?tab=zones</code>, opens one page on a particular tab.</div>
