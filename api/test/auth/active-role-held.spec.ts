@@ -41,7 +41,11 @@ describe('the approvals queue asks both roles', () => {
   it('uses the shared rule rather than the switched role', () => {
     // 2026-11-18: the gate became a value, because a request ADDRESSED to someone is theirs to
     // decide whatever their role (test/approvals/approval-request-tags.spec.ts). Same shared rule.
-    expect(controller).toMatch(/const approver = can\(req\.user, APPROVER_ROLES\);/);
+    // 2026-11-28: each kind of item now follows its own module's rule (decides()), still with both
+    // roles - can() for the lists, canApprovePr for PRs, effectiveRole for documents.
+    expect(controller).toMatch(/case 'expense': return can\(user, APPROVER_ROLES\)/);
+    expect(controller).toMatch(/case 'leave': return can\(user, LEAVE_APPROVER_ROLES\)/);
+    expect(controller).toMatch(/decides\(req\.user, module\)/);
     expect(controller).not.toMatch(/req\.user\.activeRole \?\? req\.user\.role \?\? 'sales'/);
   });
 
