@@ -1,12 +1,18 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { recipients, refKey } from '../notification-outbox/emit.rules';
+import { effectiveRole } from '../common/role-access';
+import { LinkedTaskActor, LinkedTaskRow, LinkedTaskService, TaskSourceView } from '../task-link/linked-task.service';
 import {
   ExpenseDecisionAction, decisionError, editError, expenseEvent, isExpenseManager, isRevision,
   parseAmount, parseCurrency, submitError,
 } from './expenses.rules';
+import {
+  EXPENSE_TASK_SOURCE, decisionForTaskStatus, expenseClaimPath, expenseMoney, mayDecideClaim, taskStatusForDecision,
+} from './expense-task-link.rules';
+import { ExpenseTaskLinkService } from './expense-task-link.service';
 
 export interface ExpenseActor {
   userId: string;
@@ -22,13 +28,28 @@ export interface ExpenseActor {
  * reason while neither told anybody. One place now, so a decision always notifies.
  */
 @Injectable()
-export class ExpensesService {
+export class ExpensesService implements OnModuleInit {
+  private readonly logger = new Logger(ExpensesService.name);
+
   constructor(
     private readonly db: PrismaService,
     private readonly outbox: OutboxService,
     // Optional and last: tests build this service positionally without it.
     @Optional() private readonly audit?: AuditService,
+    // The Management task each submitted claim opens (owner, 2026-11-30). After `audit` and
+    // optional-chained: the older specs build this service positionally without them.
+    @Optional() private readonly link?: ExpenseTaskLinkService,
+    @Optional() private readonly linked?: LinkedTaskService,
   ) {}
+
+  /** The task side asks this service before it closes a claim's task (expense-task-link.rules.ts). */
+  onModuleInit() {
+    this.linked?.register(EXPENSE_TASK_SOURCE, {
+      beforeTaskStatus: (task, next, actor, opts) => this.beforeTaskStatus(task, next, actor, opts.note),
+      describe: (task, viewer) => this.describeForTask(task, viewer),
+      closableBy: (tasks, viewer) => this.closableBy(tasks, viewer),
+    });
+  }
 
   /**
    * The company-wide History drawer reads the audit log (owner, 2026-11-30: "who edited
@@ -104,11 +125,15 @@ export class ExpensesService {
     const dMap = new Map(departments.map((d) => [d.id, d.name]));
     const uMap = new Map(approvers.map((u) => [u.id, u.name]));
 
+    // the Management task each claim opened, if any - one query for the page (owner, 2026-11-30)
+    const tasks = (await this.link?.tasksOf(rows.map((r) => r.id)).catch(() => null)) ?? new Map();
+
     return rows.map((r) => ({
       ...r,
       agencyName: r.agencyId ? aMap.get(r.agencyId) ?? null : null,
       departmentName: r.departmentId ? dMap.get(r.departmentId) ?? null : null,
       approverName: r.approverId ? uMap.get(r.approverId) ?? null : null,
+      linkedTask: tasks.get(r.id) ?? null,
     }));
   }
 
@@ -156,6 +181,7 @@ export class ExpensesService {
     if (draft) return expense;
     await this.logDecision(expense.id, 'submit', actor.userId, null, expense.amount, 'pending');
     await this.notifySubmitted(expense, actor.userId).catch(() => undefined);
+    await this.openTask(expense, actor.userId);
     return expense;
   }
 
@@ -187,7 +213,17 @@ export class ExpensesService {
     await this.logDecision(id, 'submit', actor.userId, null, updated.amount, 'pending');
     this.audited(actor, 'update', id, updated, { note: 'submitted' });
     await this.notifySubmitted(updated, actor.userId).catch(() => undefined);
+    await this.openTask(updated, actor.userId);
     return updated;
+  }
+
+  /**
+   * The Management task of a claim just sent for approval (owner, 2026-11-30). Silent - the
+   * approvers were just told - and never the reason a claim fails to save.
+   */
+  private async openTask(e: Parameters<ExpenseTaskLinkService['openExpenseTask']>[0], senderId: string) {
+    await this.link?.openExpenseTask(e, senderId)
+      .catch((err) => this.logger.warn(`expense ${e.id}: task not created - ${(err as Error).message}`));
   }
 
   /** Everything an approver can look at: the receipt field plus the shared file box. */
@@ -276,6 +312,9 @@ export class ExpensesService {
 
     const gone = await this.db.expenseReport.delete({ where: { id } });
     this.audited(actor, 'delete', id, before, { before: { status: before.status } });
+    // Deleting a draft or a pending claim is how its owner withdraws it: its task is cancelled with it.
+    await this.link?.onClaimRemoved(before, { id: actor.userId, name: await this.nameOf(actor.userId) })
+      .catch((e) => this.logger.warn(`expense ${id}: task not cancelled - ${(e as Error).message}`));
     return gone;
   }
 
@@ -319,6 +358,11 @@ export class ExpensesService {
         `Changed after being ${before.status}: ${changed}`,
         updated.amount, updated.status,
       );
+    }
+    // A pending claim's task follows a new approver or amount (expense-task-link.service.ts).
+    if (updated.status === 'pending') {
+      await this.link?.onClaimChanged(before, updated, { id: actor.userId, name: await this.nameOf(actor.userId) })
+        .catch((e) => this.logger.warn(`expense ${id}: task not updated - ${(e as Error).message}`));
     }
     return updated;
   }
@@ -384,10 +428,94 @@ export class ExpensesService {
         (action === 'reject' && note ? `\nReason: ${note}` : ''),
     }).catch(() => undefined);
 
+    // Its Management task closes with it - straight to the task table, so this never comes back here.
+    await this.link?.onClaimDecided(updated, { id: actor.userId, name: await this.nameOf(actor.userId) })
+      .catch((e) => this.logger.warn(`expense ${id}: task not closed - ${(e as Error).message}`));
+
     return updated;
   }
 
+  /**
+   * Somebody is moving a claim's task. Closing it IS the claim's decision, so it is made here through
+   * decide() - the expense rule decides who (decisionError), exactly as on the Expenses page and in
+   * the Approval Center. Anything short of closing (start, waiting) leaves the claim pending.
+   */
+  async beforeTaskStatus(task: LinkedTaskRow, next: string, actor: LinkedTaskActor, note?: string | null): Promise<LinkedTaskRow | null> {
+    const action = decisionForTaskStatus(next);
+    if (!action || !task.sourceId) return null;
+    const e = await this.db.expenseReport.findUnique({ where: { id: task.sourceId } });
+    if (!e) return null; // the claim is gone; the task is just a task now
+    if (e.status !== 'pending') {
+      // Already decided. Closing the task the same way only brings it into line; the other way is refused.
+      if (taskStatusForDecision(e.status) === next) return (await this.link?.onClaimDecided(e, actor)) ?? null;
+      throw new BadRequestException(`This expense was already ${e.status}, so its task cannot be ${next === 'done' ? 'completed' : 'cancelled'}`);
+    }
+    // the more privileged of the two roles, as the Approval Center reads it
+    await this.decide({ userId: actor.id, role: effectiveRole(actor), employeeId: null }, e.id, action, note ?? undefined);
+    return this.db.task.findUnique({ where: { id: task.id } });
+  }
+
+  /** What the task page shows about its claim. Not the receipt itself: a link to the claim, where it is. */
+  async describeForTask(task: LinkedTaskRow, viewer: LinkedTaskActor): Promise<TaskSourceView | null> {
+    if (!task.sourceId) return null;
+    const e = await this.db.expenseReport.findUnique({
+      where: { id: task.sourceId }, include: { employee: { select: { name: true, userId: true } } },
+    });
+    if (!e) return null;
+    const approver = e.approverId ? await this.nameOf(e.approverId) : null;
+    const decidedBy = e.approvedById ? await this.nameOf(e.approvedById) : null;
+    const mine = !!e.employee?.userId && e.employee.userId === viewer.id;
+    return {
+      type: EXPENSE_TASK_SOURCE, id: e.id, label: 'Expense claim',
+      title: `${expenseMoney(e.amount, e.currency)} ${e.category} - ${e.employee?.name ?? ''}`.trim(),
+      status: e.status,
+      path: expenseClaimPath(e.id),
+      canDecide: mayDecideClaim(viewer, e),
+      decider: e.status === 'pending' ? (approver ?? 'any manager') : (decidedBy ?? approver),
+      decisionNote: e.status === 'pending' ? null : e.note ?? null,
+      // the claim's own file box, read where it lives - for its owner and the people who manage expenses
+      filesEntity: mine || isExpenseManager(effectiveRole(viewer)) ? 'expense' : null,
+    };
+  }
+
+  /** Of these tasks, the ones whose claim is still pending and this person may decide. */
+  async closableBy(tasks: LinkedTaskRow[], viewer: LinkedTaskActor): Promise<Set<string>> {
+    const ids = tasks.map((t) => t.sourceId).filter(Boolean) as string[];
+    if (!ids.length) return new Set();
+    const open = await this.db.expenseReport.findMany({
+      where: { id: { in: ids }, status: 'pending' }, select: { id: true, status: true, approverId: true },
+    });
+    const mayDecide = new Set(open.filter((e) => mayDecideClaim(viewer, e)).map((e) => e.id));
+    return new Set(tasks.filter((t) => t.sourceId && mayDecide.has(t.sourceId)).map((t) => t.id));
+  }
+
+  /**
+   * Open the task of a claim sent before tasks were (nothing is backfilled). Its owner, or someone
+   * who may decide it - and only while it is still pending.
+   */
+  async createTaskFor(actor: ExpenseActor & { activeRole?: string | null }, id: string) {
+    const e = await this.db.expenseReport.findUnique({ where: { id } });
+    if (!e) throw new NotFoundException('Expense not found');
+    const mine = !!actor.employeeId && actor.employeeId === e.employeeId;
+    if (!mine && !mayDecideClaim({ id: actor.userId, role: actor.role, activeRole: actor.activeRole }, e)) {
+      throw new ForbiddenException('Only the owner of this expense or someone who may decide it can open its task');
+    }
+    if (e.status !== 'pending') {
+      throw new BadRequestException(e.status === 'draft' ? 'Send this expense for approval first' : `This expense was already ${e.status}`);
+    }
+    if (!this.link) throw new BadRequestException('Tasks are not available');
+    const task = await this.link.openExpenseTask(e, actor.userId);
+    if (!task) throw new BadRequestException('Nobody who may decide this expense has a staff record, so nobody can hold a task for it');
+    return { id: task.id, title: task.title, status: task.status };
+  }
+
+  private async nameOf(userId: string): Promise<string | null> {
+    const u = await this.db.user?.findUnique({ where: { id: userId }, select: { name: true } }).catch(() => null);
+    return u?.name ?? null;
+  }
+
   /** ฿ only for baht; any other currency is printed as its code, never as the wrong symbol. */
+  // (expense-task-link.rules.ts `expenseMoney` writes the same for the task title; fr25.spec pins this one)
   private money(amount: unknown, currency?: string | null): string {
     const n = Number(amount).toLocaleString();
     const c = (currency ?? 'THB').toUpperCase();

@@ -1,10 +1,10 @@
 import { useEffect, useState, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Table, TableHead,
   TableRow, TableCell, TableBody, Button, TextField, Select, MenuItem,
   FormControl, InputLabel, Dialog, DialogTitle, DialogContent, DialogActions,
-  Alert, IconButton, Tooltip, Stack, useMediaQuery,
+  Alert, IconButton, Tooltip, Stack, useMediaQuery, Link,
 } from '@mui/material';
 import { Add, Refresh, CheckCircle, Cancel, Receipt, Clear } from '@mui/icons-material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
@@ -42,6 +42,8 @@ interface Expense {
   currency?: string | null;
   approverId?: string | null; approverName?: string | null;
   submittedAt?: string | null;
+  /** The Management task this claim opened when it was sent for approval (owner, 2026-11-30). */
+  linkedTask?: { id: string; title: string; status: string } | null;
 }
 
 interface Decision {
@@ -103,6 +105,40 @@ export default function ExpensePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [history, setHistory] = useState<Decision[] | null>(null);
+  // `?expense=<id>` - opened from the claim's Management task: that one claim (owner, 2026-11-30)
+  const onlyId = searchParams.get('expense');
+  const showAll = () => { const next = new URLSearchParams(searchParams); next.delete('expense'); setSearchParams(next, { replace: true }); };
+
+  /** Open the task of a claim sent before claims had one (nothing is backfilled). */
+  const createTask = async (id: string) => {
+    try {
+      await api.post(`/expenses/${id}/task`);
+      toast.success('Task created');
+      load();
+    } catch (e) { toast.error(errMsg(e)); }
+  };
+
+  /**
+   * The claim's Management task: a link once it has one; for a pending claim without one (sent
+   * before tasks were), a button for its owner or a manager. Deciding from the task is the same
+   * decision as Approve / Reject here.
+   */
+  const taskCell = (e: Expense) => {
+    if (e.linkedTask) {
+      return (
+        <Link component={RouterLink} to={`/management/tasks/${e.linkedTask.id}`} variant="caption" sx={{ display: 'block', mt: 0.5 }}>
+          Open task
+        </Link>
+      );
+    }
+    const mine = !!user?.employee?.id && user.employee.id === e.employee?.id;
+    if (e.status !== 'pending' || !(mine || isManager)) return null;
+    return (
+      <Button size="small" sx={{ mt: 0.5, p: 0, minWidth: 0, fontSize: 12 }} onClick={() => createTask(e.id)}>
+        Create task
+      </Button>
+    );
+  };
 
   const load = async () => {
     setLoading(true); setLoadErr(null);
@@ -249,6 +285,7 @@ export default function ExpensePage() {
   const filteredItems = useMemo(() => {
     return items.filter(e => {
       // Status filter
+      if (onlyId && e.id !== onlyId) return false;
       if (filterStatus && e.status !== filterStatus) return false;
 
       // Search filter — match multiple words at once (every word must be found)
@@ -260,7 +297,7 @@ export default function ExpensePage() {
 
       return true;
     });
-  }, [items, filterStatus, filterSearch]);
+  }, [items, filterStatus, filterSearch, onlyId]);
 
   // Monthly expense summary (for the chart)
   const monthlyData = useMemo(() => {
@@ -427,6 +464,12 @@ export default function ExpensePage() {
         </Box>
       </Paper>
 
+      {onlyId && (
+        <Alert severity="info" sx={{ mb: 1.5 }} action={<Button color="inherit" size="small" onClick={showAll}>Show all</Button>}>
+          Showing one expense claim, opened from its task.
+        </Alert>
+      )}
+
       {/* Table */}
       {isMobile ? (
         <Box>
@@ -438,7 +481,10 @@ export default function ExpensePage() {
                 <Paper key={e.id} variant="outlined" sx={{ p: 1.5 }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
                     <StaffName name={e.employee?.name} employeeId={e.employee?.id} sub={e.employee?.code} bold />
-                    <Chip label={statusLabel(e.status)} size="small" color={statusColor(e.status)} />
+                    <Box textAlign="right">
+                      <Chip label={statusLabel(e.status)} size="small" color={statusColor(e.status)} />
+                      {taskCell(e)}
+                    </Box>
                   </Stack>
                   <Stack spacing={0.5} mt={1}>
                     <Typography variant="caption" color="text.secondary">
@@ -500,6 +546,7 @@ export default function ExpensePage() {
                   <TableCell>{receiptCell(e)}</TableCell>
                   <TableCell>
                     <Chip label={statusLabel(e.status)} size="small" color={statusColor(e.status)} />
+                    {taskCell(e)}
                   </TableCell>
                   <TableCell>
                     {e.approverName
