@@ -100,14 +100,4 @@ export class MasterDataController {
     return this.db.masterData.delete({ where: { id } });
   }
 
-  // ── Approval Rules ───────────────────────────────────────────────
-  @Roles('admin', 'closer', 'sales')
-  @Get('approval-rules')
-  approvalRules() {
-    return this.db.approvalRule.findMany({ orderBy: { module: 'asc' } });
-  }
-  @Patch('approval-rules/:id')
-  updateApprovalRule(@Param('id') id: string, @Body() b: Record<string, unknown>) {
-    return this.db.approvalRule.update({ where: { id }, data: b });
-  }
 }
