@@ -27,7 +27,7 @@ export class AutoAssignController {
     return this.service.history(limit ? parseInt(limit, 10) : 100);
   }
 
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Post('yearly-plans')
   generateYearlyPlans(@Body() body: { year?: number }) {
     const year = body.year ?? new Date().getUTCFullYear() + 1;

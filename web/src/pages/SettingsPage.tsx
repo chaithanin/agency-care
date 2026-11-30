@@ -86,6 +86,9 @@ function SettingCard({ icon, iconBg, title, desc, href }: SettingsCard) {
 export default function SettingsPage() {
   const { user } = useAuth();
   const isAdmin = can(user, ADMIN_ROLES);
+  // Connecting Zoho or Meta is for administrators only (owner, 2026-11-30): the API refuses a
+  // manager there now that RolesGuard has no manager bypass, so the cards are not offered either.
+  const isSystemAdmin = can(user, ['admin', 'super_admin']);
   const isCloser = can(user, ['closer']);
 
   return (
@@ -137,7 +140,7 @@ export default function SettingsPage() {
               />
             </Grid>
             {/* Zoho CRM, read-only (2026-11-26) — the token stays encrypted on the server */}
-            <Grid item xs={12} sm={6} md={4}>
+            {isSystemAdmin && <Grid item xs={12} sm={6} md={4}>
               <SettingCard
                 icon={<LinkRoundedIcon />}
                 iconBg="#e42527"
@@ -145,9 +148,9 @@ export default function SettingsPage() {
                 desc="Connect Zoho CRM read-only and test it; nothing is imported from here"
                 href="/settings/integrations/zoho"
               />
-            </Grid>
+            </Grid>}
             {/* Meta, read-only (2026-11-26) — the system-user token stays encrypted on the server */}
-            <Grid item xs={12} sm={6} md={4}>
+            {isSystemAdmin && <Grid item xs={12} sm={6} md={4}>
               <SettingCard
                 icon={<LinkRoundedIcon />}
                 iconBg="#0866FF"
@@ -155,7 +158,7 @@ export default function SettingsPage() {
                 desc="Save the system-user token and choose which ad accounts and Pages Agency Care reads"
                 href="/settings/integrations/meta"
               />
-            </Grid>
+            </Grid>}
             {/* Imported sales carry the seller as text. When the name matches nobody, the money
                 sits in the sales report under nobody until an administrator maps it here. */}
             <Grid item xs={12} sm={6} md={4}>

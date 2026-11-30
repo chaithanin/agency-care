@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { assertMayChangeAccount } from '../common/role-assignment';
 import * as argon2 from 'argon2';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -176,6 +177,8 @@ export class PeopleService {
     const legacyPosition = await this.legacyPositionOf(dto.positionId);
     // System Role คนละเรื่องกับ Position — ค่าเริ่มต้นเป็น sales (สิทธิ์ต่ำสุดที่ใช้งานได้)
     const role = (dto.systemRole ?? 'sales') as never;
+    // the same rule as /users: nobody creates an account above their own role (common/role-assignment.ts)
+    if (!linkUser) assertMayChangeAccount({ actorId: user.id, actorRole: user.role, newRole: dto.systemRole ?? 'sales', newAdditionalRoles: dto.additionalRoles });
     const isActive = dto.isActive ?? true;
 
     // สร้าง User + Employee ในทรานแซกชันเดียว — ไม่ให้เหลือ user ลอยถ้า employee พัง

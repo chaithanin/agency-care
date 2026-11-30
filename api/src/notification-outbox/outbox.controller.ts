@@ -31,7 +31,7 @@ export class OutboxController {
 
   // Checked here as well as by @Roles: the global RolesGuard lets the manager role through every
   // @Roles list, and managers must not change what other people receive.
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'manager', 'super_admin')
   @Post('role-defaults/:role/:eventKey')
   setRoleDefault(@CurrentUser() user: RequestUser, @Param('role') role: string, @Param('eventKey') eventKey: string, @Body() body: ChannelSet) {
     if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator, super admin or manager can change notification defaults.');
@@ -39,7 +39,7 @@ export class OutboxController {
   }
 
   /** Undo: drop the override so the event's own default applies again. Same guard as setting one. */
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'manager', 'super_admin')
   @Delete('role-defaults/:role/:eventKey')
   clearRoleDefault(@CurrentUser() user: RequestUser, @Param('role') role: string, @Param('eventKey') eventKey: string) {
     if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator, super admin or manager can change notification defaults.');

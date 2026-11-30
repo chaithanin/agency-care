@@ -10,7 +10,7 @@ import type { Audience } from './rich-menu.definitions';
  * so it is limited to admin / super_admin (decided from user.role).
  */
 @UseGuards(JwtAuthGuard)
-@Roles('admin', 'super_admin')
+@Roles('admin', 'manager', 'super_admin')
 @Controller('line-rich-menu')
 export class LineRichMenuController {
   constructor(private readonly svc: LineRichMenuService) {}
