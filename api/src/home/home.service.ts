@@ -242,7 +242,7 @@ export class HomeService {
         where: { id: { in: planIds } },
         select: {
           id: true, planDate: true, workflowTemplate: true, actionType: true,
-          communicationType: true, communicationPlatform: true, communicationPlatformOther: true,
+          communicationType: true, plannedCommunicationType: true, communicationPlatform: true, communicationPlatformOther: true,
           agency: { select: { name: true } },
         },
       }).catch(() => [] as any[]) : [];
@@ -266,7 +266,8 @@ export class HomeService {
           const kind = plan
             ? feedKindOf(plan)
             : feedKindOf({ actionType: meta.after?.actionType ?? null });
-          const noun = `${kind.label} plan`;
+          // "Call plan" / "Text plan" — not "Plan to call plan" (the chip already says planned or done).
+          const noun = `${kind.noun} plan`;
           const change = planChange(a.action, meta, noun);
           const day = shortDay(plan?.planDate);
           posts.push({
@@ -331,7 +332,7 @@ export class HomeService {
           id: `ci-${c.id}`, type: 'visit', kind: 'checkin', kindLabel: 'Check-in', occurredAt: c.checkinAt,
           actor: c.employee?.name,
           actorPhoto: c.employee?.user?.photoUrl ?? null,
-          title: `Checked in for a ${feedKindOf(c.visitPlan).label}`,
+          title: `Checked in for a ${feedKindOf(c.visitPlan).noun}`,
           customerName: c.visitPlan?.agency?.name ?? '',
           description: [dist, checkinGpsLabel(c.gpsStatus)].filter(Boolean).join(' · '),
           status: 'done',
@@ -957,7 +958,7 @@ export class HomeService {
             recipientName: true, interestLevel: true, newLeads: true, nextVisitDate: true,
             purposes: true, visitType: true,
             visitPlan: { select: { id: true, planDate: true, status: true, workflowTemplate: true, actionType: true,
-              communicationType: true, communicationPlatform: true, communicationPlatformOther: true,
+              communicationType: true, plannedCommunicationType: true, communicationPlatform: true, communicationPlatformOther: true,
               agency: { select: { name: true, code: true } },
               employee: { select: { name: true, user: { select: { photoUrl: true } } } } } } },
         });
@@ -965,7 +966,7 @@ export class HomeService {
         const purposes = Array.isArray(r.purposes) ? r.purposes.filter(Boolean).join(' · ') : '';
         return {
           kind: 'visit_report',
-          // the same words as the feed card it was opened from: "Phone call report", "Text via LINE report"
+          // the same words as the feed card it was opened from: "Called by phone report", "Texted via LINE report"
           title: `${reportHeadline(r.visitPlan)} report`,
           actor: r.visitPlan?.employee?.name,
           actorPhoto: r.visitPlan?.employee?.user?.photoUrl ?? null,

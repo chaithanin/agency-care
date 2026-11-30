@@ -1,5 +1,7 @@
 import { Alert, Box, Chip, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
-import { PLAN_CATEGORY_OPTIONS, SpreadLayout, SpreadRow, rowsByDay } from '../api/planSpread';
+import { PLAN_CATEGORY_OPTIONS, SpreadLayout, SpreadRow, rowsByDay, rowsMissingCallOrText } from '../api/planSpread';
+import { CALL_TEXT_TEMPLATE } from '../utils/callOrText';
+import CallOrTextChoice from './CallOrTextChoice';
 import { formatDate } from '../utils/format';
 
 /**
@@ -21,6 +23,7 @@ export default function PlanSpreadReview({ rows, layout, agencyName, onChange }:
   const patch = (agencyId: string, day: string, p: Partial<SpreadRow>) =>
     onChange(rows.map((r) => (r.agencyId === agencyId && r.day === day ? { ...r, ...p } : r)));
   const duplicates = rows.filter((r) => r.duplicate).length;
+  const unchosen = rowsMissingCallOrText(rows).length;
   const weekday = (day: string) => formatDate(`${day}T00:00:00`, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
 
   return (
@@ -50,6 +53,12 @@ export default function PlanSpreadReview({ rows, layout, agencyName, onChange }:
         </Alert>
       )}
 
+      {unchosen > 0 && (
+        <Alert severity="warning" sx={{ py: 0 }}>
+          {unchosen} Call / Text {unchosen === 1 ? 'plan needs' : 'plans need'} Call or Text chosen before creating.
+        </Alert>
+      )}
+
       <Box sx={{ maxHeight: 380, overflowY: 'auto', pr: 0.5 }}>
         <Stack spacing={1.5}>
           {rowsByDay(rows).map((g) => (
@@ -70,6 +79,11 @@ export default function PlanSpreadReview({ rows, layout, agencyName, onChange }:
                       <MenuItem value=""><em>Not set</em></MenuItem>
                       {PLAN_CATEGORY_OPTIONS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
                     </TextField>
+                    {r.category === CALL_TEXT_TEMPLATE && (
+                      <CallOrTextChoice label="Call or text" value={r.callOrText} disabled={r.duplicate}
+                        error={!r.duplicate && !r.callOrText}
+                        onChange={(v) => patch(r.agencyId, r.day, { callOrText: v })} />
+                    )}
                     <TextField size="small" label="Plan content" value={r.note} disabled={r.duplicate}
                       onChange={(e) => patch(r.agencyId, r.day, { note: e.target.value })} sx={{ flex: 2, minWidth: 200 }} />
                   </Stack>

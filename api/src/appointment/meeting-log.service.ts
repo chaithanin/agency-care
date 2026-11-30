@@ -6,6 +6,7 @@ import { ADMIN_ROLES, can } from '../common/role-access';
 import { bangkokToday, businessDayStart, dayRangeFilter } from '../common/day-range';
 import { CALL_TEXT_TEMPLATE, callTextWhere, physicalVisitWhere } from '../common/reporting-metrics';
 import { connectedCallWhere } from '../calling/agency-phone-match.rules';
+import { callTextNoun } from '../common/call-or-text';
 import type { RequestUser } from '../common/current-user.decorator';
 
 /**
@@ -332,7 +333,7 @@ export class MeetingLogService {
             orderBy: [{ planDate: 'desc' }, { id: 'desc' }],
             take,
             select: {
-              id: true, planDate: true, workflowTemplate: true, communicationType: true, communicationAt: true,
+              id: true, planDate: true, workflowTemplate: true, communicationType: true, plannedCommunicationType: true, communicationAt: true,
               actionType: true, purpose: true, outcome: true, nextActionType: true, nextActionAt: true,
               agency: { select: { name: true } },
               employee: { select: { id: true, name: true } },
@@ -459,7 +460,9 @@ export class MeetingLogService {
     const r = p.report;
     const isCall = p.workflowTemplate === CALL_TEXT_TEMPLATE;
     const label = isCall
-      ? (p.communicationType === 'call' ? 'Call' : p.communicationType === 'text' ? 'Text' : MEETING_LOG_TYPES.call_text)
+      // Call or Text by what was recorded, else by what was chosen at plan time (2026-11-30); only a
+      // plan that says neither is still "Call / Text".
+      ? callTextNoun(p)
       : MEETING_LOG_TYPES.site_visit;
     const purposes: string[] = r?.purposes?.length ? r.purposes : p.purpose?.length ? p.purpose : [];
     const contact = p.checkin?.contactName

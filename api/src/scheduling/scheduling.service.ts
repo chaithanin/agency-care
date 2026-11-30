@@ -388,6 +388,10 @@ export class SchedulingService {
       checkedIn: !!p.checkin,
       checkedOut: !!p.checkin?.checkOutAt,
       workflowTemplate: p.workflowTemplate ?? null,
+      // Call or text (2026-11-30): what was recorded, and what was planned. My Day labels a done
+      // Call / Text plan "Called" or "Texted" from these, not "Called" for both.
+      communicationType: p.communicationType ?? null,
+      plannedCommunicationType: p.plannedCommunicationType ?? null,
     }));
     return {
       employee: { id: emp.id, name: emp.name, code: emp.code, position: emp.position },

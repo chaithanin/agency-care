@@ -7,6 +7,7 @@ import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { bangkokToday, requireDayUTC } from '../common/day-range';
+import { checkCallOrText } from '../common/call-or-text';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { WorkVisibilityService } from '../common/work-visibility';
 
@@ -442,6 +443,7 @@ export class AgencyMatrixService {
       substituteForId?: string;
       preCheck?: string;
       workflowTemplate?: string; // #visit-agency-redesign — chosen at the Matrix template selector
+      plannedCommunicationType?: string; // call | text, chosen beside the Call / Text template (2026-11-30)
     },
     file?: { buffer: Buffer; originalname: string; mimetype: string },
     preCheckFiles?: Record<string, { buffer: Buffer; originalname: string; mimetype: string } | undefined>,
@@ -453,6 +455,11 @@ export class AgencyMatrixService {
     if (!ACTIVITY_TYPES.includes(body.activityType as ActivityType)) {
       throw new BadRequestException('Invalid activityType');
     }
+    // Call or text (owner, 2026-11-30). Optional — the mobile app and an old page send nothing and
+    // get the plan they always did — but a value that is sent must be 'call' | 'text' and must come
+    // with the Call / Text template. Checked before the mark is written, so a refusal leaves nothing.
+    const callOrText = checkCallOrText(body.plannedCommunicationType, body.workflowTemplate);
+    if (callOrText.error) throw new BadRequestException(callOrText.error);
     // The day is part of `agencyId_employeeId_date_activityType`, so an unreal day does not fail —
     // it lands the mark on a DIFFERENT day's cell and leaves the clicked one empty. `2026-11-31`
     // was stored as 1 December. Refused here, before the row exists.
@@ -579,6 +586,7 @@ export class AgencyMatrixService {
     const visitPlanId = await this.syncVisitPlan(body.agencyId, employeeId, date, body.activityType, (data.status as string) || 'done', {
       note: body.note, customerName: body.customerName, reason: body.reason, purpose: purposeList,
       workflowTemplate: body.workflowTemplate,
+      plannedCommunicationType: callOrText.value,
     }).catch(() => null);
 
     // Rule 4 — 1 วัน/1 agency เป็นได้อย่างเดียว: Visit Agency หรือ Visit Us → ล้างอีกฝั่งอัตโนมัติ
@@ -772,7 +780,7 @@ export class AgencyMatrixService {
   /** sync มาร์ค → VisitPlan (find-or-create) เพื่อให้ทุกหน้าเห็นข้อมูลเดียวกัน */
   private async syncVisitPlan(
     agencyId: string, employeeId: string, date: Date, type: string, markStatus: string,
-    extra?: { note?: string | null; customerName?: string | null; reason?: string | null; purpose?: string[]; workflowTemplate?: string | null },
+    extra?: { note?: string | null; customerName?: string | null; reason?: string | null; purpose?: string[]; workflowTemplate?: string | null; plannedCommunicationType?: string | null },
   ): Promise<string | null> {
     let actionType = this.matrixToVisitAction(type);
     if (!actionType) return null;
@@ -793,6 +801,8 @@ export class AgencyMatrixService {
     const purpose = extra?.purpose?.length ? extra.purpose : undefined;
     // #visit-agency-redesign — the template chosen at the Matrix selector (only set on create).
     const workflowTemplate = extra?.workflowTemplate?.trim() || undefined;
+    // Call or text — already checked by upsertMark against the template; only a Call / Text plan gets it.
+    const plannedCommunicationType = workflowTemplate === 'call_appointment' ? extra?.plannedCommunicationType || undefined : undefined;
 
     const existing = await this.prisma.visitPlan.findFirst({
       where: {
@@ -825,12 +835,14 @@ export class AgencyMatrixService {
           ...(purpose ? { purpose } : {}),
           // only set the template on a plan that doesn't already have one (never overwrite)
           ...(workflowTemplate && !(existing as { workflowTemplate?: string | null }).workflowTemplate ? { workflowTemplate } : {}),
+          // the person just chose again on the selector for this same Call / Text plan — the newer choice stands
+          ...(plannedCommunicationType ? { plannedCommunicationType } : {}),
         },
       });
       return existing.id;
     }
     const created = await this.prisma.visitPlan.create({
-      data: { agencyId, employeeId, planDate: date, actionType, status: vstatus as never, note: markNote ?? null, requestDetails, callNote, purpose: purpose ?? [], workflowTemplate: workflowTemplate ?? null },
+      data: { agencyId, employeeId, planDate: date, actionType, status: vstatus as never, note: markNote ?? null, requestDetails, callNote, purpose: purpose ?? [], workflowTemplate: workflowTemplate ?? null, plannedCommunicationType: plannedCommunicationType ?? null },
     });
     return created.id;
   }

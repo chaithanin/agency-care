@@ -25,6 +25,7 @@
  * what changed, and fold one person's edits to one plan on one day into a single card.
  */
 import { activityKindOf, ACTIVITY_LABEL } from '../common/activity-label';
+import { callTextLabel, callTextNoun, callTextState } from '../common/call-or-text';
 import { labelFromKey, prettyValue } from './pretty-value';
 
 /** The plan fields these rules read. A query selecting fewer silently falls back to "Call / Text". */
@@ -32,25 +33,33 @@ export type FeedPlan = {
   workflowTemplate?: string | null;
   actionType?: string | null;
   communicationType?: string | null;
+  /** Chosen when the plan was made (2026-11-30). Read only while nothing has been recorded. */
+  plannedCommunicationType?: string | null;
   communicationPlatform?: string | null;
   communicationPlatformOther?: string | null;
 };
 
 /**
- * The kind of a plan as the feed shows it — a key (for colour and filtering) and the words.
+ * The kind of a plan as the feed shows it — a key (for colour and filtering), the words on the chip,
+ * and the noun for sentences ("Cancelled the Call plan").
  *
- * Only a recorded Call / Text plan is split: before anyone records which it was, the plan honestly
- * is "Call / Text", and guessing either would put a fact in the feed that nobody entered.
+ * A Call / Text plan is ONE of the two (owner, 2026-11-30: "cannot be both text and call"):
+ *
+ *     recorded call            kind 'call'       "Called"
+ *     recorded text            kind 'text'       "Texted"
+ *     planned call, not done   kind 'call'       "Plan to call"
+ *     planned text, not done   kind 'text'       "Plan to text"
+ *     neither (an old plan)    kind 'call_text'  "Call / Text"
+ *
+ * What was recorded wins over what was planned. A planned call files under the Call filter, so the
+ * kind key is the same for planned and done — only the words say which.
  */
-export function feedKindOf(plan?: FeedPlan | null): { kind: string; label: string } {
+export function feedKindOf(plan?: FeedPlan | null): { kind: string; label: string; noun: string } {
   const k = activityKindOf(plan);
   if (k === 'call') {
-    const t = String(plan?.communicationType ?? '').trim().toLowerCase();
-    if (t === 'call') return { kind: 'call', label: 'Call' };
-    if (t === 'text') return { kind: 'text', label: 'Text' };
-    return { kind: 'call_text', label: ACTIVITY_LABEL.call };
+    return { kind: callTextState(plan).kind, label: callTextLabel(plan), noun: callTextNoun(plan) };
   }
-  return { kind: k, label: ACTIVITY_LABEL[k] };
+  return { kind: k, label: ACTIVITY_LABEL[k], noun: ACTIVITY_LABEL[k] };
 }
 
 /** "LINE", or the free text a person typed for "Others"; null when nothing was recorded. */
@@ -62,14 +71,18 @@ export function platformOf(plan?: FeedPlan | null): string | null {
 }
 
 /**
- * The headline of a finished activity report: "Call via LINE", "Text via WhatsApp", "Site Visit".
- * "Mobile" is how a plain phone call is recorded, so it reads as "Phone call".
+ * The headline of an activity report: "Called via LINE", "Texted via WhatsApp", "Site Visit".
+ * "Mobile" is how a plain phone call is recorded, so it reads as "Called by phone".
+ *
+ * Past tense only once the activity is RECORDED (2026-11-30). A report written on a plan whose
+ * call / text step is still open says what was planned ("Plan to call"), not that it happened.
  */
 export function reportHeadline(plan?: FeedPlan | null): string {
   const { kind, label } = feedKindOf(plan);
+  if ((kind === 'call' || kind === 'text') && !callTextState(plan).recorded) return label;
   const platform = platformOf(plan);
-  if (kind === 'call') return platform && platform !== 'Mobile' ? `Call via ${platform}` : 'Phone call';
-  if (kind === 'text') return platform ? `Text via ${platform}` : 'Text message';
+  if (kind === 'call') return platform && platform !== 'Mobile' ? `Called via ${platform}` : 'Called by phone';
+  if (kind === 'text') return platform ? `Texted via ${platform}` : 'Texted';
   return label;
 }
 

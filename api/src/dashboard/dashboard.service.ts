@@ -176,7 +176,7 @@ export class DashboardService {
       this.prisma.agency.count({ where: { status: 'active' } }), // Total Active Agencies (global, status='active')
       this.prisma.agencyAssignment.groupBy({ by: ['employeeId'], where: { isActive: true, ...(filtered ? { employeeId: scopeEmp } : {}) }, _count: { _all: true } }),
       this.prisma.agencyAssignment.findMany({ where: { isActive: true, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { agencyId: true } }), // Total Assigned Agencies (distinct, scoped)
-      this.prisma.visitPlan.findMany({ where: { planDate: planned, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true, workflowTemplate: true, actionType: true, communicationType: true, status: true, report: { select: { id: true } } } }), // Seller table (range-driven, split by kind)
+      this.prisma.visitPlan.findMany({ where: { planDate: planned, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true, workflowTemplate: true, actionType: true, communicationType: true, plannedCommunicationType: true, status: true, report: { select: { id: true } } } }), // Seller table (range-driven, split by kind)
       this.prisma.employeeHoliday.findMany({ where: { date: dayKey }, select: { employeeId: true } }),
       this.prisma.leaveRequest.findMany({ where: { status: 'approved', startDate: { lte: dayKey }, endDate: { gte: dayKey } }, select: { employeeId: true, leaveType: true } }),
       this.prisma.appointment.findMany({

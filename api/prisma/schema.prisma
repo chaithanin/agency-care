@@ -604,6 +604,12 @@ model VisitPlan {
   // Stamped once, when the rep records the activity. Null on every row written before this shipped,
   // and shown as "—" rather than back-filled from a report date that means something else.
   communicationAt            DateTime?   @map("communication_at")
+  // Call or text, chosen WHEN THE PLAN IS MADE (owner, 2026-11-30: "cannot be both text and call,
+  // need to choose only one"). 'call' | 'text', or null on every plan made before this and on any
+  // client that does not send it. Deliberately NOT `communicationType`: that one's presence means
+  // the activity HAPPENED (it completes the call_text step and blocks Cancel Plan), so an intention
+  // stored there would mark every new plan as already done. What was recorded always wins.
+  plannedCommunicationType   String?     @map("planned_communication_type")
   // Plan-adherence escalation (L1 reminder → L2 manager escalation → L3 notify sales)
   reminderSentAt       DateTime?          @map("reminder_sent_at")
   escalatedAt          DateTime?          @map("escalated_at")

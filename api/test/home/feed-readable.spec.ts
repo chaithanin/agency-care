@@ -18,13 +18,14 @@ const PAGE = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'web', 'src'
 describe('a Call / Text plan is a Call or a Text once it is recorded', () => {
   const tpl = { workflowTemplate: 'call_appointment' };
 
+  // 2026-11-30: the recorded wording became past tense ("Called" / "Texted") - see call-or-text.spec.ts.
   it('call and text are different kinds', () => {
-    expect(feedKindOf({ ...tpl, communicationType: 'call' })).toEqual({ kind: 'call', label: 'Call' });
-    expect(feedKindOf({ ...tpl, communicationType: 'text' })).toEqual({ kind: 'text', label: 'Text' });
+    expect(feedKindOf({ ...tpl, communicationType: 'call' })).toEqual({ kind: 'call', label: 'Called', noun: 'Call' });
+    expect(feedKindOf({ ...tpl, communicationType: 'text' })).toEqual({ kind: 'text', label: 'Texted', noun: 'Text' });
   });
 
-  it('before anything is recorded it stays "Call / Text" — the feed does not guess', () => {
-    expect(feedKindOf(tpl)).toEqual({ kind: 'call_text', label: 'Call / Text' });
+  it('before anything is recorded or planned it stays "Call / Text" — the feed does not guess', () => {
+    expect(feedKindOf(tpl)).toEqual({ kind: 'call_text', label: 'Call / Text', noun: 'Call / Text' });
   });
 
   it('a visit is still a visit, and a plan with nothing set is still a Site Visit', () => {
@@ -33,10 +34,10 @@ describe('a Call / Text plan is a Call or a Text once it is recorded', () => {
   });
 
   it('the report headline names the platform', () => {
-    expect(reportHeadline({ ...tpl, communicationType: 'call', communicationPlatform: 'LINE' })).toBe('Call via LINE');
-    expect(reportHeadline({ ...tpl, communicationType: 'call', communicationPlatform: 'Mobile' })).toBe('Phone call');
-    expect(reportHeadline({ ...tpl, communicationType: 'text', communicationPlatform: 'WhatsApp' })).toBe('Text via WhatsApp');
-    expect(reportHeadline({ ...tpl, communicationType: 'text' })).toBe('Text message');
+    expect(reportHeadline({ ...tpl, communicationType: 'call', communicationPlatform: 'LINE' })).toBe('Called via LINE');
+    expect(reportHeadline({ ...tpl, communicationType: 'call', communicationPlatform: 'Mobile' })).toBe('Called by phone');
+    expect(reportHeadline({ ...tpl, communicationType: 'text', communicationPlatform: 'WhatsApp' })).toBe('Texted via WhatsApp');
+    expect(reportHeadline({ ...tpl, communicationType: 'text' })).toBe('Texted');
   });
 
   it('"Others" shows what the person typed, not the word Others', () => {
