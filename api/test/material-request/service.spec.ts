@@ -579,7 +579,7 @@ describe('wiring', () => {
 
   it('the module is part of the application, and can reach the ledger', () => {
     expect(src('app.module.ts')).toContain('MaterialRequestModule,');
-    expect(src('material-request', 'material-request.module.ts')).toContain('imports: [NotificationModule, InventoryModule]');
+    expect(src('material-request', 'material-request.module.ts')).toContain('imports: [NotificationModule, InventoryModule'); // + AgencyRequestTaskModule (2026-11-30)
   });
 
   it('the whole controller is closed to agency-side accounts', () => {

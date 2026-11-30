@@ -35,6 +35,8 @@ interface Detail {
 interface TaskSource {
   type: string; id: string; label: string; title: string; status: string; path: string;
   canDecide: boolean; decider?: string | null; decisionNote?: string | null; filesEntity?: string | null;
+  /** A record that moves by stages (an agency request): its stage, what approving does, a line for whoever cannot act. */
+  stageLabel?: string | null; afterApprove?: string | null; hint?: string | null;
 }
 interface Photo { url: string; name?: string }
 interface Rpt { discussionSummary?: string; customerFeedback?: string; visitResult?: string; nextFollowUpDate?: string; tags?: string[]; managerComment?: string; photos?: Photo[] }
@@ -216,7 +218,7 @@ export default function TaskDetailPage() {
             <Link component={RouterLink} to={t.source.path} sx={{ fontSize: BIG.body, fontWeight: 700 }}>
               {t.source.title}
             </Link>
-            <Chip label={SOURCE_STATUS_TEXT[t.source.status] ?? t.source.status} color={SOURCE_STATUS_COLOR[t.source.status] ?? 'default'} />
+            <Chip label={t.source.stageLabel ?? SOURCE_STATUS_TEXT[t.source.status] ?? t.source.status} color={SOURCE_STATUS_COLOR[t.source.status] ?? 'default'} />
           </Stack>
         )}
       </Paper>
@@ -272,8 +274,11 @@ export default function TaskDetailPage() {
             )}
             {t.source.status === 'pending' && !t.source.canDecide && (
               <Alert severity="info" sx={{ fontSize: BIG.body }}>
-                Waiting for {t.source.decider || 'the approver'} to decide. Only the approver can approve or reject this request.
+                {t.source.hint ?? `Waiting for ${t.source.decider || 'the approver'} to decide. Only the approver can approve or reject this request.`}
               </Alert>
+            )}
+            {!['pending', 'approved', 'rejected'].includes(t.source.status) && t.source.hint && (
+              <Alert severity="info" sx={{ fontSize: BIG.body }}>{t.source.hint}</Alert>
             )}
             {t.source.status === 'approved' && (
               <Alert severity="success" sx={{ fontSize: BIG.body, fontWeight: 700 }}>
@@ -487,9 +492,11 @@ export default function TaskDetailPage() {
         </DialogTitle>
         <DialogContent dividers>
           <Typography sx={{ fontSize: BIG.body, mb: 2 }}>
-            {t.source?.title} - {t.source?.type === 'leave_request'
-              ? 'decided exactly as on the Leave page'
-              : 'the requester and everybody tagged will be told'}, and this task will close.
+            {t.source?.title} - {deciding === 'approve' && t.source?.afterApprove
+              ? t.source.afterApprove
+              : t.source?.type === 'leave_request'
+                ? 'decided exactly as on the Leave page, and this task will close.'
+                : 'the requester and everybody tagged will be told, and this task will close.'}
           </Typography>
           <TextField fullWidth multiline minRows={2} value={decisionNote} onChange={(e) => setDecisionNote(e.target.value)}
             label={deciding === 'reject' ? 'Reason for rejection (required)' : 'Notes (optional)'} sx={{ '& textarea': { fontSize: BIG.body } }} />
@@ -500,7 +507,7 @@ export default function TaskDetailPage() {
             disabled={busy || (deciding === 'reject' && !decisionNote.trim())}
             onClick={async () => {
               const action = deciding;
-              await act('decide', { action, note: decisionNote }, action === 'approve' ? 'Request approved. This task is completed.' : 'Request rejected. This task is cancelled.');
+              await act('decide', { action, note: decisionNote }, action === 'approve' ? (t.source?.afterApprove ? 'Done. The request has moved on.' : 'Request approved. This task is completed.') : 'Request rejected. This task is cancelled.');
               setDeciding(null);
             }}>
             {deciding === 'approve' ? 'Approve' : 'Reject'}

@@ -25,6 +25,7 @@ import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchFiel
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import StaffName from '../components/StaffName';
+import AgencyRequestTaskLine from '../components/AgencyRequestTaskLine';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 const CAMPAIGN_TYPES = ['Facebook Ads', 'Google Ads', 'TikTok', 'YouTube', 'Instagram', 'Booth Event', 'Roadshow', 'Offline Event', 'Billboard', 'Flyer', 'Other'];
@@ -542,6 +543,8 @@ function DetailDialog({ req, isMgr, meId, onClose, onEdit, onChanged, onFilesCha
         </Grid>
 
         {req.rejectReason && <Alert severity="error" sx={{ mt: 2 }}>Rejected: {req.rejectReason}</Alert>}
+        {/* its Management task - it follows the request stage by stage (owner, 2026-11-30) */}
+        <AgencyRequestTaskLine base={`/advertising-requests/${req.id}`} task={req.linkedTask} canCreate={req.canCreateTask} onCreated={onChanged} />
 
         {/*
           * Documents, at EVERY stage. They used to be reachable only from the edit form, and the

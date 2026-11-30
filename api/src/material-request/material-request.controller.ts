@@ -71,6 +71,12 @@ export class MaterialRequestController {
     return this.svc.cancel(await this.svc.actorOf(user), id, body?.reason);
   }
 
+  /** Open the Management task for a request submitted before tasks were (owner, 2026-11-30). */
+  @Post(':id/task')
+  async createTask(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.svc.createTaskFor(await this.svc.actorOf(user), id);
+  }
+
   @Post(':id/deliver')
   async deliver(
     @CurrentUser() user: RequestUser, @Param('id') id: string,

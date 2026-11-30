@@ -42,6 +42,9 @@ export interface MaterialRequest extends MaterialListRow {
   /** While the request is still asking: what each line could be given today. Null once approved. */
   availability?: FreeStockLine[] | null;
   can: { edit: boolean; submit: boolean; approve: boolean; reject: boolean; deliver: boolean; cancel: boolean };
+  /** Its Management task (owner, 2026-11-30), and whether this person may open one for an older request. */
+  linkedTask?: { id: string; title: string; status: string } | null;
+  canCreateTask?: boolean;
 }
 
 export interface StockCheck {

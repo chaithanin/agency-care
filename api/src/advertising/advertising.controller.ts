@@ -29,6 +29,10 @@ export class AdvertisingController {
   @Post(':id/reject')
   reject(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { reason: string }) { return this.svc.reject(user, id, body?.reason); }
 
+  /** Open the Management task for a request submitted before tasks were (owner, 2026-11-30). */
+  @Post(':id/task')
+  createTask(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.createTaskFor(user, id); }
+
   @Post(':id/status')
   status(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { stage: string }) { return this.svc.setStatus(user, id, body?.stage); }
 

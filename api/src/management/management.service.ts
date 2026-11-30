@@ -13,6 +13,7 @@ import { HELP_TASK_TAG } from '../help-request/help-task-link.rules';
 import { LinkedTaskService } from '../task-link/linked-task.service';
 import { APPROVAL_TASK_TAG } from '../approvals/approval-task-link.rules';
 import { PR_TASK_TAG } from '../pr/pr-task-link.rules';
+import { AGENCY_REQUEST_TASK_TAG } from '../agency-request-task/agency-request-task.rules';
 import { EXPENSE_TASK_TAG } from '../expenses/expense-task-link.rules';
 import { LEAVE_TASK_TAG } from '../leave/leave-task-link.rules';
 
@@ -49,6 +50,7 @@ const OPEN: TaskStatus[] = ['pending', 'in_progress', 'waiting', 'submitted'] as
 const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup', HELP_TASK_TAG, APPROVAL_TASK_TAG, PR_TASK_TAG,
   EXPENSE_TASK_TAG, // a submitted expense claim (owner, 2026-11-30)
   LEAVE_TASK_TAG, // a new leave request (owner, 2026-11-30)
+  AGENCY_REQUEST_TASK_TAG, // a submitted advertising or material request (owner, 2026-11-30)
 ];
 const MGMT_TAG_FILTER = { tag: { in: MGMT_TAGS } } as const;
 
