@@ -29,6 +29,7 @@ import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 import StaffName from '../components/StaffName';
 import Attachments from '../components/Attachments';
 import PendingAttachments, { uploadPending } from '../components/PendingAttachments';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 interface LeaveRequest {
   id: string;
@@ -489,9 +490,12 @@ export default function LeavePage() {
         <Typography variant="h5" fontWeight={700}>
           {t('leave.title')}
         </Typography>
-        <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setOpenAdd(true); setErr(''); }}>
-          {t('leave.submit')}
-        </Button>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <PageHistoryButton />
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setOpenAdd(true); setErr(''); }}>
+            {t('leave.submit')}
+          </Button>
+        </Stack>
       </Stack>
 
       <Tabs value={tab} onChange={(_, v) => setTab(v as any)} sx={{ mb: 2 }}>

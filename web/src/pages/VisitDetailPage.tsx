@@ -69,6 +69,7 @@ import { can } from '../auth/roleAccess';
 import StaffName from '../components/StaffName';
 import CallOrTextChoice from '../components/CallOrTextChoice';
 import { preselectCallOrText, type CallOrText } from '../utils/callOrText';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 const fmtClock = (d: string) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -368,7 +369,8 @@ export default function VisitDetailPage() {
             )}
           </Box>
           {isSales && (
-            <Stack direction="row" spacing={1} flexShrink={0}>
+            <Stack direction="row" spacing={1} flexShrink={0} alignItems="center">
+              <PageHistoryButton />
               <Button variant="outlined" size="small" color="warning" startIcon={<HelpOutlineIcon />} onClick={() => setHelpOpen(true)}>
                 {/* the owner's wording (2026-11-18): from a visit this asks the team for a task, not for "help" */}
                 Request Task Plan

@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { pageEntityOf } from '../../../web/src/utils/activityHistory';
 
 /**
  * The third batch of the owner's 2026-11-26 requests: task types (#2), CRM 360° date search (#5),
@@ -72,7 +73,8 @@ describe('activity history from every page (#8)', () => {
   const drawer = web('components', 'ActivityHistoryDrawer.tsx');
 
   it('reads the existing audit log, and only for the roles that route already allows', () => {
-    expect(drawer).toContain("api.get<{ logs: LogRow[] }>('/audit-logs'");
+    // paged since 2026-11-30 ("Load more"), so the response's total is read as well
+    expect(drawer).toContain("api.get<{ logs: LogRow[]; total: number }>('/audit-logs'");
     expect(drawer).toMatch(/AUDIT_ROLES = \['manager', 'super_admin', 'admin'\]/);
     expect(drawer).toMatch(/if \(!can\(user, AUDIT_ROLES\)\) return null;/);
     const ctl = api('audit-logs', 'audit-logs.controller.ts');
@@ -84,7 +86,10 @@ describe('activity history from every page (#8)', () => {
   });
 
   it('the Leads board opens on deal changes', () => {
-    expect(drawer).toContain("[/^\\/deals/, 'deal', 'Deals']");
+    // The map moved to utils/activityHistory.ts and now covers every route (2026-11-30,
+    // api/test/web/activity-history-every-page.spec.ts) - asked here by behaviour, not by text.
+    expect(pageEntityOf('/deals')?.entities).toContain('deal');
+    expect(pageEntityOf('/deals')?.label).toBe('Leads');
   });
 });
 

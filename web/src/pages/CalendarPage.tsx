@@ -26,6 +26,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { businessToday, shiftYmd } from '../utils/today';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 interface DayVisit {
   agencyName: string; status: string; employeeName: string;
@@ -572,6 +573,7 @@ export default function CalendarPage() {
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
         <Typography variant="h5" fontWeight={700}>{t('cal.title')}</Typography>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <PageHistoryButton />
           <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)}>
             <ToggleButton value="day">{t('cal.day')}</ToggleButton>
             <ToggleButton value="week">{t('cal.week')}</ToggleButton>

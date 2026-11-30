@@ -1,4 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { recipients, refKey } from '../notification-outbox/emit.rules';
@@ -25,7 +26,28 @@ export class ExpensesService {
   constructor(
     private readonly db: PrismaService,
     private readonly outbox: OutboxService,
+    // Optional and last: tests build this service positionally without it.
+    @Optional() private readonly audit?: AuditService,
   ) {}
+
+  /**
+   * The company-wide History drawer reads the audit log (owner, 2026-11-30: "who edited
+   * information or added new information"). `expenseDecision` stays the claim's own approval
+   * trail; this is the same event in the shared running list. Fire-and-forget, never fails the
+   * action - AuditService swallows its own errors.
+   */
+  private audited(
+    actor: ExpenseActor, action: 'create' | 'update' | 'delete' | 'approve', id: string,
+    row: { amount?: unknown; currency?: string | null; employee?: { name?: string | null } | null } | null,
+    extra: Record<string, unknown> = {},
+  ) {
+    const who = row?.employee?.name ?? null;
+    const money = row && row.amount !== undefined && row.amount !== null ? this.money(row.amount, row.currency) : null;
+    void this.audit?.log(actor.userId, action, 'expense', id, {
+      after: { name: [who, money].filter(Boolean).join(' ') || null },
+      ...extra,
+    });
+  }
 
   private async employeeUserIds(employeeId: string | null | undefined): Promise<string[]> {
     return this.outbox.userIdsForEmployees([employeeId]);
@@ -130,6 +152,7 @@ export class ExpensesService {
       include: { employee: { select: { name: true } } },
     });
 
+    this.audited(actor, 'create', expense.id, expense, { note: draft ? 'saved as a draft' : 'submitted' });
     if (draft) return expense;
     await this.logDecision(expense.id, 'submit', actor.userId, null, expense.amount, 'pending');
     await this.notifySubmitted(expense, actor.userId).catch(() => undefined);
@@ -162,6 +185,7 @@ export class ExpensesService {
       include: { employee: { select: { name: true } } },
     });
     await this.logDecision(id, 'submit', actor.userId, null, updated.amount, 'pending');
+    this.audited(actor, 'update', id, updated, { note: 'submitted' });
     await this.notifySubmitted(updated, actor.userId).catch(() => undefined);
     return updated;
   }
@@ -250,7 +274,9 @@ export class ExpensesService {
       );
     }
 
-    return this.db.expenseReport.delete({ where: { id } });
+    const gone = await this.db.expenseReport.delete({ where: { id } });
+    this.audited(actor, 'delete', id, before, { before: { status: before.status } });
+    return gone;
   }
 
   async update(actor: ExpenseActor, id: string, dto: {
@@ -282,6 +308,7 @@ export class ExpensesService {
       data.amount = value as number;
     }
     const updated = await this.db.expenseReport.update({ where: { id }, data });
+    this.audited(actor, 'update', id, updated, { changes: Object.keys(data) });
     // Editing a DECIDED claim is a revision (assumption 3): the earlier approval stays exactly as
     // it was, and this row says what changed and what the amount became, so "approved ฿4,000"
     // cannot quietly turn into "approved ฿40,000".
@@ -302,7 +329,10 @@ export class ExpensesService {
     if (!before) throw new NotFoundException('Expense not found');
     const err = editError(actor.role, before.employeeId, actor.employeeId, before.status);
     if (err) throw new ForbiddenException(err);
-    return this.db.expenseReport.update({ where: { id }, data: { receiptUrl: path } });
+    const updated = await this.db.expenseReport.update({ where: { id }, data: { receiptUrl: path } });
+    // The path is private storage; the audit row records only that a receipt was attached.
+    this.audited(actor, 'update', id, updated, { note: 'receipt attached' });
+    return updated;
   }
 
   /** The stored path of a receipt, for the download proxy. Managers and the owner only. */
@@ -341,6 +371,8 @@ export class ExpensesService {
     });
 
     await this.logDecision(id, action, actor.userId, note?.trim() || null, updated.amount, updated.status);
+    this.audited(actor, action === 'approve' ? 'approve' : 'update', id, updated,
+      action === 'reject' ? { note: 'rejected', reason: note?.trim() || null } : {});
 
     const owners = recipients(await this.employeeUserIds(updated.employeeId), actor.userId);
     const money = this.money(updated.amount, updated.currency);

@@ -1,4 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { SUPPORT_MANAGER_POSITIONS } from '../common/positions';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
@@ -67,7 +68,20 @@ export class ManagementService {
     private helpLink?: HelpTaskLinkService,
     // a task opened FOR a record (an approval request, ...) - task-link/linked-task.service.ts
     private linked?: LinkedTaskService,
+    // Same reason. Management tasks are Task rows, so they go into the audit log as `task`, the
+    // entity the Tasks module already writes - one History for a task, whichever page changed it
+    // (owner, 2026-11-30: "who edited information or added new information").
+    @Optional() private audit?: AuditService,
   ) {}
+
+  /** Fire-and-forget into the shared audit log; never fails the action it describes. */
+  private audited(
+    user: RequestUser, action: 'create' | 'update' | 'approve', task: { id?: string; title?: string | null } | null | undefined,
+    extra: Record<string, unknown> = {},
+  ) {
+    if (!task?.id) return;
+    void this.audit?.log(user.id, action, 'task', task.id, { after: { title: task.title ?? null }, ...extra });
+  }
 
   /** A task opened for a help request moves its request (help-request/help-task-link.rules.ts). */
   private async synced<T extends { id: string; status: string; helpRequestId?: string | null }>(updated: T, user: RequestUser): Promise<T> {
@@ -360,6 +374,7 @@ export class ManagementService {
         checklist: checklist as never,
       },
     });
+    this.audited(user, 'create', task, { via: 'management' });
     // Everyone on it is told, each once; the names list says who else shares it.
     const ordered = ids.map((id) => people.find((p) => p.id === id)!);
     if (ordered.some((p) => p.userId)) {
@@ -435,6 +450,8 @@ export class ManagementService {
     const created = await this.prisma.taskComment.create({
       data: { taskId, authorId: user.id, body: text, reminder: !!opts.reminder },
     });
+    // That a comment was written, not what it says - the thread is where the words live.
+    this.audited(user, 'update', t, { note: opts.reminder ? 'sent a reminder' : 'commented' });
 
     // The assignee, plus anybody who has already spoken here. A Set because the two overlap as
     // soon as the assignee replies, and nobody should be told twice.
@@ -497,7 +514,9 @@ export class ManagementService {
     await this.assertTaskAccess(user, t, 'act');
     const handled = await this.viaRecord(t, 'in_progress', user);
     if (handled) return handled;
-    return this.synced(await this.prisma.task.update({ where: { id }, data: { status: 'in_progress', startedAt: new Date(), rejectReason: null } }), user);
+    const updated = await this.prisma.task.update({ where: { id }, data: { status: 'in_progress', startedAt: new Date(), rejectReason: null } });
+    this.audited(user, 'update', updated, { before: { status: t.status }, after: { title: t.title, status: 'in_progress' }, changes: ['status'] });
+    return this.synced(updated, user);
   }
 
   async setWaiting(user: RequestUser, id: string, reason?: string) {
@@ -505,7 +524,11 @@ export class ManagementService {
     await this.assertTaskAccess(user, t, 'act');
     const handled = await this.viaRecord(t, 'waiting', user, reason);
     if (handled) return handled;
-    return this.synced(await this.prisma.task.update({ where: { id }, data: { status: 'waiting', reason: reason ?? null } }), user);
+    const updated = await this.prisma.task.update({ where: { id }, data: { status: 'waiting', reason: reason ?? null } });
+    this.audited(user, 'update', updated, {
+      before: { status: t.status }, after: { title: t.title, status: 'waiting' }, changes: ['status'], ...(reason ? { reason } : {}),
+    });
+    return this.synced(updated, user);
   }
 
   /** Sales บันทึกรายงานการทำงาน (ก่อน submit) */
@@ -513,7 +536,9 @@ export class ManagementService {
     const t = await this.load(id);
     await this.assertTaskAccess(user, t, 'act');
     const cur = (t.report as Record<string, unknown>) ?? {};
-    return this.prisma.task.update({ where: { id }, data: { report: { ...cur, ...report } as never } });
+    const updated = await this.prisma.task.update({ where: { id }, data: { report: { ...cur, ...report } as never } });
+    this.audited(user, 'update', t, { note: 'saved the work report' });
+    return updated;
   }
 
   async submit(user: RequestUser, id: string) {
@@ -531,6 +556,7 @@ export class ManagementService {
     const handled = await this.viaRecord(t, 'submitted', user);
     if (handled) return handled;
     const updated = await this.prisma.task.update({ where: { id }, data: { status: 'submitted', submittedAt: new Date() } });
+    this.audited(user, 'update', t, { before: { status: t.status }, after: { title: t.title, status: 'submitted' }, changes: ['status'] });
     // แจ้ง Management ว่ามีงานรออนุมัติ
     const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
     const who = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { name: true } });
@@ -551,6 +577,7 @@ export class ManagementService {
     const updated = await this.prisma.task.update({
       where: { id }, data: { status: 'done', doneAt: new Date(), approvedAt: new Date(), approvedById: user.id, rejectReason: null },
     });
+    this.audited(user, 'approve', t);
     for (const uid of await this.loginsOf(t)) {
       await this.notify.createInAppFor('management_task_flow', uid, '✅ Task approved', `${t.title} — approved and closed`, 'task_approved', `/management/tasks/${id}`).catch(() => {});
     }
@@ -609,6 +636,7 @@ export class ManagementService {
         createdById: approver.id,
       },
     });
+    this.audited(approver, 'create', created, { via: 'next_follow_up' });
     const emp = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { userId: true } });
     if (emp?.userId) {
       await this.notify.createInAppFor('management_task_flow', emp.userId, '🔁 Next follow-up scheduled',
@@ -628,6 +656,7 @@ export class ManagementService {
     const updated = await this.prisma.task.update({
       where: { id }, data: { status: 'in_progress', rejectReason: reason.trim(), submittedAt: null },
     });
+    this.audited(user, 'update', t, { note: 'sent back for revision', reason: reason.trim() });
     for (const uid of await this.loginsOf(t)) {
       await this.notify.createInAppFor('management_task_flow', uid, '↩️ Task sent back for revision', `${t.title} — ${reason.trim()}`, 'task_rejected', `/management/tasks/${id}`).catch(() => {});
     }
@@ -640,7 +669,9 @@ export class ManagementService {
     const list = Array.isArray(t.checklist) ? [...(t.checklist as any[])] : [];
     if (!list[index]) throw new BadRequestException('Checklist item not found');
     list[index] = { ...list[index], done: !list[index].done };
-    return this.prisma.task.update({ where: { id }, data: { checklist: list as never } });
+    const updated = await this.prisma.task.update({ where: { id }, data: { checklist: list as never } });
+    this.audited(user, 'update', t, { note: `${list[index].done ? 'ticked' : 'unticked'} a checklist item` });
+    return updated;
   }
 
   /** เปลี่ยนผู้รับผิดชอบ / วันกำหนดเสร็จ (Management) */
@@ -662,6 +693,7 @@ export class ManagementService {
     const added = nextIds.filter((x) => x !== t.assignedToId && !peopleOn(t).includes(x) && x !== dto.assignedToId);
     if (dto.dueDate !== undefined) data.dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
     const updated = await this.prisma.task.update({ where: { id }, data });
+    this.audited(user, 'update', t, { changes: Object.keys(data) });
     if (dto.assignedToId && dto.assignedToId !== t.assignedToId) {
       const [emp, assigner] = await Promise.all([
         this.prisma.employee.findUnique({ where: { id: dto.assignedToId }, select: { name: true, userId: true } }),

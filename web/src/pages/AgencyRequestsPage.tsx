@@ -20,6 +20,7 @@ import TablePager from '../components/TablePager';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import AdvertisingRequestsPage from './AdvertisingRequestsPage';
 import MaterialRequestsPanel from './MaterialRequestsPanel';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 /**
  * Agency Requests (2026-11-18) - everything asked for on an agency's behalf, in one place.
@@ -51,6 +52,8 @@ export default function AgencyRequestsPage() {
             Advertising support and marketing materials asked for on an agency&apos;s behalf.
           </Typography>
         </Box>
+        <Box sx={{ flex: 1 }} />
+        <PageHistoryButton />
       </Stack>
       <Tabs value={tab} onChange={(_, v: RequestTab) => nav(pathForTab(v))} sx={{ mb: 2 }}>
         {REQUEST_TABS.map((t) => <Tab key={t.key} value={t.key} label={t.label} />)}
