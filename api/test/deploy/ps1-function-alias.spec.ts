@@ -41,6 +41,9 @@ describe('no repo PowerShell function is shadowed by a built-in alias', () => {
     expect(build).toBeLessThan(schema);
     expect(schema).toBeLessThan(deploy);
     expect(src).not.toMatch(/gcloud run deploy \$SERVICE --source \. --project[^\n]*--service-account/);
+    // the whole schema, not the migrations folder: production grew tables outside it
+    expect(src).toContain('Run-Job "$SERVICE-schema" "npx" "prisma,db,push,--skip-generate"');
+    expect(src).not.toContain('"prisma,migrate,deploy"');
   });
 
   it('the staging script calls gcloud through the renamed helper only', () => {
