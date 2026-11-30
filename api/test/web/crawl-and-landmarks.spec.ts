@@ -34,7 +34,8 @@ describe('a shared link says what it is', () => {
     expect(html).toMatch(/<meta name="description" content="[^"]{50,160}" \/>/);
     expect(html).toMatch(/<meta property="og:title" content="Agency Care" \/>/);
     expect(html).toMatch(/<meta property="og:description" content="[^"]+" \/>/);
-    expect(html).toMatch(/<meta property="og:image" content="https:\/\/agency\.chaithanin\.com\/icon-512\.png" \/>/);
+    // A version query is allowed (#467, the new icon: LINE caches previews by URL), still absolute.
+    expect(html).toMatch(/<meta property="og:image" content="https:\/\/agency\.chaithanin\.com\/icon-512\.png(\?v=\d+)?" \/>/);
   });
 
   it('the image it names exists', () => {
