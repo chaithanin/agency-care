@@ -38,7 +38,19 @@ export class ApprovalRequestService implements OnModuleInit {
     this.linked.register(APPROVAL_TASK_SOURCE, {
       beforeTaskStatus: (task, next, actor, opts) => this.beforeTaskStatus(task, next, actor, opts.note),
       describe: (task, viewer) => this.describe(task, viewer),
+      closableBy: (tasks, viewer) => this.closableBy(tasks, viewer),
     });
+  }
+
+  /** Of these tasks, the ones whose request is still pending and addressed to this person. */
+  async closableBy(tasks: LinkedTaskRow[], viewer: LinkedTaskActor): Promise<Set<string>> {
+    const ids = tasks.map((t) => t.sourceId).filter(Boolean) as string[];
+    if (!ids.length) return new Set();
+    const mine = await this.db.approvalRequest.findMany({
+      where: { id: { in: ids }, approverId: viewer.id, status: 'pending' }, select: { id: true },
+    });
+    const open = new Set(mine.map((r) => r.id));
+    return new Set(tasks.filter((t) => t.sourceId && open.has(t.sourceId)).map((t) => t.id));
   }
 
   /** A new request: saved, the approver and the tagged told, and its Management task opened. */

@@ -3717,6 +3717,10 @@ model Announcement {
   authorId        String    @map("author_id")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
+  // Set only by an edit that changed something (2026-11-30). Not updatedAt: publishing and the
+  // expiry sweep move updatedAt too, and neither is an edit a reader should be told about.
+  editedAt        DateTime? @map("edited_at")
+  editedById      String?   @map("edited_by_id") // User id of whoever made that last edit
 
   reads        AnnouncementRead[]
   interactions AnnouncementInteraction[]

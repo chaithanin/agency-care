@@ -1344,6 +1344,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     `).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "announcements_status_publish" ON "announcements"("status","publish_at")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "announcements_category" ON "announcements"("category")`).catch(() => {});
+    // Editing a published announcement (2026-11-30): when it was last edited and by whom.
+    await this.$executeRawUnsafe(`ALTER TABLE "announcements" ADD COLUMN IF NOT EXISTS "edited_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "announcements" ADD COLUMN IF NOT EXISTS "edited_by_id" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "announcement_reads" (
         "id" TEXT NOT NULL,

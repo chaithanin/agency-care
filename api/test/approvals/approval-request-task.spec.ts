@@ -13,6 +13,7 @@ import {
 } from '../../src/approvals/approval-task-link.rules';
 import { canDecideRequest } from '../../src/approvals/approval-request.rules';
 import { closeTaskData, orderedEmployeeIds, sourceOf } from '../../src/task-link/task-link.rules';
+import { allowedStatuses, fieldRefusal, managedIn, statusChangeRefusal } from '../../src/task/task-edit.rules';
 
 /**
  * A general approval request opens a linked Management task, and the two decide together
@@ -346,7 +347,7 @@ describe('nobody else decides from the task', () => {
     const { w, t } = await opened();
     await expect(w.mgmt.decideRecord(CAT, t.id, 'approve')).rejects.toThrow('Only the approver');
     await expect(w.mgmt.reject(CAT, t.id, 'No')).rejects.toThrow('Only the approver');
-    await expect(w.tasks.update(CAT, t.id, { status: 'cancelled' } as never)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(w.tasks.update(CAT, t.id, { status: 'cancelled', reason: 'No' } as never)).rejects.toBeInstanceOf(ForbiddenException);
     untouched(w);
   });
 
@@ -395,21 +396,34 @@ describe('deciding in the Approval Center closes the task', () => {
     await w.ctl.doAction(req(BOSS), 'request', r.id, { action: 'approve' });
     await expect(w.ctl.doAction(req(BOSS), 'request', r.id, { action: 'reject' })).rejects.toBeInstanceOf(BadRequestException);
     const t = w.prisma.task.rows[0];
-    await expect(w.tasks.update(BOSS, t.id, { status: 'cancelled' } as never)).rejects.toThrow('already approved');
+    await expect(w.tasks.update(BOSS, t.id, { status: 'cancelled', reason: 'Changed my mind' } as never))
+      .rejects.toThrow('This approval request was already decided; its task follows the decision.');
     expect(w.prisma.approvalRequest.update).toHaveBeenCalledTimes(1);
   });
 
-  it('a task reopened after the decision is only brought back into line, not decided again', async () => {
+  it('the task of a decided request is not reopened from the Tasks page (#466 rules)', async () => {
     const w = world();
     const r = await ask(w);
     await w.ctl.doAction(req(BOSS), 'request', r.id, { action: 'approve' });
     const t = w.prisma.task.rows[0];
-    await w.tasks.update(BOSS, t.id, { status: 'in_progress' } as never);
     w.notif.createInAppFor.mockClear();
-    await w.tasks.update(BOSS, t.id, { status: 'done' } as never);
+    w.prisma.task.update.mockClear();
+    await expect(w.tasks.update(BOSS, t.id, { status: 'in_progress' } as never)).rejects.toBeInstanceOf(BadRequestException);
     expect(w.prisma.task.rows[0].status).toBe('done');
+    expect(w.prisma.task.update).not.toHaveBeenCalled();
     expect(w.prisma.approvalRequest.update).toHaveBeenCalledTimes(1);
     expect(sent(w)).toEqual([]);
+  });
+
+  it('the generic link still only brings a task back into line when the request was decided the same way', async () => {
+    const w = world();
+    const r = await ask(w);
+    await w.ctl.doAction(req(BOSS), 'request', r.id, { action: 'approve' });
+    const t = w.prisma.task.rows[0];
+    t.status = 'in_progress'; // e.g. reopened before this rule existed
+    const out = await w.linked.beforeTaskStatus({ ...t }, 'done', BOSS);
+    expect(out).toMatchObject({ id: t.id, status: 'done' });
+    expect(w.prisma.approvalRequest.update).toHaveBeenCalledTimes(1);
   });
 
   it('the Center lists show the linked task', async () => {
@@ -468,6 +482,35 @@ describe('requests made before this', () => {
     expect(a.id).toBe(b.id);
     expect(w.prisma.task.rows).toHaveLength(1);
     expect(w.prisma.task.rows[0]).toMatchObject({ assignedToId: 'e-boss', assigneeIds: ['e-boss', 'e-cat'] });
+  });
+});
+
+describe('the Tasks page (#466 rules) knows approval tasks belong to their request', () => {
+  const T = { status: 'pending', tag: APPROVAL_TASK_TAG, sourceType: APPROVAL_TASK_SOURCE, sourceId: 'r1' };
+
+  it('managedIn says approval_request; only the approver is offered Done / Cancelled; a decided one is not reopened', () => {
+    expect(managedIn(T)).toBe('approval_request');
+    expect(allowedStatuses(T)).toEqual(['in_progress']);
+    expect(allowedStatuses(T, { mayDecide: true })).toEqual(['in_progress', 'done', 'cancelled']);
+    expect(allowedStatuses({ ...T, status: 'done' }, { mayDecide: true })).toEqual([]);
+    expect(allowedStatuses({ ...T, status: 'cancelled' }, { mayDecide: true })).toEqual([]);
+    expect(statusChangeRefusal({ ...T, status: 'done' }, 'pending')).toBe('This approval request was already decided; its task follows the decision.');
+    // the server lets the move through to the request's own rule, which decides WHO
+    expect(statusChangeRefusal(T, 'done')).toBeNull();
+  });
+
+  it('its type cannot be changed into or out of the approval flow', () => {
+    expect(fieldRefusal({ role: 'admin' } as never, T, { tag: 'general' })).toContain('cannot be changed here');
+    expect(fieldRefusal({ role: 'admin' } as never, { status: 'pending', tag: 'call' }, { tag: APPROVAL_TASK_TAG })).toContain('cannot be changed here');
+  });
+
+  it('GET /tasks gives each person their own answer', async () => {
+    const w = world();
+    await ask(w);
+    const forBoss = (await w.tasks.list(BOSS, {} as never) as Row[])[0];
+    const forCat = (await w.tasks.list(CAT, {} as never) as Row[])[0];
+    expect(forBoss).toMatchObject({ managedIn: 'approval_request', canEdit: true, allowedStatuses: ['in_progress', 'done', 'cancelled'] });
+    expect(forCat).toMatchObject({ managedIn: 'approval_request', canEdit: true, allowedStatuses: ['in_progress'] });
   });
 });
 

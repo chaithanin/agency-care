@@ -51,6 +51,11 @@ export interface TaskSourceHandler {
   afterTaskStatus?(task: LinkedTaskRow, actor: LinkedTaskActor): Promise<void>;
   /** What the task page shows about the record. */
   describe(task: LinkedTaskRow, viewer: LinkedTaskActor): Promise<TaskSourceView | null>;
+  /**
+   * Of these tasks (all of this kind), the ids whose record this person may decide - so a list
+   * offers Done / Cancelled only to them. Optional: without it nobody is offered them.
+   */
+  closableBy?(tasks: LinkedTaskRow[], viewer: LinkedTaskActor): Promise<Set<string>>;
 }
 
 /**
@@ -105,6 +110,23 @@ export class LinkedTaskService {
     const h = src ? this.handlers.get(src.type) : undefined;
     if (!h) return null;
     return h.describe(task, viewer).catch(() => null);
+  }
+
+  /** Of a list of tasks, the ids this person may close because they may decide its record. One query per kind. */
+  async closableBy(tasks: LinkedTaskRow[], viewer: LinkedTaskActor): Promise<Set<string>> {
+    const out = new Set<string>();
+    const byType = new Map<string, LinkedTaskRow[]>();
+    for (const t of tasks) {
+      const src = sourceOf(t);
+      if (src) byType.set(src.type, [...(byType.get(src.type) ?? []), t]);
+    }
+    for (const [type, rows] of byType) {
+      const h = this.handlers.get(type);
+      if (!h?.closableBy) continue;
+      const ids = await h.closableBy(rows, viewer).catch(() => new Set<string>());
+      ids.forEach((id) => out.add(id));
+    }
+    return out;
   }
 
   /** The task opened for a record, or null. */
