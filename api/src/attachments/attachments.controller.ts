@@ -28,6 +28,8 @@ export const actorOf = (req: ReqUser): AttachActor => {
     userId: req.user.id,
     role: isAttachManager(permanent) ? permanent : active,
     employeeId: req.user.employeeId,
+    permanentRole: permanent,
+    activeRole: active,
   };
 };
 

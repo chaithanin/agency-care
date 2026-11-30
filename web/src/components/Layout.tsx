@@ -366,6 +366,10 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/pr', label: 'PR Tracking', icon: <ReceiptLongRoundedIcon /> },
       { to: '/docs', label: 'Signed Forms', icon: <FolderSpecialRoundedIcon /> },
       { to: '/expenses', label: 'Expenses', icon: <ReceiptLongRoundedIcon /> },
+      // Company Documents and Meetings (owner, 2026-11-30). Also buttons on the Management page;
+      // listed here so a closer or anyone without that page can still reach them.
+      { to: '/management/documents', label: 'Company Documents', icon: <FolderSpecialRoundedIcon /> },
+      { to: '/management/meetings', label: 'Meetings', icon: <GroupsRoundedIcon /> },
     ] },
     { key: 'reports', label: 'Reports', visible: isSupportManagerUp, items: [
       // the five the design asks for, each pointing at a page that already exists
@@ -450,6 +454,9 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
     { to: '/help-requests', label: 'Request Help', icon: <HelpOutlineRoundedIcon /> },
+    // Every signed-in staff member reads these (owner, 2026-11-30).
+    { to: '/management/documents', label: 'Company Documents', icon: <FolderSpecialRoundedIcon /> },
+    { to: '/management/meetings', label: 'Meetings', icon: <GroupsRoundedIcon /> },
   ];
   // HR / Marketing — office roles: announcements + help desk, not the field tools
   const staffNav = [
@@ -464,6 +471,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
     { to: '/docs', label: 'Signed Forms', icon: <FolderSpecialRoundedIcon /> },
+    { to: '/management/documents', label: 'Company Documents', icon: <FolderSpecialRoundedIcon /> },
+    { to: '/management/meetings', label: 'Meetings', icon: <GroupsRoundedIcon /> },
     { to: '/venio', label: 'Venio (previous data)', icon: <HandshakeRoundedIcon /> },
     { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
     { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },

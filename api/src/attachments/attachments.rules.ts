@@ -48,6 +48,11 @@ export const ATTACHABLE = [
   'ad_draft',
   // A creative in the Marketing Center library (2026-11-27, phase 5): its images and videos.
   'creative_asset',
+  // Company Documents and Meetings on the Management page (owner, 2026-11-30): the files of a
+  // document, and the attachments of a meeting. Everybody signed in reads them; management writes
+  // - the one rule in common/mgmt-records-access.ts, shared with the records themselves.
+  'company_document',
+  'meeting',
   // NOT help_request: it already has its own uploader with an auth-checked download, and two ways
   // to attach a file to one record is worse than one. What it was missing - WHO attached the file
   // and WHEN (FR-05) - is now stamped on its own attachment entries instead.
@@ -66,6 +71,13 @@ export interface AttachActor {
   userId: string;
   role?: string | null;
   employeeId?: string | null;
+  /**
+   * Both roles as they arrived, for rules that use `can()` (either role grants). `role` above is
+   * already collapsed to one, which is right for the manager shortcut and loses the other role.
+   * Optional: an actor built without them is judged on `role` alone.
+   */
+  permanentRole?: string | null;
+  activeRole?: string | null;
 }
 
 /**

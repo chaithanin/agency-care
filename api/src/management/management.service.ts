@@ -291,9 +291,10 @@ export class ManagementService {
     assigneeIds?: string[];
   }) {
     if (!this.isManager(user) && (user.role ?? user.activeRole) !== 'closer') {
-      // Agency Support / Agency Support Manager (ตาม position) สร้าง & มอบหมายงานได้
+      // Agency Support, Agency Support Manager and Businessman (by position) may assign - Businessman is
+      // Agency Support Manager in every way (common/positions.ts), and Meetings turns action items into tasks
       const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { position: true } }).catch(() => null);
-      if (!['agency_support', 'agency_support_manager'].includes(emp?.position ?? '')) {
+      if (!['agency_support', ...SUPPORT_MANAGER_POSITIONS].includes(emp?.position ?? '')) {
         throw new ForbiddenException('Only Management, Team Leader, or Agency Support can assign tasks');
       }
     }

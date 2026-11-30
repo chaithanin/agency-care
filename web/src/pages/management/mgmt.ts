@@ -53,10 +53,61 @@ export function dueText(dueDate?: string | null, overdueDays = 0): string {
   return `Due ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`;
 }
 
-export const MENU = [
+/**
+ * `everyone`: the page is open to every signed-in staff member, so the button shows for them too.
+ * The rest are management pages - a salesperson has no route to them (App.tsx), so MgmtNav does
+ * not offer them a button that lands on "not found".
+ */
+export const MENU: { to: string; label: string; everyone?: boolean }[] = [
   { to: '/management', label: 'Home' },
   { to: '/management/tasks', label: 'All tasks' },
   { to: '/management/team', label: 'Team' },
+  // Owner, 2026-11-30: company documents by category, and morning / weekly meeting minutes.
+  { to: '/management/documents', label: 'Documents', everyone: true },
+  { to: '/management/meetings', label: 'Meetings', everyone: true },
   { to: '/reports', label: 'Reports' },
   { to: '/settings', label: 'Settings' },
 ];
+
+/**
+ * Who may add, edit and delete Documents and Meetings - the web mirror of
+ * api/src/common/mgmt-records-access.ts, used ONLY to hide buttons that would be refused. The
+ * server decides; this must not grant anything it does not.
+ */
+export const MGMT_RECORD_ROLES = ['manager', 'admin', 'super_admin'] as const;
+export const MGMT_RECORD_POSITIONS = ['agency_support_manager', 'businessman'] as const;
+export function canManageRecords(user: {
+  role?: string | null; activeRole?: string | null; employee?: { position?: string | null } | null;
+} | null | undefined): boolean {
+  if (!user) return false;
+  const roles = MGMT_RECORD_ROLES as readonly string[];
+  if (roles.includes(user.role ?? '') || roles.includes(user.activeRole ?? '')) return true;
+  return (MGMT_RECORD_POSITIONS as readonly string[]).includes(user.employee?.position ?? '');
+}
+
+export const DOCUMENT_CATEGORIES: { key: string; label: string; color: string }[] = [
+  { key: 'training',        label: 'Training',        color: '#2563EB' },
+  { key: 'sop',             label: 'SOP',             color: '#7C3AED' },
+  { key: 'target',          label: 'Target',          color: '#EA580C' },
+  { key: 'meeting_minutes', label: 'Meeting minutes', color: '#16A34A' },
+  { key: 'others',          label: 'Others',          color: '#6B7280' },
+];
+export const categoryLabel = (key: string) => DOCUMENT_CATEGORIES.find((c) => c.key === key)?.label ?? key;
+
+export const MEETING_TYPES: { key: string; label: string; color: string }[] = [
+  { key: 'morning', label: 'Morning', color: '#EA580C' },
+  { key: 'weekly',  label: 'Weekly',  color: '#2563EB' },
+  { key: 'other',   label: 'Other',   color: '#6B7280' },
+];
+export const meetingTypeMeta = (key: string) => MEETING_TYPES.find((t) => t.key === key) ?? MEETING_TYPES[2];
+
+/** "2026-11-30" as "30 November 2026" - the date as written, never shifted by a time zone. */
+export function dayText(day?: string | null): string {
+  if (!day) return 'No date';
+  const [y, m, d] = day.slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return day;
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+/** Today in Bangkok as "YYYY-MM-DD", the default date for a new meeting. */
+export const bangkokToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });

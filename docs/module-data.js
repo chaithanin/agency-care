@@ -64,6 +64,8 @@ const GROUPS = [
     ['PR Tracking', '/pr', 'Purchase requests, each tracked from raising it through to closing it.', ''],
     ['Signed Forms', '/docs', 'Site visit assignments, completion reports and monthly performance.', ''],
     ['Expenses', '/expenses', 'Field expenses submitted for approval, with the receipt and any other supporting files attached to the claim.', ''],
+    ['Company Documents', '/management/documents', 'Company documents by category - Training, SOP, Target, Meeting minutes and Others - each with its files, who uploaded it and when. Searchable by title and description. Everyone reads and downloads; management, Agency Support Manager and Businessman add, edit and delete, and every delete is recorded. Also a button on the Management page.', 'Everyone reads; management writes'],
+    ['Meetings', '/management/meetings', 'Morning, weekly and other meetings: date and start time, attendees, agenda, minutes, files and action items. An action item with a responsible person becomes a Management task with one click, and then links to it. Everyone reads; management, Agency Support Manager and Businessman record and edit, and every delete is recorded. Also a button on the Management page.', 'Everyone reads; management writes'],
   ]],
   ['Reports', 'reports', 'Support Manager and above.', [
     ['Sales', '/reports', 'Five report tabs: CRM 360&deg;, Reports, KPI, Sale Status and Omnichannel Overview.', ''],
@@ -139,6 +141,8 @@ const OTHER = [
     ['Price List', '/price-list', 'Same page as Master Data › Price List.'],
     ['Promotion', '/promotions', 'Same page as Master Data › Promotions.'],
     ['Request Help', '/help-requests', 'Same page as Help Requests.'],
+    ['Company Documents', '/management/documents', 'Same page as Requests &amp; Documents › Company Documents. Read and download.'],
+    ['Meetings', '/management/meetings', 'Same page as Requests &amp; Documents › Meetings. Read only.'],
     ['Task', '/tasks', 'Same page as Tasks &amp; Reminders.'],
     ['Online Leads', '/online-sale', 'Same page as Online Sale › Online Leads. Online Sale staff only.'],
     ['Online Dashboard', '/online-sale/dashboard', 'Same page as Online Sale › Online Dashboard. Online Sale staff only.'],
@@ -146,6 +150,8 @@ const OTHER = [
   ['Staff menu', [
     ['Marketing Materials', '/inventory', 'Same page as Master Data › Marketing Materials.'],
     ['Signed Forms', '/docs', 'Same page as Requests &amp; Documents › Signed Forms.'],
+    ['Company Documents', '/management/documents', 'Same page as Requests &amp; Documents › Company Documents. Read and download.'],
+    ['Meetings', '/management/meetings', 'Same page as Requests &amp; Documents › Meetings. Read only.'],
     ['Venio (previous data)', '/venio', 'Same page as the Venio group.'],
     ['Social Media', '/social', 'Same page as Marketing › Social Media. Not open to staff yet: the system administrator only, for now.'],
     ['Social Center', '/social-center', 'Same page as Marketing › Social Center. Not open to staff yet: the system administrator only, for now.'],

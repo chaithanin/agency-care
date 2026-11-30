@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { canSeeRequest, canAttachToRequest } from '../approvals/approval-request.rules';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -16,13 +16,20 @@ import { ownsAdRequest } from '../advertising/advertising-access';
 // Who may see a marketing material request - the request's own rule, asked rather than copied.
 import { canTouchMaterialFiles } from '../material-request/material-request.rules';
 import { PLANNER_ROLES } from '../marketing-center/marketing-plan.rules';
+// Company Documents and Meetings: the record's own write rule, asked rather than copied.
+import { mayManageRecords } from '../common/mgmt-records-access';
+import { AuditService } from '../audit/audit.service';
 
 /** Record kinds whose own service decides who counts as management; see `assertRecordAccess`. */
 // `approval_request` (2026-11-18): a request is between its requester, its approver and the people
 // tagged on it. An administrator who is none of those does not see it in a queue, so does not see
 // its files either.
 // `ad_draft` (2026-11-27): the Marketing Center's own people - marketing staff and managers - and not a closer.
-const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request', 'approval_request', 'ad_draft', 'creative_asset'];
+// `company_document` / `meeting` (2026-11-30): everybody reads, and "management" there is
+// manager/admin/super_admin or the Agency Support Manager / Businessman POSITION - never a closer.
+const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request', 'approval_request', 'ad_draft', 'creative_asset', 'company_document', 'meeting'];
+/** The Management page's shared records, whose files follow common/mgmt-records-access.ts. */
+const MGMT_RECORD_ENTITIES: readonly string[] = ['company_document', 'meeting'];
 /** Management for those kinds - the same three roles AdvertisingService and the material request rules use. */
 const REQUEST_MANAGERS: readonly string[] = ['manager', 'super_admin', 'admin'];
 
@@ -48,6 +55,8 @@ export class AttachmentsService {
   constructor(
     private readonly db: PrismaService,
     private readonly storage: StorageService,
+    // Optional so the specs that build this service by hand with two arguments keep working.
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   /**
@@ -97,12 +106,16 @@ export class AttachmentsService {
     }
     if (entity === 'task') {
       const task = await this.db.task.findUnique({
-        where: { id: entityId }, select: { assignedToId: true, assigneeIds: true },
+        where: { id: entityId }, select: { assignedToId: true, assigneeIds: true, createdById: true },
       });
       if (!task) throw new NotFoundException('Task not found');
-      const mine = !!actor.employeeId
+      // Assignees are compared by EMPLOYEE id. The creator is a USER id (Task.createdById): a
+      // non-manager assigner - Agency Support - creates a task with files and must be able to
+      // attach them and read them back (2026-11-30).
+      const assignee = !!actor.employeeId
         && (task.assignedToId === actor.employeeId || (task.assigneeIds ?? []).includes(actor.employeeId));
-      if (!mine) throw new ForbiddenException('This task is not yours');
+      const creator = !!task.createdById && task.createdById === actor.userId;
+      if (!assignee && !creator) throw new ForbiddenException('This task is not yours');
       return;
     }
     if (entity === 'conversation_log') {
@@ -201,6 +214,21 @@ export class AttachmentsService {
       if (!draft) throw new NotFoundException('Draft not found');
       if ((PLANNER_ROLES as readonly string[]).includes(actor.role ?? '')) return;
       throw new ForbiddenException('Only marketing staff and managers work with ad drafts');
+    }
+    if (entity === 'company_document' || entity === 'meeting') {
+      const rec = entity === 'company_document'
+        ? await this.db.companyDocument.findUnique({ where: { id: entityId }, select: { deletedAt: true } })
+        : await this.db.meeting.findUnique({ where: { id: entityId }, select: { deletedAt: true } });
+      // A deleted record's files go with it, for reading as well as writing.
+      if (!rec || rec.deletedAt) throw new NotFoundException(entity === 'meeting' ? 'Meeting not found' : 'Document not found');
+      if (mode === 'read') return;
+      const ok = await mayManageRecords(this.db, {
+        id: actor.userId,
+        role: actor.permanentRole ?? actor.role,
+        activeRole: actor.activeRole ?? actor.role,
+      });
+      if (ok) return;
+      throw new ForbiddenException('Only management, Agency Support Manager or Businessman can change these files');
     }
     // agency_promotion, promotion_template and notification_template are management records: they
     // belong to nobody in particular, so there is no owner rule to fall back on.
@@ -321,7 +349,11 @@ export class AttachmentsService {
     // delivery note Agency Support attached to it.
     // On an approval request nobody is management: the approver removing the requester's quote
     // would change what they are being asked to approve. Each person removes only their own file.
-    const err = row.entity === 'approval_request'
+    // Company Documents and Meetings: the write check above already decided - only management
+    // reaches this line, and management removes any file on them.
+    const err = MGMT_RECORD_ENTITIES.includes(row.entity)
+      ? null
+      : row.entity === 'approval_request'
       ? deleteError(actor, row.uploadedById, () => false)
       : SELF_GOVERNED.includes(row.entity)
       ? deleteError(actor, row.uploadedById, (role) => REQUEST_MANAGERS.includes(role ?? ''))
@@ -330,6 +362,41 @@ export class AttachmentsService {
     // The row goes; the stored object is left in place. A file is evidence, and an accidental click
     // should not destroy it — storage is cleaned up separately if it ever needs to be.
     await this.db.attachment.delete({ where: { id } });
+    // Recorded: the row is gone, so the audit log is the only place left that says who removed
+    // which file from which record. Fire-and-forget - AuditService never throws.
+    void this.audit?.log(actor.userId, 'delete', 'attachment', row.id, {
+      entity: row.entity, entityId: row.entityId, name: row.name, uploadedById: row.uploadedById,
+    });
     return { ok: true };
+  }
+
+  /**
+   * The files on many records of one kind at once, for a list page (Company Documents shows each
+   * document's files). NO access check: the caller has already decided the person may read these
+   * records - only call it with ids that came out of such a query. The stored path is not returned.
+   */
+  async filesFor(entity: Attachable, entityIds: string[]): Promise<Map<string, AttachmentRow[]>> {
+    const out = new Map<string, AttachmentRow[]>();
+    if (!entityIds.length) return out;
+    const rows = await this.db.attachment.findMany({
+      where: { entity, entityId: { in: entityIds } },
+      orderBy: { createdAt: 'asc' },
+    });
+    const userIds = [...new Set(rows.map((r) => r.uploadedById).filter(Boolean))] as string[];
+    const users = userIds.length
+      ? await this.db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } })
+      : [];
+    const nameOf = new Map(users.map((u) => [u.id, u.name]));
+    for (const r of rows) {
+      const list = out.get(r.entityId) ?? [];
+      list.push({
+        id: r.id, entity: r.entity, entityId: r.entityId, name: r.name,
+        contentType: r.contentType, size: r.size, uploadedById: r.uploadedById,
+        uploadedByName: r.uploadedById ? nameOf.get(r.uploadedById) ?? null : null,
+        createdAt: r.createdAt,
+      });
+      out.set(r.entityId, list);
+    }
+    return out;
   }
 }

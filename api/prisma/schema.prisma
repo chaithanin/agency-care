@@ -6353,3 +6353,71 @@ model SocialSchedule {
 
   @@map("social_schedules")
 }
+
+/// Company Documents on the Management page (owner, 2026-11-30): Training, SOP, Target, Meeting
+/// minutes, Others. The files themselves are shared attachments (entity `company_document`).
+/// Everybody reads; management writes (common/mgmt-records-access.ts). Deleting is a SOFT delete:
+/// the row stays with who deleted it and when, and is hidden from every list.
+model CompanyDocument {
+  id          String    @id @default(cuid())
+  title       String
+  category    String // training | sop | target | meeting_minutes | others
+  description String?
+  createdById String?   @map("created_by_id")
+  updatedById String?   @map("updated_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+  deletedById String?   @map("deleted_by_id")
+
+  @@index([category])
+  @@index([deletedAt])
+  @@map("company_documents")
+}
+
+/// A morning, weekly or other meeting (owner, 2026-11-30): agenda, minutes, who attended, and the
+/// action items that came out of it. Files are shared attachments (entity `meeting`).
+/// `meetingDate` is a DATE and `startTime` bare "HH:MM" Bangkok text - a timestamp would be stored in
+/// UTC and read back on the wrong day for a 07:00 meeting.
+model Meeting {
+  id          String              @id @default(cuid())
+  type        String // morning | weekly | other
+  title       String
+  meetingDate DateTime            @map("meeting_date") @db.Date
+  startTime   String?             @map("start_time") // HH:MM, Bangkok
+  attendeeIds String[]            @default([]) @map("attendee_ids") // EMPLOYEE ids
+  agenda      String?
+  minutes     String?
+  createdById String?             @map("created_by_id")
+  updatedById String?             @map("updated_by_id")
+  createdAt   DateTime            @default(now()) @map("created_at")
+  updatedAt   DateTime            @updatedAt @map("updated_at")
+  deletedAt   DateTime?           @map("deleted_at")
+  deletedById String?             @map("deleted_by_id")
+  actionItems MeetingActionItem[]
+
+  @@index([meetingDate])
+  @@index([deletedAt])
+  @@map("meetings")
+}
+
+/// One thing to do that a meeting decided. `taskId` is set once, when "Make it a task" created a
+/// Management task for it (POST /management/tasks), and is unique so one item never owns two tasks.
+model MeetingActionItem {
+  id            String    @id @default(cuid())
+  meetingId     String    @map("meeting_id")
+  text          String
+  responsibleId String?   @map("responsible_id") // EMPLOYEE id
+  dueDate       DateTime? @map("due_date") @db.Date
+  taskId        String?   @unique @map("task_id")
+  sortOrder     Int       @default(0) @map("sort_order")
+  createdById   String?   @map("created_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+  deletedById   String?   @map("deleted_by_id")
+  meeting       Meeting   @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId])
+  @@map("meeting_action_items")
+}
