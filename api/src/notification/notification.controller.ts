@@ -45,13 +45,6 @@ export class NotificationController {
     private line: LineService,
   ) {}
 
-  /** โควตา LINE OA ที่เหลือ — ใช้เช็คเวลาแจ้งเตือนไม่เข้า (push ได้ 429) */
-  @Roles('admin', 'manager', 'super_admin')
-  @Get('line-quota')
-  lineQuota() {
-    return this.line.quota();
-  }
-
   /** LINE Checker — one-shot health of every condition a LINE report must pass. */
   @Roles('admin', 'manager', 'super_admin', 'closer')
   @Get('line-health')

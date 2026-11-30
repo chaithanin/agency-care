@@ -17,14 +17,6 @@ export class VenioController {
     return this.svc.status();
   }
 
-  // ดึงลูกค้าจาก Venio แล้ว upsert เข้า Agency
-  /** `?dryRun=1` reports what it would change and writes nothing. */
-  @Roles('admin', 'super_admin', 'manager')
-  @Post('import-customers')
-  importCustomers(@Query('dryRun') dryRun?: string) {
-    return this.svc.importCustomers(dryRun === '1' || dryRun === 'true');
-  }
-
   // รายการค่าใช้จ่ายจาก Venio (live)
   @Get('expenses')
   expenses(@Query('from') from?: string, @Query('to') to?: string) {
@@ -35,12 +27,6 @@ export class VenioController {
   @Get('deals')
   deals() {
     return this.svc.fetchDeals();
-  }
-
-  // debug ชั่วคราว — ดูโครงสร้าง raw ของ deal (เพื่อแก้ seller mapping)
-  @Get('deals-debug')
-  dealsDebug() {
-    return this.svc.fetchDealsRawSample();
   }
 
   // auto-probe — หา endpoint conversation/activity จริงของ Venio (docx 77)
@@ -68,14 +54,4 @@ export class VenioController {
     return this.svc.importDeals();
   }
 
-  // deals ที่เก็บใน DB (ค้นย้อนหลัง)
-  @Get('deals-db')
-  dealsDb(
-    @Query('search') search?: string,
-    @Query('stage') stage?: string,
-    @Query('agencyId') agencyId?: string,
-    @Query('limit') limit?: string,
-  ) {
-    return this.svc.listStoredDeals({ search, stage, agencyId, limit });
-  }
 }

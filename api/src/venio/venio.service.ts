@@ -234,28 +234,6 @@ export class VenioService {
     return { scanned, nonEmptyCount: nonEmpty.length, nonEmpty, dealTries };
   }
 
-  // ดึงลูกค้าทั้งหมดจาก Venio (paginate ด้วย take/skip)
-  async fetchAllCustomers(): Promise<VenioCustomer[]> {
-    const token = await this.getToken();
-    const headers = {
-      Authorization: `Bearer ${token}`,
-      'Ocp-Apim-Subscription-Key': this.subKey,
-    };
-    const all: VenioCustomer[] = [];
-    const pageSize = 100;
-    let skip = 0;
-    for (;;) {
-      const res = await fetch(`${API_BASE}/Customer?take=${pageSize}&skip=${skip}`, { headers });
-      if (!res.ok) throw new Error(`Venio /Customer ${res.status}: ${(await res.text()).slice(0, 200)}`);
-      const j = (await res.json()) as { data?: { customers?: VenioCustomer[] } };
-      const batch = j?.data?.customers ?? [];
-      all.push(...batch);
-      if (batch.length < pageSize) break;
-      skip += pageSize;
-    }
-    return all;
-  }
-
   // ดึงรายการค่าใช้จ่าย (Expense) จาก Venio — normalize เป็นรูปแบบตารางของ agency-care
   // หมายเหตุ: endpoint นี้ scope ตาม CompanyId ใน token; client-credentials ปัจจุบันยังไม่มี
   // CompanyId → คืน 204 (scopeReady:false) จนกว่า Venio จะเปิดสิทธิ์ให้ integration
@@ -378,28 +356,6 @@ export class VenioService {
     }
   }
 
-  // debug — คืน raw sample ของ deal 2 รายการ (ดูโครงสร้าง assignToUser)
-  async fetchDealsRawSample() {
-    const token = await this.getToken();
-    const boardId = Number(process.env.VENIO_DEAL_BOARD_ID || 658);
-    const res = await fetch(`${API_BASE}/OM/DealTable`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Ocp-Apim-Subscription-Key': this.subKey, 'x-appname': 'venio', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ skip: 0, take: 2, id: 1, interest: [], labelIds: [], followUpStatus: [], probability: null, user: [], stage: [], viewType: 1, gridViewType: 1, orderBy: ['DealsIndex asc'], column: ['dealNo', 'dealsName', 'customerName', 'customerCode', 'dealsValue', 'dealStageName', 'statusName', 'assignToUser', 'expectedCloseDate', 'probability'], isSelectAllCustomers: true, boardId }),
-    });
-    if (!res.ok) return { status: res.status, body: (await res.text()).slice(0, 300) };
-    const j: any = await res.json();
-    const groups: any[] = Array.isArray(j) ? j : (j?.data ?? []);
-    const g = groups[0] ?? {};
-    return {
-      topLevelKeys: Object.keys(g),
-      assignToUser: g.assignToUser,
-      assignToUserType: Array.isArray(g.assignToUser) ? 'array' : typeof g.assignToUser,
-      nestedDealKeys: Object.keys((g?.dealInterests ?? [])[0]?.deal ?? {}),
-      nestedAssignToUser: (g?.dealInterests ?? [])[0]?.deal?.assignToUser,
-    };
-  }
-
   // Import deals → DB (upsert by dealNo, resolve agencyId by code)
   async importDeals() {
     if (!venioConfigured(process.env)) {
@@ -439,21 +395,6 @@ export class VenioService {
       }
     }
     return { total: deals.length, upserted, linkedToAgency: linked, skipped };
-  }
-
-  // list deals จาก DB (ค้นย้อนหลัง)
-  async listStoredDeals(q: { search?: string; stage?: string; agencyId?: string; limit?: string }) {
-    const where: any = {};
-    if (q.stage) where.stage = q.stage;
-    if (q.agencyId) where.agencyId = q.agencyId;
-    if (q.search) where.OR = [
-      { dealNo: { contains: q.search, mode: 'insensitive' } },
-      { name: { contains: q.search, mode: 'insensitive' } },
-      { agencyName: { contains: q.search, mode: 'insensitive' } },
-      { seller: { contains: q.search, mode: 'insensitive' } },
-    ];
-    const take = Math.min(parseInt(q.limit || '500') || 500, 2000);
-    return this.prisma.venioDeal.findMany({ where, orderBy: { value: 'desc' }, take });
   }
 
   // Aggregate Venio deal value/count per agency code (deal.customer.customerCode → Agency.code).
@@ -520,65 +461,4 @@ export class VenioService {
     return [...byId.values()];
   }
 
-  /**
-   * Import Venio customers as agencies.
-   *
-   * It fills in what is empty and never writes over what a person put there. The version this
-   * replaced stamped `remark` with `venioId:...` on every agency whose code matched, which on
-   * production would have destroyed 191 hand-written notes and reset 91 real `source` values.
-   * Venio's id goes in `venioCode`, the column that exists for it.
-   *
-   * `dryRun` returns the same plan without writing anything.
-   */
-  async importCustomers(dryRun = false) {
-    if (!venioConfigured(process.env)) {
-      throw new ServiceUnavailableException(venioConfigError(missingVenioConfig(process.env)));
-    }
-    const customers = await this.fetchAllCustomers();
-    const agencies = await this.prisma.agency.findMany({
-      select: { id: true, code: true, name: true, venioCode: true, source: true, remark: true },
-    });
-    const plan = planCustomerImport(customers, agencies);
-    const summary = planSummary(plan);
-
-    if (dryRun) {
-      this.logger.log(`Venio customer import (dry run) — ${JSON.stringify(summary)}`);
-      return { dryRun: true, ...summary, plan };
-    }
-
-    let created = 0, linked = 0, failed = 0;
-    for (const row of plan.create) {
-      try {
-        await this.prisma.agency.create({
-          data: {
-            code: row.venioCode, name: row.venioName,
-            source: 'venio', venioCode: row.venioCode,
-          },
-        });
-        created++;
-      } catch (e) {
-        this.logger.warn(`Venio create failed for ${row.venioCode}: ${String(e).slice(0, 120)}`);
-        failed++;
-      }
-    }
-    for (const row of plan.link) {
-      try {
-        // the one field this import writes on an agency that already exists
-        await this.prisma.agency.update({
-          where: { id: row.agencyId }, data: { venioCode: row.venioCode },
-        });
-        linked++;
-      } catch (e) {
-        this.logger.warn(`Venio link failed for ${row.venioCode}: ${String(e).slice(0, 120)}`);
-        failed++;
-      }
-    }
-
-    const totalAgencies = await this.prisma.agency.count();
-    this.logger.log(
-      `Venio customer import — created ${created}, linked ${linked}, `
-      + `already linked ${summary.alreadyLinked}, skipped ${summary.skipped}, failed ${failed}`,
-    );
-    return { dryRun: false, ...summary, created, linked, failed, totalAgencies };
-  }
 }
