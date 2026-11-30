@@ -10,6 +10,7 @@ import { businessToday, shiftYmd } from '../../utils/today';
 import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
 import StaffName from '../../components/StaffName';
 import PendingAttachments, { uploadPending } from '../../components/PendingAttachments';
+import { useAuth } from '../../auth/AuthContext';
 
 interface Category { key: string; label: string; checklist: string[] }
 interface Member {
@@ -23,6 +24,7 @@ const STEPS = ['Choose the type of work', 'Topic, description and files', 'Choos
 const LAST = STEPS.length - 1;
 
 export default function AssignTaskWizard({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
+  const { user } = useAuth();
   const [step, setStep] = useState(0);
   const [cats, setCats] = useState<Category[]>([]);
   const [team, setTeam] = useState<Member[]>([]);
@@ -66,6 +68,20 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
     return '';
   };
   const finalDue = due.kind === 'custom' ? due.date : dateFor(due.kind);
+
+  /**
+   * "Only myself" (owner, 2026-11-30: "need to be able to add few people with this task or only
+   * myself"). The people list is the Management team, and a manager who is not on it could not pick
+   * themself. The person signed in is always offered first - from the team row when they are on it,
+   * otherwise from their own employee record. Someone with no employee record cannot hold a task.
+   */
+  const meId = user?.employee?.id ?? null;
+  const me: Member | null = meId
+    ? (team.find((m) => m.employeeId === meId)
+      ?? { employeeId: meId, name: user?.name ?? 'Me', position: user?.employee?.position ?? '', active: 0, today: 0, overdue: 0, workload: 'normal' })
+    : null;
+  const roster: Member[] = me ? [me, ...team.filter((m) => m.employeeId !== me.employeeId)] : team;
+  const onlyMe = !!me && people.length === 1 && people[0].employeeId === me.employeeId;
 
   // แนะนำคนที่งานน้อยที่สุด (ไม่ลา) — แต่ผู้ใช้ตัดสินใจเอง
   const suggested = [...team].filter((m) => m.workload !== 'on_leave').sort((a, b) => a.active - b.active)[0];
@@ -151,6 +167,35 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
               sx={{ '& textarea': { fontSize: BIG.body } }}
               helperText="What has to be done, and anything the people on it need to know" />
             <PendingAttachments files={files} onChange={setFiles} label="Files for this task" />
+            {/* Who and when, right here (owner, 2026-11-30). The next two steps still show the whole
+                team and the quick dates; these only save a trip there. */}
+            <Box>
+              <Typography sx={{ fontSize: BIG.body, fontWeight: 800, mb: 1 }}>Who will do it?</Typography>
+              <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
+                {me && (
+                  <Button variant={onlyMe ? 'contained' : 'outlined'} onClick={() => setPeople([me])}
+                    sx={{ textTransform: 'none', fontSize: BIG.body, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>
+                    Only me
+                  </Button>
+                )}
+                <Button variant={!onlyMe && people.length ? 'contained' : 'outlined'} onClick={() => setStep(2)}
+                  sx={{ textTransform: 'none', fontSize: BIG.body, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>
+                  {people.length && !onlyMe ? `${people.length} ${people.length === 1 ? 'person' : 'people'} chosen - change` : 'Choose one or more people'}
+                </Button>
+              </Stack>
+              {!!people.length && (
+                <Stack direction="row" spacing={0.75} sx={{ mt: 1, flexWrap: 'wrap', gap: 0.75 }}>
+                  {people.map((m, i) => (
+                    <Chip key={m.employeeId} label={`${m.employeeId === meId ? 'Me' : m.name}${i === 0 ? ' (lead)' : ''}`}
+                      onDelete={() => togglePerson(m)} color={i === 0 ? 'primary' : 'default'} />
+                  ))}
+                </Stack>
+              )}
+            </Box>
+            <TextField type="date" label="Finish by (due date)" value={finalDue}
+              onChange={(e) => setDue(e.target.value ? { kind: 'custom', date: e.target.value } : { kind: '', date: '' })}
+              InputLabelProps={{ shrink: true }} sx={{ maxWidth: 320, '& input': { fontSize: BIG.body, py: 1.5 } }}
+              helperText="Optional here - you can also pick Today / Tomorrow / Within 3 days in step 4" />
           </Stack>
         )}
 
@@ -158,7 +203,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
         {step === 2 && (
           <>
             <Alert severity="info" icon={false} sx={{ mb: 2, fontSize: BIG.body }}>
-              Pick one person or several. Everyone picked sees the task and is told; the first one leads it.
+              Pick one person or several - or only yourself. Everyone picked sees the task and is told; the first one leads it.
             </Alert>
             {suggested && (
               <Alert severity="info" sx={{ mb: 2, fontSize: BIG.body }}>
@@ -166,7 +211,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
               </Alert>
             )}
             <Grid container spacing={2}>
-              {team.map((m) => {
+              {roster.map((m) => {
                 const w = WORKLOAD[m.workload] ?? WORKLOAD.normal;
                 const at = people.findIndex((x) => x.employeeId === m.employeeId);
                 const picked = at >= 0;
@@ -187,7 +232,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
                     >
                       <Avatar src={(m as { photoUrl?: string }).photoUrl || undefined} sx={{ width: 56, height: 56, fontSize: 20 }}>{m.name.slice(0, 2).toUpperCase()}</Avatar>
                       <Box sx={{ minWidth: 0 }}>
-                        <Typography sx={{ fontSize: BIG.body, fontWeight: 800 }}>{m.name}</Typography>
+                        <Typography sx={{ fontSize: BIG.body, fontWeight: 800 }}>{m.name}{m.employeeId === meId ? ' (me)' : ''}</Typography>
                         <Typography sx={{ fontSize: 15 }} color="text.secondary">{m.position || '—'}</Typography>
                         <Typography sx={{ fontSize: 15 }}>{m.active} task(s) in hand{m.overdue > 0 ? ` · ${m.overdue} overdue` : ''}</Typography>
                         <Typography sx={{ fontSize: 15, fontWeight: 700, color: w.color }}>{w.label}</Typography>
