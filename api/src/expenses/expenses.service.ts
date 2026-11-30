@@ -515,8 +515,11 @@ export class ExpensesService implements OnModuleInit {
   }
 
   /** ฿ only for baht; any other currency is printed as its code, never as the wrong symbol. */
+  // (expense-task-link.rules.ts `expenseMoney` writes the same for the task title; fr25.spec pins this one)
   private money(amount: unknown, currency?: string | null): string {
-    return expenseMoney(amount, currency);
+    const n = Number(amount).toLocaleString();
+    const c = (currency ?? 'THB').toUpperCase();
+    return c === 'THB' ? `฿${n}` : `${n} ${c}`;
   }
 
   private async notifySubmitted(
