@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
-  Alert, Avatar, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Avatar, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   Grid, Stack, TextField, Typography, CircularProgress,
 } from '@mui/material';
 import { api, errMsg } from '../../api/client';
@@ -9,6 +9,7 @@ import { formatDate } from '../../utils/format';
 import { businessToday, shiftYmd } from '../../utils/today';
 import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
 import StaffName from '../../components/StaffName';
+import PendingAttachments, { uploadPending } from '../../components/PendingAttachments';
 
 interface Category { key: string; label: string; checklist: string[] }
 interface Member {
@@ -16,7 +17,10 @@ interface Member {
   active: number; today: number; overdue: number; workload: string;
 }
 
-const STEPS = ['Choose the type of work', 'Choose who is responsible', 'Set the due date and priority', 'Check and confirm'];
+// Topic, description and files come right after the type (owner, 2026-11-30), and several people
+// can share one task: the first one picked leads it.
+const STEPS = ['Choose the type of work', 'Topic, description and files', 'Choose who is responsible', 'Set the due date and priority', 'Check and confirm'];
+const LAST = STEPS.length - 1;
 
 export default function AssignTaskWizard({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
   const [step, setStep] = useState(0);
@@ -28,19 +32,27 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
 
   const [category, setCategory] = useState<Category | null>(null);
   const [title, setTitle] = useState('');
-  const [assignee, setAssignee] = useState<Member | null>(null);
+  const [description, setDescription] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  /** Everyone on the task, in the order picked. The first one is the lead. */
+  const [people, setPeople] = useState<Member[]>([]);
+  const assignee = people[0] ?? null;
+  const togglePerson = (m: Member) => setPeople((cur) => (cur.some((x) => x.employeeId === m.employeeId)
+    ? cur.filter((x) => x.employeeId !== m.employeeId)
+    : [...cur, m]));
+  const makeLead = (m: Member) => setPeople((cur) => [m, ...cur.filter((x) => x.employeeId !== m.employeeId)]);
   const [due, setDue] = useState<{ kind: string; date: string }>({ kind: '', date: '' });
   const [priority, setPriority] = useState('medium');
   const [projectName, setProjectName] = useState('');
   const [unitNo, setUnitNo] = useState('');
   const [customerName, setCustomerName] = useState('');
   // Guard closing mid-wizard once something has been picked or typed (not on the success screen).
-  const guard = useUnsavedGuard(open && !okId && !saving && !!(category || assignee || due.kind || projectName || unitNo || customerName));
+  const guard = useUnsavedGuard(open && !okId && !saving && !!(category || people.length || due.kind || projectName || unitNo || customerName || description || files.length));
 
   useEffect(() => {
     if (!open) return;
     setStep(0); setErr(''); setOkId(null);
-    setCategory(null); setTitle(''); setAssignee(null); setDue({ kind: '', date: '' });
+    setCategory(null); setTitle(''); setPeople([]); setDescription(''); setFiles([]); setDue({ kind: '', date: '' });
     setPriority('medium'); setProjectName(''); setUnitNo(''); setCustomerName('');
     // Without categories or team the wizard can't move past steps 1–2, so say so instead of showing an empty step.
     api.get<Category[]>('/management/categories').then((r) => setCats(r.data)).catch((e) => setErr(errMsg(e)));
@@ -64,10 +76,14 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
     try {
       const { data } = await api.post('/management/tasks', {
         category: category?.key, title: title.trim() || category?.label,
-        assignedToId: assignee.employeeId, dueDate: finalDue || undefined,
+        description: description.trim() || undefined,
+        assignedToId: assignee.employeeId, assigneeIds: people.slice(1).map((m) => m.employeeId),
+        dueDate: finalDue || undefined,
         priority, projectName: projectName || undefined, unitNo: unitNo || undefined,
         customerName: customerName || undefined,
       });
+      // Files go up once the task exists; a failed file is reported and the task still stands.
+      if (files.length && data?.id) await uploadPending('task', data.id, files);
       setOkId(data.id);
       onDone();
     } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
@@ -82,11 +98,13 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
         <DialogContent sx={{ textAlign: 'center', py: 5 }}>
           <Typography sx={{ fontSize: 52 }}>✅</Typography>
           <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mt: 1 }}>
-            Task assigned to {assignee && <StaffName name={assignee.name} employeeId={assignee.employeeId} inline variant="inherit" size={32} />}
+            Task assigned to {people.map((m, i) => (
+              <span key={m.employeeId}>{i > 0 && (i === people.length - 1 ? ' and ' : ', ')}<StaffName name={m.name} employeeId={m.employeeId} inline variant="inherit" size={32} /></span>
+            ))}
           </Typography>
           <Stack spacing={1.5} sx={{ mt: 4 }}>
             <Button variant="contained" sx={bigBtn} href={`/management/tasks/${okId}`}>See the task</Button>
-            <Button variant="outlined" sx={bigBtn} onClick={() => { setOkId(null); setStep(0); setCategory(null); setAssignee(null); }}>
+            <Button variant="outlined" sx={bigBtn} onClick={() => { setOkId(null); setStep(0); setCategory(null); setPeople([]); setDescription(''); setFiles([]); }}>
               Assign another task
             </Button>
             <Button sx={bigBtn} onClick={onClose}>Close</Button>
@@ -99,7 +117,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
   return (
     <Dialog open={open} onClose={guard(onClose)} maxWidth="md" fullWidth>
       <DialogTitle sx={{ fontSize: BIG.sub, fontWeight: 800 }}>
-        Step {step + 1} of 4 — {STEPS[step]}
+        Step {step + 1} of {STEPS.length} — {STEPS[step]}
       </DialogTitle>
       <DialogContent dividers sx={{ minHeight: 380 }}>
         {err && <Alert severity="error" sx={{ mb: 2, fontSize: BIG.body }}>{err}</Alert>}
@@ -122,9 +140,26 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
           </Grid>
         )}
 
-        {/* ── 2. ผู้รับผิดชอบ ── */}
+        {/* ── 2. Topic, description, files ── */}
         {step === 1 && (
+          <Stack spacing={2.5}>
+            <TextField label="Topic" required fullWidth value={title} onChange={(e) => setTitle(e.target.value)}
+              inputProps={{ maxLength: 200 }} sx={{ '& input': { fontSize: BIG.body, py: 1.8 } }}
+              helperText="A short name for the task - what everyone will see in the list" />
+            <TextField label="Description" fullWidth multiline minRows={5} value={description}
+              onChange={(e) => setDescription(e.target.value)} inputProps={{ maxLength: 8000 }}
+              sx={{ '& textarea': { fontSize: BIG.body } }}
+              helperText="What has to be done, and anything the people on it need to know" />
+            <PendingAttachments files={files} onChange={setFiles} label="Files for this task" />
+          </Stack>
+        )}
+
+        {/* ── 3. ผู้รับผิดชอบ (one or more) ── */}
+        {step === 2 && (
           <>
+            <Alert severity="info" icon={false} sx={{ mb: 2, fontSize: BIG.body }}>
+              Pick one person or several. Everyone picked sees the task and is told; the first one leads it.
+            </Alert>
             {suggested && (
               <Alert severity="info" sx={{ mb: 2, fontSize: BIG.body }}>
                 Suggested: <StaffName name={suggested.name} employeeId={suggested.employeeId} inline variant="inherit" bold size={22} /> — has the fewest tasks right now ({suggested.active}). You can still choose anyone.
@@ -133,16 +168,17 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
             <Grid container spacing={2}>
               {team.map((m) => {
                 const w = WORKLOAD[m.workload] ?? WORKLOAD.normal;
-                const picked = assignee?.employeeId === m.employeeId;
+                const at = people.findIndex((x) => x.employeeId === m.employeeId);
+                const picked = at >= 0;
                 return (
                   <Grid item xs={12} sm={6} key={m.employeeId}>
                     <Box
                       role="button"
                       tabIndex={0}
                       aria-pressed={picked}
-                      aria-label={`Assign to ${m.name}`}
-                      onClick={() => setAssignee(m)}
-                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setAssignee(m); } }}
+                      aria-label={`${picked ? 'Remove' : 'Add'} ${m.name}`}
+                      onClick={() => togglePerson(m)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); togglePerson(m); } }}
                       sx={{
                         p: 2, borderRadius: 2, cursor: 'pointer', display: 'flex', gap: 2, alignItems: 'center',
                         border: '3px solid', borderColor: picked ? 'primary.main' : 'divider',
@@ -155,22 +191,27 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
                         <Typography sx={{ fontSize: 15 }} color="text.secondary">{m.position || '—'}</Typography>
                         <Typography sx={{ fontSize: 15 }}>{m.active} task(s) in hand{m.overdue > 0 ? ` · ${m.overdue} overdue` : ''}</Typography>
                         <Typography sx={{ fontSize: 15, fontWeight: 700, color: w.color }}>{w.label}</Typography>
+                        {at === 0 && <Chip size="small" color="primary" label="Lead" sx={{ mt: 0.5 }} />}
+                        {at > 0 && (
+                          <Button size="small" sx={{ mt: 0.5, textTransform: 'none' }}
+                            onClick={(e) => { e.stopPropagation(); makeLead(m); }}>Make lead</Button>
+                        )}
                       </Box>
                     </Box>
                   </Grid>
                 );
               })}
             </Grid>
-            {assignee?.workload === 'on_leave' && (
-              <Alert severity="warning" sx={{ mt: 2, fontSize: BIG.body }}>
-                <StaffName name={assignee.name} employeeId={assignee.employeeId} inline variant="inherit" size={22} /> is on leave today. Please confirm before assigning.
+            {people.filter((m) => m.workload === 'on_leave').map((m) => (
+              <Alert key={m.employeeId} severity="warning" sx={{ mt: 2, fontSize: BIG.body }}>
+                <StaffName name={m.name} employeeId={m.employeeId} inline variant="inherit" size={22} /> is on leave today. Please confirm before assigning.
               </Alert>
-            )}
+            ))}
           </>
         )}
 
-        {/* ── 3. วันครบกำหนด + ความสำคัญ ── */}
-        {step === 2 && (
+        {/* ── 4. วันครบกำหนด + ความสำคัญ ── */}
+        {step === 3 && (
           <Stack spacing={3}>
             <Box>
               <Typography sx={{ fontSize: BIG.body, fontWeight: 800, mb: 1.5 }}>When must it be finished?</Typography>
@@ -218,19 +259,27 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
           </Stack>
         )}
 
-        {/* ── 4. สรุปก่อนยืนยัน ── */}
-        {step === 3 && (
+        {/* ── 5. สรุปก่อนยืนยัน ── */}
+        {step === LAST && (
           <Box sx={{ p: 1 }}>
-            <TextField label="Task title" fullWidth value={title} onChange={(e) => setTitle(e.target.value)}
+            <TextField label="Topic" fullWidth value={title} onChange={(e) => setTitle(e.target.value)}
               sx={{ mb: 3, '& input': { fontSize: BIG.body, py: 1.8 } }} />
             <Stack spacing={2}>
               {([
                 ['Task', title || category?.label || '—'],
+                ['Description', description.trim() ? <Box component="span" sx={{ whiteSpace: 'pre-wrap', fontWeight: 400 }}>{description.trim()}</Box> : '—'],
+                ['Files', files.length ? `${files.length} file(s)` : '—'],
                 ['Project', projectName || '—'],
                 ['Customer', customerName || '—'],
                 ['Unit / Room', unitNo || '—'],
                 // /management/team rows carry `employeeId` - an EMPLOYEE id.
-                ['Responsible', assignee ? <StaffName name={assignee.name} employeeId={assignee.employeeId} inline variant="inherit" bold size={28} /> : '—'],
+                ['Responsible', people.length ? (
+                  <Stack component="span" direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    {people.map((m, i) => (
+                      <span key={m.employeeId}><StaffName name={m.name} employeeId={m.employeeId} inline variant="inherit" bold size={28} />{i === 0 && people.length > 1 ? ' (lead)' : ''}</span>
+                    ))}
+                  </Stack>
+                ) : '—'],
                 ['Due', finalDue ? formatDate(finalDue, { day: 'numeric', month: 'long', year: 'numeric' }) : 'No due date'],
                 ['Priority', PRIORITY[priority]?.label ?? '—'],
               ] as [string, ReactNode][]).map(([k, v]) => (
@@ -248,13 +297,13 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
         <Button onClick={guard(onClose)} sx={{ ...bigBtn }}>Cancel</Button>
         <Box sx={{ flex: 1 }} />
         {step > 0 && <Button variant="outlined" onClick={() => setStep(step - 1)} sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>Go back and edit</Button>}
-        {step < 3 && (
+        {step < LAST && (
           <Button variant="contained" sx={bigBtn}
-            disabled={(step === 0 && !category) || (step === 1 && !assignee)}
+            disabled={(step === 0 && !category) || (step === 1 && !title.trim()) || (step === 2 && !people.length)}
             onClick={() => setStep(step + 1)}>Next</Button>
         )}
-        {step === 3 && (
-          <Button variant="contained" sx={bigBtn} disabled={saving || !assignee}
+        {step === LAST && (
+          <Button variant="contained" sx={bigBtn} disabled={saving || !assignee || !title.trim()}
             startIcon={saving ? <CircularProgress size={18} /> : undefined} onClick={submit}>
             Confirm and assign
           </Button>

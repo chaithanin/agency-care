@@ -38,6 +38,18 @@ const OPEN: TaskStatus[] = ['pending', 'in_progress', 'waiting', 'submitted'] as
 const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup'];
 const MGMT_TAG_FILTER = { tag: { in: MGMT_TAGS } } as const;
 
+/**
+ * Everyone responsible for a task (owner, 2026-11-30: "add another person - a few people on the same
+ * task"). `assignedToId` is the lead and is always set; `assigneeIds` holds everybody, lead included,
+ * but older rows and other writers may leave it empty - so the two are always read together.
+ */
+export function peopleOn(t: { assignedToId?: string | null; assigneeIds?: string[] | null }): string[] {
+  return [...new Set([t.assignedToId, ...(t.assigneeIds ?? [])].filter(Boolean) as string[])];
+}
+
+/** A task is someone's when they are the lead OR one of the people on it. */
+const onTask = (empId: string) => ({ OR: [{ assignedToId: empId }, { assigneeIds: { has: empId } }] });
+
 @Injectable()
 export class ManagementService {
   constructor(private prisma: PrismaService, private notify: NotificationService, private storage: StorageService) {}
@@ -92,6 +104,8 @@ export class ManagementService {
     return {
       id: t.id, title: t.title, status: t.status, priority: t.priority,
       assignee: t.assignedTo?.name ?? null,
+      // the lead plus everyone else on a shared task - the list shows "Lead +2"
+      assigneeCount: peopleOn(t).length,
       assigneePosition: t.assignedTo?.jobPosition?.name ?? this.posLabel(t.assignedTo?.position) ?? null,
       // ใครเป็นคน assign งานนี้ (createdById → user + ตำแหน่ง)
       assignedBy: t.createdById ? (creators?.name.get(t.createdById) ?? null) : null,
@@ -106,6 +120,18 @@ export class ManagementService {
   private posLabel(p?: string | null): string | null {
     if (!p) return null;
     return String(p).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  /** The logins of everybody on a task - who hears about it. People with no login are skipped. */
+  private async loginsOf(t: { assignedToId?: string | null; assigneeIds?: string[] | null }): Promise<string[]> {
+    const ids = peopleOn(t);
+    if (!ids.length) return [];
+    try {
+      const rows = await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { userId: true } });
+      return [...new Set(rows.map((r) => r.userId).filter(Boolean) as string[])];
+    } catch {
+      return []; // telling people is best-effort; the action itself has already happened
+    }
   }
 
   // ดึงชื่อ + ตำแหน่ง ของผู้ assign (createdById = user id) แบบ batch
@@ -147,8 +173,8 @@ export class ManagementService {
     const ids = emps.map((e) => e.id);
     const [tasks, leaves] = await Promise.all([
       this.prisma.task.findMany({
-        where: { ...MGMT_TAG_FILTER, assignedToId: { in: ids }, status: { in: OPEN } },
-        select: { assignedToId: true, status: true, dueDate: true },
+        where: { ...MGMT_TAG_FILTER, status: { in: OPEN }, OR: [{ assignedToId: { in: ids } }, { assigneeIds: { hasSome: ids } }] },
+        select: { assignedToId: true, assigneeIds: true, status: true, dueDate: true },
       }),
       this.prisma.leaveRequest.findMany({
         where: { employeeId: { in: ids }, status: 'approved', startDate: { lte: today }, endDate: { gte: today } },
@@ -157,7 +183,7 @@ export class ManagementService {
     ]);
     const onLeave = new Set(leaves.map((l) => l.employeeId));
     return emps.map((e) => {
-      const mine = tasks.filter((t) => t.assignedToId === e.id);
+      const mine = tasks.filter((t) => peopleOn(t).includes(e.id));
       const active = mine.length;
       const todayCount = mine.filter((t) => t.dueDate && new Date(t.dueDate).getTime() === today.getTime()).length;
       const overdue = mine.filter((t) => t.dueDate && new Date(t.dueDate) < today).length;
@@ -178,7 +204,7 @@ export class ManagementService {
     const where: any = { ...MGMT_TAG_FILTER };
     if (!this.isManager(user)) {
       const empId = await this.myEmployeeId(user);
-      where.assignedToId = empId ?? '__none__';
+      where.AND = [empId ? onTask(empId) : { assignedToId: '__none__' }];
     }
     if (filter === 'today') { where.status = { in: OPEN }; where.dueDate = today; }
     else if (filter === 'overdue') { where.status = { in: OPEN }; where.dueDate = { lt: today }; }
@@ -210,7 +236,7 @@ export class ManagementService {
     if (!empId) return [];
     const today = this.today();
     const rows = await this.prisma.task.findMany({
-      where: { assignedToId: empId, status: { in: OPEN } },
+      where: { ...onTask(empId), status: { in: OPEN } },
       include: { assignedTo: { select: { name: true, position: true, jobPosition: { select: { name: true } } } } },
       take: 300,
     });
@@ -238,8 +264,12 @@ export class ManagementService {
     await this.assertTaskAccess(user, t, 'view');
     const today = this.today();
     const creators = await this.loadCreators([t.createdById]);
+    const ids = peopleOn(t);
+    const people = await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+    const assignees = ids.map((id) => ({ id, name: people.find((p) => p.id === id)?.name ?? null }));
     return {
       ...this.shape(t, today, creators),
+      assignees,
       description: t.description, checklist: (t.checklist as any) ?? [], report: (t.report as any) ?? null, agencyName: t.agency?.name ?? null,
       assigneeId: t.assignedTo?.id,
       assigneePosition: t.assignedTo?.jobPosition?.name ?? this.posLabel(t.assignedTo?.position),
@@ -257,6 +287,8 @@ export class ManagementService {
     category?: string; title?: string; assignedToId: string; dueDate?: string;
     priority?: string; projectName?: string; unitNo?: string; customerName?: string;
     description?: string; agencyId?: string; checklist?: string[];
+    /** Everyone else on the task (EMPLOYEE ids). The lead is `assignedToId`. */
+    assigneeIds?: string[];
   }) {
     if (!this.isManager(user) && (user.role ?? user.activeRole) !== 'closer') {
       // Agency Support / Agency Support Manager (ตาม position) สร้าง & มอบหมายงานได้
@@ -270,14 +302,18 @@ export class ManagementService {
     const title = (dto.title || cat.title).trim();
     if (!title) throw new BadRequestException('Please enter the task title');
 
-    const emp = await this.prisma.employee.findUnique({ where: { id: dto.assignedToId }, select: { id: true, name: true, userId: true } });
-    if (!emp) throw new NotFoundException('Employee not found');
+    const ids = peopleOn({ assignedToId: dto.assignedToId, assigneeIds: Array.isArray(dto.assigneeIds) ? dto.assigneeIds.map(String) : [] });
+    if (ids.length > 20) throw new BadRequestException('A task can have at most 20 people');
+    const people = await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, userId: true } });
+    const missing = ids.filter((id) => !people.some((p) => p.id === id));
+    if (missing.length) throw new NotFoundException(missing.includes(dto.assignedToId) ? 'Employee not found' : 'One of the people chosen was not found');
+    const description = typeof dto.description === 'string' && dto.description.trim() ? dto.description.trim().slice(0, 8000) : null;
 
     const checklist = (dto.checklist?.length ? dto.checklist : cat.checklist).map((text) => ({ text, done: false }));
     const task = await this.prisma.task.create({
       data: {
-        title, description: dto.description ?? null,
-        assignedToId: dto.assignedToId, assigneeIds: [dto.assignedToId],
+        title, description,
+        assignedToId: dto.assignedToId, assigneeIds: ids,
         dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
         priority: (['urgent', 'high', 'medium'].includes(dto.priority ?? '') ? dto.priority : 'medium') as never,
         status: 'pending', type: 'manual', tag: cat.key,
@@ -286,14 +322,18 @@ export class ManagementService {
         checklist: checklist as never,
       },
     });
-    if (emp.userId) {
+    // Everyone on it is told, each once; the names list says who else shares it.
+    const ordered = ids.map((id) => people.find((p) => p.id === id)!);
+    if (ordered.some((p) => p.userId)) {
       const assigner = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { name: true } }).catch(() => null);
       const body = taskAssignedBody({
-        title, description: dto.description ?? null,
-        assignerName: assigner?.name ?? null, assigneeNames: [emp.name],
+        title, description,
+        assignerName: assigner?.name ?? null, assigneeNames: ordered.map((p) => p.name),
         assignedAt: task.createdAt, dueDate: task.dueDate,
       });
-      await this.notify.createInAppFor('management_task_flow', emp.userId, taskAssignedTitle, body, 'task_assigned', taskLink(task.id)).catch(() => {});
+      for (const uid of new Set(ordered.map((p) => p.userId).filter(Boolean) as string[])) {
+        await this.notify.createInAppFor('management_task_flow', uid, taskAssignedTitle, body, 'task_assigned', taskLink(task.id)).catch(() => {});
+      }
     }
     return task;
   }
@@ -365,6 +405,7 @@ export class ManagementService {
     });
     const audience = new Set<string>(spoken.map((s) => s.authorId));
     if (t.assignedTo?.userId) audience.add(t.assignedTo.userId);
+    for (const uid of await this.loginsOf(t)) audience.add(uid);
     audience.delete(user.id);
 
     const title = opts.reminder ? '⏰ Reminder on a task' : '💬 Comment on a task';
@@ -462,9 +503,8 @@ export class ManagementService {
     const updated = await this.prisma.task.update({
       where: { id }, data: { status: 'done', doneAt: new Date(), approvedAt: new Date(), approvedById: user.id, rejectReason: null },
     });
-    const emp = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { userId: true } });
-    if (emp?.userId) {
-      await this.notify.createInAppFor('management_task_flow', emp.userId, '✅ Task approved', `${t.title} — approved and closed`, 'task_approved', `/management/tasks/${id}`).catch(() => {});
+    for (const uid of await this.loginsOf(t)) {
+      await this.notify.createInAppFor('management_task_flow', uid, '✅ Task approved', `${t.title} — approved and closed`, 'task_approved', `/management/tasks/${id}`).catch(() => {});
     }
     // Auto-create the next follow-up activity from the approved report (if a date was set).
     await this.spawnNextFollowUp(t, user).catch(() => {});
@@ -498,7 +538,7 @@ export class ManagementService {
         type: 'manual',
         tag: 'followup',
         assignedToId: t.assignedToId,
-        assigneeIds: [t.assignedToId],
+        assigneeIds: peopleOn(t),
         agencyId: t.agencyId ?? null,
         dealId: t.dealId ?? null,
         customerName: t.customerName ?? null,
@@ -522,9 +562,8 @@ export class ManagementService {
     const updated = await this.prisma.task.update({
       where: { id }, data: { status: 'in_progress', rejectReason: reason.trim(), submittedAt: null },
     });
-    const emp = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { userId: true } });
-    if (emp?.userId) {
-      await this.notify.createInAppFor('management_task_flow', emp.userId, '↩️ Task sent back for revision', `${t.title} — ${reason.trim()}`, 'task_rejected', `/management/tasks/${id}`).catch(() => {});
+    for (const uid of await this.loginsOf(t)) {
+      await this.notify.createInAppFor('management_task_flow', uid, '↩️ Task sent back for revision', `${t.title} — ${reason.trim()}`, 'task_rejected', `/management/tasks/${id}`).catch(() => {});
     }
     return updated;
   }
@@ -539,11 +578,22 @@ export class ManagementService {
   }
 
   /** เปลี่ยนผู้รับผิดชอบ / วันกำหนดเสร็จ (Management) */
-  async reassign(user: RequestUser, id: string, dto: { assignedToId?: string; dueDate?: string }) {
+  async reassign(user: RequestUser, id: string, dto: { assignedToId?: string; dueDate?: string; assigneeIds?: string[] }) {
     if (!this.isManager(user)) throw new ForbiddenException('Only Management can change this');
     const t = await this.load(id);
     const data: any = {};
-    if (dto.assignedToId) { data.assignedToId = dto.assignedToId; data.assigneeIds = [dto.assignedToId]; }
+    // A new lead replaces the old lead only; the others on the task stay. `assigneeIds`, when sent,
+    // is the whole list of everybody else.
+    const lead = dto.assignedToId || t.assignedToId;
+    const others = Array.isArray(dto.assigneeIds) ? dto.assigneeIds.map(String) : peopleOn(t).filter((x) => x !== t.assignedToId);
+    const nextIds = peopleOn({ assignedToId: lead, assigneeIds: others });
+    if (nextIds.length > 20) throw new BadRequestException('A task can have at most 20 people');
+    if (dto.assignedToId || Array.isArray(dto.assigneeIds)) {
+      const found = await this.prisma.employee.count({ where: { id: { in: nextIds } } });
+      if (found !== nextIds.length) throw new NotFoundException('One of the people chosen was not found');
+      data.assignedToId = lead; data.assigneeIds = nextIds;
+    }
+    const added = nextIds.filter((x) => x !== t.assignedToId && !peopleOn(t).includes(x) && x !== dto.assignedToId);
     if (dto.dueDate !== undefined) data.dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
     const updated = await this.prisma.task.update({ where: { id }, data });
     if (dto.assignedToId && dto.assignedToId !== t.assignedToId) {
@@ -558,6 +608,21 @@ export class ManagementService {
           assignedAt: new Date(), dueDate: updated.dueDate,
         });
         await this.notify.createInAppFor('management_task_flow', emp.userId, '📋 Task transferred to you', body, 'task_assigned', taskLink(id)).catch(() => {});
+      }
+    }
+    // People newly put on the task are told the same way as at assignment.
+    if (added.length) {
+      const [rows, assigner] = await Promise.all([
+        this.prisma.employee.findMany({ where: { id: { in: nextIds } }, select: { id: true, name: true, userId: true } }),
+        this.prisma.employee.findFirst({ where: { userId: user.id }, select: { name: true } }).catch(() => null),
+      ]);
+      const body = taskAssignedBody({
+        title: t.title, description: t.description,
+        assignerName: assigner?.name ?? null, assigneeNames: nextIds.map((x) => rows.find((r) => r.id === x)?.name ?? '').filter(Boolean),
+        assignedAt: new Date(), dueDate: updated.dueDate,
+      });
+      for (const r of rows.filter((r) => added.includes(r.id) && r.userId)) {
+        await this.notify.createInAppFor('management_task_flow', r.userId!, taskAssignedTitle, body, 'task_assigned', taskLink(id)).catch(() => {});
       }
     }
     return updated;

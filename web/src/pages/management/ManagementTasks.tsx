@@ -17,7 +17,7 @@ import TablePager from '../../components/TablePager';
 const NO_TASKS: Task[] = [];
 
 interface Task {
-  id: string; title: string; status: string; assignee?: string | null;
+  id: string; title: string; status: string; assignee?: string | null; assigneeCount?: number;
   assigneePosition?: string | null; assignedBy?: string | null; assignedByPosition?: string | null;
   dueDate?: string | null; overdueDays: number; unitNo?: string | null;
   projectName?: string | null; customerName?: string | null;
@@ -98,7 +98,7 @@ export default function ManagementTasks() {
                   </Grid>
                   <Grid item xs={6} md={2}>
                     <Typography sx={{ fontSize: 15 }} color="text.secondary">Responsible</Typography>
-                    <Typography sx={{ fontSize: 17, fontWeight: 700 }}>{t.assignee ?? '—'}</Typography>
+                    <Typography sx={{ fontSize: 17, fontWeight: 700 }}>{t.assignee ?? '—'}{(t.assigneeCount ?? 1) > 1 ? ` +${(t.assigneeCount ?? 1) - 1}` : ''}</Typography>
                     {t.assigneePosition && <Typography sx={{ fontSize: 13 }} color="text.secondary">{t.assigneePosition}</Typography>}
                     {t.assignedBy && (
                       <Typography sx={{ fontSize: 13, mt: 0.3 }} color="text.secondary">
