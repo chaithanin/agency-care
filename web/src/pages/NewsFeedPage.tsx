@@ -17,8 +17,12 @@ import AttachFileIcon from '@mui/icons-material/AttachFile';
 import PushPinIcon from '@mui/icons-material/PushPin';
 import BarChartIcon from '@mui/icons-material/BarChart';
 import SendIcon from '@mui/icons-material/Send';
+import EditIcon from '@mui/icons-material/EditOutlined';
+import PhotoCameraIcon from '@mui/icons-material/PhotoCameraRounded';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { can } from '../auth/roleAccess';
+import { BUSINESS_TIME_ZONE } from '../utils/today';
 import { useRealtime } from '../realtime/realtime';
 import { statusColor } from '../utils/status';
 import { formatDateTime } from '../utils/format';
@@ -38,6 +42,8 @@ interface Ann {
   coverImage?: string; attachments: Attachment[]; linkUrl?: string;
   priority: string; requireAck: boolean; isPinned: boolean; status: string;
   publishedAt?: string; expiredAt?: string; authorId?: string; authorName?: string;
+  publishAt?: string; createdAt?: string; editedAt?: string | null; editedById?: string | null; editorName?: string;
+  audienceType?: 'all' | 'role' | 'team' | 'user'; audienceRoles?: string[];
   readCount: number; likeCount: number; commentCount: number;
   isRead: boolean; isAcknowledged: boolean; isLiked: boolean; isBookmarked: boolean;
   comments?: { id: string; userId?: string; userName?: string; message?: string; createdAt: string }[];
@@ -52,7 +58,36 @@ const CAT_LABEL: Record<string, string> = {
 // (normal ≈ low, important ≈ medium, critical ≈ urgent) so the colors match the rest of the app.
 const PRIORITY_ALIAS: Record<string, string> = { normal: 'low', important: 'medium', critical: 'urgent' };
 const priorityColor = (p: string) => statusColor(PRIORITY_ALIAS[p] ?? p, 'priority');
-const AUDIENCE_ROLES = ['sales', 'closer', 'agency_support', 'agency_support_manager', 'businessman', 'manager', 'admin', 'hr', 'marketing', 'super_admin'];
+/** Kept identical to ANN_MODERATOR_ROLES in api/src/announcement/announcement.service.ts. */
+const ANN_MODERATOR_ROLES = ['admin', 'super_admin'];
+
+/**
+ * May this person edit this announcement? The server's rule (AnnouncementService.canEdit): its
+ * author, or Admin / IT. The button is only a convenience — the API refuses everyone else.
+ */
+function canEditAnnouncement(user: { id?: string; role?: string | null; activeRole?: string | null } | null | undefined, a: Pick<Ann, 'authorId'>): boolean {
+  if (!user) return false;
+  return (!!user.id && a.authorId === user.id) || can(user, ANN_MODERATOR_ROLES);
+}
+
+/**
+ * "Edited 30 Nov 2026, 14:05" — only when the edit came after the post went out (a draft polished
+ * before publishing was never seen in its earlier form). Bangkok time, whatever the device says.
+ * Names the editor when it was not the author, so an administrator's change is not read as theirs.
+ */
+function editedLabel(a: Pick<Ann, 'editedAt' | 'publishedAt' | 'createdAt' | 'editedById' | 'authorId' | 'editorName'>): string {
+  if (!a.editedAt) return '';
+  const edited = new Date(a.editedAt).getTime();
+  const base = new Date(a.publishedAt ?? a.createdAt ?? 0).getTime();
+  if (isNaN(edited) || edited - base < 60_000) return '';
+  const when = new Date(a.editedAt).toLocaleString('en-GB', {
+    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: BUSINESS_TIME_ZONE,
+  });
+  const by = a.editedById && a.editedById !== a.authorId && a.editorName ? ` by ${a.editorName}` : '';
+  return `Edited ${when}${by}`;
+}
+
+const AUDIENCE_ROLES = ['sales','closer', 'agency_support', 'agency_support_manager', 'businessman', 'manager', 'admin', 'hr', 'marketing', 'super_admin'];
 
 export default function NewsFeedPage() {
   const { user } = useAuth();
@@ -67,6 +102,7 @@ export default function NewsFeedPage() {
   const [detail, setDetail] = useState<Ann | null>(null);
   const [comment, setComment] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [editing, setEditing] = useState<Ann | null>(null);
   const [toast, setToast] = useState('');
   const [statsFor, setStatsFor] = useState<any | null>(null);
   const category = sp.get('category') ?? '';
@@ -181,6 +217,7 @@ export default function NewsFeedPage() {
                 {a.summary && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{a.summary}</Typography>}
                 <Typography variant="caption" color="text.disabled" display="block" mt={0.5}>
                   <StaffName name={a.authorName} userId={a.authorId} inline variant="caption" color="text.disabled" size={18} /> · {fmt(a.publishedAt)} · 👁 {a.readCount}
+                  {editedLabel(a) && <> · <i>{editedLabel(a)}</i></>}
                 </Typography>
 
                 {a.status !== 'published' && (
@@ -208,6 +245,9 @@ export default function NewsFeedPage() {
                   )}
                   <Box flex={1} />
                   {canAuthor && <Tooltip title="Read stats"><IconButton size="small" aria-label="Read stats" onClick={() => openStats(a)}><BarChartIcon fontSize="small" /></IconButton></Tooltip>}
+                  {canEditAnnouncement(user, a) && (
+                    <Tooltip title="Edit"><IconButton size="small" aria-label="Edit announcement" onClick={() => setEditing(a)}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                  )}
                   <Button size="small" onClick={() => openDetail(a.id)}>Read More</Button>
                 </Stack>
               </Box>
@@ -226,7 +266,10 @@ export default function NewsFeedPage() {
                 {detail.priority !== 'normal' && <Chip size="small" color={priorityColor(detail.priority)} label={detail.priority} />}
               </Stack>
               <Typography variant="h6" fontWeight={800}>{detail.title}</Typography>
-              <Typography variant="caption" color="text.secondary"><StaffName name={detail.authorName} userId={detail.authorId} inline variant="caption" size={18} /> · {fmt(detail.publishedAt)}</Typography>
+              <Typography variant="caption" color="text.secondary">
+                <StaffName name={detail.authorName} userId={detail.authorId} inline variant="caption" size={18} /> · {fmt(detail.publishedAt)}
+                {editedLabel(detail) && <> · <i>{editedLabel(detail)}</i></>}
+              </Typography>
             </DialogTitle>
             <DialogContent dividers>
               {detail.coverImage && <Box component="img" src={detail.coverImage} sx={{ width: '100%', borderRadius: 1, mb: 2 }} />}
@@ -268,7 +311,13 @@ export default function NewsFeedPage() {
                   onClick={() => { interact(detail, 'comment', comment); setComment(''); }}>Send</Button>
               </Stack>
             </DialogContent>
-            <DialogActions><Button onClick={closeDetail}>Close</Button></DialogActions>
+            <DialogActions>
+              {canEditAnnouncement(user, detail) && (
+                <Button startIcon={<EditIcon />} onClick={() => setEditing(detail)}>Edit</Button>
+              )}
+              <Box flex={1} />
+              <Button onClick={closeDetail}>Close</Button>
+            </DialogActions>
           </>
         )}
       </Dialog>
@@ -299,7 +348,12 @@ export default function NewsFeedPage() {
         <DialogActions><Button onClick={() => setStatsFor(null)}>Close</Button></DialogActions>
       </Dialog>
 
-      {canAuthor && <CreateAnnouncementDialog open={createOpen} onClose={() => setCreateOpen(false)} onSaved={(msg) => { load(); if (msg) setToast(msg); }} />}
+      {/* One dialog for both: a new announcement, or an existing one prefilled for its author / an admin. */}
+      {(canAuthor || !!editing) && (
+        <CreateAnnouncementDialog open={createOpen || !!editing} editing={editing}
+          onClose={() => { setCreateOpen(false); setEditing(null); }}
+          onSaved={(msg) => { load(); if (msg) setToast(msg); if (detail) void openDetail(detail.id); }} />
+      )}
       <Snackbar open={!!toast} autoHideDuration={6000} onClose={() => setToast('')} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert severity="success" variant="filled" onClose={() => setToast('')}>{toast}</Alert>
       </Snackbar>
@@ -307,8 +361,23 @@ export default function NewsFeedPage() {
   );
 }
 
-// ─────────── create ───────────
-function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: (msg?: string) => void }) {
+// ─────────── create / edit ───────────
+/** An ISO instant as the value a datetime-local box shows, in this device's time. */
+const toLocalInput = (iso?: string | null) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+/**
+ * New Announcement, and — given `editing` — the same form prefilled to edit one (owner,
+ * 2026-11-30). Editing saves with PATCH and never calls /publish, so nobody is sent it again.
+ */
+function CreateAnnouncementDialog({ open, editing, onClose, onSaved }: {
+  open: boolean; editing?: Ann | null; onClose: () => void; onSaved: (msg?: string) => void;
+}) {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('company_news');
   const [summary, setSummary] = useState('');
@@ -329,14 +398,57 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
   useEffect(() => { if (open) setPreview(false); }, [open]);
   const coverRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const photoRef = useRef<HTMLInputElement>(null);
 
-  // Unsaved-changes guard + auto-saved draft of the text fields (UX-017).
-  const dirty = open && !!(title.trim() || summary.trim() || content.trim() || linkUrl.trim() || coverImage || attachments.length);
+  const isEdit = !!editing;
+  const alreadyOut = editing?.status === 'published' || editing?.status === 'expired';
+  // Same keys, same order, for the form now and for the announcement as it was opened.
+  const snapshot = () => JSON.stringify({ title, category, summary, content, priority, audienceType, audienceRoles, requireAck, isPinned, publishAt, expiredAt, linkUrl, coverImage, attachments });
+  const initial = useRef('');
+  const initialDates = useRef({ publishAt: '', expiredAt: '' });
+  const filledForEdit = useRef(false);
+
+  const resetForm = () => {
+    setTitle(''); setCategory('company_news'); setSummary(''); setContent(''); setPriority('normal');
+    setAudienceType('all'); setAudienceRoles([]); setRequireAck(false); setIsPinned(false);
+    setPublishAt(''); setExpiredAt(''); setLinkUrl(''); setCoverImage(''); setAttachments([]); setErr('');
+  };
+  // Opening for an edit fills the form from the announcement; opening for a new one after an edit
+  // starts blank again rather than showing the last post edited.
+  const editId = editing?.id ?? null;
+  useEffect(() => {
+    if (!open) return;
+    if (editing) {
+      const v = {
+        title: editing.title ?? '', category: editing.category ?? 'company_news', summary: editing.summary ?? '',
+        content: editing.content ?? '', priority: editing.priority ?? 'normal', audienceType: editing.audienceType ?? 'all',
+        audienceRoles: editing.audienceRoles ?? [], requireAck: !!editing.requireAck, isPinned: !!editing.isPinned,
+        publishAt: toLocalInput(editing.publishAt), expiredAt: toLocalInput(editing.expiredAt),
+        linkUrl: editing.linkUrl ?? '', coverImage: editing.coverImage ?? '', attachments: editing.attachments ?? [],
+      };
+      setTitle(v.title); setCategory(v.category); setSummary(v.summary); setContent(v.content); setPriority(v.priority);
+      setAudienceType(v.audienceType); setAudienceRoles(v.audienceRoles); setRequireAck(v.requireAck); setIsPinned(v.isPinned);
+      setPublishAt(v.publishAt); setExpiredAt(v.expiredAt); setLinkUrl(v.linkUrl); setCoverImage(v.coverImage);
+      setAttachments(v.attachments); setErr('');
+      initialDates.current = { publishAt: v.publishAt, expiredAt: v.expiredAt };
+      initial.current = JSON.stringify(v); // the baseline an edit is compared with
+    } else if (filledForEdit.current) {
+      resetForm();
+    }
+    filledForEdit.current = !!editing;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editId]);
+
+  // Unsaved-changes guard + auto-saved draft of the text fields (UX-017). An edit is not a draft:
+  // it is saved to the announcement itself, so it takes no local copy.
+  const dirty = open && (isEdit
+    ? !!initial.current && snapshot() !== initial.current
+    : !!(title.trim() || summary.trim() || content.trim() || linkUrl.trim() || coverImage || attachments.length));
   const guard = useUnsavedGuard(dirty);
   const draftValue = useMemo(() => ({ title, category, summary, content, priority, linkUrl }), [title, category, summary, content, priority, linkUrl]);
-  const draft = useDraft('announcement-new', draftValue, open);
+  const draft = useDraft(isEdit ? null : 'announcement-new', draftValue, open && !isEdit);
   const [draftHandled, setDraftHandled] = useState(false);
-  const showRestore = open && !preview && !draftHandled && !!(draft.saved?.title || draft.saved?.summary || draft.saved?.content);
+  const showRestore = open && !isEdit && !preview && !draftHandled && !!(draft.saved?.title || draft.saved?.summary || draft.saved?.content);
   const restoreDraft = () => {
     const s = draft.saved;
     if (s) { setTitle(s.title ?? ''); setCategory(s.category ?? 'company_news'); setSummary(s.summary ?? ''); setContent(s.content ?? ''); setPriority(s.priority ?? 'normal'); setLinkUrl(s.linkUrl ?? ''); }
@@ -352,15 +464,33 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
     const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
     setBusy(true); try { setCoverImage((await upload(f)).url); } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
   };
+  // Adds to the files already on the announcement. (It used to REPLACE the list with the latest
+  // batch, so attaching twice kept only the second pick — and an edit would have dropped every
+  // file the post already had.)
   const onFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fs = Array.from(e.target.files ?? []); e.target.value = ''; if (!fs.length) return;
     setBusy(true);
-    try { for (const f of fs) setAttachments((p) => [...p, { url: '', name: f.name }]) ; } catch { /* noop */ }
     try {
-      const done: Attachment[] = [];
-      for (const f of fs) done.push(await upload(f));
-      setAttachments(done);
+      for (const f of fs) {
+        const done = await upload(f);
+        setAttachments((p) => [...p, done]);
+      }
     } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+  };
+
+  const saveEdit = async () => {
+    if (!editing) return;
+    const body: Record<string, unknown> = {
+      title, category, summary, content, coverImage, attachments, linkUrl,
+      audienceType, audienceRoles: audienceType === 'role' ? audienceRoles : (editing.audienceRoles ?? []),
+      priority, requireAck, isPinned,
+    };
+    // Dates go only when changed, as an exact instant — resending the box's text could shift them.
+    if (publishAt !== initialDates.current.publishAt) body.publishAt = publishAt ? new Date(publishAt).toISOString() : '';
+    if (expiredAt !== initialDates.current.expiredAt) body.expiredAt = expiredAt ? new Date(expiredAt).toISOString() : '';
+    await api.patch(`/announcements/${editing.id}`, body);
+    onSaved(alreadyOut ? 'Changes saved — nobody was sent it again' : 'Changes saved');
+    onClose();
   };
 
   const submit = async (publishNow: boolean) => {
@@ -368,6 +498,7 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
     if (publishAt && expiredAt && expiredAt <= publishAt) { setErr('The expiry date must be after the scheduled publish time.'); setPreview(false); return; }
     setBusy(true); setErr('');
     try {
+      if (isEdit) { await saveEdit(); return; }
       const { data } = await api.post<{ id: string }>('/announcements', {
         title, category, summary: summary || undefined, content: content || undefined,
         coverImage: coverImage || undefined, attachments, linkUrl: linkUrl || undefined,
@@ -386,15 +517,20 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
       }
       draft.clear();
       onSaved(msg); onClose();
-      setTitle(''); setSummary(''); setContent(''); setCoverImage(''); setAttachments([]); setLinkUrl('');
+      resetForm();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
     <Dialog open={open} onClose={guard(onClose)} maxWidth="sm" fullWidth>
-      <DialogTitle>New Announcement</DialogTitle>
+      <DialogTitle>{isEdit ? 'Edit Announcement' : 'New Announcement'}</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+        {isEdit && alreadyOut && (
+          <Alert severity="info" sx={{ mb: 1.5 }}>
+            Saving changes does not send this announcement again. Reads, likes, comments and acknowledgements are kept.
+          </Alert>
+        )}
         {showRestore && (
           <Alert severity="info" sx={{ mb: 1.5 }}
             action={<>
@@ -419,13 +555,23 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
           <TextField size="small" fullWidth multiline minRows={4} label="Content (HTML supported)" value={content} onChange={(e) => setContent(e.target.value)} />
 
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
-            <Button size="small" variant="outlined" onClick={() => coverRef.current?.click()} disabled={busy}>Cover image</Button>
+            <Button size="small" variant="outlined" onClick={() => coverRef.current?.click()} disabled={busy}>{coverImage ? 'Change cover' : 'Cover image'}</Button>
             <input ref={coverRef} type="file" accept="image/*" hidden onChange={onCover} />
             {coverImage && <Chip size="small" label="cover set" onDelete={() => setCoverImage('')} />}
-            <Button size="small" variant="outlined" startIcon={<AttachFileIcon />} onClick={() => fileRef.current?.click()} disabled={busy}>Attachments</Button>
+            <Button size="small" variant="outlined" startIcon={<PhotoCameraIcon />} onClick={() => photoRef.current?.click()} disabled={busy}>Take photo</Button>
+            <input ref={photoRef} type="file" accept="image/*" capture="environment" hidden onChange={onFiles} />
+            <Button size="small" variant="outlined" startIcon={<AttachFileIcon />} onClick={() => fileRef.current?.click()} disabled={busy}>Attach</Button>
             <input ref={fileRef} type="file" multiple hidden onChange={onFiles} />
-            {attachments.map((f, i) => <Chip key={i} size="small" label={f.name} onDelete={() => setAttachments(attachments.filter((_, j) => j !== i))} />)}
+            {busy && <Typography variant="caption" color="text.secondary">Uploading…</Typography>}
           </Stack>
+          {attachments.length > 0 && (
+            <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap>
+              {attachments.map((f, i) => (
+                <Chip key={`${f.url}-${i}`} size="small" icon={<AttachFileIcon />} label={f.name || `file ${i + 1}`}
+                  onDelete={() => setAttachments(attachments.filter((_, j) => j !== i))} />
+              ))}
+            </Stack>
+          )}
           <TextField size="small" fullWidth label="Link URL" value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} />
 
           <div>
@@ -446,8 +592,11 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
           )}
 
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            <TextField size="small" fullWidth type="datetime-local" label="Schedule publish" value={publishAt}
-              onChange={(e) => setPublishAt(e.target.value)} InputLabelProps={{ shrink: true }} />
+            {/* Once it has gone out, the publish time is history — only the expiry still matters. */}
+            {!alreadyOut && (
+              <TextField size="small" fullWidth type="datetime-local" label="Schedule publish" value={publishAt}
+                onChange={(e) => setPublishAt(e.target.value)} InputLabelProps={{ shrink: true }} />
+            )}
             <TextField size="small" fullWidth type="datetime-local" label="Expired date" value={expiredAt}
               onChange={(e) => setExpiredAt(e.target.value)} InputLabelProps={{ shrink: true }} />
           </Stack>
@@ -459,7 +608,7 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
         ) : (
           <Box sx={{ mt: 0.5 }}>
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-              👀 Preview before sending — check it over, then press Publish.
+              {isEdit ? '👀 Preview your changes, then press Save changes.' : '👀 Preview before sending — check it over, then press Publish.'}
             </Typography>
             <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 2 }}>
               {coverImage && <Box component="img" src={coverImage} sx={{ width: '100%', maxHeight: 200, objectFit: 'cover', display: 'block' }} />}
@@ -480,15 +629,24 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
                 )}
               </Box>
             </Paper>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-              📨 Sent to: {audienceType === 'all' ? 'Everyone (All Users)' : audienceType === 'role' ? `Roles: ${audienceRoles.map((r) => r.replace(/_/g, ' ')).join(', ') || '(no role chosen yet)'}` : audienceType}
-              {publishAt ? ` · ⏰ Scheduled for ${publishAt.replace('T', ' ')}` : ' · Sent as soon as you press Publish'}
-            </Typography>
+            {!isEdit && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+                📨 Sent to: {audienceType === 'all' ? 'Everyone (All Users)' : audienceType === 'role' ? `Roles: ${audienceRoles.map((r) => r.replace(/_/g, ' ')).join(', ') || '(no role chosen yet)'}` : audienceType}
+                {publishAt ? ` · ⏰ Scheduled for ${publishAt.replace('T', ' ')}` : ' · Sent as soon as you press Publish'}
+              </Typography>
+            )}
           </Box>
         )}
       </DialogContent>
       <DialogActions>
-        {!preview ? (
+        {isEdit ? (
+          <>
+            {!preview
+              ? <><Button onClick={guard(onClose)} disabled={busy}>Cancel</Button><Button onClick={() => setPreview(true)} disabled={!title.trim() || busy}>Preview</Button></>
+              : <Button onClick={() => setPreview(false)} disabled={busy}>← Back to edit</Button>}
+            <Button variant="contained" onClick={() => submit(false)} disabled={!title.trim() || busy || !dirty}>Save changes</Button>
+          </>
+        ) : !preview ? (
           <>
             <Button onClick={guard(onClose)} disabled={busy}>Cancel</Button>
             <Button onClick={() => submit(false)} disabled={!title.trim() || busy}>Save Draft</Button>

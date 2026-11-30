@@ -3,6 +3,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { ApprovalsController } from '../../src/approvals/approvals.controller';
+import { ApprovalRequestService } from '../../src/approvals/approval-request.service';
 import { MAX_TAGGED, canAttachToRequest, canSeeRequest, cleanTagged } from '../../src/approvals/approval-request.rules';
 import { AttachmentsService } from '../../src/attachments/attachments.service';
 import { NOTIFICATIONS } from '../../src/notification-gate/registry';
@@ -48,7 +49,13 @@ function controller(over: Row = {}) {
   };
   const messaging = { notifyEmployeeFor: jest.fn(async (key: string, who: string, text: string) => { told.push({ channel: 'line', key, who, text }); }) };
   const notif = { createInAppFor: jest.fn(async (key: string, who: string, title: string) => { told.push({ channel: 'app', key, who, text: title }); }) };
-  const ctl = new ApprovalsController(db as never, messaging as never, notif as never, {} as never);
+  // create and decide live in the request's own service since 2026-11-30 (its Management task is a
+  // second door to the same decision); the task side is stubbed here - approval-request-task.spec.ts
+  const link = { openTaskFor: jest.fn(async () => null), onRequestDecided: jest.fn(async () => null), tasksOf: jest.fn(async () => new Map()) };
+  const linked = { register: jest.fn() };
+  const audit = { log: jest.fn(async () => null) };
+  const requests = new ApprovalRequestService(db as never, messaging as never, notif as never, audit as never, link as never, linked as never);
+  const ctl = new ApprovalsController(db as never, messaging as never, notif as never, {} as never, {} as never, {} as never, {} as never, {} as never, requests);
   return { ctl, db, told, created };
 }
 const as = (id: string, role: string) => ({ user: { id, role, activeRole: role } });
@@ -108,9 +115,11 @@ describe('deciding a request', () => {
   });
 
   it('nobody but the approver decides it, and then nobody is told anything', async () => {
-    const { ctl, told } = controller();
-    const out = await ctl.doAction(as('u-cat', 'admin') as never, 'request', 'r1', { action: 'approve' });
-    expect(out).toEqual({ error: 'Not your request to approve' });
+    const { ctl, told, db } = controller();
+    // a 403 since 2026-11-30 - it used to be a 200 carrying { error }, which the page read as success
+    await expect(ctl.doAction(as('u-cat', 'admin') as never, 'request', 'r1', { action: 'approve' }))
+      .rejects.toThrow('Not your request to approve');
+    expect(db.approvalRequest.update).not.toHaveBeenCalled();
     expect(told).toEqual([]);
   });
 });
@@ -150,7 +159,7 @@ describe('"Sent & tagged"', () => {
   });
 
   it('the notifications link to it', () => {
-    const src = readFileSync(join(__dirname, '../../src/approvals/approvals.controller.ts'), 'utf8');
+    const src = readFileSync(join(__dirname, '../../src/approvals/approval-request.service.ts'), 'utf8');
     expect(src).toContain("const link = '/approvals?view=mine';");
     const page = readFileSync(join(__dirname, '../../../web/src/pages/ApprovalCenterPage.tsx'), 'utf8');
     expect(page).toContain("useState(params.get('view') === 'mine' ? MINE_TAB : 0)");

@@ -1,5 +1,4 @@
-import { BadRequestException, Controller, ForbiddenException, Get, Optional, Post, Patch, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
-import { AuditService } from '../audit/audit.service';
+import { BadRequestException, Controller, ForbiddenException, Get, Post, Patch, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { MessagingService } from '../notification/messaging.service';
@@ -7,7 +6,8 @@ import { NotificationService } from '../notification/notification.service';
 import { ExpensesService } from '../expenses/expenses.service';
 import { can, effectiveRole } from '../common/role-access';
 import { APPROVER_ROLES } from './approvals.rules';
-import { canSeeRequest, cleanTagged } from './approval-request.rules';
+import { canDecideRequest, canSeeRequest } from './approval-request.rules';
+import { ApprovalRequestService } from './approval-request.service';
 import { AgencyService } from '../agency/agency.service';
 import { AGENCY_APPROVER_ROLES, AGENCY_AWAITING_APPROVAL } from '../agency/agency-approval.rules';
 import { LeaveService } from '../leave/leave.service';
@@ -16,8 +16,6 @@ import { PrService } from '../pr/pr.service';
 import { canApprovePr } from '../pr/pr-workflow';
 import { DocsService } from '../docs/docs.service';
 import { DOC_APPROVER_ROLES, DOC_REJECTED_STATUS } from '../docs/docs-approval.rules';
-
-const APP_URL = () => process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string; additionalRoles?: string[] } }
 
@@ -50,10 +48,9 @@ export class ApprovalsController {
     private readonly leave: LeaveService,
     private readonly prs: PrService,
     private readonly docs: DocsService,
-    // Optional and last: tests build this controller positionally without it. Leave, PR, expense
-    // and agency decisions are audited by their own services; the custom requests below live here,
-    // so they are audited here - for the History drawer on Approvals (owner, 2026-11-30).
-    @Optional() private readonly audit?: AuditService,
+    // the general request's own service: create and decide live there, because the Management task
+    // it opens is a second door to the same decision (owner, 2026-11-30)
+    private readonly requests: ApprovalRequestService,
   ) {}
 
   /** Unified queue — returns all pending items across all modules */
@@ -132,11 +129,14 @@ export class ApprovalsController {
         orderBy: { createdAt: 'asc' }, take: 50,
       }).catch(() => [] as any[]);
       const nameById = await this.userNames(reqs.flatMap(r => [r.requesterId, ...(r.ccUserIds ?? [])]));
+      const tasks = (await this.requests?.tasksOf(reqs.map(r => r.id)).catch(() => null)) ?? new Map();
       results.push(...reqs.map(r => ({
         ...r, _module: 'request', _label: `Request: ${r.title}`,
         // a USER id - the requester is a login, not a staff record
         createdBy: { id: r.requesterId, name: nameById.get(r.requesterId) ?? '' },
         tagged: (r.ccUserIds ?? []).map((id: string) => ({ id, name: nameById.get(id) ?? '' })),
+        // the Management task it opened (owner, 2026-11-30)
+        linkedTask: tasks.get(r.id) ?? null,
       })));
     }
 
@@ -157,7 +157,6 @@ export class ApprovalsController {
   ) {
     const { action, note } = body;
     const userId = req.user.id;
-    const now = new Date();
 
     // Leave, PR and document decide through their own services: the same rule, the same checks
     // (a leave must still be pending, a PR rejection needs a reason, a document must be at a step
@@ -190,60 +189,19 @@ export class ApprovalsController {
       throw new BadRequestException('action must be approve or reject');
     }
     if (module === 'request') {
-      // เฉพาะผู้อนุมัติที่ถูก tag เท่านั้นที่ตัดสินได้
-      const r = await this.db.approvalRequest.findUnique({ where: { id } });
-      if (!r || r.approverId !== userId) return { error: 'Not your request to approve' };
-      const decided = await this.db.approvalRequest.update({
-        where: { id },
-        data: { status: action === 'approve' ? 'approved' : 'rejected', decisionNote: note ?? null, decidedAt: now },
-      });
-      void this.audit?.log(userId, action === 'approve' ? 'approve' : 'update', 'approval_request', id, {
-        after: { title: r.title }, ...(action === 'reject' ? { note: 'rejected', reason: note ?? null } : {}),
-      });
-      // The requester and everybody tagged hear the outcome - being told is what tagging is for.
-      const outcome = action === 'approve' ? 'Approved' : 'Rejected';
-      for (const who of [r.requesterId, ...(r.ccUserIds ?? [])]) {
-        await this.tell('approval_request_decided', who, `${outcome}: ${r.title}`,
-          note?.trim() ? `Note: ${note.trim()}` : `The request was ${outcome.toLowerCase()}.`);
-      }
-      return decided;
+      // Only the approver decides - through the request's own service, which the Management task it
+      // opened also uses, so a decision is the same decision from either door. Refused as a 403 now,
+      // not a 200 carrying an error the page read as success.
+      return this.requests.decide(req.user, id, action, note, 'approval_center');
     }
 
     return { error: 'Unknown module' };
   }
 
-  /** สร้างคำขออนุมัติ + tag ผู้อนุมัติ — ทุก role สร้างได้ */
+  /** สร้างคำขออนุมัติ + tag ผู้อนุมัติ — ทุก role สร้างได้. Also opens its Management task (2026-11-30). */
   @Post('requests')
-  async createRequest(@Req() req: ReqUser, @Body() body: { title: string; detail?: string; category?: string; approverId: string; ccUserIds?: unknown; attachments?: any[] }) {
-    if (!body.title?.trim() || !body.approverId) throw new BadRequestException('A title and an approver are required');
-    // Tagged people (2026-11-18): told about the request now and told its outcome later. Only
-    // people who can sign in - a tag on an account that cannot would notify nobody, silently.
-    const asked = cleanTagged(body.ccUserIds, { requesterId: req.user.id, approverId: body.approverId });
-    const live = asked.length
-      ? await this.db.user.findMany({ where: { id: { in: asked }, isActive: true }, select: { id: true } })
-      : [];
-    const liveIds = new Set(live.map(u => u.id));
-    const ccUserIds = asked.filter(id => liveIds.has(id));
-    const created = await this.db.approvalRequest.create({
-      data: {
-        title: body.title.trim(), detail: body.detail ?? null, category: body.category ?? null,
-        requesterId: req.user.id, approverId: body.approverId, ccUserIds,
-        attachments: (body.attachments ?? []) as never,
-      },
-    });
-    void this.audit?.log(req.user.id, 'create', 'approval_request', created.id, { after: { title: created.title } });
-    // แจ้งผู้อนุมัติ + ลิงก์เข้า queue ของเขา
-    const emp = await this.db.employee.findFirst({ where: { userId: body.approverId }, select: { id: true } }).catch(() => null);
-    if (emp) {
-      await this.messaging.notifyEmployeeFor('approval_requested', emp.id,
-        `📋 New approval request\n${body.title}\nPlease review and approve\n👉 ${process.env.APP_URL ?? 'https://agency.chaithanin.com'}/approvals`).catch(() => {});
-    }
-    await this.notif.createInAppFor('approval_requested', body.approverId, '📋 New Approval Request', body.title, 'approval', '/approvals').catch(() => {});
-    const requester = (await this.userNames([req.user.id])).get(req.user.id) || 'Someone';
-    for (const who of ccUserIds) {
-      await this.tell('approval_tagged', who, `🏷️ ${requester} tagged you on a request`, created.title);
-    }
-    return created;
+  createRequest(@Req() req: ReqUser, @Body() body: { title: string; detail?: string; category?: string; approverId: string; ccUserIds?: unknown; attachments?: any[] }) {
+    return this.requests.create(req.user, body);
   }
 
   /** Display names for a set of logins. */
@@ -252,17 +210,6 @@ export class ApprovalsController {
     if (!unique.length) return new Map();
     const users = await this.db.user.findMany({ where: { id: { in: unique } }, select: { id: true, name: true } }).catch(() => []);
     return new Map(users.map(u => [u.id, u.name]));
-  }
-
-  /**
-   * One person told about a request: in the app, and on LINE when they have a staff record to
-   * reach them by. Never fatal - the request is saved whatever a channel does.
-   */
-  private async tell(key: string, userId: string, title: string, body: string) {
-    const link = '/approvals?view=mine';
-    const emp = await this.db.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
-    if (emp) await this.messaging.notifyEmployeeFor(key, emp.id, `${title}\n${body}\n👉 ${APP_URL()}${link}`).catch(() => {});
-    await this.notif.createInAppFor(key, userId, title, body, 'approval', link).catch(() => {});
   }
 
   /** คำขอที่ฉันสร้าง — ติดตามสถานะ */
@@ -274,6 +221,7 @@ export class ApprovalsController {
       orderBy: { createdAt: 'desc' }, take: 100,
     }).catch(() => [] as any[]);
     const names = await this.userNames(rows.flatMap(r => [r.requesterId, r.approverId, ...(r.ccUserIds ?? [])]));
+    const tasks = (await this.requests?.tasksOf(rows.map(r => r.id)).catch(() => null)) ?? new Map();
     return rows
       .filter(r => canSeeRequest(req.user.id, r))
       .map(r => ({
@@ -282,7 +230,21 @@ export class ApprovalsController {
         requesterName: names.get(r.requesterId) ?? '',
         approverName: names.get(r.approverId) ?? '',
         tagged: (r.ccUserIds ?? []).map((id: string) => ({ id, name: names.get(id) ?? '' })),
+        linkedTask: tasks.get(r.id) ?? null,
+        canDecide: r.status === 'pending' && canDecideRequest(req.user.id, r),
       }));
+  }
+
+  /** One request, for the people on it - where the link on its Management task lands. */
+  @Get('requests/:id')
+  requestDetail(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.requests.detail(req.user, id);
+  }
+
+  /** Open the Management task for an older request that has none (nothing is backfilled). */
+  @Post('requests/:id/task')
+  createRequestTask(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.requests.createTaskFor(req.user, id);
   }
 
   /** Statistics */

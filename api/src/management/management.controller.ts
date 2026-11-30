@@ -68,6 +68,16 @@ export class ManagementController {
     return this.svc.reject(user, id, body?.reason);
   }
 
+  /**
+   * Decide the record a task was opened for, from the task (owner, 2026-11-30) - for an approval
+   * request, approve or reject it. No @Roles on purpose: the approver may be a closer, and who may
+   * decide is the record's own rule, checked in its service (the approver, and nobody else).
+   */
+  @Post('tasks/:id/decide')
+  decide(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { action: 'approve' | 'reject'; note?: string }) {
+    return this.svc.decideRecord(user, id, body?.action, body?.note);
+  }
+
   @Patch('tasks/:id/checklist')
   checklist(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { index: number }) {
     return this.svc.toggleChecklist(user, id, Number(body?.index));

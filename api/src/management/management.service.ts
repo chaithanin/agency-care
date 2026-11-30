@@ -10,6 +10,8 @@ import { originOf } from '../task/task-origin.rules';
 import { TaskStatus } from '@prisma/client';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 import { HELP_TASK_TAG } from '../help-request/help-task-link.rules';
+import { LinkedTaskService } from '../task-link/linked-task.service';
+import { APPROVAL_TASK_TAG } from '../approvals/approval-task-link.rules';
 
 /** ประเภทงาน + หัวข้อ/checklist อัตโนมัติ (สเปกขั้นตอนที่ 1) */
 export const TASK_CATEGORIES = [
@@ -39,8 +41,9 @@ const OPEN: TaskStatus[] = ['pending', 'in_progress', 'waiting', 'submitted'] as
 // other modules (auto_call, office_visit, …) are EXCLUDED so the KPIs, "Needs your attention" list and
 // task list reflect real manager-assigned work — not the company-wide Sales-automation backlog.
 // Help requests are on it too (owner, 2026-11-30: "if someone makes a help request, it needs to show
-// also in management task") - each one opens a task tagged HELP_TASK_TAG.
-const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup', HELP_TASK_TAG];
+// also in management task") - each one opens a task tagged HELP_TASK_TAG. So are general approval
+// requests ("every time someone requests approval it needs to be copied to management task").
+const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup', HELP_TASK_TAG, APPROVAL_TASK_TAG];
 const MGMT_TAG_FILTER = { tag: { in: MGMT_TAGS } } as const;
 
 /**
@@ -63,6 +66,8 @@ export class ManagementService {
     private storage: StorageService,
     // last and optional-chained: older tests build this service positionally without it
     private helpLink?: HelpTaskLinkService,
+    // a task opened FOR a record (an approval request, ...) - task-link/linked-task.service.ts
+    private linked?: LinkedTaskService,
     // Same reason. Management tasks are Task rows, so they go into the audit log as `task`, the
     // entity the Tasks module already writes - one History for a task, whichever page changed it
     // (owner, 2026-11-30: "who edited information or added new information").
@@ -81,7 +86,18 @@ export class ManagementService {
   /** A task opened for a help request moves its request (help-request/help-task-link.rules.ts). */
   private async synced<T extends { id: string; status: string; helpRequestId?: string | null }>(updated: T, user: RequestUser): Promise<T> {
     await this.helpLink?.onTaskStatus(updated, user).catch(() => null);
+    await this.linked?.afterTaskStatus(updated, user);
     return updated;
+  }
+
+  /**
+   * Before any status write: a task opened FOR a record is closed by that record's own rule. For an
+   * approval request, closing the task IS deciding the request - the approver only, through the
+   * request's own service, which then closes the task itself (returned here). Null = write as usual.
+   * Throws when the person may not make the move.
+   */
+  private viaRecord(t: { id: string; status: string; sourceType?: string | null; sourceId?: string | null }, next: string, user: RequestUser, note?: string) {
+    return this.linked ? this.linked.beforeTaskStatus(t, next, user, { note }) : Promise.resolve(null);
   }
 
   /** Upload a report photo/attachment → { url, name } (Sales attaches evidence to a task report). */
@@ -311,6 +327,9 @@ export class ManagementService {
       origin: originOf(t),
       // the help request this task was opened for, if any: "From help request HR-00069"
       helpRequest: (await this.helpLink?.requestOf(t)) ?? null,
+      // the record this task was opened for (an approval request, ...), and whether the person
+      // looking may decide it from here
+      source: (await this.linked?.describe(t, user)) ?? null,
     };
   }
 
@@ -493,6 +512,8 @@ export class ManagementService {
   async start(user: RequestUser, id: string) {
     const t = await this.load(id);
     await this.assertTaskAccess(user, t, 'act');
+    const handled = await this.viaRecord(t, 'in_progress', user);
+    if (handled) return handled;
     const updated = await this.prisma.task.update({ where: { id }, data: { status: 'in_progress', startedAt: new Date(), rejectReason: null } });
     this.audited(user, 'update', updated, { before: { status: t.status }, after: { title: t.title, status: 'in_progress' }, changes: ['status'] });
     return this.synced(updated, user);
@@ -501,6 +522,8 @@ export class ManagementService {
   async setWaiting(user: RequestUser, id: string, reason?: string) {
     const t = await this.load(id);
     await this.assertTaskAccess(user, t, 'act');
+    const handled = await this.viaRecord(t, 'waiting', user, reason);
+    if (handled) return handled;
     const updated = await this.prisma.task.update({ where: { id }, data: { status: 'waiting', reason: reason ?? null } });
     this.audited(user, 'update', updated, {
       before: { status: t.status }, after: { title: t.title, status: 'waiting' }, changes: ['status'], ...(reason ? { reason } : {}),
@@ -530,6 +553,8 @@ export class ManagementService {
     if (!r.nextFollowUpDate) missing.push('Next Follow-up Date');
     if (!(Array.isArray(r.tags) && r.tags.length)) missing.push('at least 1 Tag');
     if (missing.length) throw new BadRequestException(`Please complete before submitting: ${missing.join(', ')}`);
+    const handled = await this.viaRecord(t, 'submitted', user);
+    if (handled) return handled;
     const updated = await this.prisma.task.update({ where: { id }, data: { status: 'submitted', submittedAt: new Date() } });
     this.audited(user, 'update', t, { before: { status: t.status }, after: { title: t.title, status: 'submitted' }, changes: ['status'] });
     // แจ้ง Management ว่ามีงานรออนุมัติ
@@ -543,8 +568,12 @@ export class ManagementService {
   }
 
   async approve(user: RequestUser, id: string) {
-    if (!this.isManager(user)) throw new ForbiddenException('Only Management can approve');
+    // A task opened for an approval request is approved by that request's APPROVER (who need not be
+    // Management), and by nobody else - not even Management (owner, 2026-11-30).
     const t = await this.load(id);
+    const handled = await this.viaRecord(t, 'done', user);
+    if (handled) return handled;
+    if (!this.isManager(user)) throw new ForbiddenException('Only Management can approve');
     const updated = await this.prisma.task.update({
       where: { id }, data: { status: 'done', doneAt: new Date(), approvedAt: new Date(), approvedById: user.id, rejectReason: null },
     });
@@ -555,6 +584,20 @@ export class ManagementService {
     // Auto-create the next follow-up activity from the approved report (if a date was set).
     await this.spawnNextFollowUp(t, user).catch(() => {});
     return this.synced(updated, user);
+  }
+
+  /**
+   * Decide the record a task was opened for, from the task page (owner, 2026-11-30). Approve closes
+   * the task as done, reject cancels it - both through the record's own service and its own rule
+   * (for an approval request: its approver only), which is where the 403 for anybody else comes from.
+   */
+  async decideRecord(user: RequestUser, id: string, action: string, note?: string) {
+    if (action !== 'approve' && action !== 'reject') throw new BadRequestException('action must be approve or reject');
+    const t = await this.load(id);
+    if (!t.sourceType || !t.sourceId) throw new BadRequestException('This task was not opened for a request');
+    const handled = await this.viaRecord(t, action === 'approve' ? 'done' : 'cancelled', user, note?.trim() || undefined);
+    if (!handled) throw new BadRequestException('Nothing to decide on this task');
+    return handled;
   }
 
   /**
@@ -603,9 +646,13 @@ export class ManagementService {
   }
 
   async reject(user: RequestUser, id: string, reason: string) {
-    if (!this.isManager(user)) throw new ForbiddenException('Only Management can send a task back');
     if (!reason?.trim()) throw new BadRequestException('Please give a reason so the team knows what to fix');
+    // On a task opened for an approval request, "reject" rejects the request - its approver only -
+    // and the task is cancelled with it, rather than sent back for revision (owner, 2026-11-30).
     const t = await this.load(id);
+    const handled = await this.viaRecord(t, 'cancelled', user, reason.trim());
+    if (handled) return handled;
+    if (!this.isManager(user)) throw new ForbiddenException('Only Management can send a task back');
     const updated = await this.prisma.task.update({
       where: { id }, data: { status: 'in_progress', rejectReason: reason.trim(), submittedAt: null },
     });

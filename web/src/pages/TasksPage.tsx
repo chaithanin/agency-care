@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Chip, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, FormControl, FormControlLabel, IconButton,
-  InputLabel, LinearProgress, MenuItem, Paper, Select, Stack, Switch, Tab, Table,
+  InputLabel, LinearProgress, Link, Menu, MenuItem, Paper, Select, Stack, Switch, Tab, Table,
   TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
   useMediaQuery,
 } from '@mui/material';
@@ -19,6 +19,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import RepeatIcon from '@mui/icons-material/Repeat';
 import EventRepeatIcon from '@mui/icons-material/EventRepeat';
 import CancelIcon from '@mui/icons-material/Cancel';
+import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
@@ -45,8 +46,18 @@ interface Task {
   dueDate?: string;
   priority: string;
   assigneeIds?: string[];
-  status: 'pending' | 'in_progress' | 'done' | 'overdue' | 'cancelled';
+  status: TaskStatus;
   type: 'manual' | 'auto' | 'ai';
+  helpRequestId?: string | null;
+  /** The record this task was opened for (owner, 2026-11-30): an approval request, by id. */
+  sourceType?: string | null;
+  sourceId?: string | null;
+  // What this person may do with the row - decided by the server (api/src/task/task-edit.rules.ts)
+  // with the same rule PATCH /tasks/:id enforces, so the page never offers a move it would refuse.
+  canEdit?: boolean;
+  allowedStatuses?: TaskStatus[];
+  /** Set when another module runs this task's status: Management (approval flow), a help request, or an approval request. */
+  managedIn?: 'management' | 'help_request' | 'approval_request' | null;
   tag?: string | null;
   reason?: string | null;
   carryCount?: number;
@@ -84,7 +95,26 @@ const EMPTY_TASK_FORM = {
   isRecurring: false, recurringFreq: 'weekly', recurringUntil: '',
 };
 type TaskForm = typeof EMPTY_TASK_FORM;
-type EditTaskForm = { title: string; description: string; dueDate: string; priority: string; tag: string; customerName: string; assignedToId: string };
+type EditTaskForm = { title: string; description: string; dueDate: string; priority: string; tag: string; customerName: string; assignedToId: string; status: TaskStatus; reason: string };
+
+type TaskStatus = 'pending' | 'in_progress' | 'waiting' | 'submitted' | 'done' | 'overdue' | 'cancelled';
+const OPEN_STATUSES: TaskStatus[] = ['pending', 'in_progress', 'waiting', 'submitted', 'overdue'];
+const isOpen = (s: string) => (OPEN_STATUSES as string[]).includes(s);
+/** Waiting and Waiting for approval come from the Management flow and have no tk.* label. */
+const EXTRA_STATUS_LABEL: Record<string, string> = { waiting: 'Waiting', submitted: 'Waiting for approval' };
+/** What choosing a status in the row's Status menu says it will do. */
+function statusActionLabel(from: string, to: string): string {
+  const reopen = from === 'done' || from === 'cancelled';
+  if (to === 'pending') return reopen ? 'Reopen (Pending)' : 'Back to Pending';
+  if (to === 'in_progress') return reopen ? 'Reopen (In Progress)' : 'Start (In Progress)';
+  if (to === 'done') return 'Mark as Done';
+  if (to === 'cancelled') return "Cancel (can't do)…";
+  return to;
+}
+const managementPath = (id: string) => `/management/tasks/${id}`;
+const helpRequestPath = (id: string) => `/help-requests?id=${id}`;
+/** An approval request, opened in the Approval Center (owner, 2026-11-30). */
+const approvalRequestPath = (id: string) => `/approvals?request=${id}`;
 
 
 export default function TasksPage() {
@@ -136,7 +166,9 @@ export default function TasksPage() {
   // ─── Edit dialog ──────────────────────────────────────────────────────────
   const [editOpen, setEditOpen] = useState(false);
   const [editTask, setEditTask] = useState<Task | null>(null);
-  const [editForm, setEditForm] = useState<EditTaskForm>({ title: '', description: '', dueDate: '', priority: 'medium', tag: '', customerName: '', assignedToId: '' });
+  const [editForm, setEditForm] = useState<EditTaskForm>({ title: '', description: '', dueDate: '', priority: 'medium', tag: '', customerName: '', assignedToId: '', status: 'pending', reason: '' });
+  // The row's Status menu
+  const [statusMenu, setStatusMenu] = useState<{ anchor: HTMLElement; task: Task } | null>(null);
   const [editInitial, setEditInitial] = useState<EditTaskForm | null>(null);
   const [editError, setEditError] = useState('');
   const guardEdit = useUnsavedGuard(editOpen && !!editInitial && JSON.stringify(editForm) !== JSON.stringify(editInitial));
@@ -182,10 +214,13 @@ export default function TasksPage() {
   useEffect(() => { if (tab === 1) loadFollowups(); }, [tab]);
 
   // Client-side agency filter (for quick text search without extra API)
+  // Open work first (owner, 2026-11-30). The list is by due date across every status, so months-old
+  // Done and Cancelled rows filled the first pages and the 795 Pending tasks sat behind them. The
+  // sort is stable: inside each group the server's due-date order is kept.
   const filtered = tasks.filter((tk) => {
     if (filterAgency && !tk.agency?.name.toLowerCase().includes(filterAgency.toLowerCase())) return false;
     return true;
-  });
+  }).sort((a, b) => Number(!isOpen(a.status)) - Number(!isOpen(b.status)));
   const hasFilters = !!(filterAgency || filterCustomer || filterEmployee || filterTag || filterFrom || filterTo || filterStatus);
   const clearFilters = () => {
     setFilterAgency(''); setFilterCustomer(''); setFilterEmployee('');
@@ -228,23 +263,39 @@ export default function TasksPage() {
       dueDate: tk.dueDate ? tk.dueDate.slice(0, 10) : '',
       priority: tk.priority, tag: tk.tag ?? '', customerName: tk.customerName ?? '',
       assignedToId: tk.assignedTo?.id ?? '',
+      status: tk.status, reason: '',
     };
     setEditForm(initial);
     setEditInitial(initial);
     setEditError(''); setEditOpen(true);
   };
 
+  /**
+   * Save only what changed (owner, 2026-11-30: "edit the task data ... update task status and
+   * information"). The dialog used to send every field on every save, so an unchanged assignee or
+   * date was written again - and a status could not be changed here at all.
+   */
+  const editCancelling = !!editTask && editForm.status === 'cancelled' && editTask.status !== 'cancelled';
   const saveEdit = async () => {
-    if (!editTask || saving) return;
+    if (!editTask || saving || !editInitial) return;
     setEditError('');
+    const body: Record<string, unknown> = {};
+    if (editForm.title !== editInitial.title) body.title = editForm.title;
+    if (editForm.description !== editInitial.description) body.description = editForm.description;
+    if (editForm.dueDate && editForm.dueDate !== editInitial.dueDate) body.dueDate = editForm.dueDate;
+    if (editForm.priority !== editInitial.priority) body.priority = editForm.priority;
+    if (editForm.tag !== editInitial.tag) body.tag = editForm.tag;
+    if (editForm.customerName !== editInitial.customerName) body.customerName = editForm.customerName;
+    if (editForm.assignedToId && editForm.assignedToId !== editInitial.assignedToId) body.assignedToId = editForm.assignedToId;
+    if (editForm.status !== editInitial.status) {
+      body.status = editForm.status;
+      if (editCancelling) body.reason = editForm.reason.trim();
+    }
+    if (!Object.keys(body).length) { setEditOpen(false); setEditTask(null); return; }
     setSaving(true);
     try {
-      await api.patch(`/tasks/${editTask.id}`, {
-        title: editForm.title, description: editForm.description || undefined,
-        dueDate: editForm.dueDate || undefined, priority: editForm.priority,
-        tag: editForm.tag || undefined, customerName: editForm.customerName || undefined,
-        assignedToId: editForm.assignedToId || undefined,
-      });
+      await api.patch(`/tasks/${editTask.id}`, body);
+      // load() fetches /tasks/summary too, so the Pending / In Progress / Done / Overdue counters move
       setEditOpen(false); setEditTask(null); load();
     } catch (e) { setEditError(errMsg(e)); }
     finally { setSaving(false); }
@@ -254,6 +305,17 @@ export default function TasksPage() {
     try { await api.patch(`/tasks/${id}`, { status }); load(); }
     catch (e) { setMsg(errMsg(e)); }
   };
+
+  /** A choice in the row's Status menu: cancelling asks for the reason first. */
+  const chooseStatus = (tk: Task, to: TaskStatus) => {
+    setStatusMenu(null);
+    if (to === 'cancelled') { setCancelReason(''); setCancelFor(tk); return; }
+    setStatus(tk.id, to);
+  };
+  const statusText = (s: string) => EXTRA_STATUS_LABEL[s] ?? t(`tk.${s}`);
+  // An older API that does not send these yet: behave as before (everything editable).
+  const canEditRow = (tk: Task) => tk.canEdit !== false;
+  const nextOf = (tk: Task): TaskStatus[] => tk.allowedStatuses ?? [];
 
   // Cancel task + record reason (can't do → Keep Log)
   const [cancelFor, setCancelFor] = useState<Task | null>(null);
@@ -388,7 +450,20 @@ export default function TasksPage() {
                       </Typography>
                       {tk.isRecurring && <Tooltip title={t('task.recurring')}><RepeatIcon fontSize="small" color="action" titleAccess={t('task.recurring')} /></Tooltip>}
                       <Chip size="small" label={priorityLabel(tk.priority)} color={statusColor(tk.priority, 'priority')} />
-                      <Chip size="small" label={t(`tk.${tk.status}`)} color={statusColor(tk.status)} variant="outlined" />
+                      {/*
+                        The status is the control (owner, 2026-11-30): a labelled chip with a menu,
+                        not only hover-tooltip icons, so it can be found on a phone and on a Done or
+                        Cancelled row, which had nothing but the pencil and the bin.
+                      */}
+                      <Chip size="small" label={statusText(tk.status)} color={statusColor(tk.status)} variant="outlined"
+                        {...(canEditRow(tk) && (nextOf(tk).length > 0 || tk.managedIn) ? {
+                          clickable: true,
+                          deleteIcon: <ArrowDropDownIcon />,
+                          onDelete: (e: React.MouseEvent<HTMLElement>) => setStatusMenu({ anchor: (e.currentTarget.closest('.MuiChip-root') as HTMLElement | null) ?? e.currentTarget, task: tk }),
+                          onClick: (e: React.MouseEvent<HTMLElement>) => setStatusMenu({ anchor: e.currentTarget, task: tk }),
+                          'aria-label': `Change status: ${statusText(tk.status)}`,
+                          'aria-haspopup': 'menu' as const,
+                        } : {})} />
                       <Chip size="small" label={t(`tk.${tk.type}`)} variant="outlined" />
                       {tk.tag && <Chip size="small" label={taskTypeLabel(tk.tag)} variant="outlined" color="info" />}
                       {!!tk.carryCount && tk.carryCount > 0 && tk.status !== 'done' && tk.status !== 'cancelled' && (
@@ -416,25 +491,28 @@ export default function TasksPage() {
                     </Stack>
                   </Box>
                   <Stack direction="row" spacing={0.5}>
-                    <Tooltip title={t('tk.editTooltip')}>
-                      <IconButton size="small" aria-label={t('tk.editTooltip')} onClick={() => openEdit(tk)}><EditIcon fontSize="small" /></IconButton>
-                    </Tooltip>
-                    {tk.status === 'pending' && (
+                    {canEditRow(tk) && (
+                      <Tooltip title={t('tk.editTooltip')}>
+                        <IconButton size="small" aria-label={t('tk.editTooltip')} onClick={() => openEdit(tk)}><EditIcon fontSize="small" /></IconButton>
+                      </Tooltip>
+                    )}
+                    {/* the quick buttons offer exactly what the Status menu does - one rule, from the server */}
+                    {canEditRow(tk) && tk.status === 'pending' && nextOf(tk).includes('in_progress') && (
                       <Tooltip title={t('tk.in_progress')}>
                         <IconButton size="small" aria-label={t('tk.in_progress')} onClick={() => setStatus(tk.id, 'in_progress')}><PlayArrowIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
-                    {tk.status !== 'done' && tk.status !== 'cancelled' && (
+                    {canEditRow(tk) && isOpen(tk.status) && nextOf(tk).includes('done') && (
                       <Tooltip title={t('tk.done')}>
                         <IconButton size="small" color="success" aria-label={t('tk.done')} onClick={() => setStatus(tk.id, 'done')}><CheckCircleOutlineIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
-                    {tk.status !== 'done' && tk.status !== 'cancelled' && (
+                    {canEditRow(tk) && isOpen(tk.status) && tk.managedIn !== 'management' && (
                       <Tooltip title="Move to tomorrow">
                         <IconButton size="small" aria-label="Move to tomorrow" onClick={() => moveTomorrow(tk.id)}><EventRepeatIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
-                    {tk.status !== 'done' && tk.status !== 'cancelled' && (
+                    {canEditRow(tk) && nextOf(tk).includes('cancelled') && (
                       <Tooltip title="Can't do / Cancel (record reason)">
                         <IconButton size="small" color="warning" aria-label="Can't do / Cancel (record reason)" onClick={() => { setCancelReason(''); setCancelFor(tk); }}><CancelIcon fontSize="small" /></IconButton>
                       </Tooltip>
@@ -547,6 +625,32 @@ export default function TasksPage() {
         </>
       )}
 
+      {/* ─── The row's Status menu ─── */}
+      <Menu anchorEl={statusMenu?.anchor ?? null} open={!!statusMenu} onClose={() => setStatusMenu(null)}>
+        {statusMenu && nextOf(statusMenu.task).map((s) => (
+          <MenuItem key={s} onClick={() => chooseStatus(statusMenu.task, s)}>
+            {statusActionLabel(statusMenu.task.status, s)}
+          </MenuItem>
+        ))}
+        {/* Management-assigned work closes by approval: its own page runs start, submit and approve */}
+        {statusMenu?.task.managedIn === 'management' && (
+          <MenuItem component={RouterLink} to={managementPath(statusMenu.task.id)} onClick={() => setStatusMenu(null)}>
+            Open on the Management page (start, submit, approve)
+          </MenuItem>
+        )}
+        {statusMenu?.task.managedIn === 'help_request' && statusMenu.task.helpRequestId && (
+          <MenuItem component={RouterLink} to={helpRequestPath(statusMenu.task.helpRequestId)} onClick={() => setStatusMenu(null)}>
+            Open the help request (cancel or reject it there)
+          </MenuItem>
+        )}
+        {/* Done approves and Cancelled rejects it - offered above only to its approver */}
+        {statusMenu?.task.managedIn === 'approval_request' && statusMenu.task.sourceId && (
+          <MenuItem component={RouterLink} to={approvalRequestPath(statusMenu.task.sourceId)} onClick={() => setStatusMenu(null)}>
+            Open the approval request (only its approver decides)
+          </MenuItem>
+        )}
+      </Menu>
+
       {/* ─── Create dialog ─── */}
       <Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>{t('tk.addTitle')}</DialogTitle>
@@ -656,13 +760,37 @@ export default function TasksPage() {
         <DialogContent>
           <Stack spacing={2} mt={1}>
             {editError && <Alert severity="error">{editError}</Alert>}
+            {/* Status, in the dialog too (owner, 2026-11-30): the pencil used to edit everything but this. */}
+            {editTask && (
+              <TextField select label="Status" value={editForm.status} size="small"
+                onChange={(e) => setEditForm({ ...editForm, status: e.target.value as TaskStatus })}
+                disabled={nextOf(editTask).length === 0}
+                helperText={
+                  editTask.managedIn === 'management' ? (
+                    <>Run on its Management page (start, submit, approve): <Link component={RouterLink} to={managementPath(editTask.id)}>open it</Link></>
+                  ) : editTask.managedIn === 'help_request' && editTask.helpRequestId ? (
+                    <>Follows its help request. To cancel or reopen, <Link component={RouterLink} to={helpRequestPath(editTask.helpRequestId)}>open the help request</Link></>
+                  ) : editTask.managedIn === 'approval_request' && editTask.sourceId ? (
+                    <>Done approves and Cancelled rejects its approval request - its approver only. <Link component={RouterLink} to={approvalRequestPath(editTask.sourceId)}>Open the request</Link></>
+                  ) : nextOf(editTask).length === 0 ? 'This status cannot be changed here.' : undefined
+                }>
+                <MenuItem value={editTask.status}>{statusText(editTask.status)}</MenuItem>
+                {nextOf(editTask).map((s) => <MenuItem key={s} value={s}>{statusActionLabel(editTask.status, s)}</MenuItem>)}
+              </TextField>
+            )}
+            {editCancelling && (
+              <TextField label="Reason for cancelling (saved as a Log)" value={editForm.reason} required multiline minRows={2} size="small"
+                onChange={(e) => setEditForm({ ...editForm, reason: e.target.value })} />
+            )}
             <TextField label={t('tk.taskName')} value={editForm.title}
               onChange={(e) => setEditForm({ ...editForm, title: e.target.value })} required autoFocus size="small" />
             <TextField label={t('tk.desc')} value={editForm.description}
               onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} multiline rows={2} size="small" />
             <Stack direction="row" spacing={2}>
+              {/* a Management task's date and people are a manager's to change (ManagementService.reassign) */}
               <TextField label={t('tk.due')} type="date" value={editForm.dueDate}
                 onChange={(e) => setEditForm({ ...editForm, dueDate: e.target.value })}
+                disabled={editTask?.managedIn === 'management' && !isAdmin}
                 InputLabelProps={{ shrink: true }} size="small" fullWidth />
               <TextField select label={t('tk.priority')} value={editForm.priority}
                 onChange={(e) => setEditForm({ ...editForm, priority: e.target.value })} size="small" fullWidth>
@@ -670,18 +798,23 @@ export default function TasksPage() {
               </TextField>
             </Stack>
             <Stack direction="row" spacing={2}>
-              <FormControl size="small" fullWidth>
+              {/* the type of a Management or help-request task is what puts it in that flow - not changed here */}
+              <FormControl size="small" fullWidth disabled={!!editTask?.managedIn}>
                 <InputLabel>{t('task.tag')}</InputLabel>
                 <Select value={editForm.tag} label={t('task.tag')}
                   onChange={(e) => setEditForm({ ...editForm, tag: e.target.value })}>
                   <MenuItem value="">{t('c.none')}</MenuItem>
+                  {/* a stored type that is not in the picker (a Management category) still shows */}
+                  {editForm.tag && !TASK_TYPES.some((tg) => tg.key === editForm.tag) && (
+                    <MenuItem value={editForm.tag}>{taskTypeLabel(editForm.tag)}</MenuItem>
+                  )}
                   {TASK_TYPES.map((tg) => <MenuItem key={tg.key} value={tg.key}>{tg.label}</MenuItem>)}
                 </Select>
               </FormControl>
               <TextField size="small" label={t('task.customerName')} value={editForm.customerName}
                 onChange={(e) => setEditForm({ ...editForm, customerName: e.target.value })} fullWidth />
             </Stack>
-            {isManager && employees.length > 0 && (
+            {isManager && employees.length > 0 && (editTask?.managedIn !== 'management' || isAdmin) && (
               <FormControl size="small" fullWidth>
                 <InputLabel>Assign To</InputLabel>
                 <Select value={editForm.assignedToId} label="Assign To"
@@ -707,7 +840,7 @@ export default function TasksPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={guardEdit(() => setEditOpen(false))}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveEdit} disabled={!editForm.title || saving}>{t('common.save')}</Button>
+          <Button variant="contained" onClick={saveEdit} disabled={!editForm.title || saving || (editCancelling && !editForm.reason.trim())}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
 

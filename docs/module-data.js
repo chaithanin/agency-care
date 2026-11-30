@@ -17,7 +17,7 @@ const GROUPS = [
     ['Employee Chat', '/chat', 'Internal staff messaging — direct and group conversations, search across both people and messages, and an in-app notification for each new message. The people list shows every active internal account; agency accounts are excluded.', ''],
     ['Dashboard', '/dashboard', 'Four sections: Daily Activity Compliance, Plan vs Actual, Seller Performance and Who&apos;s Working Today. <b>Live now</b> is a current snapshot and is deliberately not affected by the date range above it.', ''],
     ['Management', '/management', 'The management queue in four tabs: Due today, Due soon (within 2 days), Overdue, and Waiting for approval.', 'Managers only'],
-    ['Company News', '/news', 'Company announcements, with comments.', ''],
+    ['Company News', '/news', 'Company announcements, with comments. The author, or an Admin, can edit an announcement and add or remove its files after it is published, without sending it again.', ''],
     ['Rules &amp; Regulations', '/regulations', 'The company rule book.', ''],
   ]],
   ['Sales', 'sales', 'Everything from a new lead to a closed deal, and the money that follows it.', [
@@ -54,7 +54,7 @@ const GROUPS = [
     ['Calendar', '/appointments', 'The same appointment calendar as Activity Calendar, reached from the Activity group.', ''],
     ['Assignments', '/assignments', 'Which agencies a seller looks after. An <b>Assignment Proposal</b> is generated for a month and kept as a numbered version that can be rolled back; <b>Assignment History</b> keeps what was assigned, to whom and when. Rows carry Agency, Zone, Province, Sales and Assigned Date.', ''],
     ['Tasks &amp; Reminders', '/tasks', 'A task can be shared: everyone selected sees one task, and anyone can complete it.', ''],
-    ['Approvals', '/approvals', 'Everything waiting on your decision, in one queue. An empty queue says so rather than showing a blank page.', ''],
+    ['Approvals', '/approvals', 'Everything waiting on your decision, in one queue. An empty queue says so rather than showing a blank page. A general request made with New Approval Request also opens a Management task for the approver, with the people tagged on it too; approving or rejecting it there decides the request, and a decision here closes the task. Only the approver decides, on either page.', ''],
   ]],
   ['Requests &amp; Documents', 'work', 'Things somebody has to approve, and the paperwork they produce.', [
     ['Help Requests', '/help-requests', 'The help-request queue, which Complaint Management filters by category. Every new request also opens a Management task for the people it was sent to, and the two keep each other in step: Done closes the task, and an approved task marks the request Done. Older requests get a task from the Create task button (management only).', ''],

@@ -1889,13 +1889,16 @@ const TASK_STATUSES = ['pending', 'in_progress', 'done', 'cancelled'];
 function TaskQuickEditDialog({ task, onClose, onSaved }: { task: { id: string; title: string; status: string; date: string }; onClose: () => void; onSaved: () => void }) {
   const [status, setStatus] = useState(task.status || 'pending');
   const [dueDate, setDueDate] = useState(task.date || '');
+  // Cancelling asks why (owner, 2026-11-30) - PATCH /tasks/:id refuses a cancel without a reason.
+  const [reason, setReason] = useState('');
+  const cancelling = status === 'cancelled' && task.status !== 'cancelled';
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
   const save = async () => {
     setBusy(true); setErr('');
     try {
-      await api.patch(`/tasks/${task.id}`, { status, dueDate: dueDate || undefined });
+      await api.patch(`/tasks/${task.id}`, { status, dueDate: dueDate || undefined, reason: cancelling ? reason.trim() : undefined });
       onSaved();
     } catch (e: any) { setErr(e?.response?.data?.message ?? 'Save failed'); setBusy(false); }
   };
@@ -1916,6 +1919,9 @@ function TaskQuickEditDialog({ task, onClose, onSaved }: { task: { id: string; t
           <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} fullWidth>
             {TASK_STATUSES.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
           </TextField>
+          {cancelling && (
+            <TextField size="small" label="Reason for cancelling" required value={reason} onChange={(e) => setReason(e.target.value)} fullWidth multiline minRows={2} />
+          )}
           <TextField type="date" size="small" label="Due date" InputLabelProps={{ shrink: true }} value={dueDate} onChange={(e) => setDueDate(e.target.value)} fullWidth />
           {err && <Typography variant="caption" color="error">{err}</Typography>}
         </Stack>
@@ -1923,7 +1929,7 @@ function TaskQuickEditDialog({ task, onClose, onSaved }: { task: { id: string; t
       <DialogActions>
         <Button onClick={onClose}>Close</Button>
         <Button color="success" disabled={busy} onClick={markDone}>Mark done</Button>
-        <Button variant="contained" disabled={busy} onClick={save}>Save</Button>
+        <Button variant="contained" disabled={busy || (cancelling && !reason.trim())} onClick={save}>Save</Button>
       </DialogActions>
     </Dialog>
   );

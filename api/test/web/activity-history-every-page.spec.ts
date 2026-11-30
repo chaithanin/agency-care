@@ -364,12 +364,20 @@ describe('5. the modules that were silent now write to the audit log', () => {
     ['expenses/expenses.service.ts', "'expense'"],
     ['material-request/material-request.service.ts', "'material_request'"],
     ['management/management.service.ts', "'task'"],
-    ['approvals/approvals.controller.ts', "'approval_request'"],
   ])('%s writes %s audit rows, optionally injected and fire-and-forget', (file, entity) => {
     const src = read(apiSrc(...file.split('/')));
     expect(src).toMatch(/@Optional\(\) private (readonly )?audit\?: AuditService/);
     expect(src).toContain(`void this.audit?.log(`);
     expect(src).toContain(entity);
+  });
+
+  it('approval requests are audited where they now live - the request service (#469), on create and on decide', () => {
+    // #469 moved create/decide out of the controller so the Management task and the Approval Center
+    // are one decision; the audit rows moved with them (AuditService is a required injection there).
+    const src = read(apiSrc('approvals', 'approval-request.service.ts'));
+    expect(src).toMatch(/this\.audit\.log\(user\.id, 'create', 'approval_request', created\.id/);
+    expect(src).toMatch(/this\.audit\.log\(actor\.id, 'update', 'approval_request', id/);
+    expect(read(apiSrc('approvals', 'approvals.controller.ts'))).toContain('this.requests.decide(');
   });
 
   it('the expense receipt path (private storage) is never written into an audit row', () => {
