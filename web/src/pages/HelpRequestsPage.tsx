@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   Box, Paper, Stack, Typography, Chip, Button, IconButton, Divider, TextField,
-  Dialog, DialogTitle, DialogContent, DialogActions, Alert,
+  Dialog, DialogTitle, DialogContent, DialogActions, Alert, Link,
   Table, TableHead, TableBody, TableRow, TableCell, MenuItem, Grid, useMediaQuery, Tooltip,
 } from '@mui/material';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
@@ -46,7 +46,16 @@ interface HelpRequest {
   complaintSubject?: string | null; incidentDate?: string | null;
   outcome?: string | null; outcomeNote?: string | null;
   outcomeByName?: string | null; outcomeAt?: string | null;
+  /** The management task opened for it (owner, 2026-11-30). Null for requests made before that. */
+  linkedTask?: { id: string; title: string; status: string } | null;
 }
+
+/** The task's status in the Management module's own words. */
+const TASK_STATUS_TEXT: Record<string, string> = {
+  pending: 'Not started', in_progress: 'In progress', waiting: 'Waiting for info',
+  submitted: 'Waiting for approval', done: 'Completed', cancelled: 'Cancelled', overdue: 'Overdue',
+};
+const OPEN_STATUSES = ['pending', 'accepted', 'in_progress', 'waiting'];
 
 /**
  * What a complaint's stage is called, in the FRS's words, from the status we actually store
@@ -167,6 +176,8 @@ export default function HelpRequestsPage() {
     act(() => api.post(`/help-requests/${r.id}/reject`, { reason: rejectReason }));
     setRejectFor(null); setRejectReason('');
   };
+  // Older requests have no task: Management can open one by hand (new requests get one by themselves).
+  const createTask = (r: HelpRequest) => act(() => api.post(`/help-requests/${r.id}/task`));
   const sendComment = () => {
     if (!detail || !comment.trim()) return;
     act(() => api.post(`/help-requests/${detail.id}/comments`, { message: comment })).then(() => setComment(''));
@@ -381,6 +392,22 @@ export default function HelpRequestsPage() {
                 </Box>
               )}
               {detail.description && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mb: 2 }}>{detail.description}</Typography>}
+
+              {/* The Management task opened for this request - both pages link to each other. */}
+              {detail.linkedTask ? (
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+                  <Typography variant="body2" color="text.secondary">Linked task:</Typography>
+                  <Link component={RouterLink} to={`/management/tasks/${detail.linkedTask.id}`} variant="body2" fontWeight={700}>
+                    {detail.linkedTask.title}
+                  </Link>
+                  <Chip size="small" variant="outlined" label={TASK_STATUS_TEXT[detail.linkedTask.status] ?? label(detail.linkedTask.status)} />
+                </Stack>
+              ) : isOutcomeManager && OPEN_STATUSES.includes(detail.status) && (
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+                  <Typography variant="body2" color="text.secondary">No management task yet.</Typography>
+                  <Button size="small" variant="outlined" onClick={() => createTask(detail)}>Create task</Button>
+                </Stack>
+              )}
 
               {(detail.attachments?.length ?? 0) > 0 && (
                 <Box sx={{ mb: 2 }}>

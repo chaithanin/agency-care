@@ -27,6 +27,8 @@ interface Detail {
   report?: Rpt | null;
   /** FR10 - the record this task was raised from, decided on the server. */
   origin?: { kind: string; id: string; path: string; label: string } | null;
+  /** The help request this task was opened for (owner, 2026-11-30). */
+  helpRequest?: { id: string; requestNo: string; status: string; path: string } | null;
 }
 interface Photo { url: string; name?: string }
 interface Rpt { discussionSummary?: string; customerFeedback?: string; visitResult?: string; nextFollowUpDate?: string; tags?: string[]; managerComment?: string; photos?: Photo[] }
@@ -183,6 +185,14 @@ export default function TaskDetailPage() {
             <Typography sx={{ fontSize: BIG.body, color: 'text.secondary', width: 130 }}>From</Typography>
             <Link component={RouterLink} to={t.origin.path} sx={{ fontSize: BIG.body, fontWeight: 700 }}>
               {t.origin.label}
+            </Link>
+          </Stack>
+        )}
+        {t.helpRequest && (
+          <Stack direction="row" spacing={1.5} sx={{ mt: 2 }} alignItems="center">
+            <Typography sx={{ fontSize: BIG.body, color: 'text.secondary', width: 130 }}>Help request</Typography>
+            <Link component={RouterLink} to={t.helpRequest.path} sx={{ fontSize: BIG.body, fontWeight: 700 }}>
+              From help request {t.helpRequest.requestNo}
             </Link>
           </Stack>
         )}
