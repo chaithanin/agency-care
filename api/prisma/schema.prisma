@@ -934,6 +934,13 @@ model Task {
   // it needs to show also in management task"). Unique: one request has at most one task. A plain id,
   // like the origins above - no foreign key, so neither side's deletion takes the other with it.
   helpRequestId      String?      @unique @map("help_request_id")
+  // The record a task was opened FOR and keeps in step with (owner, 2026-11-30: "every time someone
+  // requests approval it needs to be copied to management task"). One generic pair instead of one
+  // column per kind of record, so the next kind (agency requests) adds a type, not a column. Unique
+  // together: a record has at most one task. Plain ids, no foreign key, like the origins above.
+  // See task-link/linked-task.service.ts.
+  sourceType         String?      @map("source_type") // approval_request | ...
+  sourceId           String?      @map("source_id")
   // ── Management flow (มอบหมาย → ทำ → ส่งตรวจ → อนุมัติ) ──
   checklist          Json?        @default("[]") // [{text, done}]
   report             Json? // Sales execution report {discussionSummary, customerFeedback, visitResult, nextFollowUpDate, tags, photos, managerComment}
@@ -959,6 +966,7 @@ model Task {
   @@index([customerLeadId])
   @@index([depositId])
   @@index([onboardingId])
+  @@unique([sourceType, sourceId])
   @@map("tasks")
 }
 

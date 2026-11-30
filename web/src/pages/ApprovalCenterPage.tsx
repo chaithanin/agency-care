@@ -2,12 +2,12 @@ import { useEffect, useState, useMemo } from 'react';
 import { useRegisterExport } from '../context/ExportContext';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Tabs, Tab, Table,
   TableHead, TableRow, TableCell, TableBody, Button, Alert, Stack,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Tooltip, IconButton,
-  Select, MenuItem, FormControl, InputLabel, Autocomplete, Avatar,
+  Select, MenuItem, FormControl, InputLabel, Autocomplete, Avatar, Link,
 } from '@mui/material';
 import { CheckCircle, Cancel, Visibility, Refresh, Close } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
@@ -44,7 +44,68 @@ interface QueueItem {
   /** A request's own fields, shown to the approver before they decide. */
   detail?: string | null;
   tagged?: { id: string; name: string }[];
+  /** The Management task a request opened (owner, 2026-11-30). */
+  linkedTask?: LinkedTask | null;
 }
+
+interface LinkedTask { id: string; title: string; status: string }
+
+const TASK_STATUS_TEXT: Record<string, string> = {
+  pending: 'Not started', in_progress: 'In progress', waiting: 'Waiting for info',
+  submitted: 'Waiting for review', done: 'Completed', cancelled: 'Cancelled', overdue: 'Overdue',
+};
+
+/**
+ * The Management task a request opened - the link back from the Center to the task (owner,
+ * 2026-11-30: "if we update there it will also update or show here"). With no task yet, the
+ * requester or the approver of a pending request may open one (requests made before this have none).
+ */
+function LinkedTaskLine({ requestId, task, canCreate, onCreated }: {
+  requestId: string; task?: LinkedTask | null; canCreate?: boolean; onCreated?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  if (task) {
+    return (
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+        <Typography variant="body2" color="text.secondary">Management task:</Typography>
+        <Link component={RouterLink} to={`/management/tasks/${task.id}`} variant="body2" fontWeight={700}>{task.title}</Link>
+        <Chip size="small" variant="outlined" label={TASK_STATUS_TEXT[task.status] ?? statusLabel(task.status)} />
+      </Stack>
+    );
+  }
+  if (!canCreate) return null;
+  const create = async () => {
+    setBusy(true); setErr('');
+    try { await api.post(`/approvals/requests/${requestId}/task`); onCreated?.(); }
+    catch (e) { setErr(errMsg(e)); }
+    setBusy(false);
+  };
+  return (
+    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+      <Typography variant="body2" color="text.secondary">No management task yet.</Typography>
+      <Button size="small" variant="outlined" disabled={busy} onClick={create}>Create task</Button>
+      {err && <Typography variant="caption" color="error">{err}</Typography>}
+    </Stack>
+  );
+}
+
+/** One request, as GET /approvals/requests/:id returns it - where a task's link lands. */
+interface RequestDetail {
+  id: string; title: string; detail?: string | null; category?: string | null; status: string;
+  decisionNote?: string | null; createdAt: string;
+  mine: 'requester' | 'approver' | 'tagged';
+  requesterId: string; requesterName: string; approverId: string; approverName: string;
+  tagged: { id: string; name: string }[];
+  canDecide: boolean; canAttach: boolean;
+  linkedTask?: LinkedTask | null;
+}
+
+/** The queue row the decision dialog needs, made from an opened request. */
+const asQueueItem = (r: RequestDetail): QueueItem => ({
+  id: r.id, _module: 'request', _label: `Request: ${r.title}`, status: r.status, createdAt: r.createdAt,
+  detail: r.detail, tagged: r.tagged, linkedTask: r.linkedTask,
+});
 
 interface Stats { leave: number; pr: number; document: number; expense: number; agency: number; total: number }
 
@@ -64,6 +125,16 @@ export default function ApprovalCenterPage() {
   const [success, setSuccess] = useState('');
   const [actionError, setActionError] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  // ?request=<id> - opened from the request's Management task (owner, 2026-11-30)
+  const requestParam = params.get('request');
+  const [opened, setOpened] = useState<RequestDetail | null>(null);
+  const [openedError, setOpenedError] = useState('');
+  const loadOpened = (id: string) => {
+    setOpenedError('');
+    api.get<RequestDetail>(`/approvals/requests/${id}`).then((r) => setOpened(r.data)).catch((e) => setOpenedError(errMsg(e)));
+  };
+  useEffect(() => { if (requestParam) loadOpened(requestParam); }, [requestParam]);
+  const closeOpened = () => { setOpened(null); setOpenedError(''); navigate('/approvals', { replace: true }); };
 
   // Filter state
   const [searchText, setSearchText] = useState('');
@@ -153,6 +224,7 @@ export default function ApprovalCenterPage() {
       setSuccess(`${actionType === 'approve' ? 'Approved' : 'Rejected'} successfully`);
       setActionItem(null);
       load();
+      if (opened && opened.id === actionItem.id) loadOpened(opened.id);
       setTimeout(() => setSuccess(''), 3000);
     } catch (e) { setActionError(errMsg(e)); }
     setSaving(false);
@@ -362,6 +434,7 @@ export default function ApprovalCenterPage() {
                     </Typography>
                   )}
                   <Box mt={1.5}><Attachments entity="approval_request" id={actionItem.id} dense label="Files" /></Box>
+                  <LinkedTaskLine requestId={actionItem.id} task={actionItem.linkedTask} />
                 </>
               )}
               {actionItem._module === 'leave' && (
@@ -385,6 +458,46 @@ export default function ApprovalCenterPage() {
           >
             {saving ? '...' : actionType === 'approve' ? 'Approve' : 'Reject'}
           </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* One request, opened from its Management task (?request=<id>) */}
+      <Dialog open={!!requestParam && (!!opened || !!openedError)} onClose={closeOpened} maxWidth="sm" fullWidth>
+        <DialogTitle>Approval request</DialogTitle>
+        <DialogContent dividers>
+          {openedError && <Alert severity="error">{openedError}</Alert>}
+          {opened && (
+            <Stack spacing={1}>
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                <Typography fontWeight={700}>{opened.title}</Typography>
+                <Chip size="small" label={statusLabel(opened.status)} color={opened.status === 'approved' ? 'success' : opened.status === 'rejected' ? 'error' : 'warning'} />
+                {opened.category && <Chip size="small" variant="outlined" label={opened.category.replace(/_/g, ' ')} />}
+              </Stack>
+              {opened.detail && <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>{opened.detail}</Typography>}
+              <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap alignItems="center">
+                <Typography variant="caption" color="text.secondary" component="span">From <StaffName inline variant="caption" name={opened.requesterName} userId={opened.requesterId} size={20} /></Typography>
+                <Typography variant="caption" color="text.secondary" component="span">To <StaffName inline variant="caption" name={opened.approverName} userId={opened.approverId} size={20} /></Typography>
+                {opened.tagged.length > 0 && (
+                  <Typography variant="caption" color="text.secondary" component="span">
+                    Tagged {opened.tagged.map((p) => <Box key={p.id} component="span" sx={{ mr: 1 }}><StaffName inline variant="caption" name={p.name} userId={p.id} size={20} /></Box>)}
+                  </Typography>
+                )}
+              </Stack>
+              {opened.decisionNote && <Alert severity={opened.status === 'rejected' ? 'error' : 'info'}>{opened.decisionNote}</Alert>}
+              <Attachments entity="approval_request" id={opened.id} dense label="Files" readOnly={!opened.canAttach} />
+              <LinkedTaskLine requestId={opened.id} task={opened.linkedTask}
+                canCreate={opened.status === 'pending' && opened.mine !== 'tagged'} onCreated={() => loadOpened(opened.id)} />
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          {opened?.canDecide && (
+            <>
+              <Button color="error" onClick={() => openAction(asQueueItem(opened), 'reject')}>Reject</Button>
+              <Button variant="contained" color="success" onClick={() => openAction(asQueueItem(opened), 'approve')}>Approve</Button>
+            </>
+          )}
+          <Button onClick={closeOpened}>Close</Button>
         </DialogActions>
       </Dialog>
 
@@ -487,6 +600,7 @@ interface MyRequest {
   mine: 'requester' | 'tagged';
   requesterId: string; requesterName: string; approverId: string; approverName: string;
   tagged: Person[];
+  linkedTask?: LinkedTask | null;
 }
 
 /**
@@ -533,6 +647,7 @@ function MyRequestsPanel() {
           <Box mt={1}>
             <Attachments entity="approval_request" id={r.id} dense label="Files" readOnly={r.mine !== 'requester'} />
           </Box>
+          <LinkedTaskLine requestId={r.id} task={r.linkedTask} canCreate={r.mine === 'requester' && r.status === 'pending'} onCreated={load} />
         </Paper>
       ))}
     </Stack>

@@ -54,7 +54,7 @@ const GROUPS = [
     ['Calendar', '/appointments', 'The same appointment calendar as Activity Calendar, reached from the Activity group.', ''],
     ['Assignments', '/assignments', 'Which agencies a seller looks after. An <b>Assignment Proposal</b> is generated for a month and kept as a numbered version that can be rolled back; <b>Assignment History</b> keeps what was assigned, to whom and when. Rows carry Agency, Zone, Province, Sales and Assigned Date.', ''],
     ['Tasks &amp; Reminders', '/tasks', 'A task can be shared: everyone selected sees one task, and anyone can complete it.', ''],
-    ['Approvals', '/approvals', 'Everything waiting on your decision, in one queue. An empty queue says so rather than showing a blank page.', ''],
+    ['Approvals', '/approvals', 'Everything waiting on your decision, in one queue. An empty queue says so rather than showing a blank page. A general request made with New Approval Request also opens a Management task for the approver, with the people tagged on it too; approving or rejecting it there decides the request, and a decision here closes the task. Only the approver decides, on either page.', ''],
   ]],
   ['Requests &amp; Documents', 'work', 'Things somebody has to approve, and the paperwork they produce.', [
     ['Help Requests', '/help-requests', 'The help-request queue, which Complaint Management filters by category. Every new request also opens a Management task for the people it was sent to, and the two keep each other in step: Done closes the task, and an approved task marks the request Done. Older requests get a task from the Create task button (management only).', ''],

@@ -21,6 +21,7 @@ import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/n
 import { CatchCron } from '../common/catch-cron';
 import { bangkokToday } from '../common/day-range';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
+import { LinkedTaskService } from '../task-link/linked-task.service';
 
 /**
  * May this person see this task? The list's rule (`list`), for one task. Management is decided by
@@ -49,6 +50,8 @@ export class TaskService {
     private readonly gate: NotificationGate,
     // last and optional-chained: older tests build this service positionally without it
     private readonly helpLink?: HelpTaskLinkService,
+    // a task opened FOR a record (an approval request, ...) - task-link/linked-task.service.ts
+    private readonly linked?: LinkedTaskService,
   ) {}
 
   /**
@@ -279,12 +282,18 @@ export class TaskService {
       const emp = await this.callerEmployee(user.id);
       if (task.assignedToId !== emp.id && !(task.assigneeIds ?? []).includes(emp.id)) throw new ForbiddenException('This is not your task');
     }
+    // A task opened FOR a record (an approval request, ...) is closed by that record's own rule:
+    // closing it decides the record, through the record's own service, which closes the task itself.
+    // Anybody that rule does not allow is refused here, before anything is written (owner, 2026-11-30).
+    const viaRecord = dto.status !== undefined && dto.status !== task.status && this.linked
+      ? await this.linked.beforeTaskStatus(task, dto.status, user, { note: dto.reason })
+      : null;
     const data: Prisma.TaskUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title;
     if (dto.description !== undefined) data.description = dto.description;
     if (dto.dueDate !== undefined) data.dueDate = new Date(dto.dueDate);
     if (dto.priority !== undefined) data.priority = dto.priority;
-    if (dto.status !== undefined) {
+    if (dto.status !== undefined && !viaRecord) {
       data.status = dto.status;
       if (dto.status === 'done') data.doneAt = new Date();
     }
@@ -301,6 +310,7 @@ export class TaskService {
     // A task opened for a help request moves its request (help-request/help-task-link.rules.ts).
     if (dto.status !== undefined) {
       await this.helpLink?.onTaskStatus(updated, user).catch((e) => this.logger.warn(`help request sync: ${(e as Error).message}`));
+      if (!viaRecord) await this.linked?.afterTaskStatus(updated, user);
     }
     // whoever was just added to the task gets the same "assigned to you" notification
     const before = new Set([task.assignedToId, ...(task.assigneeIds ?? [])].filter(Boolean) as string[]);
