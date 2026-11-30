@@ -22,7 +22,7 @@ import { toast } from '../../components/toast';
 import { confirmAction } from '../../components/confirm';
 
 /**
- * Company Documents (owner, 2026-11-30): Training, SOP, Target, Meeting minutes, Others.
+ * Company Documents (owner, 2026-11-30): Training, SOP, Target, Meeting minutes, Job description, Promotion, Others.
  *
  * Every signed-in staff member reads and downloads. Adding, editing and deleting is for management
  * (manager / admin / super_admin, or the Agency Support Manager / Businessman position) - the

@@ -6361,7 +6361,7 @@ model SocialSchedule {
 model CompanyDocument {
   id          String    @id @default(cuid())
   title       String
-  category    String // training | sop | target | meeting_minutes | others
+  category    String // training | sop | target | meeting_minutes | job_description | promotion | others
   description String?
   createdById String?   @map("created_by_id")
   updatedById String?   @map("updated_by_id")

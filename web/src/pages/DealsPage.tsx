@@ -134,6 +134,8 @@ type Board = {
   /** The board reads at most `cap` deals. True = there are more, so `totals` is not the whole pipeline. */
   truncated?: boolean;
   cap?: number;
+  /** Only while searching: how many deals the same search finds on the OTHER pipeline. */
+  elsewhere?: { pipeline: 'sales' | 'online'; count: number };
 };
 type DealsMeta = {
   owners: { id: string; name: string; role?: string }[];
@@ -466,6 +468,21 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
       {/* The board reads at most `cap` deals and sums THOSE into the chip above, so a cut list
           would understate the pipeline with nothing on screen to say so. */}
       {board?.truncated && <TruncatedNotice cap={board.cap ?? 2000} what="deals" />}
+      {/* The search found something on the other board (owner, 2026-11-30: "search is not working"
+          - the deal was an online lead, so it was on the Online Pipeline, not here). */}
+      {!!q.trim() && !!board?.elsewhere?.count && (
+        <Alert severity="info" sx={{ mb: 1.5 }}
+          action={seesBoth ? (
+            <Button color="inherit" size="small"
+              onClick={() => navTo(`${board.elsewhere!.pipeline === 'online' ? '/online-sale/pipeline' : '/deals'}?q=${encodeURIComponent(q.trim())}`)}>
+              Show {board.elsewhere.count === 1 ? 'it' : 'them'}
+            </Button>
+          ) : undefined}>
+          {board.elsewhere.count} {board.elsewhere.count === 1 ? 'deal' : 'deals'} matching "{q.trim()}"{' '}
+          {board.elsewhere.count === 1 ? 'is' : 'are'} on the {board.elsewhere.pipeline === 'online' ? 'Online Pipeline' : 'Sales team Leads board'}
+          {seesBoth ? '' : ', which the Online Sale team works'}.
+        </Alert>
+      )}
 
       {/* Smart filter chips (#4): one-tap presets + removable active filters. Works on mobile,
           where the filter sidebar below is hidden. */}
