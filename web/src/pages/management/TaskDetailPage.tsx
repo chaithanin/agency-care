@@ -42,7 +42,7 @@ const REPORT_TAGS = ['Interested', 'Not Interested', 'Follow Up', 'Booking Soon'
 const STATUS_TEXT: Record<string, string> = { pending: 'Assigned', in_progress: 'In Progress', waiting: 'Waiting', submitted: 'Pending Approval', done: 'Completed', cancelled: 'Cancelled' };
 
 /** The request's own status, in its own words. */
-const SOURCE_STATUS_TEXT: Record<string, string> = { pending: 'Waiting for decision', approved: 'Approved', rejected: 'Rejected' };
+const SOURCE_STATUS_TEXT: Record<string, string> = { pending: 'Waiting for decision', approved: 'Approved', rejected: 'Rejected', draft: 'Draft - not submitted yet', cancelled: 'Cancelled' };
 const SOURCE_STATUS_COLOR: Record<string, 'warning' | 'success' | 'error'> = { pending: 'warning', approved: 'success', rejected: 'error' };
 
 const REJECT_REASONS = [
