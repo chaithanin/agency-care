@@ -84,6 +84,9 @@ function prismaMock(visits: Visit[]) {
     booking: { findMany: jest.fn().mockResolvedValue([]) },
     dealStage: { findMany: jest.fn().mockResolvedValue([]) },
     customerLead: { findMany: jest.fn().mockResolvedValue([]) },
+    // the AGENT column's lookups (2026-11-30)
+    agencyStaff: { findMany: jest.fn().mockResolvedValue([]) },
+    appointment: { findMany: jest.fn().mockResolvedValue([]) },
   };
 }
 
