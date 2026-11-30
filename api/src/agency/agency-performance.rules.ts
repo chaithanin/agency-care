@@ -172,3 +172,27 @@ export function buildPerformanceTable(
     definition: AGENCY_PERFORMANCE_DEFINITION,
   };
 }
+
+/**
+ * The words of a search on the performance report (owner, 2026-11-30: "search by agency name or
+ * key words name or unit number").
+ *
+ * The same rule as every other search box here (`SearchField` / `useTextFilter`): split on
+ * spaces, and EVERY word must match somewhere. "anna 1203" finds the deal on unit 1203 at an
+ * agency Anna looks after, whichever field each word lands in.
+ *
+ * Capped, because each word becomes a group of ILIKE tests in the query: eight words is more than
+ * anyone types into a search box, and a pasted paragraph should not become a hundred-clause scan.
+ */
+export const PERFORMANCE_SEARCH_MAX_WORDS = 8;
+export const PERFORMANCE_SEARCH_MAX_WORD_LENGTH = 100;
+
+export function performanceSearchWords(q?: string | null): string[] {
+  return [...new Set(
+    String(q ?? '')
+      .trim()
+      .split(/\s+/)
+      .map((w) => w.slice(0, PERFORMANCE_SEARCH_MAX_WORD_LENGTH))
+      .filter(Boolean),
+  )].slice(0, PERFORMANCE_SEARCH_MAX_WORDS);
+}
