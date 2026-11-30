@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Button, Chip, Grid, Divider, TextField,
   IconButton, Select, MenuItem, FormControl, InputLabel, CircularProgress,
   Alert, Checkbox, FormControlLabel, Dialog, DialogTitle, DialogContent,
-  DialogActions, List, ListItem, ListItemText, Avatar, Tooltip,
+  DialogActions, List, ListItem, ListItemText, Avatar, Tooltip, Link, Stack,
 } from '@mui/material';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import {
@@ -50,7 +50,17 @@ interface PrDetail {
   activities: { id: string; action: string; oldValue?: string; newValue?: string; note?: string; createdAt: string; user: { id: string; name: string } }[];
   checklists: { id: string; label: string; isDone: boolean; doneAt?: string }[];
   attachments: { id: string; fileName: string; fileUrl: string; mimeType?: string; createdAt: string }[];
+  /** The Management task this PR opened (owner, 2026-11-30), or null. */
+  linkedTask?: { id: string; title: string; status: string } | null;
 }
+
+const TASK_STATUS_TEXT: Record<string, string> = {
+  pending: 'Not started', in_progress: 'In progress', waiting: 'Waiting',
+  submitted: 'Waiting for review', done: 'Completed', cancelled: 'Cancelled', overdue: 'Overdue',
+};
+
+/** Draft and waiting-for-approval PRs may still get a task; after the decision there is nothing to act on. */
+const TASK_OPEN_STATUSES: PrStatus[] = ['draft', 'submitted', 'waiting_approval'];
 
 const STATUS_FLOW: PrStatus[] = ['draft', 'submitted', 'waiting_approval', 'approved', 'purchasing', 'ordered', 'received', 'completed'];
 
@@ -167,6 +177,16 @@ export default function PrDetailPage() {
     } catch (e) { toast.error(errMsg(e)); }
   };
 
+  // A PR raised before tasks were has none; its requester or an approver may open one (nothing is backfilled).
+  const [creatingTask, setCreatingTask] = useState(false);
+  const createTask = async () => {
+    if (!id) return;
+    setCreatingTask(true);
+    try { await api.post(`/pr/${id}/task`); await fetchPr(id); }
+    catch (e) { toast.error(errMsg(e)); }
+    finally { setCreatingTask(false); }
+  };
+
   const changeStatus = async () => {
     if (!id || changingStatus) return;
     setChangingStatus(true); setStatusError('');
@@ -220,6 +240,20 @@ export default function PrDetailPage() {
       </Box>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {/* The Management task this PR opened - it follows the PR, and deciding it there decides the PR (owner, 2026-11-30) */}
+      {pr.linkedTask ? (
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+          <Typography variant="body2" color="text.secondary">Management task:</Typography>
+          <Link component={RouterLink} to={`/management/tasks/${pr.linkedTask.id}`} variant="body2" fontWeight={700}>{pr.linkedTask.title}</Link>
+          <Chip size="small" variant="outlined" label={TASK_STATUS_TEXT[pr.linkedTask.status] ?? statusLabel(pr.linkedTask.status)} />
+        </Stack>
+      ) : TASK_OPEN_STATUSES.includes(pr.status) && (pr.createdBy.id === user?.id || pr.approver?.id === user?.id || isManager) && (
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+          <Typography variant="body2" color="text.secondary">No management task yet.</Typography>
+          <Button size="small" variant="outlined" disabled={creatingTask} onClick={createTask}>Create task</Button>
+        </Stack>
+      )}
 
       <Grid container spacing={3}>
         {/* Left: Main info */}
