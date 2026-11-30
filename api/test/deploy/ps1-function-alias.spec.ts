@@ -32,6 +32,17 @@ describe('no repo PowerShell function is shadowed by a built-in alias', () => {
     expect(names.filter((n) => ALIASES.has(n.toLowerCase()))).toEqual([]);
   });
 
+  it('staging creates the tables BEFORE the service starts (the app reads them at boot)', () => {
+    const src = readFileSync(join(root, 'staging', 'create-staging.ps1'), 'utf8');
+    const build = src.indexOf('gcloud builds submit . --tag $IMG');
+    const schema = src.indexOf('Run-Job "$SERVICE-schema"');
+    const deploy = src.indexOf('gcloud run deploy $SERVICE --image $IMG');
+    expect(build).toBeGreaterThan(-1);
+    expect(build).toBeLessThan(schema);
+    expect(schema).toBeLessThan(deploy);
+    expect(src).not.toMatch(/gcloud run deploy \$SERVICE --source \. --project[^\n]*--service-account/);
+  });
+
   it('the staging script calls gcloud through the renamed helper only', () => {
     const src = readFileSync(join(root, 'staging', 'create-staging.ps1'), 'utf8');
     expect(src).toMatch(/^function Invoke-Gcloud \{/m);
