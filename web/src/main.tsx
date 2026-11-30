@@ -5,6 +5,7 @@ import { BrowserRouter } from 'react-router-dom';
 import { AuthProvider } from './auth/AuthContext';
 import { I18nProvider } from './i18n';
 import './styles/design-tokens.css';
+import './fonts/fonts.css'; // Urbanist + Sarabun from our own build, not Google (2026-11-30)
 import App from './App';
 import { registerServiceWorker } from './push';
 
