@@ -36,6 +36,13 @@ export class RegulationController {
     return this.svc.dashboard(user);
   }
 
+  /** What each dashboard card is made of — people, documents, acknowledgement history. Same guard as the cards. */
+  @Roles('admin', 'super_admin', 'manager', 'hr')
+  @Get('dashboard/detail')
+  dashboardDetail(@CurrentUser() user: RequestUser) {
+    return this.svc.dashboardDetail(user);
+  }
+
   @Get(':id')
   get(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.svc.get(user, id);

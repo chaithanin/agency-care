@@ -4,6 +4,7 @@ import {
   Box, Paper, Stack, Typography, Button, Chip, TextField, MenuItem, Dialog, DialogTitle,
   DialogContent, DialogActions, Alert, LinearProgress, IconButton, Divider, Checkbox,
   FormControlLabel, ToggleButton, ToggleButtonGroup, Table, TableHead, TableBody, TableRow, TableCell, Tooltip,
+  ButtonBase, InputAdornment,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
@@ -11,10 +12,15 @@ import MenuBookIcon from '@mui/icons-material/MenuBook';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import HistoryIcon from '@mui/icons-material/History';
 import AssessmentIcon from '@mui/icons-material/Assessment';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import SearchIcon from '@mui/icons-material/Search';
+import TaskAltIcon from '@mui/icons-material/TaskAlt';
+import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatDateTime } from '../utils/format';
+import { BUSINESS_TIME_ZONE } from '../utils/today';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -61,6 +67,14 @@ export default function RegulationsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [complianceFor, setComplianceFor] = useState<RegRow | null>(null);
+  /** Which summary card was pressed — each opens the list its number is counted from. */
+  const [statsView, setStatsView] = useState<StatsView | null>(null);
+  // The lists are fetched fresh; if anything moved since the cards loaded, the cards follow the
+  // lists so the number pressed and the list under it never disagree.
+  const syncTotals = useCallback((d: StatsTotals) => setDash({
+    totalDocuments: d.totalDocuments, audienceTotal: d.audienceTotal, completed: d.completed,
+    pendingAcknowledgement: d.pendingAcknowledgement, complianceRate: d.complianceRate,
+  }), []);
 
   const category = sp.get('category') ?? '';
   const search = sp.get('search') ?? '';
@@ -104,23 +118,28 @@ export default function RegulationsPage() {
               completed, in identical cards, reads as 28 documents of which 27 have gone missing.
               The numbers were right all along — 28 is the number of PEOPLE that one document is
               waiting on. Printing the denominator is what makes that readable. */}
-          <Kpi label="Documents" value={dash.totalDocuments} hint="active, with a published version" />
+          {/* Each card is a button: it opens the list its number is counted from (owner, 2026-11-30). */}
+          <Kpi label="Documents" value={dash.totalDocuments} hint="active, with a published version"
+            onClick={() => setStatsView('documents')} />
           <Kpi
             label="People still to acknowledge"
             value={dash.pendingAcknowledgement}
             color="warning.main"
             hint="not documents — people"
+            onClick={() => setStatsView('pending')}
           />
           <Kpi
             label="People who acknowledged"
             value={`${dash.completed} of ${dash.audienceTotal}`}
             color="success.main"
+            onClick={() => setStatsView('acknowledged')}
           />
           <Kpi
             label="Compliance rate"
             value={`${dash.complianceRate}%`}
             color="info.main"
             hint={`${dash.completed} of ${dash.audienceTotal} people`}
+            onClick={() => setStatsView('rate')}
           />
         </Stack>
       )}
@@ -183,19 +202,279 @@ export default function RegulationsPage() {
 
       <RegDetail id={detailId} onClose={() => { setDetailId(null); if (openId) setParam('id', ''); }} onChanged={load} canAuthor={canAuthor} />
       {complianceFor && <ComplianceDialog reg={complianceFor} onClose={() => setComplianceFor(null)} />}
+      {canAuthor && statsView && (
+        <StatsDialog view={statsView} onView={setStatsView} onClose={() => setStatsView(null)}
+          onOpenDocument={setDetailId} onTotals={syncTotals} />
+      )}
       {canAuthor && <CreateRegDialog open={createOpen} onClose={() => setCreateOpen(false)} onSaved={load} />}
     </Box>
   );
 }
 
-function Kpi({ label, value, color, hint }: { label: string; value: number | string; color?: string; hint?: string }) {
+function Kpi({ label, value, color, hint, onClick }: {
+  label: string; value: number | string; color?: string; hint?: string; onClick: () => void;
+}) {
   return (
-    <Paper sx={{ p: 1.5, flex: '1 1 160px', minWidth: 140 }}>
-      <Typography variant="h5" fontWeight={800} color={color}>{value}</Typography>
-      <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
-      {/* The basis, where the figure alone could be read against the wrong unit. */}
-      {hint && <Typography variant="caption" color="text.disabled" display="block">{hint}</Typography>}
+    <Paper sx={{ flex: '1 1 160px', minWidth: 140, overflow: 'hidden', transition: 'box-shadow .15s', '&:hover': { boxShadow: 4 } }}>
+      {/* A real <button>: Tab reaches it, Enter/Space press it, the pointer cursor comes with it. */}
+      <ButtonBase
+        onClick={onClick}
+        aria-haspopup="dialog"
+        aria-label={`${value} ${label}${hint ? ` (${hint})` : ''} — show the list`}
+        sx={{
+          p: 1.5, width: '100%', height: '100%', display: 'block', textAlign: 'left',
+          '&:hover': { bgcolor: 'action.hover' },
+          '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
+        }}
+      >
+        <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+          <Typography variant="h5" fontWeight={800} color={color}>{value}</Typography>
+          <ChevronRightIcon fontSize="small" sx={{ color: 'text.disabled', mt: 0.5 }} />
+        </Stack>
+        <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
+        {/* The basis, where the figure alone could be read against the wrong unit. */}
+        {hint && <Typography variant="caption" color="text.disabled" display="block">{hint}</Typography>}
+      </ButtonBase>
     </Paper>
+  );
+}
+
+// ── What the summary cards are made of ───────────────────────────────────────
+type StatsView = 'documents' | 'pending' | 'acknowledged' | 'rate';
+interface StatsTotals {
+  totalDocuments: number; audienceTotal: number; completed: number; pendingAcknowledgement: number; complianceRate: number;
+}
+/**
+ * GET /regulations/dashboard/detail. The server builds the cards and these lists in one pass:
+ * `acknowledged.length === completed`, `pending.length === pendingAcknowledgement`,
+ * `documents.length === totalDocuments`. One row = one person on one document's current version,
+ * so someone who acknowledged one of two documents is a row in each list.
+ */
+interface StatsDetail extends StatsTotals {
+  documents: Array<{
+    id: string; title: string; docNumber: string | null; category: string; currentVersion: number;
+    publishedAt: string | null; effectiveDate: string; audience: number; acknowledged: number; pending: number; rate: number;
+  }>;
+  acknowledged: Array<{ userId: string; name: string; regulationId: string; title: string; docNumber: string | null; version: number; ackedAt: string }>;
+  pending: Array<{ userId: string; name: string; regulationId: string; title: string; docNumber: string | null; version: number; publishedAt: string | null; daysPending: number | null }>;
+}
+
+// Instants (published, acknowledged) are shown in Bangkok time whatever the viewer's device says.
+const bkDate = (d?: string | null) => formatDate(d, { day: '2-digit', month: 'short', year: 'numeric', timeZone: BUSINESS_TIME_ZONE });
+const bkDateTime = (d?: string | null) => {
+  if (!d) return '—';
+  const x = new Date(d);
+  return isNaN(x.getTime()) ? '—' : x.toLocaleString('en-GB', {
+    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: BUSINESS_TIME_ZONE,
+  });
+};
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function byPerson<T extends { userId: string; name: string }>(rows: T[]) {
+  const groups = new Map<string, { userId: string; name: string; items: T[] }>();
+  for (const r of rows) {
+    const g = groups.get(r.userId) ?? { userId: r.userId, name: r.name, items: [] };
+    g.items.push(r);
+    groups.set(r.userId, g);
+  }
+  return [...groups.values()];
+}
+
+function StatsDialog({ view, onView, onClose, onOpenDocument, onTotals }: {
+  view: StatsView; onView: (v: StatsView) => void; onClose: () => void;
+  onOpenDocument: (id: string) => void; onTotals: (t: StatsTotals) => void;
+}) {
+  const [data, setData] = useState<StatsDetail | null>(null);
+  const [err, setErr] = useState('');
+  const [q, setQ] = useState('');
+  const load = useCallback(() => {
+    setErr('');
+    api.get<StatsDetail>('/regulations/dashboard/detail')
+      .then((r) => { setData(r.data); onTotals(r.data); })
+      .catch((e) => setErr(errMsg(e)));
+  }, [onTotals]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { setQ(''); }, [view]);
+
+  const needle = q.trim().toLowerCase();
+  const hit = (r: { name: string; title: string; docNumber: string | null }) =>
+    !needle || [r.name, r.title, r.docNumber ?? ''].some((s) => s.toLowerCase().includes(needle));
+  const people = (rows: { userId: string }[]) => new Set(rows.map((r) => r.userId)).size;
+
+  const heading: Record<StatsView, string> = {
+    documents: `Documents${data ? ` — ${data.totalDocuments}` : ''}`,
+    pending: `Still to acknowledge${data ? ` — ${data.pendingAcknowledgement}` : ''}`,
+    acknowledged: `Acknowledged${data ? ` — ${data.completed} of ${data.audienceTotal}` : ''}`,
+    rate: `Compliance rate${data ? ` — ${data.complianceRate}%` : ''}`,
+  };
+  const sub: Record<StatsView, string> = data ? {
+    documents: 'Active documents with a published version. Open one to read it.',
+    pending: `${plural(data.pending.length, 'acknowledgement')} outstanding from ${plural(people(data.pending), 'person', 'people')}, on each document's current version. Counted per person per document.`,
+    acknowledged: `${plural(data.acknowledged.length, 'acknowledgement')} by ${plural(people(data.acknowledged), 'person', 'people')}, on each document's current version. Times are Bangkok time.`,
+    rate: `${data.completed} acknowledged out of ${data.audienceTotal} asked, added up over every document below.`,
+  } : { documents: '', pending: '', acknowledged: '', rate: '' };
+
+  const search = (
+    <TextField size="small" fullWidth placeholder="Search — person or document" value={q} onChange={(e) => setQ(e.target.value)}
+      sx={{ mb: 1.5 }} inputProps={{ 'aria-label': 'Search people or documents' }}
+      InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
+  );
+  const noMatch = <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>Nothing matches “{q}”.</Typography>;
+
+  const documentsList = (d: StatsDetail) => (d.documents.length === 0
+    ? <EmptyState icon={<MenuBookIcon />} title="No published documents" message="A document is counted here once a version of it is published." />
+    : (
+      <Box sx={{ overflowX: 'auto' }}>
+        <Table size="small">
+          <TableHead><TableRow>
+            <TableCell>Document</TableCell><TableCell>Category</TableCell><TableCell align="center">Version</TableCell>
+            <TableCell>Published</TableCell><TableCell align="right">Acknowledged</TableCell><TableCell />
+          </TableRow></TableHead>
+          <TableBody>
+            {d.documents.map((doc) => (
+              <TableRow key={doc.id} hover>
+                <TableCell>
+                  <Typography variant="body2" fontWeight={600}>{doc.title}</Typography>
+                  {doc.docNumber && <Typography variant="caption" color="text.secondary">{doc.docNumber}</Typography>}
+                </TableCell>
+                <TableCell>{CAT_LABEL[doc.category] ?? doc.category}</TableCell>
+                <TableCell align="center">V{doc.currentVersion}</TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>{doc.publishedAt ? bkDate(doc.publishedAt) : `Effective ${fmt(doc.effectiveDate)}`}</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{doc.acknowledged} of {doc.audience}</TableCell>
+                <TableCell align="right"><Button size="small" onClick={() => onOpenDocument(doc.id)}>Open</Button></TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Box>
+    ));
+
+  const rateBreakdown = (d: StatsDetail) => (
+    <>
+      {d.documents.length === 0
+        ? <EmptyState icon={<AssessmentIcon />} title="Nothing to measure yet" message="The rate starts once a document is published to someone." />
+        : (
+          <Box sx={{ overflowX: 'auto' }}>
+            <Table size="small">
+              <TableHead><TableRow>
+                <TableCell>Document</TableCell><TableCell align="right">Acknowledged</TableCell>
+                <TableCell align="right">Asked</TableCell><TableCell align="right">Rate</TableCell>
+              </TableRow></TableHead>
+              <TableBody>
+                {d.documents.map((doc) => (
+                  <TableRow key={doc.id} hover>
+                    <TableCell>{doc.title} <Typography component="span" variant="caption" color="text.secondary">V{doc.currentVersion}</Typography></TableCell>
+                    <TableCell align="right">{doc.acknowledged}</TableCell>
+                    <TableCell align="right">{doc.audience}</TableCell>
+                    <TableCell align="right">{doc.rate}%</TableCell>
+                  </TableRow>
+                ))}
+                <TableRow sx={{ '& td': { fontWeight: 700 } }}>
+                  <TableCell>Total</TableCell>
+                  <TableCell align="right">{d.completed}</TableCell>
+                  <TableCell align="right">{d.audienceTotal}</TableCell>
+                  <TableCell align="right">{d.complianceRate}%</TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </Box>
+        )}
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} mt={2}>
+        <Button variant="outlined" color="success" startIcon={<TaskAltIcon />} onClick={() => onView('acknowledged')}>
+          Who acknowledged ({d.completed})
+        </Button>
+        <Button variant="outlined" color="warning" startIcon={<PeopleOutlineIcon />} onClick={() => onView('pending')}>
+          Who still has to ({d.pendingAcknowledgement})
+        </Button>
+      </Stack>
+    </>
+  );
+
+  const pendingList = (d: StatsDetail) => {
+    if (d.pending.length === 0) {
+      return <EmptyState icon={<TaskAltIcon />} title="Everyone has acknowledged" message="Every person asked has acknowledged the current version of every published document." />;
+    }
+    const groups = byPerson(d.pending.filter(hit));
+    return (
+      <>
+        {search}
+        {groups.length === 0 ? noMatch : (
+          <Stack spacing={1}>
+            {groups.map((g) => (
+              <Paper key={g.userId} variant="outlined" sx={{ p: 1.25 }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                  <Typography variant="body2" fontWeight={700}>{g.name}</Typography>
+                  <Chip size="small" color="warning" variant="outlined" label={`${plural(g.items.length, 'document')} pending`} />
+                </Stack>
+                {g.items.map((p) => (
+                  <Stack key={p.regulationId} direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={0.5} sx={{ mt: 0.75 }}>
+                    <Typography variant="body2">{p.title}{p.docNumber ? ` (${p.docNumber})` : ''} · V{p.version}</Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
+                      {p.publishedAt
+                        ? `Published ${bkDate(p.publishedAt)} · ${p.daysPending ? `${plural(p.daysPending, 'day')} pending` : 'published today'}`
+                        : 'Publish date not recorded'}
+                    </Typography>
+                  </Stack>
+                ))}
+              </Paper>
+            ))}
+          </Stack>
+        )}
+      </>
+    );
+  };
+
+  /** The acknowledgement history: who, which document and version, and when (Bangkok time). */
+  const acknowledgedList = (d: StatsDetail) => {
+    if (d.acknowledged.length === 0) {
+      return <EmptyState icon={<PeopleOutlineIcon />} title="No one has acknowledged yet" message="Acknowledgements of each document's current version will appear here with the date and time." />;
+    }
+    const groups = byPerson(d.acknowledged.filter(hit));
+    return (
+      <>
+        {search}
+        {groups.length === 0 ? noMatch : (
+          <Stack spacing={1}>
+            {groups.map((g) => (
+              <Paper key={g.userId} variant="outlined" sx={{ p: 1.25 }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                  <Typography variant="body2" fontWeight={700}>{g.name}</Typography>
+                  <Chip size="small" color="success" variant="outlined" label={`${plural(g.items.length, 'document')} acknowledged`} />
+                </Stack>
+                {g.items.map((p) => (
+                  <Stack key={p.regulationId} direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={0.5} sx={{ mt: 0.75 }}>
+                    <Typography variant="body2">{p.title}{p.docNumber ? ` (${p.docNumber})` : ''} · V{p.version}</Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>{bkDateTime(p.ackedAt)}</Typography>
+                  </Stack>
+                ))}
+              </Paper>
+            ))}
+          </Stack>
+        )}
+      </>
+    );
+  };
+
+  const views: Record<StatsView, (d: StatsDetail) => React.ReactNode> = {
+    documents: documentsList, pending: pendingList, acknowledged: acknowledgedList, rate: rateBreakdown,
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="md" fullWidth scroll="paper">
+      <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
+        <Box>
+          <Typography fontWeight={700}>{heading[view]}</Typography>
+          {data && <Typography variant="caption" color="text.secondary" display="block">{sub[view]}</Typography>}
+        </Box>
+        <Tooltip title="Close"><IconButton size="small" aria-label="Close" onClick={onClose}><CloseIcon /></IconButton></Tooltip>
+      </DialogTitle>
+      <DialogContent dividers>
+        {err && <LoadError compact what="the list behind this figure" error={err} onRetry={load} />}
+        {!data && !err && <LinearProgress />}
+        {data && views[view](data)}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
   );
 }
 
