@@ -10,6 +10,7 @@ import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { CatchCron } from '../common/catch-cron';
 import { businessInstants, dayRangeFilter } from '../common/day-range';
+import { can } from '../common/role-access';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -18,7 +19,21 @@ export const ANN_CATEGORIES = [
   'training', 'event', 'policy', 'maintenance', 'emergency', 'general',
 ] as const;
 export const ANN_PRIORITIES = ['normal', 'important', 'urgent', 'critical'] as const;
-const PRIORITY_COLOR: Record<string, string> = { normal: '#0369A1', important: '#F59E0B', urgent: '#EF4444', critical: '#991B1B' };
+/** May delete any announcement, and edit anyone's. Kept identical to the web copy in NewsFeedPage. */
+export const ANN_MODERATOR_ROLES = ['admin', 'super_admin'] as const;
+
+/** Fields an edit may change. Never status, author, publishedAt or any counter. */
+const EDITABLE_FIELDS = [
+  'title', 'category', 'summary', 'content', 'coverImage', 'attachments', 'linkUrl',
+  'audienceType', 'audienceRoles', 'audienceTeamIds', 'audienceUserIds',
+  'priority', 'requireAck', 'isPinned', 'publishAt', 'expiredAt',
+] as const;
+/** Optional text: an emptied box clears the field rather than storing "". */
+const NULLABLE_TEXT = new Set(['summary', 'content', 'coverImage', 'linkUrl']);
+/** The flags creation lets an announcement author set; an edit keeps the same rule (canAuthor). */
+const AUTHOR_FLAGS = new Set(['priority', 'isPinned', 'requireAck']);
+
+const PRIORITY_COLOR: Record<string, string> ={ normal: '#0369A1', important: '#F59E0B', urgent: '#EF4444', critical: '#991B1B' };
 
 interface AnnDto {
   title: string; category: string; summary?: string; content?: string;
@@ -27,6 +42,46 @@ interface AnnDto {
   audienceRoles?: string[]; audienceTeamIds?: string[]; audienceUserIds?: string[];
   priority?: string; requireAck?: boolean; isPinned?: boolean;
   publishAt?: string; expiredAt?: string;
+}
+
+/** Did an edit really change this field? Dates by instant, lists and JSON by content. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a instanceof Date || b instanceof Date) {
+    const ta = a ? new Date(a as Date).getTime() : null;
+    const tb = b ? new Date(b as Date).getTime() : null;
+    return ta === tb;
+  }
+  if (typeof a === 'object' || typeof b === 'object') return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  return (a ?? null) === (b ?? null);
+}
+
+/**
+ * The audit row for an edit: which fields changed, before and after. Body text is long HTML, so
+ * it is recorded by length; files are recorded as the names added and removed.
+ */
+export function describeEdit(
+  before: Record<string, unknown>, after: Record<string, unknown>, changed: string[], extra: Record<string, unknown> = {},
+) {
+  const show = (k: string, v: unknown) => (k === 'content' ? (v ? `${String(v).length} characters` : null) : v ?? null);
+  const meta: Record<string, unknown> = { changes: changed, ...extra };
+  const b: Record<string, unknown> = {};
+  const n: Record<string, unknown> = {};
+  for (const k of changed) {
+    if (k === 'attachments') continue;
+    b[k] = show(k, before[k]);
+    n[k] = show(k, after[k]);
+  }
+  meta.before = b;
+  meta.after = n;
+  if (changed.includes('attachments')) {
+    const urls = (v: unknown) => (Array.isArray(v) ? v : []) as { url: string; name?: string }[];
+    const was = urls(before.attachments);
+    const now = urls(after.attachments);
+    const label = (f: { url: string; name?: string }) => f.name || f.url;
+    meta.attachmentsAdded = now.filter((f) => !was.some((w) => w.url === f.url)).map(label);
+    meta.attachmentsRemoved = was.filter((w) => !now.some((f) => f.url === w.url)).map(label);
+  }
+  return meta;
 }
 
 @Injectable()
@@ -48,10 +103,27 @@ export class AnnouncementService {
     const role = user.role ?? user.activeRole ?? '';
     return ['admin', 'super_admin', 'manager', 'hr', 'marketing'].includes(role);
   }
-  /** ลบได้เฉพาะ Admin และ IT(super_admin) */
-  private canDelete(user: RequestUser) {
-    const role = user.role ?? user.activeRole ?? '';
-    return ['admin', 'super_admin'].includes(role);
+  /**
+   * Moderators: may delete ANY announcement, and edit any (Admin and IT/super_admin).
+   *
+   * One helper for both, so "who may delete" and "who may edit someone else's" cannot drift apart
+   * (2026-11-30). Either role counts — `can()` — as everywhere else on the server.
+   */
+  canModerate(user: RequestUser) {
+    return can(user, ANN_MODERATOR_ROLES);
+  }
+
+  /**
+   * Who may change an announcement after it exists (owner, 2026-11-30: "the person who made the
+   * announcement needs to be able to edit ... even after we upload the announcement").
+   *
+   * Its AUTHOR, or a moderator. Nobody else — before this, any Manager / HR / Marketing account
+   * could rewrite anybody's announcement, published or not, and the author could not tell.
+   * `authorId` is a User id (it is written from `user.id` in create), so the comparison is like
+   * for like.
+   */
+  canEdit(user: RequestUser, a: { authorId: string }) {
+    return (!!user?.id && a.authorId === user.id) || this.canModerate(user);
   }
   private assertAuthor(user: RequestUser) {
     if (!this.canAuthor(user)) throw new ForbiddenException('You do not have permission to create/edit announcements');
@@ -122,26 +194,70 @@ export class AnnouncementService {
     return a;
   }
 
+  /**
+   * Edit an announcement — draft, scheduled or already published (owner, 2026-11-30).
+   *
+   * Writes the announcement row and nothing else: reads, acknowledgements, likes, comments and
+   * downloads live in their own tables and are not touched, and the "New Announcement" send
+   * (`notifyAudience`) belongs to publish / the schedule sweep only — an edit tells nobody.
+   *
+   * Only fields that really changed are written and audited; a save that changes nothing writes
+   * nothing, so it cannot mark the post "Edited".
+   */
   async update(user: RequestUser, id: string, dto: Partial<AnnDto>) {
-    this.assertAuthor(user);
     const cur = await this.prisma.announcement.findUnique({ where: { id } });
     if (!cur) throw new NotFoundException('Announcement not found');
-    const data: any = {};
-    for (const k of ['title', 'category', 'summary', 'content', 'coverImage', 'linkUrl', 'audienceType', 'priority', 'requireAck', 'isPinned'] as const) {
-      if (dto[k] !== undefined) data[k] = dto[k];
+    if (!this.canEdit(user, cur)) {
+      throw new ForbiddenException('Only the author of this announcement or an administrator can edit it');
     }
-    if (dto.attachments !== undefined) data.attachments = dto.attachments;
-    for (const k of ['audienceRoles', 'audienceTeamIds', 'audienceUserIds'] as const) if (dto[k] !== undefined) data[k] = dto[k];
-    if (dto.publishAt !== undefined) data.publishAt = dto.publishAt ? new Date(dto.publishAt) : null;
-    if (dto.expiredAt !== undefined) data.expiredAt = dto.expiredAt ? new Date(dto.expiredAt) : null;
-    const a = await this.prisma.announcement.update({ where: { id }, data });
-    void this.audit.log(user.id, 'update', 'announcement', id, { changes: Object.keys(data) });
+
+    const data: Record<string, unknown> = {};
+    for (const k of EDITABLE_FIELDS) {
+      const v = (dto as Record<string, unknown>)[k];
+      if (v === undefined) continue;
+      if (NULLABLE_TEXT.has(k)) data[k] = typeof v === 'string' && v.trim() ? v : null;
+      else if (k === 'publishAt' || k === 'expiredAt') data[k] = v ? new Date(v as string) : null;
+      else if (k === 'attachments') {
+        data[k] = (Array.isArray(v) ? v : [])
+          .filter((f: any) => f && typeof f.url === 'string' && f.url)
+          .map((f: any) => ({ url: f.url, ...(f.name ? { name: String(f.name) } : {}), ...(f.size ? { size: f.size } : {}) }));
+      } else data[k] = v;
+    }
+    if ('title' in data) {
+      const t = typeof data.title === 'string' ? data.title.trim() : '';
+      if (!t) throw new BadRequestException('Title is required');
+      data.title = t;
+    }
+    if ('category' in data && !ANN_CATEGORIES.includes(data.category as never)) throw new BadRequestException('Invalid category');
+    if ('priority' in data && !ANN_PRIORITIES.includes(data.priority as never)) throw new BadRequestException('Invalid priority');
+    if (data.publishAt instanceof Date && isNaN(data.publishAt.getTime())) throw new BadRequestException('Invalid publish time');
+    if (data.expiredAt instanceof Date && isNaN(data.expiredAt.getTime())) throw new BadRequestException('Invalid expiry date');
+
+    const changed = Object.keys(data).filter((k) => !sameValue((cur as Record<string, unknown>)[k], data[k]));
+    if (!changed.length) return cur;
+
+    // Same rule as creating one: the priority / pin / must-acknowledge flags are for announcement
+    // authors. An author whose role has since changed can still fix the words, not the flags.
+    const flags = changed.filter((k) => AUTHOR_FLAGS.has(k));
+    if (flags.length && !this.canAuthor(user) && !this.canModerate(user)) {
+      throw new ForbiddenException('You can no longer change the priority, pin or acknowledge settings');
+    }
+
+    const patch: Record<string, unknown> = {};
+    for (const k of changed) patch[k] = data[k];
+    const a = await this.prisma.announcement.update({
+      where: { id }, data: { ...patch, editedAt: new Date(), editedById: user.id } as never,
+    });
+    void this.audit.log(user.id, 'update', 'announcement', id, describeEdit(cur as Record<string, unknown>, patch, changed, {
+      editedBy: cur.authorId === user.id ? 'author' : 'moderator',
+      status: cur.status,
+    }));
     this.realtime.emitChange('announcements', { id });
     return a;
   }
 
   async remove(user: RequestUser, id: string) {
-    if (!this.canDelete(user)) throw new ForbiddenException('Only Admin can delete announcements');
+    if (!this.canModerate(user)) throw new ForbiddenException('Only Admin can delete announcements');
     await this.prisma.announcement.delete({ where: { id } });
     void this.audit.log(user.id, 'delete', 'announcement', id, {});
     this.realtime.emitChange('announcements');
@@ -238,7 +354,8 @@ export class AnnouncementService {
     const [reads, inter, authors] = await Promise.all([
       ids.length ? this.prisma.announcementRead.findMany({ where: { announcementId: { in: ids } }, select: { announcementId: true, userId: true, acknowledgedAt: true } }) : [],
       ids.length ? this.prisma.announcementInteraction.findMany({ where: { announcementId: { in: ids } }, select: { announcementId: true, userId: true, kind: true } }) : [],
-      this.prisma.user.findMany({ where: { id: { in: [...new Set(visible.map((a) => a.authorId))] } }, select: { id: true, name: true } }),
+      // authors, and whoever last edited (an administrator may edit someone else's post)
+      this.prisma.user.findMany({ where: { id: { in: [...new Set(visible.flatMap((a) => [a.authorId, a.editedById].filter(Boolean) as string[]))] } }, select: { id: true, name: true } }),
     ]);
     const authorName = new Map(authors.map((u) => [u.id, u.name]));
 
@@ -249,6 +366,7 @@ export class AnnouncementService {
       return {
         ...a,
         authorName: authorName.get(a.authorId) ?? '',
+        editorName: a.editedById ? authorName.get(a.editedById) ?? '' : '',
         readCount: r.length,
         likeCount: i.filter((x) => x.kind === 'like').length,
         commentCount: i.filter((x) => x.kind === 'comment').length,
@@ -282,9 +400,13 @@ export class AnnouncementService {
     const cu = comments.length ? await this.prisma.user.findMany({ where: { id: { in: [...new Set(comments.map((c) => c.userId))] } }, select: { id: true, name: true } }) : [];
     const cn = new Map(cu.map((u) => [u.id, u.name]));
     const author = await this.prisma.user.findUnique({ where: { id: a.authorId }, select: { name: true } }).catch(() => null);
+    const editor = a.editedById && a.editedById !== a.authorId
+      ? await this.prisma.user.findUnique({ where: { id: a.editedById }, select: { name: true } }).catch(() => null)
+      : null;
     return {
       ...a,
       authorName: author?.name ?? '',
+      editorName: a.editedById ? (a.editedById === a.authorId ? author?.name ?? '' : editor?.name ?? '') : '',
       comments: comments.map((c) => ({ ...c, userName: cn.get(c.userId) ?? '' })),
     };
   }
