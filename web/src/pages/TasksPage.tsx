@@ -57,7 +57,7 @@ interface Task {
   canEdit?: boolean;
   allowedStatuses?: TaskStatus[];
   /** Set when another module runs this task's status: Management (approval flow), a help request, or an approval request. */
-  managedIn?: 'management' | 'help_request' | 'approval_request' | null;
+  managedIn?: 'management' | 'help_request' | 'approval_request' | 'leave_request' | null;
   tag?: string | null;
   reason?: string | null;
   carryCount?: number;
@@ -115,6 +115,8 @@ const managementPath = (id: string) => `/management/tasks/${id}`;
 const helpRequestPath = (id: string) => `/help-requests?id=${id}`;
 /** An approval request, opened in the Approval Center (owner, 2026-11-30). */
 const approvalRequestPath = (id: string) => `/approvals?request=${id}`;
+/** Where a leave request opens (leave-task-link.rules.ts leaveRequestPath). */
+const leaveRequestPath = (id: string) => `/leave?request=${id}`;
 
 
 export default function TasksPage() {
@@ -649,6 +651,12 @@ export default function TasksPage() {
             Open the approval request (only its approver decides)
           </MenuItem>
         )}
+        {/* Done approves and Cancelled rejects the leave - offered above only to a leave approver */}
+        {statusMenu?.task.managedIn === 'leave_request' && statusMenu.task.sourceId && (
+          <MenuItem component={RouterLink} to={leaveRequestPath(statusMenu.task.sourceId)} onClick={() => setStatusMenu(null)}>
+            Open the leave request (a leave approver decides)
+          </MenuItem>
+        )}
       </Menu>
 
       {/* ─── Create dialog ─── */}
@@ -772,7 +780,9 @@ export default function TasksPage() {
                     <>Follows its help request. To cancel or reopen, <Link component={RouterLink} to={helpRequestPath(editTask.helpRequestId)}>open the help request</Link></>
                   ) : editTask.managedIn === 'approval_request' && editTask.sourceId ? (
                     <>Done approves and Cancelled rejects its approval request - its approver only. <Link component={RouterLink} to={approvalRequestPath(editTask.sourceId)}>Open the request</Link></>
-                  ) : nextOf(editTask).length === 0 ? 'This status cannot be changed here.' : undefined
+                  ) : editTask.managedIn === 'leave_request' && editTask.sourceId ? (
+                    <>Done approves and Cancelled rejects its leave request - a leave approver only. <Link component={RouterLink} to={leaveRequestPath(editTask.sourceId)}>Open the leave request</Link></>
+                  ) :nextOf(editTask).length === 0 ? 'This status cannot be changed here.' : undefined
                 }>
                 <MenuItem value={editTask.status}>{statusText(editTask.status)}</MenuItem>
                 {nextOf(editTask).map((s) => <MenuItem key={s} value={s}>{statusActionLabel(editTask.status, s)}</MenuItem>)}

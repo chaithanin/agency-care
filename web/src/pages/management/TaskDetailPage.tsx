@@ -42,7 +42,7 @@ const REPORT_TAGS = ['Interested', 'Not Interested', 'Follow Up', 'Booking Soon'
 const STATUS_TEXT: Record<string, string> = { pending: 'Assigned', in_progress: 'In Progress', waiting: 'Waiting', submitted: 'Pending Approval', done: 'Completed', cancelled: 'Cancelled' };
 
 /** The request's own status, in its own words. */
-const SOURCE_STATUS_TEXT: Record<string, string> = { pending: 'Waiting for decision', approved: 'Approved', rejected: 'Rejected' };
+const SOURCE_STATUS_TEXT: Record<string, string> = { pending: 'Waiting for decision', approved: 'Approved', rejected: 'Rejected', cancelled: 'Withdrawn' };
 const SOURCE_STATUS_COLOR: Record<string, 'warning' | 'success' | 'error'> = { pending: 'warning', approved: 'success', rejected: 'error' };
 
 const REJECT_REASONS = [
@@ -284,6 +284,10 @@ export default function TaskDetailPage() {
                 Rejected{t.source.decider ? ` by ${t.source.decider}` : ''}.{t.source.decisionNote ? ` ${t.source.decisionNote}` : ''}
               </Alert>
             )}
+            {/* a leave its requester withdrew - nothing left to decide */}
+            {t.source.status === 'cancelled' && (
+              <Alert severity="info" sx={{ fontSize: BIG.body }}>Withdrawn by the requester. Nothing to decide.</Alert>
+            )}
           </Stack>
         ) : (
         <Stack spacing={1.5}>
@@ -482,7 +486,9 @@ export default function TaskDetailPage() {
         </DialogTitle>
         <DialogContent dividers>
           <Typography sx={{ fontSize: BIG.body, mb: 2 }}>
-            {t.source?.title} - the requester and everybody tagged will be told, and this task will close.
+            {t.source?.title} - {t.source?.type === 'leave_request'
+              ? 'decided exactly as on the Leave page'
+              : 'the requester and everybody tagged will be told'}, and this task will close.
           </Typography>
           <TextField fullWidth multiline minRows={2} value={decisionNote} onChange={(e) => setDecisionNote(e.target.value)}
             label={deciding === 'reject' ? 'Reason for rejection (required)' : 'Notes (optional)'} sx={{ '& textarea': { fontSize: BIG.body } }} />
