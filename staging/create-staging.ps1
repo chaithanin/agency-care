@@ -154,13 +154,6 @@ $IMG_REPO = "$REGION-docker.pkg.dev/$PROJECT/cloud-run-source-deploy/$SERVICE"
 $TAG = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmss")
 $IMG = "${IMG_REPO}:$TAG"
 
-Step "6/9 build the image $IMG (about 5 minutes)"
-$eap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-gcloud builds submit . --tag $IMG --project $PROJECT --region $REGION
-$code = $LASTEXITCODE; $ErrorActionPreference = $eap
-if ($code -ne 0) { Write-Host "Stopped at: build" -ForegroundColor Red; exit 1 }
-Ok "built"
-
 function Run-Job($name, $command, $argsCsv, $extraEnv) {
   $a = @("run", "jobs", "deploy", $name, "--image", $IMG, "--project", $PROJECT, "--region", $REGION, "--service-account", $SA,
          "--command", $command, "--args", $argsCsv, "--set-cloudsql-instances", $SQL_CONN, "--set-secrets", $SECRETS,
@@ -177,7 +170,26 @@ function Run-Job($name, $command, $argsCsv, $extraEnv) {
   }
 }
 
-Step "7/9 tables: the whole schema, then every change since (safe to run again)"
+# Already up from an earlier run? Then steps 6-8 are done: `db push` on a database the start-up steps
+# have already written to would want to drop their tables (data_fixups, ...), so it is not repeated.
+$URL = (Invoke-Gcloud run services describe $SERVICE --project $PROJECT --region $REGION --format "value(status.url)").out.Trim()
+$alive = $false
+if ($URL -like "https://*") {
+  try { $alive = (Invoke-WebRequest -UseBasicParsing "$URL/api/health" -TimeoutSec 60).StatusCode -eq 200 } catch { $alive = $false }
+}
+if ($alive) {
+  $IMG = (Invoke-Gcloud run services describe $SERVICE --project $PROJECT --region $REGION --format "value(spec.template.spec.containers[0].image)").out.Trim()
+  Step "6-8/9 staging is already up at $URL - build, tables and deploy skipped"
+} else {
+Step "6/9 build the image $IMG (about 5 minutes)"
+$eap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+gcloud builds submit . --tag $IMG --project $PROJECT --region $REGION
+$code = $LASTEXITCODE; $ErrorActionPreference = $eap
+if ($code -ne 0) { Write-Host "Stopped at: build" -ForegroundColor Red; exit 1 }
+Ok "built"
+
+
+Step "7/9 tables: the whole schema, then every change since (first run only)"
 # `prisma db push`, not `migrate deploy`: production grew many tables outside the migrations folder
 # (customer_leads, holding_units, ...), so the migrations alone leave an empty database short and the
 # start-up steps fail on the missing tables. schema.prisma is the full picture. This job only ever
@@ -199,6 +211,7 @@ if ($code -ne 0) { Write-Host "Stopped at: deploy" -ForegroundColor Red; exit 1 
 $URL = (Invoke-Gcloud run services describe $SERVICE --project $PROJECT --region $REGION --format "value(status.url)").out.Trim()
 Must (Invoke-Gcloud run services update $SERVICE --project $PROJECT --region $REGION --update-env-vars "APP_URL=$URL") "APP_URL"
 Ok "up at $URL"
+}
 
 Step "9/9 one super admin"
 # Already done on an earlier run? The job refuses a database that has users, so ask first.
