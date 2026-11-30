@@ -7,6 +7,7 @@ import { ServeStaticModule } from '@nestjs/serve-static';
 import { join } from 'path';
 import { IMMUTABLE_CACHE_CONTROL, isImmutableAsset } from './common/immutable-assets';
 import { AppController } from './app.controller';
+import { CspReportController } from './common/csp-report.controller';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuditModule } from './audit/audit.module';
 import { RealtimeModule } from './realtime/realtime.module';
@@ -264,7 +265,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     TagModule,
     ChatModule,
   ],
-  controllers: [AppController],
+  controllers: [AppController, CspReportController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

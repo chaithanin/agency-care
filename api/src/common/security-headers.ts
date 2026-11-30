@@ -12,9 +12,13 @@
  *                            over https (Cloud Run terminates TLS and forwards the scheme), so a
  *                            developer on http://localhost is unaffected
  *
- * A Content-Security-Policy is deliberately NOT set here: it is the one that breaks maps, fonts and
- * images when written blind, so it needs its own pass with the app in front of us.
+ * A Content-Security-Policy is deliberately NOT enforced: it is the one that breaks maps, fonts and
+ * images when written blind. Since 2026-11-30 it is sent REPORT-ONLY (common/csp-report.ts): the
+ * browser blocks nothing and reports what it would have blocked, so the policy can be fitted to
+ * what the app really loads before anyone decides to enforce it.
  */
+
+import { CSP_REPORT_ONLY } from './csp-report';
 
 interface Req { secure?: boolean; headers: Record<string, string | string[] | undefined> }
 interface Res { set(name: string, value: string): unknown }
@@ -32,6 +36,7 @@ export function securityHeaders(req: Req, res: Res, next: () => void): void {
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('X-Frame-Options', 'SAMEORIGIN');
   res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.set('Content-Security-Policy-Report-Only', CSP_REPORT_ONLY);
   if (isHttps(req)) res.set('Strict-Transport-Security', HSTS_VALUE);
   next();
 }
