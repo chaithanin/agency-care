@@ -110,7 +110,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
   <p class="section-sub">Everything from a new lead to a closed deal, and the money that follows it.</p>
   <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
 <tr><td><b>Lead Registration</b><br><code>/customers</code></td><td>Register and maintain customer leads. A GPS reference point is required.</td><td>—</td></tr>
-<tr><td><b>Leads</b><br><code>/deals</code></td><td>The deal pipeline as a Kanban board, one column per stage.</td><td>—</td></tr>
+<tr><td><b>Leads</b><br><code>/deals</code></td><td>The deal pipeline of the Sales team as a Kanban board, one column per stage. Online deals are on their own board, Online Sale › Online Pipeline.</td><td>—</td></tr>
 <tr><td><b>Booking</b><br><code>/bookings</code></td><td>One page, three tabs. <b>Bookings</b>: bookings grouped by deal stage; arriving from the Price List with a unit chosen pre-fills the unit and its price. <b>Holding</b> (/bookings/holding): units held for a customer, what was paid and how long is left. <b>Sold Deals</b> (/bookings/sold): deals that have closed, checked against Mango. The old addresses /holdings and /closed-deals open the matching tab.</td><td>—</td></tr>
 </tbody></table>
 </div></section>
@@ -194,13 +194,12 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
 <tr><td><b>Seller Insights</b><br><code>/seller-performance</code></td><td>Per-seller performance, including how their deals are distributed across stages.</td><td>—</td></tr>
 <tr><td><b>Evaluation</b><br><code>/evaluations</code></td><td>Employee evaluations, searchable and filterable by employee.</td><td>—</td></tr>
 <tr><td><b>AI Center</b><br><code>/ai-center</code></td><td>Five tabs: AI Center, Performance Insight, Risk, Forecast and Health.</td><td>—</td></tr>
-<tr><td><b>Employees</b><br><code>/employees</code></td><td>Staff profiles and their logins. Each employee has a Position, a team, the agencies they manage, and their messaging IDs for LINE, Telegram, WhatsApp and WeChat Work. Agencies released when somebody is disabled can be restored here, or returned to the pool.</td><td>—</td></tr>
+<tr><td><b>Employees</b><br><code>/employees</code></td><td>Staff and their logins in one place. One Edit covers the profile (name, phone, LINE, photo, code), the work (department, position, team, zone, reports-to) and, for managers and administrators, the login (email, system role, extra roles, active, reset password, view as user). The position chosen here also sets what the person can do, such as Online Sale or Closer. Agencies released when somebody is disabled can be restored here, or returned to the pool.</td><td>—</td></tr>
 <tr><td><b>Staff Calendar</b><br><code>/staff-calendar</code></td><td>Schedule entries for staff.</td><td>—</td></tr>
 <tr><td><b>Teams</b><br><code>/team</code></td><td>Teams overview - per team and per member: sellers, agencies, agency visits, visited us, tasks pending and done, units sold and holding, and the planned visit count.</td><td>—</td></tr>
 <tr><td><b>Departments</b><br><code>/people/master?tab=departments</code></td><td>Department is where someone belongs, Position is their job title, and System Role is what they may do in the app.</td><td>—</td></tr>
 <tr><td><b>Positions</b><br><code>/people/master?tab=positions</code></td><td>A tab of the same People master-data page.</td><td>—</td></tr>
 <tr><td><b>Zones</b><br><code>/people/master?tab=zones</code></td><td>A tab of the same People master-data page.</td><td>—</td></tr>
-<tr><td><b>User Permissions</b><br><code>/users</code></td><td>Accounts and their roles, including restricting a seller so their dashboard, reports and data show only a named scope.</td><td>Administrator only · Admin only</td></tr>
 <tr><td><b>Roles</b><br><code>/people/roles</code></td><td>Moving people onto the System Roles set. It shows who is still on the old roles beside their Department and Position, and moves them over.</td><td>Administrator only · Admin only</td></tr>
 <tr><td><b>Conversations</b><br><code>/conversations</code></td><td>Customer conversations synced from respond.io, read-only.</td><td>—</td></tr>
 <tr><td><b>Notification Center</b><br><code>/notification-center</code></td><td>What was sent, and what will be. The log covers In-App, Push, LINE, Email and SMS and can be filtered by type, status or date; alongside it are the <b>Notification Templates</b> and the <b>Escalation Notification Schedule</b> (Time, Notify To, Condition).</td><td>—</td></tr>
@@ -223,7 +222,6 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
   <p class="section-sub">Administrator only. Listed so a refusal is never a mystery.</p>
   <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
 <tr><td><b>Commission</b><br><code>/commissions</code></td><td>Commission per deal and per recipient, with the basis it was calculated on and its status.</td><td>Administrator only · Admin only</td></tr>
-<tr><td><b>User Permissions</b><br><code>/users</code></td><td>Accounts and their roles, including restricting a seller so their dashboard, reports and data show only a named scope.</td><td>Administrator only · Admin only</td></tr>
 <tr><td><b>Roles</b><br><code>/people/roles</code></td><td>Moving people onto the System Roles set. It shows who is still on the old roles beside their Department and Position, and moves them over.</td><td>Administrator only · Admin only</td></tr>
 <tr><td><b>LINE Rich Menu</b><br><code>/line-rich-menu</code></td><td>The menu under the chat in the LINE Official Account. Each group sees its own menu, and people switch automatically.</td><td>Administrator only · Admin only</td></tr>
 <tr><td><b>Audit</b><br><code>/audit</code></td><td>What people did: logins, edits and approvals, filterable by action, entity and date.</td><td>Administrator only · Admin only</td></tr>
@@ -232,7 +230,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
 </div></section>
 
 <footer><div class="wrap">
-  Agency Care — Book 3 — Closer · 41 screens · generated from the application menu on 2026-11-27.
+  Agency Care — Book 3 — Closer · 41 screens · generated from the application menu on 2026-11-30.
 </div></footer>
 </body>
 </html>

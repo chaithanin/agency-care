@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { parsePipeline, pipelineWhere } from './pipeline.rules';
 import { photoUrls } from '../home/feed.rules';
 import {
   MERGED_STAGE, RS_TO_STAGE, bucketForStage, isSubStatus, needsSubStatus, normaliseStageFilter,
@@ -1206,6 +1207,8 @@ export class DealsService {
     q?: string; label?: string; labels?: string; nextAction?: string;
     probability?: string; stages?: string; dateField?: string; dateFrom?: string; dateTo?: string;
     missing?: string;
+    /** sales | online | all (default) - see pipeline.rules.ts */
+    pipeline?: string;
   }) {
     const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
 
@@ -1291,6 +1294,13 @@ export class DealsService {
     // ตัดข้อมูลเก่าออกตามวันเริ่มต้นที่ตั้งไว้ (ใช้ AND กันชนกับตัวกรองวันที่ของผู้ใช้)
     const startFloor = await this.startDateWhere();
     if (startFloor) (where.AND = where.AND ?? []).push(startFloor);
+    // Sales or Online pipeline (owner, 2026-11-30). In the query, before the cap, so each board's
+    // totals are its own.
+    const pipeline = parsePipeline(f.pipeline);
+    if (pipeline !== 'all') {
+      const onlineLeadIds = (await this.prisma.customerLead.findMany({ where: { leadType: 'online' }, select: { id: true } })).map((l) => l.id);
+      (where.AND = where.AND ?? []).push(pipelineWhere(pipeline, onlineLeadIds));
+    }
     // Capped, and it says so: the totals below are summed from these rows, so a silent cut
     // would understate the pipeline on screen with nothing to hint at it.
     const read = applyCap(
@@ -1475,6 +1485,7 @@ export class DealsService {
     const boardSplit = splitValues(kept);
 
     return {
+      pipeline,
       columns,
       orphans,
       // `truncated` means there is at least one more deal than these rows — never a count of how
