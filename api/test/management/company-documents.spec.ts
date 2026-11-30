@@ -84,7 +84,7 @@ describe('who may write (common/mgmt-records-access.ts)', () => {
 
 describe('the input', () => {
   it('the five categories the owner named, in order', () => {
-    expect(DOCUMENT_CATEGORIES.map((c) => c.label)).toEqual(['Training', 'SOP', 'Target', 'Meeting minutes', 'Others']);
+    expect(DOCUMENT_CATEGORIES.map((c) => c.label)).toEqual(['Training', 'SOP', 'Target', 'Meeting minutes', 'Job description', 'Promotion', 'Others']);
   });
 
   it('needs a title and a known category', () => {

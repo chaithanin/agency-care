@@ -90,6 +90,8 @@ export const DOCUMENT_CATEGORIES: { key: string; label: string; color: string }[
   { key: 'sop',             label: 'SOP',             color: '#7C3AED' },
   { key: 'target',          label: 'Target',          color: '#EA580C' },
   { key: 'meeting_minutes', label: 'Meeting minutes', color: '#16A34A' },
+  { key: 'job_description', label: 'Job description', color: '#0891B2' },
+  { key: 'promotion',       label: 'Promotion',       color: '#DB2777' },
   { key: 'others',          label: 'Others',          color: '#6B7280' },
 ];
 export const categoryLabel = (key: string) => DOCUMENT_CATEGORIES.find((c) => c.key === key)?.label ?? key;

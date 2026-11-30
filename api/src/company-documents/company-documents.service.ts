@@ -21,6 +21,9 @@ export const DOCUMENT_CATEGORIES = [
   { key: 'sop', label: 'SOP' },
   { key: 'target', label: 'Target' },
   { key: 'meeting_minutes', label: 'Meeting minutes' },
+  // owner, 2026-11-30: two more shelves
+  { key: 'job_description', label: 'Job description' },
+  { key: 'promotion', label: 'Promotion' },
   { key: 'others', label: 'Others' },
 ] as const;
 export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number]['key'];

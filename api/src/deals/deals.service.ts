@@ -1297,8 +1297,19 @@ export class DealsService {
     // Sales or Online pipeline (owner, 2026-11-30). In the query, before the cap, so each board's
     // totals are its own.
     const pipeline = parsePipeline(f.pipeline);
+    let elsewhere: { pipeline: 'sales' | 'online'; count: number } | undefined;
     if (pipeline !== 'all') {
       const onlineLeadIds = (await this.prisma.customerLead.findMany({ where: { leadType: 'online' }, select: { id: true } })).map((l) => l.id);
+      // A search that finds nothing here may have found it on the other board (owner, 2026-11-30:
+      // "search is not working" - the one deal matching the word was an online lead, so after the
+      // split it sat on the Online Pipeline). Count the same search there, with every other filter
+      // and the viewer's own visibility, so the page can say where it is. Skipped under `missing`,
+      // the one filter applied after the query, where a count would overstate.
+      if (f.q?.trim() && !f.missing) {
+        const other = pipeline === 'sales' ? 'online' : 'sales';
+        const count = await this.prisma.booking.count({ where: { AND: [{ ...where, AND: [...(where.AND ?? [])] }, pipelineWhere(other, onlineLeadIds)!] } });
+        elsewhere = { pipeline: other, count };
+      }
       (where.AND = where.AND ?? []).push(pipelineWhere(pipeline, onlineLeadIds));
     }
     // Capped, and it says so: the totals below are summed from these rows, so a silent cut
@@ -1488,6 +1499,7 @@ export class DealsService {
       pipeline,
       columns,
       orphans,
+      ...(elsewhere ? { elsewhere } : {}),
       // `truncated` means there is at least one more deal than these rows — never a count of how
       // many more. A figure presented as a total when it is not is the thing this guards against.
       truncated: read.truncated,
