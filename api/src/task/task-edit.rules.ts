@@ -51,6 +51,8 @@
  *   Purchase request (source purchase_request)  -> the same as an approval request: Done approves
  *     the PR, Cancelled rejects it, through PrService.changeStatus - an approver who did not raise it
  *     (pr/pr-task-link.rules.ts).
+ *   Expense claim (source expense_claim)  -> the same, through ExpensesService.decide(), for whoever
+ *     the expense rule lets decide that claim.
  *   A workflow step  -> not reopened: finishing a step spawns the next one, so reopening and
  *     finishing it again would spawn that next step twice.
  */
@@ -59,6 +61,7 @@ import { TASK_CATEGORIES } from '../management/management.service';
 import { HELP_TASK_TAG } from '../help-request/help-task-link.rules';
 import { APPROVAL_TASK_SOURCE, APPROVAL_TASK_TAG } from '../approvals/approval-task-link.rules';
 import { PR_TASK_SOURCE, PR_TASK_TAG } from '../pr/pr-task-link.rules';
+import { EXPENSE_TASK_SOURCE, EXPENSE_TASK_TAG } from '../expenses/expense-task-link.rules';
 
 export type TaskStatusName = 'pending' | 'in_progress' | 'waiting' | 'submitted' | 'done' | 'overdue' | 'cancelled';
 
@@ -83,11 +86,13 @@ export interface EditableTask {
 export interface TaskActor { userId: string; employeeId: string | null; teamId: string | null }
 
 /** Which module owns this task's status, or null when the Tasks page does. */
-export function managedIn(task: Pick<EditableTask, 'tag' | 'helpRequestId' | 'sourceType'>): 'management' | 'help_request' | 'approval_request' | 'purchase_request' | null {
+export function managedIn(task: Pick<EditableTask, 'tag' | 'helpRequestId' | 'sourceType'>): 'management' | 'help_request' | 'approval_request' | 'purchase_request' | 'expense_claim' | null {
   if (task.tag && MANAGEMENT_FLOW_TAGS.includes(task.tag)) return 'management';
   if (task.tag === HELP_TASK_TAG || task.helpRequestId) return 'help_request';
   if (task.sourceType === APPROVAL_TASK_SOURCE || task.tag === APPROVAL_TASK_TAG) return 'approval_request';
   if (task.sourceType === PR_TASK_SOURCE || task.tag === PR_TASK_TAG) return 'purchase_request';
+  // an expense claim's task: closing it decides the claim, like an approval request (expenses/expense-task-link.rules.ts)
+  if (task.sourceType === EXPENSE_TASK_SOURCE || task.tag === EXPENSE_TASK_TAG) return 'expense_claim';
   return null;
 }
 
@@ -122,7 +127,7 @@ export function allowedStatuses(task: EditableTask, opts: { mayDecide?: boolean 
   const owner = managedIn(task);
   if (owner === 'management') return [];
   let next = BASE[task.status] ?? [];
-  if (owner === 'approval_request' || owner === 'purchase_request') {
+  if (owner === 'approval_request' || owner === 'purchase_request' || owner === 'expense_claim') {
     // decided (done / cancelled): stays as the decision left it; open: start it, or decide it
     if (task.status === 'done' || task.status === 'cancelled') return [];
     next = next.filter((s) => s === 'in_progress' || ((s === 'done' || s === 'cancelled') && opts.mayDecide));
@@ -150,6 +155,7 @@ export function statusChangeRefusal(task: EditableTask, to: string, reason?: str
     if (owner === 'help_request') return 'Cancel or reopen this on its help request; the task follows the request.';
     if (owner === 'approval_request') return 'This approval request was already decided; its task follows the decision.';
     if (owner === 'purchase_request') return 'This purchase request was already decided; its task follows the PR.';
+    if (owner === 'expense_claim') return 'This expense claim was already decided; its task follows the decision.';
     if (task.workflowInstanceId) return 'A finished workflow step cannot be reopened; the next step has already started.';
     return `A ${task.status.replace(/_/g, ' ')} task cannot be moved to ${to.replace(/_/g, ' ')}.`;
   }
@@ -171,7 +177,7 @@ export function fieldRefusal(
     return 'Only Management can change the due date or the people on a Management task.';
   }
   if (change.tag !== undefined && (change.tag ?? '') !== (task.tag ?? '')) {
-    const flowTags = [...MANAGEMENT_FLOW_TAGS, HELP_TASK_TAG, APPROVAL_TASK_TAG, PR_TASK_TAG];
+    const flowTags = [...MANAGEMENT_FLOW_TAGS, HELP_TASK_TAG, APPROVAL_TASK_TAG, PR_TASK_TAG, EXPENSE_TASK_TAG];
     if (flowTags.includes(task.tag ?? '') || flowTags.includes(change.tag ?? '')) {
       return 'The type of a Management, help-request or approval task cannot be changed here.';
     }
