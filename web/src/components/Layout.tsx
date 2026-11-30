@@ -707,6 +707,20 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh', flexDirection: 'column' }}>
+      {/* Skip link (2026-11-30): the first thing Tab reaches, hidden until it has focus. Without it a
+          keyboard or screen-reader user tabs through the whole menu on every page to reach the content. */}
+      <Box
+        component="a"
+        href="#main-content"
+        onClick={(e: { preventDefault(): void }) => { e.preventDefault(); document.getElementById('main-content')?.focus(); }}
+        sx={{
+          position: 'absolute', left: 8, top: -64, zIndex: 3000, px: 2, py: 1, borderRadius: 1,
+          bgcolor: 'background.paper', color: 'text.primary', boxShadow: 3, fontWeight: 600, textDecoration: 'none',
+          '&:focus': { top: 8 },
+        }}
+      >
+        Skip to main content
+      </Box>
       {/* Impersonation banner */}
       {user?.isImpersonated && (
         <Box sx={{
@@ -947,7 +961,8 @@ export default function Layout({ children }: { children: ReactNode }) {
               2026-10-27). Mounted once here rather than on 105 pages — see topScroll.ts. It renders
               nothing; if no table overflows, nothing changes anywhere. */}
           <TopScrollbars />
-          <Box sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1 }}><PushBanner /><ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary></Box>
+          {/* The page itself is the `main` landmark (2026-11-30); the skip link above focuses it. */}
+          <Box component="main" id="main-content" tabIndex={-1} sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1, outline: 'none' }}><PushBanner /><ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary></Box>
         </Box>
       </Box>
 

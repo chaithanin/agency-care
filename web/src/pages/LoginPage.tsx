@@ -34,7 +34,7 @@ export default function LoginPage() {
   };
 
   return (
-    <Box sx={{ display: 'grid', placeItems: 'center', minHeight: '100vh', p: 2 }}>
+    <Box component="main" sx={{ display: 'grid', placeItems: 'center', minHeight: '100vh', p: 2 }}>
       <Paper sx={{ p: 4, width: '100%', maxWidth: 380 }} elevation={3}>
         <Box sx={{ textAlign: 'right', mb: 1 }}>
           <Button size="small" onClick={() => setLang(lang === 'th' ? 'en' : 'th')}>
