@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { TASK_TEXT } from './task-texts';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
@@ -21,6 +21,10 @@ import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/n
 import { CatchCron } from '../common/catch-cron';
 import { bangkokToday } from '../common/day-range';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
+import { isAboveSales } from '../common/role-access';
+import {
+  TaskActor, allowedStatuses, canChangeTask, fieldRefusal, managedIn, statusChangeRefusal,
+} from './task-edit.rules';
 
 /**
  * May this person see this task? The list's rule (`list`), for one task. Management is decided by
@@ -238,14 +242,21 @@ export class TaskService {
       if (params.to) (where.dueDate as Prisma.DateTimeFilter).lte = new Date(params.to);
     }
 
-    return this.prisma.task.findMany({
+    const rows = await this.prisma.task.findMany({
       where,
       orderBy: [{ dueDate: 'asc' }, { priority: 'asc' }, { createdAt: 'desc' }],
       include: {
-        assignedTo: { select: { id: true, name: true, code: true } },
+        assignedTo: { select: { id: true, name: true, code: true, teamId: true } },
         agency: { select: { id: true, name: true } },
         visitPlan: { select: { id: true, planDate: true } },
       },
+    });
+    // Each row says what this person may do with it, by the same rule PATCH /tasks/:id enforces
+    // (task-edit.rules.ts), so the page offers only what the server will accept.
+    const me = await this.actor(user);
+    return rows.map((t) => {
+      const canEdit = canChangeTask(user, me, t);
+      return { ...t, canEdit, allowedStatuses: canEdit ? allowedStatuses(t) : [], managedIn: managedIn(t) };
     });
   }
 
@@ -272,34 +283,69 @@ export class TaskService {
     return task;
   }
 
+  /** The caller's user id, employee id and team, for the edit rule. An account with no employee record is fine. */
+  private async actor(user: RequestUser): Promise<TaskActor> {
+    const emp = await this.prisma.employee
+      .findFirst({ where: { userId: user.id }, select: { id: true, teamId: true } })
+      .catch(() => null);
+    return { userId: user.id, employeeId: emp?.id ?? null, teamId: emp?.teamId ?? null };
+  }
+
+  /**
+   * Edit a task or move its status (PATCH /tasks/:id). Who may, and to which status, is decided in
+   * task-edit.rules.ts (owner, 2026-11-30). Before that, the only check was "a salesperson must be on
+   * it": every other role could rewrite any task in the company, and any status could be written over
+   * any other - including "done" over a Management task still waiting for its approval.
+   */
   async update(user: RequestUser, id: string, dto: UpdateTaskDto) {
-    const task = await this.prisma.task.findUnique({ where: { id } });
+    const task = await this.prisma.task.findUnique({
+      where: { id },
+      include: { assignedTo: { select: { teamId: true } } },
+    });
     if (!task) throw new NotFoundException('Task not found');
-    if (user.activeRole === 'sales') {
-      const emp = await this.callerEmployee(user.id);
-      if (task.assignedToId !== emp.id && !(task.assigneeIds ?? []).includes(emp.id)) throw new ForbiddenException('This is not your task');
+    if (!canChangeTask(user, await this.actor(user), task)) {
+      throw new ForbiddenException('You can change a task only if you are on it, created it, or manage it');
     }
+    // The same status again is not a change: the calendar's quick edit sends the status on every
+    // save, and re-sending "done" used to re-run everything that finishing a task sets off.
+    const nextStatus = dto.status !== undefined && dto.status !== task.status ? dto.status : undefined;
+    if (nextStatus) {
+      const why = statusChangeRefusal(task, nextStatus, dto.reason);
+      if (why) throw new BadRequestException(why);
+    }
+    const mayReassign = isAboveSales(user);
+    const fieldWhy = fieldRefusal(user, task, {
+      dueDate: dto.dueDate !== undefined && dueDateChanged(task.dueDate, dto.dueDate),
+      people: mayReassign && ((dto.assignedToId !== undefined && dto.assignedToId !== task.assignedToId) || dto.assigneeIds !== undefined),
+      tag: dto.tag,
+    });
+    if (fieldWhy) throw new ForbiddenException(fieldWhy);
+
     const data: Prisma.TaskUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title;
     if (dto.description !== undefined) data.description = dto.description;
     if (dto.dueDate !== undefined) data.dueDate = new Date(dto.dueDate);
     if (dto.priority !== undefined) data.priority = dto.priority;
-    if (dto.status !== undefined) {
-      data.status = dto.status;
-      if (dto.status === 'done') data.doneAt = new Date();
+    if (nextStatus) {
+      data.status = nextStatus;
+      if (nextStatus === 'done') data.doneAt = new Date();
+      else if (task.status === 'done') data.doneAt = null; // reopened
+      if (nextStatus === 'in_progress' && !task.startedAt) data.startedAt = new Date();
+      // reopening a cancelled task drops the reason it was cancelled for
+      if (task.status === 'cancelled') data.reason = null;
     }
-    if (dto.assignedToId !== undefined && user.activeRole !== 'sales') data.assignedTo = { connect: { id: dto.assignedToId } };
-    if (dto.assigneeIds !== undefined && user.activeRole !== 'sales') {
+    if (dto.assignedToId !== undefined && mayReassign) data.assignedTo = { connect: { id: dto.assignedToId } };
+    if (dto.assigneeIds !== undefined && mayReassign) {
       // เจ้าของหลักต้องอยู่ในรายชื่อผู้รับผิดชอบเสมอ ไม่งั้นเขาจะมองไม่เห็นงานตัวเอง
       const owner = dto.assignedToId ?? task.assignedToId;
       data.assigneeIds = [...new Set([owner, ...dto.assigneeIds])];
     }
     if (dto.tag !== undefined) data.tag = dto.tag;
-    if (dto.reason !== undefined) data.reason = dto.reason;
+    if (dto.reason !== undefined) data.reason = dto.reason.trim();
     if (dto.customerName !== undefined) data.customerName = dto.customerName;
     const updated = await this.prisma.task.update({ where: { id }, data });
     // A task opened for a help request moves its request (help-request/help-task-link.rules.ts).
-    if (dto.status !== undefined) {
+    if (nextStatus) {
       await this.helpLink?.onTaskStatus(updated, user).catch((e) => this.logger.warn(`help request sync: ${(e as Error).message}`));
     }
     // whoever was just added to the task gets the same "assigned to you" notification
@@ -321,18 +367,18 @@ export class TaskService {
     if (dto.description !== undefined) changes.description = dto.description;
     if (dto.dueDate !== undefined) changes.dueDate = new Date(dto.dueDate).toISOString().slice(0, 10);
     if (dto.priority !== undefined) changes.priority = dto.priority;
-    if (dto.status !== undefined) changes.status = dto.status;
-    if (dto.assignedToId !== undefined && user.activeRole !== 'sales') changes.assignedTo = dto.assignedToId;
+    if (nextStatus) changes.status = nextStatus;
+    if (dto.assignedToId !== undefined && mayReassign) changes.assignedTo = dto.assignedToId;
     if (dto.tag !== undefined) changes.tag = dto.tag;
     if (dto.reason !== undefined) changes.reason = dto.reason;
     if (dto.customerName !== undefined) changes.customerName = dto.customerName;
-    await this.audit.log(user.id, 'update', 'task', id, { changes, before: { title: task.title } });
+    await this.audit.log(user.id, 'update', 'task', id, { changes, before: { title: task.title, ...(nextStatus ? { status: task.status } : {}) } });
     // Phase 4.2: trigger auto follow-up when customer/holding task completed
-    if (dto.status === 'done' && task.agencyId && ['customer', 'holding', 'agency_brings_client'].includes(task.tag ?? '')) {
+    if (nextStatus === 'done' && task.agencyId && ['customer', 'holding', 'agency_brings_client'].includes(task.tag ?? '')) {
       this.autoFollowUpOnCustomerHolding(id, task.agencyId, task.assignedToId).catch(() => {});
     }
     // Workflow auto-chain: completing a workflow step spawns the next step's task
-    if (dto.status === 'done' && task.workflowInstanceId != null && task.workflowStep != null) {
+    if (nextStatus === 'done' && task.workflowInstanceId != null && task.workflowStep != null) {
       this.workflow.advanceOnTaskDone(task.workflowInstanceId, task.workflowStep).catch(() => {});
     }
     return updated;
