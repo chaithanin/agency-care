@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { businessDay, businessInstants, dayRangeFilter } from '../common/day-range';
 import { SELLING_POSITIONS } from '../common/positions';
+import { addToSplit, emptySplit, type SellerActivitySplit } from './seller-activity-split';
 
 // Outcomes where the rep went/attempted but the visit did NOT succeed (kept out of "Visited Successfully").
 const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancelled_by_agency', 'cannot_contact'];
@@ -175,7 +176,7 @@ export class DashboardService {
       this.prisma.agency.count({ where: { status: 'active' } }), // Total Active Agencies (global, status='active')
       this.prisma.agencyAssignment.groupBy({ by: ['employeeId'], where: { isActive: true, ...(filtered ? { employeeId: scopeEmp } : {}) }, _count: { _all: true } }),
       this.prisma.agencyAssignment.findMany({ where: { isActive: true, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { agencyId: true } }), // Total Assigned Agencies (distinct, scoped)
-      this.prisma.visitPlan.findMany({ where: { planDate: planned, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true, workflowTemplate: true, status: true, report: { select: { id: true } } } }), // Seller table (range-driven Visit/Calls)
+      this.prisma.visitPlan.findMany({ where: { planDate: planned, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true, workflowTemplate: true, actionType: true, communicationType: true, status: true, report: { select: { id: true } } } }), // Seller table (range-driven, split by kind)
       this.prisma.employeeHoliday.findMany({ where: { date: dayKey }, select: { employeeId: true } }),
       this.prisma.leaveRequest.findMany({ where: { status: 'approved', startDate: { lte: dayKey }, endDate: { gte: dayKey } }, select: { employeeId: true, leaveType: true } }),
       this.prisma.appointment.findMany({
@@ -239,14 +240,21 @@ export class DashboardService {
     }
     const weekPlan = { planned: agg.planned, visitedSuccessfully: agg.visitedSuccessfully, unableToComplete: agg.unableToComplete, completionPct: agg.planned ? Math.round((agg.completed / agg.planned) * 100) : 0 };
 
-    // Seller table (box 6) — Visit / Calls are x/y for the selected range:
+    // Seller table (box 6) — x/y for the selected range:
     // x = plans done AND report completed · y = total planned of that type, excl. cancelled/rescheduled.
+    // `split` is what the table shows (owner, 2026-11-30): We Visit Them / Visit Us / Call / Text /
+    // Bring Customer, plus the unmarked Call / Text and event/other plans that have no column — see
+    // seller-activity-split.ts. visitX/visitY/callX/callY are the old two-column figures, left in the
+    // response unchanged for any other reader; the five columns + the two extras add up to them.
     const asgMap = new Map(assignments.map((g) => [g.employeeId, g._count._all]));
     type SX = { visitX: number; visitY: number; callX: number; callY: number };
     const sx = new Map<string, SX>();
+    const splits = new Map<string, SellerActivitySplit>();
     const EXCL = ['cancelled', 'rescheduled', 'postponed'];
     for (const p of rangePlans) {
       if (!sx.has(p.employeeId)) sx.set(p.employeeId, { visitX: 0, visitY: 0, callX: 0, callY: 0 });
+      if (!splits.has(p.employeeId)) splits.set(p.employeeId, emptySplit());
+      addToSplit(splits.get(p.employeeId)!, p);
       const s = sx.get(p.employeeId)!;
       if (EXCL.includes(p.status)) continue;
       const isCall = p.workflowTemplate === 'call_appointment';
@@ -263,6 +271,7 @@ export class DashboardService {
         id: e.id, name: e.name, code: e.code, position: e.position,
         agencies: asgMap.get(e.id) ?? 0,
         visitX: s.visitX, visitY: s.visitY, callX: s.callX, callY: s.callY,
+        split: splits.get(e.id) ?? emptySplit(),
         status: offSet.get(e.id) ? 'off' : 'working',
         offReason: offSet.get(e.id) ?? null,
       };
