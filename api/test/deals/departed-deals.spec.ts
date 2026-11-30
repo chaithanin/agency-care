@@ -168,10 +168,13 @@ describe('what activating a deal really changes', () => {
   const page = fs.readFileSync(
     path.join(SRC, '..', '..', 'web', 'src', 'pages', 'HiddenDealsPage.tsx'), 'utf8');
 
-  it('writes the same shape the legacy module already uses, so there are not two', () => {
+  it('is the one place that activates old data - the legacy module copy was removed (2026-11-30)', () => {
+    // This used to check both wrote the same shape, so there were not two rules for one thing. The
+    // legacy route (POST /legacy/customers/:id/activate) had no screen and was removed with the
+    // other uncalled routes, which leaves this service as the only writer.
     for (const field of ['dataScope', 'activatedAt', 'activatedByUserId', 'reportEligible']) {
-      expect(legacy).toContain(field);
       expect(service).toContain(field);
+      expect(legacy).not.toContain(field);
     }
     expect(service).toContain("dataScope: 'operational'");
   });

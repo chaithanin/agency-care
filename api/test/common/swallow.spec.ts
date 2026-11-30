@@ -100,7 +100,6 @@ describe('the figures that now warn', () => {
     [['notification', 'smart-notification.service.ts'], 'LINE health: agencies'],
     [['respondio', 'respondio.service.ts'], 'respond.io status: contacts'],
     [['visit', 'visit-workflow.service.ts'], 'workflow KPI: help requests'],
-    [['legacy', 'legacy.service.ts'], 'legacy backfill: marking'],
   ];
 
   for (const [parts, label] of sites) {
@@ -111,9 +110,10 @@ describe('the figures that now warn', () => {
     });
   }
 
-  it('the legacy backfill no longer reads a failed UPDATE as "nothing needed marking"', () => {
-    // The count is the number of rows tagged. Zero from a failure looked like a clean no-op.
-    expect(SRC('legacy', 'legacy.service.ts')).toContain('legacy backfill: marking ${table}');
+  it('the legacy backfill is gone (2026-11-30) - it was a one-time tool no screen called', () => {
+    // It used to be pinned here for reporting a failed UPDATE by name. The route and the method were
+    // removed with the other uncalled routes; this keeps the pin from silently guarding nothing.
+    expect(SRC('legacy', 'legacy.service.ts')).not.toContain('async backfill(');
   });
 });
 

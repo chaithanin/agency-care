@@ -128,13 +128,6 @@ export class BookingWebhookController {
     return this.service.listAttention(limit ? Number(limit) : undefined);
   }
 
-  /** ประมวลผลซ้ำ event เดียว (เช่น หลังแก้รหัส/ชื่อเอเจนซี่ให้ตรงกับ Booking) */
-  @Roles('admin')
-  @Post('events/:id/reprocess')
-  reprocess(@Param('id') id: string) {
-    return this.service.process(id);
-  }
-
   /** ประมวลผลซ้ำทุก event ที่ยังจับคู่ไม่ได้ (หรือเฉพาะ ids ที่ส่งมา) */
   @Roles('admin')
   @Post('reprocess-unmatched')
