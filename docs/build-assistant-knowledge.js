@@ -27,7 +27,11 @@ const path = require('path');
 const { GROUPS, OTHER, ADDRESS_ONLY } = require('./module-data');
 const { managerGroups, salesNav, staffNav, ADMIN_ONLY, COUNT } = require('./menu-data');
 
-const OUT = path.join(__dirname, '..', 'api', 'src', 'assistant', 'knowledge.generated.ts');
+// The committed file by default. A path argument writes somewhere else instead: the freshness test
+// renders to a temporary file and compares, so it never rewrites a source file that other test
+// workers are reading at the same moment (2026-11-30).
+const DEFAULT_OUT = path.join(__dirname, '..', 'api', 'src', 'assistant', 'knowledge.generated.ts');
+const OUT = process.argv[2] ? path.resolve(process.argv[2]) : DEFAULT_OUT;
 
 /** The descriptions are written for a web page; the model wants sentences. */
 const text = (html) => String(html ?? '')

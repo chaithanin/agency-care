@@ -1,5 +1,6 @@
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { KNOWLEDGE, KNOWLEDGE_TOKENS } from '../../src/assistant/knowledge.generated';
 
@@ -13,24 +14,36 @@ import { KNOWLEDGE, KNOWLEDGE_TOKENS } from '../../src/assistant/knowledge.gener
  * That means there are two copies of the truth in the repository: the data, and this rendering of
  * it. The whole reason the manuals went 757 commits out of date was a copy nobody checked, so the
  * first test here regenerates the file and fails if it differs.
+ *
+ * It renders to a TEMPORARY file and compares (2026-11-30). It used to regenerate the committed file
+ * in place, and writeFileSync empties a file before it fills it: a test in another worker reading
+ * knowledge.generated.ts in that moment - assistant/isolation.spec.ts does - read nothing and
+ * failed. That was the one suite that failed only in a full run and always passed on its own.
  */
 const repo = (...p: string[]) => path.join(__dirname, '..', '..', '..', ...p);
 const OUT = repo('api', 'src', 'assistant', 'knowledge.generated.ts');
 
 describe('the reference is in step with the menu data', () => {
   it('regenerating it changes nothing', () => {
-    const before = fs.readFileSync(OUT, 'utf8');
+    const committed = fs.readFileSync(OUT, 'utf8');
+    const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-')), 'knowledge.generated.ts');
     try {
-      execFileSync(process.execPath, [repo('docs', 'build-assistant-knowledge.js')], { cwd: repo() });
-    } catch (e) {
-      throw new Error(`the generator failed to run: ${(e as Error).message}`);
+      execFileSync(process.execPath, [repo('docs', 'build-assistant-knowledge.js'), tmp], { cwd: repo() });
+      const fresh = fs.readFileSync(tmp, 'utf8');
+      if (fresh !== committed) {
+        throw new Error('knowledge.generated.ts is stale — run `node docs/build-assistant-knowledge.js` and commit it');
+      }
+      expect(fresh).toBe(committed);
+    } finally {
+      fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
     }
-    const after = fs.readFileSync(OUT, 'utf8');
-    if (before !== after) {
-      fs.writeFileSync(OUT, before, 'utf8');   // leave the tree as it was found
-      throw new Error('knowledge.generated.ts is stale — run `node docs/build-assistant-knowledge.js` and commit it');
-    }
-    expect(after).toBe(before);
+  });
+
+  it('and checking it writes nothing into the source tree', () => {
+    // The guard for the reason above: this file may run the generator, but only with a path.
+    const self = fs.readFileSync(__filename, 'utf8').split('\n').filter((l) => !/^\s*(\*|\/\/)/.test(l)).join('\n');
+    expect(self).not.toMatch(/writeFileSync\(\s*OUT/);
+    expect(self).toMatch(/build-assistant-knowledge\.js'\), tmp\]/);
   });
 });
 
