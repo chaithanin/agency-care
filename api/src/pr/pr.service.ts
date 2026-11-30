@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Optional } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -8,6 +8,11 @@ import { type PrItemInput, itemRow, itemsChanged, itemsToWrite, prUpdateData } f
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { prStatusEvent, recipients, refKey } from '../notification-outbox/emit.rules';
 import { businessDay, businessInstants, dayRangeFilter } from '../common/day-range';
+import type { LinkedTaskActor, LinkedTaskRow, TaskSourceView } from '../task-link/linked-task.service';
+import { PrTaskLinkService, type PrTaskRow } from './pr-task-link.service';
+import {
+  PR_TASK_SOURCE, awaitsDecision, canDecidePrFromTask, prDecisionForTaskStatus, prPath, prTaskStep, sourceStatusFor,
+} from './pr-task-link.rules';
 
 export type PrStatus =
   | 'draft' | 'submitted' | 'waiting_approval' | 'approved'
@@ -51,7 +56,9 @@ export interface UpdatePrDto {
 }
 
 @Injectable()
-export class PrService {
+export class PrService implements OnModuleInit {
+  private readonly logger = new Logger(PrService.name);
+
   constructor(
     private prisma: PrismaService,
     private inventory: InventoryService,
@@ -60,7 +67,18 @@ export class PrService {
     // own activity trail (prActivity) for the PR page; this copy is what the company-wide History
     // drawer reads, so a PR shows up in "who did what last" beside every other module (2026-11-30).
     @Optional() private audit?: AuditService,
+    // the Management task each new PR opens (owner, 2026-11-30) - optional for the same reason
+    @Optional() private taskLink?: PrTaskLinkService,
   ) {}
+
+  /** The task side asks this service before it closes a PR's Management task (owner, 2026-11-30). */
+  onModuleInit() {
+    this.taskLink?.register({
+      beforeTaskStatus: (task, next, actor, opts) => this.beforeTaskStatus(task, next, actor, opts.note),
+      describe: (task, viewer) => this.describeForTask(task, viewer),
+      closableBy: (tasks, viewer) => this.closableBy(tasks, viewer),
+    });
+  }
 
   /** The PR's number and title, so the History line names the PR and not just "a purchase request". */
   private auditSubject(pr: { prNumber?: string | null; title?: string | null } | null | undefined) {
@@ -140,6 +158,9 @@ export class PrService {
       include: this._include(),
     });
     void this.audit?.log(userId, 'create', 'purchase_request', pr.id, { after: { title: this.auditSubject(pr) } });
+    // Its Management task (owner, 2026-11-30): silent, and never the reason a PR fails to save.
+    await this.taskLink?.openForPr(pr as PrTaskRow)
+      .catch((e) => this.logger.warn(`PR ${pr.id}: task not created - ${(e as Error).message}`));
     return pr;
   }
 
@@ -261,7 +282,9 @@ export class PrService {
       const isResp = pr.responsible?.userId === userId;
       if (!isOwner && !isResp) throw new ForbiddenException('You do not have permission to view this PR');
     }
-    return pr;
+    // the Management task it opened, so the PR page links to it (owner, 2026-11-30)
+    const linkedTask = (await this.taskLink?.taskOf(pr.id).catch(() => null)) ?? null;
+    return { ...pr, linkedTask };
   }
 
   async update(id: string, userId: string, userRole: string, dto: UpdatePrDto) {
@@ -306,6 +329,11 @@ export class PrService {
       after: { title: this.auditSubject(updated) },
       changes: Object.keys(prUpdateData(dto as unknown as Record<string, unknown>)).concat(items ? ['items'] : []),
     });
+    // A new approver while the PR waits for one: its Management task moves to them.
+    if (dto.approverId !== undefined && (updated.approverId ?? null) !== (pr.approverId ?? null)) {
+      await this.taskLink?.onPrChanged(updated as PrTaskRow, { id: userId })
+        .catch((e) => this.logger.warn(`PR ${id}: task not moved - ${(e as Error).message}`));
+    }
     return updated;
   }
 
@@ -363,7 +391,93 @@ export class PrService {
       ...(newStatus === 'rejected' || newStatus === 'cancelled' ? { reason: note ?? null } : {}),
     });
     await this.notifyStatusChange(pr, newStatus, userId, note, postStock);
+    // Its Management task follows - straight to the task table, so this never comes back here.
+    // The one path for the PR page, the Approval Center and the task itself.
+    await this.taskLink?.onPrChanged(updated as PrTaskRow, { id: userId })
+      .catch((e) => this.logger.warn(`PR ${id}: task not updated - ${(e as Error).message}`));
     return updated;
+  }
+
+  // ============================================================
+  // The linked Management task (owner, 2026-11-30) - pr-task-link.rules.ts
+  // ============================================================
+
+  /**
+   * Somebody is moving a PR's task. Closing it is the PR's approval decision, so it is made here
+   * through changeStatus() - the same checks, activity row, notifications and task close as the PR
+   * page - by an approver who did not raise the PR. Anything short of closing (start, waiting) is the
+   * holder's own business on the task and the PR does not move.
+   */
+  async beforeTaskStatus(task: LinkedTaskRow, next: string, actor: LinkedTaskActor, note?: string | null): Promise<LinkedTaskRow | null> {
+    const decision = prDecisionForTaskStatus(next);
+    if (!decision || !task.sourceId) return null;
+    const pr = await this.prisma.purchaseRequest.findUnique({ where: { id: task.sourceId } });
+    if (!pr) return null; // the PR is gone; the task is just a task now
+    if (!awaitsDecision(pr.status)) {
+      const step = prTaskStep(pr.status);
+      // Already decided the same way: closing the task only brings it into line.
+      if (step.kind === 'close' && step.to === next) {
+        return ((await this.taskLink?.onPrChanged(pr as PrTaskRow, actor)) ?? null) as LinkedTaskRow | null;
+      }
+      if (pr.status === 'draft') {
+        throw new BadRequestException(`PR ${pr.prNumber} has not been submitted yet - submit it on the PR page first`);
+      }
+      throw new BadRequestException(`PR ${pr.prNumber} was already ${pr.status.replace(/_/g, ' ')}, so its task cannot be ${next === 'done' ? 'completed' : 'cancelled'}`);
+    }
+    if (actor.id === pr.createdById) {
+      throw new ForbiddenException('You cannot approve or reject a purchase request you raised');
+    }
+    if (!canDecidePrFromTask(actor, pr)) {
+      throw new ForbiddenException('Only a manager or admin can approve or reject this purchase request');
+    }
+    await this.changeStatus(pr.id, actor.id, actor.activeRole ?? actor.role ?? '', decision, note ?? undefined, actor);
+    return this.prisma.task.findUnique({ where: { id: task.id } }) as Promise<LinkedTaskRow | null>;
+  }
+
+  /** What the task page shows about its PR. */
+  async describeForTask(task: LinkedTaskRow, viewer: LinkedTaskActor): Promise<TaskSourceView | null> {
+    if (!task.sourceId) return null;
+    const pr = await this.prisma.purchaseRequest.findUnique({
+      where: { id: task.sourceId }, include: { approver: { select: { name: true } } },
+    });
+    if (!pr) return null;
+    return {
+      type: PR_TASK_SOURCE, id: pr.id, label: 'Purchase request', title: `${pr.prNumber} ${pr.title}`,
+      status: sourceStatusFor(pr.status), path: prPath(pr.id),
+      canDecide: canDecidePrFromTask(viewer, pr),
+      decider: pr.approver?.name ?? 'a manager',
+      decisionNote: pr.status === 'rejected' ? pr.rejectReason ?? null : pr.status === 'cancelled' ? pr.cancelReason ?? null : null,
+      // PR files live in their own table, shown on the PR page
+      filesEntity: null,
+    };
+  }
+
+  /** Of these tasks, the ones whose PR waits for approval and which this person may decide. */
+  async closableBy(tasks: LinkedTaskRow[], viewer: LinkedTaskActor): Promise<Set<string>> {
+    const ids = tasks.map((t) => t.sourceId).filter(Boolean) as string[];
+    if (!ids.length) return new Set();
+    const prs = await this.prisma.purchaseRequest.findMany({
+      where: { id: { in: ids }, status: { in: ['submitted', 'waiting_approval'] } },
+      select: { id: true, status: true, createdById: true },
+    });
+    const open = new Set(prs.filter((p) => canDecidePrFromTask(viewer, p)).map((p) => p.id));
+    return new Set(tasks.filter((t) => t.sourceId && open.has(t.sourceId)).map((t) => t.id));
+  }
+
+  /**
+   * Open the task for a PR raised before tasks were (nothing is backfilled). Its requester, its
+   * approver, or anyone who may approve PRs - while it is still a draft or waiting for approval.
+   */
+  async createTaskFor(user: { id: string; role?: string | null; activeRole?: string | null; additionalRoles?: string[] }, id: string) {
+    const pr = await this.prisma.purchaseRequest.findUnique({ where: { id } });
+    if (!pr) throw new NotFoundException('PR not found');
+    if (pr.createdById !== user.id && pr.approverId !== user.id && !canApprovePr(user)) {
+      throw new ForbiddenException('Only the requester or an approver can open its task');
+    }
+    if (prTaskStep(pr.status).kind !== 'open') throw new BadRequestException(`This PR was already ${pr.status.replace(/_/g, ' ')}`);
+    const task = await this.taskLink?.openForPr(pr as PrTaskRow);
+    if (!task) throw new BadRequestException('Nobody who acts on this PR has a staff record, so nobody can hold a task for it');
+    return { id: task.id, title: task.title, status: task.status };
   }
 
   /**

@@ -72,6 +72,12 @@ export class PrController {
     return this.service.changeStatus(id, user.id, user.activeRole ?? user.role, body.status, body.note, user);
   }
 
+  /** Open the Management task for an older PR that has none (nothing is backfilled). */
+  @Post(':id/task')
+  createTask(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.createTaskFor(user, id);
+  }
+
   @Post(':id/comments')
   addComment(
     @CurrentUser() user: RequestUser,
