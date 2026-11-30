@@ -1,8 +1,6 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { isAssignerPosition } from '../common/positions';
-import { AgencyAssignmentEngine } from './agency-assignment.engine';
-import { AutoRescheduleService } from './auto-reschedule.service';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { AuditService } from '../audit/audit.service';
 
@@ -10,8 +8,6 @@ import { AuditService } from '../audit/audit.service';
 export class AssignmentService {
   constructor(
     private prisma: PrismaService,
-    private agencyEngine: AgencyAssignmentEngine,
-    private autoReschedule: AutoRescheduleService,
     private onboarding: AgencyOnboardingService,
     private audit: AuditService,
   ) {}
@@ -174,41 +170,4 @@ export class AssignmentService {
     });
   }
 
-  // Agency Assignment Engine Methods
-  async getAgenciesByScore(employeeId: string, date: string, zone?: string) {
-    return this.agencyEngine.scoreAgencies(employeeId, date, zone);
-  }
-
-  async getOptimalAssignments(employeeId: string, date: string, count: number = 3) {
-    return this.agencyEngine.getOptimalAssignments(employeeId, date, count);
-  }
-
-  async getBackupAgencies(employeeId: string, date: string, zone?: string, excludeIds: string[] = []) {
-    return this.agencyEngine.getBackupAgencies(employeeId, date, zone, excludeIds);
-  }
-
-  async checkConsecutiveAssignments(employeeId: string, agencyId: string, date: string) {
-    return this.agencyEngine.checkConsecutiveAssignments(employeeId, agencyId, date);
-  }
-
-  // Auto-Reschedule Methods
-  async handleCancellation(planId: string) {
-    return this.autoReschedule.handleAgencyCancellation(planId);
-  }
-
-  async handleReschedule(planId: string, newDate: string) {
-    return this.autoReschedule.handleAgencyReschedule(planId, newDate);
-  }
-
-  async handleSickLeave(employeeId: string, date: string) {
-    return this.autoReschedule.handleEmployeeSickLeave(employeeId, date);
-  }
-
-  async getPendingReschedules() {
-    return this.autoReschedule.getPendingReschedules();
-  }
-
-  async getRescheduleStats(month: string) {
-    return this.autoReschedule.getRescheduleStats(month);
-  }
 }
