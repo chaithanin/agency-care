@@ -12,6 +12,8 @@ import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 import { HELP_TASK_TAG } from '../help-request/help-task-link.rules';
 import { LinkedTaskService } from '../task-link/linked-task.service';
 import { APPROVAL_TASK_TAG } from '../approvals/approval-task-link.rules';
+import { PR_TASK_TAG } from '../pr/pr-task-link.rules';
+import { EXPENSE_TASK_TAG } from '../expenses/expense-task-link.rules';
 import { LEAVE_TASK_TAG } from '../leave/leave-task-link.rules';
 
 /** ประเภทงาน + หัวข้อ/checklist อัตโนมัติ (สเปกขั้นตอนที่ 1) */
@@ -44,7 +46,10 @@ const OPEN: TaskStatus[] = ['pending', 'in_progress', 'waiting', 'submitted'] as
 // Help requests are on it too (owner, 2026-11-30: "if someone makes a help request, it needs to show
 // also in management task") - each one opens a task tagged HELP_TASK_TAG. So are general approval
 // requests ("every time someone requests approval it needs to be copied to management task").
-const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup', HELP_TASK_TAG, APPROVAL_TASK_TAG, LEAVE_TASK_TAG];
+const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup', HELP_TASK_TAG, APPROVAL_TASK_TAG, PR_TASK_TAG,
+  EXPENSE_TASK_TAG, // a submitted expense claim (owner, 2026-11-30)
+  LEAVE_TASK_TAG, // a new leave request (owner, 2026-11-30)
+];
 const MGMT_TAG_FILTER = { tag: { in: MGMT_TAGS } } as const;
 
 /**

@@ -57,7 +57,7 @@ interface Task {
   canEdit?: boolean;
   allowedStatuses?: TaskStatus[];
   /** Set when another module runs this task's status: Management (approval flow), a help request, or an approval request. */
-  managedIn?: 'management' | 'help_request' | 'approval_request' | 'leave_request' | null;
+  managedIn?: 'management' | 'help_request' | 'approval_request' | 'purchase_request' | 'expense_claim' | 'leave_request' | null;
   tag?: string | null;
   reason?: string | null;
   carryCount?: number;
@@ -115,6 +115,9 @@ const managementPath = (id: string) => `/management/tasks/${id}`;
 const helpRequestPath = (id: string) => `/help-requests?id=${id}`;
 /** An approval request, opened in the Approval Center (owner, 2026-11-30). */
 const approvalRequestPath = (id: string) => `/approvals?request=${id}`;
+const purchaseRequestPath = (id: string) => `/pr/${id}`;
+/** An expense claim, opened on the Expenses page (owner, 2026-11-30). */
+const expenseClaimPath = (id: string) => `/expenses?expense=${id}`;
 /** Where a leave request opens (leave-task-link.rules.ts leaveRequestPath). */
 const leaveRequestPath = (id: string) => `/leave?request=${id}`;
 
@@ -651,6 +654,18 @@ export default function TasksPage() {
             Open the approval request (only its approver decides)
           </MenuItem>
         )}
+        {/* Done approves and Cancelled rejects the PR - offered above only to a manager who did not raise it */}
+        {statusMenu?.task.managedIn === 'purchase_request' && statusMenu.task.sourceId && (
+          <MenuItem component={RouterLink} to={purchaseRequestPath(statusMenu.task.sourceId)} onClick={() => setStatusMenu(null)}>
+            Open the purchase request (a manager decides)
+          </MenuItem>
+        )}
+        {/* An expense claim's task: Done approves and Cancelled rejects the claim - offered above only to who may decide it */}
+        {statusMenu?.task.managedIn === 'expense_claim' && statusMenu.task.sourceId && (
+          <MenuItem component={RouterLink} to={expenseClaimPath(statusMenu.task.sourceId)} onClick={() => setStatusMenu(null)}>
+            Open the expense claim (only its approver decides)
+          </MenuItem>
+        )}
         {/* Done approves and Cancelled rejects the leave - offered above only to a leave approver */}
         {statusMenu?.task.managedIn === 'leave_request' && statusMenu.task.sourceId && (
           <MenuItem component={RouterLink} to={leaveRequestPath(statusMenu.task.sourceId)} onClick={() => setStatusMenu(null)}>
@@ -780,9 +795,13 @@ export default function TasksPage() {
                     <>Follows its help request. To cancel or reopen, <Link component={RouterLink} to={helpRequestPath(editTask.helpRequestId)}>open the help request</Link></>
                   ) : editTask.managedIn === 'approval_request' && editTask.sourceId ? (
                     <>Done approves and Cancelled rejects its approval request - its approver only. <Link component={RouterLink} to={approvalRequestPath(editTask.sourceId)}>Open the request</Link></>
+                  ) : editTask.managedIn === 'purchase_request' && editTask.sourceId ? (
+                    <>Done approves and Cancelled rejects its purchase request - a manager who did not raise it. <Link component={RouterLink} to={purchaseRequestPath(editTask.sourceId)}>Open the PR</Link></>
+                  ) : editTask.managedIn === 'expense_claim' && editTask.sourceId ? (
+                    <>Done approves and Cancelled rejects its expense claim - its approver only. <Link component={RouterLink} to={expenseClaimPath(editTask.sourceId)}>Open the claim</Link></>
                   ) : editTask.managedIn === 'leave_request' && editTask.sourceId ? (
                     <>Done approves and Cancelled rejects its leave request - a leave approver only. <Link component={RouterLink} to={leaveRequestPath(editTask.sourceId)}>Open the leave request</Link></>
-                  ) :nextOf(editTask).length === 0 ? 'This status cannot be changed here.' : undefined
+                  ) : nextOf(editTask).length === 0 ? 'This status cannot be changed here.' : undefined
                 }>
                 <MenuItem value={editTask.status}>{statusText(editTask.status)}</MenuItem>
                 {nextOf(editTask).map((s) => <MenuItem key={s} value={s}>{statusActionLabel(editTask.status, s)}</MenuItem>)}
