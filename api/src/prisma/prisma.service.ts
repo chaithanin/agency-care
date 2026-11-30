@@ -1262,6 +1262,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "communication_type" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "communication_platform" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "communication_platform_other" TEXT`).catch(() => {});
+    // Call or text chosen at plan time (owner, 2026-11-30). Nullable, no default: an old plan has no
+    // intention on record and must keep reading "Call / Text", not be back-filled with a guess.
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "planned_communication_type" TEXT`).catch(() => {});
     // Request Help module
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "help_requests" (

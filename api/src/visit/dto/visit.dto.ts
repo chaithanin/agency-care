@@ -16,6 +16,7 @@ import { IsRealDate } from '../../common/is-real-date';
 import { Type } from 'class-transformer';
 import { CallConfirmResult, VisitStatus } from '@prisma/client';
 import { WORKFLOW_TEMPLATES } from '../visit-workflow.service';
+import { CALL_OR_TEXT } from '../../common/call-or-text';
 
 export class CallConfirmDto {
   @IsEnum(CallConfirmResult)
@@ -82,6 +83,15 @@ export class CreatePlanDto {
   @IsOptional()
   @IsIn(Object.keys(WORKFLOW_TEMPLATES))
   workflowTemplate?: string;
+
+  /**
+   * Call or text, chosen on the plan form (owner, 2026-11-30). Optional so an old client or the
+   * mobile app that does not send it still creates the plan (it stays null and reads "Call / Text").
+   * Only 'call' | 'text'; VisitService refuses it on a plan that is not Call / Text.
+   */
+  @IsOptional()
+  @IsIn(CALL_OR_TEXT as unknown as string[], { message: 'plannedCommunicationType must be call or text' })
+  plannedCommunicationType?: string;
 
   /** #activity-report-time — scheduled time of day, "HH:MM" (24h). Optional; see UpdatePlanInfoDto. */
   @IsOptional()
@@ -197,6 +207,11 @@ export class UpdatePlanInfoDto {
   @IsOptional()
   @Matches(/^(|([01]\d|2[0-3]):[0-5]\d)$/, { message: 'planTime must be HH:MM (24-hour), or empty' })
   planTime?: string;
+
+  /** Change the plan-time Call / Text choice from the Plan stage (2026-11-30). Same rule as CreatePlanDto. */
+  @IsOptional()
+  @IsIn(CALL_OR_TEXT as unknown as string[], { message: 'plannedCommunicationType must be call or text' })
+  plannedCommunicationType?: string;
 }
 
 export class RescheduleDto {

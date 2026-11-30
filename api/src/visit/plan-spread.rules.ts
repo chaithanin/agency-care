@@ -27,6 +27,8 @@
  * Prisma and no clock in here — the service supplies the days the seller is off.
  */
 
+import { checkCallOrText, CallOrText } from '../common/call-or-text';
+
 /** Past this a single request stops being a plan somebody reviewed and becomes an import. */
 export const MAX_SPREAD_AGENCIES = 300;
 export const MAX_PER_DAY = 50;
@@ -143,6 +145,8 @@ export interface PlanItem {
   /** The content of the plan, as written. */
   note?: string;
   actionType?: string;
+  /** Call or text, for a Call / Text row (2026-11-30). Absent on a row from an old client. */
+  plannedCommunicationType?: CallOrText;
 }
 
 const text = (v: unknown, max: number): string | undefined => {
@@ -176,15 +180,22 @@ export function normalisePlanItems(value: unknown): { items: PlanItem[]; problem
     seen.add(key);
     const cat = text(r.workflowTemplate, 40);
     const pri = text(r.priority, 10);
+    const category = cat && (PLAN_CATEGORIES as readonly string[]).includes(cat) ? (cat as PlanCategory) : undefined;
+    // Unlike an unknown category (left unset, below), a bad call-or-text choice is REFUSED: it is a
+    // value the person picked on this row, and dropping it would save a plan that says less than
+    // they chose — the "eleven rows saved as ten" failure this function exists to prevent.
+    const callOrText = checkCallOrText(r.plannedCommunicationType, category);
+    if (callOrText.error) { problems.push(`Row ${i + 1}: ${callOrText.error}`); return; }
     items.push({
       agencyId,
       planDate,
       // An unknown category is left unset rather than stored: the list page keys its Category
       // column off this, and a value it has never heard of renders as nothing at all.
-      ...(cat && (PLAN_CATEGORIES as readonly string[]).includes(cat) ? { workflowTemplate: cat as PlanCategory } : {}),
+      ...(category ? { workflowTemplate: category } : {}),
       ...(pri && (PLAN_PRIORITIES as readonly string[]).includes(pri) ? { priority: pri as PlanItem['priority'] } : {}),
       ...(text(r.note, 4000) ? { note: text(r.note, 4000) } : {}),
       ...(text(r.actionType, 60) ? { actionType: text(r.actionType, 60) } : {}),
+      ...(callOrText.value ? { plannedCommunicationType: callOrText.value } : {}),
     });
   });
   return { items, problems };

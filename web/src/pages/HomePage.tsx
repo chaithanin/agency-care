@@ -71,7 +71,8 @@ const RANGE_PRESETS: { label: string; get: () => { from: string; to: string } }[
   { label: '7 days', get: () => ({ from: businessDaysAgo(6), to: businessToday() }) },
   { label: 'This month', get: () => monthRange(businessToday()) },
 ];
-// 'Call' and 'Text' are kinds the server filters on (a Call / Text plan once it is recorded)
+// 'Call' and 'Text' are kinds the server filters on: a Call / Text plan once it is recorded, or once
+// call-or-text was chosen when it was planned (2026-11-30) — a planned call files under Call
 const FEED_FILTERS = ['All', 'Announcement', 'Activity', 'Call', 'Text', 'Visit', 'Task', 'General Note', 'Expense', 'Case', 'Deal'];
 
 /**

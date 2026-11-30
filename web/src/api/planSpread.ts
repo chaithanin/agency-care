@@ -6,6 +6,8 @@
  * into what the create accepts. Imports nothing from React so the rules can be tested directly.
  */
 
+import { CALL_TEXT_TEMPLATE, type CallOrText } from '../utils/callOrText';
+
 export interface SpreadLayout {
   days: { day: string; agencyIds: string[] }[];
   skipped: { day: string; reason: 'weekend' | 'day_off' }[];
@@ -22,6 +24,12 @@ export interface SpreadRow {
   category: string;
   /** The content of the plan, as written. */
   note: string;
+  /**
+   * Call or text, for a Call / Text row (owner, 2026-11-30: "need to choose only one"). '' = not
+   * chosen yet; a Call / Text row cannot be created like that (see `rowsMissingCallOrText`).
+   * Ignored on any other category.
+   */
+  callOrText: CallOrText | '';
   /** This seller already has a plan for this agency on this day. */
   duplicate: boolean;
 }
@@ -38,25 +46,35 @@ export const PLAN_CATEGORY_OPTIONS = [
  * is one field and "this one is different" is one edit — rather than either typing it eleven
  * times or not being able to vary it at all.
  */
-export function layoutToRows(layout: SpreadLayout, defaults: { category?: string; note?: string }): SpreadRow[] {
+export function layoutToRows(layout: SpreadLayout, defaults: { category?: string; note?: string; callOrText?: CallOrText | '' }): SpreadRow[] {
   const dup = new Set((layout.alreadyPlanned ?? []).map((x) => `${x.agencyId}|${x.day}`));
   return layout.days.flatMap((d) => d.agencyIds.map((agencyId) => ({
     agencyId,
     day: d.day,
     category: defaults.category ?? '',
     note: defaults.note ?? '',
+    callOrText: defaults.callOrText ?? '',
     duplicate: dup.has(`${agencyId}|${d.day}`),
   })));
 }
 
-/** What the create is sent. Blank category and blank content are left out, not sent as ''. */
-export function rowsToItems(rows: SpreadRow[]): { agencyId: string; planDate: string; workflowTemplate?: string; note?: string }[] {
+/**
+ * What the create is sent. Blank category and blank content are left out, not sent as ''.
+ * The call-or-text choice goes only with a Call / Text row - the server refuses it on any other.
+ */
+export function rowsToItems(rows: SpreadRow[]): { agencyId: string; planDate: string; workflowTemplate?: string; note?: string; plannedCommunicationType?: CallOrText }[] {
   return rows.map((r) => ({
     agencyId: r.agencyId,
     planDate: r.day,
     ...(r.category ? { workflowTemplate: r.category } : {}),
     ...(r.note.trim() ? { note: r.note.trim() } : {}),
+    ...(r.category === CALL_TEXT_TEMPLATE && r.callOrText ? { plannedCommunicationType: r.callOrText } : {}),
   }));
+}
+
+/** Call / Text rows that would be created without saying call or text. Create stays off while any exist. */
+export function rowsMissingCallOrText(rows: SpreadRow[]): SpreadRow[] {
+  return rows.filter((r) => !r.duplicate && r.category === CALL_TEXT_TEMPLATE && !r.callOrText);
 }
 
 /** The rows grouped back into days, for showing "Tue 18 Nov — 3 agencies". Order preserved. */

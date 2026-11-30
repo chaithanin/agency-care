@@ -31,7 +31,9 @@ import { VISIT_STATUS_NAMES } from '../api/todayVisits';
 import { statusColor, statusLabel } from '../utils/status';
 import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
 import { tasksForSellers } from '../api/planTasks';
-import { PLAN_CATEGORY_OPTIONS, SpreadLayout, SpreadRow, layoutToRows, perDayFor, rowsToItems } from '../api/planSpread';
+import { PLAN_CATEGORY_OPTIONS, SpreadLayout, SpreadRow, layoutToRows, perDayFor, rowsMissingCallOrText, rowsToItems } from '../api/planSpread';
+import CallOrTextChoice from '../components/CallOrTextChoice';
+import { CALL_TEXT_TEMPLATE, type CallOrText } from '../utils/callOrText';
 import PlanSpreadReview from '../components/PlanSpreadReview';
 import { formatDate } from '../utils/format';
 import { confirmAction } from '../components/confirm';
@@ -266,7 +268,8 @@ export default function PlansPage() {
   // Laying the chosen agencies out over days (owner, 2026-11-17). `perDay` blank = all of them on
   // the date above, which is what this dialog has always done. `bulkRows` is the layout once it
   // has been asked for: null means the person is still choosing, an array means they are reviewing.
-  const [bulkPlan, setBulkPlan] = useState({ perDay: '', skipWeekends: true, category: '', content: '' });
+  // callOrText: the default for every Call / Text row (owner, 2026-11-30) - each row can change it on review.
+  const [bulkPlan, setBulkPlan] = useState<{ perDay: string; skipWeekends: boolean; category: string; content: string; callOrText: CallOrText | '' }>({ perDay: '', skipWeekends: true, category: '', content: '', callOrText: '' });
   const [bulkLayout, setBulkLayout] = useState<SpreadLayout | null>(null);
   const [bulkRows, setBulkRows] = useState<SpreadRow[] | null>(null);
   const [bulkLoading, setBulkLoading] = useState(false);
@@ -290,6 +293,7 @@ export default function PlansPage() {
     if (!bulkForm.employeeId) { setBulkMsg('Choose the seller for these plans'); return; }
     if (!bulkForm.date) { setBulkMsg('Choose the first day of the plan'); return; }
     if (!bulkSelected.length) { setBulkMsg('Select at least one agency'); return; }
+    if (bulkPlan.category === CALL_TEXT_TEMPLATE && !bulkPlan.callOrText) { setBulkMsg('Choose Call or Text for these Call / Text plans'); return; }
     const perDay = perDayFor(bulkPlan.perDay, bulkSelected.length);
     if (perDay === null) { setBulkMsg('Agencies per day must be a whole number, 1 or more'); return; }
     setBulkLoading(true); setBulkMsg('');
@@ -302,13 +306,14 @@ export default function PlansPage() {
         skipWeekends: bulkPlan.perDay.trim() !== '' && bulkPlan.skipWeekends,
       });
       setBulkLayout(data);
-      setBulkRows(layoutToRows(data, { category: bulkPlan.category, note: bulkPlan.content }));
+      setBulkRows(layoutToRows(data, { category: bulkPlan.category, note: bulkPlan.content, callOrText: bulkPlan.callOrText }));
     } catch (e) { setBulkMsg(errMsg(e)); }
     finally { setBulkLoading(false); }
   };
 
   const doBulkCreate = async () => {
     if (!bulkRows?.length) return;
+    if (rowsMissingCallOrText(bulkRows).length) { setBulkMsg('Choose Call or Text for every Call / Text plan'); return; }
     setBulkLoading(true); setBulkMsg('');
     try {
       const { employeeId, actionType, priority } = bulkForm;
@@ -1101,6 +1106,10 @@ export default function PlansPage() {
                 <MenuItem value=""><em>Not set</em></MenuItem>
                 {PLAN_CATEGORY_OPTIONS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
               </TextField>
+              {bulkPlan.category === CALL_TEXT_TEMPLATE && (
+                <CallOrTextChoice value={bulkPlan.callOrText} onChange={(v) => setBulkPlan({ ...bulkPlan, callOrText: v })}
+                  error={!!bulkMsg && !bulkPlan.callOrText} />
+              )}
               <TextField size="small" label="Plan content" value={bulkPlan.content} multiline maxRows={3}
                 onChange={(e) => setBulkPlan({ ...bulkPlan, content: e.target.value })} sx={{ flex: 1, minWidth: 220 }}
                 helperText="What the visit is for, as written - change one on review" />
@@ -1145,7 +1154,7 @@ export default function PlansPage() {
           {bulkRows ? (
             <>
               <Button onClick={() => { setBulkRows(null); setBulkLayout(null); }} disabled={bulkLoading}>Back</Button>
-              <Button variant="contained" onClick={doBulkCreate} disabled={bulkLoading || !bulkRows.some((r) => !r.duplicate)}>
+              <Button variant="contained" onClick={doBulkCreate} disabled={bulkLoading || !bulkRows.some((r) => !r.duplicate) || rowsMissingCallOrText(bulkRows).length > 0}>
                 {bulkLoading ? <CircularProgress size={18} /> : `Create ${bulkRows.filter((r) => !r.duplicate).length} Plans`}
               </Button>
             </>

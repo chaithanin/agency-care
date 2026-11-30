@@ -55,9 +55,9 @@ export type SplitPlan = {
   actionType?: string | null;
   communicationType?: string | null;
   /**
-   * A call-or-text chosen when the plan is made. Not a column today (30 Nov 2026); a separate change
-   * is adding a plan-time choice. If it lands as its own field, select it in the dashboard query and
-   * it is used here for a plan that has not recorded `communicationType` yet.
+   * The call-or-text chosen when the plan was made (VisitPlan.plannedCommunicationType, added
+   * 2026-11-30; see common/call-or-text.ts). Selected by the dashboard query and used here for a
+   * plan that has not recorded `communicationType` yet.
    */
   plannedCommunicationType?: string | null;
   report?: unknown;

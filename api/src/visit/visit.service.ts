@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { isPlanExemptPosition, isSupportManagerPosition, FIELD_VISIT_POSITIONS } from '../common/positions';
 import { overdueDays } from '../common/overdue-plan';
+import { checkCallOrText } from '../common/call-or-text';
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
@@ -159,6 +160,10 @@ export class VisitService {
       const emp = await this.requireEmployee(user.id);
       dto.employeeId = emp.id;
     }
+    // Call or text, chosen on the form (owner, 2026-11-30). Checked before anything is read or
+    // written: a bad value, or a choice on a plan that is not Call / Text, is the caller's mistake.
+    const callOrText = checkCallOrText(dto.plannedCommunicationType, dto.workflowTemplate);
+    if (callOrText.error) throw new BadRequestException(callOrText.error);
     const userId = user.id;
     const [agency, employee] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: dto.agencyId } }),
@@ -186,6 +191,8 @@ export class VisitService {
       // #PHASE3A — undefined when omitted → Prisma leaves the column untouched (null), same as
       // note/actionType/customerType above; templateFor() keeps inferring exactly as it does today.
       workflowTemplate: dto.workflowTemplate,
+      // Omitted by an old client → left null, and the plan reads "Call / Text" as it always has.
+      ...(callOrText.value ? { plannedCommunicationType: callOrText.value } : {}),
     };
 
     if (!dto.isRecurring || !dto.recurringFreq || !dto.recurringUntil) {
@@ -368,6 +375,7 @@ export class VisitService {
             priority: i.priority ?? dto.priority ?? 'medium',
             note: i.note,
             workflowTemplate: i.workflowTemplate,
+            ...(i.plannedCommunicationType ? { plannedCommunicationType: i.plannedCommunicationType } : {}),
             isRecurring: false,
           })),
         })
@@ -508,8 +516,13 @@ export class VisitService {
   // #visit-agency-redesign — when this completes the Visit Agency Plan stage (Purpose≥1 +
   // non-whitespace Notes + ≥1 checklist item), mark the Matrix Plan (P) cell as Completed (✓).
   // The P cell is NOT marked done merely because a VisitPlan exists — only on genuine completion.
-  async updatePlanInfo(user: RequestUser, id: string, dto: { purpose?: string[]; note?: string; planTime?: string }) {
+  async updatePlanInfo(user: RequestUser, id: string, dto: { purpose?: string[]; note?: string; planTime?: string; plannedCommunicationType?: string }) {
     const plan = await this.getPlan(user, id);
+    // 2026-11-30 — the Plan stage can change the call-or-text choice. Same rule as creation: only on a
+    // Call / Text plan, only 'call' | 'text'. Changing it after the activity was recorded is harmless
+    // (what was recorded wins everywhere), so it is not locked.
+    const callOrText = checkCallOrText(dto.plannedCommunicationType, templateFor(plan));
+    if (callOrText.error) throw new BadRequestException(callOrText.error);
     const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
       data: {
@@ -517,6 +530,7 @@ export class VisitService {
         ...(dto.note !== undefined ? { note: dto.note } : {}),
         // #activity-report-time — sending '' clears the time; omitting the key leaves it alone.
         ...(dto.planTime !== undefined ? { planTime: dto.planTime.trim() || null } : {}),
+        ...(callOrText.value ? { plannedCommunicationType: callOrText.value } : {}),
       },
     });
     this.realtime.emitChange('visits', { planId: plan.id });

@@ -15,6 +15,8 @@ import { useRealtime } from '../realtime/realtime';
 import { useAuth } from '../auth/AuthContext';
 import { orderTemplates, isTemplateActive, COMING_SOON_LABEL } from '../constants/templates';
 import CameraCapture from '../components/CameraCapture';
+import CallOrTextChoice from '../components/CallOrTextChoice';
+import { CALL_TEXT_TEMPLATE, CallOrText } from '../utils/callOrText';
 import AgencyInfoDialog from '../components/AgencyInfoDialog';
 import AddAgencyDialog from '../components/AddAgencyDialog';
 import { confirmAction } from '../components/confirm';
@@ -712,6 +714,12 @@ function CellDialog({
   const [templates, setTemplates] = useState<{ key: string; label: string }[]>([]);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [selectedTemplate, setSelectedTemplate] = useState('');
+  // Call or text — required when the Call / Text template is picked (owner, 2026-11-30: "cannot be
+  // both text and call"). Asked HERE, on the selector, because this is the only form a Matrix C/P
+  // cell shows before the plan exists; leaving it to the Plan stage would create plans that read
+  // "Call / Text" until somebody remembered to open them.
+  const [callOrText, setCallOrText] = useState<CallOrText | ''>('');
+  const needsCallOrText = selectedTemplate === CALL_TEXT_TEMPLATE;
   const loadTemplates = useCallback(() => {
     if (!isNewPlan) return;
     setTemplatesError(null);
@@ -835,6 +843,7 @@ function CellDialog({
     if (!selectedTemplate) { setErr('Please select a template'); return; }
     // #template-availability — only the currently-active templates can be launched from the Matrix.
     if (!isTemplateActive(selectedTemplate)) { setErr('This template is not available yet'); return; }
+    if (needsCallOrText && !callOrText) { setErr('Choose Call or Text'); return; }
     setSaving(true); setErr('');
     try {
       const fd = new FormData();
@@ -844,6 +853,7 @@ function CellDialog({
       fd.append('activityType', 'plan');
       fd.append('status', 'planned');
       fd.append('workflowTemplate', selectedTemplate);
+      if (needsCallOrText && callOrText) fd.append('plannedCommunicationType', callOrText);
       const { data } = await api.post<{ visitPlanId?: string | null }>('/agency-matrix/mark', fd);
       onSaved();
       if (data?.visitPlanId) nav(`/visits/${data.visitPlanId}`);
@@ -959,6 +969,9 @@ function CellDialog({
                     </Fragment>
                   );
                 })}
+                {needsCallOrText && (
+                  <CallOrTextChoice value={callOrText} onChange={setCallOrText} disabled={saving} error={!!err && !callOrText} />
+                )}
               </Stack>
             </Box>
           ) : step === 'precheck' ? (
@@ -1214,7 +1227,7 @@ function CellDialog({
             )}
             <Button onClick={guard(onClose)} disabled={saving}>{locked ? 'Close' : 'Cancel'}</Button>
             {profileBlocked ? null : isNewPlan ? (
-              <Button variant="contained" onClick={createPlanWithTemplate} disabled={saving || !selectedTemplate} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Proceed</Button>
+              <Button variant="contained" onClick={createPlanWithTemplate} disabled={saving || !selectedTemplate || (needsCallOrText && !callOrText)} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Proceed</Button>
             ) : step === 'precheck' ? (
               <Button variant="contained" onClick={() => setStep('form')} disabled={!preComplete}>Next</Button>
             ) : (

@@ -30,6 +30,7 @@ import { officeVisitsApi, OfficeVisit, purposeLabel } from '../api/officeVisits'
 import { useAuth } from '../auth/AuthContext';
 import MyDayAppointments from '../components/MyDayAppointments';
 import StaffName from '../components/StaffName';
+import { callTextState } from '../utils/callOrText';
 
 interface UserOpt { id: string; name: string }
 
@@ -43,6 +44,8 @@ interface Visit {
   checkedIn: boolean;
   checkedOut: boolean;
   workflowTemplate?: string | null;
+  communicationType?: string | null;
+  plannedCommunicationType?: string | null;
 }
 interface OfficeVisitTask {
   id: string;
@@ -141,13 +144,14 @@ export default function MyDayPage() {
   );
 
   // #my-day-labels — a COMPLETED visit is labelled by its workflow: Call / Text (call_appointment)
-  // → "Called"; every other completed workflow (Visit Agency / routine_visit + the rest) → "Visited".
+  // → "Called", or "Texted" when a text was what was recorded (owner, 2026-11-30: "cannot be both
+  // text and call"); every other completed workflow (Visit Agency / routine_visit + the rest) → "Visited".
   // Non-completed states are unchanged: checked-out-not-done → "Done", checked-in → "On site",
   // otherwise → "Pending".
   // A cancelled / rescheduled / postponed plan must show its real state, not fall through to "Pending".
   const visitStatus = (v: Visit) =>
     v.status === 'done'
-      ? { c: statusColor('done', 'plan'), l: v.workflowTemplate === 'call_appointment' ? t('my.calledSt') : t('my.visitedSt') }
+      ? { c: statusColor('done', 'plan'), l: v.workflowTemplate === 'call_appointment' ? (callTextState(v).kind === 'text' ? t('my.textedSt') : t('my.calledSt')) : t('my.visitedSt') }
       : ['cancelled', 'rescheduled', 'postponed'].includes(v.status) ? { c: statusColor(v.status, 'plan'), l: statusLabel(v.status) }
         : v.checkedOut ? { c: statusColor('done', 'plan'), l: t('my.checkedOut') }
           : v.checkedIn ? { c: statusColor('in_progress'), l: t('my.atSite') }

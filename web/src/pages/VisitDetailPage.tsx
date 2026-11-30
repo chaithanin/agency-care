@@ -67,6 +67,8 @@ import Attachments from '../components/Attachments';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { can } from '../auth/roleAccess';
 import StaffName from '../components/StaffName';
+import CallOrTextChoice from '../components/CallOrTextChoice';
+import { preselectCallOrText, type CallOrText } from '../utils/callOrText';
 
 const fmtClock = (d: string) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -105,6 +107,8 @@ interface Plan {
   nextActionType?: string | null;
   checkinSkippedReason?: string | null;
   communicationType?: string | null;
+  /** Call or text chosen when the plan was made (2026-11-30). What was recorded above wins. */
+  plannedCommunicationType?: string | null;
   communicationPlatform?: string | null;
   communicationPlatformOther?: string | null;
 }
@@ -914,9 +918,14 @@ function RoutineVisitFlow({
 
 // ---- Stage 1: Plan — Purpose + Planning Notes + Checklist (>=1 of 6) ----
 function RoutineVisitPlanSection({
-  plan, isSales, reload, bumpWf, proceedLabel = 'Proceed to Visit',
-}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void; proceedLabel?: string }) {
+  plan, isSales, reload, bumpWf, proceedLabel = 'Proceed to Visit', askCallOrText = false,
+}: {
+  plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void; proceedLabel?: string;
+  /** A Call / Text plan: ask call or text here too (owner, 2026-11-30) - a plan made by an old client has neither. */
+  askCallOrText?: boolean;
+}) {
   const [purpose, setPurpose] = useState<string[]>(plan.purpose ?? []);
+  const [callOrText, setCallOrText] = useState<CallOrText | ''>(preselectCallOrText({ plannedCommunicationType: plan.plannedCommunicationType }));
   const [note, setNote] = useState(plan.note ?? '');
   const [checklist, setChecklist] = useState<{ key: string; label: string; done: boolean }[]>([]);
   const [saving, setSaving] = useState(false);
@@ -940,14 +949,18 @@ function RoutineVisitPlanSection({
 
   const checkedCount = checklist.filter((i) => i.done).length;
   // Mirrors the backend's exact Plan-stage completeness rule (visit-workflow.service.ts computeProgress()).
-  const ready = purpose.length >= 1 && !!note.trim() && checkedCount >= 1;
+  // A Call / Text plan also needs Call or Text chosen - required here like Purpose and Notes.
+  const ready = purpose.length >= 1 && !!note.trim() && checkedCount >= 1 && (!askCallOrText || !!callOrText);
 
   const proceedToVisit = async () => {
     setSaving(true); setErr('');
     try {
       // Proceed to Visit does NOT check in — it only commits Purpose/Notes and advances the
       // page to the Check-in stage once the workflow confirms Plan is complete (via bumpWf()).
-      await api.patch(`/visits/plans/${plan.id}/plan-info`, { purpose, note });
+      await api.patch(`/visits/plans/${plan.id}/plan-info`, {
+        purpose, note,
+        ...(askCallOrText && callOrText ? { plannedCommunicationType: callOrText } : {}),
+      });
       await reload(); bumpWf();
     } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
   };
@@ -956,6 +969,12 @@ function RoutineVisitPlanSection({
     <Paper sx={{ p: 2, mb: 2 }}>
       <Typography variant="h6" fontWeight={700} mb={1}>Plan</Typography>
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+
+      {askCallOrText && (
+        <Box sx={{ mb: 2 }}>
+          <CallOrTextChoice label="Plan to call or text? *" value={callOrText} onChange={setCallOrText} disabled={!isSales} />
+        </Box>
+      )}
 
       <Typography variant="subtitle2" color="text.secondary">Purpose of Visit *</Typography>
       <FormGroup row>
@@ -989,7 +1008,7 @@ function RoutineVisitPlanSection({
           </Button>
           {!ready && (
             <Typography variant="caption" color="text.secondary">
-              Select at least 1 purpose, enter planning notes, and check at least 1 checklist item.
+              {askCallOrText ? 'Choose Call or Text, select' : 'Select'} at least 1 purpose, enter planning notes, and check at least 1 checklist item.
             </Typography>
           )}
         </Stack>
@@ -1384,7 +1403,7 @@ function CallTextFlow({
       </Alert>
     );
   }
-  if (!planDone) return <RoutineVisitPlanSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} proceedLabel="Proceed to Call / Text" />;
+  if (!planDone) return <RoutineVisitPlanSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} proceedLabel="Proceed to Call / Text" askCallOrText />;
   if (unable) return <CallTextNextAction plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} unable />;
   if (!commDone) return <CallTextStage plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />;
   if (!reportDone) return <CallTextReport plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />;
@@ -1404,7 +1423,10 @@ function CallTextFlow({
 function CallTextStage({
   plan, isSales, reload, bumpWf,
 }: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
-  const [type, setType] = useState<'call' | 'text' | ''>('');
+  // Pre-selected from the plan (owner, 2026-11-30: chosen at plan time). The rep can still change
+  // it - what actually happened is what gets recorded, and it wins everywhere the plan is shown.
+  const planned = preselectCallOrText(plan);
+  const [type, setType] = useState<'call' | 'text' | ''>(planned);
   const [platform, setPlatform] = useState('');
   const [platformOther, setPlatformOther] = useState('');
   const [saving, setSaving] = useState(false);
@@ -1447,6 +1469,11 @@ function CallTextStage({
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
       {isSales ? (
         <Stack spacing={2}>
+          {planned && (
+            <Typography variant="body2" color="text.secondary">
+              Planned: {planned === 'call' ? 'Call' : 'Text'}{type && type !== planned ? ` — recording ${type === 'call' ? 'a call' : 'a text'} instead` : ''}
+            </Typography>
+          )}
           <Stack direction="row" spacing={1}>
             <Button fullWidth size="large" variant={type === 'call' ? 'contained' : 'outlined'} onClick={() => { setType('call'); setPlatform(''); }}>Call</Button>
             <Button fullWidth size="large" variant={type === 'text' ? 'contained' : 'outlined'} onClick={() => { setType('text'); setPlatform(''); }}>Text</Button>
