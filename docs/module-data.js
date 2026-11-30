@@ -23,7 +23,7 @@ const GROUPS = [
   ['Sales', 'sales', 'Everything from a new lead to a closed deal, and the money that follows it.', [
     ['Lead Registration', '/customers', 'Register and maintain customer leads. A GPS reference point is required.', ''],
     ['Activity Calendar', '/appointments', 'The appointment calendar. Every appointment carries a category (Project Presentation, Training, Follow-up, Walk In Customer and some forty others) and can be filtered by status, seller, agency, category or search word.', ''],
-    ['Leads', '/deals', 'The deal pipeline as a Kanban board, one column per stage.', ''],
+    ['Leads', '/deals', 'The deal pipeline of the Sales team as a Kanban board, one column per stage. Online deals are on their own board, Online Sale › Online Pipeline.', ''],
     ['Booking', '/bookings', 'One page, three tabs. <b>Bookings</b>: bookings grouped by deal stage; arriving from the Price List with a unit chosen pre-fills the unit and its price. <b>Holding</b> (/bookings/holding): units held for a customer, what was paid and how long is left. <b>Sold Deals</b> (/bookings/sold): deals that have closed, checked against Mango. The old addresses /holdings and /closed-deals open the matching tab.', ''],
     ['Payments', '/payments', 'Customer payment schedules. Agency deposits stay on Deposit Tracking.', ''],
     ['Commission', '/commissions', 'Commission per deal and per recipient, with the basis it was calculated on and its status.', 'Admin only'],
@@ -35,6 +35,7 @@ const GROUPS = [
   ['Online Sale', 'online', 'Online Sale staff (by position) and managers and above (owner, 27 Nov 2026). Every online lead from Zoho, Facebook and Instagram Lead Ads and WhatsApp, in one queue.', [
     ['Online Leads', '/online-sale', 'The online-lead queue: No seller yet, Mine, Due, Overdue and All, filtered by where each lead came from. Tick leads and Assign them to a Sales, Closer or Online Sale person, who gets one message listing them (LINE or in-app, as they chose). Contacted records how the customer was reached and the next follow-up. A new online lead must be answered within 1 hour (09:00–18:00): its seller, or Online Sale staff while it has none, is reminded when the hour comes, and managers are told an hour later.', ''],
     ['Online Dashboard', '/online-sale/dashboard', 'Online leads for the last 7, 30 or 90 days by where they came from and by day: how many have a seller, how many became a viewing or a deal, the backlog with no seller, and the share answered within 1 hour (only leads that had the target; the November Zoho import is history). Each number opens its leads.', ''],
+    ['Online Pipeline', '/online-sale/pipeline', 'The deal board for online deals only - every deal whose lead source is Online (respond.io, Facebook / Instagram, WhatsApp, Zoho, the website), with the same stages, filters and totals as Leads. Leads (the Sales team board) no longer shows these deals, so each team works its own pipeline. Managers switch between the two boards with Sales team / Online at the top.', ''],
   ]],
   ['Agency', 'agencies', 'The agencies that bring customers - who they are, who looks after them, and how they are brought on.', [
     ['Agencies', '/agencies', 'Four tabs over the same agencies: All Agencies, Focus List, New Acquisition and Scores.', ''],

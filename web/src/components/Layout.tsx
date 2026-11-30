@@ -281,6 +281,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const seesOnline = seesOnlineSale(user);
   const onlineSaleItems: NavEntry[] = [
     { to: '/online-sale', label: 'Online Leads', icon: <SupportAgentRoundedIcon /> },
+    { to: '/online-sale/pipeline', label: 'Online Pipeline', icon: <ViewKanbanRoundedIcon /> },
     { to: '/online-sale/dashboard', label: 'Online Dashboard', icon: <InsightsRoundedIcon /> },
   ];
   const marketingItems: NavEntry[] = [

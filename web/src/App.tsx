@@ -416,7 +416,7 @@ export default function App() {
         <Route path="/bookings/holding" element={<BookingHubPage />} />
         <Route path="/bookings/sold" element={<BookingHubPage />} />
         <Route path="/holdings" element={<FoldedRoute to="/bookings/holding" legacy={<HoldingUnitsPage />} />} />
-        <Route path="/deals" element={<DealsPage />} />
+        <Route path="/deals" element={<DealsPage key="sales" pipeline="sales" />} />
         <Route path="/closed-deals" element={<FoldedRoute to="/bookings/sold" legacy={<ClosedDealsPage />} />} />
         {/* Open deals whose seller has left — they are in nobody's figures until somebody takes them on */}
         <Route path="/deals/departed" element={<DepartedDealsPage />} />
@@ -453,6 +453,8 @@ export default function App() {
         <Route path="/social-center/:tab/:id" element={<MarketingOnly><SocialCenterPage /></MarketingOnly>} />
         <Route path="/online-sale" element={<OnlineSaleOnly><OnlineLeadsPage /></OnlineSaleOnly>} />
         <Route path="/online-sale/dashboard" element={<OnlineSaleOnly><OnlineDashboardPage /></OnlineSaleOnly>} />
+        {/* The online deals' own board (owner, 2026-11-30) - the Sales team's Leads no longer show them. */}
+        <Route path="/online-sale/pipeline" element={<OnlineSaleOnly><DealsPage key="online" pipeline="online" /></OnlineSaleOnly>} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/chat/:conversationId" element={<ChatPage />} />
