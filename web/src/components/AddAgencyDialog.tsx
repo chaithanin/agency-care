@@ -462,6 +462,16 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       .catch((x) => setPeopleError(errMsg(x)));
   }, [open]);
 
+  /**
+   * Whether `form.photos` holds the agency's real photos (2026-11-30).
+   *
+   * The list rows the dialog is opened from leave `photos` out (AGENCY_BULK_OMIT keeps the list
+   * light), so the form used to start from [] and every save sent `photos: []` - wiping the
+   * agency's photos whenever it was edited from a list. Until the full record has been read the
+   * save leaves `photos` out altogether, so an empty list can never overwrite a real one.
+   */
+  const [photosLoaded, setPhotosLoaded] = useState(true);
+
   // ── Populate form when editing ──────────────────────────────────────────
   useEffect(() => {
     if (!open) return;
@@ -522,6 +532,18 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         _projectInput: '',
       };
       setForm(initial);
+      const rowHasPhotos = Array.isArray((editFor as { photos?: unknown }).photos);
+      setPhotosLoaded(rowHasPhotos);
+      if (!rowHasPhotos && editFor.id) {
+        api.get<{ photos?: { url: string; name?: string }[] }>(`/agencies/${editFor.id}`)
+          .then((r) => {
+            const stored = Array.isArray(r.data?.photos) ? r.data.photos : [];
+            // keep anything added while this was loading
+            setForm((p) => ({ ...p, photos: [...stored, ...p.photos.filter((x) => !stored.some((y) => y.url === x.url))] }));
+            setPhotosLoaded(true);
+          })
+          .catch(() => undefined); // stays unloaded: the save keeps leaving photos out
+      }
       setCoordText(formatCoords(initial.latitude, initial.longitude));
       setCoordMsg('');
       setBaseline(JSON.stringify(initial));
@@ -529,6 +551,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       setSellerId(sid); origSellerRef.current = sid;
     } else {
       setForm({ ...emptyForm });
+      setPhotosLoaded(true);
       setCoordText(''); setCoordMsg('');
       setBaseline(JSON.stringify(emptyForm));
       setAgreementFile(null);
@@ -702,7 +725,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       ...(canRate ? { agencyType: form.agencyType || null, commissionRatePct: rateToSave() } : {}),
       isNewAgency: form.isNewAgency,
       officeType: form.officeType || undefined,
-      photos: form.photos,
+      ...(photosLoaded ? { photos: form.photos } : {}),
       existingRelationship: form.existingRelationship || undefined,
       sellsOurProjects: form.sellsOurProjects,
       lastSaleDate: form.lastSaleDate || undefined,
