@@ -52,6 +52,7 @@ import StaffName from '../components/StaffName';
 import { initialsOf } from '../components/PersonChip';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -835,7 +836,10 @@ export default function AppointmentPage() {
           <Typography variant="h5" fontWeight={700}>Activity Calendar</Typography>
           <Typography variant="body2" color="text.secondary">Combined Calendar · Showroom Appointments · Field Visits</Typography>
         </Box>
-        <Button variant="contained" startIcon={<Add />} onClick={openCreate}>New Appointment</Button>
+        <Box display="flex" gap={1} alignItems="center">
+          <PageHistoryButton />
+          <Button variant="contained" startIcon={<Add />} onClick={openCreate}>New Appointment</Button>
+        </Box>
       </Box>
 
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}

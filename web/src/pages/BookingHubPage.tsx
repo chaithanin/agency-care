@@ -1,10 +1,11 @@
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Box, Tab, Tabs, Typography } from '@mui/material';
+import { Box, Stack, Tab, Tabs, Typography } from '@mui/material';
 import BookingPage from './BookingPage';
 import HoldingUnitsPage from './HoldingUnitsPage';
 import ClosedDealsPage from './ClosedDealsPage';
 import BoardHoldingPanel from '../components/BoardHoldingPanel';
 import { BOOKING_TABS, BookingTab, pathForBookingTab, bookingTabForPath } from '../utils/bookingTabs';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 /**
  * Booking (owner, 2026-11-20): "open Booking, Holding and Sold Deals again, make them one menu,
@@ -30,7 +31,10 @@ export default function BookingHubPage() {
 
   return (
     <Box sx={{ p: { xs: 1.5, md: 3 } }}>
-      <Typography variant="h5" fontWeight={800}>Booking</Typography>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
+        <Typography variant="h5" fontWeight={800}>Booking</Typography>
+        <PageHistoryButton />
+      </Stack>
       <Typography variant="body2" color="text.secondary" mb={1}>
         Bookings by stage, units on hold, and deals sold.
       </Typography>

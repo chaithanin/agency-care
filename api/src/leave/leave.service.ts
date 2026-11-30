@@ -1,5 +1,6 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { dayRangeFilter } from '../common/day-range';
 
 export interface CreateLeaveDto {
@@ -12,7 +13,21 @@ export interface CreateLeaveDto {
 
 @Injectable()
 export class LeaveService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    // Optional and last: the tests build this service positionally with a fake Prisma alone.
+    // Every write below goes into the shared audit log, so the History drawer on the Leave page
+    // can show who asked, approved, rejected or cancelled (owner, 2026-11-30).
+    @Optional() private audit?: AuditService,
+  ) {}
+
+  /** Fire-and-forget: AuditService swallows its own failures, so a leave is never lost to it. */
+  private logged<T extends { id: string }>(
+    userId: string | undefined, action: 'create' | 'update' | 'approve', row: T, meta: Record<string, unknown>,
+  ): T {
+    void this.audit?.log(userId, action, 'leave_request', row.id, meta);
+    return row;
+  }
 
   private calcDays(start: string, end: string): number {
     const s = new Date(start).getTime();
@@ -20,9 +35,9 @@ export class LeaveService {
     return Math.max(1, Math.round((e - s) / 86400000) + 1);
   }
 
-  async create(employeeId: string, dto: CreateLeaveDto) {
+  async create(employeeId: string, dto: CreateLeaveDto, actorUserId?: string) {
     const days = dto.days || this.calcDays(dto.startDate, dto.endDate);
-    return this.prisma.leaveRequest.create({
+    const row = await this.prisma.leaveRequest.create({
       data: {
         employeeId,
         leaveType: dto.leaveType,
@@ -33,6 +48,9 @@ export class LeaveService {
         status: 'pending',
       },
       include: { employee: { select: { id: true, name: true, code: true } } },
+    });
+    return this.logged(actorUserId, 'create', row, {
+      after: { name: row.employee?.name, leaveType: row.leaveType, days: row.days },
     });
   }
 
@@ -61,33 +79,36 @@ export class LeaveService {
     const req = await this.prisma.leaveRequest.findUnique({ where: { id } });
     if (!req) throw new NotFoundException('Leave request not found');
     if (req.status !== 'pending') throw new ForbiddenException('Only pending requests can be approved');
-    return this.prisma.leaveRequest.update({
+    const row = await this.prisma.leaveRequest.update({
       where: { id },
       data: { status: 'approved', approvedById, approvedAt: new Date() },
       include: { employee: { select: { id: true, name: true, code: true } } },
     });
+    return this.logged(approvedById, 'approve', row, { name: row.employee?.name });
   }
 
   async reject(id: string, approvedById: string, reason?: string) {
     const req = await this.prisma.leaveRequest.findUnique({ where: { id } });
     if (!req) throw new NotFoundException('Leave request not found');
     if (req.status !== 'pending') throw new ForbiddenException('Only pending requests can be rejected');
-    return this.prisma.leaveRequest.update({
+    const row = await this.prisma.leaveRequest.update({
       where: { id },
       data: { status: 'rejected', approvedById, approvedAt: new Date(), rejectedReason: reason },
       include: { employee: { select: { id: true, name: true, code: true } } },
     });
+    return this.logged(approvedById, 'update', row, { name: row.employee?.name, note: 'rejected', reason: reason ?? null });
   }
 
-  async cancel(id: string, employeeId: string) {
+  async cancel(id: string, employeeId: string, actorUserId?: string) {
     const req = await this.prisma.leaveRequest.findUnique({ where: { id } });
     if (!req) throw new NotFoundException('Leave request not found');
     if (req.employeeId !== employeeId) throw new ForbiddenException('Cannot cancel others\' requests');
     if (req.status === 'approved') throw new ForbiddenException('Cannot cancel approved requests');
-    return this.prisma.leaveRequest.update({
+    const row = await this.prisma.leaveRequest.update({
       where: { id },
       data: { status: 'cancelled' },
     });
+    return this.logged(actorUserId, 'update', row, { note: 'cancelled' });
   }
 
   /**

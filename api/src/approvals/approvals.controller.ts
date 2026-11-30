@@ -1,4 +1,5 @@
-import { BadRequestException, Controller, ForbiddenException, Get, Post, Patch, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, ForbiddenException, Get, Optional, Post, Patch, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { JwtAuthGuard } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { MessagingService } from '../notification/messaging.service';
@@ -49,6 +50,10 @@ export class ApprovalsController {
     private readonly leave: LeaveService,
     private readonly prs: PrService,
     private readonly docs: DocsService,
+    // Optional and last: tests build this controller positionally without it. Leave, PR, expense
+    // and agency decisions are audited by their own services; the custom requests below live here,
+    // so they are audited here - for the History drawer on Approvals (owner, 2026-11-30).
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   /** Unified queue — returns all pending items across all modules */
@@ -192,6 +197,9 @@ export class ApprovalsController {
         where: { id },
         data: { status: action === 'approve' ? 'approved' : 'rejected', decisionNote: note ?? null, decidedAt: now },
       });
+      void this.audit?.log(userId, action === 'approve' ? 'approve' : 'update', 'approval_request', id, {
+        after: { title: r.title }, ...(action === 'reject' ? { note: 'rejected', reason: note ?? null } : {}),
+      });
       // The requester and everybody tagged hear the outcome - being told is what tagging is for.
       const outcome = action === 'approve' ? 'Approved' : 'Rejected';
       for (const who of [r.requesterId, ...(r.ccUserIds ?? [])]) {
@@ -223,6 +231,7 @@ export class ApprovalsController {
         attachments: (body.attachments ?? []) as never,
       },
     });
+    void this.audit?.log(req.user.id, 'create', 'approval_request', created.id, { after: { title: created.title } });
     // แจ้งผู้อนุมัติ + ลิงก์เข้า queue ของเขา
     const emp = await this.db.employee.findFirst({ where: { userId: body.approverId }, select: { id: true } }).catch(() => null);
     if (emp) {

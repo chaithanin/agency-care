@@ -30,6 +30,7 @@ import { initialsOf } from '../components/PersonChip';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 interface Attachment { url: string; name?: string }
 interface Ann {
@@ -121,6 +122,7 @@ export default function NewsFeedPage() {
           <Typography variant="h5" fontWeight={800} sx={{ fontSize: { xs: '1.05rem', md: '1.5rem' } }}>Company News</Typography>
         </Stack>
         <Stack direction="row" spacing={1}>
+          <PageHistoryButton />
           <Button size="small" startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
           {canAuthor && <Button size="small" variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>New Announcement</Button>}
         </Stack>

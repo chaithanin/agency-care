@@ -1,0 +1,237 @@
+/**
+ * What the History drawer shows on each page, and where an entry links to (owner, 2026-11-30:
+ * "add here and in every page in the system - history activities logs - the running list of all
+ * our staff activities/updates ... who edited information or added new information").
+ *
+ * Pure on purpose - no React, no API - so the api tests import it and check it against the real
+ * routes in App.tsx: a routed page that is neither mapped here nor marked as having no record type
+ * of its own fails a test, so a new module cannot quietly open the drawer on "All activity".
+ *
+ * `entities` are the strings the server writes into `audit_logs.entity` (grep `audit.log(` and
+ * `auditLog.create` in api/src). An empty list means the page has no record type of its own (a
+ * dashboard, a report, a redirect) or a module whose writes are not audited yet - the drawer then
+ * opens on "All activity", which is still the full running list.
+ */
+
+export interface PageRule {
+  /** Matched against `location.pathname`. A capture group, when present, is the record id. */
+  re: RegExp;
+  /** Chip label for the page's own scope. */
+  label: string;
+  /** Audit entity strings for the page. Empty = no record type of its own. */
+  entities: string[];
+  /** On a record's own page: the entities whose `entityId` is that record's id. */
+  record?: string[];
+}
+
+const AGENCY_FAMILY = ['agency', 'agency_location', 'agency_onboarding', 'agency_matrix', 'agency_transfer', 'agency_promotion'];
+/** Rows keyed by the agency's own id, so an agency's page can ask for exactly its history. */
+const AGENCY_RECORD = ['agency', 'agency_onboarding', 'agency_matrix'];
+const DEAL_FAMILY = ['deal', 'deal_stage', 'deal_commission', 'deal_promotion_value', 'seller_name_link'];
+const HOLDING_FAMILY = ['holding_unit', 'holding_refund', 'holding_follow_up'];
+const PAYMENT_FAMILY = ['deal_payment_plan', 'deal_payment_schedule', 'deal_payment_transaction', 'deal_payment_reversal'];
+const PEOPLE_FAMILY = ['employee', 'user', 'role_migration'];
+const SOCIAL_FAMILY = [
+  'social_post', 'social_account', 'social_account_group', 'social_official_post', 'social_media_file',
+  'social_publishing_batch', 'social_publishing_task', 'social_export', 'social_schedule', 'social_post_template',
+  'social_campaign',
+];
+const ZOHO_FAMILY = ['integration_connection', 'zoho_sync', 'zoho_import', 'zoho_dry_run', 'zoho_review', 'zoho_history'];
+const META_FAMILY = ['meta_connection', 'meta_asset', 'meta_assets', 'meta_leads'];
+const NONE: string[] = [];
+
+/**
+ * First match wins, so a record's page comes before its list. Every route in App.tsx must match
+ * one of these (test: api/test/web/activity-history-every-page.spec.ts).
+ */
+export const PAGE_RULES: PageRule[] = [
+  // ── Sales ──
+  { re: /^\/online-sale\/pipeline(?:\/|$)/, label: 'Online pipeline', entities: DEAL_FAMILY },
+  { re: /^\/online-sale\/dashboard(?:\/|$)/, label: 'Online sale', entities: ['customer_lead', 'deal'] },
+  { re: /^\/online-sale(?:\/|$)/, label: 'Online leads', entities: ['customer_lead', 'customer_record'] },
+  { re: /^\/deals\/departed(?:\/|$)/, label: 'Departed deals', entities: ['deal', 'legacy_activate_deal'] },
+  { re: /^\/deals\/hidden(?:\/|$)/, label: 'Hidden deals', entities: ['deal'] },
+  { re: /^\/deals-venio(?:\/|$)/, label: 'Venio', entities: NONE },
+  { re: /^\/deals(?:\/|$)/, label: 'Leads', entities: [...DEAL_FAMILY, 'deals_settings'] },
+  { re: /^\/pipeline(?:\/|$)/, label: 'Pipeline', entities: ['deal', 'deal_stage'] },
+  { re: /^\/closed-deals(?:\/|$)/, label: 'Closed deals', entities: ['deal'] },
+  { re: /^\/bookings\/holding(?:\/|$)/, label: 'Holding', entities: HOLDING_FAMILY },
+  { re: /^\/bookings\/sold(?:\/|$)/, label: 'Sold', entities: ['deal', 'booking'] },
+  { re: /^\/bookings(?:\/|$)/, label: 'Bookings', entities: ['booking', 'unit'] },
+  { re: /^\/booking-events(?:\/|$)/, label: 'Booking events', entities: NONE },
+  { re: /^\/holdings(?:\/|$)/, label: 'Holding', entities: HOLDING_FAMILY },
+  { re: /^\/payments(?:\/|$)/, label: 'Payments', entities: PAYMENT_FAMILY },
+  { re: /^\/payment-plans(?:\/|$)/, label: 'Payment plans', entities: ['payment_plan_master', 'deal_payment_plan'] },
+  { re: /^\/commissions(?:\/|$)/, label: 'Commissions', entities: ['deal_commission', 'deal_commission_adjustment', 'deal_promotion_value'] },
+  { re: /^\/price-list(?:\/|$)/, label: 'Price list', entities: ['price_list_file', 'unit'] },
+  { re: /^\/customers\/([^/]+)/, label: 'Customers', entities: ['customer_lead', 'customer_record'], record: ['customer_lead'] },
+  { re: /^\/customers(?:\/|$)/, label: 'Customers', entities: ['customer_lead', 'customer_record'] },
+  { re: /^\/leads-registration(?:\/|$)/, label: 'Leads registration', entities: ['customer_lead'] },
+  { re: /^\/settings\/seller-mapping(?:\/|$)/, label: 'Seller mapping', entities: ['seller_name_link'] },
+
+  // ── Agencies ──
+  { re: /^\/agencies\/([^/]+)/, label: 'Agencies', entities: AGENCY_FAMILY, record: AGENCY_RECORD },
+  { re: /^\/agencies(?:\/|$)/, label: 'Agencies', entities: AGENCY_FAMILY },
+  { re: /^\/agency-transfers(?:\/|$)/, label: 'Agency transfers', entities: ['agency_transfer'] },
+  { re: /^\/agency-approvals(?:\/|$)/, label: 'Agency approvals', entities: ['agency'] },
+  { re: /^\/agency-location-verification(?:\/|$)/, label: 'Location checks', entities: ['agency_location', 'agency'] },
+  { re: /^\/agency-matrix(?:\/|$)/, label: 'Agency matrix', entities: ['agency_matrix'] },
+  { re: /^\/agency-care\/promotions\/(?!create(?:\/|$))([^/]+)/, label: 'Agency promotions', entities: ['agency_promotion'], record: ['agency_promotion'] },
+  { re: /^\/agency-care\/promotion/, label: 'Agency promotions', entities: ['agency_promotion'] },
+  { re: /^\/agency-scores(?:\/|$)/, label: 'Agency scores', entities: NONE },
+  { re: /^\/agency-acquisition(?:\/|$)/, label: 'Acquisition', entities: NONE },
+  { re: /^\/onboarding(?:\/|$)/, label: 'Onboarding', entities: ['agency_onboarding'] },
+  { re: /^\/assignments(?:\/|$)/, label: 'Assignments', entities: ['agency'] },
+  { re: /^\/(?:assignment-planner|auto-assign|quick-assign)(?:\/|$)/, label: 'Assignments', entities: NONE },
+  { re: /^\/advertising\/([^/]+)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'], record: ['advertising_request'] },
+  { re: /^\/advertising(?:\/|$)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'] },
+  { re: /^\/material-requests\/([^/]+)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'], record: ['material_request'] },
+  { re: /^\/material-requests(?:\/|$)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'] },
+  { re: /^\/promotions(?:\/|$)/, label: 'Promotions', entities: ['promotion'] },
+  { re: /^\/promotion-messages(?:\/|$)/, label: 'Promotion messages', entities: NONE },
+
+  // ── Visits, calendar, tasks ──
+  { re: /^\/visits\/([^/]+)/, label: 'Visits', entities: ['visit_plan'], record: ['visit_plan'] },
+  { re: /^\/visits(?:\/|$)/, label: 'Visits', entities: ['visit_plan'] },
+  { re: /^\/plans(?:\/|$)/, label: 'Visit plans', entities: ['visit_plan'] },
+  { re: /^\/(?:my-visits|office-visits)(?:\/|$)/, label: 'Office visits', entities: ['office_visit'] },
+  { re: /^\/appointments(?:\/|$)/, label: 'Appointments', entities: ['appointment'] },
+  { re: /^\/activity-calendar(?:\/|$)/, label: 'Calendar', entities: ['appointment', 'visit_plan', 'office_visit'] },
+  { re: /^\/calendar(?:\/|$)/, label: 'Calendar', entities: ['appointment', 'visit_plan', 'office_visit', 'task'] },
+  { re: /^\/tasks(?:\/|$)/, label: 'Tasks', entities: ['task'] },
+  { re: /^\/conversations(?:\/|$)/, label: 'Conversations', entities: ['conversation_log', 'activity_conversation'] },
+  { re: /^\/(?:sale-assessments|assessment-dashboard)(?:\/|$)/, label: 'Assessments', entities: ['sale_assessment', 'assessment_category'] },
+
+  // ── Management and company ──
+  { re: /^\/management\/tasks\/([^/]+)/, label: 'Tasks', entities: ['task'], record: ['task'] },
+  { re: /^\/management\/meetings\/([^/]+)/, label: 'Meetings', entities: ['meeting', 'meeting_action_item'], record: ['meeting'] },
+  { re: /^\/management\/meetings(?:\/|$)/, label: 'Meetings', entities: ['meeting', 'meeting_action_item'] },
+  { re: /^\/management\/documents(?:\/|$)/, label: 'Company documents', entities: ['company_document'] },
+  { re: /^\/management(?:\/|$)/, label: 'Tasks', entities: ['task'] },
+  { re: /^\/help-requests(?:\/|$)/, label: 'Help requests', entities: ['help_request'] },
+  { re: /^\/approvals(?:\/|$)/, label: 'Approvals', entities: ['approval_request', 'leave_request', 'purchase_request', 'expense'] },
+  { re: /^\/leave(?:\/|$)/, label: 'Leave', entities: ['leave_request'] },
+  { re: /^\/pr\/(?!create(?:\/|$))([^/]+)/, label: 'Purchase requests', entities: ['purchase_request'], record: ['purchase_request'] },
+  { re: /^\/pr(?:\/|$)/, label: 'Purchase requests', entities: ['purchase_request'] },
+  { re: /^\/expenses-venio(?:\/|$)/, label: 'Venio', entities: NONE },
+  { re: /^\/expenses(?:\/|$)/, label: 'Expenses', entities: ['expense'] },
+  { re: /^\/regulations(?:\/|$)/, label: 'Rules & regulations', entities: ['regulation'] },
+  { re: /^\/news(?:\/|$)/, label: 'Company news', entities: ['announcement'] },
+  { re: /^\/(?:employees|people)(?:\/|$)/, label: 'People', entities: PEOPLE_FAMILY },
+  { re: /^\/users(?:\/|$)/, label: 'People', entities: PEOPLE_FAMILY },
+  { re: /^\/settings\/tags(?:\/|$)/, label: 'Tags', entities: ['tag'] },
+
+  // ── Marketing and integrations ──
+  { re: /^\/(?:social-center|social)(?:\/|$)/, label: 'Social media', entities: SOCIAL_FAMILY },
+  { re: /^\/settings\/integrations\/social(?:\/|$)/, label: 'Social accounts', entities: ['social_account', 'social_account_group'] },
+  { re: /^\/settings\/integrations\/zoho(?:\/|$)/, label: 'Zoho', entities: ZOHO_FAMILY },
+  { re: /^\/settings\/integrations\/meta(?:\/|$)/, label: 'Meta', entities: META_FAMILY },
+  { re: /^\/marketing\/drafts\/([^/]+)/, label: 'Ad drafts', entities: ['ad_draft'], record: ['ad_draft'] },
+  { re: /^\/marketing\/drafts(?:\/|$)/, label: 'Ad drafts', entities: ['ad_draft'] },
+  { re: /^\/marketing\/campaigns(?:\/|$)/, label: 'Campaigns', entities: ['meta_campaign'] },
+  { re: /^\/marketing\/leads(?:\/|$)/, label: 'Meta leads', entities: ['meta_leads'] },
+  { re: /^\/marketing\/whatsapp(?:\/|$)/, label: 'WhatsApp', entities: ['wa_message'] },
+  { re: /^\/marketing\/budgets(?:\/|$)/, label: 'Budgets', entities: ['marketing_budget'] },
+  { re: /^\/marketing\/audiences(?:\/|$)/, label: 'Audiences', entities: ['meta_audience'] },
+  { re: /^\/marketing\/creatives(?:\/|$)/, label: 'Creatives', entities: ['creative_asset'] },
+  { re: /^\/marketing\/results(?:\/|$)/, label: 'Results', entities: ['meta_campaign', 'capi_run'] },
+
+  // ── No record type of their own: dashboards, reports, redirects, settings, chat ──
+  // Or a module whose writes are not audited yet (see the PR's follow-up list); the drawer then
+  // opens on "All activity".
+  {
+    re: /^\/(?:$|home|dashboard|modern-dashboard|my-day|kpi|analytics|reports|site-visit-report|visit-summary-report|seller-performance|selling-quota|staff-calendar|scheduling|route|team|contacts|calls|chat|notifications|notification-center|notification-settings|notification-role-defaults|profile|settings|daily-compliance-settings|ai-center|ai-risk|ai-forecast|ai-health|audit|master-data|training|training-test|evaluations|deposits|projects|construction|venio|venio-insights|broadcast|workflow-board|workflows|blueprint|docs|posm|inventory|products|models|ctn-delivery|line-checker|line-rich-menu|line-connection|line-link|line|login)(?:\/|$)/,
+    label: '',
+    entities: NONE,
+  },
+];
+
+export interface PageEntity {
+  label: string;
+  /** Audit entity strings for the page; empty = "All activity". */
+  entities: string[];
+  /** On a record's own page, its id and the entities keyed by it. */
+  record: { id: string; entities: string[] } | null;
+}
+
+/** The rule a path falls under, or `undefined` when no rule covers it (a test fails on that). */
+export function ruleFor(pathname: string): PageRule | undefined {
+  return PAGE_RULES.find((r) => r.re.test(pathname));
+}
+
+/** What the History drawer opens on for this page. `null` = nothing page-specific. */
+export function pageEntityOf(pathname: string): PageEntity | null {
+  const rule = ruleFor(pathname);
+  if (!rule || !rule.entities.length) return null;
+  const m = rule.re.exec(pathname);
+  const id = rule.record && m && m[1] ? decodeURIComponent(m[1]) : null;
+  return { label: rule.label, entities: rule.entities, record: id && rule.record ? { id, entities: rule.record } : null };
+}
+
+/** Where a record opens, when this app has a screen for it. */
+export function linkOf(entity: string, id: string | null | undefined): string | null {
+  if (!id) return null;
+  const e = encodeURIComponent(id);
+  switch (entity) {
+    case 'deal': case 'booking': case 'deal_commission': case 'deal_promotion_value': return `/deals?open=${e}`;
+    case 'agency': case 'agency_onboarding': case 'agency_matrix': return `/agencies/${e}`;
+    case 'customer_lead': return `/customers/${e}`;
+    case 'task': return `/management/tasks/${e}`;
+    case 'meeting': return `/management/meetings/${e}`;
+    case 'purchase_request': return `/pr/${e}`;
+    case 'advertising_request': return `/advertising/${e}`;
+    case 'material_request': return `/material-requests/${e}`;
+    case 'visit_plan': return `/visits/${e}`;
+    case 'ad_draft': return `/marketing/drafts/${e}`;
+    case 'agency_promotion': return `/agency-care/promotions/${e}`;
+    // List pages with no per-record route: open the module, where the record is one click away.
+    case 'company_document': return '/management/documents';
+    case 'help_request': return '/help-requests';
+    case 'leave_request': return '/leave';
+    case 'expense': return '/expenses';
+    case 'regulation': return '/regulations';
+    case 'announcement': return '/news';
+    case 'approval_request': return '/approvals';
+    default: return null;
+  }
+}
+
+/** "30 Nov 2026, 14:05" in Bangkok, whatever the browser's own time zone is. */
+export function bangkokDateTime(iso: string | Date): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-GB', {
+    timeZone: 'Asia/Bangkok', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+  });
+}
+
+/** "just now", "5 min ago", "3 h ago", "2 d ago" - the at-a-glance half of the time column. */
+export function agoText(iso: string | Date, now: Date = new Date()): string {
+  const ms = now.getTime() - new Date(iso).getTime();
+  if (!isFinite(ms)) return '';
+  const min = Math.floor(ms / 60000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.floor(h / 24);
+  return `${d} d ago`;
+}
+
+/** The query the drawer sends for a scope. Paged by `offset`; never capped silently. */
+export function historyParams(opts: {
+  scope: 'record' | 'page' | 'all'; page: PageEntity | null; limit: number; offset: number;
+  userId?: string | null; search?: string | null;
+}): Record<string, string | number> {
+  const p: Record<string, string | number> = { limit: opts.limit, offset: opts.offset };
+  if (opts.scope === 'record' && opts.page?.record) {
+    p.entity = opts.page.record.entities.join(',');
+    p.entityId = opts.page.record.id;
+  } else if (opts.scope !== 'all' && opts.page) {
+    p.entity = opts.page.entities.join(',');
+  }
+  if (opts.userId) p.userId = opts.userId;
+  const q = (opts.search ?? '').trim();
+  if (q) p.search = q;
+  return p;
+}

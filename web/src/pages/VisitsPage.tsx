@@ -18,6 +18,7 @@ import TablePager from '../components/TablePager';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import { formatDate } from '../utils/format';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 // Phase 4 — Visits: one record set for the whole system.
 //
@@ -112,6 +113,7 @@ export default function VisitsPage() {
           </Typography>
         </Box>
         <Stack direction="row" spacing={1}>
+          <PageHistoryButton />
           <Button startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
           <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => setAdding(true)}>Add Visit</Button>
         </Stack>

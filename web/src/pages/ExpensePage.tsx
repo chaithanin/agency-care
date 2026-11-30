@@ -23,6 +23,7 @@ import { formatDate, formatMoney } from '../utils/format';
 import Attachments from '../components/Attachments';
 import StaffName from '../components/StaffName';
 import { activeDot, AreaGradient, CROSSHAIR, motionProps } from '../components/ui/chartMotion';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 const CATEGORIES = ['fuel','food','accommodation','other'];
 const CAT_LABELS: Record<string,string> = { fuel:'Fuel', food:'Food', accommodation:'Accommodation', other:'Other' };
@@ -306,6 +307,7 @@ export default function ExpensePage() {
           <Typography variant="body2" color="text.secondary">Expense Report — {items.length} items</Typography>
         </Box>
         <Box display="flex" gap={1}>
+          <PageHistoryButton />
           <ExportPdfButton tableId="expenses-table" filename="expenses" title="Expenses" />
           <Tooltip title="Refresh"><IconButton aria-label="Refresh" onClick={load}><Refresh /></IconButton></Tooltip>
           <Button startIcon={<Add />} variant="contained" onClick={() => { setError(''); setShowForm(true); }}>Add Expense</Button>

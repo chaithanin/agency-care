@@ -27,6 +27,7 @@ import StaffName from '../components/StaffName';
 import PrAttachmentList, { type PrAttachment } from '../components/PrAttachmentList';
 import { toast } from '../components/toast';
 import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 interface PrSummary {
   id: string;
@@ -230,6 +231,7 @@ export default function PrPage() {
           <Typography variant="body2" color="text.secondary">Track PRs until closed — {total} items</Typography>
         </Box>
         <Box display="flex" gap={1}>
+          <PageHistoryButton />
           <ExportPdfButton tableId="pr-table" filename="purchase-requests" title="Purchase Requests" size="small" />
           {isManager && <Button variant="outlined" startIcon={<Download />} onClick={exportCsv}>{t('prt.export')}</Button>}
           <Button variant="contained" startIcon={<Add />} onClick={() => navigate('/pr/create')}>{t('prt.create')}</Button>

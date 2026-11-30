@@ -23,6 +23,7 @@ import StaffName from '../components/StaffName';
 import { initialsOf } from '../components/PersonChip';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { useAuth } from '../auth/AuthContext';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 /** The tab after the module tabs: requests I sent or was tagged on. */
 const MINE_TAB = 7;
@@ -174,7 +175,7 @@ export default function ApprovalCenterPage() {
           <Typography variant="h5" fontWeight={700}>Approval Center</Typography>
           <Typography variant="body2" color="text.secondary">All pending approval items</Typography>
         </Box>
-        <Box display="flex" gap={1} alignItems="center"><Button variant="contained" size="small" onClick={() => setCreateOpen(true)}>+ New Request</Button><Tooltip title="Refresh"><IconButton aria-label="Refresh approval queue" onClick={load}><Refresh /></IconButton></Tooltip></Box>
+        <Box display="flex" gap={1} alignItems="center"><PageHistoryButton /><Button variant="contained" size="small" onClick={() => setCreateOpen(true)}>+ New Request</Button><Tooltip title="Refresh"><IconButton aria-label="Refresh approval queue" onClick={load}><Refresh /></IconButton></Tooltip></Box>
       </Box>
 
       {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
