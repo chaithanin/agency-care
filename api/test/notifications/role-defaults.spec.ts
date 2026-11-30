@@ -68,7 +68,8 @@ describe('a default can be taken back off', () => {
     for (const block of [del.slice(0, 500), set.slice(0, 500)]) {
       expect(block).toMatch(/canManageNotifications\(user\.role\)/);
     }
-    expect(CONTROLLER).toMatch(/@Roles\('admin', 'super_admin'\)\s*\n\s*@Delete\('role-defaults/);
+    // manager named since RolesGuard stopped letting manager through every @Roles (2026-11-30)
+    expect(CONTROLLER).toMatch(/@Roles\('admin', 'manager', 'super_admin'\)\s*\n\s*@Delete\('role-defaults/);
   });
 
   it('and the page offers it only where there is something to undo', () => {

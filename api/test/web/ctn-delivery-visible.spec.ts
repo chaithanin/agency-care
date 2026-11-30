@@ -40,8 +40,9 @@ describe('the parked events are reachable', () => {
     // the list carries agency ids and raw upstream errors
     const stuck = CONTROLLER.slice(CONTROLLER.indexOf("@Get('outbox/stuck')") - 120);
     const retry = CONTROLLER.slice(CONTROLLER.indexOf("@Post('outbox/retry')") - 200);
-    expect(stuck).toMatch(/@Roles\('admin', 'super_admin'\)/);
-    expect(retry).toMatch(/@Roles\('admin', 'super_admin'\)/);
+    // manager named since RolesGuard stopped letting manager through every @Roles (2026-11-30)
+    expect(stuck).toMatch(/@Roles\('admin', 'manager', 'super_admin'\)/);
+    expect(retry).toMatch(/@Roles\('admin', 'manager', 'super_admin'\)/);
   });
 });
 
