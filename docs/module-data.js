@@ -17,7 +17,7 @@ const GROUPS = [
     ['Employee Chat', '/chat', 'Internal staff messaging — direct and group conversations, search across both people and messages, and an in-app notification for each new message. The people list shows every active internal account; agency accounts are excluded.', ''],
     ['Dashboard', '/dashboard', 'Four sections: Daily Activity Compliance, Plan vs Actual, Seller Performance and Who&apos;s Working Today. <b>Live now</b> is a current snapshot and is deliberately not affected by the date range above it.', ''],
     ['Management', '/management', 'The management queue in four tabs: Due today, Due soon (within 2 days), Overdue, and Waiting for approval.', 'Managers only'],
-    ['Company News', '/news', 'Company announcements, with comments.', ''],
+    ['Company News', '/news', 'Company announcements, with comments. The author, or an Admin, can edit an announcement and add or remove its files after it is published, without sending it again.', ''],
     ['Rules &amp; Regulations', '/regulations', 'The company rule book.', ''],
   ]],
   ['Sales', 'sales', 'Everything from a new lead to a closed deal, and the money that follows it.', [
