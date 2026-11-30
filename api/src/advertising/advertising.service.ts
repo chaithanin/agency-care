@@ -5,16 +5,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { businessDay } from '../common/day-range';
+import { AD_CHAIN, AD_STAGE_LABEL } from './advertising-stages';
 
 // สายอนุมัติตาม MKTG-MEMO: submit → Marketing → Agency Support → CMO → CEO → Approved
-const CHAIN = ['marketing', 'agency_support', 'cmo', 'ceo'] as const;
+// (advertising-stages.ts - the Management task the request opens names the stages the same way)
+const CHAIN = AD_CHAIN;
 /** The name a request's files are stored under in the shared attachments store. */
 export const AD_REQUEST_ENTITY = 'advertising_request';
-const STAGE_LABEL: Record<string, string> = {
-  draft: 'Draft', marketing: 'Marketing Manager review', agency_support: 'Agency Support review',
-  cmo: 'CMO approval', ceo: 'CEO final approval', approved: 'Approved', rejected: 'Rejected',
-  running: 'Running', completed: 'Completed',
-};
+const STAGE_LABEL = AD_STAGE_LABEL;
 
 @Injectable()
 export class AdvertisingService {
