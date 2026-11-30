@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Table, TableHead, TableRow, TableCell, TableBody,
   Button, Stack, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
@@ -43,6 +44,25 @@ interface LeaveRequest {
   createdAt: string;
   employee: { id: string; name: string; code: string; position: string };
   approvedBy?: { id: string; name: string };
+  /** The Management task this leave opened (owner, 2026-11-30), when it has one. */
+  linkedTask?: { id: string; title: string; status: string } | null;
+}
+
+const TASK_STATUS_TEXT: Record<string, string> = {
+  pending: 'Not started', in_progress: 'In progress', waiting: 'Waiting', submitted: 'Waiting for review',
+  done: 'Completed', cancelled: 'Cancelled', overdue: 'Overdue',
+};
+
+/** The way from a leave to its Management task - deciding either one decides both. */
+function LeaveTaskLink({ task }: { task?: LeaveRequest['linkedTask'] }) {
+  if (!task) return null;
+  return (
+    <Tooltip title={task.title}>
+      <Button size="small" component={RouterLink} to={`/management/tasks/${task.id}`} sx={{ alignSelf: 'center' }}>
+        Task: {TASK_STATUS_TEXT[task.status] ?? task.status}
+      </Button>
+    </Tooltip>
+  );
 }
 
 interface HistoryRecord {
@@ -229,7 +249,11 @@ export default function LeavePage() {
     (r) => [r.employee?.name, r.employee?.code, r.employee?.position, r.leaveType, r.reason,
       r.status, r.approvedBy?.name],
   );
-  const byTab = tab === 'all' ? rows : rows.filter((r) => r.status === tab);
+  // `?request=<id>`: one leave, opened from its Management task (leave-task-link.rules.ts)
+  const [params, setParams] = useSearchParams();
+  const onlyRequest = params.get('request');
+  const byTab = (tab === 'all' ? rows : rows.filter((r) => r.status === tab))
+    .filter((r) => !onlyRequest || r.id === onlyRequest);
   const filtered = filter(byTab);
   const mobilePg = usePagination(filtered, 'leave.mobile');
   const leaveEmpty = tab === 'all'
@@ -498,6 +522,12 @@ export default function LeavePage() {
         </Stack>
       </Stack>
 
+      {onlyRequest && (
+        <Alert severity="info" sx={{ mb: 2 }}
+          action={<Button color="inherit" size="small" onClick={() => { const p = new URLSearchParams(params); p.delete('request'); setParams(p, { replace: true }); }}>Show all</Button>}>
+          Showing one leave request, opened from its task.
+        </Alert>
+      )}
       <Tabs value={tab} onChange={(_, v) => setTab(v as any)} sx={{ mb: 2 }}>
         <Tab value="all" label={t('leave.tabAll')} />
         <Tab value="pending" label={t('leave.tabPending')} />
@@ -580,6 +610,7 @@ export default function LeavePage() {
                       {t('leave.cancel')}
                     </Button>
                   )}
+                  <LeaveTaskLink task={r.linkedTask} />
                   {r.approvedBy && (
                     <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
                       {t('leave.approvedBy')} <StaffName inline variant="caption" size={18} name={r.approvedBy.name} userId={r.approvedBy.id} />
@@ -652,6 +683,7 @@ export default function LeavePage() {
                             {t('leave.cancel')}
                           </Button>
                         )}
+                        <LeaveTaskLink task={r.linkedTask} />
                         {r.approvedBy && (
                           <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
                             {t('leave.approvedBy')} <StaffName inline variant="caption" size={18} name={r.approvedBy.name} userId={r.approvedBy.id} />

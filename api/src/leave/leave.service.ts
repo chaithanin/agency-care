@@ -1,7 +1,11 @@
-import { Injectable, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, ForbiddenException, OnModuleInit, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { dayRangeFilter } from '../common/day-range';
+import { LinkedTaskActor, LinkedTaskRow, LinkedTaskService, TaskSourceView } from '../task-link/linked-task.service';
+import { canApproveLeave, mayDecideLeave } from './leave-approval.rules';
+import { LeaveRow, LeaveTaskLinkService } from './leave-task-link.service';
+import { decisionForTaskStatus, LEAVE_TASK_SOURCE, leaveRequestPath, leaveSpan, leaveTypeLabel, taskStatusForLeave } from './leave-task-link.rules';
 
 export interface CreateLeaveDto {
   leaveType: string;
@@ -12,14 +16,28 @@ export interface CreateLeaveDto {
 }
 
 @Injectable()
-export class LeaveService {
+export class LeaveService implements OnModuleInit {
+  private readonly logger = new Logger(LeaveService.name);
+
   constructor(
     private prisma: PrismaService,
     // Optional and last: the tests build this service positionally with a fake Prisma alone.
     // Every write below goes into the shared audit log, so the History drawer on the Leave page
     // can show who asked, approved, rejected or cancelled (owner, 2026-11-30).
     @Optional() private audit?: AuditService,
+    // The leave's Management task (owner, 2026-11-30). Optional, after audit, for the same reason.
+    @Optional() private readonly link?: LeaveTaskLinkService,
+    @Optional() private readonly linked?: LinkedTaskService,
   ) {}
+
+  /** The task side asks this service before it closes a leave's task. */
+  onModuleInit() {
+    this.linked?.register(LEAVE_TASK_SOURCE, {
+      beforeTaskStatus: (task, next, actor, opts) => this.beforeTaskStatus(task, next, actor, opts.note),
+      describe: (task, viewer) => this.describe(task, viewer),
+      closableBy: (tasks, viewer) => this.closableBy(tasks, viewer),
+    });
+  }
 
   /** Fire-and-forget: AuditService swallows its own failures, so a leave is never lost to it. */
   private logged<T extends { id: string }>(
@@ -49,6 +67,10 @@ export class LeaveService {
       },
       include: { employee: { select: { id: true, name: true, code: true } } },
     });
+    // Its Management task, for the requester's supervisor (owner, 2026-11-30). Silent, and never
+    // the reason a leave fails to save.
+    await this.link?.openLeaveTask(row as LeaveRow)
+      .catch((e) => this.logger.warn(`leave ${row.id}: task not created - ${(e as Error).message}`));
     return this.logged(actorUserId, 'create', row, {
       after: { name: row.employee?.name, leaveType: row.leaveType, days: row.days },
     });
@@ -65,7 +87,7 @@ export class LeaveService {
         lt: new Date(year, mon, 1),
       };
     }
-    return this.prisma.leaveRequest.findMany({
+    const rows = await this.prisma.leaveRequest.findMany({
       where,
       include: {
         employee: { select: { id: true, name: true, code: true, position: true } },
@@ -73,8 +95,17 @@ export class LeaveService {
       },
       orderBy: { createdAt: 'desc' },
     });
+    // each leave's Management task, so the Leave page links to it - one query for the page
+    const tasks = this.link ? await this.link.tasksOf(rows.map((r) => r.id)).catch(() => null) : null;
+    return tasks ? rows.map((r) => ({ ...r, linkedTask: tasks.get(r.id) ?? null })) : rows;
   }
 
+  /**
+   * Approve. The one path for every door - the Leave page, the Approval Center and the leave's
+   * Management task - so an approved leave is the same thing whichever was used: marked approved
+   * (what the dashboards, the team workload and the staff calendar read as "on leave"), audited,
+   * and its task completed.
+   */
   async approve(id: string, approvedById: string) {
     const req = await this.prisma.leaveRequest.findUnique({ where: { id } });
     if (!req) throw new NotFoundException('Leave request not found');
@@ -84,6 +115,7 @@ export class LeaveService {
       data: { status: 'approved', approvedById, approvedAt: new Date() },
       include: { employee: { select: { id: true, name: true, code: true } } },
     });
+    await this.closeTask(row, approvedById);
     return this.logged(approvedById, 'approve', row, { name: row.employee?.name });
   }
 
@@ -96,6 +128,7 @@ export class LeaveService {
       data: { status: 'rejected', approvedById, approvedAt: new Date(), rejectedReason: reason },
       include: { employee: { select: { id: true, name: true, code: true } } },
     });
+    await this.closeTask(row, approvedById);
     return this.logged(approvedById, 'update', row, { name: row.employee?.name, note: 'rejected', reason: reason ?? null });
   }
 
@@ -108,7 +141,91 @@ export class LeaveService {
       where: { id },
       data: { status: 'cancelled' },
     });
+    // withdrawn: its task is cancelled too, written as the requester's
+    if (this.link) {
+      const by = actorUserId
+        ?? (await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { userId: true } }).catch(() => null))?.userId;
+      if (by) await this.closeTask(row, by);
+    }
     return this.logged(actorUserId, 'update', row, { note: 'cancelled' });
+  }
+
+  /** The leave moved: its task follows, straight to the task table, so this never comes back here. */
+  private async closeTask(l: LeaveRow, actorId: string) {
+    if (!this.link) return;
+    const name = (await this.prisma.user.findUnique({ where: { id: actorId }, select: { name: true } }).catch(() => null))?.name ?? '';
+    await this.link.onLeaveChanged(l, { id: actorId, name })
+      .catch((e) => this.logger.warn(`leave ${l.id}: task not closed - ${(e as Error).message}`));
+  }
+
+  // ── The leave's Management task (owner, 2026-11-30) ─────────────────────────
+
+  /** A leave with the login of the person on leave - the self-decision check needs it. */
+  private leaveForTask(id: string) {
+    return this.prisma.leaveRequest.findUnique({
+      where: { id },
+      include: { employee: { select: { id: true, name: true, userId: true } }, approvedBy: { select: { id: true, name: true } } },
+    });
+  }
+
+  /**
+   * Somebody is moving a leave's task. Closing it is the leave's decision, so it is made here
+   * through approve() / reject() - by a leave approver, never by the person on leave. Anything
+   * short of closing is the task holder's own business and the leave stays pending.
+   */
+  async beforeTaskStatus(task: LinkedTaskRow, next: string, actor: LinkedTaskActor, note?: string | null): Promise<LinkedTaskRow | null> {
+    const action = decisionForTaskStatus(next);
+    if (!action || !task.sourceId) return null;
+    const l = await this.leaveForTask(task.sourceId);
+    if (!l) return null; // the leave is gone; the task is just a task now
+    if (l.status !== 'pending') {
+      // Already decided or withdrawn. Closing the task the same way only brings it into line.
+      if (taskStatusForLeave(l.status) === next) return (await this.link?.onLeaveChanged(l, actor)) ?? null;
+      throw new BadRequestException(`This leave request was already ${l.status}, so its task cannot be ${next === 'done' ? 'completed' : 'cancelled'}`);
+    }
+    if (!mayDecideLeave(actor, { requesterUserId: l.employee?.userId })) {
+      throw new ForbiddenException(canApproveLeave(actor)
+        ? 'You cannot approve or reject your own leave request'
+        : 'Only a leave approver can approve or reject this leave request');
+    }
+    if (action === 'approve') await this.approve(l.id, actor.id);
+    else await this.reject(l.id, actor.id, note?.trim() || undefined);
+    return this.prisma.task.findUnique({ where: { id: task.id } });
+  }
+
+  /** What the task page shows about its leave: only what the leave list shows - no reason, no files. */
+  async describe(task: LinkedTaskRow, viewer: LinkedTaskActor): Promise<TaskSourceView | null> {
+    if (!task.sourceId) return null;
+    const l = await this.leaveForTask(task.sourceId);
+    if (!l) return null;
+    let decider: string | null = l.approvedBy?.name ?? null;
+    if (!decider && l.status === 'pending' && task.assignedToId) {
+      decider = (await this.prisma.employee.findUnique({ where: { id: task.assignedToId }, select: { name: true } }).catch(() => null))?.name ?? null;
+    }
+    return {
+      type: LEAVE_TASK_SOURCE, id: l.id, label: 'Leave request',
+      title: `${l.employee?.name ?? 'Staff'} - ${leaveTypeLabel(l.leaveType)}, ${leaveSpan(l)}`,
+      status: l.status,
+      path: leaveRequestPath(l.id),
+      canDecide: l.status === 'pending' && mayDecideLeave(viewer, { requesterUserId: l.employee?.userId }),
+      decider,
+      decisionNote: l.status === 'rejected' ? l.rejectedReason ?? null : null,
+      // NOT the leave's files: a medical certificate stays on the leave, behind its own rule
+      filesEntity: null,
+    };
+  }
+
+  /** Of these tasks, the ones whose leave is still pending and this person may decide. */
+  async closableBy(tasks: LinkedTaskRow[], viewer: LinkedTaskActor): Promise<Set<string>> {
+    if (!canApproveLeave(viewer)) return new Set();
+    const ids = tasks.map((t) => t.sourceId).filter(Boolean) as string[];
+    if (!ids.length) return new Set();
+    const open = await this.prisma.leaveRequest.findMany({
+      where: { id: { in: ids }, status: 'pending' },
+      select: { id: true, employee: { select: { userId: true } } },
+    });
+    const mine = new Set(open.filter((l) => mayDecideLeave(viewer, { requesterUserId: l.employee?.userId })).map((l) => l.id));
+    return new Set(tasks.filter((t) => t.sourceId && mine.has(t.sourceId)).map((t) => t.id));
   }
 
   /**
