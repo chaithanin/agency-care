@@ -58,7 +58,9 @@ function Ok($text) { Write-Host "    $text" -ForegroundColor Green }
 function Skip($text) { Write-Host "    $text" -ForegroundColor DarkGray }
 
 # gcloud writes progress to stderr; PowerShell 5.1 would stop on it. Exit codes decide instead.
-function Gc {
+# NOT named "Gc": that is a built-in alias of Get-Content, and an alias wins over a function of the
+# same name - the first run stopped at step 1 calling Get-Content with gcloud's arguments.
+function Invoke-Gcloud {
   $eap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
   $out = & gcloud @args 2>&1
   $code = $LASTEXITCODE; $ErrorActionPreference = $eap
@@ -82,33 +84,33 @@ function Set-SecretValue([string]$name, [string]$value) {
   $tmp = [IO.Path]::GetTempFileName()
   try {
     [IO.File]::WriteAllText($tmp, $value)
-    $exists = (Gc secrets describe $name --project $PROJECT).code -eq 0
-    if ($exists) { Must (Gc secrets versions add $name --data-file=$tmp --project $PROJECT) "secret $name" }
-    else { Must (Gc secrets create $name --data-file=$tmp --replication-policy=automatic --project $PROJECT) "secret $name" }
+    $exists = (Invoke-Gcloud secrets describe $name --project $PROJECT).code -eq 0
+    if ($exists) { Must (Invoke-Gcloud secrets versions add $name --data-file=$tmp --project $PROJECT) "secret $name" }
+    else { Must (Invoke-Gcloud secrets create $name --data-file=$tmp --replication-policy=automatic --project $PROJECT) "secret $name" }
   } finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
 }
 
 Step "1/8 service account $SA"
-if ((Gc iam service-accounts describe $SA --project $PROJECT).code -eq 0) { Skip "exists" }
+if ((Invoke-Gcloud iam service-accounts describe $SA --project $PROJECT).code -eq 0) { Skip "exists" }
 else {
-  Must (Gc iam service-accounts create $SA_NAME --display-name "Agency Care staging" --project $PROJECT) "service account"
+  Must (Invoke-Gcloud iam service-accounts create $SA_NAME --display-name "Agency Care staging" --project $PROJECT) "service account"
   Ok "created"
 }
-Must (Gc projects add-iam-policy-binding $PROJECT --member "serviceAccount:$SA" --role roles/cloudsql.client --condition=None --quiet) "Cloud SQL client role"
+Must (Invoke-Gcloud projects add-iam-policy-binding $PROJECT --member "serviceAccount:$SA" --role roles/cloudsql.client --condition=None --quiet) "Cloud SQL client role"
 Ok "can connect to Cloud SQL (and nothing else in the project)"
 
 Step "2/8 database $DB on $INSTANCE (production's instance; production's database is not touched)"
-if ((Gc sql databases describe $DB --instance $INSTANCE --project $PROJECT).code -eq 0) { Skip "exists" }
-else { Must (Gc sql databases create $DB --instance $INSTANCE --project $PROJECT) "database"; Ok "created" }
+if ((Invoke-Gcloud sql databases describe $DB --instance $INSTANCE --project $PROJECT).code -eq 0) { Skip "exists" }
+else { Must (Invoke-Gcloud sql databases create $DB --instance $INSTANCE --project $PROJECT) "database"; Ok "created" }
 
 Step "3/8 database user $DB_USER and the DATABASE_URL secret"
-$userExists = ((Gc sql users list --instance $INSTANCE --project $PROJECT --format "value(name)").out -split "\s+") -contains $DB_USER
-$urlExists = (Gc secrets describe $S_DB --project $PROJECT).code -eq 0
+$userExists = ((Invoke-Gcloud sql users list --instance $INSTANCE --project $PROJECT --format "value(name)").out -split "\s+") -contains $DB_USER
+$urlExists = (Invoke-Gcloud secrets describe $S_DB --project $PROJECT).code -eq 0
 if ($userExists -and $urlExists) { Skip "both exist" }
 else {
   $pw = New-Secret 32
-  if ($userExists) { Must (Gc sql users set-password $DB_USER --instance $INSTANCE --password $pw --project $PROJECT) "user password" }
-  else { Must (Gc sql users create $DB_USER --instance $INSTANCE --password $pw --project $PROJECT) "database user" }
+  if ($userExists) { Must (Invoke-Gcloud sql users set-password $DB_USER --instance $INSTANCE --password $pw --project $PROJECT) "user password" }
+  else { Must (Invoke-Gcloud sql users create $DB_USER --instance $INSTANCE --password $pw --project $PROJECT) "database user" }
   Set-SecretValue $S_DB "postgresql://${DB_USER}:${pw}@localhost/${DB}?host=/cloudsql/${SQL_CONN}"
   $pw = $null
   Ok "user and secret $S_DB ready (the password was never shown)"
@@ -116,22 +118,22 @@ else {
 
 Step "4/8 staging's own login and encryption secrets"
 foreach ($pair in @(@($S_ACCESS, 64), @($S_REFRESH, 64), @($S_KEY, 48))) {
-  if ((Gc secrets describe $pair[0] --project $PROJECT).code -eq 0) { Skip "$($pair[0]) exists" }
+  if ((Invoke-Gcloud secrets describe $pair[0] --project $PROJECT).code -eq 0) { Skip "$($pair[0]) exists" }
   else { Set-SecretValue $pair[0] (New-Secret $pair[1]); Ok "$($pair[0]) created" }
 }
 foreach ($s in @($S_DB, $S_ACCESS, $S_REFRESH, $S_KEY)) {
-  Must (Gc secrets add-iam-policy-binding $s --member "serviceAccount:$SA" --role roles/secretmanager.secretAccessor --project $PROJECT --quiet) "access to $s"
+  Must (Invoke-Gcloud secrets add-iam-policy-binding $s --member "serviceAccount:$SA" --role roles/secretmanager.secretAccessor --project $PROJECT --quiet) "access to $s"
 }
 Ok "staging reads these four secrets and no others"
 
 Step "5/8 storage buckets"
 foreach ($b in @($BUCKET, $PRIVATE_BUCKET)) {
-  if ((Gc storage buckets describe "gs://$b" --project $PROJECT).code -eq 0) { Skip "$b exists" }
-  else { Must (Gc storage buckets create "gs://$b" --location $REGION --uniform-bucket-level-access --project $PROJECT) "bucket $b"; Ok "$b created" }
-  Must (Gc storage buckets add-iam-policy-binding "gs://$b" --member "serviceAccount:$SA" --role roles/storage.objectAdmin --project $PROJECT) "bucket access $b"
+  if ((Invoke-Gcloud storage buckets describe "gs://$b" --project $PROJECT).code -eq 0) { Skip "$b exists" }
+  else { Must (Invoke-Gcloud storage buckets create "gs://$b" --location $REGION --uniform-bucket-level-access --project $PROJECT) "bucket $b"; Ok "$b created" }
+  Must (Invoke-Gcloud storage buckets add-iam-policy-binding "gs://$b" --member "serviceAccount:$SA" --role roles/storage.objectAdmin --project $PROJECT) "bucket access $b"
 }
 # the uploads bucket is public, as production's is (it holds files meant to be shared by link)
-Must (Gc storage buckets add-iam-policy-binding "gs://$BUCKET" --member allUsers --role roles/storage.objectViewer --project $PROJECT) "public read on $BUCKET"
+Must (Invoke-Gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member allUsers --role roles/storage.objectViewer --project $PROJECT) "public read on $BUCKET"
 Ok "buckets ready; the private one is readable only by staging"
 
 $ENV_VARS = @(
@@ -151,9 +153,9 @@ gcloud run deploy $SERVICE --source . --project $PROJECT --region $REGION --serv
   --add-cloudsql-instances $SQL_CONN --set-env-vars $ENV_VARS --set-secrets $SECRETS
 $code = $LASTEXITCODE; $ErrorActionPreference = $eap
 if ($code -ne 0) { Write-Host "Stopped at: deploy" -ForegroundColor Red; exit 1 }
-$URL = (Gc run services describe $SERVICE --project $PROJECT --region $REGION --format "value(status.url)").out.Trim()
-$IMG = (Gc run services describe $SERVICE --project $PROJECT --region $REGION --format "value(spec.template.spec.containers[0].image)").out.Trim()
-Must (Gc run services update $SERVICE --project $PROJECT --region $REGION --update-env-vars "APP_URL=$URL") "APP_URL"
+$URL = (Invoke-Gcloud run services describe $SERVICE --project $PROJECT --region $REGION --format "value(status.url)").out.Trim()
+$IMG = (Invoke-Gcloud run services describe $SERVICE --project $PROJECT --region $REGION --format "value(spec.template.spec.containers[0].image)").out.Trim()
+Must (Invoke-Gcloud run services update $SERVICE --project $PROJECT --region $REGION --update-env-vars "APP_URL=$URL") "APP_URL"
 Ok "up at $URL"
 
 function Run-Job($name, $command, $argsCsv, $extraEnv) {
@@ -161,7 +163,7 @@ function Run-Job($name, $command, $argsCsv, $extraEnv) {
          "--command", $command, "--args", $argsCsv, "--set-cloudsql-instances", $SQL_CONN, "--set-secrets", $SECRETS,
          "--memory", "1Gi", "--max-retries", "0", "--task-timeout", "1200s")
   if ($extraEnv) { $a += @("--set-env-vars", $extraEnv) }
-  Must (Gc @a) "job $name"
+  Must (Invoke-Gcloud @a) "job $name"
   $eap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
   gcloud run jobs execute $name --project $PROJECT --region $REGION --wait
   $code = $LASTEXITCODE; $ErrorActionPreference = $eap
@@ -184,14 +186,14 @@ if ($plain.Length -lt 10) { Write-Host "Too short - run the script again; finish
 $S_ADMIN = "agency-staging-admin-password"
 Set-SecretValue $S_ADMIN $plain
 $plain = $null
-Must (Gc secrets add-iam-policy-binding $S_ADMIN --member "serviceAccount:$SA" --role roles/secretmanager.secretAccessor --project $PROJECT --quiet) "access to $S_ADMIN"
+Must (Invoke-Gcloud secrets add-iam-policy-binding $S_ADMIN --member "serviceAccount:$SA" --role roles/secretmanager.secretAccessor --project $PROJECT --quiet) "access to $S_ADMIN"
 # ONE super admin and nothing else (not seed.ts: it adds sample logins with a known password, and
 # this URL is on the internet). Refuses if the database already has users.
 $SECRETS_ADMIN = "$SECRETS,STAGING_ADMIN_PASSWORD=${S_ADMIN}:latest"
 $a = @("run", "jobs", "deploy", "$SERVICE-admin", "--image", $IMG, "--project", $PROJECT, "--region", $REGION, "--service-account", $SA,
        "--command", "npx", "--args", "ts-node,prisma/staging-admin.ts", "--set-cloudsql-instances", $SQL_CONN, "--set-secrets", $SECRETS_ADMIN,
        "--set-env-vars", "STAGING_ADMIN_EMAIL=$AdminEmail", "--memory", "1Gi", "--max-retries", "0", "--task-timeout", "1200s")
-Must (Gc @a) "job $SERVICE-admin"
+Must (Invoke-Gcloud @a) "job $SERVICE-admin"
 $eap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
 gcloud run jobs execute "$SERVICE-admin" --project $PROJECT --region $REGION --wait
 $code = $LASTEXITCODE; $ErrorActionPreference = $eap
@@ -199,7 +201,7 @@ if ($code -ne 0) { Write-Host "Stopped at: the admin (see the job's log in the C
 Ok "super admin $AdminEmail created - the only login on staging; add test users on the Users page"
 
 Step "8/8 from now on, a staging deploy migrates at start-up like production"
-Must (Gc run services update $SERVICE --project $PROJECT --region $REGION --update-env-vars "MIGRATIONS_ON_BOOT=true") "MIGRATIONS_ON_BOOT"
+Must (Invoke-Gcloud run services update $SERVICE --project $PROJECT --region $REGION --update-env-vars "MIGRATIONS_ON_BOOT=true") "MIGRATIONS_ON_BOOT"
 $health = try { (Invoke-WebRequest -UseBasicParsing "$URL/api/health" -TimeoutSec 60).Content } catch { $_.Exception.Message }
 Write-Host ""
 Write-Host "Staging is ready: $URL" -ForegroundColor Green
