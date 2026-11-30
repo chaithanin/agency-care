@@ -20,7 +20,8 @@ import {
   describePeriod, locationView, soldUnitsSummary,
 } from './sold-units.rules';
 import { totalsByAgency, totalsFor } from './commission-totals';
-import { buildPerformanceTable } from './agency-performance.rules';
+import { buildPerformanceTable, performanceSearchWords } from './agency-performance.rules';
+import { ESC, escapeLike } from '../legacy/legacy.service';
 // Bangkok's today, not the database's. Postgres `CURRENT_DATE` is UTC here and would move the
 // cut-off by seven hours — the boundary class this project keeps hitting.
 import { bangkokToday, businessInstants, dayRangeFilter } from '../common/day-range';
@@ -61,6 +62,46 @@ export function calcAgencyScore(totalUnits: number): string {
 function performanceProjectSql(project?: string) {
   const proj = (project ?? '').trim();
   return proj ? Prisma.sql`AND COALESCE(p.name, b.project_name) = ${proj}` : Prisma.empty;
+}
+
+/**
+ * `?q=` on the performance report (owner, 2026-11-30: "search by agency name or key words name or
+ * unit number").
+ *
+ * A DEAL is counted when every word of the search is found in something about it: the agency's
+ * name or code, a seller who looks after the agency (its active assignments, the Seller column),
+ * the deal's own sale or closer, the customer's name, the unit, the booking number, the deal name
+ * or the project. So a search for an agency name keeps that agency's whole row, and a search for a
+ * unit number keeps the one deal on that unit, under its agency.
+ *
+ * Filtered HERE, in the query, not in the browser: the report is aggregated in the database, and
+ * the Grand Total row has to be the total of what is on screen. The same fragment goes into every
+ * query of the report (the table, the undated/proxy/future notes and the sold units) and into the
+ * drill-down, so none of them can disagree with another.
+ *
+ * Every query it goes into must join `agencies a` and `projects p`. Exported so a test can read
+ * the SQL it builds rather than trusting how it reads.
+ */
+export function performanceSearchSql(q?: string | null) {
+  const words = performanceSearchWords(q);
+  if (!words.length) return Prisma.empty;
+  const esc = Prisma.raw(ESC);
+  return Prisma.join(words.map((w) => {
+    const like = `%${escapeLike(w)}%`;
+    return Prisma.sql`AND (
+           a.name ILIKE ${like} ${esc}
+        OR a.code ILIKE ${like} ${esc}
+        OR b.customer_name ILIKE ${like} ${esc}
+        OR b.unit ILIKE ${like} ${esc}
+        OR b.booking_no ILIKE ${like} ${esc}
+        OR b.deal_name ILIKE ${like} ${esc}
+        OR COALESCE(p.name, b.project_name) ILIKE ${like} ${esc}
+        OR EXISTS (SELECT 1 FROM agency_assignments aa JOIN employees e ON e.id = aa.employee_id
+                    WHERE aa.agency_id = b.agency_id AND aa.is_active AND e.name ILIKE ${like} ${esc})
+        OR EXISTS (SELECT 1 FROM users u
+                    WHERE u.id IN (b.sale_id, b.closer_id) AND u.name ILIKE ${like} ${esc})
+      )`;
+  }), '\n');
 }
 
 @Injectable()
@@ -1853,7 +1894,7 @@ export class AgencyService {
    * No `dataScope` filter, deliberately: legacy Venio deals are most of 2023 and 2024.
    * `deleted_at IS NULL` is NOT optional — a deleted deal must not count for anybody.
    */
-  async performance(years?: string, project?: string) {
+  async performance(years?: string, project?: string, q?: string) {
     /**
      * Years are filtered in the RULES, not in this query, on purpose.
      *
@@ -1895,6 +1936,7 @@ export class AgencyService {
      */
     const today = bangkokToday();
     const projectSql = performanceProjectSql(project);
+    const searchSql = performanceSearchSql(q);
     const [rows, counts] = await Promise.all([
       this.prisma.$queryRaw<Array<{ agencyId: string | null; agencyName: string | null; year: number; deals: bigint }>>`
         SELECT b.agency_id                                                            AS "agencyId",
@@ -1909,6 +1951,7 @@ export class AgencyService {
            AND COALESCE(b.booking_date, vd.expected_close_date) IS NOT NULL
            AND COALESCE(b.booking_date, vd.expected_close_date)::date <= ${today}::date
            ${projectSql}
+           ${searchSql}
       GROUP BY b.agency_id, a.name, EXTRACT(YEAR FROM COALESCE(b.booking_date, vd.expected_close_date))
       `,
       // All three in one pass over the same rows, so they cannot disagree with the table above.
@@ -1927,10 +1970,12 @@ export class AgencyService {
                  WHERE COALESCE(b.booking_date, vd.expected_close_date)::date > ${today}::date
                ) AS "future"
           FROM bookings b
+          LEFT JOIN agencies a ON a.id = b.agency_id
           LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
           LEFT JOIN projects p ON p.id = b.project_id
          WHERE b.deleted_at IS NULL
            ${projectSql}
+           ${searchSql}
       `,
     ]);
     const table = buildPerformanceTable(
@@ -1953,6 +1998,7 @@ export class AgencyService {
         ? this.prisma.$queryRaw<Array<{ agencyId: string | null; deals: bigint; units: bigint }>>`
             SELECT b.agency_id AS "agencyId", COUNT(*) AS "deals", COALESCE(SUM(GREATEST(b.unit_count, 1)), 0) AS "units"
               FROM bookings b
+              LEFT JOIN agencies a ON a.id = b.agency_id
               LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
               LEFT JOIN projects p ON p.id = b.project_id
              WHERE b.deleted_at IS NULL
@@ -1960,11 +2006,12 @@ export class AgencyService {
                AND EXTRACT(YEAR FROM COALESCE(b.booking_date, vd.expected_close_date))::int IN (${Prisma.join(shown)})
                AND COALESCE(b.booking_date, vd.expected_close_date)::date <= ${today}::date
                ${projectSql}
+               ${searchSql}
           GROUP BY b.agency_id`
         : Promise.resolve([] as Array<{ agencyId: string | null; deals: bigint; units: bigint }>),
       this.prisma.agencyAssignment.findMany({
         where: { isActive: true },
-        select: { agencyId: true, employee: { select: { name: true } } },
+        select: { agencyId: true, employee: { select: { id: true, name: true } } },
       }),
       this.prisma.$queryRaw<Array<{ name: string }>>`
         SELECT DISTINCT COALESCE(p.name, b.project_name) AS name
@@ -1975,16 +2022,27 @@ export class AgencyService {
     ]);
     const wonBy = new Map(won.map((w) => [w.agencyId ?? '', { deals: Number(w.deals), units: Number(w.units) }]));
     const sellersBy = new Map<string, string[]>();
+    /**
+     * The same sellers with their EMPLOYEE ids (owner, 2026-11-30: "assign a task to the seller or
+     * manager to contact this agency"). `Task.assignedToId` is an employee id, so this is the id the
+     * task dialog pre-selects - never a user id.
+     */
+    const sellerEmployeesBy = new Map<string, Array<{ id: string; name: string }>>();
     for (const a of assignments) {
       const name = a.employee?.name?.trim();
       if (!name) continue;
       const list = sellersBy.get(a.agencyId) ?? [];
       if (!list.includes(name)) list.push(name);
       sellersBy.set(a.agencyId, list);
+      const emps = sellerEmployeesBy.get(a.agencyId) ?? [];
+      if (a.employee?.id && !emps.some((x) => x.id === a.employee.id)) emps.push({ id: a.employee.id, name });
+      sellerEmployeesBy.set(a.agencyId, emps);
     }
     return {
       ...table,
       project: (project ?? '').trim() || null,
+      /** The search as applied - the words, so the page can say what it is showing. */
+      q: performanceSearchWords(q).join(' ') || null,
       // Summed from the full grouped aggregate, never from rows a page might cap.
       soldTotal: won.reduce((t, w) => ({ deals: t.deals + Number(w.deals), units: t.units + Number(w.units) }), { deals: 0, units: 0 }),
       projects: projects.map((x) => x.name),
@@ -1992,6 +2050,7 @@ export class AgencyService {
         ...a,
         sold: wonBy.get(a.agencyId ?? '') ?? { deals: 0, units: 0 },
         sellers: a.agencyId ? sellersBy.get(a.agencyId) ?? [] : [],
+        sellerEmployees: a.agencyId ? sellerEmployeesBy.get(a.agencyId) ?? [] : [],
       })),
     };
   }
@@ -2001,13 +2060,15 @@ export class AgencyService {
    * see the units they sold for us, and the data we have"). Same date rule, years and project as the
    * row, so the list adds up to the number that was clicked. Won deals first.
    */
-  async performanceDeals(agencyId: string | null, years?: string, project?: string) {
+  async performanceDeals(agencyId: string | null, years?: string, project?: string, q?: string) {
     const selected = (years ?? '')
       .split(',')
       .map((y) => Number.parseInt(y.trim(), 10))
       .filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2999);
     const today = bangkokToday();
     const projectSql = performanceProjectSql(project);
+    // The row's own search too, so the list adds up to the number that was clicked.
+    const searchSql = performanceSearchSql(q);
     const agencySql = agencyId ? Prisma.sql`AND b.agency_id = ${agencyId}` : Prisma.sql`AND b.agency_id IS NULL`;
     const yearSql = selected.length
       ? Prisma.sql`AND EXTRACT(YEAR FROM COALESCE(b.booking_date, vd.expected_close_date))::int IN (${Prisma.join(selected)})`
@@ -2025,12 +2086,13 @@ export class AgencyService {
              (b.booking_date IS NULL) AS "byProxy",
              b.sale_id AS "saleId", b.closer_id AS "closerId"
         FROM bookings b
+        LEFT JOIN agencies a ON a.id = b.agency_id
         LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
         LEFT JOIN projects p ON p.id = b.project_id
        WHERE b.deleted_at IS NULL
          AND COALESCE(b.booking_date, vd.expected_close_date) IS NOT NULL
          AND COALESCE(b.booking_date, vd.expected_close_date)::date <= ${today}::date
-         ${agencySql} ${yearSql} ${projectSql}
+         ${agencySql} ${yearSql} ${projectSql} ${searchSql}
     ORDER BY COALESCE(b.booking_date, vd.expected_close_date) DESC
        LIMIT 1000`;
     const userIds = [...new Set(rows.flatMap((r) => [r.saleId, r.closerId]).filter((x): x is string => !!x))];

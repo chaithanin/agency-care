@@ -5,6 +5,7 @@ import {
 import SearchIcon from '@mui/icons-material/Search';
 import ClearIcon from '@mui/icons-material/Clear';
 import SearchOffIcon from '@mui/icons-material/SearchOff';
+import { queryWords, textMatches } from '../utils/textMatch';
 
 /**
  * One search box, and one way of matching (owner, stage 2 of the 137 requests).
@@ -30,15 +31,12 @@ export function useTextFilter<T>(fields: SearchableFields<T>, initial = '') {
   const [query, setQuery] = useState(initial);
 
   const filter = useMemo(() => {
-    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     // No query means no filtering at all — returning the same array keeps referential equality for
     // anything downstream that memoises on it.
-    if (!words.length) return (rows: T[]) => rows;
-    return (rows: T[]) => rows.filter((row) => {
-      const hay = fields(row).filter((v) => v !== null && v !== undefined && v !== '')
-        .join(' ').toLowerCase();
-      return words.every((w) => hay.includes(w));
-    });
+    if (!queryWords(query).length) return (rows: T[]) => rows;
+    // The rule itself lives in utils/textMatch.ts, so a page that is not a plain table (the agency
+    // timeline) matches exactly as this box does.
+    return (rows: T[]) => rows.filter((row) => textMatches(fields(row), query));
   }, [query, fields]);
 
   return { query, setQuery, filter, active: query.trim().length > 0 };

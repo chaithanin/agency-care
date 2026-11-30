@@ -1,4 +1,6 @@
 // Shared Agency timeline event model + English label mapping (used by dialogs and the full history view)
+import { queryWords, textMatches, type SearchValue } from './textMatch';
+
 export interface TimelineEvent { type: string; date: string; actor?: string; description?: string; metadata?: any }
 
 const VISIT_STATUS_EN: Record<string, string> = {
@@ -167,3 +169,41 @@ export const TIMELINE_TYPES: { key: string; label: string }[] = [
   { key: 'venio_deal', label: 'Venio deal' },
   { key: 'photo', label: 'Photos' },
 ];
+
+/**
+ * Everything a timeline entry says, as text to search (owner, 2026-11-30: "search the activities
+ * inside the agency data").
+ *
+ * What is ON SCREEN first - the title and detail line, the kind's label, the person - then the
+ * words the entry carries in its metadata: project, unit, customer, booking and deal numbers,
+ * summaries, notes, topics, participants, file names. Ids and photo urls are left out on purpose:
+ * a short word would match some random id and an entry would turn up for no visible reason.
+ */
+const NOT_SEARCHED = /^(id|url|photos|privatePhotos)$|Id$|Url$/;
+
+export function timelineSearchFields(e: TimelineEvent): SearchValue[] {
+  const { title, detail } = eventLabel(e);
+  const kind = TIMELINE_TYPES.find((t) => t.key === e.type)?.label;
+  const out: SearchValue[] = [title, detail, kind, e.description, e.actor];
+  const m = (e.metadata ?? {}) as Record<string, unknown>;
+  for (const [k, v] of Object.entries(m)) {
+    if (NOT_SEARCHED.test(k)) continue;
+    if (typeof v === 'string' || typeof v === 'number') out.push(v);
+    else if (Array.isArray(v)) for (const x of v) if (typeof x === 'string' || typeof x === 'number') out.push(x);
+  }
+  return out;
+}
+
+/**
+ * The entries a search keeps - every word must match, the rule every search box here uses.
+ *
+ * Applied to the list the server already sent, and that is the whole list: `GET
+ * /agencies/:id/timeline` is not paged. It reads the newest rows of each source (50 bookings, 100
+ * visits ...), merges them and returns all of it, and its own date, type, responsible and project
+ * filters run over that same merged set. Searching on the server would search the same rows, one
+ * round trip of thirteen queries per word typed later.
+ */
+export function filterTimelineEvents(events: TimelineEvent[], query: string): TimelineEvent[] {
+  if (!queryWords(query).length) return events;
+  return events.filter((e) => textMatches(timelineSearchFields(e), query));
+}
