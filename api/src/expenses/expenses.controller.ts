@@ -126,6 +126,15 @@ export class ExpensesController {
     return this.svc.decide(actorOf(req), id, body.action, body.note);
   }
 
+  /**
+   * Open the Management task of a claim sent for approval before claims had one (owner, 2026-11-30;
+   * nothing is backfilled). Its owner or someone who may decide it, pending only - the service checks.
+   */
+  @Post(':id/task')
+  createTask(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.createTaskFor({ ...actorOf(req), activeRole: req.user.activeRole ?? null }, id);
+  }
+
   /** Who may delete, and when, is decided in the service against the same rule `update` uses. */
   @Delete(':id')
   remove(@Req() req: ReqUser, @Param('id') id: string) {
