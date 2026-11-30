@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { BIG, MENU } from './mgmt';
 import { useAuth } from '../../auth/AuthContext';
 import { isAboveSales } from '../../auth/roleAccess';
+import { PageHistoryButton } from '../../components/ActivityHistoryDrawer';
 
 /** เมนูหลัก 5 ปุ่มใหญ่ — ไม่มีเมนูซ้อนชั้น ทุกปุ่มมีข้อความ */
 export default function MgmtNav() {
@@ -33,6 +34,8 @@ export default function MgmtNav() {
             </Button>
           );
         })}
+        {/* Every management page (tasks, documents, meetings, team) - one place, the shared nav. */}
+        <Box sx={{ alignSelf: 'center', pl: 1 }}><PageHistoryButton /></Box>
       </Stack>
     </Box>
   );

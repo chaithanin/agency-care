@@ -7,6 +7,7 @@ import FocusListPage from './FocusListPage';
 import AgencySalesPage from './AgencySalesPage';
 import { useAuth } from '../auth/AuthContext';
 import { can } from '../auth/roleAccess';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 /** Agency Sales carries prices, payments and customer names: managers and admins only (owner, 2026-11-20). */
 const AGENCY_SALES_ROLES = ['manager', 'super_admin', 'admin'] as const;
@@ -16,6 +17,7 @@ export default function AgencyHub() {
   const { user } = useAuth();
   return (
     <HubTabs
+      actions={<PageHistoryButton />}
       tabs={[
         { key: 'all', label: 'All Agencies', render: () => <AgenciesPage /> },
         { key: 'focus', label: 'Focus List', render: () => <FocusListPage /> },

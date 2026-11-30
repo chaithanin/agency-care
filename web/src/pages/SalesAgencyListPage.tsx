@@ -21,6 +21,7 @@ import { formatMoneyShort } from '../utils/format';
 import { businessToday } from '../utils/today';
 import { exportAgencyListPdf } from '../utils/exportAgencyPdf';
 import AddAgencyDialog from '../components/AddAgencyDialog';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 /**
  * Salesperson Agency List (Items 1g–1h).
@@ -245,6 +246,7 @@ export default function SalesAgencyListPage() {
         </Stack>
         <Stack direction="row" alignItems="center" gap={1.5}>
           <Typography variant="body2" color="text.secondary">{filtered.length} of {rows.length}</Typography>
+          <PageHistoryButton />
           <Button size="small" variant="outlined" startIcon={<DownloadRoundedIcon />} onClick={handleExportPdf} disabled={!sorted.length}>
             Export PDF
           </Button>

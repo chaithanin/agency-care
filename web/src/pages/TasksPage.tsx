@@ -37,6 +37,7 @@ import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { TASK_TYPES, taskTypeLabel } from '../utils/taskTypes';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 interface Task {
   id: string;
@@ -351,7 +352,8 @@ export default function TasksPage() {
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
         <Typography variant="h5" fontWeight={700}>{t('tk.title')}</Typography>
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <PageHistoryButton />
           <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setCreateError(''); setCreateOpen(true); }}>
             {t('tk.add')}
           </Button>

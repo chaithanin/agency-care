@@ -27,6 +27,7 @@ import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 interface RegRow {
   id: string; title: string; docNumber?: string | null; category: string; description?: string | null;
@@ -105,7 +106,10 @@ export default function RegulationsPage() {
           <MenuBookIcon color="primary" />
           <Typography variant="h5" fontWeight={800}>Rules & Regulations</Typography>
         </Stack>
-        {canAuthor && <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>New Document</Button>}
+        <Stack direction="row" spacing={1} alignItems="center">
+          <PageHistoryButton />
+          {canAuthor && <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>New Document</Button>}
+        </Stack>
       </Stack>
 
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}

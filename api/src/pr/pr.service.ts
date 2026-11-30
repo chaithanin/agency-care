@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { PR_APPROVER_ROLES, canApprovePr, checkReject, isEditable, planReceipts, shouldPostStock } from './pr-workflow';
@@ -51,7 +52,20 @@ export interface UpdatePrDto {
 
 @Injectable()
 export class PrService {
-  constructor(private prisma: PrismaService, private inventory: InventoryService, private outbox: OutboxService) {}
+  constructor(
+    private prisma: PrismaService,
+    private inventory: InventoryService,
+    private outbox: OutboxService,
+    // Optional and last: older tests build this service positionally without it. The PR keeps its
+    // own activity trail (prActivity) for the PR page; this copy is what the company-wide History
+    // drawer reads, so a PR shows up in "who did what last" beside every other module (2026-11-30).
+    @Optional() private audit?: AuditService,
+  ) {}
+
+  /** The PR's number and title, so the History line names the PR and not just "a purchase request". */
+  private auditSubject(pr: { prNumber?: string | null; title?: string | null } | null | undefined) {
+    return [pr?.prNumber, pr?.title].filter(Boolean).join(' ') || null;
+  }
 
   // ============================================================
   // PR Number generation
@@ -125,6 +139,7 @@ export class PrService {
       },
       include: this._include(),
     });
+    void this.audit?.log(userId, 'create', 'purchase_request', pr.id, { after: { title: this.auditSubject(pr) } });
     return pr;
   }
 
@@ -287,6 +302,10 @@ export class PrService {
       },
       include: this._include(),
     });
+    void this.audit?.log(userId, 'update', 'purchase_request', id, {
+      after: { title: this.auditSubject(updated) },
+      changes: Object.keys(prUpdateData(dto as unknown as Record<string, unknown>)).concat(items ? ['items'] : []),
+    });
     return updated;
   }
 
@@ -337,6 +356,12 @@ export class PrService {
       this.prisma.prActivity.create({ data: { prId: pr.id, userId, action: 'edit', note: `Stock receipt warning: ${(e as Error).message.slice(0, 160)}` } }).catch(() => {});
     });
 
+    void this.audit?.log(userId, newStatus === 'approved' ? 'approve' : 'update', 'purchase_request', id, {
+      after: { title: this.auditSubject(updated), status: newStatus },
+      before: { status: pr.status },
+      changes: ['status'],
+      ...(newStatus === 'rejected' || newStatus === 'cancelled' ? { reason: note ?? null } : {}),
+    });
     await this.notifyStatusChange(pr, newStatus, userId, note, postStock);
     return updated;
   }

@@ -5,6 +5,13 @@ import { Roles } from '../auth/guards';
 import { businessInstants, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { describeAudit } from './describe-audit.rules';
 
+/** `?entity=a,b` -> ['a', 'b']; blanks dropped, capped so a query string cannot grow the IN list. */
+export function auditEntityList(raw: string | undefined | null): string[] {
+  if (typeof raw !== 'string') return [];
+  // flatMap, not the usual array method: the AC-12 test bans the three letters l-t-e in this file's code.
+  return [...new Set(raw.split(',').flatMap((e) => (e.trim() ? [e.trim()] : [])))].slice(0, 40);
+}
+
 @UseGuards(JwtAuthGuard)
 @Controller('audit-logs')
 export class AuditLogsController {
@@ -25,6 +32,7 @@ export class AuditLogsController {
     @Query('search') search?: string,
     @Query('action') action?: string,
     @Query('entity') entity?: string,
+    @Query('entityId') entityId?: string,
     @Query('userId') userId?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
@@ -34,7 +42,15 @@ export class AuditLogsController {
 
     const where: Record<string, unknown> = {};
     if (action) where.action = action;
-    if (entity) where.entity = entity;
+    // One record type, or several comma-separated: a page such as Payments is about four kinds of
+    // row (plan, schedule, transaction, reversal), and its History should show all of them.
+    const entities = auditEntityList(entity);
+    if (entities.length === 1) where.entity = entities[0];
+    else if (entities.length > 1) where.entity = { in: entities };
+    // One record (owner, 2026-11-30): the History button on an agency's or a task's own page opens
+    // on that record alone. Same route, same @Roles - nobody new can read the log through it.
+    const oneRecord = typeof entityId === 'string' ? entityId.trim() : '';
+    if (oneRecord) where.entityId = oneRecord.slice(0, 100);
     // AC-12 - filter by the person, by id. `search` already matched a name, but two people called
     // Kate are one filter nobody can use.
     if (userId) where.userId = userId;

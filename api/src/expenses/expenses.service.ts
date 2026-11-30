@@ -1,4 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { recipients, refKey } from '../notification-outbox/emit.rules';
@@ -33,10 +34,12 @@ export class ExpensesService implements OnModuleInit {
   constructor(
     private readonly db: PrismaService,
     private readonly outbox: OutboxService,
-    // The Management task each submitted claim opens (owner, 2026-11-30). Last and optional-chained:
-    // the older specs build this service positionally with two arguments.
-    private readonly link?: ExpenseTaskLinkService,
-    private readonly linked?: LinkedTaskService,
+    // Optional and last: tests build this service positionally without it.
+    @Optional() private readonly audit?: AuditService,
+    // The Management task each submitted claim opens (owner, 2026-11-30). After `audit` and
+    // optional-chained: the older specs build this service positionally without them.
+    @Optional() private readonly link?: ExpenseTaskLinkService,
+    @Optional() private readonly linked?: LinkedTaskService,
   ) {}
 
   /** The task side asks this service before it closes a claim's task (expense-task-link.rules.ts). */
@@ -45,6 +48,25 @@ export class ExpensesService implements OnModuleInit {
       beforeTaskStatus: (task, next, actor, opts) => this.beforeTaskStatus(task, next, actor, opts.note),
       describe: (task, viewer) => this.describeForTask(task, viewer),
       closableBy: (tasks, viewer) => this.closableBy(tasks, viewer),
+    });
+  }
+
+  /**
+   * The company-wide History drawer reads the audit log (owner, 2026-11-30: "who edited
+   * information or added new information"). `expenseDecision` stays the claim's own approval
+   * trail; this is the same event in the shared running list. Fire-and-forget, never fails the
+   * action - AuditService swallows its own errors.
+   */
+  private audited(
+    actor: ExpenseActor, action: 'create' | 'update' | 'delete' | 'approve', id: string,
+    row: { amount?: unknown; currency?: string | null; employee?: { name?: string | null } | null } | null,
+    extra: Record<string, unknown> = {},
+  ) {
+    const who = row?.employee?.name ?? null;
+    const money = row && row.amount !== undefined && row.amount !== null ? this.money(row.amount, row.currency) : null;
+    void this.audit?.log(actor.userId, action, 'expense', id, {
+      after: { name: [who, money].filter(Boolean).join(' ') || null },
+      ...extra,
     });
   }
 
@@ -155,6 +177,7 @@ export class ExpensesService implements OnModuleInit {
       include: { employee: { select: { name: true } } },
     });
 
+    this.audited(actor, 'create', expense.id, expense, { note: draft ? 'saved as a draft' : 'submitted' });
     if (draft) return expense;
     await this.logDecision(expense.id, 'submit', actor.userId, null, expense.amount, 'pending');
     await this.notifySubmitted(expense, actor.userId).catch(() => undefined);
@@ -188,6 +211,7 @@ export class ExpensesService implements OnModuleInit {
       include: { employee: { select: { name: true } } },
     });
     await this.logDecision(id, 'submit', actor.userId, null, updated.amount, 'pending');
+    this.audited(actor, 'update', id, updated, { note: 'submitted' });
     await this.notifySubmitted(updated, actor.userId).catch(() => undefined);
     await this.openTask(updated, actor.userId);
     return updated;
@@ -286,11 +310,12 @@ export class ExpensesService implements OnModuleInit {
       );
     }
 
-    const removed = await this.db.expenseReport.delete({ where: { id } });
+    const gone = await this.db.expenseReport.delete({ where: { id } });
+    this.audited(actor, 'delete', id, before, { before: { status: before.status } });
     // Deleting a draft or a pending claim is how its owner withdraws it: its task is cancelled with it.
     await this.link?.onClaimRemoved(before, { id: actor.userId, name: await this.nameOf(actor.userId) })
       .catch((e) => this.logger.warn(`expense ${id}: task not cancelled - ${(e as Error).message}`));
-    return removed;
+    return gone;
   }
 
   async update(actor: ExpenseActor, id: string, dto: {
@@ -322,6 +347,7 @@ export class ExpensesService implements OnModuleInit {
       data.amount = value as number;
     }
     const updated = await this.db.expenseReport.update({ where: { id }, data });
+    this.audited(actor, 'update', id, updated, { changes: Object.keys(data) });
     // Editing a DECIDED claim is a revision (assumption 3): the earlier approval stays exactly as
     // it was, and this row says what changed and what the amount became, so "approved ฿4,000"
     // cannot quietly turn into "approved ฿40,000".
@@ -347,7 +373,10 @@ export class ExpensesService implements OnModuleInit {
     if (!before) throw new NotFoundException('Expense not found');
     const err = editError(actor.role, before.employeeId, actor.employeeId, before.status);
     if (err) throw new ForbiddenException(err);
-    return this.db.expenseReport.update({ where: { id }, data: { receiptUrl: path } });
+    const updated = await this.db.expenseReport.update({ where: { id }, data: { receiptUrl: path } });
+    // The path is private storage; the audit row records only that a receipt was attached.
+    this.audited(actor, 'update', id, updated, { note: 'receipt attached' });
+    return updated;
   }
 
   /** The stored path of a receipt, for the download proxy. Managers and the owner only. */
@@ -386,6 +415,8 @@ export class ExpensesService implements OnModuleInit {
     });
 
     await this.logDecision(id, action, actor.userId, note?.trim() || null, updated.amount, updated.status);
+    this.audited(actor, action === 'approve' ? 'approve' : 'update', id, updated,
+      action === 'reject' ? { note: 'rejected', reason: note?.trim() || null } : {});
 
     const owners = recipients(await this.employeeUserIds(updated.employeeId), actor.userId);
     const money = this.money(updated.amount, updated.currency);

@@ -22,6 +22,7 @@ import PrAttachmentList from '../components/PrAttachmentList';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { toast } from '../components/toast';
 import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 type PrStatus = 'draft' | 'submitted' | 'waiting_approval' | 'approved' | 'purchasing' | 'ordered' | 'received' | 'completed' | 'cancelled' | 'rejected';
 
@@ -207,6 +208,7 @@ export default function PrDetailPage() {
           </Box>
         </Box>
         <Box display="flex" gap={1} flexWrap="wrap" justifyContent="flex-end">
+          <PageHistoryButton />
           <Chip label={prStatusLabel(pr.status)} color={prStatusColor(pr.status)} sx={{ fontWeight: 700 }} />
           {canEdit && <Button variant="outlined" size="small" startIcon={<Edit />} onClick={() => navigate(`/pr/${pr.id}/edit`)}>Edit</Button>}
           {nextStatuses.length > 0 && (
