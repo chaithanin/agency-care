@@ -142,12 +142,12 @@ export default function CustomerFormDialog({ id, presetLeadType, presetAgency, o
   // Agency Support กรอกแค่ Lead Source / Contact / Assignment — ที่เหลือให้ Sales/Closer ที่ถูก assign ทำต่อ
   const { user } = useAuth();
   const _role = effectiveRole(user, '');
-  // An Admin always gets the full form (owner, 2026-09-29), even when their staff record's position is
-  // Agency Support Manager — the owner's own account is. Switching the view to an Agency Support role
-  // on purpose still shows the short form, so an Admin can see what Agency Support sees.
-  const isAdmin = ['admin', 'super_admin'].includes(user?.role ?? '');
-  const isAgencySupport = ['agency_support', 'agency_support_manager'].includes(_role)
-    || (!isAdmin && user?.employee?.position === 'agency_support_manager');
+  // The short form follows the ROLE only (owner, 2026-11-30: "Agency Support Manager sees the data like
+  // the Sales Manager"). It used to follow the staff record's position too, so an Agency Support
+  // Manager holding the manager role got fewer fields than a Sales Manager with the same role.
+  // Switching the view to an Agency Support role on purpose still shows the short form, so a manager
+  // or an Admin can see what Agency Support sees.
+  const isAgencySupport = ['agency_support', 'agency_support_manager'].includes(_role);
 
   useEffect(() => {
     // /employees/options → id/name/code for any authenticated user (Sales included), so the
