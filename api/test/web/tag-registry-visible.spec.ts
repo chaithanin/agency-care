@@ -70,7 +70,7 @@ describe('the endpoints', () => {
     for (const marker of ['@Post()', '@Patch(\':id\')', '@Delete(\':id\')', "@Get('orphans')", "@Post('adopt-orphans')"]) {
       const at = CONTROLLER.indexOf(marker);
       expect(at).toBeGreaterThan(-1);
-      expect(CONTROLLER.slice(Math.max(0, at - 140), at)).toMatch(/@Roles\('admin'\)/);
+      expect(CONTROLLER.slice(Math.max(0, at - 140), at)).toMatch(/@Roles\('admin', 'manager'\)/); // manager named, 2026-11-30
     }
   });
 

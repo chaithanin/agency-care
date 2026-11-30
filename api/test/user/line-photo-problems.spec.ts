@@ -55,9 +55,10 @@ describe('the list', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it('is an admin GET beside the other user routes, declared before :id', () => {
+  it('is an admin/manager GET beside the other user routes, declared before :id', () => {
     const c = readFileSync(join(__dirname, '..', '..', 'src', 'user', 'user.controller.ts'), 'utf8').replace(/\r\n/g, '\n');
-    expect(c).toMatch(/@Roles\('admin'\)\n@Controller\('users'\)/);
+    // manager named explicitly since RolesGuard stopped letting manager through every @Roles (2026-11-30)
+    expect(c).toMatch(/@Roles\('admin', 'manager'\)\n@Controller\('users'\)/);
     expect(c.indexOf("@Get('line-photo-problems')")).toBeLessThan(c.indexOf("@Patch(':id')"));
   });
 });

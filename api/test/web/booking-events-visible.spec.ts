@@ -41,7 +41,7 @@ describe('the uncredited sales are reachable', () => {
     const attention = CONTROLLER.slice(CONTROLLER.indexOf("@Get('events/attention')") - 160);
     const repair = CONTROLLER.slice(CONTROLLER.indexOf("@Post('reprocess-unmatched')") - 200);
     expect(attention).toMatch(/@Roles\('admin', 'closer'\)/);
-    expect(repair).toMatch(/@Roles\('admin'\)/);
+    expect(repair).toMatch(/@Roles\('admin', 'manager'\)/); // manager named since the bypass went, 2026-11-30
   });
 });
 

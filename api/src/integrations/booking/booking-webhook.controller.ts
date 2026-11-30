@@ -129,7 +129,7 @@ export class BookingWebhookController {
   }
 
   /** ประมวลผลซ้ำทุก event ที่ยังจับคู่ไม่ได้ (หรือเฉพาะ ids ที่ส่งมา) */
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Post('reprocess-unmatched')
   @HttpCode(200)
   reprocessUnmatched(@Body() body: { ids?: string[] }) {

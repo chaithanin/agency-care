@@ -73,8 +73,9 @@ describe('the endpoint stays open and stays narrow', () => {
     expect(block).toContain("@Query('role')");
   });
 
-  it('the class-level admin gate is untouched, so the full list is still admin-only', () => {
-    expect(controller).toContain("@Roles('admin')\n@Controller('users')");
+  it('the class-level gate still keeps the full list from sales: admin and manager only', () => {
+    // manager was always let in, by the RolesGuard bypass; since 2026-11-30 the gate names it instead
+    expect(controller).toContain("@Roles('admin', 'manager')\n@Controller('users')");
   });
 
   it('options still selects id and name ONLY -- role must not become readable', () => {

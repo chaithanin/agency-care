@@ -151,7 +151,7 @@ export class NotificationController {
   }
 
   // ---- Smart Notification Center: Settings ----
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Get('smart/settings')
   getSettings() {
     return this.smart.getSettings();
@@ -168,7 +168,7 @@ export class NotificationController {
 
   // The company-wide switches: administrators and super admins (IT) only. Checked here as well as by
   // @Roles, because the global RolesGuard lets the manager role through every @Roles list.
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'manager', 'super_admin')
   @Patch('smart/settings/:notifType')
   updateSetting(@CurrentUser() user: RequestUser, @Param('notifType') notifType: string, @Body() dto: SettingPatchDto) {
     if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator, super admin or manager can switch notifications on or off.');
@@ -182,7 +182,7 @@ export class NotificationController {
     return this.smart.listTemplates();
   }
 
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Post('templates')
   createTemplate(@Body() dto: TemplateDto) {
     return this.smart.createTemplate({
@@ -195,13 +195,13 @@ export class NotificationController {
     });
   }
 
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Patch('templates/:id')
   updateTemplate(@Param('id') id: string, @Body() dto: TemplateDto) {
     return this.smart.updateTemplate(id, dto);
   }
 
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Delete('templates/:id')
   deleteTemplate(@Param('id') id: string) {
     return this.smart.deleteTemplate(id);
@@ -226,7 +226,7 @@ export class NotificationController {
   }
 
   // ---- Smart Notification Center: Manual triggers ----
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Post('smart/send/:type')
   sendSmart(@Param('type') type: string, @Body() dto: RunDto) {
     return this.smart.sendTest(type as 'daily_brief' | 'midday' | 'afternoon' | 'evening', dto.date);

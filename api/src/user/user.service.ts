@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { AccountChange, assertMayChangeAccount } from '../common/role-assignment';
 import * as argon2 from 'argon2';
 import { Prisma, UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -162,6 +163,16 @@ export class UserService {
     });
   }
 
+  /**
+   * The actor may change this account and give these roles (common/role-assignment.ts). A call with
+   * no actor is the system itself (seed, migration) and is not checked; every route passes one.
+   */
+  private async assertActorMay(actorId: string | undefined, change: Omit<AccountChange, 'actorId' | 'actorRole'>) {
+    if (!actorId) return;
+    const actor = await this.prisma.user.findUnique({ where: { id: actorId }, select: { role: true } });
+    assertMayChangeAccount({ ...change, actorId, actorRole: actor?.role ?? null });
+  }
+
   private async getOrThrow(id: string) {
     const u = await this.prisma.user.findUnique({ where: { id } });
     if (!u) throw new NotFoundException('User not found');
@@ -176,6 +187,7 @@ export class UserService {
     if (dup) throw new BadRequestException(`User ${dto.email} is already in use`);
     const passwordHash = await argon2.hash(dto.password);
     const role = dto.role ?? 'sales';
+    await this.assertActorMay(actorId, { newRole: role });
     const u = await this.prisma.user.create({
       data: { email, name: dto.name, role, activeRole: role, passwordHash, photoUrl: dto.photoUrl },
     });
@@ -195,6 +207,10 @@ export class UserService {
 
   async update(id: string, dto: UpdateUserDto, actorId?: string) {
     const before = await this.getOrThrow(id);
+    await this.assertActorMay(actorId, {
+      targetId: id, targetRole: before.role, targetAdditionalRoles: before.additionalRoles,
+      newRole: dto.role, newAdditionalRoles: dto.additionalRoles,
+    });
 
     // แก้ email — normalize (ไม่มี @ → เติม domain) + กันซ้ำกับ user คนอื่น
     const email = dto.email !== undefined && dto.email.trim() !== '' ? await this.checkEmail(id, dto.email) : undefined;
@@ -233,7 +249,8 @@ export class UserService {
   }
 
   async resetPassword(id: string, dto: ResetPasswordDto, actorId?: string) {
-    await this.getOrThrow(id);
+    const target = await this.getOrThrow(id);
+    await this.assertActorMay(actorId, { targetId: id, targetRole: target.role, targetAdditionalRoles: target.additionalRoles });
     const passwordHash = await argon2.hash(dto.password);
     await this.prisma.user.update({ where: { id }, data: { passwordHash } });
     await this.audit.log(actorId, 'update', 'user', id, { changes: ['password'] });
@@ -242,6 +259,7 @@ export class UserService {
 
   async delete(id: string, actorId?: string) {
     const before = await this.getOrThrow(id);
+    await this.assertActorMay(actorId, { targetId: id, targetRole: before.role, targetAdditionalRoles: before.additionalRoles });
     await this.prisma.user.delete({ where: { id } });
     await this.audit.log(actorId, 'delete', 'user', id, {
       before: { email: before.email, name: before.name },

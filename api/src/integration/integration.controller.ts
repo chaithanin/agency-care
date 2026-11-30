@@ -61,7 +61,7 @@ export class IntegrationController {
   }
 
   /** The events that gave up. Admin-only: these carry agency ids and raw errors. */
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'manager', 'super_admin')
   @Get('outbox/stuck')
   stuck(@Query('limit') limit?: string) {
     return this.outbox.listStuck(Number(limit) || 100);
@@ -74,7 +74,7 @@ export class IntegrationController {
    * does the sending, so this cannot deliver anything the configuration would
    * not otherwise allow.
    */
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'manager', 'super_admin')
   @Post('outbox/retry')
   @HttpCode(200)
   retry(@Body() body: { ids?: string[] }) {

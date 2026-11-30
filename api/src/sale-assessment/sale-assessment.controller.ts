@@ -21,7 +21,7 @@ export class SaleAssessmentController {
     return subject ? this.svc.categoriesFor(subject) : this.svc.categories();
   }
 
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'manager', 'super_admin')
   @Post('categories')
   saveCategory(
     @CurrentUser() user: RequestUser,

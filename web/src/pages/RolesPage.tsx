@@ -5,6 +5,8 @@ import {
 } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { api, errMsg } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+import { can } from '../auth/roleAccess';
 import LoadError from '../components/LoadError';
 
 interface RoleRow { value: string; label: string; desc: string; count: number }
@@ -25,6 +27,9 @@ interface Preview {
  * แผนก/ตำแหน่งอยู่คนละที่ (People → Departments / Positions)
  */
 export default function RolesPage() {
+  // Applying the migration is for administrators only (owner, 2026-11-30); a manager still sees the preview.
+  const { user } = useAuth();
+  const mayApply = can(user, ['admin', 'super_admin']);
   const [sum, setSum] = useState<Summary | null>(null);
   const [prev, setPrev] = useState<Preview | null>(null);
   const [err, setErr] = useState('');
@@ -105,9 +110,9 @@ export default function RolesPage() {
                 {prev.ready} ready · {prev.blocked} need attention · {prev.unchanged} stay as they are
               </Typography>
             </Box>
-            <Button variant="contained" disabled={!prev.ready} onClick={() => { setErr(''); setConfirmOpen(true); }}>
+            {mayApply && <Button variant="contained" disabled={!prev.ready} onClick={() => { setErr(''); setConfirmOpen(true); }}>
               Move {prev.ready} ready account{prev.ready === 1 ? '' : 's'}
-            </Button>
+            </Button>}
           </Stack>
 
           <Box sx={{ overflowX: 'auto' }}>

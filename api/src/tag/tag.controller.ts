@@ -24,26 +24,26 @@ export class TagController {
   }
 
   /** Names already on records with no definition — what a lead form with no suggestions produced. */
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Get('orphans')
   orphans() {
     return this.service.orphans();
   }
 
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Post('adopt-orphans')
   @HttpCode(200)
   adopt(@CurrentUser() user: RequestUser) {
     return this.service.adoptOrphans(user?.id);
   }
 
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() body: { label: string; color?: string; scope?: string }) {
     return this.service.create(body, user?.id);
   }
 
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Patch(':id')
   update(
     @CurrentUser() user: RequestUser,
@@ -54,7 +54,7 @@ export class TagController {
   }
 
   /** `?force=1` also takes the tag off every record that carries it. */
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Delete(':id')
   remove(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('force') force?: string) {
     return this.service.remove(id, { force: force === '1' }, user?.id);

@@ -50,7 +50,8 @@ export const Roles = (...roles: UserRole[]) => SetMetadata(ROLES_KEY, roles);
  * ค่าเดิมยังใช้ได้ตามปกติ ค่าใหม่ใช้ได้เลยโดยไม่ต้องแก้ endpoint
  */
 export const ROLE_IMPLIES: Record<string, string[]> = {
-  // manager / super_admin ผ่านทุกด่านอยู่แล้ว (ดู canActivate) — ใส่ไว้ให้ครบความหมาย
+  // super_admin passes every check anyway (see canActivate); listed for completeness. A manager
+  // holds exactly what is listed here - there is no bypass for manager any more (2026-11-30).
   super_admin: ['super_admin', 'admin', 'manager', 'closer', 'sales', 'hr', 'marketing', 'staff'],
   admin: ['admin', 'closer', 'sales', 'hr', 'marketing', 'staff'],
   manager: ['manager', 'closer', 'sales', 'staff'],
@@ -117,8 +118,12 @@ export class RolesGuard implements CanActivate {
 
     if (!required || required.length === 0) return true;
     if (!user) throw new ForbiddenException('You do not have access to this section');
-    // manager and super_admin bypass all role checks
-    if (user.role === 'manager' || user.role === 'super_admin') return true;
+    // super_admin passes every role check. A manager used to as well (until 2026-11-30): that let a
+    // manager through 58 routes written for administrators only - among them /users, where a manager
+    // could make anyone, themselves included, a super_admin. Where a manager is meant to act, the
+    // route now says so in its own @Roles; what a manager may do to an account is limited in
+    // UserService (common/role-assignment.ts).
+    if (user.role === 'super_admin') return true;
     // ค่าใหม่ (staff/read_only) ผ่านด่านที่เขียนด้วยชื่อเดิมได้ผ่าน ROLE_IMPLIES
     if (!userGrants(user).some((r) => (required as string[]).includes(r))) {
       throw new ForbiddenException('You do not have access to this section');

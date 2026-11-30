@@ -62,7 +62,7 @@ export class TaskController {
   }
 
   // Admin: trigger AI task generation manually
-  @Roles('admin')
+  @Roles('admin', 'manager')
   @Post('ai-generate')
   aiGenerate() {
     return this.service.createAiTasksForStaleAgencies();

@@ -55,19 +55,19 @@ export class AgencyLocationController {
   }
 
   // ── Verify / mutate (admin เท่านั้น) ────────────────────────────────────────
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'manager', 'super_admin')
   @Post('verify')
   verify(@Body() body: { id: string }, @CurrentUser('id') userId: string) {
     return this.svc.verify(body.id, userId);
   }
 
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'manager', 'super_admin')
   @Post('bulk-verify')
   bulkVerify(@Body() body: { ids: string[] }, @CurrentUser('id') userId: string) {
     return this.svc.bulkVerify(body.ids ?? [], userId);
   }
 
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'manager', 'super_admin')
   @Post('accept')
   accept(
     @Body() body: { id: string; latitude: number; longitude: number; googleMapUrl?: string; formattedAddress?: string },
@@ -76,13 +76,13 @@ export class AgencyLocationController {
     return this.svc.accept(body.id, body, userId);
   }
 
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'manager', 'super_admin')
   @Post('reject')
   reject(@Body() body: { id: string; remark?: string }, @CurrentUser('id') userId: string) {
     return this.svc.reject(body.id, body, userId);
   }
 
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'manager', 'super_admin')
   @Post('update')
   update(
     @Body() body: { id: string; latitude: number; longitude: number; remark?: string },

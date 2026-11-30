@@ -8,7 +8,9 @@ import { StorageService } from '../storage/storage.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 // จัดการผู้ใช้ — เฉพาะ admin
-@Roles('admin')
+// manager added explicitly (2026-11-30) when RolesGuard stopped letting manager through every
+// @Roles. What a manager may do to an account is limited in UserService (common/role-assignment.ts).
+@Roles('admin', 'manager')
 @Controller('users')
 export class UserController {
   constructor(
