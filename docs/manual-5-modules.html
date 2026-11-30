@@ -67,7 +67,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
     <div class="meta-row">
       <span><b>Product:</b> Agency Care</span>
       <span><b>Audience:</b> All roles</span>
-      <span><b>Destinations:</b> 136</span>
+      <span><b>Destinations:</b> 137</span>
       <span><b>Groups:</b> 13</span>
       <span><b>Version:</b> 1.0 EN</span>
     </div>
@@ -135,7 +135,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
       <tbody>
         <tr><td><b>Lead Registration</b></td><td><code>/customers</code></td><td>Register and maintain customer leads. A GPS reference point is required.</td><td>—</td></tr>
         <tr><td><b>Activity Calendar</b></td><td><code>/appointments</code></td><td>The appointment calendar. Every appointment carries a category (Project Presentation, Training, Follow-up, Walk In Customer and some forty others) and can be filtered by status, seller, agency, category or search word.</td><td>—</td></tr>
-        <tr><td><b>Leads</b></td><td><code>/deals</code></td><td>The deal pipeline as a Kanban board, one column per stage.</td><td>—</td></tr>
+        <tr><td><b>Leads</b></td><td><code>/deals</code></td><td>The deal pipeline of the Sales team as a Kanban board, one column per stage. Online deals are on their own board, Online Sale › Online Pipeline.</td><td>—</td></tr>
         <tr><td><b>Booking</b></td><td><code>/bookings</code></td><td>One page, three tabs. <b>Bookings</b>: bookings grouped by deal stage; arriving from the Price List with a unit chosen pre-fills the unit and its price. <b>Holding</b> (/bookings/holding): units held for a customer, what was paid and how long is left. <b>Sold Deals</b> (/bookings/sold): deals that have closed, checked against Mango. The old addresses /holdings and /closed-deals open the matching tab.</td><td>—</td></tr>
         <tr><td><b>Payments</b></td><td><code>/payments</code></td><td>Customer payment schedules. Agency deposits stay on Deposit Tracking.</td><td>—</td></tr>
         <tr><td><b>Commission</b></td><td><code>/commissions</code></td><td>Commission per deal and per recipient, with the basis it was calculated on and its status.</td><td><span class="chip c-admin">Admin only</span></td></tr>
@@ -156,6 +156,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
       <tbody>
         <tr><td><b>Online Leads</b></td><td><code>/online-sale</code></td><td>The online-lead queue: No seller yet, Mine, Due, Overdue and All, filtered by where each lead came from. Tick leads and Assign them to a Sales, Closer or Online Sale person, who gets one message listing them (LINE or in-app, as they chose). Contacted records how the customer was reached and the next follow-up. A new online lead must be answered within 1 hour (09:00–18:00): its seller, or Online Sale staff while it has none, is reminded when the hour comes, and managers are told an hour later.</td><td>—</td></tr>
         <tr><td><b>Online Dashboard</b></td><td><code>/online-sale/dashboard</code></td><td>Online leads for the last 7, 30 or 90 days by where they came from and by day: how many have a seller, how many became a viewing or a deal, the backlog with no seller, and the share answered within 1 hour (only leads that had the target; the November Zoho import is history). Each number opens its leads.</td><td>—</td></tr>
+        <tr><td><b>Online Pipeline</b></td><td><code>/online-sale/pipeline</code></td><td>The deal board for online deals only - every deal whose lead source is Online (respond.io, Facebook / Instagram, WhatsApp, Zoho, the website), with the same stages, filters and totals as Leads. Leads (the Sales team board) no longer shows these deals, so each team works its own pipeline. Managers switch between the two boards with Sales team / Online at the top.</td><td>—</td></tr>
       </tbody>
     </table></div>
   </div>
@@ -419,7 +420,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
 </section>
 
 <footer><div class="wrap">
-  Agency Care — Module Reference · 136 destinations across 13 menu groups · generated from the application menu.
+  Agency Care — Module Reference · 137 destinations across 13 menu groups · generated from the application menu.
 </div></footer>
 </body>
 </html>

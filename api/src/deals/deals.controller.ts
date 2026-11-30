@@ -98,8 +98,9 @@ export class DealsController {
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
     @Query('missing') missing?: string,
+    @Query('pipeline') pipeline?: string,
   ) {
-    return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, labels, nextAction, q, probability, stages, dateField, dateFrom, dateTo, missing });
+    return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, labels, nextAction, q, probability, stages, dateField, dateFrom, dateTo, missing, pipeline });
   }
 
   /**

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { seesOnlineSale } from '../auth/onlineSaleAccess';
 import {
   Box, Typography, Card, CardContent, Chip, Stack, TextField, MenuItem,
   CircularProgress, Alert, Snackbar, IconButton, Tooltip, Button, Dialog, DialogTitle,
@@ -219,8 +220,14 @@ function AssigneeStack({ sales, closers, names }: { sales?: Person[]; closers?: 
   );
 }
 
-export default function DealsPage() {
+/**
+ * Two boards on one page (owner, 2026-11-30): the Sales team's Leads and a separate Online
+ * Pipeline, split by the lead source each card already shows - see api/src/deals/pipeline.rules.ts.
+ */
+export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' | 'online' }) {
   const { user } = useAuth();
+  const seesBoth = seesOnlineSale(user);
+  const navTo = useNavigate();
   const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.role ?? '');
 
   const [board, setBoard] = useState<Board | null>(null);
@@ -283,7 +290,7 @@ export default function DealsPage() {
   const load = useCallback(async () => {
     try {
       setError('');
-      const params: Record<string, string> = {};
+      const params: Record<string, string> = { pipeline };
       if (q.trim()) params.q = q.trim();
       if (nextAction) params.nextAction = nextAction;
       // owner ค้นทั้ง sale และ closer — backend จับ OR ให้ผ่านพารามิเตอร์ owner
@@ -415,7 +422,15 @@ export default function DealsPage() {
   return (
     <Box sx={{ p: 2 }}>
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
-        <Typography variant="h5" fontWeight={700}>Leads</Typography>
+        <Typography variant="h5" fontWeight={700}>{pipeline === 'online' ? 'Online Pipeline' : 'Leads'}</Typography>
+        {/* Whoever works both boards switches here; the Sales team only ever sees its own. */}
+        {seesBoth && (
+          <ToggleButtonGroup size="small" exclusive value={pipeline}
+            onChange={(_, v) => { if (v && v !== pipeline) navTo(v === 'online' ? '/online-sale/pipeline' : '/deals'); }}>
+            <ToggleButton value="sales" sx={{ textTransform: 'none', px: 1.5 }}>Sales team</ToggleButton>
+            <ToggleButton value="online" sx={{ textTransform: 'none', px: 1.5 }}>Online</ToggleButton>
+          </ToggleButtonGroup>
+        )}
         {totals && (
           <Chip size="small" label={`${totals.count} deals · ${totals.units} units · ${money(totals.value)}`} />
         )}

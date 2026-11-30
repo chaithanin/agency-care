@@ -12,6 +12,7 @@ import { formatDate, formatDateTime } from '../../utils/format';
 import LoadError from '../../components/LoadError';
 import PageBreadcrumbs from '../../components/PageBreadcrumbs';
 import TaskComments from '../../components/TaskComments';
+import Attachments from '../../components/Attachments';
 import { ADMIN_ROLES, can } from '../../auth/roleAccess';
 
 interface Detail {
@@ -21,6 +22,8 @@ interface Detail {
   checklist: { text: string; done: boolean }[]; startedAt?: string | null; approvedAt?: string | null;
   createdAt?: string | null; submittedAt?: string | null; assigneePosition?: string | null;
   assignedBy?: string | null; assignedByPosition?: string | null;
+  /** Everyone on the task, lead first (owner, 2026-11-30: several people on one task). */
+  assignees?: { id: string; name: string | null }[];
   report?: Rpt | null;
   /** FR10 - the record this task was raised from, decided on the server. */
   origin?: { kind: string; id: string; path: string; label: string } | null;
@@ -50,6 +53,7 @@ export default function TaskDetailPage() {
   const [reason, setReason] = useState('');
   const [team, setTeam] = useState<{ employeeId: string; name: string; position?: string }[]>([]);
   const [reassignTo, setReassignTo] = useState('');
+  const [addWho, setAddWho] = useState('');
   const [rpt, setRpt] = useState<Rpt>({});
   const [uploading, setUploading] = useState(false);
   useEffect(() => { if (t?.report) setRpt(t.report); }, [t?.report]);
@@ -88,6 +92,15 @@ export default function TaskDetailPage() {
     try {
       await api.patch(`/management/tasks/${id}/reassign`, { assignedToId: reassignTo });
       setOk('Task reassigned.'); setReassignTo(''); load();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  /** Put someone else on the task, or take them off. The lead is changed with Reassign. */
+  const setOthers = async (others: string[], msg: string) => {
+    setBusy(true); setErr(''); setOk('');
+    try {
+      await api.patch(`/management/tasks/${id}/reassign`, { assigneeIds: others });
+      setOk(msg); setAddWho(''); load();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
@@ -144,6 +157,9 @@ export default function TaskDetailPage() {
         <Grid container spacing={1.5}>
           {[
             ['Responsible', t.assignee ? `${t.assignee}${t.assigneePosition ? ` (${t.assigneePosition})` : ''}` : '—'],
+            ...((t.assignees?.length ?? 0) > 1
+              ? [['Together with', (t.assignees ?? []).slice(1).map((a) => a.name ?? '—').join(', ')]]
+              : []),
             ['Assigned by', t.assignedBy ? `${t.assignedBy}${t.assignedByPosition ? ` (${t.assignedByPosition})` : ''}` : '—'],
             ['Due', dueText(t.dueDate, t.overdueDays)],
             ['Priority', PRIORITY[t.priority]?.label ?? 'Normal'],
@@ -170,6 +186,15 @@ export default function TaskDetailPage() {
             </Link>
           </Stack>
         )}
+      </Paper>
+
+      {/* What the task is about, and its files (owner, 2026-11-30) */}
+      <Paper sx={{ p: 3, borderRadius: 2, mb: 3 }}>
+        <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mb: 1 }}>Description</Typography>
+        <Typography sx={{ fontSize: BIG.body, whiteSpace: 'pre-wrap', mb: 2 }} color={t.description ? 'text.primary' : 'text.secondary'}>
+          {t.description || 'No description was written for this task.'}
+        </Typography>
+        <Attachments entity="task" id={t.id} label="Files" />
       </Paper>
 
       {/* สิ่งที่ต้องทำ */}
@@ -344,6 +369,34 @@ export default function TaskDetailPage() {
               Reassign
             </Button>
           </Stack>
+          {/* Others on the same task: add or take off without touching the lead. */}
+          {(() => {
+            const others = (t.assignees ?? []).slice(1);
+            const onIt = new Set((t.assignees ?? []).map((a) => a.id));
+            return (
+              <Box sx={{ mt: 3 }}>
+                <Typography sx={{ fontSize: BIG.body, fontWeight: 800, mb: 1 }}>Other people on this task</Typography>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+                  {others.length === 0 && <Typography color="text.secondary">Only the lead so far.</Typography>}
+                  {others.map((a) => (
+                    <Chip key={a.id} label={a.name ?? '—'} disabled={busy}
+                      onDelete={() => setOthers(others.filter((o) => o.id !== a.id).map((o) => o.id), `${a.name ?? 'They'} is no longer on this task.`)} />
+                  ))}
+                </Stack>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                  <TextField select fullWidth label="Add a person" value={addWho} onChange={(e) => setAddWho(e.target.value)}>
+                    {team.filter((m) => !onIt.has(m.employeeId)).map((m) => (
+                      <MenuItem key={m.employeeId} value={m.employeeId}>{m.name}{m.position ? ` — ${m.position.replace(/_/g, ' ')}` : ''}</MenuItem>
+                    ))}
+                  </TextField>
+                  <Button variant="outlined" sx={{ ...bigBtn, minWidth: 170 }} disabled={busy || !addWho}
+                    onClick={() => setOthers([...others.map((o) => o.id), addWho], 'Added to the task. They have been told.')}>
+                    Add
+                  </Button>
+                </Stack>
+              </Box>
+            );
+          })()}
         </Paper>
       )}
 
