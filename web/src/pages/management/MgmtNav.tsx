@@ -1,15 +1,21 @@
 import { Box, Button, Stack } from '@mui/material';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { BIG, MENU } from './mgmt';
+import { useAuth } from '../../auth/AuthContext';
+import { isAboveSales } from '../../auth/roleAccess';
 
 /** เมนูหลัก 5 ปุ่มใหญ่ — ไม่มีเมนูซ้อนชั้น ทุกปุ่มมีข้อความ */
 export default function MgmtNav() {
   const nav = useNavigate();
   const loc = useLocation();
+  const { user } = useAuth();
+  // Same test App.tsx uses to mount the management routes. Below it, only the pages open to
+  // everybody (Documents, Meetings) have a route, so only they get a button.
+  const items = isAboveSales(user) ? MENU : MENU.filter((m) => m.everyone);
   return (
     <Box component="nav" aria-label="Management" sx={{ mb: 3, overflowX: 'auto' }}>
       <Stack direction="row" spacing={1.5} sx={{ minWidth: 'max-content' }}>
-        {MENU.map((m) => {
+        {items.map((m) => {
           const active = m.to === '/management' ? loc.pathname === '/management' : loc.pathname.startsWith(m.to);
           return (
             <Button

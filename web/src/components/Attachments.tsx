@@ -39,7 +39,10 @@ export type AttachEntity =
   // Marketing Center phase 3 (2026-11-27): the image each ad in a draft will show.
   | 'ad_draft'
   // A creative in the Marketing library (2026-11-27): its images and videos.
-  | 'creative_asset';
+  | 'creative_asset'
+  // Company Documents and Meetings on the Management page (2026-11-30).
+  | 'company_document'
+  | 'meeting';
 
 interface AttachmentRow {
   id: string;

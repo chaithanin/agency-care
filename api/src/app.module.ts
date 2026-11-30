@@ -111,6 +111,8 @@ import { InsightsModule } from './insights/insights.module';
 import { UnitRequestModule } from './unit-request/unit-request.module';
 import { DailyComplianceModule } from './daily-compliance/daily-compliance.module';
 import { ManagementModule } from './management/management.module';
+import { CompanyDocumentsModule } from './company-documents/company-documents.module';
+import { MeetingsModule } from './meetings/meetings.module';
 import { LegacyModule } from './legacy/legacy.module';
 import { BookingIntegrationModule } from './integrations/booking/booking-integration.module';
 import { TagModule } from './tag/tag.module';
@@ -170,6 +172,9 @@ import { SocialCenterModule } from './social-center/social-center.module';
     NotificationModule,
     DailyComplianceModule,
     ManagementModule,
+    // Management page: Company Documents and Meetings (owner, 2026-11-30)
+    CompanyDocumentsModule,
+    MeetingsModule,
     LegacyModule,
     ModelModule,
     RouteModule,

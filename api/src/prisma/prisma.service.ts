@@ -2994,6 +2994,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureActivityTimeColumns();
     await this.ensureMaterialRequests();
     await this.ensureEnglishTaskTexts();
+    await this.ensureMgmtDocumentsAndMeetings();
   }
 
   /**
@@ -3034,6 +3035,74 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    *   DROP TABLE "material_requests";
    * (and remove 'material_request' rows from "attachments" if any were uploaded).
    */
+  /**
+   * Company Documents and Meetings on the Management page (owner, 2026-11-30).
+   *
+   * Three new tables, nothing existing touched. Files are NOT stored here: they are rows in the
+   * shared "attachments" table (entity company_document / meeting). Deletes are soft - deleted_at
+   * and deleted_by_id - so a removed document or meeting keeps who removed it and when.
+   *
+   * To undo: DROP TABLE "meeting_action_items"; DROP TABLE "meetings"; DROP TABLE "company_documents";
+   */
+  private async ensureMgmtDocumentsAndMeetings() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "company_documents" (
+        "id" TEXT PRIMARY KEY,
+        "title" TEXT NOT NULL,
+        "category" TEXT NOT NULL,
+        "description" TEXT,
+        "created_by_id" TEXT,
+        "updated_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "deleted_at" TIMESTAMP(3),
+        "deleted_by_id" TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "company_documents_category_idx" ON "company_documents" ("category")`,
+      `CREATE INDEX IF NOT EXISTS "company_documents_deleted_at_idx" ON "company_documents" ("deleted_at")`,
+      `CREATE TABLE IF NOT EXISTS "meetings" (
+        "id" TEXT PRIMARY KEY,
+        "type" TEXT NOT NULL,
+        "title" TEXT NOT NULL,
+        "meeting_date" DATE NOT NULL,
+        "start_time" TEXT,
+        "attendee_ids" TEXT[] NOT NULL DEFAULT '{}',
+        "agenda" TEXT,
+        "minutes" TEXT,
+        "created_by_id" TEXT,
+        "updated_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "deleted_at" TIMESTAMP(3),
+        "deleted_by_id" TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "meetings_meeting_date_idx" ON "meetings" ("meeting_date")`,
+      `CREATE INDEX IF NOT EXISTS "meetings_deleted_at_idx" ON "meetings" ("deleted_at")`,
+      `CREATE TABLE IF NOT EXISTS "meeting_action_items" (
+        "id" TEXT PRIMARY KEY,
+        "meeting_id" TEXT NOT NULL REFERENCES "meetings"("id") ON DELETE CASCADE,
+        "text" TEXT NOT NULL,
+        "responsible_id" TEXT,
+        "due_date" DATE,
+        "task_id" TEXT,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "deleted_at" TIMESTAMP(3),
+        "deleted_by_id" TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "meeting_action_items_meeting_id_idx" ON "meeting_action_items" ("meeting_id")`,
+      // One task per action item, ever: "Make it a task" claims the item with a conditional update
+      // and this index is the backstop if two clicks race. NULLs do not collide in Postgres.
+      `CREATE UNIQUE INDEX IF NOT EXISTS "meeting_action_items_task_id_key" ON "meeting_action_items" ("task_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`documents/meetings migration step failed: ${(e as Error).message}`));
+    }
+    this.logger.log('Company documents and meetings tables ready');
+  }
+
   private async ensureMaterialRequests() {
     const stmts = [
       `CREATE TABLE IF NOT EXISTS "material_requests" (

@@ -84,6 +84,11 @@ const ManagementTasks = lazy(() => import('./pages/management/ManagementTasks'))
 const TaskDetailPage = lazy(() => import('./pages/management/TaskDetailPage'));
 const MyTasksPage = lazy(() => import('./pages/management/MyTasksPage'));
 const MgmtTeamPage = lazy(() => import('./pages/management/TeamPage'));
+// Company Documents and Meetings (owner, 2026-11-30) - open to every signed-in staff member, so
+// they are mounted in BOTH route branches below; writing is decided by the server.
+const MgmtDocumentsPage = lazy(() => import('./pages/management/DocumentsPage'));
+const MgmtMeetingsPage = lazy(() => import('./pages/management/MeetingsPage'));
+const MgmtMeetingDetailPage = lazy(() => import('./pages/management/MeetingDetailPage'));
 const LeavePage = lazy(() => import('./pages/LeavePage'));
 const NotificationCenterPage = lazy(() => import('./pages/NotificationCenterPage'));
 const PrPage = lazy(() => import('./pages/PrPage'));
@@ -329,6 +334,9 @@ export default function App() {
             <Route path="/management/tasks/:id" element={<TaskDetailPage />} />
             <Route path="/management/team" element={<MgmtTeamPage />} />
             <Route path="/management/my-tasks" element={<MyTasksPage />} />
+            <Route path="/management/documents" element={<MgmtDocumentsPage />} />
+            <Route path="/management/meetings" element={<MgmtMeetingsPage />} />
+            <Route path="/management/meetings/:id" element={<MgmtMeetingDetailPage />} />
             <Route path="/notification-center" element={<NotificationCenterPage />} />
             <Route path="/approvals" element={<ApprovalCenterPage />} />
             <Route path="/ai-center" element={<AiHub />} />
@@ -374,6 +382,9 @@ export default function App() {
             <Route path="/my-visits" element={<OfficeVisitsPage summary />} />
             <Route path="/management/my-tasks" element={<MyTasksPage />} />
             <Route path="/management/tasks/:id" element={<TaskDetailPage />} />
+            <Route path="/management/documents" element={<MgmtDocumentsPage />} />
+            <Route path="/management/meetings" element={<MgmtMeetingsPage />} />
+            <Route path="/management/meetings/:id" element={<MgmtMeetingDetailPage />} />
             <Route path="/office-visits" element={<OfficeVisitsPage />} />
             <Route path="/help-requests" element={<HelpRequestsPage />} />
             <Route path="/news" element={<NewsFeedPage />} />
