@@ -177,9 +177,13 @@ function Run-Job($name, $command, $argsCsv, $extraEnv) {
   }
 }
 
-Step "7/9 tables: the base schema, then every change since (safe to run again)"
-Run-Job "$SERVICE-schema" "npx" "prisma,migrate,deploy" $null
-Ok "base schema applied"
+Step "7/9 tables: the whole schema, then every change since (safe to run again)"
+# `prisma db push`, not `migrate deploy`: production grew many tables outside the migrations folder
+# (customer_leads, holding_units, ...), so the migrations alone leave an empty database short and the
+# start-up steps fail on the missing tables. schema.prisma is the full picture. This job only ever
+# sees staging's DATABASE_URL secret; it refuses a change that would lose data.
+Run-Job "$SERVICE-schema" "npx" "prisma,db,push,--skip-generate" $null
+Ok "whole schema applied"
 Run-Job "$SERVICE-migrate" "node" "dist/migrate.js" $null
 Ok "every later change applied (the same statements production runs at start-up)"
 
