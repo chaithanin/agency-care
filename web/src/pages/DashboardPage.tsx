@@ -24,10 +24,43 @@ import CountUp from '../components/ui/CountUp';
 const int = (n: number) => Math.round(n).toLocaleString('en-US');
 const pct = (n: number) => `${Math.round(n)}%`;
 
+/** done / planned for one kind of activity. done = completed with a report; planned excludes cancelled / rescheduled / postponed. */
+interface DonePlanned { done: number; planned: number }
+type SplitBucket = 'weVisit' | 'visitUs' | 'call' | 'text' | 'bringCustomer' | 'callTextUnmarked' | 'other';
 interface OvSeller {
   id: string; name: string; code: string; position: string;
-  agencies: number; visitX: number; visitY: number; callX: number; callY: number;
+  agencies: number;
+  /** By kind of activity (owner, 2026-11-30) — api/src/dashboard/seller-activity-split.ts. */
+  split?: Record<SplitBucket, DonePlanned>;
   status: string; offReason: string | null;
+}
+
+/**
+ * The Seller Performance columns, in the order the owner chose (2026-11-30). They replace the old
+ * Visit / Calls pair, where "Visit" was every plan that was not the Call / Text workflow.
+ */
+const SELLER_COLUMNS: { key: SplitBucket; label: string; hint: string }[] = [
+  { key: 'weVisit', label: 'We Visit Them', hint: 'Site visits to the agency' },
+  { key: 'visitUs', label: 'Visit Us', hint: 'The agency comes to our office' },
+  { key: 'call', label: 'Call', hint: 'Call / Text plans recorded as a call, and Call Follow-ups' },
+  { key: 'text', label: 'Text', hint: 'Call / Text plans recorded as a text, and LINE follow-ups' },
+  { key: 'bringCustomer', label: 'Bring Customer', hint: 'The agency brings a customer' },
+];
+const pair = (p?: DonePlanned) => `${p?.done ?? 0}/${p?.planned ?? 0}`;
+
+/** What a row counts that has no column: Call / Text not marked call or text, and events / other plans. */
+function sellerExtras(s: OvSeller): { short: string; long: string } | null {
+  const u = s.split?.callTextUnmarked; const o = s.split?.other;
+  const parts: string[] = []; const long: string[] = [];
+  if (u?.planned) {
+    parts.push(`${u.planned} call/text unmarked`);
+    long.push(`${u.planned} planned call/text not yet marked call or text (${u.done} done) — counted in neither Call nor Text`);
+  }
+  if (o?.planned) {
+    parts.push(`${o.planned} other`);
+    long.push(`${o.planned} event / other plans (${o.done} done) — no column of their own`);
+  }
+  return parts.length ? { short: `+ ${parts.join(' · ')}`, long: long.join('. ') } : null;
 }
 interface OvAppt { id: string; time: string; seller: string; agency: string; contact: string; type: string; status: string }
 interface Overview {
@@ -340,33 +373,47 @@ export default function DashboardPage() {
                 <Groups fontSize="small" color="primary" />
                 <Typography variant="subtitle1" fontWeight={700}>Seller Performance</Typography>
               </Stack>
+              <Typography variant="caption" color="text.secondary" display="block" mb={1}>
+                Done / planned · {from === to ? (from === todayStr() ? 'today' : fmtDate(from)) : `${fmtShort(from)} – ${fmtDate(to)}`} · done = completed with a report
+              </Typography>
               <Box sx={{ maxHeight: 340, overflowY: 'auto', overflowX: 'auto' }}>
-                <Table size="small" stickyHeader>
-                  <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover' } }}>
+                <Table size="small" stickyHeader sx={{ minWidth: 760 }}>
+                  <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover', whiteSpace: 'nowrap' } }}>
                     <TableCell>Salesperson</TableCell><TableCell align="center">Agency</TableCell>
-                    <TableCell align="center">Visit</TableCell><TableCell align="center">Calls</TableCell>
+                    {SELLER_COLUMNS.map((c) => (
+                      <TableCell key={c.key} align="center"><Tooltip title={c.hint}><span>{c.label}</span></Tooltip></TableCell>
+                    ))}
                     <TableCell align="center">Status</TableCell>
                   </TableRow></TableHead>
                   <TableBody>
                     {sellersFiltered.length === 0 ? (
-                      <TableRow><TableCell colSpan={5} sx={{ p: 0 }}>
+                      <TableRow><TableCell colSpan={SELLER_COLUMNS.length + 3} sx={{ p: 0 }}>
                         {words.length
                           ? <EmptyState title="No matching salespeople" message="Try different search words, or clear the search." />
                           : <EmptyState title="No salespeople yet" message="Salespeople in the selected team appear here." />}
                       </TableCell></TableRow>
-                    ) : sellersFiltered.map((s) => (
+                    ) : sellersFiltered.map((s) => {
+                      const extras = sellerExtras(s);
+                      return (
                       <TableRow key={s.id} hover>
-                        <TableCell><Typography variant="body2" fontWeight={600}>{s.name}</Typography><Typography variant="caption" color="text.secondary">{s.code}</Typography></TableCell>
+                        <TableCell>
+                          <Typography variant="body2" fontWeight={600}>{s.name}</Typography><Typography variant="caption" color="text.secondary">{s.code}</Typography>
+                          {extras && (
+                            <Tooltip title={extras.long}>
+                              <Typography variant="caption" color="text.disabled" display="block" sx={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>{extras.short}</Typography>
+                            </Tooltip>
+                          )}
+                        </TableCell>
                         <TableCell align="center">{s.agencies}</TableCell>
-                        <TableCell align="center">{s.visitX}/{s.visitY}</TableCell>
-                        <TableCell align="center">{s.callX}/{s.callY}</TableCell>
+                        {SELLER_COLUMNS.map((c) => <TableCell key={c.key} align="center">{pair(s.split?.[c.key])}</TableCell>)}
                         <TableCell align="center">
                           {s.status === 'off'
                             ? <Chip size="small" color="error" icon={<DoNotDisturbOn />} label={s.offReason || 'off'} />
                             : <Chip size="small" color="success" icon={<CheckCircle />} label="Working" />}
                         </TableCell>
                       </TableRow>
-                    ))}
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </Box>
