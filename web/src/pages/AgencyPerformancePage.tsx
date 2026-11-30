@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, Button, Alert, ToggleButton, ToggleButtonGroup, Autocomplete, TextField,
   Dialog, DialogTitle, DialogContent, DialogActions, Chip, CircularProgress, Link as MuiLink,
+  IconButton, Tooltip,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
+import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
 import { Link as RouterLink } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import RecordActions from '../components/RecordActions';
+import AddTaskDialog from '../components/AddTaskDialog';
+import SearchField from '../components/SearchField';
 import { formatDate, formatMoney } from '../utils/format';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import LoadError from '../components/LoadError';
@@ -35,6 +39,8 @@ interface Agency {
   sold?: { deals: number; units: number };
   /** Who looks after the agency — its active assignments. */
   sellers?: string[];
+  /** The same sellers with their EMPLOYEE ids, for the task dialog's assignee (owner, 2026-11-30). */
+  sellerEmployees?: { id: string; name: string }[];
 }
 
 interface PerfDeal {
@@ -80,25 +86,49 @@ export default function AgencyPerformancePage() {
   const [allProjects, setAllProjects] = useState<string[]>([]);
   /** The row whose deals are open in the dialog. */
   const [opened, setOpened] = useState<Agency | null>(null);
+  /** The row a task is being raised on (owner, 2026-11-30: "assign a task ... to contact this agency"). */
+  const [taskFor, setTaskFor] = useState<Agency | null>(null);
+  /**
+   * The search box (owner, 2026-11-30: "search by agency name or key words name or unit number").
+   *
+   * Sent to the server as `?q=`, not applied to the rows here: the report is counted in the
+   * database, and the Grand Total row must be the total of the rows on screen. A filter in the
+   * browser would hide rows and leave the server's unfiltered total above them.
+   * `typed` is what is in the box; `q` follows it after a pause, so a word is one request, not one
+   * per keystroke.
+   */
+  const [typed, setTyped] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setQ(typed.trim()), 350);
+    return () => clearTimeout(t);
+  }, [typed]);
+  /** Only the newest request may write: an answer for "ann" landing after "anna" must not win. */
+  const seq = useRef(0);
 
-  const load = useCallback((years: number[], proj: string | null) => {
+  const load = useCallback((years: number[], proj: string | null, search: string) => {
+    const mine = ++seq.current;
     setData(null);
     setError(null);
     const params: Record<string, string> = {};
     if (years.length) params.years = years.join(',');
     if (proj) params.project = proj;
+    if (search) params.q = search;
     api.get<Performance>('/agencies/performance', { params })
       .then((r) => {
+        if (mine !== seq.current) return;
         setData(r.data);
-        if (r.data.availableYears?.length) setAllYears(r.data.availableYears);
+        // The year chips are kept from an UNSEARCHED answer: a search narrows the years it
+        // returns, and the chips would otherwise shrink and grow with every word typed.
+        if (r.data.availableYears?.length && !search) setAllYears(r.data.availableYears);
         // Kept across reloads like the years: a filtered response still lists every project, but
         // holding only the latest would blank the picker while it loads.
         if (r.data.projects?.length) setAllProjects(r.data.projects);
       })
-      .catch((e) => setError(errMsg(e)));
+      .catch((e) => { if (mine === seq.current) setError(errMsg(e)); });
   }, []);
 
-  useEffect(() => { load(picked, project); }, [load, picked, project]);
+  useEffect(() => { load(picked, project, q); }, [load, picked, project, q]);
 
   const exportCsv = () => {
     if (!data) return;
@@ -156,19 +186,28 @@ export default function AgencyPerformancePage() {
         Nothing selected means every year, which is the same convention the endpoint uses, so
         neither side has to translate the other's idea of "all".
       */}
-      {allProjects.length > 0 && (
-        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mb={1.5}>
-          <Typography variant="caption" color="text.secondary" fontWeight={700}>PROJECT</Typography>
-          <Autocomplete size="small" sx={{ minWidth: 240 }} options={allProjects} value={project}
-            onChange={(_, v) => setProject(v)}
-            renderInput={(p) => <TextField {...p} placeholder="All projects" />} />
-          {project && (
-            <Typography variant="caption" color="text.secondary">
-              Deals and units sold in {project} only
-            </Typography>
-          )}
-        </Stack>
-      )}
+      {/* The search box sits beside the project picker and, like it, outside the empty branch: a
+          search that matches nothing must leave the box on screen to change it. */}
+      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mb={1.5}>
+        {allProjects.length > 0 && (
+          <>
+            <Typography variant="caption" color="text.secondary" fontWeight={700}>PROJECT</Typography>
+            <Autocomplete size="small" sx={{ minWidth: 240 }} options={allProjects} value={project}
+              onChange={(_, v) => setProject(v)}
+              renderInput={(p) => <TextField {...p} placeholder="All projects" />} />
+          </>
+        )}
+        <SearchField value={typed} onChange={setTyped} width={300}
+          placeholder="Search agency, seller, customer or unit" />
+        {(project || q) && (
+          <Typography variant="caption" color="text.secondary">
+            {[
+              project ? `Deals and units sold in ${project} only` : '',
+              q ? `Deals matching “${q}” only — the totals count these` : '',
+            ].filter(Boolean).join(' · ')}
+          </Typography>
+        )}
+      </Stack>
 
       {allYears.length > 1 && (
         <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mb={2}>
@@ -193,9 +232,16 @@ export default function AgencyPerformancePage() {
         </Stack>
       )}
 
-      {error ? <LoadError what="the agency performance figures" error={error} onRetry={() => load(picked, project)} />
+      {error ? <LoadError what="the agency performance figures" error={error} onRetry={() => load(picked, project, q)} />
         : !data ? <TableSkeletonBlock rows={10} />
-        : !data.agencies.length ? (
+        : !data.agencies.length && q ? (
+          <EmptyState
+            title="No agency matches"
+            message={`Nothing matches “${q}” by agency name or code, seller, customer, unit or booking number${picked.length || project ? ' in this selection' : ''}.`}
+          >
+            <Button size="small" onClick={() => setTyped('')}>Clear search</Button>
+          </EmptyState>
+        ) : !data.agencies.length ? (
           <EmptyState
             title={picked.length || project ? 'No deals for this selection' : 'No deals to report yet'}
             message={picked.length || project
@@ -248,6 +294,7 @@ export default function AgencyPerformancePage() {
               {data.years.map((y) => <TableCell key={y} align="right">{y}</TableCell>)}
               <TableCell align="right">Grand Total</TableCell>
               <TableCell align="right">Sold units</TableCell>
+              <TableCell padding="checkbox" aria-label="Actions" />
             </TableRow>
             <TableRow sx={{ '& th': { fontWeight: 800, bgcolor: 'background.paper', top: 37 } }}>
               <TableCell component="th">Grand Total</TableCell>
@@ -263,13 +310,23 @@ export default function AgencyPerformancePage() {
               <TableCell component="th" align="right" sx={{ fontVariantNumeric: 'tabular-nums', color: 'success.main' }}>
                 {cell(data.soldTotal?.units)}
               </TableCell>
+              <TableCell component="th" padding="checkbox" />
             </TableRow>
           </TableHead>
           <TableBody>
             {data.agencies.map((a) => (
               <TableRow key={a.agencyId ?? a.name} hover onClick={() => setOpened(a)} sx={{ cursor: 'pointer' }}
                 title="Open the deals behind this row">
-                <TableCell>{a.name}</TableCell>
+                {/* The name opens the agency's profile (owner, 2026-11-30); the rest of the row
+                    still opens the deals behind it. stopPropagation keeps one click one action. */}
+                <TableCell>
+                  {a.agencyId ? (
+                    <MuiLink component={RouterLink} to={`/agencies/${a.agencyId}`} underline="hover"
+                      onClick={(e: React.MouseEvent) => e.stopPropagation()} title="Open the agency profile">
+                      {a.name}
+                    </MuiLink>
+                  ) : a.name}
+                </TableCell>
                 <TableCell sx={{ color: a.sellers?.length ? 'text.primary' : 'text.disabled', whiteSpace: 'nowrap' }}>
                   {a.sellers?.length ? a.sellers.join(', ') : a.agencyId ? 'Unassigned' : ''}
                 </TableCell>
@@ -284,6 +341,16 @@ export default function AgencyPerformancePage() {
                 <TableCell align="right" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: 'success.main' }}>
                   {cell(a.sold?.units)}
                 </TableCell>
+                <TableCell padding="checkbox">
+                  {a.agencyId && (
+                    <Tooltip title="Assign a task to contact this agency">
+                      <IconButton size="small" aria-label={`Assign a task to contact ${a.name}`}
+                        onClick={(e) => { e.stopPropagation(); setTaskFor(a); }}>
+                        <AddTaskRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  )}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -292,7 +359,16 @@ export default function AgencyPerformancePage() {
         </>
       )}
       {opened && (
-        <PerformanceDealsDialog agency={opened} years={picked} project={project} onClose={() => setOpened(null)} />
+        <PerformanceDealsDialog agency={opened} years={picked} project={project} q={q} onClose={() => setOpened(null)} />
+      )}
+      {/* The agency profile's own Add task dialog and route (POST /tasks with the agencyId), not a
+          second task system: the task shows on the agency's Tasks tab and timeline like any other.
+          The seller who looks after the agency is pre-selected; anyone else can be picked. */}
+      {taskFor?.agencyId && (
+        <AddTaskDialog open onClose={() => setTaskFor(null)}
+          agencyId={taskFor.agencyId} originLabel={taskFor.name}
+          defaultTitle={`Contact ${taskFor.name}`}
+          defaultAssignedToId={taskFor.sellerEmployees?.[0]?.id} />
       )}
     </Box>
   );
@@ -303,8 +379,8 @@ export default function AgencyPerformancePage() {
  * us, and the data we have"). Same years and project as the row, from the server, so the list adds
  * up to the number clicked. Each deal opens on the Deals board, where it is edited.
  */
-function PerformanceDealsDialog({ agency, years, project, onClose }: {
-  agency: Agency; years: number[]; project: string | null; onClose: () => void;
+function PerformanceDealsDialog({ agency, years, project, q, onClose }: {
+  agency: Agency; years: number[]; project: string | null; q: string; onClose: () => void;
 }) {
   const [rows, setRows] = useState<PerfDeal[] | null>(null);
   const [sold, setSold] = useState<{ deals: number; units: number } | null>(null);
@@ -316,10 +392,12 @@ function PerformanceDealsDialog({ agency, years, project, onClose }: {
     const params: Record<string, string> = { agencyId: agency.agencyId ?? '' };
     if (years.length) params.years = years.join(',');
     if (project) params.project = project;
+    // The row's search as well, or the list would not add up to the number that was clicked.
+    if (q) params.q = q;
     api.get<{ deals: PerfDeal[]; sold: { deals: number; units: number }; capped: boolean }>('/agencies/performance/deals', { params })
       .then((r) => { setRows(r.data.deals ?? []); setSold(r.data.sold); setCapped(!!r.data.capped); })
       .catch((e) => setError(errMsg(e)));
-  }, [agency.agencyId, years, project]);
+  }, [agency.agencyId, years, project, q]);
 
   const shown = (rows ?? []).filter((d) => !onlySold || d.won);
   return (
@@ -329,7 +407,7 @@ function PerformanceDealsDialog({ agency, years, project, onClose }: {
           ? <MuiLink component={RouterLink} to={`/agencies/${agency.agencyId}`} underline="hover">{agency.name}</MuiLink>
           : agency.name}
         <Typography variant="caption" color="text.secondary" display="block">
-          {[years.length ? years.join(', ') : 'All years', project ?? 'All projects'].join(' · ')}
+          {[years.length ? years.join(', ') : 'All years', project ?? 'All projects', q ? `Matching “${q}”` : ''].filter(Boolean).join(' · ')}
           {agency.sellers?.length ? ` · Seller: ${agency.sellers.join(', ')}` : ''}
         </Typography>
       </DialogTitle>

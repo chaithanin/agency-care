@@ -930,6 +930,10 @@ model Task {
   customerLeadId     String?      @map("customer_lead_id")
   depositId          String?      @map("deposit_id")
   onboardingId       String?      @map("onboarding_id") // the agency whose onboarding it is: an onboarding is addressed by agency id everywhere
+  // The help request this task was opened for (owner, 2026-11-30: "if someone makes a help request,
+  // it needs to show also in management task"). Unique: one request has at most one task. A plain id,
+  // like the origins above - no foreign key, so neither side's deletion takes the other with it.
+  helpRequestId      String?      @unique @map("help_request_id")
   // ── Management flow (มอบหมาย → ทำ → ส่งตรวจ → อนุมัติ) ──
   checklist          Json?        @default("[]") // [{text, done}]
   report             Json? // Sales execution report {discussionSummary, customerFeedback, visitResult, nextFollowUpDate, tags, photos, managerComment}

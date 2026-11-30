@@ -48,6 +48,14 @@ interface Props extends TaskOriginProps {
   onCreated?: () => void;
   /** Pre-filled title, e.g. "Follow up: Khun Somchai". */
   defaultTitle?: string;
+  /**
+   * The EMPLOYEE to pre-select as the assignee, e.g. the seller who looks after the agency
+   * (owner, 2026-11-30: "assign a task to the seller or manager to contact this agency").
+   * `Task.assignedToId` is an employee id, not a user id. Applied only when that employee is in
+   * the picker's list (a resigned seller is not), so the field never shows an id it cannot name;
+   * the person can still change it, or clear it to keep the task themselves.
+   */
+  defaultAssignedToId?: string;
 }
 
 interface EmpOption { id: string; name: string; code: string }
@@ -55,7 +63,7 @@ interface EmpOption { id: string; name: string; code: string }
 const PRIORITIES = ['low', 'medium', 'high'];
 
 export default function AddTaskDialog({
-  open, onClose, onCreated, defaultTitle, originLabel,
+  open, onClose, onCreated, defaultTitle, defaultAssignedToId, originLabel,
   customerLeadId, depositId, onboardingId, dealId, agencyId, customerName,
 }: Props) {
   const [title, setTitle] = useState(defaultTitle ?? '');
@@ -70,11 +78,16 @@ export default function AddTaskDialog({
     if (!open) return;
     setTitle(defaultTitle ?? '');
     setError('');
+    if (defaultAssignedToId) setAssignedToId('');
     // the picker endpoint, open to any signed-in user - not the admin-only roster
     api.get<EmpOption[]>('/employees/options')
-      .then((r) => setEmployees(r.data ?? []))
+      .then((r) => {
+        const list = r.data ?? [];
+        setEmployees(list);
+        if (defaultAssignedToId && list.some((e) => e.id === defaultAssignedToId)) setAssignedToId(defaultAssignedToId);
+      })
       .catch((e) => setError(errMsg(e)));
-  }, [open, defaultTitle]);
+  }, [open, defaultTitle, defaultAssignedToId]);
 
   const submit = async () => {
     if (!title.trim()) return;

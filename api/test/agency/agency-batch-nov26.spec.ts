@@ -72,7 +72,8 @@ describe('Agency Performance — project, sold units, sellers', () => {
   it('the drill-down uses the row\'s own date rule, and the "no agency" row is reachable', () => {
     expect(deals).toMatch(/COALESCE\(b\.booking_date, vd\.expected_close_date\)::date <= \$\{today\}::date/);
     expect(deals).toMatch(/Prisma\.sql`AND b\.agency_id IS NULL`/);
-    expect(controller).toMatch(/performanceDeals\(agencyId \|\| null, years, project\)/);
+    // `q` added 2026-11-30 (the search box): the drill-down takes the row's search as well.
+    expect(controller).toMatch(/performanceDeals\(agencyId \|\| null, years, project, q\)/);
   });
 
   it('both routes are declared above `:id`, or Nest would read "performance" as an agency id', () => {

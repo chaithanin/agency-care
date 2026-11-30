@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, TextField, Chip,
   FormControl, InputLabel, Select, MenuItem, Button,
@@ -12,8 +12,9 @@ import LoadError from './LoadError';
 import { ListSkeleton } from './Skeletons';
 import { Link as RouterLink } from 'react-router-dom';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import { eventLabel, eventHref, plannedVsActual, TIMELINE_TYPES, type TimelineEvent } from '../utils/timelineEvents';
+import { eventLabel, eventHref, plannedVsActual, filterTimelineEvents, TIMELINE_TYPES, type TimelineEvent } from '../utils/timelineEvents';
 import AuthImg from './AuthImg';
+import SearchField from './SearchField';
 
 interface Emp { id: string; name: string }
 
@@ -33,6 +34,14 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
   const [totalBeforeProject, setTotalBeforeProject] = useState(0);
   // What the Venio entries cover and what they cannot - sent by the server with every answer.
   const [venioBasis, setVenioBasis] = useState('');
+  /**
+   * Keyword search over the entries (owner, 2026-11-30: "search the activities inside the agency
+   * data"). Combined with every filter above (AND): it narrows the list those filters returned.
+   * Done here, over the list already loaded, because that list is the whole answer - the timeline
+   * endpoint is not paged; see `filterTimelineEvents` for why the server would search the same rows.
+   */
+  const [query, setQuery] = useState('');
+  const shown = useMemo(() => filterTimelineEvents(events, query), [events, query]);
 
   // names-only picker, callable by every signed-in user (`/employees` is admin/closer only)
   useEffect(() => { api.get<Emp[]>('/employees/options').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
@@ -59,8 +68,9 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
   useEffect(() => { load(); }, [load]);
 
   const toggleType = (k: string) => setTypes((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
-  const reset = () => { setFrom(''); setTo(''); setTypes([]); setEmployeeId(''); setProject(''); };
-  const filtered = !!(from || to || types.length || employeeId || project);
+  const reset = () => { setFrom(''); setTo(''); setTypes([]); setEmployeeId(''); setProject(''); setQuery(''); };
+  const searching = !!query.trim();
+  const filtered = !!(from || to || types.length || employeeId || project || searching);
 
   return (
     <Paper sx={{ p: 2 }}>
@@ -68,13 +78,16 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
         <Stack direction="row" spacing={1} alignItems="center">
           <HistoryIcon color="primary" />
           <Typography variant="h6" fontWeight={700}>Agency History / Timeline</Typography>
-          <Chip size="small" label={`${events.length} events`} />
+          {/* The count is of what is listed: the search narrows it like any other filter. */}
+          <Chip size="small" label={searching ? `${shown.length} of ${events.length} events` : `${events.length} events`} />
         </Stack>
         <Button size="small" startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
       </Stack>
 
       {/* Filters */}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} mb={1.5} flexWrap="wrap" useFlexGap alignItems={{ sm: 'center' }}>
+        <SearchField value={query} onChange={setQuery} width={260}
+          placeholder="Search history: name, project, unit, note" />
         <TextField size="small" type="date" label="From" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
         <TextField size="small" type="date" label="To" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
         <FormControl size="small" sx={{ minWidth: 160 }}>
@@ -91,7 +104,7 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
             {projects.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
           </Select>
         </FormControl>
-        <Button size="small" onClick={reset} disabled={!from && !to && !types.length && !employeeId && !project}>Clear</Button>
+        <Button size="small" onClick={reset} disabled={!filtered}>Clear</Button>
       </Stack>
       {!!project && (
         /*
@@ -123,14 +136,21 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
         <ListSkeleton rows={5} />
       ) : err ? (
         <LoadError what="agency history" error={err} onRetry={load} compact />
-      ) : events.length === 0 ? (
-        filtered
-          ? <EmptyState icon={<HistoryIcon />} title="No matching history" message="Try clearing the date, responsible or type filters." />
+      ) : shown.length === 0 ? (
+        searching && events.length > 0
+          ? (
+            <EmptyState icon={<HistoryIcon />} title="No event matches"
+              message={`Nothing in this history matches “${query.trim()}”${from || to || types.length || employeeId || project ? ' with the filters above' : ''}.`}>
+              <Button size="small" onClick={() => setQuery('')}>Clear search</Button>
+            </EmptyState>
+          )
+          : filtered
+          ? <EmptyState icon={<HistoryIcon />} title="No matching history" message="Try clearing the search, date, responsible or type filters." />
           : <EmptyState icon={<HistoryIcon />} title="No history yet" message="Visits, calls, tasks and changes for this agency are recorded here automatically." />
       ) : (
         <Box sx={{ position: 'relative', pl: 2, '&::before': { content: '""', position: 'absolute', left: 6, top: 0, bottom: 0, width: 2, bgcolor: 'divider' } }}>
           <Stack spacing={1.5}>
-            {events.map((e, i) => {
+            {shown.map((e, i) => {
               const { title, detail, color } = eventLabel(e);
               /**
                * The photos taken on that visit (owner, 2026-10-05). They were being stored and

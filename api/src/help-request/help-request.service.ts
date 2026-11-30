@@ -9,6 +9,9 @@ import { MessagingService } from '../notification/messaging.service';
 import { LineService } from '../notification/line.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { CatchCron } from '../common/catch-cron';
+import { can } from '../common/role-access';
+import { HelpTaskLinkService } from './help-task-link.service';
+import { OPEN_REQUEST } from './help-task-link.rules';
 import {
   ComplaintOutcome, ComplaintSubject, OUTCOME_LABEL, complaintCreateError, complaintStage,
   outcomeError,
@@ -72,7 +75,19 @@ export class HelpRequestService {
     private messaging: MessagingService,
     private line: LineService,
     private gate: NotificationGate,
+    // last and optional-chained: older tests build this service positionally without it
+    private taskLink?: HelpTaskLinkService,
   ) {}
+
+  /**
+   * Bring the linked management task along after this request moved (help-task-link.rules.ts).
+   * Best-effort: the request has already changed and been recorded, and a task that could not follow
+   * must not turn that into an error for the person who changed it.
+   */
+  private async syncTask(req: any, user: RequestUser) {
+    await this.taskLink?.onRequestStatus(req, user)
+      .catch((e) => this.logger.warn(`linked task sync ${req.requestNo}: ${(e as Error).message}`));
+  }
 
   private isHandler(user: RequestUser) {
     const role = user.role ?? user.activeRole ?? '';
@@ -172,6 +187,10 @@ export class HelpRequestService {
     });
     await this.addEvent(req.id, user.id, 'created', `${user.name} requested help`);
     void this.audit.log(user.id, 'create', 'help_request', req.id, { after: { subject: req.subject, priority, category: dto.category } });
+    // Owner, 2026-11-30: every new help request also shows on the Management task list, as a task
+    // given to the same people it was sent to. It sends nothing itself - they are told just below.
+    await this.taskLink?.createForRequest(req, recipients)
+      .catch((e) => this.logger.warn(`linked task for ${req.requestNo}: ${(e as Error).message}`));
 
     const agency = req.agencyId ? await this.prisma.agency.findUnique({ where: { id: req.agencyId }, select: { name: true } }).catch(() => null) : null;
     const bubble = this.line.buildCard({
@@ -259,11 +278,30 @@ export class HelpRequestService {
     if (!req) throw new NotFoundException('Request not found');
     if (!this.isHandler(user) && req.requesterId !== user.id) throw new ForbiddenException('You can only view your own requests');
     const [decorated] = await this.decorate([req]);
+    // the management task opened for it - null for requests made before tasks were linked
+    const linkedTask = (await this.taskLink?.taskOf(id)) ?? null;
     const events = await this.prisma.helpRequestEvent.findMany({ where: { requestId: id }, orderBy: { createdAt: 'asc' } });
     const actorIds = [...new Set(events.map((e) => e.actorId).filter(Boolean) as string[])];
     const actors = actorIds.length ? await this.prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } }) : [];
     const am = new Map(actors.map((x) => [x.id, x.name]));
-    return { ...decorated, events: events.map((e) => ({ ...e, actorName: e.actorId ? am.get(e.actorId) ?? '' : '' })) };
+    return { ...decorated, linkedTask, events: events.map((e) => ({ ...e, actorName: e.actorId ? am.get(e.actorId) ?? '' : '' })) };
+  }
+
+  /**
+   * Open the management task for a request that has none - the requests made before every new one
+   * got a task (those are deliberately NOT backfilled at start-up), or one whose automatic task could
+   * not be made. Management only, and only while the request is still open.
+   */
+  async createLinkedTask(user: RequestUser, id: string) {
+    if (!can(user, ['manager', 'admin', 'super_admin'])) throw new ForbiddenException('Only Management can create a task from a help request');
+    if (!this.taskLink) throw new BadRequestException('Tasks are not available');
+    const req = await this.prisma.helpRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Request not found');
+    if (!(OPEN_REQUEST as readonly string[]).includes(req.status)) throw new BadRequestException('This request is already closed');
+    const task = await this.taskLink.createForRequest(req, await this.resolveRecipients(req), user);
+    if (!task) throw new BadRequestException('Nobody this request went to can hold a task, and you have no employee record either');
+    this.realtime.emitChange('help_requests', { id });
+    return { id: task.id, title: task.title, status: task.status };
   }
 
   /** ยืนยันว่า path เป็นไฟล์แนบของ request นี้จริง + ผู้ใช้มีสิทธิ์เห็น request (กันเดา path) */
@@ -291,6 +329,7 @@ export class HelpRequestService {
     });
     await this.addEvent(id, user.id, 'accepted', `${user.name} accepted the request`);
     void this.audit.log(user.id, 'update', 'help_request', id, { changes: ['status'], status: 'accepted' });
+    await this.syncTask(updated, user);
     await this.notifyRequester(updated, '✅ Help Request Accepted', `${user.name} accepted your request: ${req.subject}`);
     this.realtime.emitChange('help_requests', { id });
     return updated;
@@ -306,6 +345,7 @@ export class HelpRequestService {
     });
     await this.addEvent(id, user.id, 'rejected', `${user.name} rejected: ${reason.trim()}`);
     void this.audit.log(user.id, 'update', 'help_request', id, { changes: ['status'], status: 'rejected', reason });
+    await this.syncTask(updated, user);
     await this.notifyRequester(updated, '❌ Help Request Rejected', `${user.name} rejected your request: ${reason.trim()}`);
     this.realtime.emitChange('help_requests', { id });
     return updated;
@@ -324,6 +364,7 @@ export class HelpRequestService {
     });
     await this.addEvent(id, user.id, status === 'completed' ? 'completed' : 'status', `${user.name} → ${status}`);
     void this.audit.log(user.id, 'update', 'help_request', id, { changes: ['status'], status });
+    await this.syncTask(updated, user);
     if (req.requesterId !== user.id) {
       await this.notifyRequester(updated, status === 'completed' ? '🎉 Help Request Completed' : `🔄 Status: ${status}`, `${req.subject} → ${status}`);
     }
