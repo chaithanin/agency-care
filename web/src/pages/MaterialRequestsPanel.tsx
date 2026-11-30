@@ -31,6 +31,7 @@ import TablePager from '../components/TablePager';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import StaffName from '../components/StaffName';
+import AgencyRequestTaskLine from '../components/AgencyRequestTaskLine';
 
 /**
  * Marketing Material Requests - the third tab of Agency Requests (2026-11-18).
@@ -350,6 +351,8 @@ function MaterialRequestDetail({ req, options, onClose, onEdit, onChanged }: {
           </Alert>
         )}
         {req.stage === 'rejected' && req.rejectReason && <Alert severity="error" sx={{ mt: 2 }}>Not approved: {req.rejectReason}</Alert>}
+        {/* its Management task - it follows the request stage by stage (owner, 2026-11-30) */}
+        <AgencyRequestTaskLine base={`/material-requests/${req.id}`} task={req.linkedTask} canCreate={req.canCreateTask} onCreated={onChanged} />
 
         <Divider sx={{ my: 2 }}><Typography variant="caption">Documents</Typography></Divider>
         <Attachments entity="material_request" id={req.id} dense

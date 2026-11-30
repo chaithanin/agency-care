@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
@@ -6,6 +6,10 @@ import { InventoryService } from '../inventory/inventory.service';
 import { SUPPORT_POSITIONS } from '../inventory/inventory.permissions';
 import { bangkokToday } from '../common/day-range';
 import { effectiveRole } from '../common/role-access';
+import { isClosing } from '../task-link/task-link.rules';
+import { LinkedTaskActor, LinkedTaskRow, LinkedTaskService, TaskSourceView } from '../task-link/linked-task.service';
+import { AgencyRequestRow, AgencyRequestTaskLinkService } from '../agency-request-task/agency-request-task.service';
+import { MATERIAL_TASK_SOURCE, agencyRequestPath, stepOf, taskEndFor } from '../agency-request-task/agency-request-task.rules';
 import {
   ASKING_STAGES, STOCK_PROMISE_LOCK, FreeStockLine, approvedAtOf, proofWhere, MATERIAL_REQUEST_ENTITY, MATERIAL_STAGE_LABEL, MaterialAction, MaterialActor, RequestItem,
   actionRefusal, allowedActions, canSeeMaterialRequest, cleanFields, cleanItems, freeStockLines, isMaterialStage,
@@ -17,6 +21,12 @@ import {
 export const MATERIAL_NOTIFY_KEY = 'material_request_updates';
 
 const MANAGER_ROLES = ['manager', 'super_admin', 'admin'];
+
+/** The fields of a request its Management task is made from. */
+interface MrTaskSource {
+  id: string; requestNo: string; agencyId: string; stage: string; createdById?: string | null;
+  neededBy?: Date | null; purpose?: string | null; items: unknown;
+}
 
 /** The slice of the database client the free-stock reading needs - the client itself, or a transaction. */
 type StockReader = Pick<PrismaService, 'stockBalance' | 'materialRequest' | 'stockLocation'>;
@@ -33,7 +43,7 @@ type StockReader = Pick<PrismaService, 'stockBalance' | 'materialRequest' | 'sto
  *            route here.
  */
 @Injectable()
-export class MaterialRequestService {
+export class MaterialRequestService implements OnModuleInit {
   private readonly logger = new Logger(MaterialRequestService.name);
 
   constructor(
@@ -42,7 +52,20 @@ export class MaterialRequestService {
     private readonly inventory: InventoryService,
     // Optional and last: tests build this service positionally without it.
     @Optional() private readonly audit?: AuditService,
+    // The Management task a submitted request opens (owner, 2026-11-30) - agency-request-task/.
+    // Optional and after `audit` for the same reason.
+    @Optional() private readonly link?: AgencyRequestTaskLinkService,
+    @Optional() private readonly linked?: LinkedTaskService,
   ) {}
+
+  /** The task side asks this service before it closes a material request's task. */
+  onModuleInit() {
+    this.linked?.register(MATERIAL_TASK_SOURCE, {
+      beforeTaskStatus: (task, next, actor, opts) => this.beforeTaskStatus(task, next, actor, opts.note),
+      describe: (task, viewer) => this.describe(task, viewer),
+      closableBy: (tasks, viewer) => this.closableBy(tasks, viewer),
+    });
+  }
 
   /**
    * Every step of a request into the shared audit log, for the History drawer on Agency Requests
@@ -172,6 +195,9 @@ export class MaterialRequestService {
       // Decided here, by the same function that refuses on the server, so the page shows exactly
       // the buttons that will work.
       can: allowedActions(actor, r),
+      // its Management task, and whether this person may open one for a request made before tasks were
+      linkedTask: (await this.link?.taskOf(MATERIAL_TASK_SOURCE, r.id)) ?? null,
+      canCreateTask: !!this.link && this.mayOpenTask(actor, r),
     };
   }
 
@@ -297,6 +323,10 @@ export class MaterialRequestService {
     });
     this.audited(actor, 'update', id, r.requestNo, { note: 'submitted' });
     await this.tell(await this.managerIds(), actor, `Material request ${r.requestNo} needs approval`, itemsSummary(storedItems(r.items)), id);
+    // The Management task opens now - submitting is when somebody is asked to act (owner, 2026-11-30).
+    // Sent again after a rejection, it gets its own task back, reopened.
+    await this.link?.onSubmitted(MATERIAL_TASK_SOURCE, this.taskRow({ ...r, stage: 'pending' }), { id: actor.userId, name: actor.name })
+      .catch((e) => this.logger.warn(`material request ${id}: task not opened - ${(e as Error).message}`));
     return this.get(actor, id);
   }
 
@@ -320,6 +350,7 @@ export class MaterialRequestService {
     this.audited(actor, 'approve', id, r.requestNo, note?.trim() ? { note: note.trim() } : {});
     // The requester hears that it was approved; whoever hands stock out hears that it is theirs to prepare.
     await this.tell([r.createdById, ...(await this.fulfilmentIds())], actor, `Material request ${r.requestNo} approved`, itemsSummary(storedItems(r.items)), id);
+    await this.taskFollows({ ...r, stage: 'approved' }, r.stage, actor, note);
     return this.get(actor, id);
   }
 
@@ -333,6 +364,7 @@ export class MaterialRequestService {
     });
     this.audited(actor, 'update', id, r.requestNo, { note: 'rejected', reason: why.slice(0, 500) });
     await this.tell([r.createdById], actor, `Material request ${r.requestNo} was not approved`, why, id);
+    await this.taskFollows({ ...r, stage: 'rejected' }, r.stage, actor, why);
     return this.get(actor, id);
   }
 
@@ -342,6 +374,7 @@ export class MaterialRequestService {
     await this.move(id, r.stage, { stage: 'cancelled', approvals: withTrail(r.approvals, this.stamp(actor, 'cancel', reason)) });
     this.audited(actor, 'update', id, r.requestNo, { note: 'cancelled', ...(String(reason ?? '').trim() ? { reason: String(reason).trim().slice(0, 500) } : {}) });
     if (r.stage !== 'draft') await this.tell([r.createdById], actor, `Material request ${r.requestNo} was cancelled`, String(reason ?? '').trim(), id);
+    await this.taskFollows({ ...r, stage: 'cancelled' }, r.stage, actor, reason);
     return this.get(actor, id);
   }
 
@@ -409,7 +442,119 @@ export class MaterialRequestService {
 
     this.audited(actor, 'update', id, r.requestNo, { note: `delivered from ${location.name}` });
     await this.tell([r.createdById], actor, `Material request ${r.requestNo} delivered`, `${itemsSummary(items)} from ${location.name}`, id);
+    // the task completes - after the stock went out, never instead of it
+    await this.taskFollows({ ...r, stage: 'delivered' }, r.stage, actor);
     return this.get(actor, id);
+  }
+
+  // ─── the Management task (owner, 2026-11-30) - agency-request-task/ ──────────
+
+  /** What the task side needs of a request. */
+  private taskRow(r: MrTaskSource): AgencyRequestRow {
+    const items = itemsSummary(storedItems(r.items));
+    const summary = [r.purpose?.trim(), items].filter(Boolean).join('\n');
+    return {
+      id: r.id, requestNo: r.requestNo, agencyId: r.agencyId, stage: r.stage, createdById: r.createdById ?? null,
+      neededBy: r.neededBy ?? null, summary: summary || null,
+    };
+  }
+
+  /** The request moved a stage: its task follows - handed on, or closed at the end. Never fails the move. */
+  private async taskFollows(r: MrTaskSource, from: string, actor: MaterialActor, note?: string | null) {
+    await this.link?.onStageChanged(MATERIAL_TASK_SOURCE, this.taskRow(r), from, { id: actor.userId, name: actor.name }, note)
+      .catch((e) => this.logger.warn(`material request ${r.id}: task not moved - ${(e as Error).message}`));
+  }
+
+  /** May this person act on the request's current stage: a manager while it waits for approval, whoever hands stock out once approved. */
+  private mayActNow(actor: MaterialActor, r: { stage: string; createdById?: string | null }): boolean {
+    if (r.stage === 'pending') return actionRefusal('approve', actor, r) === null;
+    if (r.stage === 'approved') return actionRefusal('deliver', actor, r) === null;
+    return false;
+  }
+
+  /** The requester or whoever acts now, while the request is waiting on somebody. */
+  private mayOpenTask(actor: MaterialActor, r: { stage: string; createdById?: string | null }): boolean {
+    if (!stepOf(MATERIAL_TASK_SOURCE, r.stage)) return false;
+    return r.createdById === actor.userId || this.mayActNow(actor, r);
+  }
+
+  /**
+   * Somebody is closing the request's task. While it waits for approval that is the approval:
+   * Done approves and Cancelled rejects, through approve() / reject() and their own rule (a manager).
+   * Once approved, nothing closes it from the task: delivery takes stock out of a location chosen on
+   * the request, with proof attached first, so it happens there - and stock goes down once, in
+   * deliver(). Anything short of closing (start, waiting) is the task's own business.
+   */
+  async beforeTaskStatus(task: LinkedTaskRow, next: string, user: LinkedTaskActor, note?: string | null): Promise<LinkedTaskRow | null> {
+    if (!isClosing(next) || !task.sourceId) return null;
+    const r = await this.prisma.materialRequest.findUnique({ where: { id: task.sourceId } });
+    if (!r) return null; // the request is gone; the task is just a task now
+    const actor = await this.actorOf(user as never);
+    const end = taskEndFor(MATERIAL_TASK_SOURCE, r.stage);
+    if (end) {
+      // Finished already. Closing the task the same way only brings it into line; the other way is refused.
+      if (end === next) return (await this.link?.onStageChanged(MATERIAL_TASK_SOURCE, this.taskRow(r), '', { id: actor.userId, name: actor.name }, r.rejectReason)) ?? null;
+      throw new BadRequestException(`This material request is already ${MATERIAL_STAGE_LABEL[r.stage] ?? r.stage}, so its task cannot be ${next === 'done' ? 'completed' : 'cancelled'}`);
+    }
+    const step = stepOf(MATERIAL_TASK_SOURCE, r.stage);
+    if (!step) throw new BadRequestException('This material request has not been submitted yet');
+    const action = next === 'done' ? step.done : step.cancel;
+    if (!action) throw new BadRequestException(step.refusal ?? 'Do this on the material request itself');
+    // the module's own rule, before anything is written - the same words the request page gives
+    this.refuse(action === 'approve' ? 'approve' : 'reject', actor, r);
+    if (action === 'approve') await this.approve(actor, r.id, note ?? undefined);
+    else await this.reject(actor, r.id, note ?? undefined);
+    return this.prisma.task.findUnique({ where: { id: task.id } }) as Promise<LinkedTaskRow | null>;
+  }
+
+  /** Of these tasks, the ones whose request this person may approve or reject from the task now. */
+  async closableBy(tasks: LinkedTaskRow[], viewer: LinkedTaskActor): Promise<Set<string>> {
+    const ids = tasks.map((t) => t.sourceId).filter(Boolean) as string[];
+    if (!ids.length) return new Set();
+    const actor = await this.actorOf(viewer as never);
+    const rows = await this.prisma.materialRequest.findMany({ where: { id: { in: ids } }, select: { id: true, stage: true, createdById: true } });
+    const open = new Set(rows.filter((r) => stepOf(MATERIAL_TASK_SOURCE, r.stage)?.done && actionRefusal('approve', actor, r) === null).map((r) => r.id));
+    return new Set(tasks.filter((t) => t.sourceId && open.has(t.sourceId)).map((t) => t.id));
+  }
+
+  /** What the task page shows about its request. */
+  async describe(task: LinkedTaskRow, viewer: LinkedTaskActor): Promise<TaskSourceView | null> {
+    if (!task.sourceId) return null;
+    const r = await this.prisma.materialRequest.findUnique({ where: { id: task.sourceId } });
+    if (!r) return null;
+    const actor = await this.actorOf(viewer as never);
+    const step = stepOf(MATERIAL_TASK_SOURCE, r.stage);
+    const canDecide = !!step?.done && actionRefusal('approve', actor, r) === null;
+    const agency = await this.prisma.agency.findUnique({ where: { id: r.agencyId }, select: { name: true } }).catch(() => null);
+    return {
+      type: MATERIAL_TASK_SOURCE, id: r.id, label: 'Material request',
+      title: `${r.requestNo}${agency?.name ? ` - ${agency.name}` : ''}`,
+      // 'pending' while the request waits on somebody; otherwise its own stage
+      status: step ? 'pending' : r.stage,
+      stageLabel: MATERIAL_STAGE_LABEL[r.stage] ?? r.stage,
+      path: agencyRequestPath(MATERIAL_TASK_SOURCE, r.id),
+      canDecide,
+      decider: step ? (step.holders === 'fulfilment' ? 'Agency Support' : 'a manager') : null,
+      decisionNote: r.rejectReason ?? null,
+      filesEntity: canSeeMaterialRequest(actor, r) ? MATERIAL_REQUEST_ENTITY : null,
+      afterApprove: r.stage === 'pending' ? 'The stock is promised to it, and this task passes to Agency Support to deliver it.' : null,
+      hint: r.stage === 'pending' && !canDecide ? 'Waiting for a manager to approve or reject it.'
+        : r.stage === 'approved' ? `Approved - waiting for Agency Support to deliver it. ${step?.refusal ?? ''}`.trim()
+        : r.stage === 'delivered' ? 'Delivered. This task is completed.'
+        : r.stage === 'cancelled' ? `Cancelled. This task is cancelled.`
+        : r.stage === 'draft' ? 'The request has not been submitted yet.' : null,
+    };
+  }
+
+  /** Open the task for a request submitted before tasks were (nothing is backfilled). */
+  async createTaskFor(actor: MaterialActor, id: string) {
+    const r = await this.load(actor, id);
+    if (!this.link) throw new BadRequestException('Management tasks are not available');
+    if (!stepOf(MATERIAL_TASK_SOURCE, r.stage)) throw new BadRequestException(`This request is ${MATERIAL_STAGE_LABEL[r.stage] ?? r.stage}; it is not waiting on anybody`);
+    if (!this.mayOpenTask(actor, r)) throw new ForbiddenException('Only the requester or the people who act on it now can open its task');
+    const task = await this.link.onSubmitted(MATERIAL_TASK_SOURCE, this.taskRow(r), { id: actor.userId, name: actor.name });
+    if (!task) throw new BadRequestException('Nobody who acts on this request has a staff record, so nobody can hold a task for it');
+    return { id: task.id, title: task.title, status: task.status };
   }
 
   // ─── telling people ─────────────────────────────────────────────────────────

@@ -48,6 +48,10 @@
  *     (LinkedTaskService.beforeTaskStatus, hooked into PATCH /tasks/:id, refuses anybody else with a
  *     403). So the list offers Done / Cancelled only to the approver (`mayDecide`). A decided request
  *     is not reopened from here: its task stays as the decision left it.
+ *   Agency request (source advertising_request / material_request, tag agency_request)  -> like an
+ *     approval request, but by STAGES: Done does the current stage's action through the request's
+ *     own service (which may move it on and hand the task to the next stage's people), Cancelled
+ *     rejects it - only for the people the module lets act (agency-request-task/agency-request-task.rules.ts).
  *   A workflow step  -> not reopened: finishing a step spawns the next one, so reopening and
  *     finishing it again would spawn that next step twice.
  */
@@ -55,6 +59,7 @@ import { ADMIN_ROLES, can, RoleHolder } from '../common/role-access';
 import { TASK_CATEGORIES } from '../management/management.service';
 import { HELP_TASK_TAG } from '../help-request/help-task-link.rules';
 import { APPROVAL_TASK_SOURCE, APPROVAL_TASK_TAG } from '../approvals/approval-task-link.rules';
+import { AGENCY_REQUEST_SOURCES, AGENCY_REQUEST_TASK_TAG } from '../agency-request-task/agency-request-task.rules';
 
 export type TaskStatusName = 'pending' | 'in_progress' | 'waiting' | 'submitted' | 'done' | 'overdue' | 'cancelled';
 
@@ -79,10 +84,11 @@ export interface EditableTask {
 export interface TaskActor { userId: string; employeeId: string | null; teamId: string | null }
 
 /** Which module owns this task's status, or null when the Tasks page does. */
-export function managedIn(task: Pick<EditableTask, 'tag' | 'helpRequestId' | 'sourceType'>): 'management' | 'help_request' | 'approval_request' | null {
+export function managedIn(task: Pick<EditableTask, 'tag' | 'helpRequestId' | 'sourceType'>): 'management' | 'help_request' | 'approval_request' | 'agency_request' | null {
   if (task.tag && MANAGEMENT_FLOW_TAGS.includes(task.tag)) return 'management';
   if (task.tag === HELP_TASK_TAG || task.helpRequestId) return 'help_request';
   if (task.sourceType === APPROVAL_TASK_SOURCE || task.tag === APPROVAL_TASK_TAG) return 'approval_request';
+  if (AGENCY_REQUEST_SOURCES.includes(task.sourceType ?? '') || task.tag === AGENCY_REQUEST_TASK_TAG) return 'agency_request';
   return null;
 }
 
@@ -117,7 +123,7 @@ export function allowedStatuses(task: EditableTask, opts: { mayDecide?: boolean 
   const owner = managedIn(task);
   if (owner === 'management') return [];
   let next = BASE[task.status] ?? [];
-  if (owner === 'approval_request') {
+  if (owner === 'approval_request' || owner === 'agency_request') {
     // decided (done / cancelled): stays as the decision left it; open: start it, or decide it
     if (task.status === 'done' || task.status === 'cancelled') return [];
     next = next.filter((s) => s === 'in_progress' || ((s === 'done' || s === 'cancelled') && opts.mayDecide));
@@ -144,6 +150,7 @@ export function statusChangeRefusal(task: EditableTask, to: string, reason?: str
   if (!allowedStatuses(task, { mayDecide: true }).includes(to as TaskStatusName)) {
     if (owner === 'help_request') return 'Cancel or reopen this on its help request; the task follows the request.';
     if (owner === 'approval_request') return 'This approval request was already decided; its task follows the decision.';
+    if (owner === 'agency_request') return 'This agency request is finished; its task follows the request.';
     if (task.workflowInstanceId) return 'A finished workflow step cannot be reopened; the next step has already started.';
     return `A ${task.status.replace(/_/g, ' ')} task cannot be moved to ${to.replace(/_/g, ' ')}.`;
   }
@@ -165,7 +172,7 @@ export function fieldRefusal(
     return 'Only Management can change the due date or the people on a Management task.';
   }
   if (change.tag !== undefined && (change.tag ?? '') !== (task.tag ?? '')) {
-    const flowTags = [...MANAGEMENT_FLOW_TAGS, HELP_TASK_TAG, APPROVAL_TASK_TAG];
+    const flowTags = [...MANAGEMENT_FLOW_TAGS, HELP_TASK_TAG, APPROVAL_TASK_TAG, AGENCY_REQUEST_TASK_TAG];
     if (flowTags.includes(task.tag ?? '') || flowTags.includes(change.tag ?? '')) {
       return 'The type of a Management, help-request or approval task cannot be changed here.';
     }

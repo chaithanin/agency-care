@@ -57,7 +57,7 @@ interface Task {
   canEdit?: boolean;
   allowedStatuses?: TaskStatus[];
   /** Set when another module runs this task's status: Management (approval flow), a help request, or an approval request. */
-  managedIn?: 'management' | 'help_request' | 'approval_request' | null;
+  managedIn?: 'management' | 'help_request' | 'approval_request' | 'agency_request' | null;
   tag?: string | null;
   reason?: string | null;
   carryCount?: number;
@@ -115,6 +115,9 @@ const managementPath = (id: string) => `/management/tasks/${id}`;
 const helpRequestPath = (id: string) => `/help-requests?id=${id}`;
 /** An approval request, opened in the Approval Center (owner, 2026-11-30). */
 const approvalRequestPath = (id: string) => `/approvals?request=${id}`;
+/** An advertising or material request, opened on Agency Requests (owner, 2026-11-30). */
+const agencyRequestPath = (t: { sourceType?: string | null; sourceId?: string | null }) =>
+  t.sourceType === 'advertising_request' ? `/advertising/${t.sourceId}` : `/material-requests/${t.sourceId}`;
 
 
 export default function TasksPage() {
@@ -644,6 +647,12 @@ export default function TasksPage() {
           </MenuItem>
         )}
         {/* Done approves and Cancelled rejects it - offered above only to its approver */}
+        {/* Done does the request's current stage and may hand the task on - offered only to who acts now */}
+        {statusMenu?.task.managedIn === 'agency_request' && statusMenu.task.sourceId && (
+          <MenuItem component={RouterLink} to={agencyRequestPath(statusMenu.task)} onClick={() => setStatusMenu(null)}>
+            Open the agency request (it moves stage by stage)
+          </MenuItem>
+        )}
         {statusMenu?.task.managedIn === 'approval_request' && statusMenu.task.sourceId && (
           <MenuItem component={RouterLink} to={approvalRequestPath(statusMenu.task.sourceId)} onClick={() => setStatusMenu(null)}>
             Open the approval request (only its approver decides)
@@ -770,6 +779,8 @@ export default function TasksPage() {
                     <>Run on its Management page (start, submit, approve): <Link component={RouterLink} to={managementPath(editTask.id)}>open it</Link></>
                   ) : editTask.managedIn === 'help_request' && editTask.helpRequestId ? (
                     <>Follows its help request. To cancel or reopen, <Link component={RouterLink} to={helpRequestPath(editTask.helpRequestId)}>open the help request</Link></>
+                  ) : editTask.managedIn === 'agency_request' && editTask.sourceId ? (
+                    <>Done completes the request's current stage and Cancelled rejects it - only for who acts at that stage. <Link component={RouterLink} to={agencyRequestPath(editTask)}>Open the request</Link></>
                   ) : editTask.managedIn === 'approval_request' && editTask.sourceId ? (
                     <>Done approves and Cancelled rejects its approval request - its approver only. <Link component={RouterLink} to={approvalRequestPath(editTask.sourceId)}>Open the request</Link></>
                   ) : nextOf(editTask).length === 0 ? 'This status cannot be changed here.' : undefined

@@ -362,11 +362,13 @@ export class TaskService {
       await this.helpLink?.onTaskStatus(updated, user).catch((e) => this.logger.warn(`help request sync: ${(e as Error).message}`));
       if (!viaRecord) await this.linked?.afterTaskStatus(updated, user);
     }
-    // whoever was just added to the task gets the same "assigned to you" notification
+    // whoever was just added to the task gets the same "assigned to you" notification - unless the
+    // task's record moved it (an agency request handing its task to the next stage's people): the
+    // record's own message already told them (owner, 2026-11-30: no duplicate notifications)
     const before = new Set([task.assignedToId, ...(task.assigneeIds ?? [])].filter(Boolean) as string[]);
     const after = [updated.assignedToId, ...(updated.assigneeIds ?? [])].filter(Boolean) as string[];
     const added = after.filter((id) => !before.has(id));
-    if (added.length) {
+    if (added.length && !viaRecord) {
       const actorEmp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } }).catch(() => null);
       await this.notifyAssignment(updated, added, actorEmp?.id ?? '');
     }

@@ -35,6 +35,14 @@ export interface TaskSourceView {
   decisionNote?: string | null;
   /** The attachments entity the record's files live under, when the viewer may read them. */
   filesEntity?: string | null;
+  /**
+   * Optional, for a record that moves through STAGES (an agency request): its stage in its own
+   * words, shown instead of the generic status; what approving from the task does when it does not
+   * simply close the task; and a line shown instead of "waiting for the approver".
+   */
+  stageLabel?: string | null;
+  afterApprove?: string | null;
+  hint?: string | null;
 }
 
 /**
