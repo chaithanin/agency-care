@@ -91,11 +91,14 @@ describe('Rules & Regulations dashboard — the units reconcile', () => {
     expect(Number.isNaN(dash.complianceRate)).toBe(false);
   });
 
-  it('CONTROL — an unpublished document still counts as a document but adds nobody to the audience', async () => {
-    // Otherwise "1 document / 0 people" would look like a bug rather than a draft.
+  it('CONTROL — an unpublished document is not counted: the card reads "active, with a published version"', async () => {
+    // Until 2026-11-30 a draft-only document counted here, under a card whose own caption says
+    // "with a published version". The card now opens a list of those documents, and a list that
+    // must add up to the card cannot include a document nobody has been asked to acknowledge.
+    // See test/regulation/dashboard-detail-reconciles.spec.ts.
     const draft = [{ id: 'reg-1', audienceType: 'user', audienceUserIds: AUDIENCE, versions: [] }];
     const dash = await serviceWith(draft, []).dashboard(AUTHOR);
-    expect(dash.totalDocuments).toBe(1);
+    expect(dash.totalDocuments).toBe(0);
     expect(dash.audienceTotal).toBe(0);
   });
 });

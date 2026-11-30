@@ -11,6 +11,7 @@ import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { userGrants } from '../auth/guards';
 import { CatchCron } from '../common/catch-cron';
+import { bangkokToday } from '../common/day-range';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -308,17 +309,64 @@ export class RegulationService {
     };
   }
 
-  /** Management dashboard — ภาพรวมทุกเอกสาร */
-  async dashboard(user: RequestUser) {
-    this.assertAuthor(user);
+  /**
+   * What the four dashboard cards are made of — ONE pass that both the cards and the lists behind
+   * them are read from, so a card can never say 17 while its list shows 16 (2026-11-30).
+   *
+   * The unit is a (person, document) pair on the document's CURRENT published version: someone in
+   * the audience of two documents who acknowledged one of them is one acknowledged pair and one
+   * pending pair. That is how the cards have always counted (`completed` was a count of ack rows);
+   * with a single document it is the same as counting people, which is what the labels say.
+   *
+   * Two things the old arithmetic got wrong are settled here rather than copied into the lists:
+   *   - `totalDocuments` counted every active document, drafts included, under a card that reads
+   *     "active, with a published version". It now counts exactly those, and lists exactly those.
+   *   - `completed` counted every ack row on a current version, including people OUTSIDE the
+   *     document's audience (an author who opened a document not addressed to them, someone who
+   *     has since left the audience). Then "x of y" could exceed y, and `pending = y - x`
+   *     undercounted the people who still owe one. Only audience members count now, so
+   *     acknowledged + pending === audienceTotal, pair for pair.
+   */
+  private async ackBreakdown(now: Date = new Date()) {
     const regs = await this.prisma.regulation.findMany({
       where: { isActive: true }, include: { versions: { where: { status: 'published' }, orderBy: { version: 'desc' }, take: 1 } },
     });
-    const currentIds = regs.map((r) => r.versions[0]?.id).filter(Boolean) as string[];
+    const docs = regs.filter((r) => r.versions[0]);
+    const currentIds = docs.map((r) => r.versions[0].id);
     const acks = currentIds.length ? await this.prisma.regulationAck.findMany({ where: { versionId: { in: currentIds } } }) : [];
-    let audienceTotal = 0;
-    for (const r of regs) { if (r.versions[0]) audienceTotal += (await this.audienceUserIds(r)).length; }
-    const acked = acks.filter((a) => a.ackedAt).length;
+    const ackedAt = new Map<string, Date>();
+    for (const a of acks) if (a.ackedAt) ackedAt.set(`${a.versionId}|${a.userId}`, a.ackedAt);
+
+    // Calendar days in Bangkok, not 24-hour blocks: published 23:00 yesterday is "1 day" this morning.
+    const today = Date.parse(bangkokToday(now));
+    const daysSince = (d: Date | null) => (d ? Math.max(0, Math.round((today - Date.parse(bangkokToday(new Date(d)))) / 86400000)) : null);
+
+    const documents: Array<{
+      id: string; title: string; docNumber: string | null; category: string;
+      currentVersion: number; currentVersionId: string; publishedAt: Date | null; effectiveDate: Date;
+      audience: number; acknowledged: number; pending: number; rate: number;
+    }> = [];
+    const acknowledged: Array<{ userId: string; regulationId: string; versionId: string; version: number; ackedAt: Date }> = [];
+    const pending: Array<{ userId: string; regulationId: string; versionId: string; version: number; publishedAt: Date | null; daysPending: number | null }> = [];
+
+    for (const r of docs) {
+      const v = r.versions[0];
+      const audience = [...new Set(await this.audienceUserIds(r))];
+      let docAcked = 0;
+      for (const userId of audience) {
+        const at = ackedAt.get(`${v.id}|${userId}`);
+        if (at) { docAcked++; acknowledged.push({ userId, regulationId: r.id, versionId: v.id, version: v.version, ackedAt: at }); }
+        else pending.push({ userId, regulationId: r.id, versionId: v.id, version: v.version, publishedAt: v.publishedAt ?? null, daysPending: daysSince(v.publishedAt ?? null) });
+      }
+      documents.push({
+        id: r.id, title: r.title, docNumber: r.docNumber ?? null, category: r.category,
+        currentVersion: v.version, currentVersionId: v.id, publishedAt: v.publishedAt ?? null, effectiveDate: v.effectiveDate,
+        audience: audience.length, acknowledged: docAcked, pending: audience.length - docAcked,
+        rate: audience.length ? Math.round((docAcked / audience.length) * 100) : 0,
+      });
+    }
+
+    const audienceTotal = acknowledged.length + pending.length;
     /**
      * Three of these count PEOPLE and one counts DOCUMENTS, which is why `audienceTotal` is
      * returned rather than kept here.
@@ -330,12 +378,50 @@ export class RegulationService {
      *
      * The page now prints "16 of 28 people", so the unit is on screen instead of in this file.
      */
-    return {
-      totalDocuments: regs.length,
+    const totals = {
+      totalDocuments: documents.length,
       audienceTotal,
-      completed: acked,
-      pendingAcknowledgement: Math.max(0, audienceTotal - acked),
-      complianceRate: audienceTotal ? Math.round((acked / audienceTotal) * 100) : 0,
+      completed: acknowledged.length,
+      pendingAcknowledgement: pending.length,
+      complianceRate: audienceTotal ? Math.round((acknowledged.length / audienceTotal) * 100) : 0,
+    };
+    return { totals, documents, acknowledged, pending };
+  }
+
+  /** Management dashboard — ภาพรวมทุกเอกสาร */
+  async dashboard(user: RequestUser) {
+    this.assertAuthor(user);
+    return (await this.ackBreakdown()).totals;
+  }
+
+  /**
+   * The lists behind the four cards (owner, 2026-11-30: "when we press on the number it should show
+   * us the history"). Same guard as dashboard(): it names every person and when they acknowledged,
+   * so staff who only acknowledge must not get it.
+   */
+  async dashboardDetail(user: RequestUser, now: Date = new Date()) {
+    this.assertAuthor(user);
+    const b = await this.ackBreakdown(now);
+    const userIds = [...new Set([...b.acknowledged, ...b.pending].map((p) => p.userId))];
+    const users = userIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } })
+      : [];
+    const nameOf = new Map(users.map((u) => [u.id, u.name]));
+    const docOf = new Map(b.documents.map((d) => [d.id, d]));
+    const label = (p: { userId: string; regulationId: string }) => ({
+      name: nameOf.get(p.userId) ?? 'Unknown user',
+      title: docOf.get(p.regulationId)?.title ?? '',
+      docNumber: docOf.get(p.regulationId)?.docNumber ?? null,
+    });
+    return {
+      ...b.totals,
+      documents: b.documents,
+      acknowledged: b.acknowledged
+        .map((p) => ({ ...p, ...label(p) }))
+        .sort((x, y) => y.ackedAt.getTime() - x.ackedAt.getTime()),
+      pending: b.pending
+        .map((p) => ({ ...p, ...label(p) }))
+        .sort((x, y) => (y.daysPending ?? -1) - (x.daysPending ?? -1) || x.name.localeCompare(y.name)),
     };
   }
 
