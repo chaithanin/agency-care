@@ -4787,8 +4787,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   private async seedOpeningStock() {
     const locId = 'seed-main-warehouse';
     await this.$executeRawUnsafe(
-      `INSERT INTO "stock_locations" ("id","name","type","is_default","note")
-       VALUES ($1,'Main Warehouse','warehouse',true,'Opening balances migrated from POSM stock')
+      // updated_at is set here, not left to a column default: a database built from schema.prisma
+      // (staging, `prisma db push`) has no default on an @updatedAt column, and the insert failed there.
+      `INSERT INTO "stock_locations" ("id","name","type","is_default","note","updated_at")
+       VALUES ($1,'Main Warehouse','warehouse',true,'Opening balances migrated from POSM stock',NOW())
        ON CONFLICT ("id") DO NOTHING`, locId);
     const items = await this.$queryRawUnsafe<{ id: string; stock_qty: number }[]>(
       `SELECT "id","stock_qty" FROM "posm_items" WHERE "stock_qty" > 0`).catch(() => []);
@@ -4801,8 +4803,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
          VALUES ($1,$2,$3,'receive',$4,$4,'seed',$2,'Opening balance')
          ON CONFLICT ("id") DO NOTHING`, txId, it.id, locId, it.stock_qty);
       await this.$executeRawUnsafe(
-        `INSERT INTO "stock_balances" ("id","item_id","location_id","qty")
-         VALUES ($1,$2,$3,$4)
+        `INSERT INTO "stock_balances" ("id","item_id","location_id","qty","updated_at")
+         VALUES ($1,$2,$3,$4,NOW())
          ON CONFLICT ("item_id","location_id") DO NOTHING`, balId, it.id, locId, it.stock_qty);
     }
     this.logger.log(`inventory seed: opening balances for ${items.length} item(s) into Main Warehouse`);
