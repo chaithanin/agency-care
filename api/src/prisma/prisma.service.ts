@@ -3728,6 +3728,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `CREATE INDEX IF NOT EXISTS "tasks_customer_lead_id_idx" ON "tasks"("customer_lead_id")`,
       `CREATE INDEX IF NOT EXISTS "tasks_deposit_id_idx" ON "tasks"("deposit_id")`,
       `CREATE INDEX IF NOT EXISTS "tasks_onboarding_id_idx" ON "tasks"("onboarding_id")`,
+      // The help request a task was opened for (owner, 2026-11-30). UNIQUE, so a retried create can
+      // never give one request two tasks; NULLs do not collide, so every other task is unaffected.
+      // Nothing is backfilled: requests made before this have no task until a manager makes one.
+      `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "help_request_id" TEXT`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "tasks_help_request_id_key" ON "tasks"("help_request_id")`,
     ]) {
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`task origins: ${(e as Error).message}`));
     }

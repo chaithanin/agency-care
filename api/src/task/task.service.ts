@@ -20,6 +20,7 @@ import { NotificationService } from '../notification/notification.service';
 import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
 import { CatchCron } from '../common/catch-cron';
 import { bangkokToday } from '../common/day-range';
+import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 
 /**
  * May this person see this task? The list's rule (`list`), for one task. Management is decided by
@@ -46,6 +47,8 @@ export class TaskService {
     private readonly messaging: MessagingService,
     private readonly notif: NotificationService,
     private readonly gate: NotificationGate,
+    // last and optional-chained: older tests build this service positionally without it
+    private readonly helpLink?: HelpTaskLinkService,
   ) {}
 
   /**
@@ -295,6 +298,10 @@ export class TaskService {
     if (dto.reason !== undefined) data.reason = dto.reason;
     if (dto.customerName !== undefined) data.customerName = dto.customerName;
     const updated = await this.prisma.task.update({ where: { id }, data });
+    // A task opened for a help request moves its request (help-request/help-task-link.rules.ts).
+    if (dto.status !== undefined) {
+      await this.helpLink?.onTaskStatus(updated, user).catch((e) => this.logger.warn(`help request sync: ${(e as Error).message}`));
+    }
     // whoever was just added to the task gets the same "assigned to you" notification
     const before = new Set([task.assignedToId, ...(task.assigneeIds ?? [])].filter(Boolean) as string[]);
     const after = [updated.assignedToId, ...(updated.assigneeIds ?? [])].filter(Boolean) as string[];

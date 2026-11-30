@@ -109,6 +109,16 @@ export class HelpRequestController {
     return this.svc.setOutcome(user, id, dto);
   }
 
+  /**
+   * Open the management task for an older request that has none. New requests get one by
+   * themselves; fenced again in the service against both roles.
+   */
+  @Roles('manager', 'admin', 'super_admin')
+  @Post(':id/task')
+  createLinkedTask(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.svc.createLinkedTask(user, id);
+  }
+
   @Post(':id/comments')
   comment(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { message: string }) {
     return this.svc.comment(user, id, body?.message);

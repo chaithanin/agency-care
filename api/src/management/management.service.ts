@@ -7,6 +7,8 @@ import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { originOf } from '../task/task-origin.rules';
 import { TaskStatus } from '@prisma/client';
+import { HelpTaskLinkService } from '../help-request/help-task-link.service';
+import { HELP_TASK_TAG } from '../help-request/help-task-link.rules';
 
 /** ประเภทงาน + หัวข้อ/checklist อัตโนมัติ (สเปกขั้นตอนที่ 1) */
 export const TASK_CATEGORIES = [
@@ -35,7 +37,9 @@ const OPEN: TaskStatus[] = ['pending', 'in_progress', 'waiting', 'submitted'] as
 // category tags plus the auto-spawned follow-up chain ('followup'). System-generated tasks created by
 // other modules (auto_call, office_visit, …) are EXCLUDED so the KPIs, "Needs your attention" list and
 // task list reflect real manager-assigned work — not the company-wide Sales-automation backlog.
-const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup'];
+// Help requests are on it too (owner, 2026-11-30: "if someone makes a help request, it needs to show
+// also in management task") - each one opens a task tagged HELP_TASK_TAG.
+const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup', HELP_TASK_TAG];
 const MGMT_TAG_FILTER = { tag: { in: MGMT_TAGS } } as const;
 
 /**
@@ -52,7 +56,19 @@ const onTask = (empId: string) => ({ OR: [{ assignedToId: empId }, { assigneeIds
 
 @Injectable()
 export class ManagementService {
-  constructor(private prisma: PrismaService, private notify: NotificationService, private storage: StorageService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notify: NotificationService,
+    private storage: StorageService,
+    // last and optional-chained: older tests build this service positionally without it
+    private helpLink?: HelpTaskLinkService,
+  ) {}
+
+  /** A task opened for a help request moves its request (help-request/help-task-link.rules.ts). */
+  private async synced<T extends { id: string; status: string; helpRequestId?: string | null }>(updated: T, user: RequestUser): Promise<T> {
+    await this.helpLink?.onTaskStatus(updated, user).catch(() => null);
+    return updated;
+  }
 
   /** Upload a report photo/attachment → { url, name } (Sales attaches evidence to a task report). */
   async uploadAttachment(file: UploadFile) {
@@ -279,6 +295,8 @@ export class ManagementService {
       // from the one ranking in task-origin.rules, so the page does not re-decide which of the
       // links a task carries is the one it came from.
       origin: originOf(t),
+      // the help request this task was opened for, if any: "From help request HR-00069"
+      helpRequest: (await this.helpLink?.requestOf(t)) ?? null,
     };
   }
 
@@ -458,13 +476,13 @@ export class ManagementService {
   async start(user: RequestUser, id: string) {
     const t = await this.load(id);
     await this.assertTaskAccess(user, t, 'act');
-    return this.prisma.task.update({ where: { id }, data: { status: 'in_progress', startedAt: new Date(), rejectReason: null } });
+    return this.synced(await this.prisma.task.update({ where: { id }, data: { status: 'in_progress', startedAt: new Date(), rejectReason: null } }), user);
   }
 
   async setWaiting(user: RequestUser, id: string, reason?: string) {
     const t = await this.load(id);
     await this.assertTaskAccess(user, t, 'act');
-    return this.prisma.task.update({ where: { id }, data: { status: 'waiting', reason: reason ?? null } });
+    return this.synced(await this.prisma.task.update({ where: { id }, data: { status: 'waiting', reason: reason ?? null } }), user);
   }
 
   /** Sales บันทึกรายงานการทำงาน (ก่อน submit) */
@@ -495,7 +513,7 @@ export class ManagementService {
       await this.notify.createInAppFor('management_task_flow', m.id, '🟣 Task waiting for approval',
         `${who?.name ?? ''} submitted: ${t.title}`, 'task_submitted', `/management/tasks/${id}`).catch(() => {});
     }
-    return updated;
+    return this.synced(updated, user);
   }
 
   async approve(user: RequestUser, id: string) {
@@ -509,7 +527,7 @@ export class ManagementService {
     }
     // Auto-create the next follow-up activity from the approved report (if a date was set).
     await this.spawnNextFollowUp(t, user).catch(() => {});
-    return updated;
+    return this.synced(updated, user);
   }
 
   /**
@@ -566,7 +584,7 @@ export class ManagementService {
     for (const uid of await this.loginsOf(t)) {
       await this.notify.createInAppFor('management_task_flow', uid, '↩️ Task sent back for revision', `${t.title} — ${reason.trim()}`, 'task_rejected', `/management/tasks/${id}`).catch(() => {});
     }
-    return updated;
+    return this.synced(updated, user);
   }
 
   async toggleChecklist(user: RequestUser, id: string, index: number) {
