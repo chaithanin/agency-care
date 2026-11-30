@@ -43,12 +43,18 @@
  *     offered, because the link only moves a request forward - a task cancelled or reopened here
  *     would leave its request saying something else. That is done on the help request, which then
  *     moves the task.
+ *   Approval request (source approval_request)  -> closing it DECIDES the request: Done approves,
+ *     Cancelled rejects - through the request's own service, and only its approver may
+ *     (LinkedTaskService.beforeTaskStatus, hooked into PATCH /tasks/:id, refuses anybody else with a
+ *     403). So the list offers Done / Cancelled only to the approver (`mayDecide`). A decided request
+ *     is not reopened from here: its task stays as the decision left it.
  *   A workflow step  -> not reopened: finishing a step spawns the next one, so reopening and
  *     finishing it again would spawn that next step twice.
  */
 import { ADMIN_ROLES, can, RoleHolder } from '../common/role-access';
 import { TASK_CATEGORIES } from '../management/management.service';
 import { HELP_TASK_TAG } from '../help-request/help-task-link.rules';
+import { APPROVAL_TASK_SOURCE, APPROVAL_TASK_TAG } from '../approvals/approval-task-link.rules';
 
 export type TaskStatusName = 'pending' | 'in_progress' | 'waiting' | 'submitted' | 'done' | 'overdue' | 'cancelled';
 
@@ -63,6 +69,9 @@ export interface EditableTask {
   createdById?: string | null;
   workflowInstanceId?: string | null;
   helpRequestId?: string | null;
+  /** The record a task was opened for (task-link): 'approval_request' + its id. */
+  sourceType?: string | null;
+  sourceId?: string | null;
   assignedTo?: { teamId?: string | null } | null;
 }
 
@@ -70,9 +79,10 @@ export interface EditableTask {
 export interface TaskActor { userId: string; employeeId: string | null; teamId: string | null }
 
 /** Which module owns this task's status, or null when the Tasks page does. */
-export function managedIn(task: Pick<EditableTask, 'tag' | 'helpRequestId'>): 'management' | 'help_request' | null {
+export function managedIn(task: Pick<EditableTask, 'tag' | 'helpRequestId' | 'sourceType'>): 'management' | 'help_request' | 'approval_request' | null {
   if (task.tag && MANAGEMENT_FLOW_TAGS.includes(task.tag)) return 'management';
   if (task.tag === HELP_TASK_TAG || task.helpRequestId) return 'help_request';
+  if (task.sourceType === APPROVAL_TASK_SOURCE || task.tag === APPROVAL_TASK_TAG) return 'approval_request';
   return null;
 }
 
@@ -96,11 +106,22 @@ const BASE: Record<string, TaskStatusName[]> = {
   submitted: [],
 };
 
-/** The statuses this task may be moved to from the Tasks page (never includes its own). */
-export function allowedStatuses(task: EditableTask): TaskStatusName[] {
+/**
+ * The statuses this task may be moved to from the Tasks page (never includes its own).
+ *
+ * `mayDecide`: whether this person may decide the record an approval task was opened for (its
+ * approver). The list passes the answer per person; the server's own check (statusChangeRefusal)
+ * asks only whether the move exists at all, and LinkedTaskService decides who may make it.
+ */
+export function allowedStatuses(task: EditableTask, opts: { mayDecide?: boolean } = {}): TaskStatusName[] {
   const owner = managedIn(task);
   if (owner === 'management') return [];
   let next = BASE[task.status] ?? [];
+  if (owner === 'approval_request') {
+    // decided (done / cancelled): stays as the decision left it; open: start it, or decide it
+    if (task.status === 'done' || task.status === 'cancelled') return [];
+    next = next.filter((s) => s === 'in_progress' || ((s === 'done' || s === 'cancelled') && opts.mayDecide));
+  }
   if (owner === 'help_request') {
     // forward only - see the header
     next = next.filter((s) => s === 'in_progress' || s === 'done');
@@ -120,8 +141,9 @@ export function statusChangeRefusal(task: EditableTask, to: string, reason?: str
   if (task.status === 'submitted') {
     return 'This task is waiting for a manager to approve it on its Management page.';
   }
-  if (!allowedStatuses(task).includes(to as TaskStatusName)) {
+  if (!allowedStatuses(task, { mayDecide: true }).includes(to as TaskStatusName)) {
     if (owner === 'help_request') return 'Cancel or reopen this on its help request; the task follows the request.';
+    if (owner === 'approval_request') return 'This approval request was already decided; its task follows the decision.';
     if (task.workflowInstanceId) return 'A finished workflow step cannot be reopened; the next step has already started.';
     return `A ${task.status.replace(/_/g, ' ')} task cannot be moved to ${to.replace(/_/g, ' ')}.`;
   }
@@ -143,9 +165,9 @@ export function fieldRefusal(
     return 'Only Management can change the due date or the people on a Management task.';
   }
   if (change.tag !== undefined && (change.tag ?? '') !== (task.tag ?? '')) {
-    const flowTags = [...MANAGEMENT_FLOW_TAGS, HELP_TASK_TAG];
+    const flowTags = [...MANAGEMENT_FLOW_TAGS, HELP_TASK_TAG, APPROVAL_TASK_TAG];
     if (flowTags.includes(task.tag ?? '') || flowTags.includes(change.tag ?? '')) {
-      return 'The type of a Management or help-request task cannot be changed here.';
+      return 'The type of a Management, help-request or approval task cannot be changed here.';
     }
   }
   return null;

@@ -3739,6 +3739,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       // Nothing is backfilled: requests made before this have no task until a manager makes one.
       `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "help_request_id" TEXT`,
       `CREATE UNIQUE INDEX IF NOT EXISTS "tasks_help_request_id_key" ON "tasks"("help_request_id")`,
+      // The record a task was opened for, as a generic (type, id) pair (owner, 2026-11-30: approval
+      // requests first, agency requests next). UNIQUE together so a retried create cannot give one
+      // record two tasks; rows where both are NULL never collide. Nothing is backfilled.
+      `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "source_type" TEXT`,
+      `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "source_id" TEXT`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "tasks_source_type_source_id_key" ON "tasks"("source_type", "source_id")`,
     ]) {
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`task origins: ${(e as Error).message}`));
     }

@@ -12,7 +12,7 @@ import { formatDate, formatDateTime } from '../../utils/format';
 import LoadError from '../../components/LoadError';
 import PageBreadcrumbs from '../../components/PageBreadcrumbs';
 import TaskComments from '../../components/TaskComments';
-import Attachments from '../../components/Attachments';
+import Attachments, { type AttachEntity } from '../../components/Attachments';
 import { ADMIN_ROLES, can } from '../../auth/roleAccess';
 
 interface Detail {
@@ -29,11 +29,21 @@ interface Detail {
   origin?: { kind: string; id: string; path: string; label: string } | null;
   /** The help request this task was opened for (owner, 2026-11-30). */
   helpRequest?: { id: string; requestNo: string; status: string; path: string } | null;
+  /** The record this task was opened FOR and decides with it - an approval request (owner, 2026-11-30). */
+  source?: TaskSource | null;
+}
+interface TaskSource {
+  type: string; id: string; label: string; title: string; status: string; path: string;
+  canDecide: boolean; decider?: string | null; decisionNote?: string | null; filesEntity?: string | null;
 }
 interface Photo { url: string; name?: string }
 interface Rpt { discussionSummary?: string; customerFeedback?: string; visitResult?: string; nextFollowUpDate?: string; tags?: string[]; managerComment?: string; photos?: Photo[] }
 const REPORT_TAGS = ['Interested', 'Not Interested', 'Follow Up', 'Booking Soon', 'Negotiation', 'No Response', 'VIP', 'Call Back'];
 const STATUS_TEXT: Record<string, string> = { pending: 'Assigned', in_progress: 'In Progress', waiting: 'Waiting', submitted: 'Pending Approval', done: 'Completed', cancelled: 'Cancelled' };
+
+/** The request's own status, in its own words. */
+const SOURCE_STATUS_TEXT: Record<string, string> = { pending: 'Waiting for decision', approved: 'Approved', rejected: 'Rejected' };
+const SOURCE_STATUS_COLOR: Record<string, 'warning' | 'success' | 'error'> = { pending: 'warning', approved: 'success', rejected: 'error' };
 
 const REJECT_REASONS = [
   'Documents are incomplete',
@@ -53,6 +63,9 @@ export default function TaskDetailPage() {
   const [ok, setOk] = useState('');
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reason, setReason] = useState('');
+  // deciding the request this task was opened for (approve / reject), from here
+  const [deciding, setDeciding] = useState<'approve' | 'reject' | null>(null);
+  const [decisionNote, setDecisionNote] = useState('');
   const [team, setTeam] = useState<{ employeeId: string; name: string; position?: string }[]>([]);
   const [reassignTo, setReassignTo] = useState('');
   const [addWho, setAddWho] = useState('');
@@ -196,6 +209,15 @@ export default function TaskDetailPage() {
             </Link>
           </Stack>
         )}
+        {t.source && (
+          <Stack direction="row" spacing={1.5} sx={{ mt: 2 }} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Typography sx={{ fontSize: BIG.body, color: 'text.secondary', width: 130 }}>{t.source.label}</Typography>
+            <Link component={RouterLink} to={t.source.path} sx={{ fontSize: BIG.body, fontWeight: 700 }}>
+              {t.source.title}
+            </Link>
+            <Chip label={SOURCE_STATUS_TEXT[t.source.status] ?? t.source.status} color={SOURCE_STATUS_COLOR[t.source.status] ?? 'default'} />
+          </Stack>
+        )}
       </Paper>
 
       {/* What the task is about, and its files (owner, 2026-11-30) */}
@@ -205,6 +227,10 @@ export default function TaskDetailPage() {
           {t.description || 'No description was written for this task.'}
         </Typography>
         <Attachments entity="task" id={t.id} label="Files" />
+        {/* the request's own files, where they live - not copied onto the task */}
+        {t.source?.filesEntity && (
+          <Box sx={{ mt: 2 }}><Attachments entity={t.source.filesEntity as AttachEntity} id={t.source.id} readOnly label={`${t.source.label} files`} /></Box>
+        )}
       </Paper>
 
       {/* สิ่งที่ต้องทำ */}
@@ -231,6 +257,35 @@ export default function TaskDetailPage() {
       {/* ปุ่มคำสั่งหลัก — ใหญ่ อยู่ด้านล่าง ปุ่มเดียวชัดเจน */}
       <Paper sx={{ p: 3, borderRadius: 2 }}>
         <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mb: 2 }}>What do you want to do?</Typography>
+        {/* A task opened for an approval request is finished by deciding the request - by its
+            approver only, the same decision as in the Approval Center (owner, 2026-11-30). */}
+        {t.source ? (
+          <Stack spacing={1.5}>
+            {t.source.status === 'pending' && t.source.canDecide && (
+              <>
+                <Button fullWidth variant="contained" color="success" sx={bigBtn} disabled={busy}
+                  onClick={() => { setDecisionNote(''); setDeciding('approve'); }}>Approve the request</Button>
+                <Button fullWidth variant="outlined" color="error" sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }} disabled={busy}
+                  onClick={() => { setDecisionNote(''); setDeciding('reject'); }}>Reject the request</Button>
+              </>
+            )}
+            {t.source.status === 'pending' && !t.source.canDecide && (
+              <Alert severity="info" sx={{ fontSize: BIG.body }}>
+                Waiting for {t.source.decider || 'the approver'} to decide. Only the approver can approve or reject this request.
+              </Alert>
+            )}
+            {t.source.status === 'approved' && (
+              <Alert severity="success" sx={{ fontSize: BIG.body, fontWeight: 700 }}>
+                Approved{t.source.decider ? ` by ${t.source.decider}` : ''}.{t.source.decisionNote ? ` ${t.source.decisionNote}` : ''}
+              </Alert>
+            )}
+            {t.source.status === 'rejected' && (
+              <Alert severity="error" sx={{ fontSize: BIG.body, fontWeight: 700 }}>
+                Rejected{t.source.decider ? ` by ${t.source.decider}` : ''}.{t.source.decisionNote ? ` ${t.source.decisionNote}` : ''}
+              </Alert>
+            )}
+          </Stack>
+        ) : (
         <Stack spacing={1.5}>
           {t.status === 'pending' && (
             <Button fullWidth variant="contained" sx={bigBtn} disabled={busy}
@@ -322,6 +377,7 @@ export default function TaskDetailPage() {
             <Alert severity="success" sx={{ fontSize: BIG.body, fontWeight: 700 }}>This task is finished and approved.</Alert>
           )}
         </Stack>
+        )}
       </Paper>
 
       {/* Audit trail — lifecycle of this task from the timestamps we record */}
@@ -418,6 +474,32 @@ export default function TaskDetailPage() {
         assigneeName={t.assignee ?? null}
         onChanged={load}
       />}
+
+      {/* Approve / reject the request - a reason is needed to reject, as in the Approval Center */}
+      <Dialog open={!!deciding} onClose={() => setDeciding(null)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ fontSize: BIG.sub, fontWeight: 800 }}>
+          {deciding === 'approve' ? 'Approve this request?' : 'Reject this request?'}
+        </DialogTitle>
+        <DialogContent dividers>
+          <Typography sx={{ fontSize: BIG.body, mb: 2 }}>
+            {t.source?.title} - the requester and everybody tagged will be told, and this task will close.
+          </Typography>
+          <TextField fullWidth multiline minRows={2} value={decisionNote} onChange={(e) => setDecisionNote(e.target.value)}
+            label={deciding === 'reject' ? 'Reason for rejection (required)' : 'Notes (optional)'} sx={{ '& textarea': { fontSize: BIG.body } }} />
+        </DialogContent>
+        <DialogActions sx={{ p: 2.5, gap: 1.5 }}>
+          <Button onClick={() => setDeciding(null)} sx={bigBtn}>Cancel</Button>
+          <Button variant="contained" color={deciding === 'approve' ? 'success' : 'error'} sx={bigBtn}
+            disabled={busy || (deciding === 'reject' && !decisionNote.trim())}
+            onClick={async () => {
+              const action = deciding;
+              await act('decide', { action, note: decisionNote }, action === 'approve' ? 'Request approved. This task is completed.' : 'Request rejected. This task is cancelled.');
+              setDeciding(null);
+            }}>
+            {deciding === 'approve' ? 'Approve' : 'Reject'}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* ส่งกลับให้แก้ไข — ต้องมีเหตุผล */}
       <Dialog open={rejectOpen} onClose={() => setRejectOpen(false)} maxWidth="sm" fullWidth>

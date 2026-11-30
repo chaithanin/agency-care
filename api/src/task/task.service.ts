@@ -21,6 +21,7 @@ import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/n
 import { CatchCron } from '../common/catch-cron';
 import { bangkokToday } from '../common/day-range';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
+import { LinkedTaskService } from '../task-link/linked-task.service';
 import { isAboveSales } from '../common/role-access';
 import {
   TaskActor, allowedStatuses, canChangeTask, fieldRefusal, managedIn, statusChangeRefusal,
@@ -53,6 +54,8 @@ export class TaskService {
     private readonly gate: NotificationGate,
     // last and optional-chained: older tests build this service positionally without it
     private readonly helpLink?: HelpTaskLinkService,
+    // a task opened FOR a record (an approval request, ...) - task-link/linked-task.service.ts
+    private readonly linked?: LinkedTaskService,
   ) {}
 
   /**
@@ -254,9 +257,12 @@ export class TaskService {
     // Each row says what this person may do with it, by the same rule PATCH /tasks/:id enforces
     // (task-edit.rules.ts), so the page offers only what the server will accept.
     const me = await this.actor(user);
+    // Tasks opened for a record this person may decide (for an approval request: its approver), so
+    // only they are offered Done / Cancelled on it.
+    const decides = (await this.linked?.closableBy(rows, user).catch(() => null)) ?? new Set<string>();
     return rows.map((t) => {
       const canEdit = canChangeTask(user, me, t);
-      return { ...t, canEdit, allowedStatuses: canEdit ? allowedStatuses(t) : [], managedIn: managedIn(t) };
+      return { ...t, canEdit, allowedStatuses: canEdit ? allowedStatuses(t, { mayDecide: decides.has(t.id) }) : [], managedIn: managedIn(t) };
     });
   }
 
@@ -320,13 +326,20 @@ export class TaskService {
       tag: dto.tag,
     });
     if (fieldWhy) throw new ForbiddenException(fieldWhy);
+    // A task opened FOR a record (an approval request, ...) is closed by that record's own rule:
+    // closing it decides the record, through the record's own service, which closes the task itself.
+    // Anybody that rule does not allow (for an approval: anyone but the approver) is refused here,
+    // before anything is written (owner, 2026-11-30).
+    const viaRecord = nextStatus && this.linked
+      ? await this.linked.beforeTaskStatus(task, nextStatus, user, { note: dto.reason })
+      : null;
 
     const data: Prisma.TaskUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title;
     if (dto.description !== undefined) data.description = dto.description;
     if (dto.dueDate !== undefined) data.dueDate = new Date(dto.dueDate);
     if (dto.priority !== undefined) data.priority = dto.priority;
-    if (nextStatus) {
+    if (nextStatus && !viaRecord) {
       data.status = nextStatus;
       if (nextStatus === 'done') data.doneAt = new Date();
       else if (task.status === 'done') data.doneAt = null; // reopened
@@ -341,12 +354,13 @@ export class TaskService {
       data.assigneeIds = [...new Set([owner, ...dto.assigneeIds])];
     }
     if (dto.tag !== undefined) data.tag = dto.tag;
-    if (dto.reason !== undefined) data.reason = dto.reason.trim();
+    if (dto.reason !== undefined && !viaRecord) data.reason = dto.reason.trim();
     if (dto.customerName !== undefined) data.customerName = dto.customerName;
     const updated = await this.prisma.task.update({ where: { id }, data });
     // A task opened for a help request moves its request (help-request/help-task-link.rules.ts).
     if (nextStatus) {
       await this.helpLink?.onTaskStatus(updated, user).catch((e) => this.logger.warn(`help request sync: ${(e as Error).message}`));
+      if (!viaRecord) await this.linked?.afterTaskStatus(updated, user);
     }
     // whoever was just added to the task gets the same "assigned to you" notification
     const before = new Set([task.assignedToId, ...(task.assigneeIds ?? [])].filter(Boolean) as string[]);

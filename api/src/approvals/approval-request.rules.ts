@@ -54,3 +54,13 @@ export function canSeeRequest(userId: string | null | undefined, r: RequestPeopl
 export function canAttachToRequest(userId: string | null | undefined, r: RequestPeople): boolean {
   return !!userId && (userId === r.requesterId || userId === r.approverId);
 }
+
+/**
+ * Deciding it: the approver, and only the approver - the one person it is addressed to. The rule the
+ * Approval Center has always applied, now in one place, because a request can also be decided from
+ * the Management task it opened (owner, 2026-11-30). Not the requester (nobody approves their own
+ * request), not somebody tagged, and not an administrator who happens to see the task.
+ */
+export function canDecideRequest(userId: string | null | undefined, r: { approverId: string }): boolean {
+  return !!userId && userId === r.approverId;
+}
