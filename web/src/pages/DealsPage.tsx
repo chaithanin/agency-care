@@ -85,6 +85,7 @@ import {
   MERGED_STAGE, SUB_STATUSES, SUB_STATUS_INITIAL, SUB_STATUS_LABEL, isSubStatus, needsSubStatus,
   type SubStatus,
 } from '../utils/dealStage';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
 const LANGS = ['Eng', 'Tha', 'Rus', 'Ind', 'Chi']; // system language dropdown (matches CustomerFormDialog)
@@ -455,6 +456,8 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
           </Tooltip>
         )}
         <Box sx={{ flex: 1 }} />
+        {/* Who changed what on this board (owner, 2026-11-30 - the red box on the toolbar). */}
+        <PageHistoryButton />
         <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)}>
           <ToggleButton value="kanban" aria-label="Kanban view"><Tooltip title="Kanban"><ViewKanbanIcon fontSize="small" /></Tooltip></ToggleButton>
           <ToggleButton value="list" aria-label="Table view"><Tooltip title="Table"><TableRowsIcon fontSize="small" /></Tooltip></ToggleButton>

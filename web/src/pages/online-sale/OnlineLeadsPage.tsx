@@ -15,6 +15,7 @@ import { TableSkeleton } from '../../components/Skeletons';
 import StaffName from '../../components/StaffName';
 import ContactLogDialog from '../../components/ContactLogDialog';
 import { toast } from '../../components/toast';
+import { PageHistoryButton } from '../../components/ActivityHistoryDrawer';
 
 /**
  * Online Sale → Online Leads (owner, 2026-11-27). Every online lead — Zoho, Facebook / Instagram
@@ -94,6 +95,8 @@ export default function OnlineLeadsPage() {
       <Stack direction="row" alignItems="center" gap={1} mb={0.5}>
         <SupportAgentRoundedIcon color="primary" />
         <Typography variant="h5" fontWeight={800}>Online Leads</Typography>
+        <Box sx={{ flex: 1 }} />
+        <PageHistoryButton />
       </Stack>
       <Typography variant="body2" color="text.secondary" mb={2} maxWidth="80ch">
         Every online lead from Zoho, Facebook and Instagram Lead Ads and WhatsApp. A new lead is answered within 1 hour

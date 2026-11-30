@@ -71,6 +71,8 @@ export class ApprovalRequestService implements OnModuleInit {
         attachments: (body.attachments ?? []) as never,
       },
     });
+    // into the History drawer on Approvals (owner, 2026-11-30), like the decision below
+    void Promise.resolve(this.audit.log(user.id, 'create', 'approval_request', created.id, { after: { title: created.title } })).catch(() => {});
     // แจ้งผู้อนุมัติ + ลิงก์เข้า queue ของเขา
     const emp = await this.db.employee.findFirst({ where: { userId: body.approverId }, select: { id: true } }).catch(() => null);
     if (emp) {

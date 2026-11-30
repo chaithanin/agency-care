@@ -43,6 +43,7 @@ import { formatDate, formatDateTime } from '../utils/format';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import StaffName from '../components/StaffName';
 import { ORIGINS, ORIGIN_LABEL } from '../utils/origin';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 interface Row {
   id: string; name: string; companyType?: string; languageTag?: string; primaryType: string; status: string;
@@ -322,6 +323,7 @@ export default function CustomerManagementPage() {
           <Typography variant="h5" fontWeight={800} sx={{ fontSize: { xs: '1.05rem', md: '1.5rem' } }}>Lead Registration</Typography>
         </Stack>
         <Stack direction="row" spacing={1}>
+          <PageHistoryButton />
           <Button variant="outlined" onClick={exportCsv} disabled={exporting || !data?.total}>
             {exporting ? <CircularProgress size={16} /> : 'Export CSV'}
           </Button>

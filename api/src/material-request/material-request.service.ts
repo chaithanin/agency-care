@@ -1,6 +1,5 @@
-import {
-  BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -41,7 +40,20 @@ export class MaterialRequestService {
     private readonly prisma: PrismaService,
     private readonly notify: NotificationService,
     private readonly inventory: InventoryService,
+    // Optional and last: tests build this service positionally without it.
+    @Optional() private readonly audit?: AuditService,
   ) {}
+
+  /**
+   * Every step of a request into the shared audit log, for the History drawer on Agency Requests
+   * (owner, 2026-11-30). `approvals` stays the request's own trail. Fire-and-forget.
+   */
+  private audited(
+    actor: MaterialActor, action: 'create' | 'update' | 'approve', id: string,
+    requestNo: string | null | undefined, extra: Record<string, unknown> = {},
+  ) {
+    void this.audit?.log(actor.userId, action, 'material_request', id, { requestNo: requestNo ?? null, ...extra });
+  }
 
   /** Role from `user.role`; position from the employee record, the way the inventory resolves it. */
   async actorOf(user: { id: string; role?: string; activeRole?: string; name?: string; employeeId?: string }): Promise<MaterialActor> {
@@ -227,12 +239,14 @@ export class MaterialRequestService {
     for (let attempt = 0; attempt < 4; attempt++) {
       const existing = await this.prisma.materialRequest.count({ where: { requestNo: { startsWith: prefix } } });
       try {
-        return await this.prisma.materialRequest.create({
+        const created = await this.prisma.materialRequest.create({
           data: {
             ...data, agencyId: data.agencyId, items: items as never, stage: 'draft', approvals: [] as never,
             requestNo: materialRequestNo(day, existing), createdById: actor.userId,
           },
         });
+        if (created?.id) this.audited(actor, 'create', created.id, created.requestNo);
+        return created;
       } catch (e) {
         if ((e as { code?: string })?.code !== 'P2002') throw e;
       }
@@ -266,6 +280,7 @@ export class MaterialRequestService {
     const patch: Record<string, unknown> = { ...data };
     if (dto && 'items' in dto) patch.items = await this.itemsFor(dto.items);
     await this.move(id, r.stage, patch);
+    this.audited(actor, 'update', id, r.requestNo, { changes: Object.keys(patch) });
     return this.get(actor, id);
   }
 
@@ -280,6 +295,7 @@ export class MaterialRequestService {
     await this.move(id, r.stage, {
       stage: 'pending', rejectReason: null, approvals: withTrail(r.approvals, this.stamp(actor, 'submit')),
     });
+    this.audited(actor, 'update', id, r.requestNo, { note: 'submitted' });
     await this.tell(await this.managerIds(), actor, `Material request ${r.requestNo} needs approval`, itemsSummary(storedItems(r.items)), id);
     return this.get(actor, id);
   }
@@ -301,6 +317,7 @@ export class MaterialRequestService {
       });
       if (took.count !== 1) throw new ConflictException('This request was changed a moment ago - reload it');
     });
+    this.audited(actor, 'approve', id, r.requestNo, note?.trim() ? { note: note.trim() } : {});
     // The requester hears that it was approved; whoever hands stock out hears that it is theirs to prepare.
     await this.tell([r.createdById, ...(await this.fulfilmentIds())], actor, `Material request ${r.requestNo} approved`, itemsSummary(storedItems(r.items)), id);
     return this.get(actor, id);
@@ -314,6 +331,7 @@ export class MaterialRequestService {
     await this.move(id, 'pending', {
       stage: 'rejected', rejectReason: why.slice(0, 500), approvals: withTrail(r.approvals, this.stamp(actor, 'reject', why)),
     });
+    this.audited(actor, 'update', id, r.requestNo, { note: 'rejected', reason: why.slice(0, 500) });
     await this.tell([r.createdById], actor, `Material request ${r.requestNo} was not approved`, why, id);
     return this.get(actor, id);
   }
@@ -322,6 +340,7 @@ export class MaterialRequestService {
     const r = await this.load(actor, id);
     this.refuse('cancel', actor, r);
     await this.move(id, r.stage, { stage: 'cancelled', approvals: withTrail(r.approvals, this.stamp(actor, 'cancel', reason)) });
+    this.audited(actor, 'update', id, r.requestNo, { note: 'cancelled', ...(String(reason ?? '').trim() ? { reason: String(reason).trim().slice(0, 500) } : {}) });
     if (r.stage !== 'draft') await this.tell([r.createdById], actor, `Material request ${r.requestNo} was cancelled`, String(reason ?? '').trim(), id);
     return this.get(actor, id);
   }
@@ -388,6 +407,7 @@ export class MaterialRequestService {
       },
     );
 
+    this.audited(actor, 'update', id, r.requestNo, { note: `delivered from ${location.name}` });
     await this.tell([r.createdById], actor, `Material request ${r.requestNo} delivered`, `${itemsSummary(items)} from ${location.name}`, id);
     return this.get(actor, id);
   }

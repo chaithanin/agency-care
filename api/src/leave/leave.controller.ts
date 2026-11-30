@@ -14,7 +14,7 @@ export class LeaveController {
   create(@CurrentUser() user: RequestUser, @Body() body: any) {
     const employeeId = user.employeeId;
     if (!employeeId) throw new Error('No employee profile linked to this account');
-    return this.service.create(employeeId, body);
+    return this.service.create(employeeId, body, user.id);
   }
 
   // ดูรายการใบลา — manager เห็นทั้งหมด, sales เห็นของตัวเอง
@@ -88,6 +88,6 @@ export class LeaveController {
   // ยกเลิก (เฉพาะเจ้าของใบลา)
   @Patch(':id/cancel')
   cancel(@Param('id') id: string, @CurrentUser() user: RequestUser) {
-    return this.service.cancel(id, user.employeeId ?? '');
+    return this.service.cancel(id, user.employeeId ?? '', user.id);
   }
 }

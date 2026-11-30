@@ -32,6 +32,7 @@ import TablePager from '../components/TablePager';
 import SearchField, { useTextFilter } from '../components/SearchField';
 import { toast } from '../components/toast';
 import StaffName from '../components/StaffName';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 interface HelpEvent { id: string; type: string; message?: string; actorId?: string | null; actorName?: string; createdAt: string }
 interface HelpAttachment { path: string; name: string; type?: string | null; size?: number | null }
@@ -216,6 +217,7 @@ export default function HelpRequestsPage() {
           <Typography variant="h5" fontWeight={800} sx={{ fontSize: { xs: '1.05rem', md: '1.5rem' } }}>{isComplaintView ? 'Complaint Management' : 'Help Requests'}</Typography>
         </Stack>
         <Stack direction="row" spacing={1}>
+          <PageHistoryButton />
           <Button size="small" startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
           <Button size="small" variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>Request Help</Button>
         </Stack>

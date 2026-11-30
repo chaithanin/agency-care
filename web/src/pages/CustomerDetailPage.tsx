@@ -40,6 +40,7 @@ import EmptyState from '../components/EmptyState';
 import { toast } from '../components/toast';
 import { formatDate, formatMoney } from '../utils/format';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 const LEAD_SOURCE_LABEL: Record<string, string> = { agency: 'Agency', online: 'Online', call: 'Call', walk_in: 'Walk-in', other: 'Other' };
 // Overview "Source" = the Lead Source (leadType), with the platform for Online; "Other" shows the typed source.
@@ -150,6 +151,7 @@ export default function CustomerDetailPage() {
         <Typography variant="h5" fontWeight={800}>{c.name}</Typography>
         <Chip size="small" label={c.languageTag || 'N/A'} />
         <Box sx={{ flexGrow: 1 }} />
+        <PageHistoryButton />
         {/* workflow ผูก customer ได้อยู่แล้ว (entityType) — ขาดแค่ทางเข้าจากหน้านี้ */}
         <Button variant="outlined" startIcon={<AddTaskIcon />} onClick={() => setTaskOpen(true)}>
           Create Task / Workflow

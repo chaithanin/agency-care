@@ -1,4 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { ownsAdRequest } from './advertising-access';
 import { ADMIN_ROLES, can } from '../common/role-access';
 import { PrismaService } from '../prisma/prisma.service';
@@ -18,7 +19,24 @@ const STAGE_LABEL: Record<string, string> = {
 
 @Injectable()
 export class AdvertisingService {
-  constructor(private prisma: PrismaService, private notify: NotificationService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notify: NotificationService,
+    // Optional and last: tests build this service positionally without it.
+    @Optional() private audit?: AuditService,
+  ) {}
+
+  /**
+   * Every change to a request goes into the shared audit log, for the History drawer on Agency
+   * Requests (owner, 2026-11-30). `approvals` stays the request's own trail. Fire-and-forget.
+   */
+  private audited<T>(
+    user: RequestUser, action: 'create' | 'update' | 'approve', id: string | undefined,
+    requestNo: string | null | undefined, extra: Record<string, unknown> = {}, result?: T,
+  ): T {
+    void this.audit?.log(user.id, action, AD_REQUEST_ENTITY, id, { requestNo: requestNo ?? null, ...extra });
+    return result as T;
+  }
 
   /**
    * Management by the one rule the server uses (common/role-access.ts): EITHER role grants it.
@@ -41,9 +59,10 @@ export class AdvertisingService {
   async create(user: RequestUser, dto: any) {
     if (!dto?.agencyId) throw new BadRequestException('Please choose an agency');
     const clean = this.clean(dto);
-    return this.prisma.advertisingRequest.create({
+    const created = await this.prisma.advertisingRequest.create({
       data: { ...clean, requestNo: await this.nextNo(), stage: 'draft', createdById: user.id, approvals: [] as never },
     });
+    return this.audited(user, 'create', created?.id, created?.requestNo, {}, created);
   }
 
   async list(user: RequestUser, q: { stage?: string; scope?: string }) {
@@ -93,7 +112,9 @@ export class AdvertisingService {
     if (!r) throw new NotFoundException('Request not found');
     if (r.stage !== 'draft' && !this.isMgr(user)) throw new ForbiddenException('Only a draft can be edited (or by Management)');
     if (r.createdById !== user.id && !this.isMgr(user)) throw new ForbiddenException('You can only edit your own request');
-    return this.prisma.advertisingRequest.update({ where: { id }, data: this.clean(dto) });
+    const cleaned = this.clean(dto);
+    const updated = await this.prisma.advertisingRequest.update({ where: { id }, data: cleaned });
+    return this.audited(user, 'update', id, updated?.requestNo, { changes: Object.keys(cleaned) }, updated);
   }
 
   async submit(user: RequestUser, id: string) {
@@ -104,7 +125,7 @@ export class AdvertisingService {
       where: { id }, data: { stage: 'marketing', approvals: this.push(r.approvals, user, 'draft', 'submitted') as never },
     });
     await this.notifyMgr(`📣 Advertising request ${r.requestNo} submitted`, r.campaignName ?? r.requestNo, id);
-    return updated;
+    return this.audited(user, 'update', id, r.requestNo, { note: 'submitted' }, updated);
   }
 
   async approve(user: RequestUser, id: string, note?: string) {
@@ -118,7 +139,9 @@ export class AdvertisingService {
       where: { id }, data: { stage: next, approvals: this.push(r.approvals, user, r.stage, 'approved', note) as never },
     });
     if (r.createdById) await this.notify.createInAppFor('advertising_updates', r.createdById, next === 'approved' ? `✅ ${r.requestNo} approved` : `➡️ ${r.requestNo} → ${STAGE_LABEL[next]}`, r.campaignName ?? r.requestNo, 'ad_request', `/advertising/${id}`).catch(() => {});
-    return updated;
+    return this.audited(user, 'approve', id, r.requestNo, {
+      before: { stage: r.stage }, after: { stage: next }, changes: ['stage'], ...(note ? { note } : {}),
+    }, updated);
   }
 
   async reject(user: RequestUser, id: string, reason: string) {
@@ -130,7 +153,7 @@ export class AdvertisingService {
       where: { id }, data: { stage: 'rejected', rejectReason: reason.trim(), approvals: this.push(r.approvals, user, r.stage, 'rejected', reason) as never },
     });
     if (r.createdById) await this.notify.createInAppFor('advertising_updates', r.createdById, `❌ ${r.requestNo} rejected`, reason.trim(), 'ad_request', `/advertising/${id}`).catch(() => {});
-    return updated;
+    return this.audited(user, 'update', id, r.requestNo, { note: 'rejected', reason: reason.trim() }, updated);
   }
 
   async setStatus(user: RequestUser, id: string, stage: string) {
@@ -138,7 +161,8 @@ export class AdvertisingService {
     if (!['running', 'completed'].includes(stage)) throw new BadRequestException('Invalid status');
     const r = await this.prisma.advertisingRequest.findUnique({ where: { id } });
     if (!r) throw new NotFoundException('Request not found');
-    return this.prisma.advertisingRequest.update({ where: { id }, data: { stage, approvals: this.push(r.approvals, user, r.stage, stage) as never } });
+    const updated = await this.prisma.advertisingRequest.update({ where: { id }, data: { stage, approvals: this.push(r.approvals, user, r.stage, stage) as never } });
+    return this.audited(user, 'update', id, r.requestNo, { before: { stage: r.stage }, after: { stage }, changes: ['stage'] }, updated);
   }
 
   // ══ Modules 2–5: lifecycle sub-records (budget / asset / execution / performance) ══
@@ -183,23 +207,27 @@ export class AdvertisingService {
 
   async addEntry(user: RequestUser, id: string, kind: string, data: any) {
     await this.assertRequestAccess(id, user);
-    return this.prisma.advertisingEntry.create({
+    const entry = await this.prisma.advertisingEntry.create({
       data: { requestId: id, kind, data: this.sanitizeEntry(kind, data) as never, createdById: user.id },
     });
+    // On the REQUEST, so its History shows it: "Updated advertising request - added budget line".
+    return this.audited(user, 'update', id, null, { note: `added ${kind} line` }, entry);
   }
 
   async updateEntry(user: RequestUser, entryId: string, data: any) {
     const e = await this.prisma.advertisingEntry.findUnique({ where: { id: entryId }, select: { requestId: true, kind: true } });
     if (!e) throw new NotFoundException('Entry not found');
     await this.assertRequestAccess(e.requestId, user);
-    return this.prisma.advertisingEntry.update({ where: { id: entryId }, data: { data: this.sanitizeEntry(e.kind, data) as never } });
+    const entry = await this.prisma.advertisingEntry.update({ where: { id: entryId }, data: { data: this.sanitizeEntry(e.kind, data) as never } });
+    return this.audited(user, 'update', e.requestId, null, { note: `edited ${e.kind} line` }, entry);
   }
 
   async deleteEntry(user: RequestUser, entryId: string) {
-    const e = await this.prisma.advertisingEntry.findUnique({ where: { id: entryId }, select: { requestId: true } });
+    const e = await this.prisma.advertisingEntry.findUnique({ where: { id: entryId }, select: { requestId: true, kind: true } });
     if (!e) throw new NotFoundException('Entry not found');
     await this.assertRequestAccess(e.requestId, user);
-    return this.prisma.advertisingEntry.delete({ where: { id: entryId } });
+    const gone = await this.prisma.advertisingEntry.delete({ where: { id: entryId } });
+    return this.audited(user, 'update', e.requestId, null, { note: `removed ${e.kind ?? 'a'} line` }, gone);
   }
 
   // Module 6 — post-campaign evaluation (one per request)
@@ -214,7 +242,8 @@ export class AdvertisingService {
       evaluatedByName: user.name ?? null,
       evaluatedAt: new Date().toISOString(),
     };
-    return this.prisma.advertisingRequest.update({ where: { id }, data: { evaluation: evaluation as never } });
+    const updated = await this.prisma.advertisingRequest.update({ where: { id }, data: { evaluation: evaluation as never } });
+    return this.audited(user, 'update', id, updated?.requestNo, { note: 'evaluation saved' }, updated);
   }
 
   /** Aggregate budget & performance numbers for the summary strip. */

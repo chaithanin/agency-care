@@ -46,6 +46,7 @@ import {
   NOT_RECORDED, countText, keywordText, openDealsHint, scoreText, taskFigures, textOrMissing, verificationText, yesNo,
   type TaskFigures,
 } from '../utils/agencyHistory';
+import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 const OFFICE_LABEL: Record<string, string> = {
   physical_office: 'Physical Office', booth: 'Booth', non_physical: 'Non-Physical',
@@ -252,6 +253,8 @@ export default function AgencyDetailPage() {
         {/* the agency's tags, in front of its data and editable here (2026-11-26) */}
         <AgencyTagsEditor agencyId={String(id)} value={a.tags} onSaved={(next) => setA((x: any) => ({ ...x, tags: next }))} />
         <Box sx={{ flexGrow: 1 }} />
+        {/* this agency's own history first, all agencies one click away */}
+        <PageHistoryButton />
         <Button variant="outlined" startIcon={<GridViewIcon />} onClick={() => navigate('/agency-matrix')}>Matrix</Button>
         <Button variant="contained" startIcon={<EditIcon />} onClick={() => navigate(`/agencies/${id}/form`)}>Edit</Button>
       </Stack>
