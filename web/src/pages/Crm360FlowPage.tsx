@@ -37,7 +37,7 @@ type PicVisitRef = {
 };
 /** Every figure's visits, tagged by the server where it counted them (api/src/crm360/drill.rules.ts). */
 type DrillPayload = { visits: PicVisitRef[]; tags: Record<string, number[]> };
-// QTY = completed / total reports (completed = the visit's My Day status is 'completed').
+// completed / total reports in the drill-down modal (completed = the visit's My Day status is 'completed').
 const qtyDone = (visits: PicVisitRef[]) => visits.filter((v) => v.status === 'completed').length;
 const qtyColor = (visits: PicVisitRef[]) => {
   const t = visits.length, d = qtyDone(visits);
@@ -324,75 +324,128 @@ function Donut({ size = 104, segments, center, label, tight = false, onPick }: {
   );
 }
 
-/** "Purpose and PIC" — scoped PIC · Purpose · Qty table (lists every assigned salesperson). */
-function CustomerPurposeTable({ title, sub, rows, period, onRow, bare }: { title: string; sub: string; rows: { pic: string; purpose: string; count: number; visits: PicVisitRef[] }[]; period: string; onRow: (r: { pic: string; purpose: string; visits: PicVisitRef[] }) => void; bare?: boolean }) {
-  // `bare` — inside a lane card: same PIC · PURPOSE heading as the Agency lanes, no card of its own
-  const heading = bare
-    ? <Typography sx={{ fontSize: 10, letterSpacing: '.1em', color: 'text.disabled', fontWeight: 700, mb: 0.5 }}>PIC · PURPOSE</Typography>
-    : <>
-        <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>{title}</Typography>
-        <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4, mb: 1 }}>{sub}</Typography>
-      </>;
-  const body = (
-    <>
-      {rows.length === 0 ? (
-        <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>No {sub} {period}.</Typography>
-      ) : (
-        <Box sx={{ overflowX: 'auto' }}>
-          <Box sx={{ minWidth: 240 }}>
-            <Box sx={{ display: 'grid', gridTemplateColumns: '1.5fr 1.6fr 40px', gap: 0.75, fontSize: 9.5, letterSpacing: '.04em', color: 'text.disabled', fontWeight: 700, pb: 0.5, borderBottom: '1px solid', borderColor: 'divider' }}>
-              <Box>PIC</Box><Box>PURPOSE</Box><Box sx={{ textAlign: 'right' }}>QTY</Box>
-            </Box>
-            {rows.map((r, i) => (
-              <Box key={i} onClick={() => r.visits.length && onRow({ pic: r.pic, purpose: r.purpose, visits: r.visits })}
-                sx={{ display: 'grid', gridTemplateColumns: '1.5fr 1.6fr 40px', gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
-                <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.pic}>{r.pic}</Box>
-                <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.purpose}>{r.purpose}</Box>
-                <Box sx={{ textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700, color: qtyColor(r.visits) }}
-                  title={`${qtyDone(r.visits)} of ${r.count} reports completed`}>{qtyDone(r.visits)}/{r.count}</Box>
-              </Box>
-            ))}
+/**
+ * One visit per row (owner, 2026-11-30): "add agency name, agent name and time — in ALL activities
+ * it should show agency name and time". The rows used to be PIC + purpose aggregates with a QTY of
+ * completed / total, and a line standing for several visits cannot name one agency or one time, so
+ * the server now sends one row per visit (api/src/crm360/activity-rows.ts) and QTY became STATUS.
+ */
+type ActivityRowT = {
+  id?: string; pic: string; purpose: string; count: number; visits: PicVisitRef[];
+  /** agency rows: the agency; new-agency rows: the prospective agency; null on a direct customer */
+  agency?: string | null;
+  /** the agency's person who came; null when none was recorded */
+  agent?: string | null;
+  /** the visitor name — shown as CUSTOMER on the Direct side */
+  customerName?: string | null;
+  /** Bangkok clock, "14:30", or "30 Nov 14:30" when the range spans days */
+  time?: string; at?: string; status?: string;
+  /** agency rows only: did the agency bring a customer */
+  customer?: 'yes' | 'no' | null;
+};
+type ActivityKind = 'agency' | 'direct' | 'newAgency';
+const ACTIVITY_LIMIT = 12;
+
+/**
+ * The PIC · PURPOSE table every lane on this page uses — agency lanes, direct lanes and the New
+ * Agency Visits card. Long text truncates with a tooltip; the table scrolls sideways inside its card.
+ */
+function ActivityTable({ kind, rows, empty, onRow }: {
+  kind: ActivityKind; rows: ActivityRowT[]; empty: string;
+  onRow: (r: { pic: string; purpose: string; visits: PicVisitRef[] }) => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  if (rows.length === 0) return <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>{empty}</Typography>;
+  // a multi-day range puts the day in front of the clock, so the column widens with it
+  const timeW = rows.some((r) => (r.time ?? '').length > 5) ? '84px' : '44px';
+  const mark = (c: 'yes' | 'no' | null | undefined) =>
+    c === 'yes' ? <Box component="span" sx={{ color: 'success.main', fontWeight: 700 }}>✓</Box>
+    : c === 'no' ? <Box component="span" sx={{ color: 'error.main', fontWeight: 700 }}>✗</Box>
+    : <Box component="span" sx={{ color: 'text.disabled' }}>–</Box>;
+  // long text: one line, cut with an ellipsis, the whole value in a tooltip
+  const text = (v: string | null | undefined) => {
+    const t = (v ?? '').trim();
+    if (!t || t === '—') return <Box sx={{ color: 'text.disabled' }}>—</Box>;
+    return (
+      <Tooltip title={t} enterDelay={400} disableInteractive>
+        <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t}</Box>
+      </Tooltip>
+    );
+  };
+  const status = (r: ActivityRowT) => {
+    const s = r.status ?? r.visits[0]?.status ?? '';
+    const done = s === 'completed';
+    return (
+      <Tooltip title={done ? 'Completed' : `Pending (${statusLabel(s)})`} enterDelay={300} disableInteractive>
+        <Box component="span" sx={{ fontWeight: 700, color: done ? 'success.main' : 'error.main' }}>{done ? '✓' : '●'}</Box>
+      </Tooltip>
+    );
+  };
+  type Col = { label: string; w: string; align?: 'center' | 'right'; cell: (r: ActivityRowT) => React.ReactNode };
+  const party: Col[] = kind === 'agency'
+    ? [{ label: 'AGENCY', w: '1.15fr', cell: (r) => text(r.agency) }, { label: 'AGENT', w: '1fr', cell: (r) => text(r.agent) }]
+    : kind === 'newAgency'
+      ? [{ label: 'NEW AGENCY', w: '1.15fr', cell: (r) => text(r.agency) }]
+      // a direct customer came without an agency, so the customer is named here instead
+      : [{ label: 'CUSTOMER', w: '1.15fr', cell: (r) => text(r.customerName) }];
+  const cols: Col[] = [
+    { label: 'PIC', w: '1fr', cell: (r) => text(r.pic) },
+    ...party,
+    { label: 'TIME', w: timeW, cell: (r) => (
+      <Tooltip title={r.at ? formatDateTime(r.at) : ''} enterDelay={400} disableInteractive>
+        <Box sx={{ fontFamily: 'ui-monospace,Menlo,monospace', whiteSpace: 'nowrap' }}>{r.time ?? '—'}</Box>
+      </Tooltip>
+    ) },
+    ...(kind === 'agency' ? [{ label: 'BRING CUSTOMER', w: '62px', align: 'center', cell: (r) => mark(r.customer) } as Col] : []),
+    { label: 'PURPOSE', w: '1.4fr', cell: (r) => text(r.purpose) },
+    { label: 'STATUS', w: '46px', align: 'center', cell: status },
+  ];
+  const grid = cols.map((c) => c.w).join(' ');
+  const shown = showAll ? rows : rows.slice(0, ACTIVITY_LIMIT);
+  return (
+    <Box>
+      <Box sx={{ overflowX: 'auto' }}>
+        <Box sx={{ minWidth: kind === 'agency' ? 560 : 420 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: grid, gap: 0.75, fontSize: 9.5, letterSpacing: '.04em', color: 'text.disabled', fontWeight: 700, pb: 0.5, borderBottom: '1px solid', borderColor: 'divider', alignItems: 'end' }}>
+            {cols.map((c) => <Box key={c.label} sx={{ textAlign: c.align ?? 'left', lineHeight: 1.15 }}>{c.label}</Box>)}
           </Box>
+          {shown.map((r, i) => (
+            <Box key={r.id ?? i} onClick={() => r.visits.length && onRow({ pic: r.pic, purpose: r.purpose, visits: r.visits })}
+              sx={{ display: 'grid', gridTemplateColumns: grid, gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
+              {cols.map((c) => <Box key={c.label} sx={{ minWidth: 0, textAlign: c.align ?? 'left' }}>{c.cell(r)}</Box>)}
+            </Box>
+          ))}
         </Box>
+      </Box>
+      {rows.length > ACTIVITY_LIMIT && (
+        <Button size="small" onClick={() => setShowAll((v) => !v)} sx={{ mt: 0.5, fontSize: 11, textTransform: 'none' }}>
+          {showAll ? 'Show fewer' : `Show all ${rows.length}`}
+        </Button>
       )}
-    </>
+    </Box>
   );
-  return bare
-    ? <Box>{heading}{body}</Box>
-    : <Card sx={{ height: 'auto' }}>{heading}{body}</Card>;
 }
 
-/** "New Agency Visits" — PIC · New Agency · Purpose · Qty (pending/completed), clickable rows.
+/** A Direct lane's PIC · PURPOSE block: the same heading as the Agency lanes, one row per visit. */
+function DirectActivity({ rows, empty, onRow }: { rows: ActivityRowT[]; empty: string; onRow: (r: { pic: string; purpose: string; visits: PicVisitRef[] }) => void }) {
+  return (
+    <Box>
+      <Typography sx={{ fontSize: 10, letterSpacing: '.1em', color: 'text.disabled', fontWeight: 700, mb: 0.5 }}>PIC · PURPOSE · {rows.length}</Typography>
+      <ActivityTable kind="direct" rows={rows} empty={empty} onRow={onRow} />
+    </Box>
+  );
+}
+
+/** "New Agency Visits" — one row per visit: PIC · New Agency · Time · Purpose · Status, clickable rows.
     Sits under "Agency visits by name" for prospective agencies not yet in the master list. */
-function NewAgencyTable({ rows, period, onRow }: { rows: { pic: string; agency: string; purpose: string; count: number; visits: PicVisitRef[] }[]; period: string; onRow: (r: { pic: string; purpose: string; visits: PicVisitRef[] }) => void }) {
-  const cols = '1fr 1.2fr 1.3fr 40px';
+function NewAgencyTable({ rows, period, onRow }: { rows: ActivityRowT[]; period: string; onRow: (r: { pic: string; purpose: string; visits: PicVisitRef[] }) => void }) {
   return (
     <Card sx={{ height: 'auto', p: 0 }}>
       <Box sx={{ px: 2.25, pt: 1.75, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
         <Typography sx={{ fontSize: 13, fontWeight: 700 }}>🌱 New Agency Visits</Typography>
       </Box>
       <Box sx={{ p: 2 }}>
-        {rows.length === 0 ? (
-          <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>No new agency visits {period}.</Typography>
-        ) : (
-          <Box sx={{ overflowX: 'auto' }}>
-            <Box sx={{ minWidth: 260 }}>
-              <Box sx={{ display: 'grid', gridTemplateColumns: cols, gap: 0.75, fontSize: 9.5, letterSpacing: '.04em', color: 'text.disabled', fontWeight: 700, pb: 0.5, borderBottom: '1px solid', borderColor: 'divider' }}>
-                <Box>PIC</Box><Box>NEW AGENCY</Box><Box>PURPOSE</Box><Box sx={{ textAlign: 'right' }}>QTY</Box>
-              </Box>
-              {rows.map((r, i) => (
-                <Box key={i} onClick={() => r.visits.length && onRow({ pic: r.pic, purpose: r.purpose, visits: r.visits })}
-                  sx={{ display: 'grid', gridTemplateColumns: cols, gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
-                  <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.pic}>{r.pic}</Box>
-                  <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.agency}>{r.agency}</Box>
-                  <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.purpose}>{r.purpose}</Box>
-                  <Box sx={{ textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700, color: qtyColor(r.visits) }}
-                    title={`${qtyDone(r.visits)} of ${r.count} reports completed`}>{qtyDone(r.visits)}/{r.count}</Box>
-                </Box>
-              ))}
-            </Box>
-          </Box>
-        )}
+        <ActivityTable kind="newAgency" rows={rows} empty={`No new agency visits ${period}.`} onRow={onRow} />
       </Box>
     </Card>
   );
@@ -684,9 +737,9 @@ type Crm360Data = {
   onlineChannels: { total: number; items: { key: string; label: string; count: number }[] } | null;
   customerBranch: {
     picPurpose: {
-      walkin: { pic: string; purpose: string; count: number; visits: PicVisitRef[] }[];
-      online: { pic: string; purpose: string; count: number; visits: PicVisitRef[] }[];
-      call?: { pic: string; purpose: string; count: number; visits: PicVisitRef[] }[];
+      walkin: ActivityRowT[];
+      online: ActivityRowT[];
+      call?: ActivityRowT[];
     };
   } | null;
   // Gallery Appointments — Direct lanes laid out like the Agency branch, and the meeting-type split
@@ -700,12 +753,12 @@ type Crm360Data = {
     brought: { with: { yes: number; no: number; blank: number }; without: { yes: number; no: number; blank: number } };
     broughtKind?: { with: KindTally; without: KindTally };
     picPurpose: {
-      with: { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisitRef[] }[];
-      without: { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisitRef[] }[];
+      with: ActivityRowT[];
+      without: ActivityRowT[];
     };
   } | null;
   newAgencyBranch: {
-    picPurpose: { pic: string; agency: string; purpose: string; count: number; visits: PicVisitRef[] }[];
+    picPurpose: ActivityRowT[];
   } | null;
   /** The visits behind every figure (2026-11-26). Absent from an older server: the figures just stay plain. */
   drill?: DrillPayload;
@@ -858,10 +911,6 @@ export default function Crm360FlowPage() {
     { key: 'with' as const, label: 'With Appointment' },
     { key: 'without' as const, label: 'Without Appointment' },
   ];
-  const custMark = (c: 'yes' | 'no' | null) =>
-    c === 'yes' ? <Box component="span" sx={{ color: h.green, fontWeight: 700 }}>✓</Box>
-    : c === 'no' ? <Box component="span" sx={{ color: h.red, fontWeight: 700 }}>✗</Box>
-    : <Box component="span" sx={{ color: 'text.disabled' }}>–</Box>;
   // New-vs-Existing splits (real, from prior-won history)
   const pctI = (n: number, tot: number) => (tot > 0 ? Math.round((n / tot) * 100) : 0);
   const pipelineValueB = moneyScreen(data?.roomStatus.pipelineValue ?? 0);
@@ -1121,28 +1170,8 @@ export default function Crm360FlowPage() {
                       {/* the customer the agency brought — new or existing */}
                       <KindLine label="Customer brought" k={ab?.broughtKind?.[lane.key]}
                         onPick={data?.drill ? (k, l) => openTag(`ab:${lane.key}:kind:${k}`, `Agency · ${lane.label}`, `Customer brought · ${l}`) : undefined} />
-                      <Typography sx={{ fontSize: 10, letterSpacing: '.1em', color: 'text.disabled', fontWeight: 700, mt: 2, mb: 0.5 }}>PIC · PURPOSE</Typography>
-                      {rows.length === 0 ? (
-                        <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>No agency visits {periodShort}.</Typography>
-                      ) : (
-                        <Box sx={{ overflowX: 'auto' }}>
-                          <Box sx={{ minWidth: 340 }}>
-                            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 74px 1.7fr 40px', gap: 0.75, fontSize: 9.5, letterSpacing: '.04em', color: 'text.disabled', fontWeight: 700, pb: 0.5, borderBottom: '1px solid', borderColor: 'divider' }}>
-                              <Box>PIC</Box><Box sx={{ textAlign: 'center', lineHeight: 1.15 }}>BRING CUSTOMER</Box><Box>PURPOSE</Box><Box sx={{ textAlign: 'right' }}>QTY</Box>
-                            </Box>
-                            {rows.map((r, i) => (
-                              <Box key={i} onClick={() => r.visits.length && setPicModal({ pic: r.pic, purpose: r.purpose, visits: r.visits })}
-                                sx={{ display: 'grid', gridTemplateColumns: '1fr 74px 1.7fr 40px', gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
-                                <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.pic}>{r.pic}</Box>
-                                <Box sx={{ textAlign: 'center' }}>{custMark(r.customer)}</Box>
-                                <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.purpose}>{r.purpose}</Box>
-                                <Box sx={{ textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700, color: qtyColor(r.visits) }}
-                                  title={`${qtyDone(r.visits)} of ${r.count} reports completed`}>{qtyDone(r.visits)}/{r.count}</Box>
-                              </Box>
-                            ))}
-                          </Box>
-                        </Box>
-                      )}
+                      <Typography sx={{ fontSize: 10, letterSpacing: '.1em', color: 'text.disabled', fontWeight: 700, mt: 2, mb: 0.5 }}>PIC · PURPOSE · {rows.length}</Typography>
+                      <ActivityTable kind="agency" rows={rows} empty={`No agency visits ${periodShort}.`} onRow={setPicModal} />
                     </Card>
                   );
                 })}
@@ -1205,7 +1234,7 @@ export default function Crm360FlowPage() {
                         </Box>
                       )}
                       <Box sx={{ mt: 2 }}>
-                        <CustomerPurposeTable title="Purpose and PIC" sub={`${lane.label.toLowerCase()} customers`} rows={data?.customerBranch?.picPurpose[lane.key] ?? []} period={periodShort} onRow={setPicModal} bare />
+                        <DirectActivity rows={data?.customerBranch?.picPurpose[lane.key] ?? []} empty={`No ${lane.label.toLowerCase()} customers ${periodShort}.`} onRow={setPicModal} />
                       </Box>
                     </Card>
                   );
@@ -1225,7 +1254,7 @@ export default function Crm360FlowPage() {
                   )}
                   <ModeLine t={mm?.walkin} dense onPick={data?.drill ? (m, l) => openTag(`mode:walkin:${m}`, 'Walk-in', l) : undefined} />
                   <Box sx={{ mt: 2 }}>
-                    <CustomerPurposeTable title="Purpose and PIC" sub="walk-in customers" rows={data?.customerBranch?.picPurpose.walkin ?? []} period={periodShort} onRow={setPicModal} bare />
+                    <DirectActivity rows={data?.customerBranch?.picPurpose.walkin ?? []} empty={`No walk-in customers ${periodShort}.`} onRow={setPicModal} />
                   </Box>
                 </Card>
               </Box>

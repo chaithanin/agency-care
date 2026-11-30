@@ -15,6 +15,7 @@ import {
   HOLDING_DEAL_SELECT, HOLDING_STAGE_KEYS, HoldingRow, holdingRow, holdingSummary, sortHoldingRows,
 } from '../deals/holding-bucket.rules';
 import { buildDemand } from './demand';
+import { ActivityRow, agentOf, sortActivityRows, visitTimeLabel } from './activity-rows';
 import { openDeals, openStageKeys } from './opportunities';
 import { splitValues } from '../deals/deal-kind';
 import { sumMoney } from '../common/money';
@@ -132,7 +133,7 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true, appointmentId: true, meetingMode: true, location: true, leadId: true },
+      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true, appointmentId: true, meetingMode: true, location: true, leadId: true, agencyStaffId: true },
       take: 5000,
     }).catch(reads.emptyOn('office visits'));
 
@@ -147,6 +148,18 @@ export class Crm360Service {
     ]);
     const uName = new Map(users.map((u) => [u.id, u.name]));
     const aName = new Map(agencies.map((a) => [a.id, a.name]));
+    // The agency's person who came, for the AGENT column of the PIC · PURPOSE rows (owner, 2026-11-30):
+    // the agent picked on the visit, else the contact on the appointment it came from (activity-rows.ts).
+    const staffIds = [...new Set(visits.map((v) => (v.agencyId ? v.agencyStaffId : null)).filter(Boolean))] as string[];
+    const apptIds = [...new Set(visits.map((v) => (v.agencyId && !v.agencyStaffId ? v.appointmentId : null)).filter(Boolean))] as string[];
+    const [staffRows, apptRows] = await Promise.all([
+      staffIds.length ? this.prisma.agencyStaff.findMany({ where: { id: { in: staffIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('the agents met')) : [],
+      apptIds.length ? this.prisma.appointment.findMany({ where: { id: { in: apptIds } }, select: { id: true, contactPerson: true } }).catch(reads.emptyOn('the agents met')) : [],
+    ]);
+    const staffName = new Map(staffRows.map((x) => [x.id, x.name]));
+    const apptContact = new Map(apptRows.map((x) => [x.id, x.contactPerson]));
+    // "14:30" on a one-day report; the day goes in front when the range spans several
+    const multiDay = allTime || fromStr !== toStr;
     const userTeam = new Map(emps.map((e) => [e.userId as string, e.teamId]));
     const teamIds = [...new Set([...userTeam.values()].filter(Boolean))] as string[];
     const teamRows = teamIds.length ? await this.prisma.team.findMany({ where: { id: { in: teamIds } }, select: { id: true, name: true } }) : [];
@@ -469,13 +482,33 @@ export class Crm360Service {
     //    Appt status from the visit-type entry token; brought/not strictly from broughtCustomer (blanks
     //    excluded from the donuts). PIC·purpose lists every agency visit (customer = yes/no/null) so no
     //    handler/purpose is dropped; purposes use the friendly labels (entry tokens excluded).
-    // per-row drill-down: the visits behind each PIC·Purpose row (for the CRM 360 report modal)
-    type PicVisit = { id: string; date: Date; customer: string | null; status: string };
-    type ABRow = { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisit[] };
+    // One row per visit (owner, 2026-11-30: agency, agent and time on every line — see
+    // activity-rows.ts for why an aggregate row could not carry them). Each row is pushed at the
+    // line that counts its visit into the card figure, so a lane's rows are exactly its count.
+    const activityRow = (v: (typeof visits)[number]): ActivityRow => {
+      const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
+      const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
+      const labels = purposeTokens(v.purpose).map(purposeLabel);
+      return {
+        id: v.id,
+        pic: names.length ? names.join(', ') : '—',
+        agency: v.agencyId ? (aName.get(v.agencyId) ?? '—') : ((v.newAgencyName ?? '').trim() || null),
+        agent: agentOf(v, staffName, apptContact),
+        customerName: v.customerName ?? null,
+        time: visitTimeLabel(v.visitAt, multiDay),
+        at: v.visitAt,
+        status: v.status,
+        // the whole purpose-SET (sorted), as before
+        purpose: labels.length ? [...new Set(labels)].sort().join(', ') : '—',
+        count: 1,
+        visits: [{ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status }],
+      };
+    };
+    type ABRow = ActivityRow & { customer: 'yes' | 'no' | null };
     const abAppt = { with: 0, without: 0 };
     // yes/no counted in the donut; blank = "not recorded" (shown as a note, not a slice)
     const abBrought = { with: { yes: 0, no: 0, blank: 0 }, without: { yes: 0, no: 0, blank: 0 } };
-    const abPP: { with: Map<string, ABRow>; without: Map<string, ABRow> } = { with: new Map(), without: new Map() };
+    const abPP: { with: ABRow[]; without: ABRow[] } = { with: [], without: [] };
     // the customer an agency brought: new or existing (only counted where a customer came)
     const abBroughtKind: { with: KindTally; without: KindTally } = { with: emptyKind(), without: emptyKind() };
     for (const v of visits) {
@@ -489,22 +522,10 @@ export class Crm360Service {
       else abBrought[lane].blank++;
       drill.tag(ref(v), TAG.apptLane(lane), TAG.brought(lane, customer ?? 'blank'));
       if (customer === 'yes') drill.tag(ref(v), TAG.broughtKind(lane, kindKeyOf(v.customerKind)));
-      // list every assigned salesperson (multi-assignee), not just the primary
-      const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
-      const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
-      const pic = names.length ? names.join(', ') : '—';
-      const labels = purposeTokens(v.purpose).map(purposeLabel);
-      // one row per visit, keyed by the whole purpose-SET (sorted) so QTYs reconcile with the donut
-      const purposeList = [labels.length ? [...new Set(labels)].sort().join(', ') : '—'];
-      for (const purpose of purposeList) {
-        const key = `${pic}${customer ?? ''}${purpose}`;
-        const row = abPP[lane].get(key) ?? { pic, customer, purpose, count: 0, visits: [] as PicVisit[] };
-        row.count++;
-        row.visits.push({ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status });
-        abPP[lane].set(key, row);
-      }
+      // every assigned salesperson (multi-assignee) is in the PIC cell, not just the primary
+      abPP[lane].push({ ...activityRow(v), customer });
     }
-    const abRows = (m: Map<string, ABRow>) => [...m.values()].sort((a, b) => b.count - a.count);
+    const abRows = (rows: ABRow[]) => sortActivityRows(rows, multiDay);
     const agencyBranch = {
       appt: abAppt,
       brought: abBrought,
@@ -513,26 +534,14 @@ export class Crm360Service {
     };
 
     // ── Customer Branch: PIC·Purpose scoped to walk-in vs online customer visits (labels, all PICs) ──
-    type CPRow = { pic: string; purpose: string; count: number; visits: PicVisit[] };
-    const cpp: Record<DirectLane, Map<string, CPRow>> = { walkin: new Map(), online: new Map(), call: new Map() };
+    //    One row per visit, the agency column empty (a direct customer came without one) and the
+    //    customer's name shown in its place on the page.
+    const cpp: Record<DirectLane, ActivityRow[]> = { walkin: [], online: [], call: [] };
     for (const v of visits) {
       if (v.agencyId) continue; // customer branch = came without an agency
-      const lane = directLaneOf(v);
-      const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
-      const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
-      const pic = names.length ? names.join(', ') : '—';
-      const labels = purposeTokens(v.purpose).map(purposeLabel);
-      // one row per visit, keyed by the whole purpose-SET (sorted) so QTYs reconcile with the donut
-      const purposeList = [labels.length ? [...new Set(labels)].sort().join(', ') : '—'];
-      for (const purpose of purposeList) {
-        const key = `${pic}${purpose}`;
-        const row = cpp[lane].get(key) ?? { pic, purpose, count: 0, visits: [] as PicVisit[] };
-        row.count++;
-        row.visits.push({ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status });
-        cpp[lane].set(key, row);
-      }
+      cpp[directLaneOf(v)].push(activityRow(v));
     }
-    const cpRows = (m: Map<string, CPRow>) => [...m.values()].sort((a, b) => b.count - a.count);
+    const cpRows = (rows: ActivityRow[]) => sortActivityRows(rows, multiDay);
     const customerBranch = { picPurpose: { walkin: cpRows(cpp.walkin), online: cpRows(cpp.online), call: cpRows(cpp.call) } };
 
     // ── Direct Customer lanes (Gallery Appointments) — laid out like the Agency branch:
@@ -566,23 +575,14 @@ export class Crm360Service {
 
     // ── New Agency Branch: PIC · New Agency · Purpose · Qty (pending/completed via visit.status) ──
     //    Prospective agencies visiting for the first time — its own table under "Agency visits by name".
-    type NARow = { pic: string; agency: string; purpose: string; count: number; visits: PicVisit[] };
-    const naMap = new Map<string, NARow>();
+    //    One row per visit, with its time, like the PIC · PURPOSE tables (owner, 2026-11-30).
+    const naRows: (ActivityRow & { agency: string })[] = [];
     for (const v of newAgencyVisits) {
-      const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
-      const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
-      const pic = names.length ? names.join(', ') : '—';
-      const agency = (v.newAgencyName ?? '').trim() || '—';
-      const labels = purposeTokens(v.purpose).map(purposeLabel);
-      const purpose = labels.length ? [...new Set(labels)].sort().join(', ') : '—';
-      const key = `${pic}|${agency}|${purpose}`;
-      const row = naMap.get(key) ?? { pic, agency, purpose, count: 0, visits: [] as PicVisit[] };
-      row.count++;
       drill.tag(ref(v), TAG.newAgency);
-      row.visits.push({ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status });
-      naMap.set(key, row);
+      const row = activityRow(v);
+      naRows.push({ ...row, agency: row.agency ?? '—' });
     }
-    const newAgencyBranch = { picPurpose: [...naMap.values()].sort((a, b) => b.count - a.count) };
+    const newAgencyBranch = { picPurpose: sortActivityRows(naRows, multiDay) };
 
     // ── Online Lead Channels — online CUSTOMER VISITS (not registrations), by the platform captured
     //    on the visit. Same population as the "Online" slice of the Direct Customers donut: office
