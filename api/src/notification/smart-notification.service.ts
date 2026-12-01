@@ -1,4 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditQuietly, readBefore } from '../audit/audit-changes';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { CHANNELS, CHANNEL_SWITCH_KEY, NOTIFICATIONS, SECTIONS } from '../notification-gate/registry';
 import { Cron } from '@nestjs/schedule';
@@ -44,7 +46,16 @@ export class SmartNotificationService {
     private wecom: WeComService,
     private notif: NotificationService,
     private gate: NotificationGate,
+    // Optional so the specs that build this service by hand keep working (History, 2026-12-01).
+    @Optional() private audit?: AuditService,
   ) {}
+
+  /** The switch's name as the Notification Center page shows it, for the History line. */
+  static switchLabel(notifType: string): string {
+    const ch = CHANNELS.find((c) => CHANNEL_SWITCH_KEY[c.key] === notifType);
+    if (ch) return `${ch.label} (all messages)`;
+    return NOTIFICATIONS.find((n) => n.key === notifType)?.label ?? notifType;
+  }
 
   // ============================================================
   // Settings helpers
@@ -54,9 +65,20 @@ export class SmartNotificationService {
     return this.prisma.notificationSetting.findMany({ orderBy: { notifType: 'asc' } });
   }
 
-  async updateSetting(notifType: string, data: { isEnabled?: boolean; channelInApp?: boolean; channelPush?: boolean; channelLine?: boolean; channelEmail?: boolean; channelSms?: boolean; cronTime?: string }) {
+  async updateSetting(notifType: string, data: { isEnabled?: boolean; channelInApp?: boolean; channelPush?: boolean; channelLine?: boolean; channelEmail?: boolean; channelSms?: boolean; cronTime?: string }, actorId?: string) {
+    const before = await readBefore(() => this.prisma.notificationSetting.findUnique({ where: { notifType } }));
     const row = await this.prisma.notificationSetting.update({ where: { notifType }, data });
     this.gate.invalidate(); // the change applies to the very next message, not in 30 seconds
+    // Who switched what on or off, for everyone (owner, 2026-12-01) - before and after.
+    const diff = auditChanges(before as Record<string, unknown> | null, data as Record<string, unknown>, {
+      keys: ['isEnabled', 'channelInApp', 'channelPush', 'channelLine', 'channelEmail', 'channelSms', 'cronTime'],
+    });
+    if (diff.changes.length) {
+      const turned = diff.changes.length === 1 && diff.changes[0] === 'isEnabled' ? (data.isEnabled ? 'turned on' : 'turned off') : null;
+      auditQuietly(() => this.audit?.log(actorId, 'update', 'notification_setting', notifType, {
+        name: SmartNotificationService.switchLabel(notifType), ...diff, ...(turned ? { note: turned } : {}),
+      }));
+    }
     return row;
   }
 
@@ -82,8 +104,8 @@ export class SmartNotificationService {
     return this.prisma.notificationTemplate.findMany({ orderBy: { createdAt: 'desc' } });
   }
 
-  async createTemplate(data: { name: string; event: string; channels?: string[]; subject?: string; body: string; isActive?: boolean }) {
-    return this.prisma.notificationTemplate.create({
+  async createTemplate(data: { name: string; event: string; channels?: string[]; subject?: string; body: string; isActive?: boolean }, actorId?: string) {
+    const tpl = await this.prisma.notificationTemplate.create({
       data: {
         name: data.name,
         event: data.event,
@@ -93,14 +115,25 @@ export class SmartNotificationService {
         isActive: data.isActive ?? true,
       },
     });
+    auditQuietly(() => this.audit?.log(actorId, 'create', 'notification_template', tpl.id, { name: tpl.name, event: tpl.event }));
+    return tpl;
   }
 
-  async updateTemplate(id: string, data: { name?: string; event?: string; channels?: string[]; subject?: string | null; body?: string; isActive?: boolean }) {
-    return this.prisma.notificationTemplate.update({ where: { id }, data });
+  async updateTemplate(id: string, data: { name?: string; event?: string; channels?: string[]; subject?: string | null; body?: string; isActive?: boolean }, actorId?: string) {
+    const before = await readBefore(() => this.prisma.notificationTemplate.findUnique({ where: { id } }));
+    const tpl = await this.prisma.notificationTemplate.update({ where: { id }, data });
+    const diff = auditChanges(before as Record<string, unknown> | null, data as Record<string, unknown>, {
+      keys: ['name', 'event', 'channels', 'subject', 'body', 'isActive'], lengthOnly: ['body'],
+    });
+    if (diff.changes.length) {
+      auditQuietly(() => this.audit?.log(actorId, 'update', 'notification_template', id, { name: tpl.name, ...diff }));
+    }
+    return tpl;
   }
 
-  async deleteTemplate(id: string) {
-    await this.prisma.notificationTemplate.delete({ where: { id } });
+  async deleteTemplate(id: string, actorId?: string) {
+    const gone = await this.prisma.notificationTemplate.delete({ where: { id } });
+    auditQuietly(() => this.audit?.log(actorId, 'delete', 'notification_template', id, { name: gone?.name ?? null, event: gone?.event ?? null }));
     return { ok: true };
   }
 

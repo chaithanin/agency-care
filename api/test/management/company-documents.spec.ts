@@ -196,7 +196,8 @@ describe('the files are the shared attachments', () => {
     const svc = new AttachmentsService(d as never, storage as never, audit as never);
     await expect(svc.add({ userId: 'u-asm', role: 'sales' }, 'company_document', 'd1', file)).resolves.toBeTruthy();
     await expect(svc.remove({ userId: 'u-asm', role: 'sales' }, 'f1')).resolves.toEqual({ ok: true });
-    expect(audit.log).toHaveBeenCalledWith('u-asm', 'delete', 'attachment', 'f1', expect.objectContaining({ entity: 'company_document', entityId: 'd1' }));
+    // Written on the document itself (History, 2026-12-01), so the page and the record show it.
+    expect(audit.log).toHaveBeenCalledWith('u-asm', 'update', 'company_document', 'd1', expect.objectContaining({ fileRemoved: 'a.pdf', attachmentId: 'f1' }));
   });
 
   it('an admin whose switcher sits at sales is still management here (both roles are passed)', async () => {

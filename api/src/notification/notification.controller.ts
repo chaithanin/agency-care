@@ -172,7 +172,7 @@ export class NotificationController {
   @Patch('smart/settings/:notifType')
   updateSetting(@CurrentUser() user: RequestUser, @Param('notifType') notifType: string, @Body() dto: SettingPatchDto) {
     if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator, super admin or manager can switch notifications on or off.');
-    return this.smart.updateSetting(notifType, dto);
+    return this.smart.updateSetting(notifType, dto, user.id);
   }
 
   // ---- Notification Templates ----
@@ -184,7 +184,7 @@ export class NotificationController {
 
   @Roles('admin', 'manager')
   @Post('templates')
-  createTemplate(@Body() dto: TemplateDto) {
+  createTemplate(@Body() dto: TemplateDto, @CurrentUser() user?: RequestUser) {
     return this.smart.createTemplate({
       name: dto.name ?? 'Untitled',
       event: dto.event ?? 'daily_brief',
@@ -192,19 +192,19 @@ export class NotificationController {
       subject: dto.subject,
       body: dto.body ?? '',
       isActive: dto.isActive,
-    });
+    }, user?.id);
   }
 
   @Roles('admin', 'manager')
   @Patch('templates/:id')
-  updateTemplate(@Param('id') id: string, @Body() dto: TemplateDto) {
-    return this.smart.updateTemplate(id, dto);
+  updateTemplate(@Param('id') id: string, @Body() dto: TemplateDto, @CurrentUser() user?: RequestUser) {
+    return this.smart.updateTemplate(id, dto, user?.id);
   }
 
   @Roles('admin', 'manager')
   @Delete('templates/:id')
-  deleteTemplate(@Param('id') id: string) {
-    return this.smart.deleteTemplate(id);
+  deleteTemplate(@Param('id') id: string, @CurrentUser() user?: RequestUser) {
+    return this.smart.deleteTemplate(id, user?.id);
   }
 
   // ---- Smart Notification Center: Logs ----

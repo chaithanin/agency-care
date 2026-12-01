@@ -137,7 +137,7 @@ export class RegulationService {
         changeNote: dto.changeNote ?? null, status: 'draft', authorId: user.id,
       },
     });
-    void this.audit.log(user.id, 'create', 'regulation', regulationId, { after: { version: next } });
+    void this.audit.log(user.id, 'create', 'regulation', regulationId, { title: reg.title, note: `drafted version ${next}`, after: { version: next } });
     return v;
   }
 
@@ -158,7 +158,7 @@ export class RegulationService {
     });
 
     await this.notifyAudience(v.regulation, published, 'new');
-    void this.audit.log(user.id, 'update', 'regulation', v.regulationId, { changes: ['publish'], version: published.version });
+    void this.audit.log(user.id, 'update', 'regulation', v.regulationId, { title: v.regulation.title, note: `published version ${published.version}`, version: published.version });
     this.realtime.emitChange('regulations', { id: v.regulationId });
     return published;
   }
@@ -256,7 +256,7 @@ export class RegulationService {
 
   /** กดรับทราบ — ผูกกับเวอร์ชัน ไม่ใช่เอกสาร */
   async acknowledge(user: RequestUser, versionId: string, meta?: { ip?: string; device?: string }) {
-    const v = await this.prisma.regulationVersion.findUnique({ where: { id: versionId } });
+    const v = await this.prisma.regulationVersion.findUnique({ where: { id: versionId }, include: { regulation: { select: { title: true } } } });
     if (!v) throw new NotFoundException('Version not found');
     if (v.status !== 'published') throw new BadRequestException('This version is not published yet');
     const ack = await this.prisma.regulationAck.upsert({
@@ -264,7 +264,7 @@ export class RegulationService {
       create: { versionId, userId: user.id, ackedAt: new Date(), ipAddress: meta?.ip ?? null, device: meta?.device?.slice(0, 300) ?? null },
       update: { ackedAt: new Date(), ipAddress: meta?.ip ?? null, device: meta?.device?.slice(0, 300) ?? null },
     });
-    void this.audit.log(user.id, 'update', 'regulation', v.regulationId, { changes: ['acknowledge'], version: v.version });
+    void this.audit.log(user.id, 'update', 'regulation', v.regulationId, { title: v.regulation?.title ?? null, note: `acknowledged version ${v.version}`, version: v.version });
     this.realtime.emitChange('regulations', { id: v.regulationId });
     return ack;
   }
@@ -277,7 +277,7 @@ export class RegulationService {
     const reg = await this.prisma.regulation.findUnique({ where: { id } });
     if (!reg) throw new NotFoundException('Document not found');
     await this.prisma.regulation.update({ where: { id }, data: { isActive: false } });
-    void this.audit.log(user.id, 'delete', 'regulation', id, {});
+    void this.audit.log(user.id, 'delete', 'regulation', id, { title: reg.title, category: reg.category, soft: true });
     this.realtime.emitChange('regulations', { id });
     return { ok: true };
   }

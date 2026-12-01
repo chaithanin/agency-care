@@ -15,6 +15,7 @@ import {
 import { carryAfterRedate, overdueTaskWhere, taskDaysOverdue } from './task-overdue.rules';
 import { WorkflowService } from '../workflow/workflow.service';
 import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditQuietly } from '../audit/audit-changes';
 import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
 import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
@@ -387,17 +388,25 @@ export class TaskService {
     if (dto.dueDate !== undefined && dueDateChanged(task.dueDate, updated.dueDate)) {
       await this.notifyDueChange(task, updated, user).catch(() => {});
     }
-    const changes: Record<string, unknown> = {};
-    if (dto.title !== undefined) changes.title = dto.title;
-    if (dto.description !== undefined) changes.description = dto.description;
-    if (dto.dueDate !== undefined) changes.dueDate = new Date(dto.dueDate).toISOString().slice(0, 10);
-    if (dto.priority !== undefined) changes.priority = dto.priority;
-    if (nextStatus) changes.status = nextStatus;
-    if (dto.assignedToId !== undefined && mayReassign) changes.assignedTo = dto.assignedToId;
-    if (dto.tag !== undefined) changes.tag = dto.tag;
-    if (dto.reason !== undefined) changes.reason = dto.reason;
-    if (dto.customerName !== undefined) changes.customerName = dto.customerName;
-    await this.audit.log(user.id, 'update', 'task', id, { changes, before: { title: task.title, ...(nextStatus ? { status: task.status } : {}) } });
+    // The fields that REALLY changed, before and after (owner, 2026-12-01: History - "whom edit
+    // information"). The calendar's quick edit re-sends every field on each save; listing them all
+    // read as "changed everything". Same shape as every other edit: { changes, before, after }.
+    const day = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : null);
+    const diff = auditChanges(
+      { ...task, dueDate: day(task.dueDate), assigneeIds: task.assigneeIds ?? [] },
+      {
+        title: dto.title, description: dto.description, priority: dto.priority, tag: dto.tag,
+        reason: dto.reason, customerName: dto.customerName,
+        dueDate: dto.dueDate !== undefined ? day(dto.dueDate) : undefined,
+        status: nextStatus,
+        assignedToId: mayReassign ? dto.assignedToId : undefined,
+        assigneeIds: mayReassign && dto.assigneeIds !== undefined ? updated.assigneeIds : undefined,
+      },
+      { lengthOnly: ['description'] },
+    );
+    if (diff.changes.length) {
+      auditQuietly(() => this.audit.log(user.id, 'update', 'task', id, { title: updated.title ?? task.title, ...diff }));
+    }
     // Phase 4.2: trigger auto follow-up when customer/holding task completed
     if (nextStatus === 'done' && task.agencyId && ['customer', 'holding', 'agency_brings_client'].includes(task.tag ?? '')) {
       this.autoFollowUpOnCustomerHolding(id, task.agencyId, task.assignedToId).catch(() => {});

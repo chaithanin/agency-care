@@ -41,13 +41,13 @@ export class WorkflowController {
   @Patch('templates/:id')
   updateTemplate(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: any) {
     assertTemplateManager(req.user);
-    return this.svc.updateTemplate(id, dto);
+    return this.svc.updateTemplate(id, dto, req.user.id);
   }
 
   @Delete('templates/:id')
   deleteTemplate(@Req() req: ReqUser, @Param('id') id: string) {
     assertTemplateManager(req.user);
-    return this.svc.deleteTemplate(id);
+    return this.svc.deleteTemplate(id, req.user.id);
   }
 
   // ── Instances ──
@@ -69,8 +69,8 @@ export class WorkflowController {
   /** ยกเลิก workflow ที่สร้างผิด — ลบ instance พร้อมงานที่ยังไม่เสร็จของมัน */
   @Roles('admin', 'manager', 'super_admin', 'closer')
   @Delete('instances/:id')
-  deleteInstance(@Param('id') id: string) {
-    return this.svc.deleteInstance(id);
+  deleteInstance(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.deleteInstance(id, req.user?.id);
   }
 
   /**

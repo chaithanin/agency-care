@@ -48,11 +48,5 @@ export class CallingController {
 
   @Post('suremdm/sync')
   @Roles('admin', 'super_admin', 'manager')
-  async sureSync(@CurrentUser() user?: RequestUser) {
-    const res = await this.svc.syncFromSureMdm();
-    this.svc.audited(user?.id, 'update', undefined, {
-      via: 'suremdm_sync', devices: res.devices, total: res.total, created: res.created, updated: res.updated, skipped: res.skipped,
-    });
-    return res;
-  }
+  sureSync(@CurrentUser() user?: RequestUser) { return this.svc.syncFromSureMdm(user?.id); }
 }

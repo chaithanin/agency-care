@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditQuietly } from '../audit/audit-changes';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { assertCanManageRecords, mayManageRecords } from '../common/mgmt-records-access';
 import type { RequestUser } from '../common/current-user.decorator';
@@ -138,10 +139,11 @@ export class CompanyDocumentsService {
     const row = await this.prisma.companyDocument.update({
       where: { id }, data: { ...data, updatedById: user.id },
     });
-    void this.audit.log(user.id, 'update', 'company_document', id, {
-      before: { title: before.title, category: before.category, description: before.description },
-      after: { title: row.title, category: row.category, description: row.description },
-    });
+    // Only the fields that really changed, before and after; the description is clipped.
+    const diff = auditChanges(before, data, { keys: ['title', 'category', 'description'] });
+    if (diff.changes.length) {
+      auditQuietly(() => this.audit.log(user.id, 'update', 'company_document', id, { title: row.title, ...diff }));
+    }
     return this.get(user, id);
   }
 

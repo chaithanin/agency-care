@@ -20,8 +20,8 @@ export class ModelController {
 
   @Roles('admin', 'closer')
   @Post()
-  create(@Body() dto: CreateModelDto) {
-    return this.service.create(dto);
+  create(@Body() dto: CreateModelDto, @CurrentUser() user?: RequestUser) {
+    return this.service.create(dto, user?.id);
   }
 
   // เซลส์ติดตั้ง/รับคืนได้ตอนเข้าเยี่ยม
@@ -37,13 +37,13 @@ export class ModelController {
 
   @Roles('admin', 'closer')
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateModelDto) {
-    return this.service.update(id, dto);
+  update(@Param('id') id: string, @Body() dto: UpdateModelDto, @CurrentUser() user?: RequestUser) {
+    return this.service.update(id, dto, user?.id);
   }
 
   @Roles('admin', 'closer')
   @Patch(':id/status')
-  setStatus(@Param('id') id: string, @Body() dto: UpdateModelStatusDto) {
-    return this.service.setStatus(id, dto);
+  setStatus(@Param('id') id: string, @Body() dto: UpdateModelStatusDto, @CurrentUser() user?: RequestUser) {
+    return this.service.setStatus(id, dto, user?.id);
   }
 }

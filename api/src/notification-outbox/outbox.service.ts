@@ -1,4 +1,6 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditQuietly, readBefore } from '../audit/audit-changes';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
@@ -18,7 +20,14 @@ export class OutboxService {
     private notif: NotificationService,
     private line: LineService,
     private gate: NotificationGate,
+    // Optional so the specs that build this service by hand keep working (History, 2026-12-01).
+    @Optional() private audit?: AuditService,
   ) {}
+
+  /** The three channel ticks only - never anything else the body carried. */
+  private static ticks(c: Partial<ChannelSet> | null | undefined) {
+    return c ? { system: c.system ?? null, line: c.line ?? null, email: c.email ?? null } : null;
+  }
 
   /**
    * Emit one notification for (event, target user, subject). This is what every
@@ -179,11 +188,16 @@ export class OutboxService {
       throw new ForbiddenException('Notifications are set by the company. Ask an administrator if one should change.');
     }
     if (!EVENT_KEYS.has(eventKey)) return { ok: false };
+    const before = await readBefore(() => this.prisma.notificationUserPref.findUnique({ where: { userId_eventKey: { userId, eventKey } } }));
     await this.prisma.notificationUserPref.upsert({
       where: { userId_eventKey: { userId, eventKey } },
       create: { userId, eventKey, ...channels },
       update: channels,
     });
+    const diff = auditChanges(OutboxService.ticks(before), OutboxService.ticks(channels)!);
+    if (diff.changes.length) {
+      auditQuietly(() => this.audit?.log(userId, 'update', 'notification_user_pref', eventKey, { name: eventKey, ...diff }));
+    }
     return { ok: true };
   }
 
@@ -226,19 +240,32 @@ export class OutboxService {
    * there was no way back. A settings page with no undo is a trap, and the trap is worse here than
    * usual because the row still LOOKS like the default afterwards — the same ticks, now frozen.
    */
-  async clearRoleDefault(role: string, eventKey: string) {
+  async clearRoleDefault(role: string, eventKey: string, actorId?: string) {
     if (!EVENT_KEYS.has(eventKey)) return { ok: false };
-    await this.prisma.notificationRoleDefault.deleteMany({ where: { role, eventKey } });
+    const gone = await this.prisma.notificationRoleDefault.deleteMany({ where: { role, eventKey } });
+    if (gone?.count) {
+      auditQuietly(() => this.audit?.log(actorId, 'delete', 'notification_role_default', `${role}:${eventKey}`, {
+        name: `${eventKey} for ${role}`, role, eventKey, note: 'back to the default',
+      }));
+    }
     return { ok: true };
   }
 
-  async setRoleDefault(role: string, eventKey: string, channels: ChannelSet) {
+  async setRoleDefault(role: string, eventKey: string, channels: ChannelSet, actorId?: string) {
     if (!EVENT_KEYS.has(eventKey)) return { ok: false };
+    const before = await readBefore(() => this.prisma.notificationRoleDefault.findUnique({ where: { role_eventKey: { role, eventKey } } }));
     await this.prisma.notificationRoleDefault.upsert({
       where: { role_eventKey: { role, eventKey } },
       create: { role, eventKey, ...channels },
       update: channels,
     });
+    // What every person in the role receives - who changed it, before and after.
+    const diff = auditChanges(OutboxService.ticks(before), OutboxService.ticks(channels)!);
+    if (diff.changes.length) {
+      auditQuietly(() => this.audit?.log(actorId, before ? 'update' : 'create', 'notification_role_default', `${role}:${eventKey}`, {
+        name: `${eventKey} for ${role}`, role, eventKey, ...diff,
+      }));
+    }
     return { ok: true };
   }
 

@@ -1,5 +1,4 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
-import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { SureMdmClient } from './suremdm.client';
@@ -9,6 +8,16 @@ import { buildAgencyPhoneIndex } from './agency-phone-match.rules';
 import { sharedNumbers } from './shared-numbers.rules';
 import { matchCallToAgency, otherPartyNumber, ourSideNumber } from './agency-phone-match.rules';
 import { foldCallGroups } from './call-stats.rules';
+import { AuditService } from '../audit/audit.service';
+import { recordAudit } from '../audit/audit-record';
+
+/**
+ * Audit entity for the History drawer on /calls (owner, 2026-12-01). A row says a call was logged
+ * (direction, status, length, which lead or agency) - never the phone numbers, the contact's name,
+ * the recording or the AI transcript and summary. The hourly SureMDM sync is a system job and
+ * writes nothing; the "Sync now" button records one summary row for the person who pressed it.
+ */
+export const CALL_HISTORY_ENTITY = 'call_history';
 
 /** The list and statistics filters (all optional). */
 export interface CallQuery {
@@ -25,22 +34,7 @@ export interface CallQuery {
 export class CallingService {
   private readonly logger = new Logger('CallingService');
 
-  constructor(
-    private prisma: PrismaService,
-    private sure: SureMdmClient,
-    // History drawer (owner, 2026-12-01). Optional so the specs that build this with fakes keep working.
-    @Optional() private audit?: AuditService,
-  ) {}
-
-  /**
-   * One History row per staff action on the call log. Never a phone number, a recording URL or a
-   * transcript - the direction, the status, the agency and which fields were filled in. The
-   * scheduled SureMDM sync is a system job and writes none; the manual "Sync now" does.
-   */
-  audited(userId: string | undefined, action: 'create' | 'update', id: string | undefined, meta: Record<string, unknown>) {
-    if (!userId) return;
-    void this.audit?.log(userId, action, 'call_history', id, meta)?.catch(() => {});
-  }
+  constructor(private prisma: PrismaService, private sure: SureMdmClient, @Optional() private readonly audit?: AuditService) {}
 
   private str(v: unknown): string | null { return v == null ? null : String(v).trim() || null; }
 
@@ -103,7 +97,8 @@ export class CallingService {
    *   calls   : GET  /api/calllog/{DeviceID} → { rows: [{ ID, CallType, Name, PhoneNumber, Date, Duration }] }
    * Set SUREMDM_DEVICE_ID to sync a single device; otherwise every enrolled device is swept.
    */
-  async syncFromSureMdm() {
+  /** `userId` is set when a person pressed "Sync now"; the hourly job passes none and is not logged. */
+  async syncFromSureMdm(userId?: string) {
     const only = process.env.SUREMDM_DEVICE_ID;
     const devices = only
       ? [{ id: only, name: process.env.SUREMDM_DEVICE_NAME || only, phone: null as string | null }]
@@ -161,6 +156,12 @@ export class CallingService {
         }
       }
     }
+    if (userId) {
+      recordAudit(this.audit, userId, 'update', CALL_HISTORY_ENTITY, undefined, {
+        via: 'suremdm_sync', note: `synced ${total} calls from ${devices.length} devices`,
+        after: { devices: devices.length, total, created, updated, skipped, linked },
+      });
+    }
     return { devices: devices.length, total, created, updated, skipped, linked, perDevice };
   }
 
@@ -178,7 +179,7 @@ export class CallingService {
     // An agency the caller names is kept as given; otherwise the number decides, by the one rule.
     const agencyId = dto.agencyId
       || matchCallToAgency(await loadAgencyPhoneIndex(this.prisma).catch(() => null), { direction, fromNumber, toNumber });
-    const row = await this.prisma.callHistory.create({
+    const call = await this.prisma.callHistory.create({
       data: {
         leadId: dto.leadId || null, agencyId: agencyId || null, employeeId,
         direction,
@@ -192,10 +193,13 @@ export class CallingService {
         createdById: user.id,
       },
     });
-    this.audited(user?.id, 'create', row?.id, {
-      after: { direction, status: dto.status || 'completed', agencyId: agencyId || null, provider: dto.provider || 'manual' },
+    recordAudit(this.audit, user.id, 'create', CALL_HISTORY_ENTITY, call.id, {
+      after: {
+        direction: call.direction, status: call.status, durationSec: call.durationSec ?? null,
+        leadId: call.leadId ?? null, agencyId: call.agencyId ?? null, provider: call.provider,
+      },
     });
-    return row;
+    return call;
   }
 
   /**
@@ -339,8 +343,7 @@ export class CallingService {
 
   /** Attach AI results (transcript/summary/key points/follow-up/action items) to a call. */
   async saveAi(id: string, dto: any, userId?: string) {
-    const fields = ['transcript', 'summary', 'keyPoints', 'followUp', 'actionItems', 'recordingUrl'].filter((k) => dto?.[k] != null);
-    const row = await this.prisma.callHistory.update({
+    const saved = await this.prisma.callHistory.update({
       where: { id },
       data: {
         transcript: dto.transcript ?? undefined,
@@ -351,7 +354,9 @@ export class CallingService {
         recordingUrl: dto.recordingUrl ?? undefined,
       },
     });
-    this.audited(userId, 'update', id, { changes: fields, note: 'call notes saved' });
-    return row;
+    // Which AI fields were attached - their text is never copied.
+    const changes = ['transcript', 'summary', 'keyPoints', 'followUp', 'actionItems', 'recordingUrl'].filter((k) => dto?.[k] != null);
+    if (userId && changes.length) recordAudit(this.audit, userId, 'update', CALL_HISTORY_ENTITY, id, { changes });
+    return saved;
   }
 }

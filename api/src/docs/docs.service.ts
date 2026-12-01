@@ -1,4 +1,6 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
+import { auditQuietly } from '../audit/audit-changes';
 import { PrismaService } from '../prisma/prisma.service';
 import { randomUUID } from 'crypto';
 import { stripSystemFields } from '../common/sanitize';
@@ -37,7 +39,13 @@ function nextDocNumber(docType: string, month: number, year: number, seq: number
 
 @Injectable()
 export class DocsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    // Optional so the specs that build this service by hand keep working. The document keeps its own
+    // trail (doc_audit_logs, the Audit tab); the shared History gets one line per action as well
+    // (owner, 2026-12-01: History on every page).
+    @Optional() private readonly auditTrail?: AuditService,
+  ) {}
 
   private include() {
     return {
@@ -183,7 +191,8 @@ export class DocsService {
       data: stripSystemFields(dto, ['createdById', 'status', 'docNo']) as never,
       include: this.include(),
     });
-    await this.audit(id, userId, 'edit');
+    const fields = Object.keys(stripSystemFields(dto, ['createdById', 'status', 'docNo']) as Record<string, unknown>);
+    await this.audit(id, userId, 'edit', { changes: fields });
     return updated;
   }
 
@@ -277,19 +286,24 @@ export class DocsService {
     return this.findOne(id, userId, 'admin');
   }
 
-  async addRow(id: string, dto: Record<string, unknown>) {
+  async addRow(id: string, dto: Record<string, unknown>, userId?: string) {
     const count = await this.prisma.docRow.count({ where: { documentId: id } });
-    return this.prisma.docRow.create({
+    const row = await this.prisma.docRow.create({
       data: { ...stripSystemFields(dto, ['documentId', 'sortOrder']), documentId: id, sortOrder: count } as never,
     });
+    if (userId) await this.audit(id, userId, 'row_added', { rowId: (row as { id?: string }).id ?? null }).catch(() => undefined);
+    return row;
   }
 
-  async updateRow(documentId: string, rowId: string, dto: Record<string, unknown>) {
-    return this.prisma.docRow.update({ where: { id: rowId }, data: stripSystemFields(dto, ['documentId']) as never });
+  async updateRow(documentId: string, rowId: string, dto: Record<string, unknown>, userId?: string) {
+    const row = await this.prisma.docRow.update({ where: { id: rowId }, data: stripSystemFields(dto, ['documentId']) as never });
+    if (userId) await this.audit(documentId, userId, 'row_updated', { rowId, changes: Object.keys(stripSystemFields(dto, ['documentId']) as Record<string, unknown>) }).catch(() => undefined);
+    return row;
   }
 
-  async deleteRow(documentId: string, rowId: string) {
+  async deleteRow(documentId: string, rowId: string, userId?: string) {
     await this.prisma.docRow.delete({ where: { id: rowId } });
+    if (userId) await this.audit(documentId, userId, 'row_deleted', { rowId }).catch(() => undefined);
   }
 
   async addSignature(id: string, userId: string, dto: { signerType: string; signatureData: string }) {
@@ -414,5 +428,34 @@ export class DocsService {
 
   private async audit(documentId: string, actorId: string, action: string, detail?: Record<string, unknown>) {
     await this.prisma.docAuditLog.create({ data: { documentId, actorId, action, detail: (detail as never) } });
+    const shared = docHistoryLine(action, detail);
+    auditQuietly(() => this.auditTrail?.log(actorId, shared.action, 'document_record', documentId, shared.meta));
   }
+}
+
+/**
+ * A document's own trail action as one line of the shared History (owner, 2026-12-01). Pure, so it
+ * is tested. Only the small, known fields are carried - never a signature image, never a snapshot.
+ */
+export function docHistoryLine(action: string, detail?: Record<string, unknown>): {
+  action: 'create' | 'update' | 'approve'; meta: Record<string, unknown>;
+} {
+  const d = detail ?? {};
+  const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 200) : v ?? null);
+  if (action === 'create') return { action: 'create', meta: { code: str(d.docNumber), docType: str(d.docType) } };
+  if (action === 'status_change') {
+    if (d.to === 'approved') return { action: 'approve', meta: { changes: ['status'], before: { status: d.from }, after: { status: d.to } } };
+    return { action: 'update', meta: { changes: ['status'], before: { status: d.from ?? null }, after: { status: d.to ?? null }, reason: str(d.note) } };
+  }
+  if (action.endsWith('_sign')) return { action: 'update', meta: { note: `signed as ${action.slice(0, -'_sign'.length)}` } };
+  const notes: Record<string, string> = {
+    edit: 'edited', completed: 'every signature in - completed', revoke_signature: 'revoked a signature',
+    generate_schedule: `generated the visit schedule (${Number(d.count) || 0} rows)`,
+    new_version: `started version ${Number(d.version) || ''}`.trim(),
+    row_added: 'added a row', row_updated: 'edited a row', row_deleted: 'deleted a row',
+  };
+  const meta: Record<string, unknown> = { note: notes[action] ?? action.replace(/_/g, ' ') };
+  if (Array.isArray(d.changes) && d.changes.length) meta.changes = d.changes.map(String).slice(0, 20);
+  if (typeof d.reason === 'string') meta.reason = str(d.reason);
+  return { action: 'update', meta };
 }

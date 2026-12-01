@@ -1,7 +1,16 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
+
+/** History (owner, 2026-12-01): the audit entity a unit request writes; its page is /price-list (Requests tab). */
+export const UNIT_REQUEST_ENTITY = 'unit_request';
+/** Short facts only - never the customer's name, age or nationality. */
+const UNIT_REQUEST_FIELDS = ['requestType', 'project', 'room', 'status'];
+const subject = (r: { requestType?: string | null; project?: string | null; room?: string | null }) =>
+  ({ name: [r.requestType, r.project, r.room].filter(Boolean).join(' ') || null });
 
 interface CreateReqDto {
   requestType?: string; unitId?: string; project?: string; room?: string;
@@ -19,6 +28,7 @@ export class UnitRequestService {
     private prisma: PrismaService,
     private messaging: MessagingService,
     private notif: NotificationService,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   async create(userId: string, dto: CreateReqDto) {
@@ -35,6 +45,9 @@ export class UnitRequestService {
         note: dto.note ?? null,
         status: dto.closerId ? 'closer_review' : 'new',
       },
+    });
+    recordAudit(this.audit, userId, 'create', UNIT_REQUEST_ENTITY, created.id, {
+      after: { ...subject(created), ...auditSnapshot(created, UNIT_REQUEST_FIELDS) },
     });
     if (dto.closerId) await this.notifyCloser(created.id, dto.closerId, created.project, created.room, created.requestType);
     return created;
@@ -83,14 +96,17 @@ export class UnitRequestService {
     }));
   }
 
-  async assignCloser(id: string, closerId: string) {
+  async assignCloser(id: string, closerId: string, userId?: string) {
+    const before = await this.prisma.unitRequest.findUnique({ where: { id } }).catch(() => null);
     const r = await this.prisma.unitRequest.update({ where: { id }, data: { closerId, status: 'closer_review' } });
+    recordAudit(this.audit, userId, 'assign', UNIT_REQUEST_ENTITY, id,
+      auditChanges(before, { closerId, status: 'closer_review' }, ['closerId', 'status'], subject(r)));
     await this.notifyCloser(r.id, closerId, r.project, r.room, r.requestType);
     return r;
   }
 
   // ปรับสถานะ/บันทึกของ Closer + นัดหมาย + follow-up
-  async update(id: string, dto: { status?: string; closerNote?: string; appointmentAt?: string; followUpAt?: string; note?: string }) {
+  async update(id: string, dto: { status?: string; closerNote?: string; appointmentAt?: string; followUpAt?: string; note?: string }, userId?: string) {
     const data: any = {};
     if (dto.status) data.status = dto.status;
     if (dto.closerNote !== undefined) data.closerNote = dto.closerNote;
@@ -98,7 +114,10 @@ export class UnitRequestService {
     if (dto.appointmentAt !== undefined) data.appointmentAt = dto.appointmentAt ? new Date(dto.appointmentAt) : null;
     if (dto.followUpAt !== undefined) data.followUpAt = dto.followUpAt ? new Date(dto.followUpAt) : null;
     if (dto.appointmentAt && !dto.status) data.status = 'appointment_set';
+    const before = await this.prisma.unitRequest.findUnique({ where: { id } }).catch(() => null);
     const r = await this.prisma.unitRequest.update({ where: { id }, data });
+    const meta = auditChanges(before, data, ['status', 'closerNote', 'note', 'appointmentAt', 'followUpAt'], subject(r));
+    if (meta.changes.length) recordAudit(this.audit, userId, 'update', UNIT_REQUEST_ENTITY, id, meta);
     // นัดหมายแล้ว → แจ้ง Sales rep เจ้าของคำขอ
     if (data.status === 'appointment_set' && r.requestedById) {
       await this.notif.createInAppFor('unit_request', r.requestedById, '📅 Appointment set', `${r.project ?? ''} ${r.room ?? ''}`.trim(), 'unit_request', '/price-list?tab=requests').catch(() => {});

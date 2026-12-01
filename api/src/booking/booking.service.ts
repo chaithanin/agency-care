@@ -6,6 +6,15 @@ import {
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
+
+/** History entity for one Price List sheet import (owner, 2026-12-01: History on every page). */
+export const PRICE_LIST_IMPORT_ENTITY = 'price_list_import';
+/** History entity for one room on the Price List. */
+export const UNIT_ENTITY = 'unit';
+/** The unit fields a hand edit can change - what a History row compares. */
+const UNIT_FIELDS = ['building', 'floor', 'roomType', 'status', 'size', 'view', 'furniture', 'note', 'promoNote', 'priceTC', 'priceFQ', 'priceTQ', 'isPromo'];
+const unitLabel = (u: { project?: string | null; room?: string | null }) => ({ name: [u.project, u.room].filter(Boolean).join(' ') || 'unit' });
 import { stripSystemFields } from '../common/sanitize';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { StorageService, UploadFile } from '../storage/storage.service';
@@ -66,8 +75,12 @@ export class BookingService {
     return created;
   }
 
-  async setPriceListFileActive(id: string, isActive: boolean) {
-    return this.prisma.priceListFile.update({ where: { id }, data: { isActive } });
+  async setPriceListFileActive(id: string, isActive: boolean, userId?: string) {
+    const before = await this.prisma.priceListFile.findUnique({ where: { id }, select: { isActive: true } }).catch(() => null);
+    const row = await this.prisma.priceListFile.update({ where: { id }, data: { isActive } });
+    const diff = auditChanges(before, row as unknown as Record<string, unknown>, ['isActive'], { name: row.fileName });
+    if (diff.changes.length) recordAudit(this.audit, userId, 'update', 'price_list_file', id, diff);
+    return row;
   }
 
   async deletePriceListFile(id: string, userId?: string) {
@@ -436,8 +449,12 @@ export class BookingService {
   }
 
   // ตั้ง/ยกเลิก promo (hot deal) ให้ยูนิต
-  async setUnitPromo(id: string, isPromo: boolean, promoNote?: string) {
-    return this.prisma.unit.update({ where: { id }, data: { isPromo, promoNote: promoNote ?? null } });
+  async setUnitPromo(id: string, isPromo: boolean, promoNote?: string, userId?: string) {
+    const before = await this.prisma.unit.findUnique({ where: { id }, select: { isPromo: true, promoNote: true } }).catch(() => null);
+    const row = await this.prisma.unit.update({ where: { id }, data: { isPromo, promoNote: promoNote ?? null } });
+    const diff = auditChanges(before, row as unknown as Record<string, unknown>, ['isPromo', 'promoNote'], unitLabel(row));
+    if (diff.changes.length) recordAudit(this.audit, userId, 'update', UNIT_ENTITY, id, diff);
+    return row;
   }
 
   // #3 — แก้ไขข้อมูลยูนิต (Price List management). ราคาที่เปลี่ยนบันทึกลง version history
@@ -467,10 +484,13 @@ export class BookingService {
     if (released) data.bookingId = null;
     const priceChanged = ('priceTC' in data && data.priceTC !== cur.priceTC) || ('priceFQ' in data && data.priceFQ !== cur.priceFQ) || ('priceTQ' in data && data.priceTQ !== cur.priceTQ);
     const updated = await this.prisma.unit.update({ where: { id }, data });
-    if (released) {
-      // The only way a sold room goes back on the market, so it is the one unit edit on record.
-      await this.audit.log(changedBy, 'update', 'unit', id, {
-        released: true, fromStatus: cur.status, fromBookingId: cur.bookingId,
+    // One History row per edit, with the fields that changed (owner, 2026-12-01). A release - the
+    // only way a sold room goes back on the market - says so in the same row.
+    const diff = auditChanges(cur as unknown as Record<string, unknown>, updated as unknown as Record<string, unknown>, UNIT_FIELDS, unitLabel(cur));
+    if (released || diff.changes.length) {
+      recordAudit(this.audit, changedBy, 'update', UNIT_ENTITY, id, {
+        ...diff,
+        ...(released ? { released: true, fromStatus: cur.status, fromBookingId: cur.bookingId } : {}),
       });
     }
     if (priceChanged) {
@@ -479,9 +499,13 @@ export class BookingService {
     return updated;
   }
 
-  async deleteUnit(id: string) {
+  async deleteUnit(id: string, userId?: string) {
     await this.prisma.unitPriceHistory.deleteMany({ where: { unitId: id } }).catch(() => {});
-    return this.prisma.unit.delete({ where: { id } });
+    const row = await this.prisma.unit.delete({ where: { id } });
+    recordAudit(this.audit, userId, 'delete', UNIT_ENTITY, id, {
+      before: { ...unitLabel(row), ...auditSnapshot(row as unknown as Record<string, unknown>, ['status', 'priceTC']) },
+    });
+    return row;
   }
 
   async unitPriceHistory(id: string) {
@@ -539,6 +563,13 @@ export class BookingService {
         }).catch(() => {});
         created++;
       }
+    }
+    // one History row for the whole sheet, not one per room
+    if (rows.length) {
+      recordAudit(this.audit, changedBy, 'create', PRICE_LIST_IMPORT_ENTITY, undefined, {
+        via: 'sheet_import', created, updated, priceChanges, statusKept, total: rows.length,
+        note: `${created} created, ${updated} updated, ${priceChanges} price changes`,
+      });
     }
     return { created, updated, priceChanges, statusKept };
   }

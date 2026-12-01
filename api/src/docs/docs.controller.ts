@@ -70,18 +70,18 @@ export class DocsController {
   }
 
   @Post(':id/rows')
-  addRow(@Param('id') id: string, @Body() dto: Record<string, unknown>) {
-    return this.svc.addRow(id, dto);
+  addRow(@Req() req: { user: { id: string } }, @Param('id') id: string, @Body() dto: Record<string, unknown>) {
+    return this.svc.addRow(id, dto, req.user?.id);
   }
 
   @Patch(':id/rows/:rowId')
-  updateRow(@Param('id') id: string, @Param('rowId') rowId: string, @Body() dto: Record<string, unknown>) {
-    return this.svc.updateRow(id, rowId, dto);
+  updateRow(@Req() req: { user: { id: string } }, @Param('id') id: string, @Param('rowId') rowId: string, @Body() dto: Record<string, unknown>) {
+    return this.svc.updateRow(id, rowId, dto, req.user?.id);
   }
 
   @Delete(':id/rows/:rowId')
-  deleteRow(@Param('id') id: string, @Param('rowId') rowId: string) {
-    return this.svc.deleteRow(id, rowId);
+  deleteRow(@Req() req: { user: { id: string } }, @Param('id') id: string, @Param('rowId') rowId: string) {
+    return this.svc.deleteRow(id, rowId, req.user?.id);
   }
 
   @Post(':id/sign')

@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { auditQuietly } from '../audit/audit-changes';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
 import { MessagingService } from '../notification/messaging.service';
@@ -300,6 +301,7 @@ export class HelpRequestService {
     if (!(OPEN_REQUEST as readonly string[]).includes(req.status)) throw new BadRequestException('This request is already closed');
     const task = await this.taskLink.createForRequest(req, await this.resolveRecipients(req), user);
     if (!task) throw new BadRequestException('Nobody this request went to can hold a task, and you have no employee record either');
+    auditQuietly(() => this.audit.log(user.id, 'update', 'help_request', id, { title: req.subject, note: 'opened a Management task', taskId: task.id }));
     this.realtime.emitChange('help_requests', { id });
     return { id: task.id, title: task.title, status: task.status };
   }
@@ -328,7 +330,7 @@ export class HelpRequestService {
       where: { id }, data: { status: 'accepted', acceptedById: user.id, acceptedAt: new Date() },
     });
     await this.addEvent(id, user.id, 'accepted', `${user.name} accepted the request`);
-    void this.audit.log(user.id, 'update', 'help_request', id, { changes: ['status'], status: 'accepted' });
+    void this.audit.log(user.id, 'update', 'help_request', id, { title: req.subject, changes: ['status'], before: { status: req.status }, after: { status: 'accepted' }, status: 'accepted' });
     await this.syncTask(updated, user);
     await this.notifyRequester(updated, '✅ Help Request Accepted', `${user.name} accepted your request: ${req.subject}`);
     this.realtime.emitChange('help_requests', { id });
@@ -344,7 +346,7 @@ export class HelpRequestService {
       where: { id }, data: { status: 'rejected', rejectReason: reason.trim() },
     });
     await this.addEvent(id, user.id, 'rejected', `${user.name} rejected: ${reason.trim()}`);
-    void this.audit.log(user.id, 'update', 'help_request', id, { changes: ['status'], status: 'rejected', reason });
+    void this.audit.log(user.id, 'update', 'help_request', id, { title: req.subject, changes: ['status'], before: { status: req.status }, after: { status: 'rejected' }, status: 'rejected', reason });
     await this.syncTask(updated, user);
     await this.notifyRequester(updated, '❌ Help Request Rejected', `${user.name} rejected your request: ${reason.trim()}`);
     this.realtime.emitChange('help_requests', { id });
@@ -363,7 +365,7 @@ export class HelpRequestService {
       data: { status, ...(status === 'completed' ? { completedAt: new Date() } : {}) },
     });
     await this.addEvent(id, user.id, status === 'completed' ? 'completed' : 'status', `${user.name} → ${status}`);
-    void this.audit.log(user.id, 'update', 'help_request', id, { changes: ['status'], status });
+    void this.audit.log(user.id, 'update', 'help_request', id, { title: req.subject, changes: ['status'], before: { status: req.status }, after: { status }, status });
     await this.syncTask(updated, user);
     if (req.requesterId !== user.id) {
       await this.notifyRequester(updated, status === 'completed' ? '🎉 Help Request Completed' : `🔄 Status: ${status}`, `${req.subject} → ${status}`);
@@ -403,6 +405,7 @@ export class HelpRequestService {
     await this.addEvent(id, user.id, 'outcome', `${user.name} recorded the outcome: ${label}`);
     // both values, so an audit line about a finding can be checked rather than taken on trust
     void this.audit.log(user.id, 'update', 'help_request', id, {
+      title: req.subject,
       changes: ['outcome'],
       before: { outcome: req.outcome ?? null },
       after: { outcome: dto.outcome, outcomeNote: updated.outcomeNote },
@@ -420,6 +423,8 @@ export class HelpRequestService {
     if (!req) throw new NotFoundException('Request not found');
     if (!this.isHandler(user) && req.requesterId !== user.id) throw new ForbiddenException('You do not have permission');
     await this.addEvent(id, user.id, 'comment', message.trim());
+    // That a comment was written, by whom - never its words (they may name a customer).
+    auditQuietly(() => this.audit.log(user.id, 'update', 'help_request', id, { title: req.subject, note: 'commented' }));
     // notify the other side
     const targets = req.requesterId === user.id
       ? (req.acceptedById ? [req.acceptedById] : await this.resolveRecipients(req))

@@ -53,7 +53,8 @@ describe('the role list cannot drift from the database', () => {
 
 describe('a default can be taken back off', () => {
   it('the service removes the override instead of only ever upserting one', () => {
-    expect(SERVICE).toMatch(/async clearRoleDefault\(role: string, eventKey: string\)/);
+    // (2026-12-01: an optional acting user follows, for the History line)
+    expect(SERVICE).toMatch(/async clearRoleDefault\(role: string, eventKey: string[,)]/);
     expect(SERVICE).toMatch(/notificationRoleDefault\.deleteMany\(\{ where: \{ role, eventKey \} \}\)/);
   });
 

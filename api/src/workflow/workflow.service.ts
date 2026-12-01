@@ -1,4 +1,6 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditQuietly, readBefore } from '../audit/audit-changes';
 import { TASK_TEXT } from '../task/task-texts';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
@@ -56,6 +58,9 @@ export class WorkflowService {
     private push: PushService,
     private gate: NotificationGate,
     private line: LineService,
+    // Optional so the specs that build this service by hand keep working. History (2026-12-01):
+    // templates and started/cancelled workflows are written to the shared audit log.
+    @Optional() private audit?: AuditService,
   ) {}
 
   // ── Templates ────────────────────────────────────────────────────────
@@ -66,8 +71,8 @@ export class WorkflowService {
     });
   }
 
-  createTemplate(userId: string, dto: { name: string; description?: string; category?: string; steps: WorkflowStep[] }) {
-    return this.prisma.workflowTemplate.create({
+  async createTemplate(userId: string, dto: { name: string; description?: string; category?: string; steps: WorkflowStep[] }, via?: string) {
+    const tpl = await this.prisma.workflowTemplate.create({
       data: {
         name: dto.name,
         description: dto.description,
@@ -76,17 +81,42 @@ export class WorkflowService {
         createdById: userId,
       },
     });
+    auditQuietly(() => this.audit?.log(userId, 'create', 'workflow_template', tpl.id, {
+      name: tpl.name, category: tpl.category ?? null, steps: (dto.steps ?? []).length, ...(via ? { via } : {}),
+    }));
+    return tpl;
   }
 
-  updateTemplate(id: string, dto: Partial<{ name: string; description: string; category: string; steps: WorkflowStep[]; isActive: boolean }>) {
-    return this.prisma.workflowTemplate.update({
+  async updateTemplate(id: string, dto: Partial<{ name: string; description: string; category: string; steps: WorkflowStep[]; isActive: boolean }>, actorId?: string) {
+    const before = await readBefore(() => this.prisma.workflowTemplate.findUnique({ where: { id } }));
+    const updated = await this.prisma.workflowTemplate.update({
       where: { id },
       data: { ...stripSystemFields(dto, ['createdById']), steps: dto.steps ? (dto.steps.map(cleanStepOwner) as any) : undefined },
     });
+    // Steps are recorded by count and by their titles' total - the history says "the steps changed",
+    // it is not a copy of the template.
+    const stepCount = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+    const diff = auditChanges(
+      { ...(before ?? {}), steps: before ? `${stepCount(before.steps)} steps` : null },
+      { name: dto.name, description: dto.description, category: dto.category, isActive: dto.isActive,
+        steps: dto.steps ? `${dto.steps.length} steps` : undefined },
+    );
+    // A re-saved template whose steps were edited but kept their number still changed.
+    if (dto.steps && before && !diff.changes.includes('steps') && JSON.stringify(before.steps) !== JSON.stringify(updated.steps)) {
+      diff.changes.push('steps');
+      diff.before.steps = `${stepCount(before.steps)} steps`;
+      diff.after.steps = `${dto.steps.length} steps (edited)`;
+    }
+    if (diff.changes.length) {
+      auditQuietly(() => this.audit?.log(actorId, 'update', 'workflow_template', id, { name: updated.name, ...diff }));
+    }
+    return updated;
   }
 
-  deleteTemplate(id: string) {
-    return this.prisma.workflowTemplate.update({ where: { id }, data: { isActive: false } });
+  async deleteTemplate(id: string, actorId?: string) {
+    const row = await this.prisma.workflowTemplate.update({ where: { id }, data: { isActive: false } });
+    auditQuietly(() => this.audit?.log(actorId, 'delete', 'workflow_template', id, { name: row.name, soft: true }));
+    return row;
   }
 
   /**
@@ -111,14 +141,14 @@ export class WorkflowService {
       description: dto.description,
       category: dto.category || fromSubject,
       steps,
-    });
+    }, 'saved from a running workflow');
   }
 
   /**
    * ยกเลิก workflow ทั้งอัน — ลบเฉพาะงานที่ยังไม่เสร็จ
    * งานที่ทำเสร็จไปแล้วเก็บไว้ (ตัดสายจาก workflow เฉย ๆ) เพราะเป็นประวัติการทำงานจริง ไม่ควรลบทิ้ง
    */
-  async deleteInstance(id: string) {
+  async deleteInstance(id: string, actorId?: string) {
     const inst = await this.prisma.workflowInstance.findUnique({ where: { id } });
     if (!inst) throw new NotFoundException('Workflow not found');
     const removed = await this.prisma.task.deleteMany({
@@ -129,6 +159,9 @@ export class WorkflowService {
       data: { workflowInstanceId: null, workflowStep: null },
     });
     await this.prisma.workflowInstance.delete({ where: { id } });
+    auditQuietly(() => this.audit?.log(actorId, 'delete', 'workflow_instance', id, {
+      name: inst.name, removedTasks: removed.count, keptCompletedTasks: kept.count,
+    }));
     this.logger.log(
       `Workflow ${id} deleted — removed ${removed.count} unfinished task(s), kept ${kept.count} completed`,
     );
@@ -255,6 +288,10 @@ export class WorkflowService {
       createdById: userId,
       instanceName: name,
     });
+    auditQuietly(() => this.audit?.log(userId, 'create', 'workflow_instance', inst.id, {
+      name, steps: steps.length, templateId: dto.templateId ?? null, entityType: dto.entityType ?? null, entityId: dto.entityId ?? null,
+      assigneeIds: tagged,
+    }));
     await this.notifyTagged(tagged, name, userId);
     await this.notifyAgency(agencyId, name, primary);
 

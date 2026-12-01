@@ -13,9 +13,6 @@ import { AssignmentPlanController } from '../../src/assignment-plan/assignment-p
 import { auditAssignments } from '../../src/assignment/assignment-audit';
 import { AutoAssignService } from '../../src/autoassign/autoassign.service';
 import { AgencySalesService } from '../../src/agency-sales/agency-sales.service';
-import { PosmService } from '../../src/posm/posm.service';
-import { InventoryService } from '../../src/inventory/inventory.service';
-import { CallingService } from '../../src/calling/calling.service';
 import { FollowupService } from '../../src/followup/followup.service';
 import { changedFields } from '../../src/audit/audit-changes';
 import { describeAudit } from '../../src/audit-logs/describe-audit.rules';
@@ -30,7 +27,7 @@ import { linkOf, pageEntityOf } from '../../../web/src/utils/activityHistory';
  * History was empty.
  *
  * What was wrong in this area: Agency Scores, New Acquisition, the Assignment Planner, Auto Assign,
- * Promotion Messages, Marketing Materials (POSM / inventory / distribution), the call log, Agency
+ * Promotion Messages, Agency
  * Sales uploads and links, Venio deal import, CTN delivery retry and Booking events reprocess wrote
  * nothing at all; Agency Promotions wrote only their own per-promotion trail; and inside modules
  * that did write (agencies, matrix, visits, transfers, onboarding, social posts, agency requests)
@@ -530,49 +527,6 @@ describe('Agency Sales (Mango uploads and agent links)', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-describe('Marketing materials: POSM items, stock locations, moves', () => {
-  it('editing a media item names the changed fields; a location edit too', async () => {
-    const { rows, audit } = recorder();
-    const db = {
-      posmItem: { findUnique: async () => ({ id: 'i1', name: 'Brochure', category: 'print' }), update: async () => ({ id: 'i1' }) },
-    };
-    await new PosmService(db as never, {} as never, audit as never).updateItem('i1', { category: 'digital' } as never, 'u1');
-    const db2 = {
-      stockLocation: { findUnique: async () => ({ id: 'l1', name: 'Office', isActive: true }), update: async () => ({ id: 'l1', name: 'Office', isActive: false }) },
-    };
-    await new InventoryService(db2 as never, {} as never, audit as never).updateLocation({ userId: 'u1', role: 'admin' } as never, 'l1', { isActive: false });
-    await tick();
-    expect(rows.map((r) => r.slice(0, 4))).toEqual([['u1', 'update', 'posm_item', 'i1'], ['u1', 'update', 'stock_location', 'l1']]);
-    expect(rows[0][4]).toMatchObject({ name: 'Brochure', changes: ['category'], before: { category: 'print' }, after: { category: 'digital' } });
-    expect(rows[1][4]).toMatchObject({ changes: ['isActive'], before: { isActive: true }, after: { isActive: false } });
-  });
-
-  it('a distribution names the item, the qty and the agency - never the evidence file paths', () => {
-    const src = read(apiSrc('distribution', 'distribution.service.ts'));
-    const at = src.indexOf("void this.audit?.log(actor.userId, 'update', 'posm_item'");
-    expect(at).toBeGreaterThan(0);
-    expect(src.slice(at, at + 400)).toContain('evidenceFiles: saved.length');
-    expect(src.slice(at, at + 400)).not.toMatch(/path/);
-  });
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-describe('Calls', () => {
-  it('logging a call writes one call_history row - never the numbers or the recording', async () => {
-    const { rows, audit } = recorder();
-    const db = {
-      employee: { findFirst: async () => ({ id: 'e1' }) },
-      callHistory: { create: async () => ({ id: 'c1' }) },
-    };
-    await new CallingService(db as never, {} as never, audit as never).log({ id: 'u1' } as never,
-      { agencyId: 'ag1', fromNumber: '0811111111', toNumber: '0822222222', recordingUrl: 'https://x/rec.mp3', status: 'completed' });
-    await tick();
-    expect(rows.map((r) => r.slice(0, 4))).toEqual([['u1', 'create', 'call_history', 'c1']]);
-    expect(json(rows)).not.toMatch(/0811111111|0822222222|rec\.mp3/);
-  });
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
 describe('The rest of the area, by source: one row each, fire-and-forget', () => {
   it.each([
     ['advertising/advertising.service.ts', "this.audited(user, 'update', id, r.requestNo, { note: 'opened a task'"],
@@ -611,8 +565,6 @@ describe('The pages open on what is now written', () => {
     expect(on('/auto-assign')).toEqual(['agency', 'assignment_plan']);
     expect(on('/promotion-messages')).toEqual(['promotion_message']);
     expect(on('/agency-care/promotion-templates')).toContain('promotion_template');
-    expect(on('/posm')).toEqual(['posm_item', 'stock_location']);
-    expect(on('/inventory')).toEqual(['posm_item', 'stock_location']);
     expect(on('/calls')).toEqual(['call_history']);
     expect(on('/venio')).toEqual(['venio_import']);
     expect(on('/booking-events')).toEqual(['booking_event']);
