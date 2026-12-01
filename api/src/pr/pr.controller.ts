@@ -13,10 +13,12 @@ export class PrController {
   }
 
   // The Approver picker - any signed-in user (a salesperson writes PRs too). Before ':id'.
+  // Only people who may approve this requester's PR (owner, 2026-12-01): the caller's for a new PR,
+  // the raiser's with ?prId= (the edit form).
   @Get('approver-options')
   @Roles()
-  approverOptions() {
-    return this.service.approverOptions();
+  approverOptions(@CurrentUser() user: RequestUser, @Query('prId') prId?: string) {
+    return this.service.approverOptions(user.id, prId || null);
   }
 
   @Post()
@@ -54,7 +56,8 @@ export class PrController {
 
   @Get(':id')
   findOne(@CurrentUser() user: RequestUser, @Param('id') id: string) {
-    return this.service.findOne(id, user.id, user.activeRole ?? user.role);
+    // every role held, so the page is told what this viewer may decide (PrService.findOne)
+    return this.service.findOne(id, user.id, user.activeRole ?? user.role, user);
   }
 
   @Patch(':id')

@@ -32,13 +32,13 @@
  *   cancelled              rejected    through PrService.changeStatus, by an approver only (a reason is required)
  *   anything else          (nothing)
  *
- * Who may decide from the task: whoever may decide on the PR page (canApprovePr - manager,
- * super_admin, admin or closer by any role held) and only while the PR waits for approval - EXCEPT
- * the person who raised it: marking your own task done must never approve your own purchase.
+ * Who may decide from the task: whoever may decide on the PR page (prDecisionRefusal - an approver
+ * role, and since 2026-12-01 the shared rank rule: never your own PR, a closer only for people below
+ * a closer, a manager's PR by another manager) and only while the PR waits for approval.
  *
  * PR Tracking has no tag / CC field, so nobody else is added to the task.
  */
-import { canApprovePr } from './pr-workflow';
+import { type PrPerson, prDecisionRefusal } from './pr-workflow';
 
 /** The `sourceType` the task carries. */
 export const PR_TASK_SOURCE = 'purchase_request';
@@ -102,17 +102,20 @@ export function prDecisionForTaskStatus(taskStatus: string): 'approved' | 'rejec
 }
 
 /**
- * May this person approve / reject the PR from its task? The PR page's own rule (canApprovePr), while
- * the PR waits for approval - and never the person who raised it.
+ * May this person approve / reject the PR from its task? The PR page's own rule (prDecisionRefusal),
+ * while the PR waits for approval - and never the person who raised it. `requester` is the PR's
+ * creator with their roles (User.role / activeRole / additionalRoles) - required, so no caller can
+ * forget it and let a closer decide a manager's PR.
  */
 export function canDecidePrFromTask(
   actor: { id: string; role?: string | null; activeRole?: string | null; additionalRoles?: readonly string[] | null } | null | undefined,
   pr: { status: string; createdById: string },
+  requester: PrPerson,
 ): boolean {
   if (!actor?.id) return false;
   if (!awaitsDecision(pr.status)) return false;
   if (actor.id === pr.createdById) return false;
-  return canApprovePr(actor);
+  return prDecisionRefusal(actor, { ...requester, id: pr.createdById }, 'approved') === null;
 }
 
 /** The PR's status in the words the task page uses for a record (pending / approved / rejected ...). */
