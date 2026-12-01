@@ -21,8 +21,8 @@ export class ManagementController {
   team() { return this.svc.team(); }
 
   @Get('tasks')
-  list(@CurrentUser() user: RequestUser, @Query('filter') filter?: string, @Query('search') search?: string) {
-    return this.svc.list(user, filter ?? 'all', search ?? '');
+  list(@CurrentUser() user: RequestUser, @Query('filter') filter?: string, @Query('search') search?: string, @Query('employeeId') employeeId?: string) {
+    return this.svc.list(user, filter ?? 'all', search ?? '', employeeId ?? '');
   }
 
   @Get('my-tasks')

@@ -252,16 +252,25 @@ export class ManagementService {
   }
 
   // ── 3. Task list ─────────────────────────────────────────────────────────
-  async list(user: RequestUser, filter = 'all', search = '') {
+  async list(user: RequestUser, filter = 'all', search = '', employeeId = '') {
     const today = this.today();
     // Option A — the Management task list is scoped to manager-assigned tasks (see MGMT_TAGS).
     const where: any = { ...MGMT_TAG_FILTER };
+    const and: any[] = [];
     if (!this.isManager(user)) {
       const empId = await this.myEmployeeId(user);
-      where.AND = [empId ? onTask(empId) : { assignedToId: '__none__' }];
+      and.push(empId ? onTask(empId) : { assignedToId: '__none__' });
     }
+    // One person's tasks - a number on a Team card opens them (owner, 2026-12-01). An EMPLOYEE id,
+    // matched as lead OR one of the people on it, the same way team() counts them. Narrows only:
+    // somebody who is not a manager still sees no more than their own tasks.
+    if (employeeId.trim()) and.push(onTask(employeeId.trim()));
+    if (and.length) where.AND = and;
+    // today / overdue / waiting / open are the four numbers on a Team card, counted the same way
     if (filter === 'today') { where.status = { in: OPEN }; where.dueDate = today; }
     else if (filter === 'overdue') { where.status = { in: OPEN }; where.dueDate = { lt: today }; }
+    else if (filter === 'waiting') where.status = 'waiting';
+    else if (filter === 'open') where.status = { in: OPEN };
     else if (filter === 'awaiting') where.status = 'submitted';
     else if (filter === 'done') where.status = 'done';
     else where.status = { notIn: ['cancelled'] };

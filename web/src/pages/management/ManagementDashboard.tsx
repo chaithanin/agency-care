@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import MgmtNav from './MgmtNav';
 import AssignTaskWizard from './AssignTaskWizard';
-import { BIG, WORKLOAD, shownStatus } from './mgmt';
+import { BIG, WORKLOAD, shownStatus, tasksOf } from './mgmt';
 import { formatDate } from '../../utils/format';
 import LoadError from '../../components/LoadError';
 
@@ -113,7 +113,9 @@ export default function ManagementDashboard() {
                   {d.team.map((m) => {
                     const w = WORKLOAD[m.workload] ?? WORKLOAD.normal;
                     return (
-                      <Box key={m.employeeId} sx={{ p: 2 }}>
+                      <Box key={m.employeeId} role="button" tabIndex={0} onClick={() => nav(tasksOf(m, 'open'))}
+                        onKeyDown={(e) => { if (e.key === 'Enter') nav(tasksOf(m, 'open')); }}
+                        sx={{ p: 2, cursor: 'pointer', borderRadius: 1.5, '&:hover': { bgcolor: 'action.hover' } }}>
                         <Typography sx={{ fontSize: BIG.body, fontWeight: 800 }}>{m.name}</Typography>
                         <Typography sx={{ fontSize: 16 }}>
                           {m.active} task(s) in hand{m.overdue > 0 ? ` · ${m.overdue} overdue` : ' · nothing overdue'}

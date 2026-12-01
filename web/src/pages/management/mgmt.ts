@@ -113,3 +113,11 @@ export function dayText(day?: string | null): string {
 
 /** Today in Bangkok as "YYYY-MM-DD", the default date for a new meeting. */
 export const bangkokToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
+
+/**
+ * One person's tasks on the All tasks list. By employee id - the lead OR one of the people on a task,
+ * as the card counts them; a search by name found only the tasks they lead.
+ */
+export function tasksOf(m: { employeeId: string; name: string }, filter: string) {
+  return `/management/tasks?${new URLSearchParams({ filter, employee: m.employeeId, who: m.name })}`;
+}
