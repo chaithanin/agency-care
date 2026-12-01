@@ -71,8 +71,8 @@ export class SchedulingController {
   // ย้ายแผนที่ค้างมาลงวันที่ที่เลือก (reschedule)
   @Roles('admin', 'closer')
   @Post('plan/move')
-  movePlan(@Body() body: { planId: string; date: string }) {
-    return this.service.movePlan(body.planId, body.date);
+  movePlan(@Body() body: { planId: string; date: string }, @CurrentUser('id') userId?: string) {
+    return this.service.movePlan(body.planId, body.date, userId);
   }
 
   // Sale Plan → Excel ตามรูปแบบไฟล์ต้นฉบับ (1 sheet/เซล + ตารางปฏิทินระบายสี)

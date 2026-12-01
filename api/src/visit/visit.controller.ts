@@ -6,6 +6,7 @@ import {
   Get,
   Headers,
   Ip,
+  Optional,
   Param,
   Patch,
   Post,
@@ -41,6 +42,7 @@ import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { TaskService } from '../task/task.service';
 import { LineService } from '../notification/line.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 
 /**
  * Visits are internal. 39 of the 44 routes below carry no `@Roles`, and `RolesGuard` returns true
@@ -61,6 +63,8 @@ export class VisitController {
     private prisma: PrismaService,
     private workflowSvc: VisitWorkflowService,
     private complianceReminder: ComplianceReminderService,
+    // History drawer (owner, 2026-12-01): the two admin maintenance routes below write here.
+    @Optional() private audit?: AuditService,
   ) {}
 
   // ---- Plans ----
@@ -84,7 +88,7 @@ export class VisitController {
   // (ไม่แตะ Agency, Customer/Lead, Booking, Deposit). ต้องส่ง ?confirm=RESET_ALL กันยิงพลาด
   @Roles('admin', 'manager', 'super_admin')
   @Post('plans/reset-all')
-  async resetAllPlans(@Query('confirm') confirm?: string, @Query('scope') scope?: string) {
+  async resetAllPlans(@Query('confirm') confirm?: string, @Query('scope') scope?: string, @CurrentUser() user?: RequestUser) {
     if (confirm !== 'RESET_ALL') {
       throw new BadRequestException('Send ?confirm=RESET_ALL to confirm deleting all VisitPlans + site visits');
     }
@@ -101,6 +105,8 @@ export class VisitController {
     }
 
     result.deletedPlans = (await this.prisma.visitPlan.deleteMany({})).count;
+    // The most destructive action in the module: who did it and what it removed, as counts.
+    if (user?.id) void this.audit?.log(user.id, 'delete', 'visit_plan', undefined, { via: 'reset_all', ...result })?.catch(() => {});
     return result;
   }
 
@@ -258,8 +264,14 @@ export class VisitController {
    */
   @Post('workflow-settle-stuck')
   @Roles('admin', 'manager')
-  settleStuck() {
-    return this.workflowSvc.settleStuck();
+  async settleStuck(@CurrentUser() user?: RequestUser) {
+    const res = await this.workflowSvc.settleStuck();
+    if (user?.id) {
+      void this.audit?.log(user.id, 'update', 'visit_plan', undefined, {
+        via: 'settle_stuck', changes: ['status'], scanned: res.scanned, settled: res.settled,
+      })?.catch(() => {});
+    }
+    return res;
   }
 
   @Patch('plans/:id/workflow/checklist')

@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { Prisma } from '@prisma/client';
 import { markFirstContact } from '../online-sale/first-contact';
 import { PrismaService } from '../prisma/prisma.service';
@@ -64,7 +65,18 @@ export class AgencyMatrixService {
     private storage: StorageService,
     private realtime: RealtimeGateway,
     private visibility: WorkVisibilityService,
+    // History drawer (owner, 2026-12-01). Optional so the specs that build this with fakes keep working.
+    @Optional() private audit?: AuditService,
   ) {}
+
+  /**
+   * One History row for a person's own change to the Matrix, against the agency (the Matrix's
+   * rows are agency x day x activity; the agency page reads `agency_matrix` by agency id). The
+   * appointment sync above already writes its own rows. Fire-and-forget; no photo URL, no GPS.
+   */
+  private audited(userId: string, action: 'update', agencyId: string, meta: Record<string, unknown>) {
+    void this.audit?.log(userId, action, 'agency_matrix', agencyId, { via: 'matrix', ...meta })?.catch(() => {});
+  }
 
   /** คืน N วันปฏิทินต่อเนื่องเริ่มจาก start — แสดงทุกวัน รวมเสาร์-อาทิตย์ + วันหยุด */
   private async workingDays(start: Date, count: number): Promise<string[]> {
@@ -576,6 +588,11 @@ export class AgencyMatrixService {
       },
       update: data,
     });
+    // One upsert both creates and edits a cell; the row says which cell and what it now holds.
+    this.audited(user.id, 'update', body.agencyId, {
+      note: `${ymd(date)} ${body.activityType}: ${String(data.status)}`, date: ymd(date), activityType: body.activityType, status: data.status,
+      ...(body.reason ? { reason: body.reason } : {}),
+    });
     // เชื่อมข้อมูล: มาร์ค plan/visit/call → sync เป็น VisitPlan (source เดียวกับ Sale Plan/Calendar/Overview)
     // #routine-visit-redesign — body.purpose arrives comma-joined (Matrix's own multi-select
     // chips join into one string, see AgencyMatrixPage.tsx); split it back into VisitPlan.purpose
@@ -850,20 +867,24 @@ export class AgencyMatrixService {
   async removeMark(user: RequestUser, id: string) {
     // มาร์คที่ synth มาจาก Appointment (id ขึ้นต้น ap:) → ยกเลิกนัด
     if (id.startsWith('ap:')) {
-      await this.prisma.appointment.update({ where: { id: id.slice(3) }, data: { status: 'cancelled' } }).catch(() => {});
+      const appt = await this.prisma.appointment.update({ where: { id: id.slice(3) }, data: { status: 'cancelled' } }).catch(() => null);
+      if (appt) {
+        void this.audit?.log(user.id, 'update', 'appointment', appt.id, { via: 'matrix', changes: ['status'], after: { status: 'cancelled' } })?.catch(() => {});
+      }
       this.realtime.emitChange('matrix');
       return { ok: true };
     }
     // มาร์คที่ synth มาจาก VisitPlan (id ขึ้นต้น vp:) → ยกเลิก VisitPlan นั้น
     if (id.startsWith('vp:')) {
       const vpId = id.slice(3);
-      const vp = await this.prisma.visitPlan.findUnique({ where: { id: vpId }, select: { id: true, employeeId: true } });
+      const vp = await this.prisma.visitPlan.findUnique({ where: { id: vpId }, select: { id: true, employeeId: true, status: true } });
       if (!vp) throw new NotFoundException('Item not found');
       if (!this.isManager(user)) {
         const myEmp = await this.myEmployeeId(user);
         if (vp.employeeId !== myEmp) throw new BadRequestException('You do not have permission to delete this item');
       }
       await this.prisma.visitPlan.update({ where: { id: vpId }, data: { status: 'cancelled' } });
+      void this.audit?.log(user.id, 'update', 'visit_plan', vpId, { via: 'matrix', changes: ['status'], before: { status: vp.status ?? null }, after: { status: 'cancelled' } })?.catch(() => {});
       this.realtime.emitChange('matrix');
       return { ok: true };
     }
@@ -890,6 +911,7 @@ export class AgencyMatrixService {
       }
     }
     await this.prisma.agencyActivityMark.delete({ where: { id } });
+    this.audited(user.id, 'update', mark.agencyId, { note: `removed ${ymd(mark.date)} ${mark.activityType}`, date: ymd(mark.date), activityType: mark.activityType, status: mark.status });
     this.realtime.emitChange('matrix');
     return { ok: true };
   }
@@ -899,7 +921,7 @@ export class AgencyMatrixService {
     if (id.startsWith('vp:') || id.startsWith('ap:')) {
       throw new BadRequestException('This item is not saved as a mark yet — save it first before tagging');
     }
-    const mark = await this.prisma.agencyActivityMark.findUnique({ where: { id }, select: { id: true, employeeId: true } });
+    const mark = await this.prisma.agencyActivityMark.findUnique({ where: { id }, select: { id: true, employeeId: true, agencyId: true, tags: true, date: true, activityType: true } });
     if (!mark) throw new NotFoundException('Item not found');
     if (!this.isManager(user)) {
       const myEmp = await this.myEmployeeId(user);
@@ -907,6 +929,10 @@ export class AgencyMatrixService {
     }
     const saved = await this.prisma.agencyActivityMark.update({
       where: { id }, data: { tags: parseTags(tags) ?? [] },
+    });
+    this.audited(user.id, 'update', mark.agencyId, {
+      date: mark.date ? ymd(mark.date) : null, activityType: mark.activityType,
+      changes: ['tags'], before: { tags: (mark.tags ?? []).join(', ') || null }, after: { tags: (saved.tags ?? []).join(', ') || null },
     });
     this.realtime.emitChange('matrix');
     return saved;
@@ -951,6 +977,9 @@ export class AgencyMatrixService {
       },
       update: { status: 'planned', substituteForId: body.fromAgencyId },
     });
+    const reason = body.reason || 'Could not book an appointment';
+    this.audited(user.id, 'update', body.fromAgencyId, { date: body.date, activityType: 'plan', status: 'cancelled', reason, note: `${body.date} plan cancelled, replaced by a substitute agency` });
+    this.audited(user.id, 'update', body.toAgencyId, { date: body.date, activityType: 'plan', status: 'planned', note: `${body.date} plan added as a substitute` });
 
     return { cancelled, substitute };
   }
@@ -986,6 +1015,10 @@ export class AgencyMatrixService {
       where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date: dNew, activityType: 'plan' } },
       create: { agencyId: body.agencyId, employeeId, date: dNew, activityType: 'plan', status: 'planned', reason: `Moved from ${body.date}`, createdById: user.id },
       update: { status: 'planned' },
+    });
+    this.audited(user.id, 'update', body.agencyId, {
+      activityType: 'plan', changes: ['date'], before: { date: body.date }, after: { date: body.toDate },
+      ...(body.reason ? { reason: body.reason } : {}),
     });
     return { cancelled, moved };
   }

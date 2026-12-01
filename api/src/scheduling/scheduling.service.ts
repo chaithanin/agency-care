@@ -1,4 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { SELLING_POSITIONS } from '../common/positions';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
@@ -48,6 +49,9 @@ export class SchedulingService {
     private prisma: PrismaService,
     private config: ConfigService,
     private visibility: WorkVisibilityService,
+    // History drawer (owner, 2026-12-01): moving a plan here is the one visit-plan write of this
+    // module. Optional so the specs that build this with fakes keep working.
+    @Optional() private audit?: AuditService,
   ) {}
 
   /**
@@ -840,7 +844,7 @@ export class SchedulingService {
   }
 
   // ย้ายแผนที่ค้างมาลงวันที่ที่เลือก (คงร้านเดิม) — set planDate + status pending
-  async movePlan(planId: string, date: string) {
+  async movePlan(planId: string, date: string, userId?: string) {
     if (!planId || !date) throw new BadRequestException('planId and date are required');
     // The note and the stored day have to be the same day. `new Date('2026-02-30T00:00:00.000Z')` is
     // 2 March, so a plan moved to "30 February" landed in March while the note it wrote said
@@ -850,10 +854,18 @@ export class SchedulingService {
     if (!plan) throw new NotFoundException('Plan not found');
     const stamp = `[Moved to ${date}]`;
     const note = plan.note ? `${plan.note}\n${stamp}` : stamp;
-    return this.prisma.visitPlan.update({
+    const moved = await this.prisma.visitPlan.update({
       where: { id: planId },
       data: { planDate, status: 'pending', note },
     });
+    if (userId) {
+      void this.audit?.log(userId, 'update', 'visit_plan', planId, {
+        changes: ['planDate', 'status'], via: 'reschedule',
+        before: { planDate: plan.planDate ? new Date(plan.planDate).toISOString().slice(0, 10) : null, status: plan.status },
+        after: { planDate: date, status: 'pending' },
+      })?.catch(() => {});
+    }
+    return moved;
   }
 
   // จับกิจกรรม → ประเภทในตารางสี P/C/V/U/B (ตามความหมาย legend ของไฟล์ต้นฉบับ)

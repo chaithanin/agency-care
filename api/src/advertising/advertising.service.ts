@@ -292,6 +292,8 @@ export class AdvertisingService implements OnModuleInit {
     if (!stepOf(AD_TASK_SOURCE, r.stage)) throw new BadRequestException(`This request is ${STAGE_LABEL[r.stage] ?? r.stage}; it is not waiting on anybody`);
     const task = await this.link.onSubmitted(AD_TASK_SOURCE, this.taskRow(r), user);
     if (!task) throw new BadRequestException('No manager has a staff record, so nobody can hold a task for this request');
+    // History (owner, 2026-12-01): opening the request's task by hand is a staff action too.
+    this.audited(user, 'update', id, r.requestNo, { note: 'opened a task', taskId: task.id });
     return { id: task.id, title: task.title, status: task.status };
   }
 

@@ -69,7 +69,7 @@ export class SocialController {
   }
 
   @Post('accounts/:id/test')
-  test(@Param('id') id: string) { return this.accounts.testConnection(id); }
+  test(@Param('id') id: string, @CurrentUser() user: RequestUser) { return this.accounts.testConnection(id, user?.id); }
 
   @Delete('accounts/:id')
   disconnect(@Param('id') id: string, @CurrentUser() user: RequestUser) { return this.accounts.disconnect(id, user.id); }

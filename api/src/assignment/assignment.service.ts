@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { isAssignerPosition } from '../common/positions';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { AuditService } from '../audit/audit.service';
+import { auditAssignments } from './assignment-audit';
 
 @Injectable()
 export class AssignmentService {
@@ -61,9 +62,18 @@ export class AssignmentService {
     });
   }
 
-  async setCapacity(employeeId: string, capacity: number) {
+  async setCapacity(employeeId: string, capacity: number, userId?: string) {
     if (capacity == null || capacity < 0) throw new NotFoundException('Invalid capacity');
-    return this.prisma.employee.update({ where: { id: employeeId }, data: { capacity } });
+    const before = userId ? await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { capacity: true, name: true } }).catch(() => null) : null;
+    const row = await this.prisma.employee.update({ where: { id: employeeId }, data: { capacity } });
+    // History (owner, 2026-12-01): a seller's agency capacity is set on the Assignments page.
+    if (userId) {
+      void this.audit.log(userId, 'update', 'employee', employeeId, {
+        name: row?.name ?? before?.name ?? null, via: 'assignment_capacity',
+        changes: ['capacity'], before: { capacity: before?.capacity ?? null }, after: { capacity },
+      })?.catch(() => {});
+    }
+    return row;
   }
 
   // มอบหมาย agency ให้ employee (upsert: ถ้าเคยมีแล้ว set active)
@@ -94,6 +104,11 @@ export class AssignmentService {
     // their seller" is about. `assign` below has always told the onboarding; this did not, so an
     // uploaded agency kept an onboarding with nobody on it and no tasks.
     await this.onboarding.onSellersAssigned(assignedIds, userId);
+    // One 'assign' row per agency, the same shape `assign` writes: the agency's assignment history
+    // (history() below) and its History drawer read these, so an uploaded mapping must not be the
+    // one way to give an agency a seller that leaves no trace (owner, 2026-12-01).
+    void auditAssignments(this.prisma, this.audit, userId, 'assign',
+      items.filter((it) => it.agencyId && it.employeeId && assignedIds.includes(it.agencyId)), 'bulk_assign').catch(() => 0);
     return { assigned, ownersSet };
   }
 

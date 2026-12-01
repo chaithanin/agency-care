@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { SkipThrottle } from '@nestjs/throttler';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { Public, Roles } from '../../auth/guards';
+import { CurrentUser, RequestUser } from '../../common/current-user.decorator';
 import { BookingWebhookService, type BookingEventPayload } from './booking-webhook.service';
 import { BookingQuotationsService } from './booking-quotations.service';
 import { bangkokToday, businessInstants, dayRangeFilter } from '../../common/day-range';
@@ -132,7 +133,7 @@ export class BookingWebhookController {
   @Roles('admin', 'manager')
   @Post('reprocess-unmatched')
   @HttpCode(200)
-  reprocessUnmatched(@Body() body: { ids?: string[] }) {
-    return this.service.reprocessUnmatched(Array.isArray(body?.ids) ? body.ids : undefined);
+  reprocessUnmatched(@Body() body: { ids?: string[] }, @CurrentUser() user?: RequestUser) {
+    return this.service.reprocessUnmatched(Array.isArray(body?.ids) ? body.ids : undefined, user?.id);
   }
 }

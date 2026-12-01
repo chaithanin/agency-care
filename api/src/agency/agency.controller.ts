@@ -21,10 +21,10 @@ export class AgencyController {
   // อัพโหลดเอกสารสัญญาของ agency → เก็บใน private bucket (คืน object path ไม่ใช่ public URL)
   @Post(':id/agreement-file')
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
-  async uploadAgreementFile(@Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
+  async uploadAgreementFile(@CurrentUser() user: RequestUser, @Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
     if (!file) throw new BadRequestException('Please attach a file');
     const { path } = await this.storage.savePrivate(file, 'agreements');
-    return this.service.addAgreementFile(id, { name: file.originalname, path, type: file.mimetype, size: file.size });
+    return this.service.addAgreementFile(id, { name: file.originalname, path, type: file.mimetype, size: file.size }, user?.id);
   }
 
   // ดาวน์โหลดเอกสารสัญญา — proxy ผ่าน backend (auth-gated, ไม่เปิด public)
@@ -41,8 +41,8 @@ export class AgencyController {
   }
 
   @Delete(':id/agreement-file')
-  removeAgreementFile(@Param('id') id: string, @Body() body: { path: string }) {
-    return this.service.removeAgreementFile(id, body.path);
+  removeAgreementFile(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { path: string }) {
+    return this.service.removeAgreementFile(id, body.path, user?.id);
   }
 
   /**
@@ -73,10 +73,10 @@ export class AgencyController {
   // Original message attachment (register contact) — 1 ไฟล์/agency
   @Post(':id/original-message-file')
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
-  async uploadOriginalMessageFile(@Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
+  async uploadOriginalMessageFile(@CurrentUser() user: RequestUser, @Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
     if (!file) throw new BadRequestException('Please attach a file');
     const { path } = await this.storage.savePrivate(file, 'original-messages');
-    return this.service.setOriginalMessageFile(id, { path, name: file.originalname });
+    return this.service.setOriginalMessageFile(id, { path, name: file.originalname }, user?.id);
   }
 
   @Get(':id/original-message-file/download')
@@ -111,8 +111,8 @@ export class AgencyController {
 
   @Roles('admin', 'closer')
   @Patch(':id/focus')
-  toggleFocus(@Param('id') id: string, @Body('isFocus') isFocus: boolean) {
-    return this.service.setFocus(id, isFocus);
+  toggleFocus(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body('isFocus') isFocus: boolean) {
+    return this.service.setFocus(id, isFocus, user?.id);
   }
 
   // Phase 7: สรุป pipeline (ต้องอยู่ก่อน :id)
@@ -280,27 +280,27 @@ export class AgencyController {
 
   @Roles('admin', 'closer')
   @Post(':id/staff')
-  addStaff(@Param('id') id: string, @Body() body: any) {
-    return this.service.addStaff(id, body);
+  addStaff(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: any) {
+    return this.service.addStaff(id, body, user?.id);
   }
 
   @Roles('admin', 'closer')
   @Patch('staff/:staffId')
-  updateStaff(@Param('staffId') staffId: string, @Body() body: any) {
-    return this.service.updateStaff(staffId, body);
+  updateStaff(@CurrentUser() user: RequestUser, @Param('staffId') staffId: string, @Body() body: any) {
+    return this.service.updateStaff(staffId, body, user?.id);
   }
 
   @Roles('admin', 'closer')
   @Delete('staff/:staffId')
-  removeStaff(@Param('staffId') staffId: string) {
-    return this.service.removeStaff(staffId);
+  removeStaff(@CurrentUser() user: RequestUser, @Param('staffId') staffId: string) {
+    return this.service.removeStaff(staffId, user?.id);
   }
 
   // เติมพิกัดอัตโนมัติเป็นชุด (ทีละ limit ร้าน)
   @Roles('admin', 'closer')
   @Post('geocode')
-  geocode(@Query('limit') limit?: string) {
-    return this.service.geocodeMissing(limit ? Number(limit) : 50);
+  geocode(@CurrentUser() user: RequestUser, @Query('limit') limit?: string) {
+    return this.service.geocodeMissing(limit ? Number(limit) : 50, user?.id);
   }
 
   // ดึงพิกัดจากลิงก์ Google Maps (รองรับลิงก์ย่อ maps.app.goo.gl ที่ต้อง follow redirect)
@@ -311,15 +311,15 @@ export class AgencyController {
 
   @Roles('admin', 'closer')
   @Post('bulk-import')
-  bulkImport(@Body() body: { rows: any[] }) {
-    return this.service.bulkImport(body.rows ?? []);
+  bulkImport(@CurrentUser() user: RequestUser, @Body() body: { rows: any[] }) {
+    return this.service.bulkImport(body.rows ?? [], user?.id);
   }
 
   // Venio master import — name-based (safe: fill empty only + create new)
   @Post('import-master')
   @Roles('admin', 'manager', 'super_admin')
-  importMaster(@Body() body: { rows: any[] }) {
-    return this.service.importMaster(body.rows ?? []);
+  importMaster(@CurrentUser() user: RequestUser, @Body() body: { rows: any[] }) {
+    return this.service.importMaster(body.rows ?? [], user?.id);
   }
 
   @Roles('admin', 'closer')
@@ -330,8 +330,8 @@ export class AgencyController {
 
   @Roles('manager', 'super_admin', 'admin')
   @Delete(':id')
-  removeAgency(@Param('id') id: string) {
-    return this.service.remove(id);
+  removeAgency(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.remove(id, user?.id);
   }
 
   // Sales แก้ได้เฉพาะ agency ที่ตัวเองดูแล — ตรวจระดับ record ใน service
@@ -360,8 +360,8 @@ export class AgencyController {
 
   @Roles('admin', 'closer', 'super_admin')
   @Delete(':id/commissions/:cid')
-  deleteCommission(@Param('id') id: string, @Param('cid') cid: string) {
-    return this.service.deleteCommission(id, cid);
+  deleteCommission(@CurrentUser() user: RequestUser, @Param('id') id: string, @Param('cid') cid: string) {
+    return this.service.deleteCommission(id, cid, user?.id);
   }
 
   // ─── Approval Workflow ─────────────────────────────────────────────────────
@@ -387,21 +387,21 @@ export class AgencyController {
 
   @Patch(':id/toggle-automation')
   @Roles('admin', 'closer')
-  toggleAutomation(@Param('id') id: string) {
-    return this.service.toggleAutomation(id);
+  toggleAutomation(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.toggleAutomation(id, user?.id);
   }
 
   // สร้างโค้ดผูก LINE ให้ agency (agency ส่งโค้ดนี้ให้ bot เพื่อรับ price list/promo)
   @Post(':id/line-bind-code')
   @Roles('admin', 'closer', 'super_admin', 'manager', 'sales')
-  lineBindCode(@Param('id') id: string) {
-    return this.service.generateLineBindCode(id);
+  lineBindCode(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.generateLineBindCode(id, user?.id);
   }
 
   // ยกเลิกการผูก LINE ของ agency
   @Delete(':id/line')
   @Roles('admin', 'closer', 'super_admin', 'manager')
-  unlinkLine(@Param('id') id: string) {
-    return this.service.unlinkLine(id);
+  unlinkLine(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.unlinkLine(id, user?.id);
   }
 }

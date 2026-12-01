@@ -49,8 +49,8 @@ export class AgencySalesController {
   }
 
   @Delete('imports/:id')
-  removeImport(@Param('id') id: string) {
-    return this.service.removeImport(id);
+  removeImport(@Param('id') id: string, @CurrentUser() user?: RequestUser) {
+    return this.service.removeImport(id, user?.id);
   }
 
   /** One register agency's Mango sales, for its own page. */
@@ -72,8 +72,8 @@ export class AgencySalesController {
   }
 
   @Delete('links')
-  removeLink(@Query('agent') agent?: string) {
-    return this.service.removeLink(agent ?? '');
+  removeLink(@Query('agent') agent?: string, @CurrentUser() user?: RequestUser) {
+    return this.service.removeLink(agent ?? '', user?.id);
   }
 
   /** What the register update would change. Writes nothing. */

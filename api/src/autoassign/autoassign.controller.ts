@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 import { AutoAssignService, ApplyAssignmentDto } from './autoassign.service';
 import { Roles } from '../auth/guards';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 @Roles('admin', 'closer')
 @Controller('auto-assign')
@@ -13,13 +14,13 @@ export class AutoAssignController {
   }
 
   @Post('apply')
-  apply(@Body() dto: ApplyAssignmentDto) {
-    return this.service.apply(dto);
+  apply(@CurrentUser() user: RequestUser, @Body() dto: ApplyAssignmentDto) {
+    return this.service.apply(dto, user?.id);
   }
 
   @Post('set-exact')
-  setExact(@Body() dto: { employeeId: string; agencyIds: string[] }) {
-    return this.service.setExact(dto.employeeId, dto.agencyIds ?? []);
+  setExact(@CurrentUser() user: RequestUser, @Body() dto: { employeeId: string; agencyIds: string[] }) {
+    return this.service.setExact(dto.employeeId, dto.agencyIds ?? [], user?.id);
   }
 
   @Get('history')
@@ -29,8 +30,8 @@ export class AutoAssignController {
 
   @Roles('admin', 'manager')
   @Post('yearly-plans')
-  generateYearlyPlans(@Body() body: { year?: number }) {
+  generateYearlyPlans(@CurrentUser() user: RequestUser, @Body() body: { year?: number }) {
     const year = body.year ?? new Date().getUTCFullYear() + 1;
-    return this.service.generateYearlyPlans(year);
+    return this.service.generateYearlyPlans(year, user?.id);
   }
 }

@@ -105,6 +105,18 @@ export class SocialPostService {
       const accounts = await this.resolveAccounts(input.targets);
       await this.writeTargets(id, input.targets, accounts);
     }
+    // History (owner, 2026-12-01): which parts were edited. The caption and media are the post
+    // itself - named, not copied.
+    {
+      const changes = [
+        ...(input.body != null ? ['body'] : []), ...(input.media ? ['media'] : []), ...(input.context ? ['context'] : []),
+        ...(input.scheduledAt !== undefined ? ['scheduledAt'] : []), ...(input.timezone ? ['timezone'] : []),
+        ...(input.targets ? ['targets'] : []),
+      ];
+      this.audit.log(userId, 'update', 'social_post', id, {
+        changes, ...(input.scheduledAt !== undefined ? { after: { scheduledAt: input.scheduledAt ?? null } } : {}),
+      }).catch?.(() => {});
+    }
     this.realtime.emitChange('social', { id });
     return this.get(id);
   }

@@ -1,6 +1,7 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { AgencyPromotionStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import {
   ADMIN_ROLES, APPROVER_ROLES, DEFAULT_BRANDING, DocumentBranding,
   STANDARD_PROMOTION_TERMS, offerDisplayText,
@@ -29,7 +30,29 @@ const dayOnly = (d: Date | string) => {
 
 @Injectable()
 export class AgencyPromotionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    // History drawer (owner, 2026-12-01). Optional so the specs that build this with one fake keep working.
+    @Optional() private readonly audit?: AuditService,
+  ) {}
+
+  /**
+   * The shared History row for a staff action on a promotion, next to the promotion's own trail
+   * (`agency_promotion_audit_logs`, which stays the per-field record on the promotion's page).
+   * One row per action, fire-and-forget. Long texts (terms, offers) are named as changed, never
+   * copied; contact details and signatures are never in it.
+   */
+  private audited(
+    actor: Actor, action: 'create' | 'update' | 'delete' | 'approve', id: string | undefined,
+    meta: Record<string, unknown>,
+  ) {
+    void this.audit?.log(actor.id, action, 'agency_promotion', id, meta)?.catch(() => {});
+  }
+
+  /** Master templates (promotion and terms) - their own record type on the same page. */
+  private auditedTemplate(actor: Actor, action: 'create' | 'update' | 'delete', id: string | undefined, meta: Record<string, unknown>) {
+    void this.audit?.log(actor.id, action, 'promotion_template', id, meta)?.catch(() => {});
+  }
 
   // ── สิทธิ์ ────────────────────────────────────────────────────────────
   private isApprover = (role: string) => APPROVER_ROLES.includes(role);
@@ -457,6 +480,9 @@ export class AgencyPromotionService {
       if (dto.submitForApproval) await this.log(promo.id, actor, 'submitted', [{}], tx);
       return promo;
     });
+    this.audited(actor, 'create', created.id, {
+      after: { title: created.title, promotionNumber, agencyId: dto.agencyId, status: created.status },
+    });
 
     return this.findOne(created.id);
   }
@@ -620,6 +646,10 @@ export class AgencyPromotionService {
       });
     }
 
+    // One row for the whole issue - who, what and to how many; each promotion keeps its own trail.
+    this.audited(actor, 'create', undefined, {
+      via: 'bulk_issue', title: dto.title.trim(), audience: plan.kind, requested: plan.count, created: created.length,
+    });
     return {
       audience: plan.kind,
       requested: plan.count,
@@ -735,6 +765,15 @@ export class AgencyPromotionService {
         await this.log(id, actor, 'submitted', [{}], tx);
       }
     });
+    const LONG = ['terms', 'offers', 'projects'];
+    const short = changes.filter((c) => !LONG.includes(c.fieldName));
+    this.audited(actor, 'update', id, {
+      title: dto.title?.trim() || existing.title, promotionNumber: existing.promotionNumber,
+      changes: changes.map((c) => c.fieldName),
+      before: Object.fromEntries(short.map((c) => [c.fieldName, c.oldValue])),
+      after: Object.fromEntries(short.map((c) => [c.fieldName, c.newValue])),
+      ...(dto.submitForApproval && existing.status === 'draft' ? { note: 'submitted for approval' } : {}),
+    });
 
     return this.findOne(id);
   }
@@ -747,6 +786,10 @@ export class AgencyPromotionService {
     this.assertEditable(promo, actor);
     await this.prisma.agencyPromotion.update({ where: { id }, data: { status: 'pending_approval' } });
     await this.log(id, actor, 'submitted');
+    this.audited(actor, 'update', id, {
+      title: promo.title, promotionNumber: promo.promotionNumber,
+      changes: ['status'], before: { status: promo.status }, after: { status: 'pending_approval' },
+    });
     return this.findOne(id);
   }
 
@@ -769,6 +812,11 @@ export class AgencyPromotionService {
       },
     });
     await this.log(id, actor, 'approved', [{ oldValue: promo.status, newValue: status }]);
+    this.audited(actor, 'approve', id, {
+      title: promo.title, promotionNumber: promo.promotionNumber,
+      changes: ['status'], before: { status: promo.status }, after: { status },
+      ...(dto.note ? { note: dto.note } : {}),
+    });
     return this.findOne(id);
   }
 
@@ -783,6 +831,10 @@ export class AgencyPromotionService {
       data: { status: status as Prisma.AgencyPromotionUpdateInput['status'], publishedAt: new Date() },
     });
     await this.log(id, actor, 'published', [{ newValue: status }]);
+    this.audited(actor, 'update', id, {
+      title: promo.title, promotionNumber: promo.promotionNumber, note: 'published',
+      changes: ['status'], before: { status: promo.status }, after: { status },
+    });
     return this.findOne(id);
   }
 
@@ -796,6 +848,11 @@ export class AgencyPromotionService {
       data: { status: 'cancelled', cancelledAt: new Date(), cancelReason: dto.reason ?? null },
     });
     await this.log(id, actor, 'cancelled', [{ oldValue: promo.status, newValue: 'cancelled' }]);
+    this.audited(actor, 'update', id, {
+      title: promo.title, promotionNumber: promo.promotionNumber,
+      changes: ['status'], before: { status: promo.status }, after: { status: 'cancelled' },
+      ...(dto.reason ? { reason: dto.reason } : {}),
+    });
     return this.findOne(id);
   }
 
@@ -831,6 +888,8 @@ export class AgencyPromotionService {
       actor,
     );
     await this.log(copy.id, actor, 'duplicated', [{ oldValue: src.promotionNumber, newValue: copy.promotionNumber }]);
+    // create() above already wrote the History row for the copy; this one says where it came from.
+    this.audited(actor, 'update', copy.id, { title: src.title, promotionNumber: copy.promotionNumber, note: `copied from ${src.promotionNumber}` });
     return copy;
   }
 
@@ -852,7 +911,7 @@ export class AgencyPromotionService {
 
   async createTemplate(dto: TemplateDto, actor: Actor) {
     this.assertCanManageMasters(actor);
-    return this.prisma.promotionTemplate.create({
+    const row = await this.prisma.promotionTemplate.create({
       data: {
         name: dto.name.trim(),
         title: dto.title.trim(),
@@ -865,11 +924,14 @@ export class AgencyPromotionService {
         createdById: actor.id,
       },
     });
+    this.auditedTemplate(actor, 'create', row?.id, { after: { name: dto.name.trim(), title: dto.title.trim() } });
+    return row;
   }
 
   async updateTemplate(id: string, dto: TemplateDto, actor: Actor) {
     this.assertCanManageMasters(actor);
-    return this.prisma.promotionTemplate.update({
+    const before = await this.prisma.promotionTemplate.findUnique({ where: { id } }).catch(() => null);
+    const row = await this.prisma.promotionTemplate.update({
       where: { id },
       data: {
         name: dto.name.trim(),
@@ -882,11 +944,23 @@ export class AgencyPromotionService {
         isActive: dto.isActive ?? true,
       },
     });
+    const b = (before ?? {}) as Record<string, unknown>;
+    const fields = ['name', 'title', 'subtitle', 'promotionType', 'isActive'] as const;
+    const changed = fields.filter((f) => String(b[f] ?? '') !== String((row as Record<string, unknown>)?.[f] ?? ''));
+    if (String(b.terms ?? '') !== String(dto.terms ?? '')) (changed as string[]).push('terms');
+    if (JSON.stringify(b.offers ?? null) !== JSON.stringify(dto.offers ?? null)) (changed as string[]).push('offers');
+    this.auditedTemplate(actor, 'update', id, {
+      name: dto.name.trim(), changes: changed,
+      before: Object.fromEntries(changed.filter((f) => (fields as readonly string[]).includes(f)).map((f) => [f, b[f] ?? null])),
+      after: Object.fromEntries(changed.filter((f) => (fields as readonly string[]).includes(f)).map((f) => [f, (row as Record<string, unknown>)?.[f] ?? null])),
+    });
+    return row;
   }
 
   async deleteTemplate(id: string, actor: Actor) {
     this.assertCanManageMasters(actor);
-    await this.prisma.promotionTemplate.update({ where: { id }, data: { isActive: false } });
+    const row = await this.prisma.promotionTemplate.update({ where: { id }, data: { isActive: false } });
+    this.auditedTemplate(actor, 'delete', id, { name: row?.name ?? null, note: 'archived' });
     return { ok: true };
   }
 
@@ -918,8 +992,13 @@ export class AgencyPromotionService {
       isDefault: dto.isDefault ?? false,
       isActive: dto.isActive ?? true,
     };
-    return id
-      ? this.prisma.promotionTermsTemplate.update({ where: { id }, data })
-      : this.prisma.promotionTermsTemplate.create({ data });
+    const row = id
+      ? await this.prisma.promotionTermsTemplate.update({ where: { id }, data })
+      : await this.prisma.promotionTermsTemplate.create({ data });
+    // The terms text itself is long and lives on the template; the row names it.
+    this.auditedTemplate(actor, id ? 'update' : 'create', row?.id ?? id, {
+      name: data.name, note: `terms template${data.isDefault ? ' (default)' : ''}${data.isActive ? '' : ' (archived)'}`,
+    });
+    return row;
   }
 }

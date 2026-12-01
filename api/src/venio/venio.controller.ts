@@ -1,12 +1,18 @@
-import { Controller, Get, Post, Query } from '@nestjs/common';
+import { Controller, Get, Optional, Post, Query } from '@nestjs/common';
 import { VenioService } from './venio.service';
 import { Roles } from '../auth/guards';
+import { AuditService } from '../audit/audit.service';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 // อ่านข้อมูลเก่าได้ทุก role ที่ล็อกอิน — การนำเข้า (@Post) ยังจำกัดไว้ด้านล่าง
 @Roles('admin', 'super_admin', 'manager', 'closer', 'sales', 'staff', 'read_only')
 @Controller('venio')
 export class VenioController {
-  constructor(private svc: VenioService) {}
+  constructor(
+    private svc: VenioService,
+    // History drawer (owner, 2026-12-01). Optional so a bare test can build the controller.
+    @Optional() private audit?: AuditService,
+  ) {}
 
   /**
    * Whether the server has Venio's API credentials. The pages ask this first so they can say
@@ -50,8 +56,11 @@ export class VenioController {
   // ดึง deals จาก Venio แล้ว upsert เข้า DB (link agency by code)
   @Roles('admin', 'super_admin', 'manager')
   @Post('import-deals')
-  importDeals() {
-    return this.svc.importDeals();
+  async importDeals(@CurrentUser() user?: RequestUser) {
+    const res = await this.svc.importDeals();
+    // One row for the import - counts only, the deals stay in venio_deals.
+    if (user?.id) void this.audit?.log(user.id, 'create', 'venio_import', undefined, { via: 'venio_deals', ...res })?.catch(() => {});
+    return res;
   }
 
 }

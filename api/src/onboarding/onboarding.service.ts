@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 
 // Checklist ขั้นตอน 2-17 (ตาม GTG Onboarding Automation Workflow) — ปิดงานไม่ได้จนครบทุกข้อ
 export const ONBOARD_ITEMS: { key: string; label: string; phase: string; role: string }[] = [
@@ -26,7 +27,20 @@ interface Item { key: string; label: string; phase: string; role: string; done: 
 
 @Injectable()
 export class OnboardingService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, @Optional() private audit?: AuditService) {}
+
+  /**
+   * History (owner, 2026-12-01). These two legacy routes write the same `agency_onboardings` row
+   * the Onboarding page reads, so they record under the same entity and agency id, in the shape
+   * that page's trail reads (kind / field / before / after). `resets: false` on purpose: the
+   * Waiting Agency counter counts only the new module's progress events. Fire-and-forget.
+   */
+  private audited(userId: string | undefined, action: 'create' | 'update', agencyId: string, field: string, before: unknown, after: unknown) {
+    if (!userId) return;
+    void this.audit?.log(userId, action, 'agency_onboarding', agencyId, {
+      kind: action === 'create' ? 'created' : 'changed', field, before, after, resets: false,
+    })?.catch(() => {});
+  }
 
   private freshItems(): Item[] {
     return ONBOARD_ITEMS.map((i) => ({ ...i, done: false, doneAt: null, doneById: null }));
@@ -38,12 +52,14 @@ export class OnboardingService {
     if (existing) return existing;
     const agency = await this.prisma.agency.findUnique({ where: { id: agencyId } });
     if (!agency) throw new NotFoundException('Agency not found');
-    return this.prisma.agencyOnboarding.create({
+    const created = await this.prisma.agencyOnboarding.create({
       data: {
         agencyId, employeeId: employeeId ?? null, createdById: createdById ?? null,
         status: 'open', items: this.freshItems() as unknown as Prisma.InputJsonValue,
       },
     });
+    this.audited(createdById, 'create', agencyId, 'Onboarding', null, 'Started');
+    return created;
   }
 
   async get(agencyId: string) {
@@ -67,6 +83,8 @@ export class OnboardingService {
         completedAt: allDone ? new Date() : null,
       },
     });
+    const label = ONBOARD_ITEMS.find((i) => i.key === key)?.label ?? key;
+    this.audited(userId, 'update', agencyId, `Checklist · ${label}`, done ? 'Not done' : 'Done', done ? 'Done' : 'Not done');
     if (allDone) {
       // onboarding เสร็จ → agency เป็น ACTIVE
       await this.prisma.agency.update({ where: { id: agencyId }, data: { status: 'active', pipelineStage: 'active' } }).catch(() => {});

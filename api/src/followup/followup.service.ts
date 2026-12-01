@@ -1,10 +1,12 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../common/current-user.decorator';
 
 @Injectable()
 export class FollowupService {
-  constructor(private prisma: PrismaService) {}
+  // AuditService is optional so a spec can build this with a fake database only.
+  constructor(private prisma: PrismaService, @Optional() private audit?: AuditService) {}
 
   async list(user: RequestUser) {
     // Admin/closer see all; sales see only their own
@@ -45,9 +47,17 @@ export class FollowupService {
   async markDone(user: RequestUser, id: string) {
     const item = await this.prisma.followUpTask.findUnique({ where: { id } });
     if (!item) throw new NotFoundException('Follow-up task not found');
-    return this.prisma.followUpTask.update({
+    const row = await this.prisma.followUpTask.update({
       where: { id },
       data: { status: 'done', doneAt: new Date() },
     });
+    // History (owner, 2026-12-01): a visit's follow-up is part of that visit's record, the same
+    // row the visit page's own toggle writes (visit.service.ts toggleFollowUp). Fire-and-forget.
+    if (item.visitPlanId && user?.id) {
+      void this.audit?.log(user.id, 'update', 'visit_plan', item.visitPlanId, {
+        note: `follow-up done: ${item.title ?? ''}`.trim(), followUpId: id,
+      })?.catch(() => {});
+    }
+    return row;
   }
 }

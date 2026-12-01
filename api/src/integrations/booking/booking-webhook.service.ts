@@ -309,7 +309,7 @@ export class BookingWebhookService {
   }
 
   /** ประมวลผลซ้ำทุก event ที่ยังจับคู่ไม่ได้ (หลังเพิ่ม/แก้ชื่อเอเจนซี่) */
-  async reprocessUnmatched(ids?: string[]): Promise<{ scanned: number; processed: number; skipped: number }> {
+  async reprocessUnmatched(ids?: string[], userId?: string): Promise<{ scanned: number; processed: number; skipped: number }> {
     const rows = await this.prisma.bookingEvent.findMany({
       where: ids?.length ? { id: { in: ids } } : { status: { in: NEEDS_ATTENTION } },
       orderBy: { occurredAt: 'asc' },
@@ -321,6 +321,16 @@ export class BookingWebhookService {
       const res = await this.process(id);
       if (res.status === 'processed') processed++;
     }
+    // History (owner, 2026-12-01): who pressed Reprocess and what it did. Each matched event also
+    // writes its own `agency` row above (source booking-webhook). Fire-and-forget.
+    if (userId) try {
+      void this.prisma.auditLog.create({
+        data: {
+          userId, action: 'update', entity: 'booking_event',
+          metadata: { via: 'reprocess_unmatched', scanned: reprocess.length, processed, skipped: skipped.length, chosen: ids?.length ?? 0 } as Prisma.InputJsonValue,
+        },
+      }).catch(() => undefined);
+    } catch { /* never fail the reprocess because of its History row */ }
     return { scanned: reprocess.length, processed, skipped: skipped.length };
   }
 
