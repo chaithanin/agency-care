@@ -224,7 +224,9 @@ describe('approver permissions', () => {
   });
 
   it('and the named approver is the one told, not every manager', () => {
-    expect(SERVICE).toContain('expense.approverId ? [expense.approverId] : await this.outbox.managerUserIds()');
+    // 2026-12-01: through the rank rule - the named approver while they may decide it, else the
+    // top tier minus the claimant (test/expenses/approver-rank.spec.ts drives it)
+    expect(SERVICE).toContain('claimApprovers(expense, { pool, parties, senderId: actorUserId })');
   });
 
   it('the role comes from the permanent role, never the role switcher', () => {

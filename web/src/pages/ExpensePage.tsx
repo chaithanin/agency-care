@@ -44,6 +44,11 @@ interface Expense {
   submittedAt?: string | null;
   /** The Management task this claim opened when it was sent for approval (owner, 2026-11-30). */
   linkedTask?: { id: string; title: string; status: string } | null;
+  /**
+   * May the signed-in person decide this claim - worked out by the server with the same rule its
+   * approve uses (owner, 2026-12-01: never your own claim, never one above your rank).
+   */
+  canDecide?: boolean;
 }
 
 interface Decision {
@@ -79,6 +84,8 @@ export default function ExpensePage() {
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState('');
   const [form, setForm] = useState(EMPTY_FORM);
+  // whose claim the form is filing: yours unless a manager picked somebody else
+  const filingForSelf = !form.employeeId || form.employeeId === user?.employee?.id;
   const [showForm, setShowForm] = useState(false);
   const [receipt, setReceipt] = useState<File | null>(null);
   const [filesFor, setFilesFor] = useState<Expense | null>(null);
@@ -132,7 +139,7 @@ export default function ExpensePage() {
       );
     }
     const mine = !!user?.employee?.id && user.employee.id === e.employee?.id;
-    if (e.status !== 'pending' || !(mine || isManager)) return null;
+    if (e.status !== 'pending' || !(mine || e.canDecide)) return null;
     return (
       <Button size="small" sx={{ mt: 0.5, p: 0, minWidth: 0, fontSize: 12 }} onClick={() => createTask(e.id)}>
         Create task
@@ -505,7 +512,7 @@ export default function ExpensePage() {
                       {receiptCell(e)}
                     </Box>
                   </Stack>
-                  {isManager && e.status === 'pending' && (
+                  {e.status === 'pending' && e.canDecide && (
                     <Stack direction="row" spacing={0.5} mt={1} alignItems="center">
                       <Tooltip title="Approve">
                         <IconButton size="small" color="success" aria-label="Approve expense" onClick={() => doApprove(e.id,'approve')}><CheckCircle fontSize="small" /></IconButton>
@@ -570,7 +577,9 @@ export default function ExpensePage() {
                             <IconButton size="small" color="primary" aria-label="Send expense for approval" onClick={() => doSubmit(e.id)}><SendIcon fontSize="small" /></IconButton>
                           </Tooltip>
                         )}
-                        {e.status === 'pending' && (
+                        {/* only where the server would accept it - never on your own claim, never
+                            on one above your rank (owner, 2026-12-01) */}
+                        {e.status === 'pending' && e.canDecide && (
                           <>
                             <Tooltip title="Approve">
                               <IconButton size="small" color="success" aria-label="Approve expense" onClick={() => doApprove(e.id,'approve')}><CheckCircle fontSize="small" /></IconButton>
@@ -660,7 +669,9 @@ export default function ExpensePage() {
                 <InputLabel>Approver</InputLabel>
                 <Select value={form.approverId} label="Approver" onChange={e => setForm(f=>({...f, approverId:e.target.value}))}>
                   <MenuItem value="">Any manager</MenuItem>
-                  {approvers.map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
+                  {/* Never yourself for your own claim - the server refuses an approver who could
+                      not decide it (owner, 2026-12-01). */}
+                  {approvers.filter(u => !filingForSelf || u.id !== user?.id).map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
                 </Select>
               </FormControl>
             </Grid>

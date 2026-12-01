@@ -5,6 +5,8 @@ import {
   EXPENSE_TASK_SOURCE, EXPENSE_TASK_TAG, deciderLogins, taskDescriptionFor, taskNoteForDecision,
   taskStatusForDecision, taskTitleFor,
 } from './expense-task-link.rules';
+import { PoolPerson, loadParties, loadTopTier } from './expense-parties';
+import { eligibleApprover } from './expenses.rules';
 
 const APP_URL = () => process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -49,18 +51,24 @@ export class ExpenseTaskLinkService {
   private async peopleFor(e: ClaimRow, senderId: string | null) {
     const claimant = await this.prisma.employee.findUnique({
       where: { id: e.employeeId },
-      select: { name: true, userId: true, reportsTo: { select: { userId: true, user: { select: { role: true } } } } },
+      select: {
+        name: true, userId: true,
+        reportsTo: { select: { userId: true, user: { select: { role: true, additionalRoles: true } } } },
+      },
     }).catch(() => null);
-    // The same pool notifySubmitted tells when nobody is named (OutboxService.managerUserIds).
-    const pool = e.approverId ? [] : await this.prisma.user.findMany({
-      where: { isActive: true, role: { in: ['manager', 'admin', 'super_admin'] as never } },
-      select: { id: true, name: true },
-    }).catch(() => [] as { id: string; name: string }[]);
-    const boss = claimant?.reportsTo?.userId ? { id: claimant.reportsTo.userId, role: claimant.reportsTo.user?.role ?? null } : null;
-    const logins = deciderLogins(e, { pool, boss, senderId });
+    // Who over whom (owner, 2026-12-01): the claimant's login and the named approver's, and the same
+    // pool notifySubmitted tells - one loader, one rule (expense-parties.ts).
+    const parties = await loadParties(this.prisma as never, e);
+    const pool = await loadTopTier(this.prisma as never).catch(() => [] as PoolPerson[]);
+    const boss = claimant?.reportsTo?.userId
+      ? { id: claimant.reportsTo.userId, role: claimant.reportsTo.user?.role ?? null, additionalRoles: claimant.reportsTo.user?.additionalRoles ?? [] }
+      : null;
+    const logins = deciderLogins(e, { pool, parties, boss, senderId });
     const people = (await this.linked.employeesFor(logins)).slice(0, 20);
-    const approver = e.approverId
-      ? (await this.prisma.user.findUnique({ where: { id: e.approverId }, select: { name: true } }).catch(() => null))?.name ?? null
+    // the task names the approver only while they may decide it; otherwise it is "any manager"
+    const namedStands = !!e.approverId && eligibleApprover(parties.named, parties.requester);
+    const approver = namedStands
+      ? (await this.prisma.user.findUnique({ where: { id: e.approverId! }, select: { name: true } }).catch(() => null))?.name ?? null
       : null;
     return { people, claimant: claimant?.name ?? '', approver };
   }

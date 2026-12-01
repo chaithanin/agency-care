@@ -16,11 +16,14 @@
  * ── Who is on the task (the claim has ONE approval step) ─────────────────────
  *
  *   A named approver        that approver's staff record, alone. They are who decides
- *                           (expenses.rules.ts decisionError); an admin may step in, as on the page.
- *   "Any manager"           the managers the claim was SENT to (the same pool notifySubmitted tells,
- *     (no approver)         minus whoever sent it). The lead is the claimant's direct boss
- *                           (Employee.reportsTo) when that person may decide expenses, otherwise the
- *                           first of those managers by name. Any of them may decide.
+ *     who may decide it     (expenses.rules.ts claimDecisionError); an admin may step in, as on the
+ *                           page - never on their own claim (owner, 2026-12-01).
+ *   "Any manager", or a     the managers the claim was SENT to (the same pool notifySubmitted tells,
+ *     named approver who    minus whoever sent it and minus the claimant: a manager's claim goes to
+ *     may not decide it     ANOTHER manager). The lead is the claimant's direct boss
+ *                           (Employee.reportsTo) when that person may decide THIS claim under the
+ *                           rank rule, otherwise the first of those managers by name. Any of them
+ *                           may decide.
  *   assigned by             whoever sent it for approval - they can open the task, not decide it
  *                           (unless the expense rule itself lets them, as on the Expenses page).
  *
@@ -48,8 +51,10 @@
  * claimant, and then closes the task straight in the database (LinkedTaskService.closeForRecord) -
  * never back through the task side - and that close is a no-op when the task is already there.
  */
+import { RankedPerson } from '../common/approver-rank';
 import { effectiveRole, RoleHolder } from '../common/role-access';
-import { decisionError, isExpenseManager } from './expenses.rules';
+import { ClaimParties, claimDecisionError, eligibleApprover } from './expenses.rules';
+import { PoolPerson, claimApprovers } from './expense-parties';
 
 /** The `sourceType` the task carries. */
 export const EXPENSE_TASK_SOURCE = 'expense_claim';
@@ -95,27 +100,42 @@ export function taskDescriptionFor(e: ClaimText, names: { claimant: string; appr
 }
 
 /**
- * The logins who decide this claim at its step, lead first. A named approver alone; otherwise the
- * managers it was sent to, the claimant's boss first when they are among the people who may decide.
- * Whoever sent it is left out, as notifySubmitted leaves them out.
+ * The logins who decide this claim at its step, lead first. The named approver alone while they may
+ * decide it; otherwise the top-tier people the rank rule lets decide it (owner, 2026-12-01), the
+ * claimant's boss first when they may decide it too. Whoever sent it is left out, as
+ * notifySubmitted leaves them out - and so is the claimant: nobody holds the task of their own claim.
  */
 export function deciderLogins(
   e: { approverId?: string | null },
-  opts: { pool: { id: string; name?: string | null }[]; boss?: { id: string; role?: string | null } | null; senderId?: string | null },
+  opts: {
+    pool: PoolPerson[];
+    parties: ClaimParties;
+    boss?: (RankedPerson & { id: string }) | null;
+    senderId?: string | null;
+  },
 ): string[] {
-  if (e.approverId) return e.approverId === opts.senderId ? [] : [e.approverId];
-  const byName = [...opts.pool].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')).map((u) => u.id);
-  const bossDecides = !!opts.boss && isExpenseManager(opts.boss.role);
-  const ordered = bossDecides ? [opts.boss!.id, ...byName.filter((id) => id !== opts.boss!.id)] : byName;
-  return ordered.filter((id) => id !== opts.senderId);
+  const { requester, named } = opts.parties;
+  const listed = claimApprovers(e, opts);
+  if (e.approverId && named && eligibleApprover(named, requester)) return listed;
+  const boss = opts.boss && opts.boss.id !== opts.senderId && eligibleApprover(opts.boss, requester) ? opts.boss.id : null;
+  return boss ? [boss, ...listed.filter((id) => id !== boss)] : listed;
 }
 
 /**
- * May this person decide this claim now - the expense module's OWN rule (decisionError), read with
- * the more privileged of the person's two roles, as the Approval Center reads it. No second rule.
+ * May this person decide this claim now - the expense module's OWN rule (claimDecisionError: the
+ * role, the status, the shared rank rule and the named-approver lock), read with the more
+ * privileged of the person's two roles, as the Approval Center reads it. No second rule.
  */
-export function mayDecideClaim(viewer: RoleHolder & { id: string }, e: { status: string; approverId?: string | null }): boolean {
-  return e.status === 'pending' && decisionError(effectiveRole(viewer), e.status, 'approve', { approverId: e.approverId, userId: viewer.id }) === null;
+export function mayDecideClaim(
+  viewer: RoleHolder & { id: string; additionalRoles?: readonly string[] | null },
+  e: { status: string; approverId?: string | null },
+  parties: ClaimParties,
+): boolean {
+  return e.status === 'pending' && claimDecisionError({
+    role: effectiveRole(viewer),
+    decider: { id: viewer.id, role: viewer.role, activeRole: viewer.activeRole, additionalRoles: viewer.additionalRoles },
+    claim: e, action: 'approve', parties,
+  }) === null;
 }
 
 /** What closing the task asks of the claim. */
