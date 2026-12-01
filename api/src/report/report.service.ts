@@ -3,7 +3,8 @@ import { SELLING_POSITIONS, FIELD_VISIT_POSITIONS } from '../common/positions';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReadTally } from '../common/partial-read';
 import { RequestUser } from '../common/current-user.decorator';
-import { businessDayStart, endOfDayExclusive } from '../common/day-range';
+import { bangkokToday, businessDayStart, endOfDayExclusive } from '../common/day-range';
+import { overdueTaskWhere } from '../task/task-overdue.rules';
 import { AGENCY_FILES_OMIT } from '../common/agency-bulk-omit';
 import {
   physicalVisitWhere, isPhysicalVisitDone, isCallTextDone, isVisitAgencyDone, CALL_TEXT_TEMPLATE,
@@ -339,13 +340,23 @@ export class ReportService {
       },
       select: { assignedToId: true, tag: true },
     });
-    const overdueTasks = await this.prisma.task.findMany({
+    // Overdue = still open and late by the one definition (task-overdue.rules.ts), counted in the
+    // period it FELL DUE in. It asked for `status = 'overdue'`, which the nightly roll-over turns
+    // back into `pending` - so this column was always 0 (owner, 2026-12-01). The roll-over also moves
+    // the due date onto today and keeps the days in `carryCount`, so the day it was first due is
+    // `dueDate - carryCount` (a re-dated task starts again from its new date: its carry is reset).
+    const fromDay = String(from).slice(0, 10);
+    const toDay = String(to).slice(0, 10);
+    const overdueTasks = (await this.prisma.task.findMany({
       where: {
-        status: 'overdue',
-        dueDate: { gte: new Date(from), lte: new Date(to) },
+        ...overdueTaskWhere(bangkokToday()),
         ...(rf.employeeId ? { assignedToId: rf.employeeId } : {}),
       },
-      select: { assignedToId: true },
+      select: { assignedToId: true, dueDate: true, carryCount: true },
+    })).filter((t) => {
+      if (!t.dueDate) return false;
+      const firstDue = new Date(t.dueDate.getTime() - (t.carryCount ?? 0) * 86400000).toISOString().slice(0, 10);
+      return firstDue >= fromDay && firstDue <= toDay;
     });
 
     const taskCounts = new Map<string, { call: number; orientation: number; customer: number; holding: number; followupCustomer: number; overdue: number }>();
