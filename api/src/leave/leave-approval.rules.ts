@@ -1,32 +1,60 @@
-import { roleGrants } from '../auth/guards';
+import { approverRankError, personTier, RankedPerson, TOP_TIER_ROLES } from '../common/approver-rank';
 
 /**
- * Who may approve or reject a leave request. One list for the leave routes and for the Leave items
- * of the Approval Center, which decided with no role check at all until 2026-11-28.
- */
-export const LEAVE_APPROVER_ROLES = ['admin', 'super_admin', 'closer'] as const;
-
-/**
- * May this login approve or reject leave - the rule of the Leave page's own approve / reject routes,
- * written out: `@Roles(...LEAVE_APPROVER_ROLES)` passes super_admin, and anybody whose PERMANENT role
- * grants one of those roles (RolesGuard + ROLE_IMPLIES: admin, manager and closer all grant closer).
+ * Who may approve or reject a leave request - the ONE rule every door calls (owner, 2026-12-01):
+ * the Leave page's approve / reject routes, the Leave items of the Approval Center, and the leave's
+ * Management task (Done / Cancelled, Management's own Approve / Reject, its buttons and its lead).
  *
- * Used where a leave is decided outside those routes - its Management task (owner, 2026-11-30) -
- * so the task does not become a second, different rule for the same decision.
+ * The owner's answers:
+ *   1. Nobody approves their own leave - someone higher does.
+ *   2. Leave is approved by a MANAGER OR HIGHER - manager, admin, super_admin (the top tier of
+ *      common/approver-rank.ts). A closer no longer approves leave.
+ *   A manager's own leave goes to ANOTHER top-tier person.
+ *
+ * Until this date the list was admin, super_admin, closer and the Leave routes let a manager in
+ * through RolesGuard (a manager's role grants closer), while the Approval Center read the same list
+ * with can() and refused managers - one decision, two answers.
+ *
+ * Every role a person holds counts (role, the role they are using, any additional role), the same
+ * way common/approver-rank.ts grades them - so the routes carry no @Roles: RolesGuard reads the
+ * permanent role only and would refuse a manager-by-additional-role this rule accepts.
  */
-export function canApproveLeave(user: { role?: string | null } | null | undefined): boolean {
-  const role = user?.role ?? '';
-  if (!role) return false;
-  if (role === 'super_admin') return true;
-  return roleGrants(role).some((r) => (LEAVE_APPROVER_ROLES as readonly string[]).includes(r));
+export const LEAVE_APPROVER_ROLES = TOP_TIER_ROLES;
+
+/** The refusal for somebody who is not in the top tier at all. */
+export const NOT_A_LEAVE_APPROVER = 'Only a manager or an administrator can approve or reject leave';
+
+/** May this person approve or reject leave at all - by any role they hold. */
+export function canApproveLeave(user: RankedPerson | null | undefined): boolean {
+  return personTier(user) === 3;
 }
 
 /**
- * May this login decide THIS leave from its Management task: a leave approver, and not the person
- * on leave. `requesterUserId` is the login of the leave's employee (LeaveRequest.employeeId is an
- * EMPLOYEE id; the actor is a login).
+ * Why this person may NOT decide this leave, or null when they may.
+ *
+ * `requester` is the LOGIN of the person on leave (Employee.userId) with that login's roles -
+ * LeaveRequest.employeeId is an EMPLOYEE id. A requester with no login is graded as nobody: any
+ * top-tier person decides it.
  */
-export function mayDecideLeave(actor: { id: string; role?: string | null }, leave: { requesterUserId?: string | null }): boolean {
-  if (!actor?.id || !canApproveLeave(actor)) return false;
-  return !leave.requesterUserId || leave.requesterUserId !== actor.id;
+export function leaveDecisionError(actor: RankedPerson | null | undefined, requester: RankedPerson | null | undefined): string | null {
+  if (!actor?.id || !canApproveLeave(actor)) return NOT_A_LEAVE_APPROVER;
+  return approverRankError(actor, requester ?? {});
+}
+
+export function mayDecideLeave(actor: RankedPerson | null | undefined, requester: RankedPerson | null | undefined): boolean {
+  return leaveDecisionError(actor, requester) === null;
+}
+
+/** The fields of a login the rule reads - for a Prisma `select` on the requester's or a candidate's User. */
+export const RANK_FIELDS = { id: true, role: true, activeRole: true, additionalRoles: true } as const;
+
+/** What a leave's `employee` is read with, so the rule can grade the person on leave. */
+export const LEAVE_REQUESTER = { userId: true, user: { select: RANK_FIELDS } } as const;
+
+/** A leave read with LEAVE_REQUESTER. */
+export type WithRequester = { employee?: { userId?: string | null; user?: RankedPerson | null } | null };
+
+/** The login of the person on leave, with its roles; null when they have no login. */
+export function requesterOf(l: WithRequester | null | undefined): RankedPerson | null {
+  return l?.employee?.user ?? (l?.employee?.userId ? { id: l.employee.userId } : null);
 }

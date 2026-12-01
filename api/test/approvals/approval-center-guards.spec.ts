@@ -38,18 +38,23 @@ function controller() {
 
 describe('each module keeps its own rule in the Approval Center', () => {
   it('the lists are the modules’ own', () => {
-    expect([...LEAVE_APPROVER_ROLES]).toEqual(['admin', 'super_admin', 'closer']);
+    // leave: a manager or higher (owner, 2026-12-01) - a closer no longer
+    expect([...LEAVE_APPROVER_ROLES]).toEqual(['manager', 'admin', 'super_admin']);
     expect([...DOC_APPROVER_ROLES]).toEqual(['admin', 'super_admin']);
     expect([...PR_APPROVER_ROLES]).toEqual(['manager', 'super_admin', 'admin', 'closer']);
+    // no @Roles on the Leave routes: the rule is applied in LeaveService, the call every door makes
+    // (test/leave/leave-approver-rank.spec.ts)
     const proto = LeaveController.prototype as Row;
-    expect(Reflect.getMetadata(ROLES_KEY, proto.approve)).toEqual([...LEAVE_APPROVER_ROLES]);
-    expect(Reflect.getMetadata(ROLES_KEY, proto.reject)).toEqual([...LEAVE_APPROVER_ROLES]);
+    expect(Reflect.getMetadata(ROLES_KEY, proto.approve)).toBeUndefined();
+    expect(Reflect.getMetadata(ROLES_KEY, proto.reject)).toBeUndefined();
   });
 
   it('who decides what', () => {
     const u = (role: string, extra: Row = {}) => as('u', role, extra).user;
-    // leave: admin, super_admin, closer
-    expect(['admin', 'super_admin', 'closer'].map((r) => decides(u(r), 'leave'))).toEqual([true, true, true]);
+    // leave: manager, admin, super_admin - by any role held; not a closer (owner, 2026-12-01)
+    expect(['manager', 'admin', 'super_admin'].map((r) => decides(u(r), 'leave'))).toEqual([true, true, true]);
+    expect(decides(u('sales', { additionalRoles: ['manager'] }), 'leave')).toBe(true);
+    expect(decides(u('closer'), 'leave')).toBe(false);
     expect(decides(u('sales'), 'leave')).toBe(false);
     // PR: also a manager, and a role held as an additional one
     expect(decides(u('manager'), 'pr')).toBe(true);
@@ -64,7 +69,7 @@ describe('each module keeps its own rule in the Approval Center', () => {
 });
 
 describe('the action is refused to somebody who may not decide', () => {
-  for (const [module, role] of [['leave', 'sales'], ['pr', 'sales'], ['document', 'closer'], ['document', 'sales']] as const) {
+  for (const [module, role] of [['leave', 'sales'], ['leave', 'closer'], ['pr', 'sales'], ['document', 'closer'], ['document', 'sales']] as const) {
     it(`${role} on ${module}`, async () => {
       const { ctl, db, leave, prs, docs } = controller();
       await expect(ctl.doAction(as('u', role) as never, module, 'x1', { action: 'approve' })).rejects.toBeInstanceOf(ForbiddenException);
@@ -82,12 +87,13 @@ describe('the action is refused to somebody who may not decide', () => {
 });
 
 describe('a decision goes through the module’s own service, never a bare update', () => {
-  it('leave', async () => {
+  it('leave - with the person, so the leave rule can grade whose leave it is', async () => {
     const { ctl, db, leave } = controller();
-    await ctl.doAction(as('u-closer', 'closer') as never, 'leave', 'l1', { action: 'approve' });
-    expect(leave.approve).toHaveBeenCalledWith('l1', 'u-closer');
-    await ctl.doAction(as('u-closer', 'closer') as never, 'leave', 'l1', { action: 'reject', note: 'Short-staffed' });
-    expect(leave.reject).toHaveBeenCalledWith('l1', 'u-closer', 'Short-staffed');
+    const max = as('u-max', 'manager');
+    await ctl.doAction(max as never, 'leave', 'l1', { action: 'approve' });
+    expect(leave.approve).toHaveBeenCalledWith('l1', max.user);
+    await ctl.doAction(max as never, 'leave', 'l1', { action: 'reject', note: 'Short-staffed' });
+    expect(leave.reject).toHaveBeenCalledWith('l1', max.user, 'Short-staffed');
     expect(db.leaveRequest.update).not.toHaveBeenCalled();
   });
 
@@ -118,10 +124,10 @@ describe('the queue shows an item only to somebody who may decide it', () => {
     return [...new Set(q.items.map((i: any) => i._module))].sort();
   };
 
-  it('admin sees all three; a closer no documents; a manager only PRs; sales none', async () => {
+  it('admin sees all three; a closer only PRs; a manager leave and PRs; sales none', async () => {
     expect(await modules('admin')).toEqual(['document', 'leave', 'pr']);
-    expect(await modules('closer')).toEqual(['leave', 'pr']);
-    expect(await modules('manager')).toEqual(['pr']);
+    expect(await modules('closer')).toEqual(['pr']);
+    expect(await modules('manager')).toEqual(['leave', 'pr']);
     expect(await modules('sales')).toEqual([]);
   });
 

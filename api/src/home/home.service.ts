@@ -10,6 +10,7 @@ import { labelFromKey, prettyValue } from './pretty-value';
 import { bangkokDay, capitalise, feedKindOf, foldFeed, planChange, reportHeadline, shortDay } from './feed-describe.rules';
 import { SELLING_POSITIONS } from '../common/positions';
 import { NotificationService } from '../notification/notification.service';
+import { overdueTaskWhere } from '../task/task-overdue.rules';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 const DAY = 86400000;
@@ -433,9 +434,12 @@ export class HomeService {
     const emp = await this.resolveEmployee(userId);
     if (!emp) return [];
     const today = businessDay().dateKey; // `dueDate` is a @db.Date; server midnight is UTC (2026-11-28)
+    // the one definition of overdue (task-overdue.rules.ts): the roll-over moves a late task's due
+    // date onto today, so `dueDate < today` alone missed every one; `not: 'done'` also counted
+    // cancelled tasks (owner, 2026-12-01)
     const tasks = await this.prisma.task.findMany({
-      where: { assignedToId: emp.id, status: { not: 'done' }, dueDate: { lt: today } },
-      orderBy: { dueDate: 'asc' }, take: 20,
+      where: { assignedToId: emp.id, ...overdueTaskWhere(today) },
+      orderBy: [{ carryCount: 'desc' }, { dueDate: 'asc' }], take: 20,
       include: { agency: { select: { name: true } } },
     });
     return tasks.map((t) => ({ id: t.id, title: t.title, customerName: t.agency?.name ?? t.customerName ?? '', dueDate: t.dueDate }));
@@ -660,9 +664,11 @@ export class HomeService {
        * opposite of it being late. `not: 'done'` counted them, and 21 of the 593 this answered
        * on 20 October were cancelled.
        */
+      // ...and the one definition of overdue (task-overdue.rules.ts, owner 2026-12-01), which also
+      // leaves done and cancelled out
       this.prisma.task.groupBy({
         by: ['assignedToId'],
-        where: { status: { notIn: OPEN_TASK_EXCLUDED }, dueDate: { lt: today } },
+        where: overdueTaskWhere(today),
         _count: { _all: true },
       }),
       this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { status: 'pending' }, _count: { _all: true } }),

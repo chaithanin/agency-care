@@ -12,7 +12,7 @@ import { pickClientOrigins } from './task-origin.rules';
 import {
   dueChangeBody, dueChangeRecipients, dueChangeTitle, dueDateChanged,
 } from './due-change.rules';
-import { daysOverdue } from './task-overdue.rules';
+import { carryAfterRedate, overdueTaskWhere, taskDaysOverdue } from './task-overdue.rules';
 import { WorkflowService } from '../workflow/workflow.service';
 import { AuditService } from '../audit/audit.service';
 import { MessagingService } from '../notification/messaging.service';
@@ -233,7 +233,11 @@ export class TaskService {
       else and.push(involves(emp.id));
     }
 
-    if (params.status) where.status = params.status as any;
+    // `?status=overdue` (the Overdue counter on this page links here) means the one definition of
+    // overdue, not the stored status: the nightly roll-over turns that status back into `pending`
+    // and moves the due date onto today, so `status = 'overdue'` found nothing (owner, 2026-12-01).
+    if (params.status === 'overdue') and.push(overdueTaskWhere(bangkokToday()));
+    else if (params.status) where.status = params.status as any;
     if (params.assignedToId && user.role !== 'sales') and.push(involves(params.assignedToId));
     if (and.length) where.AND = and;
     if (params.agencyId) where.agencyId = params.agencyId;
@@ -337,7 +341,12 @@ export class TaskService {
     const data: Prisma.TaskUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title;
     if (dto.description !== undefined) data.description = dto.description;
-    if (dto.dueDate !== undefined) data.dueDate = new Date(dto.dueDate);
+    if (dto.dueDate !== undefined) {
+      data.dueDate = new Date(dto.dueDate);
+      // a new due date starts the task again: the lateness carried by the roll-over belonged to the
+      // old date, and keeping it would leave a task moved to next week "overdue" for ever
+      Object.assign(data, carryAfterRedate(task.dueDate, data.dueDate as Date));
+    }
     if (dto.priority !== undefined) data.priority = dto.priority;
     if (nextStatus && !viaRecord) {
       data.status = nextStatus;
@@ -424,13 +433,17 @@ export class TaskService {
       where = emp.teamId ? { assignedTo: { teamId: emp.teamId } } : { assignedToId: emp.id };
     }
 
-    const [pending, inProgress, done, overdue] = await Promise.all([
+    // `overdue` is the one definition (task-overdue.rules.ts), not the stored status, which the
+    // roll-over clears every night - so it overlaps pending / in progress, and `total` is still the
+    // four statuses it always added up (owner, 2026-12-01).
+    const [pending, inProgress, done, overdueStatus, overdue] = await Promise.all([
       this.prisma.task.count({ where: { ...where, status: 'pending' } }),
       this.prisma.task.count({ where: { ...where, status: 'in_progress' } }),
       this.prisma.task.count({ where: { ...where, status: 'done' } }),
       this.prisma.task.count({ where: { ...where, status: 'overdue' } }),
+      this.prisma.task.count({ where: { AND: [where, overdueTaskWhere(bangkokToday())] } }),
     ]);
-    return { pending, inProgress, done, overdue, total: pending + inProgress + done + overdue };
+    return { pending, inProgress, done, overdue, total: pending + inProgress + done + overdueStatus };
   }
 
   // Auto-create follow-up task after visit checkout
@@ -553,6 +566,10 @@ export class TaskService {
    * its two readers are an aging label. `TasksPage` renders a colour-graded "N days overdue" chip
    * from it and the task digest appends "· overdue Nd"; neither has ever appeared for anybody.
    *
+   * Since 2026-12-01 `carry_count` is half of the one definition of overdue (task-overdue.rules.ts):
+   * this job moves a late task's due date onto today, so every reader asks for `carryCount > 0 OR
+   * dueDate < today` - asking only `dueDate < today` is how the Overdue counters all read 0.
+   *
    * There is no switch now. A job that moves no message does not belong behind a message switch —
    * that was the bug — and it logs what it did, because a job that reports nothing is how this hid.
    */
@@ -638,21 +655,22 @@ export class TaskService {
    */
   async sendOverdueEscalation(dateStr?: string, preview = false) {
     const today = dateStr ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
-    // Two days back from today: anything due on or before then is at least two days late.
-    const cutoff = new Date(Date.parse(`${today}T00:00:00.000Z`) - 2 * 86400000);
-
-    const tasks = await this.prisma.task.findMany({
+    // At least two days late, by the one definition (task-overdue.rules.ts). This used to ask for a
+    // due date two days back - and the nightly roll-over moves every late task's due date onto
+    // today, so it found nothing: the lateness is in `carryCount` (owner, 2026-12-01).
+    const rows = await this.prisma.task.findMany({
       where: {
         status: { in: ['pending', 'in_progress', 'overdue'] },
-        dueDate: { lte: cutoff },
+        AND: [overdueTaskWhere(today)],
       },
       select: {
-        id: true, title: true, priority: true, dueDate: true,
+        id: true, title: true, priority: true, dueDate: true, carryCount: true, status: true,
         assignedToId: true, assigneeIds: true,
         agency: { select: { name: true } },
       },
       take: 2000,
     });
+    const tasks = rows.filter((t) => taskDaysOverdue(t, today) >= 2);
     if (!tasks.length) return { people: 0, tasks: 0 };
 
     // A task can be shared, so it is listed for everyone responsible — same rule as the digest.
@@ -674,7 +692,7 @@ export class TaskService {
       if (!list.length || !emp.userId) continue;
       const lines = list
         .slice(0, 10)
-        .map((t) => `• ${t.title}${t.agency?.name ? ` — ${t.agency.name}` : ''} (${daysOverdue(t.dueDate, today)}d late)`);
+        .map((t) => `• ${t.title}${t.agency?.name ? ` — ${t.agency.name}` : ''} (${taskDaysOverdue(t, today)}d late)`);
       const more = list.length > 10 ? `\n…and ${list.length - 10} more` : '';
       const body = `${list.length} task${list.length > 1 ? 's' : ''} more than a day late:\n${lines.join('\n')}${more}`;
       if (!preview) {
@@ -702,7 +720,7 @@ export class TaskService {
         dueDate: { lte: endOfDay },
       },
       select: {
-        id: true, title: true, priority: true, dueDate: true, carryCount: true,
+        id: true, title: true, priority: true, dueDate: true, carryCount: true, status: true,
         assignedToId: true, assigneeIds: true,
         agency: { select: { name: true } },
       },
@@ -736,9 +754,9 @@ export class TaskService {
       if (!list.length) continue;
 
       const lines = list.slice(0, 10).map((t) => {
-        const overdue = t.dueDate && new Date(t.dueDate) < new Date(`${day}T00:00:00.000Z`);
-        const carried = (t.carryCount ?? 0) > 0 ? ` · overdue ${t.carryCount}d` : '';
-        return `${LABEL[t.priority] ?? ''} ${t.title}${t.agency ? ` — ${t.agency.name}` : ''}${overdue ? ' ⚠️ overdue' : ''}${carried}`;
+        // one definition: carried days + days past the due date (task-overdue.rules.ts)
+        const late = taskDaysOverdue(t, day);
+        return `${LABEL[t.priority] ?? ''} ${t.title}${t.agency ? ` — ${t.agency.name}` : ''}${late > 0 ? ` ⚠️ overdue ${late}d` : ''}`;
       });
       const more = list.length > 10 ? `\n…and ${list.length - 10} more` : '';
       const text = `⏰ Your open tasks (${list.length})\n${lines.join('\n')}${more}\n👉 ${this.config.get('APP_URL') ?? 'https://agency.chaithanin.com'}/tasks`;

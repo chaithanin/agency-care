@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SELLING_POSITIONS } from '../common/positions';
 import { bangkokToday, businessDay, businessDayStart } from '../common/day-range';
+import { isTaskOverdue } from '../task/task-overdue.rules';
 
 const DAY = 86400000;
 
@@ -137,7 +138,7 @@ export class InsightsService {
       }),
       this.prisma.task.findMany({
         where: { assignedToId: employeeId, status: { in: ['pending', 'in_progress'] }, dueDate: { lt: tomorrowKey } },
-        select: { id: true, title: true, tag: true, dueDate: true, agency: { select: { name: true } } },
+        select: { id: true, title: true, tag: true, dueDate: true, status: true, carryCount: true, agency: { select: { name: true } } },
         orderBy: { dueDate: 'asc' }, take: 100,
       }),
       this.prisma.visitPlan.count({ where: { employeeId, status: 'done', planDate: { gte: todayKey, lt: tomorrowKey } } }),
@@ -174,7 +175,7 @@ export class InsightsService {
       })),
       ...tasks.map((tk) => ({
         type: 'task' as const, title: tk.title, stage: tk.tag ?? 'task',
-        agency: tk.agency?.name ?? null, due: tk.dueDate, overdue: tk.dueDate ? tk.dueDate < todayKey : false,
+        agency: tk.agency?.name ?? null, due: tk.dueDate, overdue: isTaskOverdue(tk, todayKey), // task-overdue.rules.ts
       })),
     ].sort((a: any, b: any) => (a.due?.getTime() ?? 0) - (b.due?.getTime() ?? 0));
 
@@ -200,7 +201,7 @@ export class InsightsService {
       visits: { today: visitsToday, thisWeek: visitsWeek, thisMonth: visitsMonth },
       newCustomers: { today: newToday, thisWeek: newWeek, thisMonth: newMonth },
       todayActions, followSchedule,
-      overdueCount: dueFollowUps.filter((f) => f.overdue).length + tasks.filter((tk) => tk.dueDate && tk.dueDate < todayKey).length,
+      overdueCount: dueFollowUps.filter((f) => f.overdue).length + tasks.filter((tk) => isTaskOverdue(tk, todayKey)).length,
     };
   }
 }

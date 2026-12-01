@@ -16,6 +16,7 @@ import { PR_TASK_TAG } from '../pr/pr-task-link.rules';
 import { AGENCY_REQUEST_TASK_TAG } from '../agency-request-task/agency-request-task.rules';
 import { EXPENSE_TASK_TAG } from '../expenses/expense-task-link.rules';
 import { LEAVE_TASK_TAG } from '../leave/leave-task-link.rules';
+import { carryAfterRedate, isTaskOverdue, overdueTaskWhere, taskDaysOverdue } from '../task/task-overdue.rules';
 
 /** ประเภทงาน + หัวข้อ/checklist อัตโนมัติ (สเปกขั้นตอนที่ 1) */
 export const TASK_CATEGORIES = [
@@ -38,7 +39,16 @@ export const TASK_CATEGORIES = [
   { key: 'general', label: 'General task', title: 'General task', checklist: [] },
 ];
 
-const OPEN: TaskStatus[] = ['pending', 'in_progress', 'waiting', 'submitted'] as TaskStatus[];
+// `overdue` is a status too (an older one, which the nightly roll-over turns back into `pending`):
+// a task in it is open work, so it is counted in hand like the others (owner, 2026-12-01).
+const OPEN: TaskStatus[] = ['pending', 'in_progress', 'waiting', 'submitted', 'overdue'] as TaskStatus[];
+
+/**
+ * Due today and NOT already late. The nightly roll-over moves every late task's due date onto today
+ * (carrying its lateness in `carryCount`), so "due today" alone would count Monday's late work as
+ * today's work as well as overdue. Today = fresh work for today; Overdue = task-overdue.rules.ts.
+ */
+const dueTodayWhere = (today: Date) => ({ status: { in: OPEN.filter((x) => x !== 'overdue') }, dueDate: today, carryCount: 0 });
 
 // Option A — the Management board shows ONLY tasks assigned through this module: the manager-assign
 // category tags plus the auto-spawned follow-up chain ('followup'). System-generated tasks created by
@@ -134,27 +144,32 @@ export class ManagementService {
     const notClosed = { status: { in: OPEN } };
 
     const [todayCount, dueSoon, overdue, awaiting] = await Promise.all([
-      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...notClosed, dueDate: today } }),
+      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...dueTodayWhere(today) } }),
       this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...notClosed, dueDate: { gt: today, lte: in2 } } }),
-      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...notClosed, dueDate: { lt: today } } }),
+      // the one definition of overdue - the Team cards and the list behind this number use it too
+      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...overdueTaskWhere(today) } }),
       this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, status: 'submitted' } }),
     ]);
 
     // งานที่ต้องจัดการด่วน = เกินกำหนด + รออนุมัติ
+    // Rolled tasks all sit on today's date, so the due date no longer says which is latest: read a
+    // wider set and put the most days overdue first.
     const urgentRaw = await this.prisma.task.findMany({
-      where: { ...MGMT_TAG_FILTER, OR: [{ ...notClosed, dueDate: { lt: today } }, { status: 'submitted' }] },
+      where: { ...MGMT_TAG_FILTER, OR: [overdueTaskWhere(today), { status: 'submitted' }] },
       include: { assignedTo: { select: { name: true } } },
       orderBy: [{ dueDate: 'asc' }],
-      take: 12,
+      take: 200,
     });
-    const urgent = urgentRaw.map((t) => this.shape(t, today));
+    const urgent = urgentRaw.map((t) => this.shape(t, today))
+      .sort((a, b) => b.overdueDays - a.overdueDays)
+      .slice(0, 12);
 
     return { date: today.toISOString().slice(0, 10), kpi: { today: todayCount, dueSoon, overdue, awaiting }, urgent, team: await this.team() };
   }
 
   private shape(t: any, today: Date, creators?: { name: Map<string, string>; pos: Map<string, string> }) {
-    const overdueDays = t.dueDate && t.status !== 'done' && t.status !== 'cancelled'
-      ? Math.floor((today.getTime() - new Date(t.dueDate).getTime()) / 86400000) : 0;
+    // carryCount + days past the due date, 0 for done/cancelled (task-overdue.rules.ts)
+    const overdueDays = taskDaysOverdue(t, today);
     return {
       id: t.id, title: t.title, status: t.status, priority: t.priority,
       assignee: t.assignedTo?.name ?? null,
@@ -228,7 +243,7 @@ export class ManagementService {
     const [tasks, leaves] = await Promise.all([
       this.prisma.task.findMany({
         where: { ...MGMT_TAG_FILTER, status: { in: OPEN }, OR: [{ assignedToId: { in: ids } }, { assigneeIds: { hasSome: ids } }] },
-        select: { assignedToId: true, assigneeIds: true, status: true, dueDate: true },
+        select: { assignedToId: true, assigneeIds: true, status: true, dueDate: true, carryCount: true },
       }),
       this.prisma.leaveRequest.findMany({
         where: { employeeId: { in: ids }, status: 'approved', startDate: { lte: today }, endDate: { gte: today } },
@@ -239,8 +254,10 @@ export class ManagementService {
     return emps.map((e) => {
       const mine = tasks.filter((t) => peopleOn(t).includes(e.id));
       const active = mine.length;
-      const todayCount = mine.filter((t) => t.dueDate && new Date(t.dueDate).getTime() === today.getTime()).length;
-      const overdue = mine.filter((t) => t.dueDate && new Date(t.dueDate) < today).length;
+      // the same rules as dueTodayWhere / overdueTaskWhere, so a number and the list it opens agree
+      const overdueOf = (t: (typeof mine)[number]) => isTaskOverdue(t, today);
+      const todayCount = mine.filter((t) => !overdueOf(t) && t.dueDate && new Date(t.dueDate).getTime() === today.getTime()).length;
+      const overdue = mine.filter(overdueOf).length;
       const waiting = mine.filter((t) => t.status === 'waiting').length;
       const workload = onLeave.has(e.id) ? 'on_leave'
         : active === 0 ? 'available' : active <= 3 ? 'normal' : active <= 6 ? 'busy' : 'overloaded';
@@ -265,15 +282,16 @@ export class ManagementService {
     // matched as lead OR one of the people on it, the same way team() counts them. Narrows only:
     // somebody who is not a manager still sees no more than their own tasks.
     if (employeeId.trim()) and.push(onTask(employeeId.trim()));
-    if (and.length) where.AND = and;
     // today / overdue / waiting / open are the four numbers on a Team card, counted the same way
-    if (filter === 'today') { where.status = { in: OPEN }; where.dueDate = today; }
-    else if (filter === 'overdue') { where.status = { in: OPEN }; where.dueDate = { lt: today }; }
+    if (filter === 'today') Object.assign(where, dueTodayWhere(today));
+    // overdue carries its own OR (carryCount / dueDate), so it goes in AND, next to a search's OR
+    else if (filter === 'overdue') and.push(overdueTaskWhere(today));
     else if (filter === 'waiting') where.status = 'waiting';
     else if (filter === 'open') where.status = { in: OPEN };
     else if (filter === 'awaiting') where.status = 'submitted';
     else if (filter === 'done') where.status = 'done';
     else where.status = { notIn: ['cancelled'] };
+    if (and.length) where.AND = and;
 
     if (search.trim()) {
       const q = search.trim();
@@ -290,7 +308,9 @@ export class ManagementService {
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }], take: 300,
     });
     const creators = await this.loadCreators(rows.map((r) => r.createdById));
-    return rows.map((t) => this.shape(t, today, creators));
+    const shaped = rows.map((t) => this.shape(t, today, creators));
+    // the overdue list: most days late first (rolled tasks all share today's date)
+    return filter === 'overdue' ? shaped.sort((a, b) => b.overdueDays - a.overdueDays) : shaped;
   }
 
   /** งานของฉัน — เรียงตามสเปก: เกินกำหนด → เร่งด่วน → วันนี้ → พรุ่งนี้ → อื่น ๆ */
@@ -305,7 +325,7 @@ export class ManagementService {
     });
     const creators = await this.loadCreators(rows.map((r) => r.createdById));
     const rank = (t: any) => {
-      if (t.dueDate && new Date(t.dueDate) < today) return 0;              // เกินกำหนด
+      if (isTaskOverdue(t, today)) return 0;                              // เกินกำหนด
       if (t.priority === 'urgent') return 1;                               // เร่งด่วน
       if (t.dueDate && new Date(t.dueDate).getTime() === today.getTime()) return 2; // วันนี้
       if (t.dueDate && new Date(t.dueDate).getTime() === this.addDays(today, 1).getTime()) return 3;
@@ -708,7 +728,11 @@ export class ManagementService {
       data.assignedToId = lead; data.assigneeIds = nextIds;
     }
     const added = nextIds.filter((x) => x !== t.assignedToId && !peopleOn(t).includes(x) && x !== dto.assignedToId);
-    if (dto.dueDate !== undefined) data.dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
+    if (dto.dueDate !== undefined) {
+      data.dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
+      // a new due date starts the task again: the carried lateness belonged to the old one
+      Object.assign(data, carryAfterRedate(t.dueDate, data.dueDate));
+    }
     const updated = await this.prisma.task.update({ where: { id }, data });
     this.audited(user, 'update', t, { changes: Object.keys(data) });
     if (dto.assignedToId && dto.assignedToId !== t.assignedToId) {
