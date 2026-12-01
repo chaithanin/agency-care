@@ -27,7 +27,8 @@ function make(myEmp: Row | null = { id: 'e-me' }) {
 const MANAGER = { id: 'u-boss', name: 'Nina', role: 'manager', activeRole: 'manager' } as never;
 const SALES = { id: 'u-bob', name: 'Bob', role: 'sales', activeRole: 'sales' } as never;
 const onTask = (id: string) => ({ OR: [{ assignedToId: id }, { assigneeIds: { has: id } }] });
-const OPEN = ['pending', 'in_progress', 'waiting', 'submitted'];
+// `overdue` joined on 2026-12-01: a task in that (older) status is open work
+const OPEN = ['pending', 'in_progress', 'waiting', 'submitted', 'overdue'];
 
 describe('GET /management/tasks?employeeId= - one person\'s tasks', () => {
   it('matches the person as lead OR one of the people on the task', async () => {
@@ -70,14 +71,18 @@ describe('the four card numbers have a filter each, counted as the card counts t
     expect(queries[0].where.status).toEqual({ in: OPEN });
   });
 
-  it('today and overdue are unchanged: open tasks due today / before today', async () => {
+  it('today = open tasks due today and not already late; overdue = the one definition (overdue-one-definition.spec.ts)', async () => {
     const { svc, queries } = make();
     await svc.list(MANAGER, 'today', '', 'e-anna');
     await svc.list(MANAGER, 'overdue', '', 'e-anna');
-    expect(queries[0].where.status).toEqual({ in: OPEN });
+    expect(queries[0].where.status).toEqual({ in: OPEN.filter((s) => s !== 'overdue') });
     expect(queries[0].where.dueDate).toBeInstanceOf(Date);
-    expect(queries[1].where.status).toEqual({ in: OPEN });
-    expect(queries[1].where.dueDate.lt).toBeInstanceOf(Date);
+    expect(queries[0].where.carryCount).toBe(0);
+    // overdue sits in AND, next to the person's OR, with its own OR (carryCount / dueDate / status)
+    const overdue = queries[1].where.AND[1];
+    expect(overdue.status).toEqual({ notIn: ['done', 'cancelled'] });
+    expect(overdue.OR).toContainEqual({ carryCount: { gt: 0 } });
+    expect(overdue.OR.find((c: Row) => c.dueDate).dueDate.lt).toBeInstanceOf(Date);
   });
 });
 

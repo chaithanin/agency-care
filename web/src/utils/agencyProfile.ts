@@ -6,6 +6,8 @@
  * insisted on — that "no ratings" is never printed as 0.
  */
 
+import { isTaskOverdue } from './taskOverdue';
+
 // ── documents ────────────────────────────────────────────────────────────────
 
 export type DocRequirement = 'always' | 'owner_personal' | 'optional';
@@ -87,6 +89,8 @@ export interface AgencyTask {
   customerLeadId?: string | null;
   dealId?: string | null;
   createdAt?: string | null;
+  /** Days of lateness the nightly roll-over carried (it moves a late task's due date onto today). */
+  carryCount?: number | null;
 }
 
 export interface TaskBuckets {
@@ -108,8 +112,8 @@ export function taskBuckets(rows: AgencyTask[], today: string): TaskBuckets {
   for (const t of rows) {
     if (t.status === 'done') { out.done.push(t); continue; }
     if (t.status === 'cancelled') { out.cancelled.push(t); continue; }
-    const due = dayOf(t.dueDate);
-    if (t.status === 'overdue' || (due && due < today)) out.overdue.push(t);
+    // the one definition of overdue (utils/taskOverdue.ts): a rolled task is due today with a carry
+    if (isTaskOverdue(t, today)) out.overdue.push(t);
     else out.open.push(t);
   }
   // soonest deadline first; a task with no deadline sorts after the dated ones

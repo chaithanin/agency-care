@@ -37,6 +37,8 @@ import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { TASK_TYPES, taskTypeLabel } from '../utils/taskTypes';
+import { taskDaysOverdue } from '../utils/taskOverdue';
+import { businessToday } from '../utils/today';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 interface Task {
@@ -474,9 +476,13 @@ export default function TasksPage() {
                         } : {})} />
                       <Chip size="small" label={t(`tk.${tk.type}`)} variant="outlined" />
                       {tk.tag && <Chip size="small" label={taskTypeLabel(tk.tag)} variant="outlined" color="info" />}
-                      {!!tk.carryCount && tk.carryCount > 0 && tk.status !== 'done' && tk.status !== 'cancelled' && (
-                        <Chip size="small" label={`${tk.carryCount} days overdue`} sx={{ bgcolor: agingColor(tk.carryCount), color: '#fff', fontWeight: 700 }} />
-                      )}
+                      {/* one definition of overdue: carried days + days past the due date (utils/taskOverdue.ts) */}
+                      {(() => {
+                        const late = taskDaysOverdue(tk, businessToday());
+                        return late > 0 && (
+                          <Chip size="small" label={`${late} day${late === 1 ? '' : 's'} overdue`} sx={{ bgcolor: agingColor(late), color: '#fff', fontWeight: 700 }} />
+                        );
+                      })()}
                     </Stack>
                     {tk.status === 'cancelled' && tk.reason && (
                       <Typography variant="caption" sx={{ color: 'error.main', display: 'block', mt: 0.5 }}>✖ Reason: {tk.reason}</Typography>
@@ -492,7 +498,7 @@ export default function TasksPage() {
                       {tk.agency && <Typography variant="caption" color="text.secondary">🏪 {tk.agency.name}</Typography>}
                       {tk.customerName && <Typography variant="caption" color="text.secondary">👤 {tk.customerName}</Typography>}
                       {tk.dueDate && (
-                        <Typography variant="caption" color={tk.status === 'overdue' ? 'error' : 'text.secondary'}>
+                        <Typography variant="caption" color={taskDaysOverdue(tk, businessToday()) > 0 ? 'error' : 'text.secondary'}>
                           📅 {formatDate(tk.dueDate)}
                         </Typography>
                       )}

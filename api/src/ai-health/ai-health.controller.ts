@@ -1,6 +1,8 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
+import { bangkokToday } from '../common/day-range';
+import { overdueTaskSql } from '../task/task-overdue.rules';
 
 function healthLabel(score: number) {
   if (score >= 80) return 'excellent';
@@ -161,7 +163,7 @@ export class AiHealthController {
         GROUP BY employee_id`,
       this.db.$queryRaw<{ assigned_to_id: string; overdue: bigint }[]>`
         SELECT assigned_to_id,
-          COUNT(CASE WHEN status='overdue' OR (due_date < NOW() AND status != 'done') THEN 1 END) AS overdue
+          COUNT(CASE WHEN ${overdueTaskSql(bangkokToday())} THEN 1 END) AS overdue
         FROM tasks
         WHERE assigned_to_id = ANY(${empIds})
         GROUP BY assigned_to_id`,
