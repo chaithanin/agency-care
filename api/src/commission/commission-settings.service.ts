@@ -1,5 +1,7 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { recordAudit } from '../audit/audit-record';
 import { RequestUser } from '../common/current-user.decorator';
 import {
   AGENCY_TYPE_LABEL, AgencyType, BUILT_IN_DEFAULTS, RateDefaults, canSetAgencyRate, canSetDefaultRates,
@@ -10,9 +12,15 @@ import {
  * Commission PR 1 — the company's default rate per agency type, and what rate an agency's new deals
  * start from. The agency's own type/rate are saved through the normal agency form (AgencyService).
  */
+/** History entity for the company-wide default commission rates (owner, 2026-12-01). */
+export const COMMISSION_SETTING_ENTITY = 'commission_setting';
+
 @Injectable()
 export class CommissionSettingsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   /** The defaults in force. If the row cannot be read, the built-in 8% / 3% — never "no rate". */
   async defaults(): Promise<RateDefaults> {
@@ -67,6 +75,13 @@ export class CommissionSettingsService {
       }),
       this.prisma.commissionRateChange.createMany({ data: changes }),
     ]);
+    // The rate-change table keeps the detail; History gets one line for the running list.
+    const keys = (['companyDefaultPct', 'freelanceDefaultPct'] as const).filter((k) => before[k] !== next[k]);
+    recordAudit(this.audit, user.id, 'update', COMMISSION_SETTING_ENTITY, 'singleton', {
+      changes: [...keys],
+      before: Object.fromEntries(keys.map((k) => [k, before[k]])),
+      after: { name: 'default commission rates', ...Object.fromEntries(keys.map((k) => [k, next[k]])) },
+    });
     return this.get(user);
   }
 

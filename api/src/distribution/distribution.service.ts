@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -6,6 +6,11 @@ import { InventoryActor, inventoryCan } from '../inventory/inventory.permissions
 import { checkDistribution, isAllowedEvidence } from './distribution.rules';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { recipients } from '../notification-outbox/emit.rules';
+import { AuditService } from '../audit/audit.service';
+import { recordAudit } from '../audit/audit-record';
+
+/** History (owner, 2026-12-01): a distribution recorded on the Inventory / POSM pages. */
+export const STOCK_DISTRIBUTION_ENTITY = 'stock_distribution';
 
 export interface UploadedEvidence {
   buffer: Buffer;
@@ -21,6 +26,7 @@ export class DistributionService {
     private storage: StorageService,
     private inventory: InventoryService,
     private outbox: OutboxService,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   async actorOf(user: { id: string; role?: string; employeeId?: string }): Promise<InventoryActor> {
@@ -121,6 +127,10 @@ export class DistributionService {
       this.prisma.agency.findUnique({ where: { id: dto.agencyId }, select: { name: true } }).catch(() => null),
       this.prisma.posmItem.findUnique({ where: { id: dto.itemId }, select: { name: true, unit: true } }).catch(() => null),
     ]);
+    // Names and counts only - never the evidence files or who signed for them.
+    recordAudit(this.audit, actor.userId, 'create', STOCK_DISTRIBUTION_ENTITY, created.id, {
+      after: { name: itemRow?.name ?? null, qty, agency: agencyRow?.name ?? null, project: dto.project?.trim() || null, files: files.length },
+    });
     await this.outbox.emit('stock_distributed', recipients(await this.outbox.managerUserIds(), actor.userId), {
       refId: created.id, link: '/inventory',
       title: `Brochures distributed: ${itemRow?.name ?? 'item'}`,

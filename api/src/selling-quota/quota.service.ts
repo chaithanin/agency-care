@@ -1,15 +1,23 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { canMoveUnit, summarise } from './quota.rules';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { recipients, refKey } from '../notification-outbox/emit.rules';
+import { AuditService } from '../audit/audit.service';
+import { recordAudit } from '../audit/audit-record';
+
+/**
+ * History (owner, 2026-12-01): one audit row per quota action, keyed by the campaign (promotion) id;
+ * the page is /selling-quota. The per-unit trail stays in promotion_quota_history.
+ */
+export const SELLING_QUOTA_ENTITY = 'selling_quota';
 
 interface Actor { userId: string; role?: string }
 const isManager = (a: Actor) => ['super_admin', 'admin', 'manager'].includes(a.role ?? '');
 
 @Injectable()
 export class QuotaService {
-  constructor(private prisma: PrismaService, private outbox: OutboxService) {}
+  constructor(private prisma: PrismaService, private outbox: OutboxService, @Optional() private readonly audit?: AuditService) {}
 
   /** module 8 — quota changes go to the promotion's author and the other managers. */
   private async quotaAudience(actorUserId: string, promotionIds: (string | null | undefined)[]) {
@@ -77,6 +85,9 @@ export class QuotaService {
     // one notification per add action (not one per unit), only when something was added
     const added = results.filter((r) => r.ok).length;
     if (added) {
+      recordAudit(this.audit, actor.userId, 'create', SELLING_QUOTA_ENTITY, promotionId, {
+        after: { units: added }, note: `${added} unit(s) added to the quota`,
+      });
       const aud = await this.quotaAudience(actor.userId, [promotionId]);
       await this.outbox.emit('quota_unit_added', aud.to, {
         refId: refKey(promotionId, 'add', Date.now()), link: '/selling-quota',
@@ -95,6 +106,10 @@ export class QuotaService {
     await this.prisma.$transaction(async (tx) => {
       await tx.promotionQuotaUnit.update({ where: { id: row.id }, data: { active: false, removedAt: new Date() } });
       await tx.promotionQuotaHistory.create({ data: { unitId, fromPromotionId: promotionId, action: 'remove', unitStatusAtMove: unit?.status ?? 'unknown', movedById: actor.userId } });
+    });
+    const u = await this.prisma.unit.findUnique({ where: { id: unitId }, select: { project: true, room: true } }).catch(() => null);
+    recordAudit(this.audit, actor.userId, 'delete', SELLING_QUOTA_ENTITY, promotionId, {
+      before: { unitId, room: u ? `${u.project ?? ''} ${u.room ?? ''}`.trim() : null }, note: 'unit removed from the quota',
     });
     return { ok: true };
   }
@@ -130,6 +145,12 @@ export class QuotaService {
       this.prisma.unit.findUnique({ where: { id: unitId }, select: { project: true, room: true } }).catch(() => null),
     ]);
     const from = current ? aud.title.get(current.promotionId) ?? 'another campaign' : 'no campaign';
+    recordAudit(this.audit, actor.userId, 'update', SELLING_QUOTA_ENTITY, toPromotionId, {
+      changes: ['promotionId'],
+      before: { promotionId: current?.promotionId ?? null },
+      after: { promotionId: toPromotionId, unitId, room: room ? `${room.project ?? ''} ${room.room ?? ''}`.trim() : null },
+      note: `unit moved from ${from} to ${aud.title.get(toPromotionId) ?? 'a campaign'}`,
+    });
     await this.outbox.emit('quota_unit_moved', aud.to, {
       refId: history.id, link: '/selling-quota',
       title: `Unit moved: ${room ? `${room.project} ${room.room}` : 'unit'}`,

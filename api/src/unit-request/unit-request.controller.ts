@@ -25,14 +25,14 @@ export class UnitRequestController {
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() body: any) {
-    return this.service.update(id, body);
+  update(@Param('id') id: string, @Body() body: any, @CurrentUser() user?: RequestUser) {
+    return this.service.update(id, body, user?.id);
   }
 
   // มอบหมาย Closer — manager/admin/closer
   @Roles('admin', 'super_admin', 'manager', 'closer')
   @Patch(':id/assign')
-  assign(@Param('id') id: string, @Body('closerId') closerId: string) {
-    return this.service.assignCloser(id, closerId);
+  assign(@Param('id') id: string, @Body('closerId') closerId: string, @CurrentUser() user?: RequestUser) {
+    return this.service.assignCloser(id, closerId, user?.id);
   }
 }

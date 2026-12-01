@@ -1,6 +1,6 @@
 import {
   Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards,
-  UseInterceptors, UploadedFile, BadRequestException,
+  UseInterceptors, UploadedFile, BadRequestException, Optional,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
@@ -8,6 +8,16 @@ import { JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { parseDayUTC } from '../common/day-range';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
+
+/** Audit entity for a training record - the History drawer on /training (owner, 2026-12-01). */
+export const TRAINING_RECORD_ENTITY = 'training_record';
+/** Fields an edit is compared on; long text and the attachment list are named, never copied. */
+const TRAINING_FIELDS = [
+  'employeeId', 'trainingName', 'description', 'trainingDate', 'hours', 'score', 'passed', 'certificate',
+  'notes', 'trainerId', 'trainerName', 'participantIds', 'tags', 'attachments',
+];
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
 
@@ -29,6 +39,7 @@ export class TrainingController {
   constructor(
     private readonly db: PrismaService,
     private readonly storage: StorageService,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   @Get()
@@ -56,8 +67,8 @@ export class TrainingController {
   }
 
   @Post()
-  create(@Req() req: ReqUser, @Body() dto: TrainingDto) {
-    return this.db.trainingRecord.create({
+  async create(@Req() req: ReqUser, @Body() dto: TrainingDto) {
+    const row = await this.db.trainingRecord.create({
       data: {
         employeeId: dto.employeeId,
         trainingName: dto.trainingName,
@@ -76,18 +87,30 @@ export class TrainingController {
         createdById: req.user.id,
       },
     });
+    recordAudit(this.audit, req.user.id, 'create', TRAINING_RECORD_ENTITY, row.id, {
+      after: { name: row.trainingName, ...auditSnapshot(row, ['employeeId', 'trainingDate', 'hours', 'score', 'passed']) },
+    });
+    return row;
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: Record<string, unknown>) {
+  async update(@Param('id') id: string, @Body() dto: Record<string, unknown>, @Req() req?: ReqUser) {
     const data = { ...dto };
     if (data.trainingDate) data.trainingDate = new Date(data.trainingDate as string);
-    return this.db.trainingRecord.update({ where: { id }, data });
+    const before = this.audit ? await this.db.trainingRecord.findUnique({ where: { id } }) : null;
+    const row = await this.db.trainingRecord.update({ where: { id }, data });
+    const changes = auditChanges(before as never, row as never, TRAINING_FIELDS.filter((f) => f in data), { name: row.trainingName });
+    if (changes.changes.length) recordAudit(this.audit, req?.user?.id, 'update', TRAINING_RECORD_ENTITY, id, changes);
+    return row;
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.db.trainingRecord.delete({ where: { id } });
+  async remove(@Param('id') id: string, @Req() req?: ReqUser) {
+    const row = await this.db.trainingRecord.delete({ where: { id } });
+    recordAudit(this.audit, req?.user?.id, 'delete', TRAINING_RECORD_ENTITY, id, {
+      before: { name: row.trainingName, ...auditSnapshot(row, ['employeeId', 'trainingDate']) },
+    });
+    return row;
   }
 
   // ── อัปโหลดไฟล์/รูปแนบการอบรม ──
@@ -130,6 +153,12 @@ export class TrainingController {
         });
         created++;
       } catch { /* ข้ามแถวที่ผิด */ }
+    }
+    // One row for the whole import, with the counts - not one per training record.
+    if (created) {
+      recordAudit(this.audit, req.user.id, 'create', TRAINING_RECORD_ENTITY, undefined, {
+        via: 'import', note: `imported ${created} of ${rows.length} rows`, after: { created, total: rows.length },
+      });
     }
     return { created, total: rows.length };
   }

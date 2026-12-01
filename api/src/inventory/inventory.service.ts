@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -14,6 +14,13 @@ import { OutboxService } from '../notification-outbox/outbox.service';
 // so the material request module can depend on this one without a cycle.
 import { SPENDING_MOVES, STOCK_PROMISE_LOCK, promiseBreach, storedItems } from '../material-request/material-request.rules';
 import { crossedLow, recipients, refKey } from '../notification-outbox/emit.rules';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
+
+/** History (owner, 2026-12-01): the audit entities the Inventory page (/inventory) writes. */
+export const STOCK_LOCATION_ENTITY = 'stock_location';
+export const STOCK_TRANSACTION_ENTITY = 'stock_transaction';
+const LOCATION_FIELDS = ['name', 'type', 'project', 'note', 'isActive'];
 
 const cuid = () => `c${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
 
@@ -30,7 +37,7 @@ export interface PostMove {
 
 @Injectable()
 export class InventoryService {
-  constructor(private prisma: PrismaService, private outbox: OutboxService) {}
+  constructor(private prisma: PrismaService, private outbox: OutboxService, @Optional() private readonly audit?: AuditService) {}
 
   async actorOf(user: { id: string; role?: string; employeeId?: string }): Promise<InventoryActor> {
     const emp = user.employeeId
@@ -53,13 +60,17 @@ export class InventoryService {
     if (!isStockLocationType(dto.type)) {
       throw new BadRequestException(`type must be one of ${STOCK_LOCATION_TYPES.join(', ')}`);
     }
-    return this.prisma.stockLocation.create({
+    const created = await this.prisma.stockLocation.create({
       data: {
         name: dto.name.trim(), type: dto.type as StockLocationType,
         project: dto.project?.trim() || null, note: dto.note?.trim() || null,
         createdById: actor.userId,
       },
     });
+    recordAudit(this.audit, actor.userId, 'create', STOCK_LOCATION_ENTITY, created.id, {
+      after: auditSnapshot(created, ['name', 'type', 'project']),
+    });
+    return created;
   }
 
   async updateLocation(actor: InventoryActor, id: string, dto: { name?: string; type?: string; project?: string; note?: string; isActive?: boolean }) {
@@ -75,7 +86,10 @@ export class InventoryService {
     if (dto.project !== undefined) data.project = dto.project.trim() || null;
     if (dto.note !== undefined) data.note = dto.note.trim() || null;
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
-    return this.prisma.stockLocation.update({ where: { id }, data });
+    const updated = await this.prisma.stockLocation.update({ where: { id }, data });
+    const meta = auditChanges(loc, data as Record<string, unknown>, LOCATION_FIELDS, { name: loc.name });
+    if (meta.changes.length) recordAudit(this.audit, actor.userId, 'update', STOCK_LOCATION_ENTITY, id, meta);
+    return updated;
   }
 
   // ── balances / reads ─────────────────────────────────────────
@@ -160,6 +174,13 @@ export class InventoryService {
   ): Promise<{ id: string; balanceAfter: number }> {
     if (!opts.skipPermission) assertInventory(actor, 'postTransaction', 'change stock');
     const posted = await this.prisma.$transaction((tx) => this.postWithin(tx, actor, dto));
+    // History: a move typed on the Inventory page. A caller that skips the permission check is
+    // another module posting on its own behalf (a PR receipt), and that module keeps its own history.
+    if (!opts.skipPermission) {
+      this.auditMove(actor.userId, posted.id, dto.itemId, {
+        type: dto.type, qty: posted.delta, balanceAfter: posted.balanceAfter, locationId: dto.locationId,
+      }, dto.type);
+    }
     await this.notifyIfLow(dto.itemId, posted.delta, posted.id, actor.userId);
     return { id: posted.id, balanceAfter: posted.balanceAfter };
   }
@@ -285,7 +306,27 @@ export class InventoryService {
       await tx.stockBalance.update({ where: { id: dstBalId }, data: { qty: inLeg.balanceAfter } });
       await this.mirrorPosmStock(tx, dto.itemId);
       return { transferGroupId: group, sourceBalance: outLeg.balanceAfter, destBalance: inLeg.balanceAfter };
+    }).then((done) => {
+      this.auditMove(actor.userId, done.transferGroupId, dto.itemId, {
+        type: 'transfer', qty: Number(dto.qty), sourceLocationId: dto.sourceLocationId, destLocationId: dto.destLocationId,
+      }, 'transfer');
+      return done;
     });
+  }
+
+  /**
+   * One History row for a stock move, named by the item. The name is looked up after the move
+   * and the row is written without being awaited: a slow or failing lookup never holds the move.
+   */
+  private auditMove(userId: string, id: string, itemId: string, facts: Record<string, unknown>, verb: string) {
+    if (!this.audit) return;
+    void (async () => {
+      const item = await this.prisma.posmItem.findUnique({ where: { id: itemId }, select: { name: true, code: true } }).catch(() => null);
+      recordAudit(this.audit, userId, 'create', STOCK_TRANSACTION_ENTITY, id, {
+        after: { name: item?.name ?? null, code: item?.code ?? null, itemId, ...facts },
+        note: `stock ${verb}`,
+      });
+    })().catch(() => {});
   }
 
   /**

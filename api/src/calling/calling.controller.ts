@@ -32,7 +32,7 @@ export class CallingController {
 
   /** Future AI pipeline attaches transcript/summary/key-points/follow-up/action-items here. */
   @Patch(':id/ai')
-  saveAi(@Param('id') id: string, @Body() body: any) { return this.svc.saveAi(id, body ?? {}); }
+  saveAi(@Param('id') id: string, @Body() body: any, @CurrentUser() user?: RequestUser) { return this.svc.saveAi(id, body ?? {}, user?.id); }
 
   // ── SureMDM call-log source (PREPARED — inert until env set) ──
   @Get('suremdm/status')
@@ -48,5 +48,5 @@ export class CallingController {
 
   @Post('suremdm/sync')
   @Roles('admin', 'super_admin', 'manager')
-  sureSync() { return this.svc.syncFromSureMdm(); }
+  sureSync(@CurrentUser() user?: RequestUser) { return this.svc.syncFromSureMdm(user?.id); }
 }

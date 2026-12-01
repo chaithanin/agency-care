@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { projectsShownEmptyText, projectsShownTo } from './projects-shown.rules';
 import { VenioService } from '../venio/venio.service';
 import { AuditService } from '../audit/audit.service';
+import { auditChanges, recordAudit } from '../audit/audit-record';
 import { DealsService } from '../deals/deals.service';
 import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { WorkflowService } from '../automation/automation.service';
@@ -586,7 +587,7 @@ export class CustomerLeadService {
       .map((m) => `${m.owner}${m.owners.length ? ` (${m.owners.join(', ')})` : ''} — registered ${m.claimedAt.toISOString().slice(0, 10)}`)
       .join(' · ');
 
-    return this.prisma.customerDuplicateOverride.create({
+    const created = await this.prisma.customerDuplicateOverride.create({
       data: {
         matchKey: dup.matchKey,
         firstName: dto.firstName?.trim() || null,
@@ -598,6 +599,12 @@ export class CustomerLeadService {
         approverId: dto.approverId || null,
       },
     });
+    // History (owner, 2026-12-01): the customer's name and the reason, never the phone digits the
+    // match was made on.
+    recordAudit(this.audit, userId, 'create', DUPLICATE_OVERRIDE_ENTITY, created.id, {
+      after: { name: overrideName(created), status: created.status }, reason: shortText(created.reason),
+    });
+    return created;
   }
 
   async listOverrides(params: { status?: string; requestedById?: string }) {
@@ -619,13 +626,18 @@ export class CustomerLeadService {
     const row = await this.prisma.customerDuplicateOverride.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('Request not found');
     if (row.status !== 'pending') throw new BadRequestException(`This request was already ${row.status === 'used' ? 'used' : 'resolved'}`);
-    return this.prisma.customerDuplicateOverride.update({
+    const decided = await this.prisma.customerDuplicateOverride.update({
       where: { id },
       data: {
         status: approve ? 'approved' : 'rejected',
         approverId: userId, decisionNote: note ?? null, decidedAt: new Date(),
       },
     });
+    recordAudit(this.audit, userId, approve ? 'approve' : 'update', DUPLICATE_OVERRIDE_ENTITY, id, {
+      changes: ['status'], before: { status: row.status }, after: { name: overrideName(decided), status: decided.status },
+      ...(shortText(note) ? { note: shortText(note) } : {}),
+    });
+    return decided;
   }
 
   // Venio master import (non-agency customers) → CustomerLead, จับคู่ด้วยชื่อ, เติมช่องว่าง
@@ -660,6 +672,11 @@ export class CustomerLeadService {
       } catch { skipped++; }
     }
     if (batch) await this.prisma.importBatch.update({ where: { id: batch.id }, data: { createdCount: created, updatedCount: updated, skippedCount: skipped } }).catch(() => {});
+    // one History row for the whole file, not one per customer
+    recordAudit(this.audit, userId, 'create', CUSTOMER_IMPORT_ENTITY, batch?.id, {
+      via: 'excel_import', created, updated, skipped, total: rows.length,
+      note: `${created} created, ${updated} updated, ${skipped} skipped`,
+    });
     return { created, updated, skipped };
   }
 
@@ -896,6 +913,11 @@ export class CustomerLeadService {
     }
     // Same fold as on create, so editing a lead cannot reintroduce a second spelling of one tag.
     if (dto.tags !== undefined && this.tags) dto.tags = await this.tags.canonicaliseFor('lead', dto.tags);
+    // the row as it was, so History lists only what really changed (and never the phone/e-mail values)
+    // (a failed read only makes History less specific - it never stops the save)
+    const beforeRow = await Promise.resolve()
+      .then(() => this.prisma.customerLead.findUnique({ where: { id } }))
+      .catch(() => null);
     const updated = await this.prisma.customerLead.update({ where: { id }, data: this.clean(dto) });
 
     // Follow-up / Report Status → Kanban: when the lead's reportStatus changes, move its linked
@@ -936,12 +958,17 @@ export class CustomerLeadService {
         daysSinceClose: days, within90: days !== null && days <= 90,
       }, userId);
     }
-    const changes: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(dto)) {
-      changes[k] = v instanceof Date ? v.toISOString() : v;
-    }
+    // Was `changes: { ...dto }` - every value sent, phone, e-mail and National ID included, and an
+    // object History could not read. Now: the fields that changed, before and after, private ones
+    // named but never copied (audit-changes.ts).
+    const diff = auditChanges(
+      beforeRow as unknown as Record<string, unknown> | null,
+      updated as unknown as Record<string, unknown>,
+      Object.keys(this.clean(dto)),
+      { name: updated.name },
+    );
     void this.audit.log(userId, 'update', 'customer_lead', id, {
-      changes,
+      ...diff,
       ...(isClosing
         ? { closed: true, status: updated.status, lostReason: dto.lostReason ?? updated.lostReason }
         : {}),
@@ -1044,6 +1071,8 @@ export class CustomerLeadService {
         dueDate: dto.dueDate ? new Date(dto.dueDate) : (followUp ? new Date(followUp) : undefined), createdById: userId,
       },
     });
+    // the kind and the customer only - a contact's phone/e-mail or a note's words stay out of History
+    recordAudit(this.audit, userId, 'create', 'customer_record', rec.id, { after: { kind: rec.kind, leadId: customerLeadId } });
     // WF4 — activity → timeline + update lead follow-up (append-only via engine)
     if (dto.kind === 'conversation') {
       void this.wf.emit('activity.logged', 'lead', customerLeadId, {
@@ -1266,10 +1295,15 @@ export class CustomerLeadService {
   // quick "log contact" — bumps lastContactedAt and optionally sets next follow-up
   async logContact(id: string, nextFollowUpAt?: string, user?: EditUser) {
     await this.assertLeadAccess(id, user);
-    return this.prisma.customerLead.update({
+    const row = await this.prisma.customerLead.update({
       where: { id },
       data: { lastContactedAt: new Date(), ...(nextFollowUpAt ? { nextFollowUpAt: new Date(nextFollowUpAt) } : {}) },
     });
+    recordAudit(this.audit, user?.id, 'update', 'customer_lead', id, {
+      changes: nextFollowUpAt ? ['lastContactedAt', 'nextFollowUpAt'] : ['lastContactedAt'],
+      after: { name: row.name }, note: 'logged a contact',
+    });
+    return row;
   }
 
   // ฟิลด์ภายในที่ client ห้ามเซ็ตเอง (mass-assignment) — id/timestamps + legacy/import/activation
@@ -1335,6 +1369,23 @@ export class CustomerLeadService {
       }).then(() => { imported++; }).catch(() => {});
     }
     if (batch) await this.prisma.importBatch.update({ where: { id: batch.id }, data: { createdCount: imported } }).catch(() => {});
+    recordAudit(this.audit, userId, 'create', CUSTOMER_IMPORT_ENTITY, batch?.id, {
+      via: 'venio_import', imported, total: deals.length, note: `${imported} of ${deals.length} imported from Venio`,
+    });
     return { imported };
   }
+}
+
+/** History entity for a request to re-register a customer who matches another owner's. */
+export const DUPLICATE_OVERRIDE_ENTITY = 'customer_duplicate_override';
+/** History entity for one customer import (Excel master file or Venio), keyed by its import batch. */
+export const CUSTOMER_IMPORT_ENTITY = 'customer_import';
+
+function overrideName(r: { firstName?: string | null; lastName?: string | null }): string {
+  return [r.firstName, r.lastName].filter(Boolean).join(' ').trim() || 'customer';
+}
+/** A short reason or note for History; a long one is left out rather than cut mid-sentence. */
+function shortText(v: unknown): string | undefined {
+  const t = typeof v === 'string' ? v.trim() : '';
+  return t && t.length <= 200 ? t : undefined;
 }

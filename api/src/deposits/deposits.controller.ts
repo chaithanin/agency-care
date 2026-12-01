@@ -25,8 +25,9 @@ export class DepositsController {
   createDeposit(
     @Param('leadId') leadId: string,
     @Body() dto: any,
+    @CurrentUser() user?: RequestUser,
   ) {
-    return this.svc.createDeposit(leadId, dto);
+    return this.svc.createDeposit(leadId, dto, user?.id);
   }
 
   @Roles('admin', 'closer', 'sales')
@@ -37,8 +38,8 @@ export class DepositsController {
 
   @Roles('admin', 'closer', 'sales')
   @Patch(':id')
-  updateDeposit(@Param('id') id: string, @Body() dto: any) {
-    return this.svc.updateDeposit(id, dto);
+  updateDeposit(@Param('id') id: string, @Body() dto: any, @CurrentUser() user?: RequestUser) {
+    return this.svc.updateDeposit(id, dto, user?.id);
   }
 
   @Roles('admin', 'closer', 'sales')
@@ -71,7 +72,7 @@ export class DepositsController {
 
   @Roles('admin', 'closer', 'sales')
   @Post(':id/followup')
-  sendFollowup(@Param('id') id: string) {
-    return this.svc.sendFollowup(id);
+  sendFollowup(@Param('id') id: string, @CurrentUser() user?: RequestUser) {
+    return this.svc.sendFollowup(id, user?.id);
   }
 }

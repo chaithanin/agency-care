@@ -463,7 +463,13 @@ describe('editing a unit by hand', () => {
     const w = world({ units: [room({ status: 'sold', bookingId: 'd1' })] });
     const res = await w.booking().updateUnit('a', { status: 'available' }, 'u-manager');
     expect(res).toMatchObject({ status: 'available', bookingId: null });
-    expect(w.audits).toEqual([['u-manager', 'update', 'unit', 'a', { released: true, fromStatus: 'sold', fromBookingId: 'd1' }]]);
+    // One History row (owner, 2026-12-01: every edit is on record); the release is named in it.
+    expect(w.audits).toHaveLength(1);
+    expect(w.audits[0].slice(0, 4)).toEqual(['u-manager', 'update', 'unit', 'a']);
+    expect(w.audits[0][4]).toMatchObject({
+      released: true, fromStatus: 'sold', fromBookingId: 'd1',
+      changes: ['status'], before: { status: 'sold' }, after: { status: 'available' },
+    });
   });
 
   it('a link left behind by the old edit is cleared the next time the unit is saved as available', async () => {
@@ -477,7 +483,10 @@ describe('editing a unit by hand', () => {
     const w = world({ units: [room({ status: 'reserved', bookingId: 'd1' })] });
     await w.booking().updateUnit('a', { status: 'reserved', priceTC: '5,100,000' }, 'u1');
     expect(w.unit('a')).toMatchObject({ status: 'reserved', bookingId: 'd1', priceTC: 5_100_000 });
-    expect(w.audits).toHaveLength(0);
+    // the ordinary History row for the price, and no release in it
+    expect(w.audits).toHaveLength(1);
+    expect(w.audits[0][4]).toMatchObject({ changes: ['priceTC'] });
+    expect(w.audits[0][4]).not.toHaveProperty('released');
   });
 
   it('an edit that does not mention the status leaves the link alone', async () => {
@@ -490,7 +499,10 @@ describe('editing a unit by hand', () => {
     const w = world({ units: [room({ status: 'booked' })] });
     const res = await w.booking().updateUnit('a', { status: 'available' }, 'u1');
     expect(res.status).toBe('available');
-    expect(w.audits).toHaveLength(0);
+    // the edit is on record (History), but it released nothing
+    expect(w.audits).toHaveLength(1);
+    expect(w.audits[0][4]).toMatchObject({ changes: ['status'] });
+    expect(w.audits[0][4]).not.toHaveProperty('released');
   });
 });
 
@@ -575,7 +587,9 @@ describe('editing a unit that changed while the dialog was open', () => {
     const w = world({ units: [room({ status: 'reserved', bookingId: 'd1' })] });
     await w.booking().updateUnit('a', { priceTC: '5,500,000' }, 'u-mgr');
     expect(w.unit('a')).toMatchObject({ status: 'reserved', bookingId: 'd1', priceTC: 5_500_000 });
-    expect(w.audits).toHaveLength(0);
+    expect(w.audits).toHaveLength(1);
+    expect(w.audits[0][4]).toMatchObject({ changes: ['priceTC'] });
+    expect(w.audits[0][4]).not.toHaveProperty('released');
   });
 
   it('a status change made from a status the unit no longer has is refused, and nothing is written', async () => {
