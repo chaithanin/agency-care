@@ -1,5 +1,7 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
 import { checkLinks, groupByMonth, linkError } from './drive-link.rules';
 import {
   Frequency, ReviewStatus, canTransition, daysLate, displayStatus, isFrequency, nextDueDate,
@@ -10,9 +12,18 @@ import { recipients, refKey } from '../notification-outbox/emit.rules';
 interface Actor { userId: string; role?: string }
 const isManager = (a: Actor) => ['super_admin', 'admin', 'manager'].includes(a.role ?? '');
 
+/** Audit entity names for the History drawer on /construction (owner, 2026-12-01). */
+export const CONSTRUCTION_SCHEDULE_ENTITY = 'construction_schedule';
+export const CONSTRUCTION_ROUND_ENTITY = 'construction_round';
+const SCHEDULE_FIELDS = ['project', 'frequency', 'deadlineTime', 'responsibleId', 'approverId', 'remindBeforeDays', 'remindAfterDays', 'isActive', 'note'];
+
 @Injectable()
 export class ConstructionService {
-  constructor(private prisma: PrismaService, private outbox: OutboxService) {}
+  constructor(
+    private prisma: PrismaService,
+    private outbox: OutboxService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   actorOf(user: { id: string; role?: string }): Actor {
     return { userId: user.id, role: user.role };
@@ -42,6 +53,9 @@ export class ConstructionService {
     });
     // create the first round; subsequent ones are generated on demand from frequency
     await this.prisma.constructionRound.create({ data: { scheduleId: schedule.id, dueDate: new Date(dto.firstDueDate) } });
+    recordAudit(this.audit, actor.userId, 'create', CONSTRUCTION_SCHEDULE_ENTITY, schedule.id, {
+      after: { name: schedule.project, ...auditSnapshot(schedule, ['frequency', 'deadlineTime']), firstDueDate: dto.firstDueDate },
+    });
     return schedule;
   }
 
@@ -50,7 +64,7 @@ export class ConstructionService {
     const cur = await this.prisma.constructionSchedule.findUnique({ where: { id } });
     if (!cur) throw new NotFoundException('Schedule not found');
     if (dto.frequency !== undefined && !isFrequency(dto.frequency)) throw new BadRequestException('Unknown frequency');
-    return this.prisma.constructionSchedule.update({
+    const updated = await this.prisma.constructionSchedule.update({
       where: { id },
       data: {
         ...(dto.project !== undefined ? { project: dto.project.trim() } : {}),
@@ -64,6 +78,9 @@ export class ConstructionService {
         ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
       },
     });
+    const changes = auditChanges(cur as never, updated as never, SCHEDULE_FIELDS, { name: updated.project });
+    if (changes.changes.length) recordAudit(this.audit, actor.userId, 'update', CONSTRUCTION_SCHEDULE_ENTITY, id, changes);
+    return updated;
   }
 
   /** Generate the next round from the last round's due date + frequency (date editable after). */
@@ -74,13 +91,21 @@ export class ConstructionService {
     const last = await this.prisma.constructionRound.findFirst({ where: { scheduleId }, orderBy: { dueDate: 'desc' } });
     const base = last?.dueDate ?? new Date();
     const due = overrideDueDate ? new Date(overrideDueDate) : nextDueDate(base, schedule.frequency as Frequency);
-    return this.prisma.constructionRound.create({ data: { scheduleId, dueDate: due } });
+    const round = await this.prisma.constructionRound.create({ data: { scheduleId, dueDate: due } });
+    recordAudit(this.audit, actor.userId, 'create', CONSTRUCTION_ROUND_ENTITY, round.id, {
+      after: { name: schedule.project, dueDate: due.toISOString(), scheduleId },
+    });
+    return round;
   }
 
   async setRoundDueDate(actor: Actor, roundId: string, dueDate: string) {
     if (!isManager(actor)) throw new ForbiddenException('Only an admin or manager can move a round');
     if (!dueDate) throw new BadRequestException('A due date is required');
-    return this.prisma.constructionRound.update({ where: { id: roundId }, data: { dueDate: new Date(dueDate) } });
+    const before = await this.prisma.constructionRound.findUnique({ where: { id: roundId }, include: { schedule: { select: { project: true } } } });
+    const updated = await this.prisma.constructionRound.update({ where: { id: roundId }, data: { dueDate: new Date(dueDate) } });
+    const changes = auditChanges(before as never, updated as never, ['dueDate'], { name: before?.schedule?.project });
+    if (changes.changes.length) recordAudit(this.audit, actor.userId, 'update', CONSTRUCTION_ROUND_ENTITY, roundId, changes);
+    return updated;
   }
 
   // ── rounds (responsible submits, approver reviews) ───────────
@@ -115,9 +140,14 @@ export class ConstructionService {
     if (!round) throw new NotFoundException('Round not found');
     if (round.reviewStatus === 'approved') throw new BadRequestException('This round is approved and can no longer be edited');
     if (!dto.content?.trim()) throw new BadRequestException('Content is required');
-    return this.prisma.constructionRoundItem.create({
+    const item = await this.prisma.constructionRoundItem.create({
       data: { roundId, content: dto.content.trim(), photos: (dto.photos ?? []) as never, progressPct: Math.max(0, Math.min(100, dto.progressPct ?? 0)) },
     });
+    // The update is recorded against its round; the text and the photo links are not copied.
+    recordAudit(this.audit, actor.userId, 'update', CONSTRUCTION_ROUND_ENTITY, roundId, {
+      note: 'added an update', after: { progressPct: item.progressPct, photos: (dto.photos ?? []).length },
+    });
+    return item;
   }
 
   /** Submit a round — allowed even after the deadline (not locked); days-late is recorded. */
@@ -178,6 +208,10 @@ export class ConstructionService {
         daysLate: daysLate(round.dueDate, round.schedule.deadlineTime, now),
       },
     });
+    recordAudit(this.audit, actor.userId, 'update', CONSTRUCTION_ROUND_ENTITY, roundId, {
+      changes: ['reviewStatus'], before: { reviewStatus: round.reviewStatus },
+      after: { name: round.schedule.project, reviewStatus: 'submitted', daysLate: updated.daysLate ?? 0 },
+    });
     // module 8 — the approver (managers if none); a resubmission after a bounce is a new occurrence
     const approvers = round.schedule.approverId ? [round.schedule.approverId] : await this.outbox.managerUserIds();
     await this.outbox.emit('construction_submitted', recipients(approvers, actor.userId), {
@@ -205,6 +239,10 @@ export class ConstructionService {
         // bounced back to pending clears the submission so it can be resubmitted
         ...(to === 'pending' ? { submittedAt: null, submittedById: null } : {}),
       },
+    });
+    recordAudit(this.audit, actor.userId, to === 'approved' ? 'approve' : 'update', CONSTRUCTION_ROUND_ENTITY, roundId, {
+      changes: ['reviewStatus'], before: { reviewStatus: round.reviewStatus }, after: { reviewStatus: to },
+      ...(note?.trim() && note.trim().length <= 120 ? { note: note.trim() } : {}),
     });
     if (to === 'approved') {
       // module 8 — the responsible person and whoever submitted the round

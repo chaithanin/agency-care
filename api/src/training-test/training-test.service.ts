@@ -1,5 +1,7 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, recordAudit } from '../audit/audit-changes';
 import { StorageService } from '../storage/storage.service';
 import { buildCertificatePdf } from './certificate';
 import {
@@ -10,9 +12,21 @@ import { attemptEvent, recipients, refKey } from '../notification-outbox/emit.ru
 
 interface Actor { userId: string; role?: string; employeeId?: string }
 
+/**
+ * Audit entities for the History drawer on /training-test (owner, 2026-12-01). The material and the
+ * question bank (with its answer key) are never copied into a row - an edit to them is named only.
+ */
+export const TRAINING_COURSE_ENTITY = 'training_course';
+export const TRAINING_ATTEMPT_ENTITY = 'training_attempt';
+
 @Injectable()
 export class TrainingTestService {
-  constructor(private prisma: PrismaService, private storage: StorageService, private outbox: OutboxService) {}
+  constructor(
+    private prisma: PrismaService,
+    private storage: StorageService,
+    private outbox: OutboxService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   actorOf(user: { id: string; role?: string; employeeId?: string }): Actor {
     return { userId: user.id, role: user.role, employeeId: user.employeeId };
@@ -116,13 +130,17 @@ export class TrainingTestService {
     const check = checkQuestions(dto.questions ?? []);
     if (!check.ok) throw new BadRequestException(check.error);
 
-    return this.prisma.trainingCourse.create({
+    const created = await this.prisma.trainingCourse.create({
       data: {
         title: dto.title.trim(), sourceType: dto.sourceType, sourceRef: dto.sourceRef?.trim() || null,
         material: dto.material.trim(), passingScore: dto.passingScore ?? 80, version: 1, createdById: actor.userId,
         questions: { create: dto.questions.map((q, i) => ({ version: 1, prompt: q.prompt.trim(), options: q.options as never, correctIndex: q.correctIndex, sortOrder: i })) },
       },
     });
+    recordAudit(this.audit, actor.userId, 'create', TRAINING_COURSE_ENTITY, created.id, {
+      after: { title: created.title, sourceType: created.sourceType, passingScore: created.passingScore, questions: dto.questions.length },
+    });
+    return created;
   }
 
   /**
@@ -170,6 +188,9 @@ export class TrainingTestService {
       }
       return updated;
     });
+    const changes = auditChanges(course as never, saved as never, ['title', 'sourceRef', 'material', 'passingScore', 'version'], { title: saved.title });
+    if (questionsChanged) changes.changes.push('questions');
+    if (changes.changes.length) recordAudit(this.audit, actor.userId, 'update', TRAINING_COURSE_ENTITY, courseId, changes);
 
     // module 8 — a new version is a new occurrence for everyone assigned (after commit)
     if (bump) {
@@ -240,6 +261,11 @@ export class TrainingTestService {
     // module 8 — one notification per learner; re-assigning with the same due date is swallowed
     if (assigned.length) {
       const course = await this.prisma.trainingCourse.findUnique({ where: { id: courseId }, select: { title: true } }).catch(() => null);
+      // One row for the assignment, with who was assigned (employee ids) - not one per person.
+      recordAudit(this.audit, actor.userId, 'assign', TRAINING_COURSE_ENTITY, courseId, {
+        after: { title: course?.title ?? null, employeeIds: assigned.slice(0, 50), count: assigned.length, dueDate: dueDate ?? null },
+        note: `assigned ${assigned.length} ${assigned.length === 1 ? 'person' : 'people'}`,
+      });
       const emps = await this.prisma.employee.findMany({ where: { id: { in: assigned } }, select: { id: true, userId: true } }).catch(() => []);
       const due = dueDate ? new Date(dueDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : null;
       for (const e of emps) {
@@ -288,6 +314,11 @@ export class TrainingTestService {
       certificatePath = path;
       await this.prisma.trainingAttempt.update({ where: { id: attempt.id }, data: { certificatePath } });
     }
+    // The answers themselves are not copied - only the outcome.
+    recordAudit(this.audit, actor.userId, 'create', TRAINING_ATTEMPT_ENTITY, attempt.id, {
+      after: { title: course.title, courseId, score: result.score, passed: result.passed, attemptNo: attempt.attemptNo },
+      note: result.passed ? 'passed' : 'did not pass',
+    });
 
     // module 8 — the result goes to whoever assigned the course; the certificate to the learner
     const assignment = await this.prisma.trainingAssignment.findUnique({

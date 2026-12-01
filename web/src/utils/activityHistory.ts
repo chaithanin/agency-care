@@ -38,6 +38,8 @@ const SOCIAL_FAMILY = [
 ];
 const ZOHO_FAMILY = ['integration_connection', 'zoho_sync', 'zoho_import', 'zoho_dry_run', 'zoho_review', 'zoho_history'];
 const META_FAMILY = ['meta_connection', 'meta_asset', 'meta_assets', 'meta_leads'];
+const CUSTOMER_FAMILY = ['customer_lead', 'customer_record', 'customer_duplicate_override', 'customer_import'];
+const PRICE_LIST_FAMILY = ['price_list_file', 'unit', 'price_list_import', 'unit_request'];
 const NONE: string[] = [];
 
 /**
@@ -62,12 +64,27 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/holdings(?:\/|$)/, label: 'Holding', entities: HOLDING_FAMILY },
   { re: /^\/payments(?:\/|$)/, label: 'Payments', entities: PAYMENT_FAMILY },
   { re: /^\/payment-plans(?:\/|$)/, label: 'Payment plans', entities: ['payment_plan_master', 'deal_payment_plan'] },
-  { re: /^\/commissions(?:\/|$)/, label: 'Commissions', entities: ['deal_commission', 'deal_commission_adjustment', 'deal_promotion_value'] },
-  { re: /^\/price-list(?:\/|$)/, label: 'Price list', entities: ['price_list_file', 'unit'] },
-  { re: /^\/customers\/([^/]+)/, label: 'Customers', entities: ['customer_lead', 'customer_record'], record: ['customer_lead'] },
-  { re: /^\/customers(?:\/|$)/, label: 'Customers', entities: ['customer_lead', 'customer_record'] },
+  { re: /^\/commissions(?:\/|$)/, label: 'Commissions', entities: ['deal_commission', 'deal_commission_adjustment', 'deal_promotion_value', 'commission_setting'] },
+  { re: /^\/price-list(?:\/|$)/, label: 'Price list', entities: PRICE_LIST_FAMILY },
+  { re: /^\/customers\/([^/]+)/, label: 'Customers', entities: CUSTOMER_FAMILY, record: ['customer_lead'] },
+  { re: /^\/customers(?:\/|$)/, label: 'Customers', entities: CUSTOMER_FAMILY },
   { re: /^\/leads-registration(?:\/|$)/, label: 'Leads registration', entities: ['customer_lead'] },
   { re: /^\/settings\/seller-mapping(?:\/|$)/, label: 'Seller mapping', entities: ['seller_name_link'] },
+  // Sales, product and reference data (History, owner 2026-12-01 - these wrote no audit rows before).
+  { re: /^\/contacts(?:\/|$)/, label: 'Contacts', entities: ['customer_record', 'customer_lead'] },
+  { re: /^\/calls(?:\/|$)/, label: 'Calls', entities: ['call_history'] },
+  { re: /^\/deposits(?:\/|$)/, label: 'Deposits', entities: ['agency_deposit', 'deposit_transaction'] },
+  { re: /^\/projects(?:\/|$)/, label: 'Projects', entities: ['project'] },
+  { re: /^\/construction(?:\/|$)/, label: 'Construction', entities: ['construction_schedule', 'construction_round'] },
+  { re: /^\/selling-quota(?:\/|$)/, label: 'Selling quota', entities: ['selling_quota'] },
+  { re: /^\/products(?:\/|$)/, label: 'Products', entities: ['product'] },
+  { re: /^\/models(?:\/|$)/, label: 'Display models', entities: ['display_model'] },
+  { re: /^\/posm(?:\/|$)/, label: 'POSM', entities: ['posm_item', 'posm_transaction', 'stock_distribution'] },
+  { re: /^\/inventory(?:\/|$)/, label: 'Inventory', entities: ['stock_location', 'stock_transaction', 'stock_distribution', 'posm_item'] },
+  { re: /^\/master-data(?:\/|$)/, label: 'Master data', entities: ['region', 'branch', 'department', 'master_data_item'] },
+  { re: /^\/training-test(?:\/|$)/, label: 'Training tests', entities: ['training_course', 'training_attempt'] },
+  { re: /^\/training(?:\/|$)/, label: 'Training', entities: ['training_record'] },
+  { re: /^\/evaluations(?:\/|$)/, label: 'Evaluations', entities: ['employee_evaluation'] },
 
   // ── Agencies ──
   { re: /^\/agencies\/([^/]+)/, label: 'Agencies', entities: AGENCY_FAMILY, record: AGENCY_RECORD },
@@ -140,7 +157,7 @@ export const PAGE_RULES: PageRule[] = [
   // Or a module whose writes are not audited yet (see the PR's follow-up list); the drawer then
   // opens on "All activity".
   {
-    re: /^\/(?:$|home|dashboard|modern-dashboard|my-day|kpi|analytics|reports|site-visit-report|visit-summary-report|seller-performance|selling-quota|staff-calendar|scheduling|route|team|contacts|calls|chat|notifications|notification-center|notification-settings|notification-role-defaults|profile|settings|daily-compliance-settings|ai-center|ai-risk|ai-forecast|ai-health|audit|master-data|training|training-test|evaluations|deposits|projects|construction|venio|venio-insights|broadcast|workflow-board|workflows|blueprint|docs|posm|inventory|products|models|ctn-delivery|line-checker|line-rich-menu|line-connection|line-link|line|login)(?:\/|$)/,
+    re: /^\/(?:$|home|dashboard|modern-dashboard|my-day|kpi|analytics|reports|site-visit-report|visit-summary-report|seller-performance|staff-calendar|scheduling|route|team|chat|notifications|notification-center|notification-settings|notification-role-defaults|profile|settings|daily-compliance-settings|ai-center|ai-risk|ai-forecast|ai-health|audit|venio|venio-insights|broadcast|workflow-board|workflows|blueprint|docs|ctn-delivery|line-checker|line-rich-menu|line-connection|line-link|line|login)(?:\/|$)/,
     label: '',
     entities: NONE,
   },
@@ -192,6 +209,23 @@ export function linkOf(entity: string, id: string | null | undefined): string | 
     case 'regulation': return '/regulations';
     case 'announcement': return '/news';
     case 'approval_request': return '/approvals';
+    // Sales, product and reference data: list pages, the record is one click away.
+    case 'customer_record': case 'customer_duplicate_override': case 'customer_import': return '/customers';
+    case 'call_history': return '/calls';
+    case 'agency_deposit': case 'deposit_transaction': return '/deposits';
+    case 'project': return '/projects';
+    case 'construction_schedule': case 'construction_round': return '/construction';
+    case 'unit': case 'price_list_file': case 'price_list_import': case 'unit_request': return '/price-list';
+    case 'selling_quota': return '/selling-quota';
+    case 'product': return '/products';
+    case 'display_model': return '/models';
+    case 'posm_item': case 'posm_transaction': return '/posm';
+    case 'stock_location': case 'stock_transaction': case 'stock_distribution': return '/inventory';
+    case 'region': case 'branch': case 'department': case 'master_data_item': return '/master-data';
+    case 'training_record': return '/training';
+    case 'training_course': case 'training_attempt': return '/training-test';
+    case 'employee_evaluation': return '/evaluations';
+    case 'commission_setting': return '/commissions';
     default: return null;
   }
 }

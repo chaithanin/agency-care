@@ -27,8 +27,8 @@ export class BookingController {
 
   @Patch('price-list-files/:id/active')
   @Roles(...PRICE_LIST_ROLES)
-  setPriceListFileActive(@Param('id') id: string, @Body() body: { isActive: boolean }) {
-    return this.service.setPriceListFileActive(id, !!body.isActive);
+  setPriceListFileActive(@Param('id') id: string, @Body() body: { isActive: boolean }, @CurrentUser('id') userId?: string) {
+    return this.service.setPriceListFileActive(id, !!body.isActive, userId);
   }
 
   @Delete('price-list-files/:id')
@@ -96,8 +96,8 @@ export class BookingController {
   // first, so it is not anybody's to set.
   @Patch('units/:id/promo')
   @Roles(...PRICE_LIST_ROLES)
-  setUnitPromo(@Param('id') id: string, @Body() body: { isPromo: boolean; promoNote?: string }) {
-    return this.service.setUnitPromo(id, !!body.isPromo, body.promoNote);
+  setUnitPromo(@Param('id') id: string, @Body() body: { isPromo: boolean; promoNote?: string }, @CurrentUser('id') userId?: string) {
+    return this.service.setUnitPromo(id, !!body.isPromo, body.promoNote, userId);
   }
 
   // #3 — edit / delete unit (Price List management). Manage = admin / super_admin / manager / marketing
@@ -109,8 +109,8 @@ export class BookingController {
 
   @Delete('units/:id')
   @Roles('admin', 'super_admin', 'manager', 'marketing')
-  deleteUnit(@Param('id') id: string) {
-    return this.service.deleteUnit(id);
+  deleteUnit(@Param('id') id: string, @CurrentUser('id') userId?: string) {
+    return this.service.deleteUnit(id, userId);
   }
 
   // The page shows Import to these roles only, and the server did not ask: any signed-in account

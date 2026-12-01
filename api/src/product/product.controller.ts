@@ -5,6 +5,7 @@ import {
   UpdateProductDto,
 } from './product.service';
 import { Roles } from '../auth/guards';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 @Controller('products')
 export class ProductController {
@@ -17,19 +18,19 @@ export class ProductController {
 
   @Roles('admin', 'closer')
   @Post()
-  create(@Body() dto: CreateProductDto) {
-    return this.service.create(dto);
+  create(@Body() dto: CreateProductDto, @CurrentUser() user?: RequestUser) {
+    return this.service.create(dto, user?.id);
   }
 
   @Roles('admin', 'closer')
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateProductDto) {
-    return this.service.update(id, dto);
+  update(@Param('id') id: string, @Body() dto: UpdateProductDto, @CurrentUser() user?: RequestUser) {
+    return this.service.update(id, dto, user?.id);
   }
 
   @Roles('admin', 'closer')
   @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.service.remove(id);
+  remove(@Param('id') id: string, @CurrentUser() user?: RequestUser) {
+    return this.service.remove(id, user?.id);
   }
 }

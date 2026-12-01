@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertVisitAccess } from '../common/visit-ownership';
@@ -8,10 +8,17 @@ import { businessInstants, dayRangeFilter } from '../common/day-range';
 import {
   IssueLeg, ledgerIsAuthority, planAdjustment, planIssue,
 } from '../inventory/issue-plan.rules';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+
+/** History (owner, 2026-12-01): the audit entities the POSM page (/posm) writes. */
+export const POSM_ITEM_ENTITY = 'posm_item';
+export const POSM_TRANSACTION_ENTITY = 'posm_transaction';
+const POSM_ITEM_FIELDS = ['code', 'name', 'category', 'unit', 'stockQty', 'reorderPoint', 'isActive'];
 
 @Injectable()
 export class PosmService {
-  constructor(private prisma: PrismaService, private ledger: InventoryService) {}
+  constructor(private prisma: PrismaService, private ledger: InventoryService, @Optional() private readonly audit?: AuditService) {}
 
   /**
    * AC-02 - the two paths below used to change `PosmItem.stockQty` directly, which is
@@ -66,16 +73,31 @@ export class PosmService {
     return this.prisma.posmItem.findMany({ orderBy: { code: 'asc' } });
   }
 
-  async createItem(dto: CreatePosmItemDto) {
+  async createItem(dto: CreatePosmItemDto, userId?: string) {
     const dup = await this.prisma.posmItem.findUnique({ where: { code: dto.code } });
     if (dup) throw new BadRequestException(`Code ${dto.code} is already in use`);
-    return this.prisma.posmItem.create({ data: dto });
+    const created = await this.prisma.posmItem.create({ data: dto });
+    recordAudit(this.audit, userId, 'create', POSM_ITEM_ENTITY, created.id, { after: auditSnapshot(created, POSM_ITEM_FIELDS) });
+    return created;
   }
 
-  async updateItem(id: string, dto: UpdatePosmItemDto) {
+  async updateItem(id: string, dto: UpdatePosmItemDto, userId?: string) {
     const item = await this.prisma.posmItem.findUnique({ where: { id } });
     if (!item) throw new NotFoundException('Media item not found');
-    return this.prisma.posmItem.update({ where: { id }, data: dto });
+    const updated = await this.prisma.posmItem.update({ where: { id }, data: dto });
+    const meta = auditChanges(item, { ...dto }, [...POSM_ITEM_FIELDS, 'description'], { name: item.name, code: item.code });
+    if (meta.changes.length) recordAudit(this.audit, userId, 'update', POSM_ITEM_ENTITY, id, meta);
+    return updated;
+  }
+
+  /** One History row for a stock correction: the count before and after, never the ledger legs. */
+  private auditAdjust(userId: string | undefined, item: { id: string; name: string; code: string; stockQty: number }, delta: number) {
+    recordAudit(this.audit, userId, 'update', POSM_ITEM_ENTITY, item.id, {
+      changes: ['stockQty'],
+      before: { stockQty: item.stockQty },
+      after: { name: item.name, code: item.code, stockQty: item.stockQty + delta },
+      note: `stock ${delta > 0 ? 'added' : 'corrected'} (${delta > 0 ? '+' : ''}${delta})`,
+    });
   }
 
   // รับของเข้า/ปรับสต็อก (delta บวก=เติม) — atomic, กันติดลบ
@@ -94,16 +116,19 @@ export class PosmService {
         refType: 'posm_adjust',
         note: 'Stock correction from the media list',
       });
+      this.auditAdjust(user?.id, item, delta);
       return this.prisma.posmItem.findUnique({ where: { id } });
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const done = await this.prisma.$transaction(async (tx) => {
       const fresh = await tx.posmItem.findUnique({ where: { id } });
       if (!fresh) throw new NotFoundException('Media item not found');
       const next = fresh.stockQty + delta;
       if (next < 0) throw new BadRequestException(`Not enough stock (remaining ${fresh.stockQty})`);
       return tx.posmItem.update({ where: { id }, data: { stockQty: next } });
     });
+    this.auditAdjust(user?.id, item, delta);
+    return done;
   }
 
   // Phase 7: คลังสื่อ — สต็อก + จุดสั่งซื้อ + การใช้ 30 วัน + แจ้งเตือนสต็อกต่ำ
@@ -253,10 +278,11 @@ export class PosmService {
         await this.prisma.posmTransaction.delete({ where: { id: txn.id } }).catch(() => {});
         throw e;
       }
+      this.auditHandout(user?.id, txn.id, item, dto);
       return txn;
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const handed = await this.prisma.$transaction(async (tx) => {
       const fresh = await tx.posmItem.findUnique({ where: { id: dto.posmItemId } });
       if (!fresh) throw new NotFoundException('Media item not found');
       if (fresh.stockQty < dto.quantity) {
@@ -272,6 +298,16 @@ export class PosmService {
         data: { visitPlanId: dto.visitPlanId, posmItemId: dto.posmItemId, quantity: dto.quantity },
         include: { posmItem: { select: { code: true, name: true, unit: true } } },
       });
+    });
+    this.auditHandout(user?.id, handed.id, item, dto);
+    return handed;
+  }
+
+  /** One History row for a handout on a visit. */
+  private auditHandout(userId: string | undefined, txnId: string, item: { name: string; code: string; unit: string }, dto: CreatePosmTxnDto) {
+    recordAudit(this.audit, userId, 'create', POSM_TRANSACTION_ENTITY, txnId, {
+      after: { name: item.name, code: item.code, quantity: dto.quantity, unit: item.unit, visitPlanId: dto.visitPlanId },
+      note: 'handed out on a visit',
     });
   }
 

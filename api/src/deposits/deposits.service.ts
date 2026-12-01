@@ -1,10 +1,21 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from '../notification/line.service';
 import { sumMoney } from '../common/money';
 import { CatchCron } from '../common/catch-cron';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+
+/**
+ * Audit entities for the History drawer on /deposits (owner, 2026-12-01). The bank account is
+ * never copied into a row (audit-changes drops it); an edit to it is named only. The 08:00
+ * follow-up job is a system job and writes nothing; the Follow-up button records who pressed it.
+ */
+export const AGENCY_DEPOSIT_ENTITY = 'agency_deposit';
+export const DEPOSIT_TRANSACTION_ENTITY = 'deposit_transaction';
+const DEPOSIT_FIELDS = ['depositAmount', 'depositDate', 'depositStatus', 'paymentMethod', 'bankAccount', 'transferReference'];
 
 // สถานะที่ถือว่า "ยังไม่ปิด" — ต้องติดตาม
 const OPEN_STATUSES = ['pending', 'partial'];
@@ -17,6 +28,7 @@ export class DepositsService {
     private prisma: PrismaService,
     private line: LineService,
     private gate: NotificationGate,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   // รายการเงินจองทั้งหมด (สำหรับหน้า Tracking) — เรียงตามความเสี่ยงมาก→น้อย
@@ -42,8 +54,8 @@ export class DepositsService {
     });
   }
 
-  async createDeposit(leadId: string, dto: any) {
-    return this.prisma.agencyDeposit.create({
+  async createDeposit(leadId: string, dto: any, userId?: string) {
+    const created = await this.prisma.agencyDeposit.create({
       data: {
         leadId,
         depositAmount: dto.depositAmount,
@@ -57,6 +69,10 @@ export class DepositsService {
       },
       include: { transactions: true },
     });
+    recordAudit(this.audit, userId, 'create', AGENCY_DEPOSIT_ENTITY, created.id, {
+      after: { leadId, ...auditSnapshot(created as never, ['depositAmount', 'depositCurrency', 'depositDate', 'depositStatus', 'paymentMethod']) },
+    });
+    return created;
   }
 
   async getDeposit(leadId: string) {
@@ -68,7 +84,8 @@ export class DepositsService {
     });
   }
 
-  async updateDeposit(id: string, dto: any) {
+  /** `userId` is the person editing; the internal call from `addTransaction` passes none, so it is not logged twice. */
+  async updateDeposit(id: string, dto: any, userId?: string) {
     const deposit = await this.prisma.agencyDeposit.findUnique({ where: { id } });
     if (!deposit) throw new Error('Deposit not found');
 
@@ -86,6 +103,10 @@ export class DepositsService {
       include: { transactions: true },
     });
 
+    if (userId) {
+      const changes = auditChanges(deposit as never, updated as never, DEPOSIT_FIELDS);
+      if (changes.changes.length) recordAudit(this.audit, userId, 'update', AGENCY_DEPOSIT_ENTITY, id, changes);
+    }
     return updated;
   }
 
@@ -108,6 +129,12 @@ export class DepositsService {
     });
 
     await this.updateDeposit(depositId, { depositStatus: dto.updateStatus });
+    recordAudit(this.audit, recordedById, 'create', DEPOSIT_TRANSACTION_ENTITY, transaction.id, {
+      after: {
+        depositId, ...auditSnapshot(transaction as never, ['transactionType', 'amount', 'transactionDate']),
+        ...(dto.updateStatus && dto.updateStatus !== deposit.depositStatus ? { depositStatus: dto.updateStatus } : {}),
+      },
+    });
     return transaction;
   }
 
@@ -211,7 +238,8 @@ export class DepositsService {
   }
 
   // ─── ส่งแจ้งเตือนติดตามเงินจองผ่าน LINE + อัปเดต risk/lastFollowupDate ──────
-  async sendFollowup(depositId: string) {
+  /** `userId` is set when a person pressed Follow-up; the daily job passes none and is not logged. */
+  async sendFollowup(depositId: string, userId?: string) {
     const deposit = await this.prisma.agencyDeposit.findUnique({
       where: { id: depositId },
       include: { lead: { include: { assignedTo: true } } },
@@ -256,6 +284,12 @@ export class DepositsService {
       where: { id: depositId },
       data: switchedOff ? { aiRiskScore: riskScore } : { aiRiskScore: riskScore, lastFollowupDate: new Date() },
     });
+    if (userId) {
+      recordAudit(this.audit, userId, 'update', AGENCY_DEPOSIT_ENTITY, depositId, {
+        name: lead?.agencyName ?? null,
+        note: switchedOff ? 'follow-up not sent (switched off)' : sent ? 'sent a follow-up on LINE' : 'follow-up not sent (no LINE)',
+      });
+    }
 
     return { sent, switchedOff, riskScore, recommendation, lineTargeted: !!lineUserId, message: msg };
   }

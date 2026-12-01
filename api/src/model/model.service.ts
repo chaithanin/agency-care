@@ -1,9 +1,14 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { IsEnum, IsOptional, IsString } from 'class-validator';
 import { ModelStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertVisitAccess } from '../common/visit-ownership';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+
+/** History (owner, 2026-12-01): the audit entity a display model writes; the page is /models. */
+export const DISPLAY_MODEL_ENTITY = 'display_model';
 
 export class CreateModelDto {
   @IsString()
@@ -52,7 +57,7 @@ export class UpdateModelDto {
 
 @Injectable()
 export class ModelService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, @Optional() private readonly audit?: AuditService) {}
 
   list() {
     return this.prisma.model.findMany({
@@ -61,10 +66,12 @@ export class ModelService {
     });
   }
 
-  async create(dto: CreateModelDto) {
+  async create(dto: CreateModelDto, userId?: string) {
     const dup = await this.prisma.model.findUnique({ where: { code: dto.code } });
     if (dup) throw new BadRequestException(`Code ${dto.code} is already in use`);
-    return this.prisma.model.create({ data: dto });
+    const created = await this.prisma.model.create({ data: dto });
+    recordAudit(this.audit, userId, 'create', DISPLAY_MODEL_ENTITY, created.id, { after: auditSnapshot(created, ['code', 'name', 'category']) });
+    return created;
   }
 
   // ส่งอุปกรณ์ไปติดตั้งที่ร้าน
@@ -83,11 +90,16 @@ export class ModelService {
         note: dto.note,
       },
     });
-    return this.prisma.model.update({
+    const updated = await this.prisma.model.update({
       where: { id: dto.modelId },
       data: { currentAgencyId: dto.agencyId, status: 'deployed' },
       include: { currentAgency: { select: { code: true, name: true } } },
     });
+    recordAudit(this.audit, user?.id, 'update', DISPLAY_MODEL_ENTITY, dto.modelId, {
+      ...auditChanges(model, { currentAgencyId: dto.agencyId, status: 'deployed' }, ['currentAgencyId', 'status'], { name: model.name, code: model.code }),
+      note: updated?.currentAgency?.name ? `deployed to ${updated.currentAgency.name}` : 'deployed',
+    });
+    return updated;
   }
 
   // รับอุปกรณ์กลับคลัง
@@ -105,21 +117,32 @@ export class ModelService {
         note: dto.note,
       },
     });
-    return this.prisma.model.update({
+    const updated = await this.prisma.model.update({
       where: { id: dto.modelId },
       data: { currentAgencyId: null, status: 'in_stock' },
     });
+    recordAudit(this.audit, user?.id, 'update', DISPLAY_MODEL_ENTITY, dto.modelId, {
+      ...auditChanges(model, { currentAgencyId: null, status: 'in_stock' }, ['currentAgencyId', 'status'], { name: model.name, code: model.code }),
+      note: 'returned to stock',
+    });
+    return updated;
   }
 
-  async update(id: string, dto: UpdateModelDto) {
+  async update(id: string, dto: UpdateModelDto, userId?: string) {
     const model = await this.prisma.model.findUnique({ where: { id } });
     if (!model) throw new NotFoundException('Device not found');
-    return this.prisma.model.update({ where: { id }, data: dto });
+    const updated = await this.prisma.model.update({ where: { id }, data: dto });
+    const meta = auditChanges(model, { ...dto }, ['name', 'category'], { name: model.name, code: model.code });
+    if (meta.changes.length) recordAudit(this.audit, userId, 'update', DISPLAY_MODEL_ENTITY, id, meta);
+    return updated;
   }
 
-  async setStatus(id: string, dto: UpdateModelStatusDto) {
+  async setStatus(id: string, dto: UpdateModelStatusDto, userId?: string) {
     const model = await this.prisma.model.findUnique({ where: { id } });
     if (!model) throw new NotFoundException('Device not found');
-    return this.prisma.model.update({ where: { id }, data: { status: dto.status } });
+    const updated = await this.prisma.model.update({ where: { id }, data: { status: dto.status } });
+    const meta = auditChanges(model, { status: dto.status }, ['status'], { name: model.name, code: model.code });
+    if (meta.changes.length) recordAudit(this.audit, userId, 'update', DISPLAY_MODEL_ENTITY, id, meta);
+    return updated;
   }
 }
