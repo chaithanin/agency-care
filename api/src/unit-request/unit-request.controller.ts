@@ -26,7 +26,7 @@ export class UnitRequestController {
 
   @Patch(':id')
   update(@Param('id') id: string, @Body() body: any, @CurrentUser() user?: RequestUser) {
-    return this.service.update(id, body, user?.id);
+    return this.service.update(id, body, user);
   }
 
   // มอบหมาย Closer — manager/admin/closer

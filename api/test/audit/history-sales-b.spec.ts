@@ -150,7 +150,7 @@ describe('Unit requests (/price-list)', () => {
     const { rows, audit } = auditSpy();
     const svc = new UnitRequestService(unitRequestDb() as never, messaging as never, notif as never, audit as never);
     await svc.create('u1', { requestType: 'hold', project: 'Harmonia', room: 'A-101', customerName: 'Somchai Jaidee' });
-    await svc.update('r1', { status: 'contacted', closerNote: 'called back' }, 'u2');
+    await svc.update('r1', { status: 'contacted', closerNote: 'called back' }, { id: 'u2', role: 'manager' });
     await svc.assignCloser('r1', 'u3', 'u4');
     expect(rows.map((r) => r.slice(0, 4))).toEqual([
       ['u1', 'create', UNIT_REQUEST_ENTITY, 'r2'],
