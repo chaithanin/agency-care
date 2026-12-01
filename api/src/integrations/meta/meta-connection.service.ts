@@ -160,7 +160,7 @@ export class MetaConnectionService {
   }
 
   /** The read-only check: is the token still accepted, and with which permissions. */
-  async test() {
+  async test(userId?: string) {
     const row = await this.row();
     const token = this.tokenOf(row);
     if (!row || !token) throw new BadRequestException('Meta is not connected — paste a token first.');
@@ -170,12 +170,15 @@ export class MetaConnectionService {
         where: { provider: PROVIDER },
         data: { status: 'active', lastCheckedAt: new Date(), lastError: null, scopes: who.permissionsRead ? who.granted : row.scopes, accountLabel: who.name },
       });
+      // Same as Zoho's test (zoho.service.ts): the check sets the connection's status. Never the token.
+      if (userId) this.audit.log(userId, 'update', 'meta_connection', undefined, { note: 'connection tested', ok: true, systemUser: who.name });
       return { ok: true, systemUser: who.name, permissions: classifyPermissions(who.permissionsRead ? who.granted : row.scopes) };
     } catch (e) {
       const why = (e as Error).message;
       await this.prisma.integrationConnection.update({
         where: { provider: PROVIDER }, data: { status: 'error', lastCheckedAt: new Date(), lastError: why },
       }).catch(() => undefined);
+      if (userId) this.audit.log(userId, 'update', 'meta_connection', undefined, { note: 'connection tested', ok: false });
       throw e;
     }
   }

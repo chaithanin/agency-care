@@ -340,6 +340,8 @@ export class SocialPostsService {
     if (why) throw new BadRequestException(why);
     const { path } = await this.storage.savePrivate({ buffer, originalname: a.name, mimetype: s!.mime }, 'social');
     const row = await this.prisma.socialMediaFile.create({ data: { path, name: a.name, mime: s!.mime, kind: s!.kind, size: buffer.length, uploadedById: me.id } });
+    // Same row the plain upload writes (social/social-media.service.ts), plus where it came from.
+    this.audit.log(me.id, 'create', 'social_media_file', row.id, { name: a.name, mime: s!.mime, size: buffer.length, fromCreative: attachmentId });
     return { id: row.id, url: mediaUrl(row.id), mime: s!.mime, kind: s!.kind, name: a.name };
   }
 }

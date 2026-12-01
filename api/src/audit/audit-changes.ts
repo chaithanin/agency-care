@@ -31,11 +31,12 @@ function shown(v: Plain | Plain[], key: string, lengthOnly: readonly string[]): 
   return v;
 }
 
-export interface AuditChanges {
+// A type, not an interface: it is passed where a Record<string, unknown> (audit metadata) is expected.
+export type AuditChanges = {
   changes: string[];
   before: Record<string, unknown>;
   after: Record<string, unknown>;
-}
+};
 
 /**
  * Which of `keys` (default: every key of `after`) differ between `before` and `after`.
@@ -85,4 +86,17 @@ export function auditQuietly(write: () => unknown): void {
   } catch {
     /* the action already happened; a missing history line must not undo it */
   }
+}
+
+/**
+ * The fields in `keys` that differ between `before` and `after` - `auditChanges` with a fixed key
+ * list. Kept under this name for the agency / field-work / marketing callers (#484), which list the
+ * fields a person edits on the form so nothing else can reach the audit row.
+ */
+export function changedFields(
+  before: Record<string, unknown> | null | undefined,
+  after: Record<string, unknown>,
+  keys: readonly string[],
+): AuditChanges {
+  return auditChanges(before, after, { keys });
 }

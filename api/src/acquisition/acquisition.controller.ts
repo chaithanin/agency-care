@@ -59,32 +59,32 @@ export class AcquisitionController {
   findOne(@Param('id') id: string) { return this.svc.findOne(id); }
 
   @Patch('leads/:id')
-  update(@Param('id') id: string, @Body() dto: any) { return this.svc.update(id, dto); }
+  update(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.update(id, dto, u?.id); }
 
   @Post('leads/:id/assign')
-  assign(@Param('id') id: string, @Body() dto: { employeeId: string }) {
-    return this.svc.assign(id, dto.employeeId);
+  assign(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: { employeeId: string }) {
+    return this.svc.assign(id, dto.employeeId, u?.id);
   }
 
   @Patch('leads/:id/status')
-  updateStatus(@Param('id') id: string, @Body() dto: { newStatus: string }) {
-    return this.svc.updateLeadStatus(id, dto.newStatus);
+  updateStatus(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: { newStatus: string }) {
+    return this.svc.updateLeadStatus(id, dto.newStatus, u?.id);
   }
 
   @Post('leads/:id/qualify')
-  qualify(@Param('id') id: string, @Body() dto: any) { return this.svc.saveQualification(id, dto); }
+  qualify(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.saveQualification(id, dto, u?.id); }
 
   @Post('leads/:id/contacts')
-  addContact(@Param('id') id: string, @Body() dto: any) { return this.svc.addContact(id, dto); }
+  addContact(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.addContact(id, dto, u?.id); }
 
   @Post('leads/:id/appointments')
-  addAppointment(@Param('id') id: string, @Body() dto: any) { return this.svc.addAppointment(id, dto); }
+  addAppointment(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.addAppointment(id, dto, u?.id); }
 
   @Post('leads/:id/site-visits')
-  addSiteVisit(@Param('id') id: string, @Body() dto: any) { return this.svc.addSiteVisit(id, dto); }
+  addSiteVisit(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.addSiteVisit(id, dto, u?.id); }
 
   @Patch('leads/:id/evaluation')
-  saveEvaluation(@Param('id') id: string, @Body() dto: any) { return this.svc.saveEvaluation(id, dto); }
+  saveEvaluation(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.saveEvaluation(id, dto, u?.id); }
 
   @Patch('leads/:id/approval')
   saveApproval(@Param('id') id: string, @CurrentUser() u: RequestUser, @Body() dto: any) {
@@ -92,17 +92,17 @@ export class AcquisitionController {
   }
 
   @Patch('leads/:id/agreement')
-  saveAgreement(@Param('id') id: string, @Body() dto: any) { return this.svc.saveAgreement(id, dto); }
+  saveAgreement(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.saveAgreement(id, dto, u?.id); }
 
   @Patch('leads/:id/onboarding')
-  saveOnboarding(@Param('id') id: string, @Body() dto: any) { return this.svc.saveOnboarding(id, dto); }
+  saveOnboarding(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.saveOnboarding(id, dto, u?.id); }
 
   @Patch('leads/:id/training')
-  saveTraining(@Param('id') id: string, @Body() dto: any) { return this.svc.saveTraining(id, dto); }
+  saveTraining(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.saveTraining(id, dto, u?.id); }
 
   @Post('leads/:id/marketing')
-  addMarketing(@Param('id') id: string, @Body() dto: any) { return this.svc.addMarketingItem(id, dto); }
+  addMarketing(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.addMarketingItem(id, dto, u?.id); }
 
   @Post('leads/:id/first-sale')
-  firstSale(@Param('id') id: string, @Body() dto: any) { return this.svc.recordFirstSale(id, dto); }
+  firstSale(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.recordFirstSale(id, dto, u?.id); }
 }

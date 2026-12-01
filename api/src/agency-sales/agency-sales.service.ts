@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { dayRangeFilter } from '../common/day-range';
@@ -15,9 +16,24 @@ const day = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : 
 
 export type SalesQuery = { project?: string; from?: string; to?: string };
 
+/** The audit entity for a Mango sales upload (and the customer import that reads it). */
+export const AGENCY_SALE_IMPORT_ENTITY = 'agency_sale_import';
+
 @Injectable()
 export class AgencySalesService {
-  constructor(private prisma: PrismaService) {}
+  // AuditService is optional so the specs that build this with a fake database keep working.
+  constructor(private prisma: PrismaService, @Optional() private audit?: AuditService) {}
+
+  /**
+   * History (owner, 2026-12-01). An upload, its removal and the customer import are the module's
+   * own records (`agency_sale_import`); a Mango agent linked to a register agency is a fact about
+   * that AGENCY, so it is written against the agency and shows on the agency's own page.
+   * Counts and names only - never the report's rows, customers or prices. Fire-and-forget.
+   */
+  private audited(userId: string | undefined, action: 'create' | 'update' | 'delete', entity: typeof AGENCY_SALE_IMPORT_ENTITY | 'agency', id: string | undefined, meta: Record<string, unknown>) {
+    if (!userId) return;
+    void this.audit?.log(userId, action, entity, id, meta)?.catch(() => {});
+  }
 
   private parse(file?: { buffer?: Buffer; originalname?: string }): MangoSalesReport {
     if (!file?.buffer?.length) throw new BadRequestException('Choose the Mango sales report file to upload.');
@@ -99,6 +115,9 @@ export class AgencySalesService {
       }
       return out;
     });
+    for (const c of created) {
+      this.audited(user?.id, 'create', AGENCY_SALE_IMPORT_ENTITY, c.id, { name: fileName, project: c.project, rows: c.rows, units: c.units });
+    }
     return { imports: created };
   }
 
@@ -110,10 +129,11 @@ export class AgencySalesService {
   }
 
   /** Removes one upload and its rows. If it was showing, the project's previous upload shows again. */
-  async removeImport(id: string) {
+  async removeImport(id: string, userId?: string) {
     const imp = await this.prisma.agencySaleImport.findUnique({ where: { id } });
     if (!imp) throw new NotFoundException('That upload no longer exists.');
     await this.prisma.agencySaleImport.delete({ where: { id } });
+    this.audited(userId, 'delete', AGENCY_SALE_IMPORT_ENTITY, id, { name: imp.fileName, project: imp.project, rows: imp.rowCount });
     const now = (await this.currentImports()).find((i) => i.project === imp.project) ?? null;
     return { removed: { id, project: imp.project, rows: imp.rowCount }, nowShowing: now ? { id: now.id, rows: now.rowCount, uploadedAt: now.createdAt } : null };
   }
@@ -215,11 +235,15 @@ export class AgencySalesService {
       create: { agentCode: code, agencyId: agency.id, linkedById: user.id, linkedByName: user.name ?? null },
       update: { agencyId: agency.id, linkedById: user.id, linkedByName: user.name ?? null, linkedAt: new Date() },
     });
+    this.audited(user?.id, 'update', 'agency', agency.id, { name: agency.name, changes: ['mangoAgentLink'], note: `linked Mango agent ${code}` });
     return { agentCode: code, agency };
   }
 
-  async removeLink(agentCode: string) {
-    const { count } = await this.prisma.agencySaleLink.deleteMany({ where: { agentCode: String(agentCode ?? '').trim() } });
+  async removeLink(agentCode: string, userId?: string) {
+    const code = String(agentCode ?? '').trim();
+    const was = userId ? await this.prisma.agencySaleLink.findUnique({ where: { agentCode: code }, select: { agencyId: true } }).catch(() => null) : null;
+    const { count } = await this.prisma.agencySaleLink.deleteMany({ where: { agentCode: code } });
+    if (count && was?.agencyId) this.audited(userId, 'update', 'agency', was.agencyId, { changes: ['mangoAgentLink'], note: `unlinked Mango agent ${code}` });
     return { removed: count };
   }
 
@@ -454,6 +478,9 @@ export class AgencySalesService {
     await this.prisma.importBatch.update({
       where: { id: batch.id },
       data: { createdCount: created, updatedCount: p.found.length, skippedCount: p.ambiguous.length },
+    });
+    this.audited(user?.id, 'create', AGENCY_SALE_IMPORT_ENTITY, batch.id, {
+      via: 'customers_apply', created, linked: p.found.length, sameNameTwice: p.ambiguous.length,
     });
     return { created, linked: p.found.length, sameNameTwice: p.ambiguous.length, alreadyLinked: p.linked.length };
   }

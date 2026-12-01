@@ -1117,10 +1117,14 @@ export class AppointmentController {
   async submitReport(@Param('id') id: string, @CurrentUser('id') userId: string, @Body() dto: any) {
     const { appointmentId: _a, id: _id, createdById: _cb, createdAt: _ca, updatedAt: _ua, ...fields } = dto;
     const existing = await this.db.meetingReport.findUnique({ where: { appointmentId: id } });
-    if (existing) {
-      return this.db.meetingReport.update({ where: { appointmentId: id }, data: { ...fields, updatedAt: new Date() } });
-    }
-    return this.db.meetingReport.create({ data: { ...fields, appointmentId: id, createdById: userId } });
+    const saved = existing
+      ? await this.db.meetingReport.update({ where: { appointmentId: id }, data: { ...fields, updatedAt: new Date() } })
+      : await this.db.meetingReport.create({ data: { ...fields, appointmentId: id, createdById: userId } });
+    // History (owner, 2026-12-01): the meeting report's field NAMES - its text stays on the report.
+    void this.audit.log(userId, 'update', 'appointment', id, {
+      changes: ['meetingReport', ...Object.keys(fields)], note: existing ? 'meeting report edited' : 'meeting report added',
+    })?.catch(() => {});
+    return saved;
   }
 
   // ลบงาน — Agency Support Manager ขึ้นไป (role manager/admin/super_admin หรือ position=agency_support_manager)

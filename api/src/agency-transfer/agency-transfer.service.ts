@@ -166,6 +166,8 @@ export class AgencyTransferService {
     if (req.requestedById !== user.id && !this.isManager(user)) throw new BadRequestException('Not your request');
     if (req.status !== 'pending') throw new BadRequestException('This request is already decided');
     await this.prisma.agencyTransferRequest.update({ where: { id }, data: { status: 'cancelled' } });
+    // History (owner, 2026-12-01): the third way a request ends, next to approved and rejected.
+    void this.audit.log(user.id, 'update', 'agency_transfer', id, { changes: ['status'], before: { status: 'pending' }, after: { status: 'cancelled' } })?.catch(() => {});
     this.realtime.emitChange('agency-transfers', { id });
     return { ok: true };
   }

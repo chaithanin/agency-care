@@ -32,8 +32,8 @@ export class MetaController {
 
   @Roles('admin', 'super_admin', 'manager')
   @Post('test')
-  test() {
-    return this.meta.test();
+  test(@CurrentUser() user: RequestUser) {
+    return this.meta.test(user?.id);
   }
 
   @Roles('admin', 'super_admin')

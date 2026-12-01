@@ -554,6 +554,8 @@ export class MaterialRequestService implements OnModuleInit {
     if (!this.mayOpenTask(actor, r)) throw new ForbiddenException('Only the requester or the people who act on it now can open its task');
     const task = await this.link.onSubmitted(MATERIAL_TASK_SOURCE, this.taskRow(r), { id: actor.userId, name: actor.name });
     if (!task) throw new BadRequestException('Nobody who acts on this request has a staff record, so nobody can hold a task for it');
+    // History (owner, 2026-12-01): opening the request's task by hand is a staff action too.
+    this.audited(actor, 'update', id, r.requestNo, { note: 'opened a task', taskId: task.id });
     return { id: task.id, title: task.title, status: task.status };
   }
 

@@ -4,6 +4,8 @@ import { Type } from 'class-transformer';
 import { PrismaService } from '../prisma/prisma.service';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
+import { AuditService } from '../audit/audit.service';
+import { auditAssignments } from '../assignment/assignment-audit';
 
 class AssignPair {
   @IsString()
@@ -27,6 +29,8 @@ export class AutoAssignService {
     // Both writes below hand agencies to sellers in bulk. Optional so a bare unit test can build
     // the service without it.
     @Optional() private onboarding?: AgencyOnboardingService,
+    // History drawer (owner, 2026-12-01): one assign/unassign row per agency these bulk writes move.
+    @Optional() private audit?: AuditService,
   ) {}
 
   // เสนอการแบ่ง agency — เฉพาะ Sales (ไม่รวม Closer), จำกัด maxPerSales/คน (Phase 5: 30)
@@ -91,10 +95,14 @@ export class AutoAssignService {
   }
 
   // ยืนยันการแบ่ง — bulk (เลี่ยง loop รายตัวที่ช้า/timeout กับข้อมูลจำนวนมาก)
-  async apply(dto: ApplyAssignmentDto) {
+  async apply(dto: ApplyAssignmentDto, userId?: string) {
     const pairs = (dto.assignments ?? []).filter((p) => p.employeeId); // ข้ามร้านที่ไม่มอบหมาย
     if (!pairs.length) return { applied: 0 };
     const agencyIds = [...new Set(pairs.map((p) => p.agencyId))];
+    // Who held these agencies before - only a CHANGE is a History row (an unchanged pair is not).
+    const before = userId && this.audit
+      ? await this.prisma.agencyAssignment.findMany({ where: { agencyId: { in: agencyIds }, isActive: true }, select: { agencyId: true, employeeId: true } }).catch(() => [])
+      : [];
 
     // 1) ปิด assignment เดิมของ agency เหล่านี้ทั้งหมด
     await this.prisma.agencyAssignment.updateMany({
@@ -120,18 +128,41 @@ export class AutoAssignService {
       });
     }
     await this.onboarding?.onSellersAssigned(agencyIds);
+    {
+      const key = (x: { agencyId: string; employeeId: string }) => `${x.agencyId}|${x.employeeId}`;
+      const now = new Set(pairs.map(key));
+      const was = new Set((before ?? []).map(key));
+      void auditAssignments(this.prisma, this.audit, userId, 'unassign', (before ?? []).filter((b) => !now.has(key(b))), 'auto_assign').catch(() => 0);
+      void auditAssignments(this.prisma, this.audit, userId, 'assign', pairs.filter((p) => !was.has(key(p))), 'auto_assign').catch(() => 0);
+    }
     return { applied: pairs.length };
   }
 
   // ตั้ง agency ของพนักงานให้ "ตรงตามรายการนี้เป๊ะ" — ล้างของเก่าที่ไม่อยู่ในลิสต์ออก
-  async setExact(employeeId: string, agencyIds: string[]) {
+  async setExact(employeeId: string, agencyIds: string[], userId?: string) {
     const ids = [...new Set(agencyIds.filter(Boolean))];
+    // Who held what before, so the History can say which agencies this person LOST, and which
+    // agencies were taken from someone else - the two things "set exactly" does silently.
+    const before = userId && this.audit
+      ? await this.prisma.agencyAssignment.findMany({
+        where: { isActive: true, OR: [{ employeeId }, ...(ids.length ? [{ agencyId: { in: ids } }] : [])] },
+        select: { agencyId: true, employeeId: true },
+      }).catch(() => [])
+      : [];
+    const logLater = () => {
+      const kept = new Set(ids);
+      const lost = (before ?? []).filter((b) => !(b.employeeId === employeeId && kept.has(b.agencyId)));
+      const had = new Set((before ?? []).filter((b) => b.employeeId === employeeId).map((b) => b.agencyId));
+      void auditAssignments(this.prisma, this.audit, userId, 'unassign', lost, 'set_exact').catch(() => 0);
+      void auditAssignments(this.prisma, this.audit, userId, 'assign',
+        ids.filter((a) => !had.has(a)).map((agencyId) => ({ agencyId, employeeId })), 'set_exact').catch(() => 0);
+    };
     // 1) ปิด assignment ที่ active ทั้งหมดของพนักงานคนนี้
     await this.prisma.agencyAssignment.updateMany({
       where: { employeeId, isActive: true },
       data: { isActive: false },
     });
-    if (!ids.length) return { employeeId, count: 0 };
+    if (!ids.length) { logLater(); return { employeeId, count: 0 }; }
     // 2) ปิด assignment ของ agency เหล่านี้ที่ผูกกับคนอื่น (บังคับ 1 agency = 1 เจ้าของ)
     await this.prisma.agencyAssignment.updateMany({
       where: { agencyId: { in: ids }, isActive: true },
@@ -147,6 +178,7 @@ export class AutoAssignService {
       data: { isActive: true, assignedAt: new Date() },
     });
     await this.onboarding?.onSellersAssigned(ids);
+    logLater();
     return { employeeId, count: ids.length };
   }
 
@@ -165,7 +197,7 @@ export class AutoAssignService {
 
   // ── สร้างแผนเยี่ยมรายปี (Yearly Visit Plan Generator) ──────────────────
   // agencyTier → frequency/year: platinum=12, gold=6, silver=4, bronze=2, standard=2
-  async generateYearlyPlans(year: number) {
+  async generateYearlyPlans(year: number, userId?: string) {
     const FREQ: Record<string, number> = { platinum: 12, gold: 6, silver: 4, bronze: 2, standard: 2 };
 
     const assignments = await this.prisma.agencyAssignment.findMany({
@@ -211,6 +243,12 @@ export class AutoAssignService {
       skipDuplicates: true,
     });
 
+    // One row for the run - visit plans are written in bulk, and each one is a 'visit_plan'.
+    if (userId) {
+      void this.audit?.log(userId, 'create', 'visit_plan', undefined, {
+        via: 'yearly_plans', year, agenciesProcessed: assignments.length, created: result.count,
+      })?.catch(() => {});
+    }
     return {
       year,
       agenciesProcessed: assignments.length,
