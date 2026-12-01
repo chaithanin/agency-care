@@ -9,6 +9,7 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditQuietly } from '../audit/audit-changes';
 import {
   validateTag, tagKey, tagLabel, appliesTo, canonicalise, tagsMatching,
   type TagInput, type TagScope,
@@ -164,11 +165,13 @@ export class TagService {
       await this.prisma.tag.update({ where: { id }, data });
     }
 
-    void this.audit.log(userId, 'update', 'tag', id, {
-      before: { label: before.label, color: before.color, scope: before.scope, isActive: before.isActive },
-      after: data,
-      ...(renamed ? { renamedOnRecords: true } : {}),
-    });
+    // Only what changed (owner, 2026-12-01) - a colour change reads as a colour change.
+    const diff = auditChanges(before, data, { keys: ['label', 'color', 'scope', 'isActive', 'sortOrder'] });
+    if (diff.changes.length) {
+      auditQuietly(() => this.audit.log(userId, 'update', 'tag', id, {
+        name: check.tag.label, ...diff, ...(renamed ? { renamedOnRecords: true } : {}),
+      }));
+    }
     const after = await this.prisma.tag.findUniqueOrThrow({ where: { id } });
     return this.rowOf(after);
   }

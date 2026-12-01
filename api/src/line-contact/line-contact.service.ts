@@ -1,4 +1,6 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
+import { auditQuietly } from '../audit/audit-changes';
 import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from '../notification/line.service';
 import { RequestUser } from '../common/current-user.decorator';
@@ -15,7 +17,12 @@ const MANAGER_ROLES = ['admin', 'manager', 'super_admin'];
 export class LineContactService {
   private readonly logger = new Logger(LineContactService.name);
 
-  constructor(private prisma: PrismaService, private line: LineService) {}
+  constructor(
+    private prisma: PrismaService,
+    private line: LineService,
+    // Optional so the specs that build this service by hand keep working (History, 2026-12-01).
+    @Optional() private audit?: AuditService,
+  ) {}
 
   // ── Permissions (server-side; decided on user.role, matching this repo's convention) ──
   private isManager(user: RequestUser) {
@@ -225,13 +232,21 @@ export class LineContactService {
       position: dto.position ?? null,
       assignedSellerId: dto.assignedSellerId ?? null,
     }, user.id);
+    // Ids and the type only - a LINE contact is a customer or an agent, so no name or number here.
+    auditQuietly(() => this.audit?.log(user.id, 'update', 'line_contact', id, {
+      note: `classified as ${dto.contactType}`, contactType: dto.contactType,
+      customerLeadId: dto.customerLeadId ?? null, agencyId: dto.agencyId ?? null, employeeId: dto.employeeId ?? null,
+    }));
     return this.detail(id);
   }
 
   /** Removing the last role returns the contact to Unclassified automatically (no extra state). */
   async removeRole(user: RequestUser, id: string, roleId: string) {
     await this.assertCanClassify(user);
-    await this.prisma.lineContactRole.deleteMany({ where: { id: roleId, lineContactId: id } });
+    const gone = await this.prisma.lineContactRole.deleteMany({ where: { id: roleId, lineContactId: id } });
+    if (gone.count) {
+      auditQuietly(() => this.audit?.log(user.id, 'update', 'line_contact', id, { note: 'removed a role', roleId }));
+    }
     return this.detail(id);
   }
 
@@ -239,7 +254,8 @@ export class LineContactService {
     await this.assertCanClassify(user);
     if (!tag.trim()) throw new BadRequestException('Tag is required');
     for (const id of ids) {
-      await this.prisma.lineContact.update({ where: { id }, data: { tags: { push: tag.trim() } } }).catch(() => {});
+      const done = await this.prisma.lineContact.update({ where: { id }, data: { tags: { push: tag.trim() } } }).then(() => true).catch(() => false);
+      if (done) auditQuietly(() => this.audit?.log(user.id, 'update', 'line_contact', id, { note: `tagged ${tag.trim().slice(0, 60)}`, tag: tag.trim().slice(0, 60) }));
     }
     return { ok: true, updated: ids.length };
   }

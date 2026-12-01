@@ -19,6 +19,7 @@ import { PLANNER_ROLES } from '../marketing-center/marketing-plan.rules';
 // Company Documents and Meetings: the record's own write rule, asked rather than copied.
 import { mayManageRecords } from '../common/mgmt-records-access';
 import { AuditService } from '../audit/audit.service';
+import { auditQuietly } from '../audit/audit-changes';
 
 /** Record kinds whose own service decides who counts as management; see `assertRecordAccess`. */
 // `approval_request` (2026-11-18): a request is between its requester, its approver and the people
@@ -30,6 +31,13 @@ import { AuditService } from '../audit/audit.service';
 const SELF_GOVERNED: readonly string[] = ['advertising_request', 'material_request', 'approval_request', 'ad_draft', 'creative_asset', 'company_document', 'meeting'];
 /** The Management page's shared records, whose files follow common/mgmt-records-access.ts. */
 const MGMT_RECORD_ENTITIES: readonly string[] = ['company_document', 'meeting'];
+/**
+ * Records whose History shows their files (owner, 2026-12-01: History on every page). Adding or
+ * removing a file there is written as ONE row on the record itself - entity = the record's kind,
+ * entityId = the record - so the page's and the record's History show it. Other kinds keep the
+ * generic `attachment` row on removal only, as before.
+ */
+export const FILES_IN_RECORD_HISTORY: readonly string[] = ['company_document', 'meeting'];
 /** Management for those kinds - the same three roles AdvertisingService and the material request rules use. */
 const REQUEST_MANAGERS: readonly string[] = ['manager', 'super_admin', 'admin'];
 
@@ -324,6 +332,10 @@ export class AttachmentsService {
         uploadedById: actor.userId,
       },
     });
+    if (FILES_IN_RECORD_HISTORY.includes(entity)) {
+      // The file's name only - never its stored path or its bytes.
+      auditQuietly(() => this.audit?.log(actor.userId, 'update', entity, entityId, { note: `added the file ${row.name}`, fileAdded: row.name, attachmentId: row.id }));
+    }
     return {
       id: row.id, entity: row.entity, entityId: row.entityId, name: row.name,
       contentType: row.contentType, size: row.size, uploadedById: row.uploadedById,
@@ -364,9 +376,15 @@ export class AttachmentsService {
     await this.db.attachment.delete({ where: { id } });
     // Recorded: the row is gone, so the audit log is the only place left that says who removed
     // which file from which record. Fire-and-forget - AuditService never throws.
-    void this.audit?.log(actor.userId, 'delete', 'attachment', row.id, {
-      entity: row.entity, entityId: row.entityId, name: row.name, uploadedById: row.uploadedById,
-    });
+    if (FILES_IN_RECORD_HISTORY.includes(row.entity)) {
+      auditQuietly(() => this.audit?.log(actor.userId, 'update', row.entity, row.entityId, {
+        note: `removed the file ${row.name}`, fileRemoved: row.name, attachmentId: row.id, uploadedById: row.uploadedById,
+      }));
+    } else {
+      void this.audit?.log(actor.userId, 'delete', 'attachment', row.id, {
+        entity: row.entity, entityId: row.entityId, name: row.name, uploadedById: row.uploadedById,
+      });
+    }
     return { ok: true };
   }
 

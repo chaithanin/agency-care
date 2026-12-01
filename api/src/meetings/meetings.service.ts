@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditQuietly } from '../audit/audit-changes';
 import { assertCanManageRecords, mayManageRecords } from '../common/mgmt-records-access';
 import type { RequestUser } from '../common/current-user.decorator';
 
@@ -245,10 +246,16 @@ export class MeetingsService {
     const data = parseMeetingInput(dto, true);
     if (data.attendeeIds) data.attendeeIds = await this.knownEmployees(data.attendeeIds);
     await this.prisma.meeting.update({ where: { id }, data: { ...data, updatedById: user.id } });
-    void this.audit.log(user.id, 'update', 'meeting', id, {
-      before: { type: before.type, title: before.title, meetingDate: dayOut(before.meetingDate), startTime: before.startTime },
-      changed: Object.keys(data),
-    });
+    // The fields that really changed, before and after (owner, 2026-12-01: "whom edit information").
+    // Agenda and minutes are long free text: recorded by length, never copied into the log.
+    const diff = auditChanges(
+      { ...before, meetingDate: dayOut(before.meetingDate) },
+      { ...data, ...(data.meetingDate ? { meetingDate: dayOut(data.meetingDate) } : {}) },
+      { lengthOnly: ['agenda', 'minutes'] },
+    );
+    if (diff.changes.length) {
+      auditQuietly(() => this.audit.log(user.id, 'update', 'meeting', id, { title: data.title ?? before.title, ...diff }));
+    }
     return this.get(user, id);
   }
 
@@ -283,11 +290,17 @@ export class MeetingsService {
 
   async updateActionItem(user: RequestUser, meetingId: string, itemId: string, dto: ActionInput) {
     await assertCanManageRecords(this.prisma, user);
-    await this.loadItem(meetingId, itemId);
+    const item = await this.loadItem(meetingId, itemId);
     const data = parseActionInput(dto, true);
     if (data.responsibleId) await this.assertEmployee(data.responsibleId);
     await this.prisma.meetingActionItem.update({ where: { id: itemId }, data });
-    void this.audit.log(user.id, 'update', 'meeting_action_item', itemId, { meetingId, changed: Object.keys(data) });
+    const diff = auditChanges(
+      { ...item, dueDate: item.dueDate ? dayOut(item.dueDate) : null },
+      { ...data, ...(data.dueDate ? { dueDate: dayOut(data.dueDate) } : {}) },
+    );
+    if (diff.changes.length) {
+      auditQuietly(() => this.audit.log(user.id, 'update', 'meeting_action_item', itemId, { meetingId, title: data.text ?? item.text, ...diff }));
+    }
     return this.get(user, meetingId);
   }
 
