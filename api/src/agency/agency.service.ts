@@ -16,6 +16,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { AuditService } from '../audit/audit.service';
 import { changedFields } from '../audit/audit-changes';
+import { auditChanges as safeChanges } from '../audit/audit-record';
 import { VENIO_TIMELINE_BASIS, leadIsFromVenio, leadPhotoEvents, officeVisitPhotos, venioDealEvent } from './timeline-extra.rules';
 import { agencyNamesEverUsed } from './agency-names.rules';
 import {
@@ -134,6 +135,19 @@ export class AgencyService {
    * Office staff, commissions and files are rows OF the agency, so they are written against the
    * agency's id: the History on an agency's own page then shows them without a new record type.
    */
+  /**
+   * The older History rows (create, edit, submit, approve, send back) wrote straight to the table and
+   * were awaited, so a failing audit table failed the agency save after the agency was already
+   * saved (owner, 2026-12-01: "fix it too"). Same rows, same shape - now never awaited, never thrown.
+   */
+  private auditRow(data: { userId: string | null | undefined; action: string; entity: string; entityId: string; metadata: Record<string, unknown> }) {
+    try {
+      void Promise.resolve(this.prisma.auditLog.create({ data: data as never })).catch(() => {});
+    } catch {
+      /* the agency is saved; a missing History line must not undo that */
+    }
+  }
+
   private audited(
     userId: string | undefined, action: 'create' | 'update' | 'delete', agencyId: string | undefined,
     meta: Record<string, unknown>,
@@ -664,10 +678,8 @@ export class AgencyService {
     const agency = await this.prisma.agency.create({
       data: { ...rest, code, ...(pd !== undefined ? { profileData: pd as Prisma.InputJsonValue } : {}) } as Prisma.AgencyUncheckedCreateInput,
     });
-    await this.prisma.auditLog.create({
-      data: { userId, action: 'create', entity: 'agency', entityId: agency.id,
-        metadata: { after: { name: agency.name, code: agency.code } } },
-    });
+    this.auditRow({ userId, action: 'create', entity: 'agency', entityId: agency.id,
+      metadata: { after: { name: agency.name, code: agency.code } } });
     await this.logAgencyRateChanges(agency.id, rate, user);
     const score = calcAgencyScore(dto.totalUnitsSold ?? 0);
     if (score !== 'D') {
@@ -1063,12 +1075,11 @@ export class AgencyService {
       (k) => (before as any)[k] !== (dto as any)[k],
     );
     if (changes.length) {
-      const beforeSnap = Object.fromEntries(changes.map((k) => [k, (before as any)[k]]));
-      const afterSnap = Object.fromEntries(changes.map((k) => [k, (after as any)[k]]));
-      await this.prisma.auditLog.create({
-        data: { userId, action: 'update', entity: 'agency', entityId: id,
-          metadata: { before: beforeSnap, after: afterSnap, changes } },
-      });
+      // Changed field names always; their values only when they are short and not private - a
+      // phone, email, LINE id, tax or bank number is named as changed but never copied (2026-12-01).
+      const meta = safeChanges(before as never, after as never, changes, { name: (after as any).name });
+      this.auditRow({ userId, action: 'update', entity: 'agency', entityId: id,
+        metadata: { ...meta, changes } });
     }
     await this.logAgencyRateChanges(id, rate, user);
     this.notifyCtn('agency.updated', after);
@@ -1763,10 +1774,8 @@ export class AgencyService {
       where: { id },
       data: { approvalStatus: AGENCY_AWAITING_APPROVAL },
     });
-    await this.prisma.auditLog.create({
-      data: { userId, action: 'update', entity: 'agency', entityId: id,
-        metadata: { changes: [`approvalStatus: ${agency.approvalStatus} → ${AGENCY_AWAITING_APPROVAL}`] } },
-    });
+    this.auditRow({ userId, action: 'update', entity: 'agency', entityId: id,
+      metadata: { changes: [`approvalStatus: ${agency.approvalStatus} → ${AGENCY_AWAITING_APPROVAL}`] } });
     return updated;
   }
 
@@ -1784,10 +1793,8 @@ export class AgencyService {
       where: { id },
       data: { approvalStatus: 'approved', pipelineStage: 'onboarding' },
     });
-    await this.prisma.auditLog.create({
-      data: { userId, action: 'approve', entity: 'agency', entityId: id,
-        metadata: { changes: [`approvalStatus: ${agency.approvalStatus} → approved`, 'pipelineStage → onboarding'] } },
-    });
+    this.auditRow({ userId, action: 'approve', entity: 'agency', entityId: id,
+      metadata: { changes: [`approvalStatus: ${agency.approvalStatus} → approved`, 'pipelineStage → onboarding'] } });
 
     // Approval is the moment a submitted agency enters, so this is where its onboarding starts.
     //
@@ -1842,10 +1849,8 @@ export class AgencyService {
       where: { id },
       data: { approvalStatus: 'draft' },
     });
-    await this.prisma.auditLog.create({
-      data: { userId, action: 'update', entity: 'agency', entityId: id,
-        metadata: { changes: [`approvalStatus: ${agency.approvalStatus} → draft`], reason } },
-    });
+    this.auditRow({ userId, action: 'update', entity: 'agency', entityId: id,
+      metadata: { changes: [`approvalStatus: ${agency.approvalStatus} → draft`], reason } });
     return updated;
   }
 
