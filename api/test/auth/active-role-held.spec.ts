@@ -43,7 +43,9 @@ describe('the approvals queue asks both roles', () => {
     // decide whatever their role (test/approvals/approval-request-tags.spec.ts). Same shared rule.
     // 2026-11-28: each kind of item now follows its own module's rule (decides()), still with both
     // roles - can() for the lists, canApprovePr for PRs, effectiveRole for documents.
-    expect(controller).toMatch(/case 'expense': return can\(user, APPROVER_ROLES\)/);
+    // 2026-12-01: expenses take the Expenses page's own roles (a manager included); which claim
+    // each may decide is the expense rule, item by item (test/expenses/approver-rank.spec.ts)
+    expect(controller).toMatch(/case 'expense': return can\(user, EXPENSE_MANAGER_ROLES\)/);
     // 2026-12-01: leave follows its own rule, which reads every role held (leave-approval.rules.ts)
     expect(controller).toMatch(/case 'leave': return canApproveLeave\(user\)/);
     expect(controller).toMatch(/decides\(req\.user, module\)/);
@@ -51,7 +53,9 @@ describe('the approvals queue asks both roles', () => {
   });
 
   it('decides with the more privileged of the two when one string is needed', () => {
-    expect(controller).toMatch(/role: effectiveRole\(req\.user\)/);
+    // an expense is decided as `expenseActor(req.user)`, which reads it the same way
+    expect(controller).toMatch(/role: effectiveRole\(u\)/);
+    expect(controller).toMatch(/this\.expenses\.decide\(expenseActor\(req\.user\)/);
     expect(controller).not.toMatch(/role: req\.user\.activeRole \?\? req\.user\.role/);
   });
 

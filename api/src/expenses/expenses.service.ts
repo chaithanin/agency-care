@@ -6,9 +6,10 @@ import { recipients, refKey } from '../notification-outbox/emit.rules';
 import { effectiveRole } from '../common/role-access';
 import { LinkedTaskActor, LinkedTaskRow, LinkedTaskService, TaskSourceView } from '../task-link/linked-task.service';
 import {
-  ExpenseDecisionAction, decisionError, editError, expenseEvent, isExpenseManager, isRevision,
-  parseAmount, parseCurrency, submitError,
+  ExpenseDecisionAction, claimDecisionError, editError, eligibleApprover, expenseEvent, isExpenseManager, isRevision,
+  namedApproverError, parseAmount, parseCurrency, submitError,
 } from './expenses.rules';
+import { claimApprovers, loadClaimParties, loadParties, loadTopTier } from './expense-parties';
 import {
   EXPENSE_TASK_SOURCE, decisionForTaskStatus, expenseClaimPath, expenseMoney, mayDecideClaim, taskStatusForDecision,
 } from './expense-task-link.rules';
@@ -16,9 +17,18 @@ import { ExpenseTaskLinkService } from './expense-task-link.service';
 
 export interface ExpenseActor {
   userId: string;
+  /** the role this door reads for "approves expenses at all" */
   role?: string | null;
   employeeId?: string | null;
+  /** every other role the person holds - read by the rank rule only (owner, 2026-12-01) */
+  activeRole?: string | null;
+  additionalRoles?: readonly string[] | null;
 }
+
+/** The person deciding, with every role they hold, for the rank rule. */
+const deciderOf = (a: ExpenseActor) => ({
+  id: a.userId, role: a.role ?? null, activeRole: a.activeRole ?? null, additionalRoles: a.additionalRoles ?? [],
+});
 
 /**
  * Expenses (owner, 2026-10-02).
@@ -127,6 +137,8 @@ export class ExpensesService implements OnModuleInit {
 
     // the Management task each claim opened, if any - one query for the page (owner, 2026-11-30)
     const tasks = (await this.link?.tasksOf(rows.map((r) => r.id)).catch(() => null)) ?? new Map();
+    // Approve / Reject only where the server would accept them (owner, 2026-12-01: who over whom)
+    const decidable = await this.decidableIds(actor, rows);
 
     return rows.map((r) => ({
       ...r,
@@ -134,7 +146,37 @@ export class ExpensesService implements OnModuleInit {
       departmentName: r.departmentId ? dMap.get(r.departmentId) ?? null : null,
       approverName: r.approverId ? uMap.get(r.approverId) ?? null : null,
       linkedTask: tasks.get(r.id) ?? null,
+      canDecide: decidable.has(r.id),
     }));
+  }
+
+  /**
+   * Of these claims, the ones this person may decide through THIS door (`actor.role` is the role the
+   * door reads) - the decision's own rule, so a button is never offered that the server refuses.
+   * Used by the Expenses list and the Approval Center queue.
+   */
+  async decidableIds(
+    actor: ExpenseActor,
+    claims: { id: string; status: string; employeeId: string; approverId?: string | null }[],
+  ): Promise<Set<string>> {
+    const open = claims.filter((c) => c.status === 'pending');
+    if (!open.length || !isExpenseManager(actor.role)) return new Set();
+    const partiesOf = await loadClaimParties(this.db, open);
+    const decider = deciderOf(actor);
+    return new Set(open.filter((c) => claimDecisionError({
+      role: actor.role, decider, claim: c, action: 'approve', parties: partiesOf(c),
+    }) === null).map((c) => c.id));
+  }
+
+  /**
+   * A named approver must be someone who may decide a claim for this claimant (owner, 2026-12-01):
+   * never the claimant, never someone too junior. Refused before anything is written.
+   */
+  private async assertNamedApprover(employeeId: string, approverId: string | null | undefined) {
+    if (!approverId) return;
+    const parties = await loadParties(this.db, { employeeId, approverId });
+    const err = namedApproverError(parties.named, parties.requester);
+    if (err) throw new BadRequestException(err);
   }
 
   /**
@@ -154,6 +196,8 @@ export class ExpensesService implements OnModuleInit {
     if (error) throw new BadRequestException(error);
     const { value: currency, error: ccyError } = parseCurrency(dto.currency);
     if (ccyError) throw new BadRequestException(ccyError);
+
+    await this.assertNamedApprover(employeeId, dto.approverId);
 
     const draft = dto.draft === true;
     const expense = await this.db.expenseReport.create({
@@ -326,6 +370,7 @@ export class ExpensesService implements OnModuleInit {
     if (!before) throw new NotFoundException('Expense not found');
     const err = editError(actor.role, before.employeeId, actor.employeeId, before.status);
     if (err) throw new ForbiddenException(err);
+    if (dto.approverId && dto.approverId !== before.approverId) await this.assertNamedApprover(before.employeeId, dto.approverId);
 
     const data: Record<string, unknown> = {};
     if (dto.visitPlanId !== undefined) data.visitPlanId = dto.visitPlanId || null;
@@ -395,8 +440,10 @@ export class ExpensesService implements OnModuleInit {
   async decide(actor: ExpenseActor, id: string, action: 'approve' | 'reject', note?: string) {
     const before = await this.db.expenseReport.findUnique({ where: { id } });
     if (!before) throw new NotFoundException('Expense not found');
-    const err = decisionError(actor.role, before.status, action, {
-      approverId: before.approverId, userId: actor.userId,
+    // the role, the status, who over whom (the shared rank rule) and the named approver - one rule
+    const err = claimDecisionError({
+      role: actor.role, decider: deciderOf(actor), claim: before, action,
+      parties: await loadParties(this.db, before),
     });
     if (err) throw new ForbiddenException(err);
     if (action === 'reject' && !note?.trim()) {
@@ -437,7 +484,7 @@ export class ExpensesService implements OnModuleInit {
 
   /**
    * Somebody is moving a claim's task. Closing it IS the claim's decision, so it is made here through
-   * decide() - the expense rule decides who (decisionError), exactly as on the Expenses page and in
+   * decide() - the expense rule decides who (claimDecisionError), exactly as on the Expenses page and in
    * the Approval Center. Anything short of closing (start, waiting) leaves the claim pending.
    */
   async beforeTaskStatus(task: LinkedTaskRow, next: string, actor: LinkedTaskActor, note?: string | null): Promise<LinkedTaskRow | null> {
@@ -451,7 +498,10 @@ export class ExpensesService implements OnModuleInit {
       throw new BadRequestException(`This expense was already ${e.status}, so its task cannot be ${next === 'done' ? 'completed' : 'cancelled'}`);
     }
     // the more privileged of the two roles, as the Approval Center reads it
-    await this.decide({ userId: actor.id, role: effectiveRole(actor), employeeId: null }, e.id, action, note ?? undefined);
+    await this.decide({
+      userId: actor.id, role: effectiveRole(actor), employeeId: null,
+      activeRole: actor.activeRole ?? null, additionalRoles: actor.additionalRoles ?? [],
+    }, e.id, action, note ?? undefined);
     return this.db.task.findUnique({ where: { id: task.id } });
   }
 
@@ -462,7 +512,10 @@ export class ExpensesService implements OnModuleInit {
       where: { id: task.sourceId }, include: { employee: { select: { name: true, userId: true } } },
     });
     if (!e) return null;
-    const approver = e.approverId ? await this.nameOf(e.approverId) : null;
+    const parties = await loadParties(this.db, e);
+    // a named approver who may not decide it (their own claim, or too junior) is not shown as the decider
+    const namedStands = !!e.approverId && eligibleApprover(parties.named, parties.requester);
+    const approver = e.approverId && namedStands ? await this.nameOf(e.approverId) : null;
     const decidedBy = e.approvedById ? await this.nameOf(e.approvedById) : null;
     const mine = !!e.employee?.userId && e.employee.userId === viewer.id;
     return {
@@ -470,7 +523,7 @@ export class ExpensesService implements OnModuleInit {
       title: `${expenseMoney(e.amount, e.currency)} ${e.category} - ${e.employee?.name ?? ''}`.trim(),
       status: e.status,
       path: expenseClaimPath(e.id),
-      canDecide: mayDecideClaim(viewer, e),
+      canDecide: mayDecideClaim(viewer, e, parties),
       decider: e.status === 'pending' ? (approver ?? 'any manager') : (decidedBy ?? approver),
       decisionNote: e.status === 'pending' ? null : e.note ?? null,
       // the claim's own file box, read where it lives - for its owner and the people who manage expenses
@@ -483,9 +536,11 @@ export class ExpensesService implements OnModuleInit {
     const ids = tasks.map((t) => t.sourceId).filter(Boolean) as string[];
     if (!ids.length) return new Set();
     const open = await this.db.expenseReport.findMany({
-      where: { id: { in: ids }, status: 'pending' }, select: { id: true, status: true, approverId: true },
+      where: { id: { in: ids }, status: 'pending' }, select: { id: true, status: true, approverId: true, employeeId: true },
     });
-    const mayDecide = new Set(open.filter((e) => mayDecideClaim(viewer, e)).map((e) => e.id));
+    if (!open.length) return new Set();
+    const partiesOf = await loadClaimParties(this.db, open);
+    const mayDecide = new Set(open.filter((e) => mayDecideClaim(viewer, e, partiesOf(e))).map((e) => e.id));
     return new Set(tasks.filter((t) => t.sourceId && mayDecide.has(t.sourceId)).map((t) => t.id));
   }
 
@@ -493,11 +548,14 @@ export class ExpensesService implements OnModuleInit {
    * Open the task of a claim sent before tasks were (nothing is backfilled). Its owner, or someone
    * who may decide it - and only while it is still pending.
    */
-  async createTaskFor(actor: ExpenseActor & { activeRole?: string | null }, id: string) {
+  async createTaskFor(actor: ExpenseActor, id: string) {
     const e = await this.db.expenseReport.findUnique({ where: { id } });
     if (!e) throw new NotFoundException('Expense not found');
     const mine = !!actor.employeeId && actor.employeeId === e.employeeId;
-    if (!mine && !mayDecideClaim({ id: actor.userId, role: actor.role, activeRole: actor.activeRole }, e)) {
+    if (!mine && !mayDecideClaim(
+      { id: actor.userId, role: actor.role, activeRole: actor.activeRole, additionalRoles: actor.additionalRoles },
+      e, await loadParties(this.db, e),
+    )) {
       throw new ForbiddenException('Only the owner of this expense or someone who may decide it can open its task');
     }
     if (e.status !== 'pending') {
@@ -525,14 +583,18 @@ export class ExpensesService implements OnModuleInit {
   private async notifySubmitted(
     expense: {
       id: string; amount: unknown; category: string; description: string | null; createdAt: Date;
-      currency?: string | null; approverId?: string | null; employee?: { name: string } | null;
+      currency?: string | null; approverId?: string | null; employeeId: string; employee?: { name: string } | null;
     },
     actorUserId: string,
   ) {
     // A named approver is told instead of every manager. Naming one and then telling everybody
     // means nobody is responsible for looking, which is the state this requirement was asked for.
-    const pool = expense.approverId ? [expense.approverId] : await this.outbox.managerUserIds();
-    const approvers = recipients(pool, actorUserId);
+    // Told only while they may decide it (owner, 2026-12-01) - otherwise every top-tier person the
+    // rank rule lets decide it, never the claimant: a manager's claim goes to ANOTHER manager. The
+    // same people the claim's task is given to (expense-task-link.rules.ts deciderLogins).
+    const parties = await loadParties(this.db, expense);
+    const pool = await loadTopTier(this.db);
+    const approvers = recipients(claimApprovers(expense, { pool, parties, senderId: actorUserId }), actorUserId);
     if (!approvers.length) return;
     const money = this.money(expense.amount, expense.currency);
     await this.outbox.emit('expense_submitted', approvers, {

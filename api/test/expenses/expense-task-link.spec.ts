@@ -193,24 +193,29 @@ describe('the rules', () => {
   });
 
   it('who holds it: the named approver alone; otherwise the boss who may decide, then the managers by name, never the sender', () => {
-    const pool = [{ id: 'u-max', name: 'Max' }, { id: 'u-ada', name: 'Ada' }, { id: 'u-mia', name: 'Mia' }];
-    expect(deciderLogins({ approverId: 'u-mia' }, { pool, senderId: 'u-sam' })).toEqual(['u-mia']);
-    expect(deciderLogins({ approverId: 'u-mia' }, { pool, senderId: 'u-mia' })).toEqual([]);
-    expect(deciderLogins({}, { pool, boss: { id: 'u-carl', role: 'closer' }, senderId: 'u-sam' })).toEqual(['u-carl', 'u-ada', 'u-max', 'u-mia']);
+    const pool = [{ id: 'u-max', name: 'Max', role: 'manager' }, { id: 'u-ada', name: 'Ada', role: 'admin' }, { id: 'u-mia', name: 'Mia', role: 'manager' }];
+    // the claimant's login and roles, and the named approver's (2026-12-01: the rank rule reads them)
+    const sams = { requester: { id: 'u-sam', role: 'sales' }, named: null };
+    const toMia = { ...sams, named: { id: 'u-mia', role: 'manager' } };
+    expect(deciderLogins({ approverId: 'u-mia' }, { pool, parties: toMia, senderId: 'u-sam' })).toEqual(['u-mia']);
+    expect(deciderLogins({ approverId: 'u-mia' }, { pool, parties: toMia, senderId: 'u-mia' })).toEqual([]);
+    expect(deciderLogins({}, { pool, parties: sams, boss: { id: 'u-carl', role: 'closer' }, senderId: 'u-sam' })).toEqual(['u-carl', 'u-ada', 'u-max', 'u-mia']);
     // a boss who may not decide expenses does not lead
-    expect(deciderLogins({}, { pool, boss: { id: 'u-tom', role: 'sales' }, senderId: 'u-sam' })).toEqual(['u-ada', 'u-max', 'u-mia']);
-    expect(deciderLogins({}, { pool, senderId: 'u-ada' })).toEqual(['u-max', 'u-mia']);
+    expect(deciderLogins({}, { pool, parties: sams, boss: { id: 'u-tom', role: 'sales' }, senderId: 'u-sam' })).toEqual(['u-ada', 'u-max', 'u-mia']);
+    expect(deciderLogins({}, { pool, parties: { requester: { id: 'u-ada', role: 'admin' }, named: null }, senderId: 'u-ada' })).toEqual(['u-max', 'u-mia']);
   });
 
   it('who may decide is the expense rule itself, read with the stronger of the two roles', () => {
     const named = { status: 'pending', approverId: 'u-mia' };
-    expect(mayDecideClaim({ id: 'u-mia', role: 'manager' }, named)).toBe(true);
-    expect(mayDecideClaim({ id: 'u-max', role: 'manager' }, named)).toBe(false);
-    expect(mayDecideClaim({ id: 'u-ada', role: 'admin' }, named)).toBe(true);
-    expect(mayDecideClaim({ id: 'u-sam', role: 'sales' }, named)).toBe(false);
-    expect(mayDecideClaim({ id: 'u-max', role: 'manager' }, { status: 'pending', approverId: null })).toBe(true);
-    expect(mayDecideClaim({ id: 'u-mia', role: 'manager' }, { ...named, status: 'approved' })).toBe(false);
-    expect(mayDecideClaim({ id: 'u-x', role: 'sales', activeRole: 'admin' }, named)).toBe(true);
+    const p = { requester: { id: 'u-sam', role: 'sales' }, named: { id: 'u-mia', role: 'manager' } };
+    const none = { requester: { id: 'u-sam', role: 'sales' }, named: null };
+    expect(mayDecideClaim({ id: 'u-mia', role: 'manager' }, named, p)).toBe(true);
+    expect(mayDecideClaim({ id: 'u-max', role: 'manager' }, named, p)).toBe(false);
+    expect(mayDecideClaim({ id: 'u-ada', role: 'admin' }, named, p)).toBe(true);
+    expect(mayDecideClaim({ id: 'u-sam', role: 'sales' }, named, p)).toBe(false);
+    expect(mayDecideClaim({ id: 'u-max', role: 'manager' }, { status: 'pending', approverId: null }, none)).toBe(true);
+    expect(mayDecideClaim({ id: 'u-mia', role: 'manager' }, { ...named, status: 'approved' }, p)).toBe(false);
+    expect(mayDecideClaim({ id: 'u-x', role: 'sales', activeRole: 'admin' }, named, p)).toBe(true);
   });
 
   it('title and description - a link to the claim, not its receipt', () => {
@@ -294,7 +299,7 @@ describe('deciding from the task goes through ExpensesService.decide', () => {
     const out = await w.mgmt.decideRecord(MIA, t.id, 'approve') as Row;
 
     expect(decide).toHaveBeenCalledTimes(1);
-    expect(decide).toHaveBeenCalledWith({ userId: 'u-mia', role: 'manager', employeeId: null }, e.id, 'approve', undefined);
+    expect(decide).toHaveBeenCalledWith({ userId: 'u-mia', role: 'manager', employeeId: null, activeRole: 'manager', additionalRoles: [] }, e.id, 'approve', undefined);
     expect(w.prisma.expenseReport.rows[0]).toMatchObject({ status: 'approved', approvedById: 'u-mia', approvedAt: expect.any(Date) });
     expect(w.prisma.expenseDecision.rows.map((d: Row) => [d.action, d.byId, String(d.amountAt), d.statusAfter]))
       .toEqual([['submit', 'u-sam', '1250', 'pending'], ['approve', 'u-mia', '1250', 'approved']]);

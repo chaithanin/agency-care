@@ -12,8 +12,20 @@ const PENDING = {
   description: 'Petrol', note: null, receiptUrl: null, createdAt: new Date(), updatedAt: new Date(),
 };
 
+// Logins and staff records, for the rank rule (owner, 2026-12-01): the claimant's login and roles are
+// read through Employee.userId, and a claim goes to the top tier when nobody is named.
+const USERS = [
+  { id: 'u-mgr', name: 'Mgr', role: 'manager', isActive: true, additionalRoles: [] },
+  { id: 'u-boss', name: 'Ops Boss', role: 'admin', isActive: true, additionalRoles: [] },
+  { id: 'u-anna', name: 'Anna', role: 'sales', isActive: true, additionalRoles: [] },
+];
+const EMPLOYEES = [{ id: 'e-anna', userId: 'u-anna' }, { id: 'e-mgr', userId: 'u-mgr' }];
+const inList = (v: any, x: unknown) => !v?.in || v.in.includes(x);
+
 function db(over: Record<string, unknown> = {}) {
   return {
+    user: { findMany: jest.fn(async ({ where }: any) => USERS.filter((u) => inList(where.id, u.id) && inList(where.role, u.role))) },
+    employee: { findMany: jest.fn(async ({ where }: any) => EMPLOYEES.filter((e) => inList(where.id, e.id))) },
     expenseReport: {
       findUnique: jest.fn().mockResolvedValue(PENDING),
       create: jest.fn(({ data }: any) => Promise.resolve({ ...PENDING, ...data, id: 'new', employee: { name: 'Anna' } })),

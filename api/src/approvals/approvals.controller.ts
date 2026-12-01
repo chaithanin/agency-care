@@ -3,9 +3,9 @@ import { JwtAuthGuard } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
-import { ExpensesService } from '../expenses/expenses.service';
+import { ExpensesService, type ExpenseActor } from '../expenses/expenses.service';
+import { EXPENSE_MANAGER_ROLES } from '../expenses/expenses.rules';
 import { can, effectiveRole } from '../common/role-access';
-import { APPROVER_ROLES } from './approvals.rules';
 import { canDecideRequest, canSeeRequest } from './approval-request.rules';
 import { ApprovalRequestService } from './approval-request.service';
 import { AgencyService } from '../agency/agency.service';
@@ -30,11 +30,22 @@ export function decides(user: ReqUser['user'], module: string): boolean {
     case 'leave': return canApproveLeave(user); // the top tier, any role held (owner, 2026-12-01)
     case 'pr': return canApprovePr(user);
     case 'document': return (DOC_APPROVER_ROLES as readonly string[]).includes(effectiveRole(user));
-    case 'expense': return can(user, APPROVER_ROLES); // ExpensesService.decide applies its own rules too
+    // the Expenses page's own roles (a manager included - a manager's claim goes to another manager,
+    // owner 2026-12-01); which claims each may decide is ExpensesService's rule, item by item
+    case 'expense': return can(user, EXPENSE_MANAGER_ROLES);
     case 'agency': return can(user, AGENCY_APPROVER_ROLES);
     default: return false;
   }
 }
+
+/**
+ * The person deciding an expense here: the more privileged of their two roles for "approves expenses
+ * at all", for the same reason as the queue, and every role they hold for who over whom.
+ */
+const expenseActor = (u: ReqUser['user']): ExpenseActor => ({
+  userId: u.id, role: effectiveRole(u), employeeId: u.employeeId,
+  activeRole: u.activeRole ?? null, additionalRoles: u.additionalRoles ?? [],
+});
 
 @Controller('approvals')
 @UseGuards(JwtAuthGuard)
@@ -121,7 +132,11 @@ export class ApprovalsController {
         orderBy: { createdAt: 'asc' },
         take: 50,
       });
-      results.push(...expenses.map(e => ({ ...e, _module: 'expense', _label: `Expense: ${e.employee.name} ฿${e.amount}` })));
+      // only the claims this person may decide - never their own, never one above their rank, never
+      // one named to somebody else who may decide it (owner, 2026-12-01)
+      const mayDecide = expenses.length ? await this.expenses.decidableIds(expenseActor(req.user), expenses) : new Set<string>();
+      results.push(...expenses.filter(e => mayDecide.has(e.id))
+        .map(e => ({ ...e, _module: 'expense', _label: `Expense: ${e.employee.name} ฿${e.amount}` })));
     }
 
     if (wants('agency')) {
@@ -187,11 +202,7 @@ export class ApprovalsController {
     if (module === 'expense') {
       // Through the expenses service, so a decision made here notifies the person who raised it and
       // follows the same rules as the Expenses page (owner, 2026-10-02).
-      return this.expenses.decide(
-        // the more privileged of the two, for the same reason as the queue above
-        { userId, role: effectiveRole(req.user), employeeId: req.user.employeeId },
-        id, action, note,
-      );
+      return this.expenses.decide(expenseActor(req.user), id, action, note);
     }
     if (module === 'agency') {
       // Through AgencyService, so a decision made here is the one the Agency Approvals page makes:

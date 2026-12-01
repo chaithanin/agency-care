@@ -31,6 +31,9 @@
  *   so "approved ฿4,000" cannot quietly become "approved ฿40,000".
  */
 
+import { approverRankError, mayApproveFor, personTier, RankedPerson } from '../common/approver-rank';
+import { effectiveRole } from '../common/role-access';
+
 export const EXPENSE_STATUSES = ['draft', 'pending', 'approved', 'rejected'] as const;
 export type ExpenseStatus = (typeof EXPENSE_STATUSES)[number];
 
@@ -98,28 +101,115 @@ export function submitError(input: {
 }
 
 /**
+ * ── Who over whom (owner, 2026-12-01) ────────────────────────────────────────
+ *
+ * The roles above still say who approves expenses AT ALL (manager, admin, super admin, closer). On
+ * top of that sits the company's one shared rank rule (common/approver-rank.ts): nobody approves
+ * their own claim; a closer approves only the claims of people below a closer; a manager's (or an
+ * admin's) claim is approved by a DIFFERENT top-tier person. The rank rule reads the claimant's
+ * LOGIN and every role it holds - the claim stores an EMPLOYEE id, mapped through Employee.userId.
+ */
+
+/** The claimant's login and roles, and the named approver's - what the rank rule reads. */
+export interface ClaimParties {
+  /** the claimant's login (User.id) with User.role + additionalRoles; null when they have no login */
+  requester: RankedPerson | null;
+  /** the named approver's login with its roles; null when nobody is named or that login is gone */
+  named: (RankedPerson & { id: string }) | null;
+}
+
+/**
+ * May this person decide this claimant's claims at all - an expense-approving role (the stronger of
+ * role and active role, as the Approval Center and the task read it) and the shared rank rule.
+ * Status and the named-approver lock are not part of it.
+ */
+export function eligibleApprover(
+  p: (RankedPerson & { id?: string | null }) | null | undefined,
+  requester: RankedPerson | null | undefined,
+): boolean {
+  return !!p && isExpenseManager(effectiveRole(p)) && mayApproveFor(p, requester ?? {});
+}
+
+/**
+ * Why this person may not be NAMED as the approver of a claim for this claimant, or null when they
+ * may. Checked when a claim is filed or its approver is changed, so a picker cannot hand a claim to
+ * its own claimant or to someone too junior to decide it.
+ */
+export function namedApproverError(
+  named: (RankedPerson & { id: string }) | null | undefined,
+  requester: RankedPerson | null | undefined,
+): string | null {
+  if (!named) return 'The approver you chose was not found';
+  if (!isExpenseManager(effectiveRole(named))) return 'The approver you chose does not approve expenses - choose a manager';
+  if (named.id && requester?.id && named.id === requester.id) {
+    return 'You cannot name the person the expense is for as its approver - someone more senior has to approve it';
+  }
+  if (!mayApproveFor(named, requester ?? {})) {
+    return personTier(requester ?? {}) === 3
+      ? 'A manager\'s expense has to be approved by another manager - choose someone else'
+      : 'The approver has to be more senior than the person the expense is for - choose someone else';
+  }
+  return null;
+}
+
+/**
  * A decision needs a manager, a submitted claim, and — where one is named — the person named as
  * approver. It is also refused once the expense has already been decided, so two approvers clicking
  * at the same moment cannot overwrite each other's reason silently.
+ *
+ * `rank` carries the decider and the claim's parties for the shared rank rule. Every door reaches
+ * this through `claimDecisionError` below, which always passes it.
  */
 export function decisionError(
   role: string | null | undefined,
   current: string | null | undefined,
   action: 'approve' | 'reject',
   approver?: { approverId?: string | null; userId?: string | null },
+  rank?: ClaimParties & { decider: RankedPerson & { id: string } },
 ): string | null {
   if (!isExpenseManager(role)) return 'Only a manager can approve or reject an expense';
   if (current === 'draft') return 'This expense is still a draft — it has not been submitted for approval';
   if (current && current !== 'pending') return `This expense was already ${current}`;
+  // Who over whom comes before the named approver, so somebody deciding their own claim is told
+  // the real reason - and an admin stepping in below is still held to it.
+  if (rank) {
+    const err = approverRankError(rank.decider, rank.requester ?? {});
+    if (err) return err;
+  }
   // A named approver is the point of naming one. An admin or super admin may still step in, because
   // somebody has to when the named approver is away, and that step-in is visible in the history.
+  // The lock holds only while the named approver may still decide this claim: a claim named to its
+  // own claimant, or to somebody too junior (filed before 2026-12-01), would otherwise wait for
+  // ever. Then anyone the rank rule allows may decide it - the people it is sent to now.
   if (approver?.approverId && approver.approverId !== approver.userId && !canReviseDecided(role)) {
-    return 'This expense is assigned to another approver';
+    if (!rank || eligibleApprover(rank.named, rank.requester)) return 'This expense is assigned to another approver';
   }
   if (action === 'reject') {
     // a rejection must say why — the same rule purchase requests already follow
   }
   return null;
+}
+
+/**
+ * THE expense decision rule - the Expenses page, the Approval Center and the linked Management task
+ * all decide through this, and the buttons each shows are worked out with it.
+ *
+ * `role` is the role this door reads for "approves expenses at all" (the Expenses page: the
+ * permanent role; the Center and the task: the stronger of the two). `decider` is the person with
+ * every role they hold, for rank.
+ */
+export function claimDecisionError(input: {
+  role: string | null | undefined;
+  decider: RankedPerson & { id: string };
+  claim: { status?: string | null; approverId?: string | null };
+  action: 'approve' | 'reject';
+  parties: ClaimParties;
+}): string | null {
+  return decisionError(
+    input.role, input.claim.status, input.action,
+    { approverId: input.claim.approverId, userId: input.decider.id },
+    { ...input.parties, decider: input.decider },
+  );
 }
 
 /**

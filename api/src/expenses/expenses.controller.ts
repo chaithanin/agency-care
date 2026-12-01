@@ -12,7 +12,7 @@ import { CreateExpenseDto, ExpenseDecisionDto, UpdateExpenseDto } from './expens
 import { isExpenseManager } from './expenses.rules';
 import { parseDayUTC } from '../common/day-range';
 
-interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
+interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string; additionalRoles?: string[] } }
 
 
 
@@ -47,6 +47,9 @@ const actorOf = (req: ReqUser): ExpenseActor => ({
   userId: req.user.id,
   role: req.user.role ?? 'sales',
   employeeId: req.user.employeeId,
+  // Who over whom (owner, 2026-12-01) reads every role the person HOLDS, never the switcher: an
+  // approver acts with the most senior role they were given. It decides rank, not "may approve".
+  additionalRoles: req.user.additionalRoles ?? [],
 });
 
 @Controller('expenses')
