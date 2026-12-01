@@ -5,6 +5,8 @@
  * brief requires (reject needs a reason; stock is posted once on receipt). No I/O,
  * so the QA cases run without a database.
  */
+import { approverRankError, type RankedPerson } from '../common/approver-rank';
+
 export type PrStatus =
   | 'draft' | 'submitted' | 'waiting_approval' | 'approved'
   | 'purchasing' | 'ordered' | 'received' | 'completed' | 'cancelled' | 'rejected';
@@ -12,7 +14,7 @@ export type PrStatus =
 /** A rejected PR becomes editable again so the creator can fix and resubmit. */
 export const EDITABLE_STATUSES: PrStatus[] = ['draft', 'submitted', 'rejected'];
 
-/** Only a manager/admin may approve, reject or cancel. */
+/** Only an approver may approve, reject or cancel (prDecisionRefusal below says who over whom). */
 export const APPROVAL_STATUSES: PrStatus[] = ['approved', 'rejected', 'cancelled'];
 
 /**
@@ -32,6 +34,45 @@ export function canApprovePr(user: { role?: string | null; activeRole?: string |
   if (!user) return false;
   const held = [user.role, user.activeRole, ...(user.additionalRoles ?? [])].filter(Boolean) as string[];
   return held.some((r) => (PR_APPROVER_ROLES as readonly string[]).includes(r));
+}
+
+/** The two decisions on a PR: the shared rank rule (common/approver-rank.ts) guards both. */
+export const DECISION_STATUSES: PrStatus[] = ['approved', 'rejected'];
+
+/** A login and every role it holds - the approver side, or the person who raised the PR. */
+export type PrPerson = RankedPerson;
+
+/** The refusal when someone holds no approver role at all. */
+export const NOT_A_PR_APPROVER = 'Managers or Admin only';
+
+/**
+ * Why this person may NOT move this PR to approved / rejected / cancelled - or null when they may
+ * (owner, 2026-12-01). THE one check every door asks: the PR page, the Approval Center, the
+ * Management task, the Approver picker, and who is told / leads the task when a PR is submitted.
+ *
+ *   - an approver role at all (canApprovePr - manager, super_admin, admin or closer, any role held);
+ *   - approve / reject: the shared rule on top (approverRankError) - never your own PR, a closer only
+ *     for people below a closer, a manager's (or admin's) PR by a DIFFERENT top-tier person;
+ *   - cancel: the person who raised it may still withdraw their own PR, as before (cancelling is not
+ *     approving it); anybody else cancels it over the requester's head, so the same rank applies.
+ *
+ * `requester` is the PR's createdBy - a LOGIN (User.id) with that user's roles.
+ */
+export function prDecisionRefusal(actor: PrPerson | null | undefined, requester: PrPerson, next: string): string | null {
+  if (!(APPROVAL_STATUSES as string[]).includes(next)) return null;
+  if (!actor) return NOT_A_PR_APPROVER;
+  const own = !!actor.id && actor.id === requester.id;
+  // withdrawing your own PR: as before, for whoever holds an approver role
+  if (own && next === 'cancelled') return canApprovePr(actor) ? null : NOT_A_PR_APPROVER;
+  // deciding your own PR: the shared rule's words, whatever roles you hold
+  if (own) return approverRankError(actor, requester);
+  if (!canApprovePr(actor)) return NOT_A_PR_APPROVER;
+  return approverRankError(actor, requester);
+}
+
+/** May this person be named as the approver of a PR raised by `requester`? (The picker's rule.) */
+export function mayBeNamedApprover(candidate: PrPerson, requester: PrPerson): boolean {
+  return prDecisionRefusal(candidate, requester, 'approved') === null;
 }
 
 export function isEditable(status: string): boolean {

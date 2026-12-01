@@ -13,7 +13,7 @@ import { AGENCY_APPROVER_ROLES, AGENCY_AWAITING_APPROVAL } from '../agency/agenc
 import { LeaveService } from '../leave/leave.service';
 import { LEAVE_APPROVER_ROLES } from '../leave/leave-approval.rules';
 import { PrService } from '../pr/pr.service';
-import { canApprovePr } from '../pr/pr-workflow';
+import { canApprovePr, prDecisionRefusal } from '../pr/pr-workflow';
 import { DocsService } from '../docs/docs.service';
 import { DOC_APPROVER_ROLES, DOC_REJECTED_STATUS } from '../docs/docs-approval.rules';
 
@@ -81,12 +81,19 @@ export class ApprovalsController {
 
     if (wants('pr')) {
       const prs = await this.db.purchaseRequest.findMany({
-        where: { status: 'waiting_approval' },
-        include: { createdBy: { select: { id: true, name: true } } },
+        where: { status: 'waiting_approval', createdById: { not: req.user.id } },
+        // the raiser's roles too: the rank rule reads them (2026-12-01); they are not sent on
+        include: { createdBy: { select: { id: true, name: true, role: true, activeRole: true, additionalRoles: true } } },
         orderBy: { createdAt: 'asc' },
         take: 50,
       });
-      results.push(...prs.map(p => ({ ...p, _module: 'pr', _label: `PR: ${p.title}` })));
+      // Only the PRs this person may decide - the PR page's own rule (prDecisionRefusal): never their
+      // own, a closer only for people below a closer, a manager's PR for another manager (2026-12-01).
+      results.push(...prs
+        .filter(p => prDecisionRefusal(req.user, p.createdBy ?? { id: p.createdById }, 'approved') === null)
+        .map(({ createdBy, ...p }) => ({
+          ...p, createdBy: createdBy && { id: createdBy.id, name: createdBy.name }, _module: 'pr', _label: `PR: ${p.title}`,
+        })));
     }
 
     if (wants('document')) {

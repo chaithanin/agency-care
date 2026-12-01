@@ -216,12 +216,16 @@ describe('the rules', () => {
 
   it('who decides from the task: an approver role, while waiting, never the requester', () => {
     const pr = { status: 'waiting_approval', createdById: 'u-anna' };
-    expect(canDecidePrFromTask({ id: 'u-boss', role: 'manager' }, pr)).toBe(true);
-    expect(canDecidePrFromTask({ id: 'u-x', role: 'sales', additionalRoles: ['closer'] }, pr)).toBe(true);
-    expect(canDecidePrFromTask({ id: 'u-cat', role: 'sales' }, pr)).toBe(false);
-    expect(canDecidePrFromTask({ id: 'u-anna', role: 'manager' }, pr)).toBe(false);
-    expect(canDecidePrFromTask({ id: 'u-boss', role: 'manager' }, { ...pr, status: 'draft' })).toBe(false);
-    expect(canDecidePrFromTask({ id: 'u-boss', role: 'manager' }, { ...pr, status: 'approved' })).toBe(false);
+    const anna = { id: 'u-anna', role: 'sales' };
+    expect(canDecidePrFromTask({ id: 'u-boss', role: 'manager' }, pr, anna)).toBe(true);
+    expect(canDecidePrFromTask({ id: 'u-x', role: 'sales', additionalRoles: ['closer'] }, pr, anna)).toBe(true);
+    expect(canDecidePrFromTask({ id: 'u-cat', role: 'sales' }, pr, anna)).toBe(false);
+    expect(canDecidePrFromTask({ id: 'u-anna', role: 'manager' }, pr, anna)).toBe(false);
+    expect(canDecidePrFromTask({ id: 'u-boss', role: 'manager' }, { ...pr, status: 'draft' }, anna)).toBe(false);
+    expect(canDecidePrFromTask({ id: 'u-boss', role: 'manager' }, { ...pr, status: 'approved' }, anna)).toBe(false);
+    // the rank rule (2026-12-01): a closer may not decide a closer's or a manager's PR
+    expect(canDecidePrFromTask({ id: 'u-x', role: 'closer' }, pr, { id: 'u-anna', role: 'closer' })).toBe(false);
+    expect(canDecidePrFromTask({ id: 'u-x', role: 'closer' }, pr, { id: 'u-anna', role: 'manager' })).toBe(false);
   });
 
   it('handing over keeps anybody else on the task; the source status words', () => {
@@ -357,14 +361,15 @@ describe('nobody else decides from the task - and nothing is written when they t
 
   it('the REQUESTER marking the task done does not approve their own PR', async () => {
     const w = await opened();
-    await expect(w.tasks.update(ANNA, taskRow(w).id, { status: 'done' } as never)).rejects.toThrow('You cannot approve or reject a purchase request you raised');
+    // the shared rule's words since 2026-12-01 (common/approver-rank.ts)
+    await expect(w.tasks.update(ANNA, taskRow(w).id, { status: 'done' } as never)).rejects.toThrow('You cannot approve your own request');
     await expect(w.mgmt.decideRecord(ANNA, taskRow(w).id, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
     untouched(w);
   });
 
   it('a MANAGER who raised the PR cannot approve it from its task either', async () => {
     const w = await opened('u-max');
-    await expect(w.mgmt.decideRecord(MAX, taskRow(w).id, 'approve')).rejects.toThrow('you raised');
+    await expect(w.mgmt.decideRecord(MAX, taskRow(w).id, 'approve')).rejects.toThrow('You cannot approve your own request');
     await expect(w.tasks.update(MAX, taskRow(w).id, { status: 'done' } as never)).rejects.toBeInstanceOf(ForbiddenException);
     untouched(w);
   });

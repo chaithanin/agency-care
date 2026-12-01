@@ -46,8 +46,10 @@ describe('the approver list', () => {
     ]);
   });
 
-  it('id and name only - no email, no role', async () => {
-    expect((await run()).args.select).toEqual({ id: true, name: true });
+  it('id and name only in the answer - no email, no role (the roles are read for the rank rule, 2026-12-01)', async () => {
+    const { out, args } = await run();
+    expect(args.select).toEqual({ id: true, name: true, role: true, activeRole: true, additionalRoles: true });
+    expect(out).toEqual([{ id: 'u-mgr', name: 'Mali' }]);
   });
 });
 
@@ -56,10 +58,13 @@ describe('one list for the picker and the approval', () => {
   it('the approval check reads PR_APPROVER_ROLES', () => {
     // 2026-11-19: through canApprovePr (pr-workflow.ts), which reads PR_APPROVER_ROLES over every
     // role held - see pr-approve-either-role.spec.ts
+    // 2026-12-01: through decisionRefusal -> prDecisionRefusal, which asks canApprovePr first
     const i = svc.indexOf("['approved', 'rejected', 'cancelled'].includes(newStatus)");
     expect(i).toBeGreaterThan(-1);
-    expect(svc.slice(i, i + 250)).toContain('canApprovePr(');
-    expect(read('api', 'src', 'pr', 'pr-workflow.ts')).toMatch(/export function canApprovePr[\s\S]*PR_APPROVER_ROLES/);
+    expect(svc.slice(i, i + 250)).toContain('this.decisionRefusal(');
+    const wf = read('api', 'src', 'pr', 'pr-workflow.ts');
+    expect(wf).toMatch(/export function canApprovePr[\s\S]*PR_APPROVER_ROLES/);
+    expect(wf).toMatch(/export function prDecisionRefusal[\s\S]*canApprovePr\(actor\)/);
   });
   it('control: no second hand-written copy of the list is left in the service', () => {
     expect(svc).not.toContain("['manager', 'super_admin', 'admin', 'closer']");

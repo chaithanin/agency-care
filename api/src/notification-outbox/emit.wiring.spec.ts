@@ -26,6 +26,8 @@ describe('PR status changes', () => {
     const prisma: any = {
       purchaseRequest: { findUniqueOrThrow: jest.fn().mockResolvedValue(pr), update: jest.fn().mockResolvedValue({ ...pr }) },
       prActivity: { create: jest.fn().mockResolvedValue({}) },
+      // the requester's roles, which the approval's rank rule reads (2026-12-01)
+      user: { findMany: jest.fn().mockResolvedValue([{ id: 'creator', role: 'sales', additionalRoles: [] }]) },
     };
     const outbox = outboxMock();
     return { svc: new PrService(prisma, {} as any, outbox as any), outbox };

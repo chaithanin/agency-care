@@ -2,7 +2,11 @@ import { Injectable, NotFoundException, ForbiddenException, BadRequestException,
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
-import { PR_APPROVER_ROLES, canApprovePr, checkReject, isEditable, planReceipts, shouldPostStock } from './pr-workflow';
+import {
+  PR_APPROVER_ROLES, type PrPerson, canApprovePr, checkReject, isEditable, mayBeNamedApprover, planReceipts,
+  prDecisionRefusal, shouldPostStock,
+} from './pr-workflow';
+import { personTier } from '../common/approver-rank';
 import { itemCodesOf, lineNamesOf, parseAgencyId, sumQty } from './pr-list.rules';
 import { type PrItemInput, itemRow, itemsChanged, itemsToWrite, prUpdateData } from './pr-update.rules';
 import { OutboxService } from '../notification-outbox/outbox.service';
@@ -124,6 +128,8 @@ export class PrService implements OnModuleInit {
 
   async create(userId: string, dto: CreatePrDto) {
     const agencyId = await this.resolveAgencyId(dto.agencyId);
+    // the approver named must be able to approve THIS requester's PR (owner, 2026-12-01)
+    await this.checkNamedApprover(dto.approverId, userId);
     const prNumber = await this.nextPrNumber();
     const DEFAULT_CHECKLISTS = [
       'Request quotation', 'Awaiting approval', 'Order', 'Receive goods', 'Check documents',
@@ -259,19 +265,102 @@ export class PrService implements OnModuleInit {
   /**
    * Who a PR can be sent to for approval (owner, 2026-11-19: "let sales pick the approver"). The
    * form used to read the admin-only user list, so for a salesperson the Approver dropdown was empty.
-   * Active accounts holding an approver role - as their role or as a role they can switch to (the
-   * approval itself checks the role they are using). Id and name only, open to every signed-in user.
+   * Active accounts holding an approver role - as their role or as a role they can switch to.
+   * Id and name only, open to every signed-in user.
+   *
+   * And only people who may approve THIS requester's PR (owner, 2026-12-01): never the requester,
+   * never a closer for a closer's or a manager's PR, another manager for a manager's. The requester
+   * is the caller (a new PR) or, with `prId`, the person who raised that PR (an edit).
    */
-  approverOptions() {
+  async approverOptions(callerId?: string | null, prId?: string | null) {
     const roles = [...PR_APPROVER_ROLES];
-    return this.prisma.user.findMany({
-      where: { isActive: true, OR: [{ role: { in: roles as never } }, { additionalRoles: { hasSome: roles } }] },
-      orderBy: { name: 'asc' },
-      select: { id: true, name: true },
-    });
+    let requesterId = callerId ?? null;
+    if (prId) {
+      const pr = await this.prisma.purchaseRequest.findUnique({ where: { id: prId }, select: { createdById: true } });
+      if (!pr) throw new NotFoundException('PR not found');
+      requesterId = pr.createdById;
+    }
+    const [rows, requester] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { isActive: true, OR: [{ role: { in: roles as never } }, { additionalRoles: { hasSome: roles } }] },
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true, role: true, activeRole: true, additionalRoles: true },
+      }),
+      requesterId ? this.requesterOf(requesterId) : Promise.resolve(null),
+    ]);
+    return (rows as (PrPerson & { id: string; name: string })[])
+      .filter((u) => !requester || mayBeNamedApprover(u, requester))
+      .map((u) => ({ id: u.id, name: u.name }));
   }
 
-  async findOne(id: string, userId: string, userRole: string) {
+  /** Logins with every role they hold, by id - for the rank rule (common/approver-rank.ts). */
+  private async people(ids: (string | null | undefined)[]): Promise<Map<string, PrPerson & { id: string; name?: string; isActive?: boolean }>> {
+    const unique = [...new Set(ids.filter(Boolean))] as string[];
+    if (!unique.length) return new Map();
+    const rows = await this.prisma.user.findMany({
+      where: { id: { in: unique } },
+      select: { id: true, name: true, isActive: true, role: true, activeRole: true, additionalRoles: true },
+    });
+    return new Map((rows as (PrPerson & { id: string; name?: string; isActive?: boolean })[]).map((u) => [u.id, u]));
+  }
+
+  /** The person who raised a PR (createdById is a LOGIN), with their roles. */
+  private async requesterOf(createdById: string): Promise<PrPerson> {
+    return (await this.people([createdById])).get(createdById) ?? { id: createdById };
+  }
+
+  /**
+   * Why this person may not move this PR to approved / rejected / cancelled, or null - the ONE check
+   * of every door (the PR page, the Approval Center, the Management task). prDecisionRefusal reads
+   * the requester's roles only for an approver deciding somebody else's PR, so they are looked up
+   * only then.
+   */
+  private async decisionRefusal(actor: PrPerson, pr: { createdById: string }, next: string): Promise<string | null> {
+    const needsRank = !!actor.id && actor.id !== pr.createdById && canApprovePr(actor);
+    const requester = needsRank ? await this.requesterOf(pr.createdById) : { id: pr.createdById };
+    return prDecisionRefusal(actor, requester, next);
+  }
+
+  /**
+   * The approver named on a PR, if they can decide it today - otherwise null, and the PR is routed as
+   * one with no approver named: the top tier is told and may decide (except the requester), and the
+   * task stays with its holder. That is what an OLDER PR addressed to someone the rank rule now
+   * refuses gets (nothing is rewritten). Never the reason a status change fails: if the lookup does,
+   * the named approver stands, as before.
+   */
+  private async namedApproverWhoCanDecide(pr: { approverId?: string | null; createdById: string }): Promise<string | null> {
+    if (!pr.approverId) return null;
+    try {
+      const who = await this.people([pr.approverId, pr.createdById]);
+      const approver = who.get(pr.approverId);
+      if (!approver) return pr.approverId;
+      if (approver.isActive === false) return null;
+      return mayBeNamedApprover(approver, who.get(pr.createdById) ?? { id: pr.createdById }) ? pr.approverId : null;
+    } catch (e) {
+      this.logger.warn(`PR approver check skipped - ${(e as Error).message}`);
+      return pr.approverId;
+    }
+  }
+
+  /** Refuse naming somebody who could not approve this requester's PR. */
+  private async checkNamedApprover(approverId: string | null | undefined, requesterId: string) {
+    if (!approverId) return;
+    if (approverId === requesterId) {
+      throw new BadRequestException('You cannot name yourself as the approver - pick someone more senior');
+    }
+    const who = await this.people([approverId, requesterId]);
+    const approver = who.get(approverId);
+    if (!approver || approver.isActive === false) throw new BadRequestException('Pick an approver from the list');
+    if (!canApprovePr(approver)) throw new BadRequestException(`${approver.name ?? 'This person'} cannot approve purchase requests`);
+    const refusal = prDecisionRefusal(approver, who.get(requesterId) ?? { id: requesterId }, 'approved');
+    if (refusal) throw new BadRequestException(`${approver.name ?? 'This person'} cannot approve this PR - ${refusal}`);
+  }
+
+  async findOne(
+    id: string, userId: string, userRole: string,
+    /** every role the viewer holds; without it only `userRole` counts */
+    holder?: { role?: string | null; activeRole?: string | null; additionalRoles?: readonly string[] | null },
+  ) {
     const pr = await this.prisma.purchaseRequest.findUnique({
       where: { id },
       include: this._include(),
@@ -284,7 +373,17 @@ export class PrService implements OnModuleInit {
     }
     // the Management task it opened, so the PR page links to it (owner, 2026-11-30)
     const linkedTask = (await this.taskLink?.taskOf(pr.id).catch(() => null)) ?? null;
-    return { ...pr, linkedTask };
+    // What this viewer may decide (owner, 2026-12-01), so the page offers only those statuses and
+    // says why an approver is refused instead of letting the API refuse after the click.
+    const viewer = { ...(holder ?? { role: userRole }), id: userId };
+    const refusal = await this.decisionRefusal(viewer, pr, 'approved');
+    const decision = {
+      canApprove: refusal === null,
+      canCancel: (await this.decisionRefusal(viewer, pr, 'cancelled')) === null,
+      // the reason, for somebody who holds an approver role and is still refused (not for sales)
+      refusal: refusal && canApprovePr(viewer) ? refusal : null,
+    };
+    return { ...pr, linkedTask, decision };
   }
 
   async update(id: string, userId: string, userRole: string, dto: UpdatePrDto) {
@@ -314,6 +413,9 @@ export class PrService implements OnModuleInit {
     const agencyId = dto.agencyId !== undefined && dto.agencyId === pr.agencyId
       ? undefined
       : await this.resolveAgencyId(dto.agencyId);
+    // A NEW approver must be able to approve the requester's PR (owner, 2026-12-01). Re-sending the
+    // one already on the PR is not re-checked, so an older PR still saves its other edits.
+    if (dto.approverId && dto.approverId !== pr.approverId) await this.checkNamedApprover(dto.approverId, pr.createdById);
     const updated = await this.prisma.purchaseRequest.update({
       where: { id },
       data: {
@@ -348,9 +450,12 @@ export class PrService implements OnModuleInit {
     if (newStatus === 'waiting_approval' || newStatus === 'submitted') {
       if (userRole === 'sales' && pr.createdById !== userId) throw new ForbiddenException();
     }
-    // Manager is the approver — approve / reject / cancel are manager+ only (server-side)
+    // Approve / reject / cancel: an approver role (canApprovePr) and, since 2026-12-01, the shared
+    // rank rule over the person who raised it - never your own PR (you may still cancel it), a closer
+    // only for people below a closer, a manager's PR by another manager. Before anything is written.
     if (['approved', 'rejected', 'cancelled'].includes(newStatus)) {
-      if (!canApprovePr(holder ?? { role: userRole })) throw new ForbiddenException('Managers or Admin only');
+      const refusal = await this.decisionRefusal({ ...(holder ?? { role: userRole }), id: userId }, pr, newStatus);
+      if (refusal) throw new ForbiddenException(refusal);
     }
     // Reject requires a reason — enforced here, not just in the form
     if (newStatus === 'rejected') {
@@ -390,10 +495,13 @@ export class PrService implements OnModuleInit {
       changes: ['status'],
       ...(newStatus === 'rejected' || newStatus === 'cancelled' ? { reason: note ?? null } : {}),
     });
-    await this.notifyStatusChange(pr, newStatus, userId, note, postStock);
+    // Sent for approval: told / handed to the named approver only if they can decide it (owner,
+    // 2026-12-01); otherwise as a PR with no approver named - the top tier, never the requester.
+    const approverId = awaitsDecision(newStatus) ? await this.namedApproverWhoCanDecide(updated) : updated.approverId;
+    await this.notifyStatusChange({ ...pr, approverId }, newStatus, userId, note, postStock);
     // Its Management task follows - straight to the task table, so this never comes back here.
     // The one path for the PR page, the Approval Center and the task itself.
-    await this.taskLink?.onPrChanged(updated as PrTaskRow, { id: userId })
+    await this.taskLink?.onPrChanged({ ...updated, approverId } as PrTaskRow, { id: userId })
       .catch((e) => this.logger.warn(`PR ${id}: task not updated - ${(e as Error).message}`));
     return updated;
   }
@@ -424,12 +532,9 @@ export class PrService implements OnModuleInit {
       }
       throw new BadRequestException(`PR ${pr.prNumber} was already ${pr.status.replace(/_/g, ' ')}, so its task cannot be ${next === 'done' ? 'completed' : 'cancelled'}`);
     }
-    if (actor.id === pr.createdById) {
-      throw new ForbiddenException('You cannot approve or reject a purchase request you raised');
-    }
-    if (!canDecidePrFromTask(actor, pr)) {
-      throw new ForbiddenException('Only a manager or admin can approve or reject this purchase request');
-    }
+    // the PR page's own check (decisionRefusal), with the shared rule's words (owner, 2026-12-01)
+    const refusal = await this.decisionRefusal(actor, pr, decision);
+    if (refusal) throw new ForbiddenException(refusal);
     await this.changeStatus(pr.id, actor.id, actor.activeRole ?? actor.role ?? '', decision, note ?? undefined, actor);
     return this.prisma.task.findUnique({ where: { id: task.id } }) as Promise<LinkedTaskRow | null>;
   }
@@ -441,11 +546,14 @@ export class PrService implements OnModuleInit {
       where: { id: task.sourceId }, include: { approver: { select: { name: true } } },
     });
     if (!pr) return null;
+    const requester = await this.requesterOf(pr.createdById);
+    const named = await this.namedApproverWhoCanDecide(pr);
     return {
       type: PR_TASK_SOURCE, id: pr.id, label: 'Purchase request', title: `${pr.prNumber} ${pr.title}`,
       status: sourceStatusFor(pr.status), path: prPath(pr.id),
-      canDecide: canDecidePrFromTask(viewer, pr),
-      decider: pr.approver?.name ?? 'a manager',
+      canDecide: canDecidePrFromTask(viewer, pr, requester),
+      // the named approver only if they can decide it; a manager's own PR goes to ANOTHER manager
+      decider: (named && pr.approver?.name) || (personTier(requester) === 3 ? 'another manager' : 'a manager'),
       decisionNote: pr.status === 'rejected' ? pr.rejectReason ?? null : pr.status === 'cancelled' ? pr.cancelReason ?? null : null,
       // PR files live in their own table, shown on the PR page
       filesEntity: null,
@@ -460,7 +568,8 @@ export class PrService implements OnModuleInit {
       where: { id: { in: ids }, status: { in: ['submitted', 'waiting_approval'] } },
       select: { id: true, status: true, createdById: true },
     });
-    const open = new Set(prs.filter((p) => canDecidePrFromTask(viewer, p)).map((p) => p.id));
+    const who = await this.people(prs.map((p) => p.createdById));
+    const open = new Set(prs.filter((p) => canDecidePrFromTask(viewer, p, who.get(p.createdById) ?? { id: p.createdById })).map((p) => p.id));
     return new Set(tasks.filter((t) => t.sourceId && open.has(t.sourceId)).map((t) => t.id));
   }
 
@@ -475,7 +584,7 @@ export class PrService implements OnModuleInit {
       throw new ForbiddenException('Only the requester or an approver can open its task');
     }
     if (prTaskStep(pr.status).kind !== 'open') throw new BadRequestException(`This PR was already ${pr.status.replace(/_/g, ' ')}`);
-    const task = await this.taskLink?.openForPr(pr as PrTaskRow);
+    const task = await this.taskLink?.openForPr({ ...pr, approverId: await this.namedApproverWhoCanDecide(pr) } as PrTaskRow);
     if (!task) throw new BadRequestException('Nobody who acts on this PR has a staff record, so nobody can hold a task for it');
     return { id: task.id, title: task.title, status: task.status };
   }
@@ -496,7 +605,9 @@ export class PrService implements OnModuleInit {
     const owners = async () => recipients([pr.createdById, ...(await this.outbox.userIdsForEmployees([pr.responsibleId]))], actorUserId);
 
     if (event === 'pr_submitted') {
-      const approvers = pr.approverId ? [pr.approverId] : await this.outbox.managerUserIds();
+      // no approver named (or one who cannot decide it): the top tier - minus the requester, who may
+      // not approve their own PR (owner, 2026-12-01)
+      const approvers = pr.approverId ? [pr.approverId] : (await this.outbox.managerUserIds()).filter((id) => id !== pr.createdById);
       await this.outbox.emit(event, recipients(approvers, actorUserId), {
         refId: occurrence, link, title: `PR ${pr.prNumber} submitted`, body: `${pr.title} is waiting for approval.`,
       });
