@@ -180,11 +180,29 @@ export class DocsService {
     return doc;
   }
 
-  async update(id: string, userId: string, role: string, dto: Record<string, unknown>) {
+  /**
+   * The one rule for changing a document's content - its fields, its rows and its generated
+   * schedule (owner, 2026-12-01): a manager role at any time, anyone else only while it is a draft.
+   * Until this date the row and schedule routes checked nothing, so anybody signed in could edit or
+   * delete the rows of any document, in any status.
+   */
+  private async editableDoc(id: string, role: string | undefined) {
     const doc = await this.prisma.documentRecord.findUnique({ where: { id } });
-    if (!doc) throw new NotFoundException();
-    if (!MANAGER_ROLES.includes(role) && doc.status !== 'draft')
+    if (!doc) throw new NotFoundException('Document not found');
+    if (!MANAGER_ROLES.includes(role ?? '') && doc.status !== 'draft')
       throw new ForbiddenException('Cannot edit non-draft document');
+    return doc;
+  }
+
+  /** A row of THIS document - the route's document id is checked, not ignored. */
+  private async rowOf(documentId: string, rowId: string) {
+    const row = await this.prisma.docRow.findFirst({ where: { id: rowId, documentId }, select: { id: true } });
+    if (!row) throw new NotFoundException('Row not found on this document');
+    return row;
+  }
+
+  async update(id: string, userId: string, role: string, dto: Record<string, unknown>) {
+    await this.editableDoc(id, role);
 
     const updated = await this.prisma.documentRecord.update({
       where: { id },
@@ -234,9 +252,8 @@ export class DocsService {
   async generateSvaSchedule(id: string, userId: string, dto: {
     agencies: { id?: string; name: string; province: string; contactPerson?: string; level?: string }[];
     startDate?: string;
-  }) {
-    const doc = await this.prisma.documentRecord.findUnique({ where: { id } });
-    if (!doc) throw new NotFoundException();
+  }, role?: string) {
+    const doc = await this.editableDoc(id, role);
 
     const days = workingDaysInMonth(doc.month, doc.year);
     const slots: { date: Date; time: string }[] = [];
@@ -286,7 +303,8 @@ export class DocsService {
     return this.findOne(id, userId, 'admin');
   }
 
-  async addRow(id: string, dto: Record<string, unknown>, userId?: string) {
+  async addRow(id: string, dto: Record<string, unknown>, userId?: string, role?: string) {
+    await this.editableDoc(id, role);
     const count = await this.prisma.docRow.count({ where: { documentId: id } });
     const row = await this.prisma.docRow.create({
       data: { ...stripSystemFields(dto, ['documentId', 'sortOrder']), documentId: id, sortOrder: count } as never,
@@ -295,13 +313,17 @@ export class DocsService {
     return row;
   }
 
-  async updateRow(documentId: string, rowId: string, dto: Record<string, unknown>, userId?: string) {
+  async updateRow(documentId: string, rowId: string, dto: Record<string, unknown>, userId?: string, role?: string) {
+    await this.editableDoc(documentId, role);
+    await this.rowOf(documentId, rowId);
     const row = await this.prisma.docRow.update({ where: { id: rowId }, data: stripSystemFields(dto, ['documentId']) as never });
     if (userId) await this.audit(documentId, userId, 'row_updated', { rowId, changes: Object.keys(stripSystemFields(dto, ['documentId']) as Record<string, unknown>) }).catch(() => undefined);
     return row;
   }
 
-  async deleteRow(documentId: string, rowId: string, userId?: string) {
+  async deleteRow(documentId: string, rowId: string, userId?: string, role?: string) {
+    await this.editableDoc(documentId, role);
+    await this.rowOf(documentId, rowId);
     await this.prisma.docRow.delete({ where: { id: rowId } });
     if (userId) await this.audit(documentId, userId, 'row_deleted', { rowId }).catch(() => undefined);
   }

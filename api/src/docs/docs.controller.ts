@@ -62,26 +62,26 @@ export class DocsController {
 
   @Post(':id/generate-schedule')
   generateSvaSchedule(
-    @Req() req: { user: { id: string } },
+    @Req() req: { user: { id: string; activeRole?: string; role?: string } },
     @Param('id') id: string,
     @Body() dto: { agencies: Array<{ id?: string; name: string; province: string; contactPerson?: string; level?: string }> },
   ) {
-    return this.svc.generateSvaSchedule(id, req.user.id, dto);
+    return this.svc.generateSvaSchedule(id, req.user.id, dto, this.role(req));
   }
 
   @Post(':id/rows')
-  addRow(@Req() req: { user: { id: string } }, @Param('id') id: string, @Body() dto: Record<string, unknown>) {
-    return this.svc.addRow(id, dto, req.user?.id);
+  addRow(@Req() req: { user: { id: string; activeRole?: string; role?: string } }, @Param('id') id: string, @Body() dto: Record<string, unknown>) {
+    return this.svc.addRow(id, dto, req.user?.id, this.role(req));
   }
 
   @Patch(':id/rows/:rowId')
-  updateRow(@Req() req: { user: { id: string } }, @Param('id') id: string, @Param('rowId') rowId: string, @Body() dto: Record<string, unknown>) {
-    return this.svc.updateRow(id, rowId, dto, req.user?.id);
+  updateRow(@Req() req: { user: { id: string; activeRole?: string; role?: string } }, @Param('id') id: string, @Param('rowId') rowId: string, @Body() dto: Record<string, unknown>) {
+    return this.svc.updateRow(id, rowId, dto, req.user?.id, this.role(req));
   }
 
   @Delete(':id/rows/:rowId')
-  deleteRow(@Req() req: { user: { id: string } }, @Param('id') id: string, @Param('rowId') rowId: string) {
-    return this.svc.deleteRow(id, rowId, req.user?.id);
+  deleteRow(@Req() req: { user: { id: string; activeRole?: string; role?: string } }, @Param('id') id: string, @Param('rowId') rowId: string) {
+    return this.svc.deleteRow(id, rowId, req.user?.id, this.role(req));
   }
 
   @Post(':id/sign')
