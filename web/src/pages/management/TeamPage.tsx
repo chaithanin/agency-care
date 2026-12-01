@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Avatar, Box, Button, Grid, Paper, Stack, Typography } from '@mui/material';
+import { Avatar, Box, Button, ButtonBase, Grid, Paper, Stack, Typography } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import MgmtNav from './MgmtNav';
 import AssignTaskWizard from './AssignTaskWizard';
-import { BIG, WORKLOAD } from './mgmt';
+import { BIG, WORKLOAD, tasksOf } from './mgmt';
 import EmptyState from '../../components/EmptyState';
 import LoadError from '../../components/LoadError';
 import { CardSkeleton } from '../../components/Skeletons';
@@ -53,17 +53,23 @@ export default function TeamPage() {
                     </Box>
                   </Stack>
 
-                  <Stack spacing={0.7} mb={2}>
-                    {[
-                      ['Tasks today', m.today],
-                      ['Overdue', m.overdue],
-                      ['Waiting for information', m.waiting],
-                      ['Total in hand', m.active],
-                    ].map(([k, v]) => (
-                      <Stack key={k as string} direction="row" justifyContent="space-between">
+                  {/* Each number opens the tasks behind it (owner, 2026-12-01) - from there a task opens
+                      to update its status or add a comment. */}
+                  <Stack spacing={0.3} mb={2}>
+                    {([
+                      ['Tasks today', m.today, 'today'],
+                      ['Overdue', m.overdue, 'overdue'],
+                      ['Waiting for information', m.waiting, 'waiting'],
+                      ['Total in hand', m.active, 'open'],
+                    ] as const).map(([k, v, f]) => (
+                      <ButtonBase key={k} disabled={!v} onClick={() => nav(tasksOf(m, f))}
+                        aria-label={`${k}: ${v} - open these tasks of ${m.name}`}
+                        sx={{ display: 'flex', justifyContent: 'space-between', width: '100%', px: 1, py: 0.5, mx: -1,
+                              borderRadius: 1.5, textAlign: 'left', '&:hover': { bgcolor: 'action.hover' } }}>
                         <Typography sx={{ fontSize: BIG.body }}>{k}</Typography>
-                        <Typography sx={{ fontSize: BIG.body, fontWeight: 800 }}>{v}</Typography>
-                      </Stack>
+                        <Typography sx={{ fontSize: BIG.body, fontWeight: 800,
+                          ...(v ? { color: 'primary.main', textDecoration: 'underline', textUnderlineOffset: 4 } : {}) }}>{v}</Typography>
+                      </ButtonBase>
                     ))}
                   </Stack>
 
@@ -73,7 +79,7 @@ export default function TeamPage() {
 
                   <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
                     <Button fullWidth variant="outlined" sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }}
-                      onClick={() => nav(`/management/tasks?search=${encodeURIComponent(m.name)}`)}>See all tasks</Button>
+                      onClick={() => nav(tasksOf(m, 'all'))}>See all tasks</Button>
                     <Button fullWidth variant="contained" sx={bigBtn} onClick={() => setOpen(true)}>Assign a task</Button>
                   </Stack>
                 </Paper>

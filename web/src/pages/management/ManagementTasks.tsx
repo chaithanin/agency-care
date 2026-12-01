@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Button, Grid, InputAdornment, Paper, Stack, TextField, Typography,
+  Box, Button, Chip, Grid, InputAdornment, Paper, Stack, TextField, Typography,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -25,12 +25,16 @@ interface Task {
 
 const FILTERS = [
   { k: 'all', l: 'All tasks' }, { k: 'today', l: 'Today' }, { k: 'overdue', l: 'Overdue' },
+  { k: 'waiting', l: 'Waiting for information' }, { k: 'open', l: 'Still open' },
   { k: 'awaiting', l: 'Waiting for approval' }, { k: 'done', l: 'Completed' },
 ];
 
 export default function ManagementTasks() {
   const [sp, setSp] = useSearchParams();
   const filter = sp.get('filter') ?? 'all';
+  // one person's tasks, from a number on the Team page (employee id + the name to show)
+  const employee = sp.get('employee') ?? '';
+  const who = sp.get('who') ?? '';
   const [search, setSearch] = useState('');
   const [rows, setRows] = useState<Task[] | null>(null);
   const [open, setOpen] = useState(false);
@@ -39,9 +43,9 @@ export default function ManagementTasks() {
 
   const load = useCallback(() => {
     setRows(null); setLoadError('');
-    api.get<Task[]>('/management/tasks', { params: { filter, search } })
+    api.get<Task[]>('/management/tasks', { params: { filter, search, ...(employee ? { employeeId: employee } : {}) } })
       .then((r) => setRows(r.data)).catch((e) => { setRows([]); setLoadError(errMsg(e)); });
-  }, [filter, search]);
+  }, [filter, search, employee]);
   const pg = usePagination(rows ?? NO_TASKS, 'management.tasks');
   useEffect(() => { const t = setTimeout(load, search ? 350 : 0); return () => clearTimeout(t); }, [load, search]);
 
@@ -67,6 +71,12 @@ export default function ManagementTasks() {
         ))}
       </Grid>
 
+      {employee && (
+        <Chip color="primary" sx={{ mb: 2, fontSize: 17, height: 40, px: 1 }}
+          label={`Tasks of ${who || 'one person'}`}
+          onDelete={() => { const n = new URLSearchParams(sp); n.delete('employee'); n.delete('who'); setSp(n, { replace: true }); }} />
+      )}
+
       <TextField
         fullWidth value={search} onChange={(e) => setSearch(e.target.value)}
         placeholder="Search by customer, unit, project or person"
@@ -79,7 +89,7 @@ export default function ManagementTasks() {
         <Stack spacing={1.5}>
           {rows.length === 0 && (
             <Paper>
-              {search || filter !== 'all'
+              {search || filter !== 'all' || employee
                 ? <EmptyState title="No matching tasks" message="Nothing matches this filter or search. Choose All tasks or clear the search." />
                 : <EmptyState title="No tasks yet" message="Assign a task to someone on your team to get started." createLabel="Assign a new task" onCreate={() => setOpen(true)} />}
             </Paper>
