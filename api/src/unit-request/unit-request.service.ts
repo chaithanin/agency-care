@@ -1,4 +1,5 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { can } from '../common/role-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
@@ -18,6 +19,27 @@ interface CreateReqDto {
   customerName?: string; customerAge?: string; nationality?: string;
   customerInThailand?: boolean; familyType?: string; buyerType?: string; repeatDetail?: string;
   agencyId?: string; agencyName?: string; closerId?: string; note?: string;
+}
+
+export interface UnitRequestActor { id: string; role?: string | null; activeRole?: string | null }
+
+/** The roles that see every request (list) and so may change any of them. */
+export const UNIT_REQUEST_MANAGER_ROLES = ['admin', 'super_admin', 'manager'] as const;
+
+/**
+ * Who may change a unit request - its status, notes, appointment and follow-up (owner, 2026-12-01:
+ * "fix it"). The people the list already shows it to: the salesperson who made it, the closer it is
+ * assigned to, or a manager (by either role, can()). Until this date PATCH /unit-requests/:id
+ * checked nothing, so anybody signed in could change anybody's request.
+ */
+export function mayUpdateUnitRequest(
+  actor: UnitRequestActor | null | undefined,
+  r: { requestedById?: string | null; closerId?: string | null },
+): boolean {
+  if (!actor?.id) return false;
+  if (r.requestedById && r.requestedById === actor.id) return true;
+  if (r.closerId && r.closerId === actor.id) return true;
+  return can(actor as never, UNIT_REQUEST_MANAGER_ROLES);
 }
 
 @Injectable()
@@ -106,7 +128,13 @@ export class UnitRequestService {
   }
 
   // ปรับสถานะ/บันทึกของ Closer + นัดหมาย + follow-up
-  async update(id: string, dto: { status?: string; closerNote?: string; appointmentAt?: string; followUpAt?: string; note?: string }, userId?: string) {
+  async update(id: string, dto: { status?: string; closerNote?: string; appointmentAt?: string; followUpAt?: string; note?: string }, actor?: UnitRequestActor) {
+    const before = await this.prisma.unitRequest.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Request not found');
+    if (!mayUpdateUnitRequest(actor, before)) {
+      throw new ForbiddenException('Only the person who made this request, its closer or a manager can change it');
+    }
+    const userId = actor?.id;
     const data: any = {};
     if (dto.status) data.status = dto.status;
     if (dto.closerNote !== undefined) data.closerNote = dto.closerNote;
@@ -114,7 +142,6 @@ export class UnitRequestService {
     if (dto.appointmentAt !== undefined) data.appointmentAt = dto.appointmentAt ? new Date(dto.appointmentAt) : null;
     if (dto.followUpAt !== undefined) data.followUpAt = dto.followUpAt ? new Date(dto.followUpAt) : null;
     if (dto.appointmentAt && !dto.status) data.status = 'appointment_set';
-    const before = await this.prisma.unitRequest.findUnique({ where: { id } }).catch(() => null);
     const r = await this.prisma.unitRequest.update({ where: { id }, data });
     const meta = auditChanges(before, data, ['status', 'closerNote', 'note', 'appointmentAt', 'followUpAt'], subject(r));
     if (meta.changes.length) recordAudit(this.audit, userId, 'update', UNIT_REQUEST_ENTITY, id, meta);
