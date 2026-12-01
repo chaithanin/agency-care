@@ -59,11 +59,11 @@ describe('the Approval Center lists what is actually waiting', () => {
       await ctl.queue(as('u', role) as never);
       expect(db.agency.findMany).toHaveBeenCalled();
     }
-    // a closer still sees the rest of the queue
+    // a closer still sees the rest of the queue (PRs; leave is a manager's since 2026-12-01)
     const { ctl, db } = controller();
     await ctl.queue(as('u-closer', 'closer') as never);
     expect(db.agency.findMany).not.toHaveBeenCalled();
-    expect(db.leaveRequest.findMany).toHaveBeenCalled();
+    expect(db.purchaseRequest.findMany).toHaveBeenCalled();
     // an administrator whose switcher says sales still sees them (either role decides)
     const second = controller();
     await second.ctl.queue(as('u-admin', 'admin', 'sales') as never, 'agency');

@@ -3,9 +3,15 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { dayRangeFilter } from '../common/day-range';
 import { LinkedTaskActor, LinkedTaskRow, LinkedTaskService, TaskSourceView } from '../task-link/linked-task.service';
-import { canApproveLeave, mayDecideLeave } from './leave-approval.rules';
+import { RankedPerson } from '../common/approver-rank';
+import {
+  canApproveLeave, LEAVE_REQUESTER as REQUESTER, leaveDecisionError, mayDecideLeave, NOT_A_LEAVE_APPROVER, requesterOf, WithRequester,
+} from './leave-approval.rules';
 import { LeaveRow, LeaveTaskLinkService } from './leave-task-link.service';
 import { decisionForTaskStatus, LEAVE_TASK_SOURCE, leaveRequestPath, leaveSpan, leaveTypeLabel, taskStatusForLeave } from './leave-task-link.rules';
+
+/** Whoever decides a leave: their login and every role they hold - the request user as it comes. */
+export type LeaveActor = RankedPerson & { id: string };
 
 export interface CreateLeaveDto {
   leaveType: string;
@@ -76,7 +82,12 @@ export class LeaveService implements OnModuleInit {
     });
   }
 
-  async list(filters: { employeeId?: string; status?: string; month?: string }) {
+  /**
+   * The Leave page's list. With the `viewer`, each row also says whether that person may decide it
+   * (`canDecide` - the one rule, so the page offers Approve / Reject exactly where the API accepts
+   * them) and whether it is their own (`mine` - where the page offers Cancel instead).
+   */
+  async list(filters: { employeeId?: string; status?: string; month?: string }, viewer?: LeaveActor & { employeeId?: string | null }) {
     const where: any = {};
     if (filters.employeeId) where.employeeId = filters.employeeId;
     if (filters.status) where.status = filters.status;
@@ -90,14 +101,25 @@ export class LeaveService implements OnModuleInit {
     const rows = await this.prisma.leaveRequest.findMany({
       where,
       include: {
-        employee: { select: { id: true, name: true, code: true, position: true } },
+        employee: { select: { id: true, name: true, code: true, position: true, ...REQUESTER } },
         approvedBy: { select: { id: true, name: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
     // each leave's Management task, so the Leave page links to it - one query for the page
     const tasks = this.link ? await this.link.tasksOf(rows.map((r) => r.id)).catch(() => null) : null;
-    return tasks ? rows.map((r) => ({ ...r, linkedTask: tasks.get(r.id) ?? null })) : rows;
+    return rows.map((r) => {
+      // the requester's login and roles are read for the rule, not handed to the page
+      const { userId: _u, user: _r, ...employee } = (r.employee ?? {}) as Record<string, unknown>;
+      const out: Record<string, unknown> = {
+        ...r,
+        employee: r.employee ? employee : r.employee,
+        canDecide: !!viewer && r.status === 'pending' && mayDecideLeave(viewer, requesterOf(r as WithRequester)),
+        mine: !!viewer?.employeeId && r.employeeId === viewer.employeeId,
+      };
+      if (tasks) out.linkedTask = tasks.get(r.id) ?? null;
+      return out;
+    });
   }
 
   /**
@@ -105,11 +127,14 @@ export class LeaveService implements OnModuleInit {
    * Management task - so an approved leave is the same thing whichever was used: marked approved
    * (what the dashboards, the team workload and the staff calendar read as "on leave"), audited,
    * and its task completed.
+   *
+   * And the one place the rule is applied (owner, 2026-12-01): every door hands over the person
+   * acting, with their roles, and this refuses - before anything is written - anyone who may not
+   * decide THIS leave: not in the top tier, or the person on leave themself.
    */
-  async approve(id: string, approvedById: string) {
-    const req = await this.prisma.leaveRequest.findUnique({ where: { id } });
-    if (!req) throw new NotFoundException('Leave request not found');
-    if (req.status !== 'pending') throw new ForbiddenException('Only pending requests can be approved');
+  async approve(id: string, actor: LeaveActor) {
+    await this.decidable(id, actor, 'approved');
+    const approvedById = actor.id;
     const row = await this.prisma.leaveRequest.update({
       where: { id },
       data: { status: 'approved', approvedById, approvedAt: new Date() },
@@ -119,10 +144,9 @@ export class LeaveService implements OnModuleInit {
     return this.logged(approvedById, 'approve', row, { name: row.employee?.name });
   }
 
-  async reject(id: string, approvedById: string, reason?: string) {
-    const req = await this.prisma.leaveRequest.findUnique({ where: { id } });
-    if (!req) throw new NotFoundException('Leave request not found');
-    if (req.status !== 'pending') throw new ForbiddenException('Only pending requests can be rejected');
+  async reject(id: string, actor: LeaveActor, reason?: string) {
+    await this.decidable(id, actor, 'rejected');
+    const approvedById = actor.id;
     const row = await this.prisma.leaveRequest.update({
       where: { id },
       data: { status: 'rejected', approvedById, approvedAt: new Date(), rejectedReason: reason },
@@ -130,6 +154,21 @@ export class LeaveService implements OnModuleInit {
     });
     await this.closeTask(row, approvedById);
     return this.logged(approvedById, 'update', row, { name: row.employee?.name, note: 'rejected', reason: reason ?? null });
+  }
+
+  /**
+   * The leave, when this person may decide it now. Who first - a non-approver learns nothing about
+   * the leave, not even whether it exists - then the leave, then whose it is, then whether it is
+   * still open. Refusals carry the rule's own words.
+   */
+  private async decidable(id: string, actor: LeaveActor, verb: 'approved' | 'rejected') {
+    if (!actor?.id || !canApproveLeave(actor)) throw new ForbiddenException(NOT_A_LEAVE_APPROVER);
+    const req = await this.prisma.leaveRequest.findUnique({ where: { id }, include: { employee: { select: REQUESTER } } });
+    if (!req) throw new NotFoundException('Leave request not found');
+    const why = leaveDecisionError(actor, requesterOf(req as WithRequester));
+    if (why) throw new ForbiddenException(why);
+    if (req.status !== 'pending') throw new ForbiddenException(`Only pending requests can be ${verb}`);
+    return req;
   }
 
   async cancel(id: string, employeeId: string, actorUserId?: string) {
@@ -164,14 +203,15 @@ export class LeaveService implements OnModuleInit {
   private leaveForTask(id: string) {
     return this.prisma.leaveRequest.findUnique({
       where: { id },
-      include: { employee: { select: { id: true, name: true, userId: true } }, approvedBy: { select: { id: true, name: true } } },
+      include: { employee: { select: { id: true, name: true, ...REQUESTER } }, approvedBy: { select: { id: true, name: true } } },
     });
   }
 
   /**
    * Somebody is moving a leave's task. Closing it is the leave's decision, so it is made here
-   * through approve() / reject() - by a leave approver, never by the person on leave. Anything
-   * short of closing is the task holder's own business and the leave stays pending.
+   * through approve() / reject() - by the top tier, never by the person on leave (the one rule,
+   * leave-approval.rules.ts). Anything short of closing is the task holder's own business and the
+   * leave stays pending.
    */
   async beforeTaskStatus(task: LinkedTaskRow, next: string, actor: LinkedTaskActor, note?: string | null): Promise<LinkedTaskRow | null> {
     const action = decisionForTaskStatus(next);
@@ -183,13 +223,10 @@ export class LeaveService implements OnModuleInit {
       if (taskStatusForLeave(l.status) === next) return (await this.link?.onLeaveChanged(l, actor)) ?? null;
       throw new BadRequestException(`This leave request was already ${l.status}, so its task cannot be ${next === 'done' ? 'completed' : 'cancelled'}`);
     }
-    if (!mayDecideLeave(actor, { requesterUserId: l.employee?.userId })) {
-      throw new ForbiddenException(canApproveLeave(actor)
-        ? 'You cannot approve or reject your own leave request'
-        : 'Only a leave approver can approve or reject this leave request');
-    }
-    if (action === 'approve') await this.approve(l.id, actor.id);
-    else await this.reject(l.id, actor.id, note?.trim() || undefined);
+    const why = leaveDecisionError(actor, requesterOf(l as WithRequester));
+    if (why) throw new ForbiddenException(why);
+    if (action === 'approve') await this.approve(l.id, actor);
+    else await this.reject(l.id, actor, note?.trim() || undefined);
     return this.prisma.task.findUnique({ where: { id: task.id } });
   }
 
@@ -207,7 +244,7 @@ export class LeaveService implements OnModuleInit {
       title: `${l.employee?.name ?? 'Staff'} - ${leaveTypeLabel(l.leaveType)}, ${leaveSpan(l)}`,
       status: l.status,
       path: leaveRequestPath(l.id),
-      canDecide: l.status === 'pending' && mayDecideLeave(viewer, { requesterUserId: l.employee?.userId }),
+      canDecide: l.status === 'pending' && mayDecideLeave(viewer, requesterOf(l as WithRequester)),
       decider,
       decisionNote: l.status === 'rejected' ? l.rejectedReason ?? null : null,
       // NOT the leave's files: a medical certificate stays on the leave, behind its own rule
@@ -222,9 +259,9 @@ export class LeaveService implements OnModuleInit {
     if (!ids.length) return new Set();
     const open = await this.prisma.leaveRequest.findMany({
       where: { id: { in: ids }, status: 'pending' },
-      select: { id: true, employee: { select: { userId: true } } },
+      select: { id: true, employee: { select: REQUESTER } },
     });
-    const mine = new Set(open.filter((l) => mayDecideLeave(viewer, { requesterUserId: l.employee?.userId })).map((l) => l.id));
+    const mine = new Set(open.filter((l) => mayDecideLeave(viewer, requesterOf(l as WithRequester))).map((l) => l.id));
     return new Set(tasks.filter((t) => t.sourceId && mine.has(t.sourceId)).map((t) => t.id));
   }
 
