@@ -128,7 +128,8 @@ describe('the queue', () => {
   it('a MANAGER sees the requests addressed to them', async () => {
     const { ctl } = controller();
     const all = await ctl.queue(as('u-boss', 'manager') as never) as Row;
-    expect(all.items.map((i: Row) => i._module)).toEqual(['request']);
+    // and leave, which a manager approves since 2026-12-01 (owner: "a manager or higher")
+    expect(all.items.map((i: Row) => i._module)).toEqual(['leave', 'request']);
     const only = await ctl.queue(as('u-boss', 'manager') as never, 'request') as Row;
     expect(only.items).toHaveLength(1);
     // with who wrote it as a LOGIN id, and the people tagged
@@ -136,10 +137,10 @@ describe('the queue', () => {
     expect(only.items[0].tagged).toEqual([{ id: 'u-cat', name: 'Cat' }]);
   });
 
-  it('but still not the other modules - who approves leave or a PR has not changed', async () => {
+  it('a closer is shown no leave any more - leave is for a manager or higher (owner, 2026-12-01)', async () => {
     const { ctl, db } = controller();
-    expect(await ctl.queue(as('u-boss', 'manager') as never, 'leave')).toEqual({ items: [], total: 0 });
-    await ctl.queue(as('u-boss', 'manager') as never);
+    expect(await ctl.queue(as('u-cara', 'closer') as never, 'leave')).toEqual({ items: [], total: 0 });
+    await ctl.queue(as('u-cara', 'closer') as never);
     expect(db.leaveRequest.findMany).not.toHaveBeenCalled();
   });
 

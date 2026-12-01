@@ -44,7 +44,8 @@ describe('the approvals queue asks both roles', () => {
     // 2026-11-28: each kind of item now follows its own module's rule (decides()), still with both
     // roles - can() for the lists, canApprovePr for PRs, effectiveRole for documents.
     expect(controller).toMatch(/case 'expense': return can\(user, APPROVER_ROLES\)/);
-    expect(controller).toMatch(/case 'leave': return can\(user, LEAVE_APPROVER_ROLES\)/);
+    // 2026-12-01: leave follows its own rule, which reads every role held (leave-approval.rules.ts)
+    expect(controller).toMatch(/case 'leave': return canApproveLeave\(user\)/);
     expect(controller).toMatch(/decides\(req\.user, module\)/);
     expect(controller).not.toMatch(/req\.user\.activeRole \?\? req\.user\.role \?\? 'sales'/);
   });

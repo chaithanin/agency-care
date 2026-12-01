@@ -328,8 +328,10 @@ describe('5. the modules that were silent now write to the audit log', () => {
     const svc = new LeaveService(db as never, audit as never);
     logs.length = 0;
     await svc.create('e1', { leaveType: 'sick', startDate: '2026-11-30', endDate: '2026-11-30', days: 1 }, 'u-kate');
-    await svc.approve('l1', 'u-boss');
-    await svc.reject('l1', 'u-boss', 'busy week');
+    // the person deciding, with their role - the leave's rule grades it (owner, 2026-12-01)
+    const boss = { id: 'u-boss', role: 'manager' };
+    await svc.approve('l1', boss);
+    await svc.reject('l1', boss, 'busy week');
     await svc.cancel('l1', 'e1', 'u-kate');
     expect(logs.map((l) => [l[0], l[1], l[2], l[3]])).toEqual([
       ['u-kate', 'create', 'leave_request', 'l1'],

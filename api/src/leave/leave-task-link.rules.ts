@@ -5,20 +5,26 @@
  * time someone requests approval it needs to be copied to management task, and if we update there
  * it will also update or show here."
  *
- * ── Who decides a leave today ────────────────────────────────────────────────
+ * ── Who decides a leave (owner, 2026-12-01) ──────────────────────────────────
  *
- * One step. Nobody is named on a leave: any leave approver decides it (canApproveLeave - admin,
- * super_admin, manager, closer, by permanent role), on the Leave page or in the Approval Center.
- * A task needs one person to hold it, so it goes to the requester's line:
+ * One step. Nobody is named on a leave: the top tier decides it - manager, admin, super_admin, by
+ * any role they hold - and never the person on leave; a manager's own leave goes to another
+ * top-tier person (leave-approval.rules.ts, the one rule). A closer no longer decides leave.
  *
- *   lead   1. their direct supervisor (Employee.reportsToId), when that person is a leave approver
- *          2. else the leader of their team (Team.leaderId), when that person is a leave approver
- *          3. else nobody: no task, a warning in the log. The leave is still in the Approval
- *             Center and on the Leave page for every approver, exactly as before.
+ * The task goes to the first person who CAN decide it under that rule:
+ *
+ *   lead   1. their direct supervisor (Employee.reportsToId)
+ *          2. else the leader of their team (Team.leaderId)
+ *          3. else up the line: the supervisor's supervisor, and so on (then the same above the
+ *             team leader) - a closer's own manager, typically
+ *          4. else the managers - every active manager who may decide it, the requester never
+ *             among them; only when there is no such manager, the administrators
  *   assigned by  the requester's login - they can open the task, not decide it
  *
- * A supervisor without an approver role is skipped rather than given the task: they could not
- * close it (the role is what the leave routes check), so it would sit on their list for ever.
+ * Somebody the rule refuses is skipped rather than given the task: they could not close it, so it
+ * would sit on their list for ever while telling everyone it was being dealt with. Before this
+ * date, a closer supervisor held the task, and a requester with nobody able in their line got no
+ * task at all.
  *
  * ── The mapping ──────────────────────────────────────────────────────────────
  *
@@ -130,27 +136,51 @@ export function taskReasonForLeave(leaveStatus: string, reason?: string | null):
   return null;
 }
 
-/** A person who might hold the task: their staff record and their login. */
+/** A person who might hold the task: their staff record and their login with its roles. */
 export interface LeaveDeciderCandidate {
   employeeId: string;
+  name?: string | null;
   isActive?: boolean | null;
-  user?: { id: string; role?: string | null; isActive?: boolean | null } | null;
+  user?: {
+    id: string; role?: string | null; activeRole?: string | null; additionalRoles?: readonly string[] | null; isActive?: boolean | null;
+  } | null;
+}
+
+type MayDecide = (u: NonNullable<LeaveDeciderCandidate['user']>) => boolean;
+
+/** Could this candidate hold the task: active, with an active login, not the requester, and allowed by `mayDecide`. */
+function able(requester: { employeeId: string; userId?: string | null }, c: LeaveDeciderCandidate | null | undefined, mayDecide: MayDecide): c is LeaveDeciderCandidate {
+  if (!c || c.isActive === false || !c.user || c.user.isActive === false) return false;
+  if (c.employeeId === requester.employeeId || (requester.userId && c.user.id === requester.userId)) return false;
+  return mayDecide(c.user);
 }
 
 /**
- * The first of the requester's line who can actually decide the leave: active, with an active
- * login, a leave approver by `mayApprove`, and not the requester. `line` is [supervisor, team leader].
+ * The first of the requester's line who can actually decide the leave. `line` is [supervisor, team
+ * leader, then the people above them]; `mayDecide` is the leave's rule for this requester.
  */
 export function pickLeaveDecider(
   requester: { employeeId: string; userId?: string | null },
   line: (LeaveDeciderCandidate | null | undefined)[],
-  mayApprove: (u: { role?: string | null }) => boolean,
+  mayDecide: MayDecide,
 ): LeaveDeciderCandidate | null {
-  for (const c of line) {
-    if (!c || c.isActive === false || !c.user || c.user.isActive === false) continue;
-    if (c.employeeId === requester.employeeId || (requester.userId && c.user.id === requester.userId)) continue;
-    if (!mayApprove(c.user)) continue;
-    return c;
-  }
-  return null;
+  return line.find((c): c is LeaveDeciderCandidate => able(requester, c, mayDecide)) ?? null;
+}
+
+const holds = (c: LeaveDeciderCandidate, role: string) =>
+  [c.user?.role, c.user?.activeRole, ...(c.user?.additionalRoles ?? [])].includes(role);
+
+/**
+ * When nobody in the line can decide: the managers who can (manager is the top BUSINESS role), by
+ * name; only when there are none, the administrators who can. At most 20 - a task's limit.
+ */
+export function fallbackLeaveDeciders(
+  requester: { employeeId: string; userId?: string | null },
+  pool: LeaveDeciderCandidate[],
+  mayDecide: MayDecide,
+): LeaveDeciderCandidate[] {
+  const ok = pool.filter((c) => able(requester, c, mayDecide))
+    .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '') || a.employeeId.localeCompare(b.employeeId));
+  const managers = ok.filter((c) => holds(c, 'manager'));
+  return (managers.length ? managers : ok).slice(0, 20);
 }
