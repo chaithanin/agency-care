@@ -521,6 +521,7 @@ describe('Docs', () => {
   it('rows added on a document are now recorded, by the person', async () => {
     const { calls, audit } = recorder();
     const db = {
+      documentRecord: { findUnique: jest.fn(async () => ({ id: 'doc1', status: 'draft' })) },
       docRow: { count: jest.fn(async () => 0), create: jest.fn(async () => ({ id: 'row1' })) },
       docAuditLog: { create: jest.fn(async () => ({})) },
     };
@@ -529,7 +530,7 @@ describe('Docs', () => {
   });
 
   it('a broken document trail does not fail adding a row', async () => {
-    const db = { docRow: { count: jest.fn(async () => 0), create: jest.fn(async () => ({ id: 'row1' })) }, docAuditLog: { create: jest.fn(async () => { throw new Error('down'); }) } };
+    const db = { documentRecord: { findUnique: jest.fn(async () => ({ id: 'doc1', status: 'draft' })) }, docRow: { count: jest.fn(async () => 0), create: jest.fn(async () => ({ id: 'row1' })) }, docAuditLog: { create: jest.fn(async () => { throw new Error('down'); }) } };
     await expect(new DocsService(db as never, brokenAudit as never).addRow('doc1', {}, 'u-boss')).resolves.toEqual({ id: 'row1' });
   });
 });
