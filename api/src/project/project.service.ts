@@ -1,7 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
 
 /** Audit entity for a project (History on /projects, owner 2026-12-01). */
 export const PROJECT_ENTITY = 'project';

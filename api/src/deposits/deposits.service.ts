@@ -6,7 +6,7 @@ import { LineService } from '../notification/line.service';
 import { sumMoney } from '../common/money';
 import { CatchCron } from '../common/catch-cron';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
 
 /**
  * Audit entities for the History drawer on /deposits (owner, 2026-12-01). The bank account is

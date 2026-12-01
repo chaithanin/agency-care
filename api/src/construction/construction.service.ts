@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
 import { checkLinks, groupByMonth, linkError } from './drive-link.rules';
 import {
   Frequency, ReviewStatus, canTransition, daysLate, displayStatus, isFrequency, nextDueDate,

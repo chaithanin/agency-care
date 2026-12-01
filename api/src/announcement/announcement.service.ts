@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { auditQuietly, readBefore } from '../audit/audit-changes';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
 import { MessagingService } from '../notification/messaging.service';
@@ -258,8 +259,10 @@ export class AnnouncementService {
 
   async remove(user: RequestUser, id: string) {
     if (!this.canModerate(user)) throw new ForbiddenException('Only Admin can delete announcements');
+    // A hard delete: read the title first, or the history line could only say "an announcement".
+    const gone = await readBefore(() => this.prisma.announcement.findUnique({ where: { id }, select: { title: true, category: true, status: true } }));
     await this.prisma.announcement.delete({ where: { id } });
-    void this.audit.log(user.id, 'delete', 'announcement', id, {});
+    auditQuietly(() => this.audit.log(user.id, 'delete', 'announcement', id, { title: gone?.title ?? null, category: gone?.category ?? null, status: gone?.status ?? null }));
     this.realtime.emitChange('announcements');
     return { ok: true };
   }
@@ -274,7 +277,7 @@ export class AnnouncementService {
       where: { id }, data: { status: 'published', publishedAt: new Date(), publishAt: a.publishAt ?? new Date() },
     });
     const notified = await this.notifyAudience(published);
-    void this.audit.log(user.id, 'update', 'announcement', id, { changes: ['status'], status: 'published' });
+    void this.audit.log(user.id, 'update', 'announcement', id, { title: a.title, changes: ['status'], before: { status: a.status }, after: { status: 'published' }, notified });
     this.realtime.emitChange('announcements', { id });
     return { ...published, notified };
   }
@@ -417,6 +420,8 @@ export class AnnouncementService {
       create: { announcementId: id, userId: user.id, acknowledgedAt: new Date() },
       update: { acknowledgedAt: new Date() },
     });
+    // Who acknowledged what is staff activity (owner, 2026-12-01) - the same as a regulation's.
+    auditQuietly(() => this.audit.log(user.id, 'update', 'announcement', id, { note: 'acknowledged' }));
     this.realtime.emitChange('announcements', { id });
     return { ok: true };
   }
@@ -436,6 +441,9 @@ export class AnnouncementService {
     await this.prisma.announcementInteraction.create({
       data: { announcementId: id, userId: user.id, kind, message: message?.trim() ?? null },
     });
+    // A comment is recorded as having been written - never its words. Likes, bookmarks and
+    // downloads are a person's own reading, not a change to the announcement.
+    if (kind === 'comment') auditQuietly(() => this.audit.log(user.id, 'update', 'announcement', id, { note: 'commented' }));
     this.realtime.emitChange('announcements', { id });
 
     /**

@@ -137,6 +137,18 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/(?:employees|people)(?:\/|$)/, label: 'People', entities: PEOPLE_FAMILY },
   { re: /^\/users(?:\/|$)/, label: 'People', entities: PEOPLE_FAMILY },
   { re: /^\/settings\/tags(?:\/|$)/, label: 'Tags', entities: ['tag'] },
+  // Company settings and tools (2026-12-01). Some of these paths are still named in the "none"
+  // list at the bottom; first match wins, so they open on their own records here.
+  { re: /^\/broadcast(?:\/|$)/, label: 'Broadcast', entities: ['broadcast', 'broadcast_template', 'line_contact'] },
+  { re: /^\/workflows(?:\/|$)/, label: 'Workflows', entities: ['workflow_template', 'workflow_instance'] },
+  { re: /^\/docs\/(?!new(?:\/|$))([^/]+)/, label: 'Documents', entities: ['document_record'], record: ['document_record'] },
+  { re: /^\/docs(?:\/|$)/, label: 'Documents', entities: ['document_record'] },
+  { re: /^\/line-rich-menu(?:\/|$)/, label: 'LINE rich menu', entities: ['line_rich_menu'] },
+  { re: /^\/(?:line-connection|line-link|line)(?:\/|$)/, label: 'Messaging links', entities: ['messaging_link'] },
+  { re: /^\/notification-center(?:\/|$)/, label: 'Notification switches', entities: ['notification_setting', 'notification_template'] },
+  { re: /^\/notification-settings(?:\/|$)/, label: 'My notifications', entities: ['notification_user_pref'] },
+  { re: /^\/notification-role-defaults(?:\/|$)/, label: 'Role defaults', entities: ['notification_role_default'] },
+  { re: /^\/daily-compliance-settings(?:\/|$)/, label: 'Daily compliance', entities: ['daily_compliance_settings'] },
 
   // ── Marketing and integrations ──
   { re: /^\/(?:social-center|social)(?:\/|$)/, label: 'Social media', entities: SOCIAL_FAMILY },
@@ -226,6 +238,16 @@ export function linkOf(entity: string, id: string | null | undefined): string | 
     case 'training_course': case 'training_attempt': return '/training-test';
     case 'employee_evaluation': return '/evaluations';
     case 'commission_setting': return '/commissions';
+    case 'document_record': return `/docs/${e}`;
+    case 'tag': return '/settings/tags';
+    case 'broadcast': case 'broadcast_template': case 'line_contact': return '/broadcast';
+    case 'workflow_template': case 'workflow_instance': return '/workflows';
+    case 'line_rich_menu': return '/line-rich-menu';
+    case 'messaging_link': return '/line-connection';
+    case 'notification_setting': case 'notification_template': return '/notification-center';
+    case 'notification_user_pref': return '/notification-settings';
+    case 'notification_role_default': return '/notification-role-defaults';
+    case 'daily_compliance_settings': return '/daily-compliance-settings';
     default: return null;
   }
 }

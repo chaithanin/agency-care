@@ -3,7 +3,7 @@ import { JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateEvaluationDto, UpdateEvaluationDto } from './evaluations.dto';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, recordAudit } from '../audit/audit-changes';
+import { auditChanges, recordAudit } from '../audit/audit-record';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string } }
 

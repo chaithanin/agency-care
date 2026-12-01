@@ -1,7 +1,9 @@
 import {
   BadRequestException,
-  Body, Controller, Delete, Get, Param, Patch, Post, Query, ServiceUnavailableException, UseGuards,
+  Body, Controller, Delete, Get, Optional, Param, Patch, Post, Query, ServiceUnavailableException, UseGuards,
 } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditQuietly, readBefore } from '../audit/audit-changes';
 import { JwtAuthGuard, Roles } from '../auth/guards';
 import { CurrentUser } from '../common/current-user.decorator';
 import { PrismaService } from '../prisma/prisma.service';
@@ -16,6 +18,18 @@ function broadcastData(body: BroadcastBodyDto) {
   return d;
 }
 
+/**
+ * The fields an edit's History line compares (owner, 2026-12-01). The message body is recorded by
+ * length; the recipient lists and filters only as "changed" (they are lists of people, not a line
+ * of history).
+ */
+export const BROADCAST_AUDIT_FIELDS = [
+  'title', 'type', 'priority', 'content', 'imageUrl', 'buttons', 'recipientType', 'recipientIds', 'recipientFilter',
+  'audienceType', 'audienceFilter', 'includeUnclassified', 'scheduleType', 'scheduledAt', 'recurringFreq',
+  'recurringDay', 'recurringTime', 'recurringUntil', 'approvalRequired',
+] as const;
+const BROADCAST_LENGTH_ONLY = ['content', 'recipientIds', 'recipientFilter', 'audienceFilter'];
+
 @Controller('broadcasts')
 @UseGuards(JwtAuthGuard)
 @Roles('admin', 'closer') // ส่ง/จัดการ broadcast = เฉพาะ admin/closer (+ manager/super_admin); approve/reject มี override เพิ่ม super_admin
@@ -24,7 +38,14 @@ export class BroadcastController {
     private readonly db: PrismaService,
     private readonly broadcast: BroadcastService,
     private readonly ai: BroadcastAiService,
+    // Optional so the specs that build this controller by hand keep working.
+    @Optional() private readonly audit?: AuditService,
   ) {}
+
+  /** One History row per staff action on a broadcast; never fails or slows the action. */
+  private audited(userId: string | undefined, action: 'create' | 'update' | 'delete' | 'approve', id: string, meta: Record<string, unknown>) {
+    auditQuietly(() => this.audit?.log(userId, action, 'broadcast', id, meta));
+  }
 
   // ─── Stats / Dashboard ────────────────────────────────────────
   @Get('stats')
@@ -78,20 +99,32 @@ export class BroadcastController {
   }
 
   @Post('templates')
-  createTemplate(@Body() body: BroadcastTemplateDto, @CurrentUser('id') userId: string) {
-    return this.db.broadcastTemplate.create({
+  async createTemplate(@Body() body: BroadcastTemplateDto, @CurrentUser('id') userId: string) {
+    const tpl = await this.db.broadcastTemplate.create({
       data: { ...(body as any), createdById: userId },
     });
+    auditQuietly(() => this.audit?.log(userId, 'create', 'broadcast_template', tpl.id, { name: tpl.name, type: tpl.type }));
+    return tpl;
   }
 
   @Patch('templates/:id')
-  updateTemplate(@Param('id') id: string, @Body() body: BroadcastTemplateDto) {
-    return this.db.broadcastTemplate.update({ where: { id }, data: body as any });
+  async updateTemplate(@Param('id') id: string, @Body() body: BroadcastTemplateDto, @CurrentUser('id') userId?: string) {
+    const before = await readBefore(() => this.db.broadcastTemplate.findUnique({ where: { id } }));
+    const tpl = await this.db.broadcastTemplate.update({ where: { id }, data: body as any });
+    const diff = auditChanges(before as Record<string, unknown> | null, body as Record<string, unknown>, {
+      keys: ['name', 'type', 'content', 'buttons', 'isActive'], lengthOnly: ['content'],
+    });
+    if (diff.changes.length) {
+      auditQuietly(() => this.audit?.log(userId, 'update', 'broadcast_template', id, { name: tpl.name, ...diff }));
+    }
+    return tpl;
   }
 
   @Delete('templates/:id')
-  deleteTemplate(@Param('id') id: string) {
-    return this.db.broadcastTemplate.update({ where: { id }, data: { isActive: false } });
+  async deleteTemplate(@Param('id') id: string, @CurrentUser('id') userId?: string) {
+    const tpl = await this.db.broadcastTemplate.update({ where: { id }, data: { isActive: false } });
+    auditQuietly(() => this.audit?.log(userId, 'delete', 'broadcast_template', id, { name: tpl.name, soft: true }));
+    return tpl;
   }
 
   /**
@@ -171,22 +204,30 @@ export class BroadcastController {
     await this.db.broadcastLog.create({
       data: { broadcastId: broadcast.id, action: 'created', userId, detail: broadcast.title },
     });
+    this.audited(userId, 'create', broadcast.id, { title: broadcast.title, type: broadcast.type, audienceType: broadcast.audienceType ?? null });
     return broadcast;
   }
 
   @Patch(':id')
   async update(@Param('id') id: string, @Body() body: BroadcastBodyDto, @CurrentUser('id') userId: string) {
-    const broadcast = await this.db.broadcast.update({ where: { id }, data: broadcastData(body) as any });
+    const before = await readBefore(() => this.db.broadcast.findUnique({ where: { id } }));
+    const data = broadcastData(body);
+    const broadcast = await this.db.broadcast.update({ where: { id }, data: data as any });
     await this.db.broadcastLog.create({
       data: { broadcastId: id, action: 'edited', userId },
     });
+    const diff = auditChanges(before as Record<string, unknown> | null, data, { keys: BROADCAST_AUDIT_FIELDS, lengthOnly: BROADCAST_LENGTH_ONLY });
+    if (diff.changes.length) this.audited(userId, 'update', id, { title: broadcast.title, ...diff });
     return broadcast;
   }
 
   @Delete(':id')
   async remove(@Param('id') id: string, @CurrentUser('id') userId: string) {
     await this.db.broadcastLog.create({ data: { broadcastId: id, action: 'deleted', userId } });
-    return this.db.broadcast.delete({ where: { id } });
+    const gone = await this.db.broadcast.delete({ where: { id } });
+    // The broadcast's own log goes with it; this row is what remains of who deleted what.
+    this.audited(userId, 'delete', id, { title: gone.title, status: gone.status, sentCount: gone.sentCount });
+    return gone;
   }
 
   // ─── Actions ──────────────────────────────────────────────────
@@ -198,6 +239,7 @@ export class BroadcastController {
       data: { status: 'approved', approvedById: userId, approvedAt: new Date() },
     });
     await this.db.broadcastLog.create({ data: { broadcastId: id, action: 'approved', userId } });
+    this.audited(userId, 'approve', id, { title: b.title });
     return b;
   }
 
@@ -216,6 +258,7 @@ export class BroadcastController {
       data: { status: 'draft', rejectedReason: reason },
     });
     await this.db.broadcastLog.create({ data: { broadcastId: id, action: 'rejected', userId, detail: reason } });
+    this.audited(userId, 'update', id, { title: b.title, changes: ['status'], after: { status: 'draft' }, note: 'rejected', reason });
     return b;
   }
 
@@ -223,6 +266,7 @@ export class BroadcastController {
   async cancel(@Param('id') id: string, @CurrentUser('id') userId: string) {
     const b = await this.db.broadcast.update({ where: { id }, data: { status: 'cancelled' } });
     await this.db.broadcastLog.create({ data: { broadcastId: id, action: 'cancelled', userId } });
+    this.audited(userId, 'update', id, { title: b.title, changes: ['status'], after: { status: 'cancelled' } });
     return b;
   }
 
@@ -233,6 +277,12 @@ export class BroadcastController {
       throw new BadRequestException(`Cannot send: current status is "${broadcast.status}"`);
     }
     // manual send → one-time semantics (ปิดเป็น sent) แม้ต้นฉบับจะเป็น recurring
-    return this.broadcast.sendBroadcast(id, userId, { keepActive: false });
+    const result = await this.broadcast.sendBroadcast(id, userId, { keepActive: false });
+    // Who pressed Send, and how far it went - the counts only, never the recipients.
+    const r = result as { sentCount?: number; failedCount?: number } | null;
+    this.audited(userId, 'update', id, {
+      title: broadcast.title, note: 'sent now', sentCount: r?.sentCount ?? null, failedCount: r?.failedCount ?? null,
+    });
+    return result;
   }
 }

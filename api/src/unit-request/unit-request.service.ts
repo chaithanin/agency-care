@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
 
 /** History (owner, 2026-12-01): the audit entity a unit request writes; its page is /price-list (Requests tab). */
 export const UNIT_REQUEST_ENTITY = 'unit_request';

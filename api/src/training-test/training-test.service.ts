@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, recordAudit } from '../audit/audit-changes';
+import { auditChanges, recordAudit } from '../audit/audit-record';
 import { StorageService } from '../storage/storage.service';
 import { buildCertificatePdf } from './certificate';
 import {

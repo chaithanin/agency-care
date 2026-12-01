@@ -35,7 +35,7 @@ export class OutboxController {
   @Post('role-defaults/:role/:eventKey')
   setRoleDefault(@CurrentUser() user: RequestUser, @Param('role') role: string, @Param('eventKey') eventKey: string, @Body() body: ChannelSet) {
     if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator, super admin or manager can change notification defaults.');
-    return this.svc.setRoleDefault(role, eventKey, body);
+    return this.svc.setRoleDefault(role, eventKey, body, user.id);
   }
 
   /** Undo: drop the override so the event's own default applies again. Same guard as setting one. */
@@ -43,6 +43,6 @@ export class OutboxController {
   @Delete('role-defaults/:role/:eventKey')
   clearRoleDefault(@CurrentUser() user: RequestUser, @Param('role') role: string, @Param('eventKey') eventKey: string) {
     if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator, super admin or manager can change notification defaults.');
-    return this.svc.clearRoleDefault(role, eventKey);
+    return this.svc.clearRoleDefault(role, eventKey, user.id);
   }
 }

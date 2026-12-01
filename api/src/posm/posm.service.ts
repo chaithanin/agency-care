@@ -9,7 +9,7 @@ import {
   IssueLeg, ledgerIsAuthority, planAdjustment, planIssue,
 } from '../inventory/issue-plan.rules';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
 
 /** History (owner, 2026-12-01): the audit entities the POSM page (/posm) writes. */
 export const POSM_ITEM_ENTITY = 'posm_item';

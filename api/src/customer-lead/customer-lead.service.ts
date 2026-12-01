@@ -6,7 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { projectsShownEmptyText, projectsShownTo } from './projects-shown.rules';
 import { VenioService } from '../venio/venio.service';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, recordAudit } from '../audit/audit-changes';
+import { auditChanges, recordAudit } from '../audit/audit-record';
 import { DealsService } from '../deals/deals.service';
 import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { WorkflowService } from '../automation/automation.service';

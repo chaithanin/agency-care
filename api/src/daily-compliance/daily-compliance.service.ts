@@ -1,4 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
+import { auditChanges, auditQuietly, readBefore } from '../audit/audit-changes';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
@@ -35,6 +37,8 @@ export class DailyComplianceService {
     private notify: NotificationService,
     private line: LineService,
     private messaging: MessagingService,
+    // Optional so the specs that build this service by hand keep working (History, 2026-12-01).
+    @Optional() private audit?: AuditService,
   ) {}
 
   private get killed() { return process.env.DAILY_PLANNING_COMPLIANCE === 'off'; }
@@ -65,7 +69,7 @@ export class DailyComplianceService {
     return s ?? { id: 'singleton', minSales: 3, minCloser: 3, checkTime: '07:30', managerTime: '07:45', escalationTime: '08:00', enabled: false };
   }
 
-  async updateSettings(data: Partial<ComplianceSettings>) {
+  async updateSettings(data: Partial<ComplianceSettings>, actorId?: string) {
     const clean: Record<string, unknown> = {};
     if (typeof data.minSales === 'number') clean.minSales = Math.max(0, Math.floor(data.minSales));
     if (typeof data.minCloser === 'number') clean.minCloser = Math.max(0, Math.floor(data.minCloser));
@@ -73,9 +77,16 @@ export class DailyComplianceService {
     if (typeof data.managerTime === 'string') clean.managerTime = data.managerTime;
     if (typeof data.escalationTime === 'string') clean.escalationTime = data.escalationTime;
     if (typeof data.enabled === 'boolean') clean.enabled = data.enabled;
-    return this.prisma.dailyPlanningComplianceSetting.upsert({
+    const before = await readBefore(() => this.prisma.dailyPlanningComplianceSetting.findUnique({ where: { id: 'singleton' } }));
+    const saved = await this.prisma.dailyPlanningComplianceSetting.upsert({
       where: { id: 'singleton' }, create: { id: 'singleton', ...clean }, update: clean,
     });
+    // Who switched the check on or off, or moved a time or a minimum - before and after.
+    const diff = auditChanges(before as Record<string, unknown> | null, clean);
+    if (diff.changes.length) {
+      auditQuietly(() => this.audit?.log(actorId, 'update', 'daily_compliance_settings', 'singleton', { name: 'Daily planning compliance', ...diff }));
+    }
+    return saved;
   }
 
   // ── data ─────────────────────────────────────────────────────────────────

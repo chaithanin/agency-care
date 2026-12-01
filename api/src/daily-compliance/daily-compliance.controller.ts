@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Patch, Query } from '@nestjs/common';
 import { Roles } from '../auth/guards';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { DailyComplianceService, ComplianceSettings } from './daily-compliance.service';
 
 @Controller('daily-compliance')
@@ -26,8 +27,8 @@ export class DailyComplianceController {
 
   @Patch('settings')
   @Roles('admin', 'manager', 'super_admin')
-  update(@Body() body: Partial<ComplianceSettings>) {
-    return this.svc.updateSettings(body);
+  update(@Body() body: Partial<ComplianceSettings>, @CurrentUser() user?: RequestUser) {
+    return this.svc.updateSettings(body, user?.id);
   }
 
   // Dry-run — ปลอดภัย ไม่ส่งจริง

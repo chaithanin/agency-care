@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
+import { auditChanges } from '../audit/audit-changes';
 import { SUPPORT_MANAGER_POSITIONS } from '../common/positions';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
@@ -734,7 +735,13 @@ export class ManagementService {
       Object.assign(data, carryAfterRedate(t.dueDate, data.dueDate));
     }
     const updated = await this.prisma.task.update({ where: { id }, data });
-    this.audited(user, 'update', t, { changes: Object.keys(data) });
+    // Who now holds it and when it is due, before and after - not just the names of the fields.
+    const day = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : null);
+    const diff = auditChanges(
+      { assignedToId: t.assignedToId, assigneeIds: peopleOn(t), dueDate: day(t.dueDate) },
+      { assignedToId: data.assignedToId, assigneeIds: data.assigneeIds, dueDate: 'dueDate' in data ? day(data.dueDate) : undefined },
+    );
+    if (diff.changes.length) this.audited(user, 'update', t, { ...diff, after: { title: t.title ?? null, ...diff.after } });
     if (dto.assignedToId && dto.assignedToId !== t.assignedToId) {
       const [emp, assigner] = await Promise.all([
         this.prisma.employee.findUnique({ where: { id: dto.assignedToId }, select: { name: true, userId: true } }),

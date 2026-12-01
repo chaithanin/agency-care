@@ -7,7 +7,7 @@ import { checkDistribution, isAllowedEvidence } from './distribution.rules';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { recipients } from '../notification-outbox/emit.rules';
 import { AuditService } from '../audit/audit.service';
-import { recordAudit } from '../audit/audit-changes';
+import { recordAudit } from '../audit/audit-record';
 
 /** History (owner, 2026-12-01): a distribution recorded on the Inventory / POSM pages. */
 export const STOCK_DISTRIBUTION_ENTITY = 'stock_distribution';

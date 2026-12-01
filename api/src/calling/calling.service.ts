@@ -9,7 +9,7 @@ import { sharedNumbers } from './shared-numbers.rules';
 import { matchCallToAgency, otherPartyNumber, ourSideNumber } from './agency-phone-match.rules';
 import { foldCallGroups } from './call-stats.rules';
 import { AuditService } from '../audit/audit.service';
-import { recordAudit } from '../audit/audit-changes';
+import { recordAudit } from '../audit/audit-record';
 
 /**
  * Audit entity for the History drawer on /calls (owner, 2026-12-01). A row says a call was logged

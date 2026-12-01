@@ -4,7 +4,7 @@ import { canMoveUnit, summarise } from './quota.rules';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { recipients, refKey } from '../notification-outbox/emit.rules';
 import { AuditService } from '../audit/audit.service';
-import { recordAudit } from '../audit/audit-changes';
+import { recordAudit } from '../audit/audit-record';
 
 /**
  * History (owner, 2026-12-01): one audit row per quota action, keyed by the campaign (promotion) id;

@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { recordAudit } from '../audit/audit-changes';
+import { recordAudit } from '../audit/audit-record';
 import { RequestUser } from '../common/current-user.decorator';
 import {
   AGENCY_TYPE_LABEL, AgencyType, BUILT_IN_DEFAULTS, RateDefaults, canSetAgencyRate, canSetDefaultRates,

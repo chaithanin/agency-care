@@ -15,7 +15,7 @@ import { OutboxService } from '../notification-outbox/outbox.service';
 import { SPENDING_MOVES, STOCK_PROMISE_LOCK, promiseBreach, storedItems } from '../material-request/material-request.rules';
 import { crossedLow, recipients, refKey } from '../notification-outbox/emit.rules';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
 
 /** History (owner, 2026-12-01): the audit entities the Inventory page (/inventory) writes. */
 export const STOCK_LOCATION_ENTITY = 'stock_location';

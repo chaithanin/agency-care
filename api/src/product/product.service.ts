@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, Optional } from '@n
 import { IsBoolean, IsNumber, IsOptional, IsString, IsUrl, Min } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
 
 /** History (owner, 2026-12-01): the audit entity a product writes; the page is /products. */
 export const PRODUCT_ENTITY = 'product';

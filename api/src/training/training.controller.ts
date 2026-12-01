@@ -9,7 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { parseDayUTC } from '../common/day-range';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
 
 /** Audit entity for a training record - the History drawer on /training (owner, 2026-12-01). */
 export const TRAINING_RECORD_ENTITY = 'training_record';

@@ -1,115 +1,88 @@
-import type { AuditActionType } from './audit.service';
-
 /**
- * Small helpers for the History drawer's audit rows (owner, 2026-12-01: "finish it - about 25
- * modules still write NO audit row").
+ * Two small helpers for audit rows (owner, 2026-12-01: History on every page - "whom edit
+ * information or add new information").
  *
- * The shape is the one `describeAudit` (api/src/audit-logs/describe-audit.rules.ts) already reads:
- *   { changes: ['price', 'status'], before: { price: 1, status: 'a' }, after: { name, price: 2, status: 'b' } }
- * so "Updated product Model X - price: 1 to 2" comes out without touching the sentence builder.
+ * `auditChanges` - an edit's row names the fields that REALLY changed, with their values before and
+ * after, in the shape describe-audit.rules.ts already reads (`{ changes, before, after }`). A form
+ * that re-sends every field on save must not read as "changed everything".
  *
- * Two rules live here so no module has to remember them:
- *   - a field that may carry a secret or a customer's contact details is never copied - only its
- *     NAME goes into `changes`, so the History still says it was edited;
- *   - a long text, an object or a list is never copied either (file contents, question banks,
- *     photo lists) - again only the field name is recorded.
+ * `auditQuietly` - the audit write must never fail or slow the action it describes. AuditService
+ * already swallows a database error; this also swallows a synchronous throw and a rejected promise
+ * from whatever is injected, and is not awaited.
  */
 
-/** Never copied into an audit row's values (the field name may still be listed as changed). */
-// `passingScore` / `passed` are not secrets, so a bare `pass` prefix is not enough to match.
-const PRIVATE_KEY = /^pass$|password|passwd|passcode|secret|token|api[_-]?key|credential|phone|mobile|email|line[_-]?id|tax[_-]?id|national|id[_-]?card|bank|account[_-]?no/i;
-/** Longer text than this is not copied (a description, a material, a note body). */
-const MAX_TEXT = 120;
+type Plain = string | number | boolean | null;
 
-type Row = Record<string, unknown> | null | undefined;
+/** Long text (minutes, a body, a description) is recorded clipped - a history line, not a copy. */
+export const AUDIT_TEXT_MAX = 120;
 
-/** A value as it may be shown in History, or `undefined` when it must not be copied. */
-function shown(key: string, v: unknown): unknown {
-  if (PRIVATE_KEY.test(key)) return undefined;
-  if (v === null || v === undefined) return null;
+function normalise(v: unknown): Plain | Plain[] {
+  if (v === undefined || v === null) return null;
   if (v instanceof Date) return isNaN(v.getTime()) ? null : v.toISOString();
+  if (Array.isArray(v)) return v.map((x) => normalise(x) as Plain).sort() as Plain[];
+  if (typeof v === 'string') return v;
   if (typeof v === 'number' || typeof v === 'boolean') return v;
-  if (typeof v === 'string') return v.length > MAX_TEXT ? undefined : v;
-  // Prisma Decimal and friends print as a number.
-  if (typeof v === 'object' && typeof (v as { toFixed?: unknown }).toFixed === 'function') return String(v);
-  return undefined;
+  return JSON.stringify(v);
 }
 
-/** A comparable form, so `5` and Decimal('5'), or a Date and its ISO string, are equal. */
-function key(v: unknown): string {
-  if (v === undefined || v === null || v === '') return 'null';
-  if (v instanceof Date) return isNaN(v.getTime()) ? 'null' : JSON.stringify(v.toISOString());
-  if (typeof v === 'object' && typeof (v as { toFixed?: unknown }).toFixed === 'function') return JSON.stringify(String(Number(v)));
-  if (typeof v === 'number') return JSON.stringify(String(v));
-  if (typeof v === 'string' && v.trim() !== '' && !isNaN(Number(v)) && /^-?\d+(\.\d+)?$/.test(v.trim())) return JSON.stringify(String(Number(v)));
-  try { return JSON.stringify(v); } catch { return String(v); }
+function shown(v: Plain | Plain[], key: string, lengthOnly: readonly string[]): unknown {
+  if (lengthOnly.includes(key)) return typeof v === 'string' && v ? `${v.length} characters` : null;
+  if (typeof v === 'string' && v.length > AUDIT_TEXT_MAX) return `${v.slice(0, AUDIT_TEXT_MAX)}...`;
+  return v;
+}
+
+export interface AuditChanges {
+  changes: string[];
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
 }
 
 /**
- * What an edit changed, in the shape History reads. Only fields whose value really differs are
- * listed. `fields` limits the comparison (default: every key of `after`); `label` is merged into
- * `after` so the sentence can name the record (`{ name: 'Harmonia' }`).
+ * Which of `keys` (default: every key of `after`) differ between `before` and `after`.
+ *
+ * - `lengthOnly`: fields recorded by length, never by content (an HTML body, meeting minutes).
+ * - `omit`: fields never recorded at all (a secret, a file path) - not even their name.
+ *
+ * A key missing from `after` is not a change: a partial edit only sends what it edits.
  */
 export function auditChanges(
-  before: Row,
-  after: Row,
-  fields?: string[],
-  label?: Record<string, unknown>,
-): { changes: string[]; before: Record<string, unknown>; after: Record<string, unknown> } {
-  const b = before ?? {};
-  const a = after ?? {};
-  const keys = fields ?? Object.keys(a);
-  const changes: string[] = [];
-  const outB: Record<string, unknown> = {};
-  const outA: Record<string, unknown> = {};
+  before: Record<string, unknown> | null | undefined,
+  after: Record<string, unknown>,
+  opts: { keys?: readonly string[]; lengthOnly?: readonly string[]; omit?: readonly string[] } = {},
+): AuditChanges {
+  const b0 = before ?? {};
+  const keys = (opts.keys ?? Object.keys(after)).filter((k) => !(opts.omit ?? []).includes(k));
+  const lengthOnly = opts.lengthOnly ?? [];
+  const out: AuditChanges = { changes: [], before: {}, after: {} };
   for (const k of keys) {
-    if (!(k in a)) continue;
-    if (key(b[k]) === key(a[k])) continue;
-    changes.push(k);
-    const sb = shown(k, b[k]);
-    const sa = shown(k, a[k]);
-    if (sb !== undefined) outB[k] = sb;
-    if (sa !== undefined) outA[k] = sa;
-  }
-  return { changes, before: outB, after: { ...safeLabel(label), ...outA } };
-}
-
-/** A create or delete: the record's name and a few short facts, never private or long values. */
-export function auditSnapshot(row: Row, fields: string[]): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const k of fields) {
-    if (!row || !(k in row)) continue;
-    const v = shown(k, row[k]);
-    if (v !== undefined && v !== null) out[k] = v;
+    if (!(k in after) || after[k] === undefined) continue;
+    const b = normalise(b0[k]);
+    const a = normalise(after[k]);
+    if (JSON.stringify(b) === JSON.stringify(a)) continue;
+    out.changes.push(k);
+    out.before[k] = shown(b, k, lengthOnly);
+    out.after[k] = shown(a, k, lengthOnly);
   }
   return out;
 }
 
-function safeLabel(label: Record<string, unknown> | undefined): Record<string, unknown> {
-  return label ? auditSnapshot(label, Object.keys(label)) : {};
-}
-
-/** The part of AuditService this file needs - so a test can hand in a stub. */
-export interface AuditLike {
-  log(userId: string | undefined, action: AuditActionType, entity: string, entityId?: string, metadata?: Record<string, unknown>): Promise<void> | void;
-}
-
 /**
- * Write one audit row and never let it fail or slow the user's action: not awaited, and a throw
- * (sync or async) is swallowed. A missing service (an old positional test) logs nothing.
+ * The record as it was, read only so the History line can say what changed. A read that fails
+ * (or a hand-built test double without that method) gives `null` - it must never stop the write.
  */
-export function recordAudit(
-  audit: AuditLike | null | undefined,
-  userId: string | null | undefined,
-  action: AuditActionType,
-  entity: string,
-  entityId: string | null | undefined,
-  metadata?: Record<string, unknown>,
-): void {
-  if (!audit) return;
+export async function readBefore<T>(read: () => Promise<T | null> | T | null): Promise<T | null> {
   try {
-    void Promise.resolve(audit.log(userId || undefined, action, entity, entityId || undefined, metadata)).catch(() => {});
+    return (await read()) ?? null;
   } catch {
-    /* History is a record of the work, never a reason for it to fail */
+    return null;
+  }
+}
+
+/** Fire-and-forget: never throws, never rejects, never awaited by the caller. */
+export function auditQuietly(write: () => unknown): void {
+  try {
+    void Promise.resolve(write()).catch(() => undefined);
+  } catch {
+    /* the action already happened; a missing history line must not undo it */
   }
 }

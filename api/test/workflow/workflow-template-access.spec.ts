@@ -68,8 +68,9 @@ describe('workflow templates: managers only', () => {
     const { svc, ctl } = make();
     for (const call of keepers(ctl, user)) await expect(call()).resolves.toBeDefined();
     expect(svc.createTemplate).toHaveBeenCalledWith(user.id, TPL);
-    expect(svc.updateTemplate).toHaveBeenCalledWith('tpl-1', { name: 'Renamed' });
-    expect(svc.deleteTemplate).toHaveBeenCalledWith('tpl-1');
+    // the acting user rides along for the History line (2026-12-01)
+    expect(svc.updateTemplate).toHaveBeenCalledWith('tpl-1', { name: 'Renamed' }, user.id);
+    expect(svc.deleteTemplate).toHaveBeenCalledWith('tpl-1', user.id);
     expect(svc.saveInstanceAsTemplate).toHaveBeenCalledWith(user.id, 'wf-1', { name: 'Again' });
   });
 

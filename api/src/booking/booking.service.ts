@@ -6,7 +6,7 @@ import {
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
 
 /** History entity for one Price List sheet import (owner, 2026-12-01: History on every page). */
 export const PRICE_LIST_IMPORT_ENTITY = 'price_list_import';

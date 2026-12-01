@@ -1,4 +1,4 @@
-import { auditChanges, auditSnapshot, recordAudit } from '../../src/audit/audit-changes';
+import { auditChanges, auditSnapshot, recordAudit } from '../../src/audit/audit-record';
 import { ProjectService } from '../../src/project/project.service';
 import { MasterDataController } from '../../src/master-data/master-data.controller';
 import { CustomerLeadService } from '../../src/customer-lead/customer-lead.service';

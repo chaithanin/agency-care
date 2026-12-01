@@ -5,7 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertVisitAccess } from '../common/visit-ownership';
 import { AuditService } from '../audit/audit.service';
-import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-changes';
+import { auditChanges, auditSnapshot, recordAudit } from '../audit/audit-record';
 
 /** History (owner, 2026-12-01): the audit entity a display model writes; the page is /models. */
 export const DISPLAY_MODEL_ENTITY = 'display_model';
