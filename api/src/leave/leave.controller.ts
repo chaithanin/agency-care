@@ -3,7 +3,6 @@ import { LeaveService } from './leave.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { can, ADMIN_OR_CLOSER_ROLES } from '../common/role-access';
-import { LEAVE_APPROVER_ROLES } from './leave-approval.rules';
 
 @Controller('leave')
 export class LeaveController {
@@ -32,7 +31,7 @@ export class LeaveController {
       employeeId: isManager ? employeeId : user.employeeId,
       status,
       month,
-    });
+    }, user);
   }
 
   /**
@@ -71,18 +70,22 @@ export class LeaveController {
     return this.service.summary(month || new Date().toISOString().slice(0, 7));
   }
 
-  // อนุมัติ
-  @Roles(...LEAVE_APPROVER_ROLES)
+  /**
+   * Approve / reject. No @Roles on purpose (owner, 2026-12-01): who may decide is ONE rule,
+   * leave-approval.rules.ts, applied in LeaveService.approve / reject before anything is written -
+   * the same call the Approval Center and the leave's task make. A @Roles here was a second rule:
+   * RolesGuard reads the permanent role only, and through ROLE_IMPLIES it let a manager in as a
+   * "closer" while the Approval Center refused the same manager. It also could not say "not your
+   * own leave" or "a manager's leave goes to another manager".
+   */
   @Patch(':id/approve')
   approve(@Param('id') id: string, @CurrentUser() user: RequestUser) {
-    return this.service.approve(id, user.id);
+    return this.service.approve(id, user);
   }
 
-  // ปฏิเสธ
-  @Roles(...LEAVE_APPROVER_ROLES)
   @Patch(':id/reject')
   reject(@Param('id') id: string, @CurrentUser() user: RequestUser, @Body() body: { reason?: string }) {
-    return this.service.reject(id, user.id, body.reason);
+    return this.service.reject(id, user, body.reason);
   }
 
   // ยกเลิก (เฉพาะเจ้าของใบลา)

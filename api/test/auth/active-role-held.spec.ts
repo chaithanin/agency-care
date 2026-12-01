@@ -46,7 +46,8 @@ describe('the approvals queue asks both roles', () => {
     // 2026-12-01: expenses take the Expenses page's own roles (a manager included); which claim
     // each may decide is the expense rule, item by item (test/expenses/approver-rank.spec.ts)
     expect(controller).toMatch(/case 'expense': return can\(user, EXPENSE_MANAGER_ROLES\)/);
-    expect(controller).toMatch(/case 'leave': return can\(user, LEAVE_APPROVER_ROLES\)/);
+    // 2026-12-01: leave follows its own rule, which reads every role held (leave-approval.rules.ts)
+    expect(controller).toMatch(/case 'leave': return canApproveLeave\(user\)/);
     expect(controller).toMatch(/decides\(req\.user, module\)/);
     expect(controller).not.toMatch(/req\.user\.activeRole \?\? req\.user\.role \?\? 'sales'/);
   });

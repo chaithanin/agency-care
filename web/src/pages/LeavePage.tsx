@@ -46,6 +46,13 @@ interface LeaveRequest {
   approvedBy?: { id: string; name: string };
   /** The Management task this leave opened (owner, 2026-11-30), when it has one. */
   linkedTask?: { id: string; title: string; status: string } | null;
+  /**
+   * The API's answer to "may I approve or reject this one" (owner, 2026-12-01: a manager or higher,
+   * never one's own) - the buttons follow it, so nobody is offered a decision the API refuses.
+   */
+  canDecide?: boolean;
+  /** It is the viewer's own leave - where Cancel is offered. */
+  mine?: boolean;
 }
 
 const TASK_STATUS_TEXT: Record<string, string> = {
@@ -593,7 +600,7 @@ export default function LeavePage() {
                   )}
                 </Stack>
                 <Stack direction="row" spacing={0.5} mt={1} alignItems="center" flexWrap="wrap">
-                  {isManager && r.status === 'pending' && (
+                  {r.canDecide && r.status === 'pending' && (
                     <>
                       <Button size="small" color="success" startIcon={<CheckCircleIcon />}
                         onClick={() => handleApprove(r.id)}>
@@ -605,7 +612,7 @@ export default function LeavePage() {
                       </Button>
                     </>
                   )}
-                  {!isManager && r.status === 'pending' && (
+                  {(r.mine ?? !isManager) && r.status === 'pending' && (
                     <Button size="small" color="error" onClick={() => handleCancel(r.id)}>
                       {t('leave.cancel')}
                     </Button>
@@ -666,7 +673,7 @@ export default function LeavePage() {
                     </TableCell>
                     <TableCell align="right">
                       <Stack direction="row" spacing={0.5} justifyContent="flex-end">
-                        {isManager && r.status === 'pending' && (
+                        {r.canDecide && r.status === 'pending' && (
                           <>
                             <Button size="small" color="success" startIcon={<CheckCircleIcon />}
                               onClick={() => handleApprove(r.id)}>
@@ -678,7 +685,7 @@ export default function LeavePage() {
                             </Button>
                           </>
                         )}
-                        {!isManager && r.status === 'pending' && (
+                        {(r.mine ?? !isManager) && r.status === 'pending' && (
                           <Button size="small" color="error" onClick={() => handleCancel(r.id)}>
                             {t('leave.cancel')}
                           </Button>

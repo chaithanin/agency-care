@@ -52,6 +52,19 @@ interface PrDetail {
   attachments: { id: string; fileName: string; fileUrl: string; mimeType?: string; createdAt: string }[];
   /** The Management task this PR opened (owner, 2026-11-30), or null. */
   linkedTask?: { id: string; title: string; status: string } | null;
+  /**
+   * What THIS viewer may decide, from the API's own rule (owner, 2026-12-01): nobody approves their
+   * own PR, a closer only for people below a closer, a manager's PR by another manager.
+   */
+  decision?: { canApprove: boolean; canCancel: boolean; refusal: string | null };
+}
+
+/** The decisions the API guards: approve / reject by the rank rule, cancel by an approver (or the requester). */
+const DECISIONS: PrStatus[] = ['approved', 'rejected'];
+
+/** The next statuses this viewer may actually choose - the API refuses the others. */
+function offeredStatuses(next: PrStatus[], decision?: PrDetail['decision']): PrStatus[] {
+  return next.filter((s) => (DECISIONS.includes(s) ? !!decision?.canApprove : s === 'cancelled' ? !!decision?.canCancel : true));
 }
 
 const TASK_STATUS_TEXT: Record<string, string> = {
@@ -211,7 +224,9 @@ export default function PrDetailPage() {
 
   const age = Math.floor((Date.now() - new Date(pr.createdAt).getTime()) / 86400000);
   const isOverdue = pr.dueDate && new Date(pr.dueDate) < new Date() && !['completed', 'cancelled'].includes(pr.status);
-  const nextStatuses = NEXT_STATUSES[pr.status] ?? [];
+  const nextStatuses = offeredStatuses(NEXT_STATUSES[pr.status] ?? [], pr.decision);
+  // an approver the rank rule refuses on this PR is told why, where the Approve option would be
+  const decisionBlocked = (NEXT_STATUSES[pr.status] ?? []).some((s) => DECISIONS.includes(s)) && !pr.decision?.canApprove ? pr.decision?.refusal ?? null : null;
   const canEdit = isManager || (pr.createdBy.id === user?.id && ['draft', 'submitted'].includes(pr.status));
   const completedChecklists = pr.checklists.filter((c) => c.isDone).length;
 
@@ -240,6 +255,7 @@ export default function PrDetailPage() {
       </Box>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {decisionBlocked && <Alert severity="info" sx={{ mb: 2 }}>You cannot approve or reject this PR: {decisionBlocked}.</Alert>}
 
       {/* The Management task this PR opened - it follows the PR, and deciding it there decides the PR (owner, 2026-11-30) */}
       {pr.linkedTask ? (

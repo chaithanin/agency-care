@@ -94,10 +94,12 @@ export default function PrFormPage() {
     } catch (e) { setPickerError(`The staff list could not be loaded: ${errMsg(e)}`); }
   };
 
-  // Only people who can approve a PR - the same role list the approval itself checks.
+  // Only people who can approve a PR - the same role list the approval itself checks - and, since
+  // 2026-12-01, only those who may approve THIS requester's PR (never the requester, never someone
+  // too junior). An edit asks for the people who may approve the PR's own requester.
   const fetchUsers = async () => {
     try {
-      const res = await api.get<User[]>('/pr/approver-options');
+      const res = await api.get<User[]>('/pr/approver-options', { params: isEdit && id ? { prId: id } : undefined });
       setUsers(Array.isArray(res.data) ? res.data : []);
     } catch (e) { setPickerError(`The approver list could not be loaded: ${errMsg(e)}`); }
   };

@@ -1,6 +1,8 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
+import { bangkokToday } from '../common/day-range';
+import { overdueTaskWhere } from '../task/task-overdue.rules';
 
 function trendMultiplier(values: number[]): number {
   if (values.length < 2) return 1;
@@ -216,7 +218,8 @@ export class AiForecastController {
 
     // Pending tasks now
     const openTasks = await this.db.task.count({ where: { status: { in: ['pending', 'in_progress'] } } });
-    const overdueTasks = await this.db.task.count({ where: { status: 'overdue' } });
+    // the one definition of overdue (task-overdue.rules.ts): the stored status is cleared nightly
+    const overdueTasks = await this.db.task.count({ where: overdueTaskWhere(bangkokToday()) });
 
     const taskMap = Object.fromEntries(taskStats.map(r => [r.period, { created: Number(r.created_count), done: Number(r.done_count) }]));
     const visitMap = Object.fromEntries(visitStats.map(r => [r.period, { planned: Number(r.planned_count), done: Number(r.done_count) }]));

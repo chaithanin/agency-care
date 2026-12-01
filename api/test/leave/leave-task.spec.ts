@@ -8,7 +8,7 @@ import { LeaveTaskLinkService } from '../../src/leave/leave-task-link.service';
 import { LinkedTaskService } from '../../src/task-link/linked-task.service';
 import { ManagementService } from '../../src/management/management.service';
 import { TaskService } from '../../src/task/task.service';
-import { canApproveLeave, mayDecideLeave } from '../../src/leave/leave-approval.rules';
+import { canApproveLeave, mayDecideLeave, NOT_A_LEAVE_APPROVER } from '../../src/leave/leave-approval.rules';
 import {
   LEAVE_TASK_SOURCE, LEAVE_TASK_TAG, decisionForTaskStatus, leaveSpan, pickLeaveDecider, taskDescriptionFor,
   taskStatusForLeave, taskTitleFor,
@@ -27,9 +27,12 @@ import { allowedStatuses, fieldRefusal, managedIn, statusChangeRefusal } from '.
  * What was wrong: a leave lived only on the Leave page and in the Approval Center. Nothing of it
  * reached the Management board or the approver's "My tasks".
  *
- * Who decides a leave today: nobody is named on it - any leave approver (admin, super_admin,
- * manager, closer by permanent role; the route guard) on either page. So the task goes to the
- * requester's supervisor (reportsToId), else their team leader - the first who is a leave approver.
+ * Who decides a leave: nobody is named on it - since 2026-12-01 the top tier (manager, admin,
+ * super_admin, by any role held), never the person on leave (leave-approval.rules.ts; the rank
+ * rule's own spec is test/leave/leave-approver-rank.spec.ts). So the task goes to the requester's
+ * supervisor (reportsToId), else their team leader - the first who may decide it - else up the
+ * line, else the managers. The people below were re-cast that day: Boss and Cara are managers and
+ * Lea an administrator, so these tests still exercise the task link with approvers who may decide.
  *
  * What this proves:
  *   - a new leave opens exactly one task for the supervisor's STAFF record, assigned by the requester,
@@ -95,11 +98,11 @@ function table(prefix: string, rows: Row[], defaults: Row = {}, unique: string[]
 
 const USERS: Row[] = [
   { id: 'u-anna', name: 'Anna', role: 'sales', isActive: true },   // asks for leave
-  { id: 'u-boss', name: 'Boss', role: 'closer', isActive: true },  // Anna's supervisor, a leave approver
-  { id: 'u-lead', name: 'Lea', role: 'closer', isActive: true },   // leader of Anna's team
+  { id: 'u-boss', name: 'Boss', role: 'manager', isActive: true }, // Anna's supervisor, a leave approver
+  { id: 'u-lead', name: 'Lea', role: 'admin', isActive: true },    // leader of Anna's team, a leave approver
   { id: 'u-pat', name: 'Pat', role: 'sales', isActive: true },     // a supervisor who cannot approve leave
   { id: 'u-zed', name: 'Zed', role: 'sales', isActive: true },     // reports to Pat, in Lea's team
-  { id: 'u-cara', name: 'Cara', role: 'closer', isActive: true },  // a closer asking for her own leave
+  { id: 'u-cara', name: 'Cara', role: 'manager', isActive: true }, // a manager asking for her own leave
   { id: 'u-nia', name: 'Nia', role: 'sales', isActive: true },     // no supervisor, no team
   { id: 'u-sam', name: 'Sam', role: 'sales', isActive: true },     // nobody in particular
   { id: 'u-max', name: 'Max', role: 'manager', isActive: true },   // Management
@@ -132,7 +135,7 @@ function world() {
     employee: table('e', EMPS.map((e) => ({ ...e })), {}, [], (e) => ({ user: USERS.find((u) => u.id === e.userId) ?? null })),
     team: table('team-', [{ id: 'team-1', leaderId: 'e-lead' }]),
     leaveRequest: table('l', [], { status: 'pending', approvedById: null, approvedAt: null, rejectedReason: null }, [], (l) => ({
-      employee: EMPS.find((e) => e.id === l.employeeId) ?? null,
+      employee: ((e) => (e ? { ...e, user: USERS.find((u) => u.id === e.userId) ?? null } : null))(EMPS.find((e) => e.id === l.employeeId)),
       approvedBy: USERS.find((u) => u.id === l.approvedById) ?? null,
     })),
     task: table('t', [], {
@@ -178,16 +181,16 @@ const nothingSent = (w: W) => {
 };
 
 describe('the rules', () => {
-  it('who approves leave: the leave routes\' own rule - by permanent role', () => {
-    for (const role of ['super_admin', 'admin', 'manager', 'closer']) expect(canApproveLeave({ role })).toBe(true);
-    for (const role of ['sales', 'staff', 'hr', 'marketing', 'read_only', '']) expect(canApproveLeave({ role })).toBe(false);
+  it('who approves leave: a manager or higher (owner, 2026-12-01) - a closer no longer', () => {
+    for (const role of ['super_admin', 'admin', 'manager']) expect(canApproveLeave({ role })).toBe(true);
+    for (const role of ['closer', 'sales', 'staff', 'hr', 'marketing', 'read_only', '']) expect(canApproveLeave({ role })).toBe(false);
     expect(canApproveLeave(null)).toBe(false);
   });
 
   it('never the person on leave, even with an approver role', () => {
-    expect(mayDecideLeave({ id: 'u-boss', role: 'closer' }, { requesterUserId: 'u-anna' })).toBe(true);
-    expect(mayDecideLeave({ id: 'u-cara', role: 'closer' }, { requesterUserId: 'u-cara' })).toBe(false);
-    expect(mayDecideLeave({ id: 'u-sam', role: 'sales' }, { requesterUserId: 'u-anna' })).toBe(false);
+    expect(mayDecideLeave({ id: 'u-boss', role: 'manager' }, { id: 'u-anna', role: 'sales' })).toBe(true);
+    expect(mayDecideLeave({ id: 'u-cara', role: 'manager' }, { id: 'u-cara', role: 'manager' })).toBe(false);
+    expect(mayDecideLeave({ id: 'u-sam', role: 'sales' }, { id: 'u-anna', role: 'sales' })).toBe(false);
   });
 
   it('task <-> leave mapping', () => {
@@ -213,11 +216,12 @@ describe('the rules', () => {
   it('the lead: the first of supervisor, team leader who can approve and is not the requester', () => {
     const c = (employeeId: string, role: string, extra: Row = {}) => ({ employeeId, isActive: true, user: { id: `u-${employeeId}`, role, isActive: true }, ...extra });
     const yes = canApproveLeave;
-    expect(pickLeaveDecider({ employeeId: 'a' }, [c('boss', 'closer'), c('lead', 'closer')], yes)!.employeeId).toBe('boss');
-    expect(pickLeaveDecider({ employeeId: 'a' }, [c('pat', 'sales'), c('lead', 'closer')], yes)!.employeeId).toBe('lead');
-    expect(pickLeaveDecider({ employeeId: 'a' }, [null, c('lead', 'closer', { isActive: false })], yes)).toBeNull();
-    expect(pickLeaveDecider({ employeeId: 'a' }, [c('boss', 'closer', { user: null })], yes)).toBeNull();
-    expect(pickLeaveDecider({ employeeId: 'lead', userId: 'u-lead' }, [null, c('lead', 'closer')], yes)).toBeNull();
+    expect(pickLeaveDecider({ employeeId: 'a' }, [c('boss', 'manager'), c('lead', 'admin')], yes)!.employeeId).toBe('boss');
+    expect(pickLeaveDecider({ employeeId: 'a' }, [c('pat', 'sales'), c('lead', 'admin')], yes)!.employeeId).toBe('lead');
+    expect(pickLeaveDecider({ employeeId: 'a' }, [c('cl', 'closer'), c('lead', 'admin')], yes)!.employeeId).toBe('lead');
+    expect(pickLeaveDecider({ employeeId: 'a' }, [null, c('lead', 'admin', { isActive: false })], yes)).toBeNull();
+    expect(pickLeaveDecider({ employeeId: 'a' }, [c('boss', 'manager', { user: null })], yes)).toBeNull();
+    expect(pickLeaveDecider({ employeeId: 'lead', userId: 'u-lead' }, [null, c('lead', 'admin')], yes)).toBeNull();
   });
 });
 
@@ -252,12 +256,12 @@ describe('a new leave opens one linked task', () => {
     expect(w.prisma.task.rows[0].assignedToId).toBe('e-lead');
   });
 
-  it('nobody in the line can approve: no task, and the leave still saves', async () => {
+  it('nobody in the line: the managers hold it (2026-12-01; before, no task at all) - and the leave saves', async () => {
     const w = world();
     const l = await ask(w, 'nia');
     expect(l.id).toBeTruthy();
     expect(w.prisma.leaveRequest.rows).toHaveLength(1);
-    expect(w.prisma.task.create).not.toHaveBeenCalled();
+    expect(w.prisma.task.rows[0]).toMatchObject({ assignedToId: 'e-boss', assigneeIds: ['e-boss', 'e-cara', 'e-max'] });
   });
 
   it('is idempotent - a second open hands back the same task', async () => {
@@ -285,7 +289,7 @@ describe('a leave approver decides from the task, through the Leave service', ()
     const t = w.prisma.task.rows[0];
     w.audit.log.mockClear();
     const out = await w.mgmt.decideRecord(BOSS, t.id, 'approve') as Row;
-    expect(w.approve).toHaveBeenCalledWith(l.id, 'u-boss');
+    expect(w.approve).toHaveBeenCalledWith(l.id, BOSS);
     expect(w.prisma.leaveRequest.rows[0]).toMatchObject({ status: 'approved', approvedById: 'u-boss', approvedAt: expect.any(Date) });
     expect(out).toMatchObject({ id: t.id, status: 'done', doneAt: expect.any(Date) });
     expect(w.prisma.leaveRequest.update).toHaveBeenCalledTimes(1);
@@ -300,7 +304,7 @@ describe('a leave approver decides from the task, through the Leave service', ()
     const l = await ask(w);
     const t = w.prisma.task.rows[0];
     await w.mgmt.decideRecord(BOSS, t.id, 'reject', 'Peak week');
-    expect(w.reject).toHaveBeenCalledWith(l.id, 'u-boss', 'Peak week');
+    expect(w.reject).toHaveBeenCalledWith(l.id, BOSS, 'Peak week');
     expect(w.prisma.leaveRequest.rows[0]).toMatchObject({ status: 'rejected', rejectedReason: 'Peak week' });
     expect(w.prisma.task.rows[0]).toMatchObject({ status: 'cancelled', reason: 'Leave request rejected: Peak week' });
   });
@@ -317,12 +321,12 @@ describe('a leave approver decides from the task, through the Leave service', ()
     expect(w.prisma.task.rows.map((t: Row) => t.status)).toEqual(['done', 'cancelled']);
   });
 
-  it('a manager - a leave approver today - may decide it too, with Management\'s own Approve', async () => {
+  it('another manager - not only the one holding the task - may decide it too, with Management\'s own Approve', async () => {
     const w = world();
     await ask(w);
     const t = w.prisma.task.rows[0];
     await w.mgmt.approve(MAX, t.id);
-    expect(w.approve).toHaveBeenCalledWith(t.sourceId, 'u-max');
+    expect(w.approve).toHaveBeenCalledWith(t.sourceId, MAX);
     expect(w.prisma.task.rows[0].status).toBe('done');
     nothingSent(w);
   });
@@ -352,17 +356,17 @@ describe('nobody else decides from the task', () => {
     const w = world();
     await ask(w);
     const t = w.prisma.task.rows[0];
-    await expect(w.tasks.update(ANNA, t.id, { status: 'done' } as never)).rejects.toThrow('Only a leave approver');
+    await expect(w.tasks.update(ANNA, t.id, { status: 'done' } as never)).rejects.toThrow(NOT_A_LEAVE_APPROVER);
     await expect(w.mgmt.decideRecord(ANNA, t.id, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
     untouched(w);
   });
 
-  it('a requester who IS a leave approver (a closer) still cannot approve her own leave from its task', async () => {
+  it('a requester who IS a leave approver (a manager) still cannot approve her own leave from its task', async () => {
     const w = world();
     await ask(w, 'cara');
     const t = w.prisma.task.rows[0];
     expect(t).toMatchObject({ assignedToId: 'e-boss', createdById: 'u-cara' });
-    await expect(w.tasks.update(CARA, t.id, { status: 'done' } as never)).rejects.toThrow('You cannot approve or reject your own leave request');
+    await expect(w.tasks.update(CARA, t.id, { status: 'done' } as never)).rejects.toThrow('You cannot approve your own request - someone more senior has to');
     await expect(w.mgmt.decideRecord(CARA, t.id, 'approve')).rejects.toBeInstanceOf(ForbiddenException);
     untouched(w);
   });
@@ -373,7 +377,7 @@ describe('nobody else decides from the task', () => {
     const t = w.prisma.task.rows[0];
     t.assigneeIds = ['e-boss', 'e-sam'];
     await expect(w.tasks.update(SAM, t.id, { status: 'cancelled', reason: 'No' } as never)).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(w.mgmt.decideRecord(SAM, t.id, 'reject', 'No')).rejects.toThrow('Only a leave approver');
+    await expect(w.mgmt.decideRecord(SAM, t.id, 'reject', 'No')).rejects.toThrow(NOT_A_LEAVE_APPROVER);
     untouched(w);
   });
 
@@ -406,7 +410,7 @@ describe('deciding elsewhere closes the task', () => {
   it('approve on the Leave page: the task completes, silently, once', async () => {
     const w = world();
     const l = await ask(w);
-    await w.leave.approve(l.id, 'u-lead');
+    await w.leave.approve(l.id, user('u-lead'));
     expect(w.prisma.task.rows[0]).toMatchObject({ status: 'done', doneAt: expect.any(Date) });
     expect(w.prisma.task.update).toHaveBeenCalledTimes(1);
     expect(w.prisma.taskComment.rows.map((c: Row) => c.body)).toEqual(['Lea approved the leave request. This task is completed.']);
@@ -417,7 +421,7 @@ describe('deciding elsewhere closes the task', () => {
     const w = world();
     const l = await ask(w);
     await w.ctl.doAction({ user: BOSS } as never, 'leave', l.id, { action: 'reject', note: 'Short-staffed' });
-    expect(w.reject).toHaveBeenCalledWith(l.id, 'u-boss', 'Short-staffed');
+    expect(w.reject).toHaveBeenCalledWith(l.id, BOSS, 'Short-staffed');
     expect(w.prisma.task.rows[0]).toMatchObject({ status: 'cancelled', reason: 'Leave request rejected: Short-staffed' });
   });
 
@@ -433,7 +437,7 @@ describe('deciding elsewhere closes the task', () => {
   it('a decided leave is not decided again from its task, nor its task reopened', async () => {
     const w = world();
     const l = await ask(w);
-    await w.leave.approve(l.id, 'u-boss');
+    await w.leave.approve(l.id, BOSS);
     const t = w.prisma.task.rows[0];
     w.prisma.task.update.mockClear();
     await expect(w.tasks.update(BOSS, t.id, { status: 'cancelled', reason: 'Changed my mind' } as never))
@@ -446,7 +450,7 @@ describe('deciding elsewhere closes the task', () => {
   it('a task out of line with an already-decided leave is only brought into line the same way', async () => {
     const w = world();
     const l = await ask(w);
-    await w.leave.reject(l.id, 'u-boss', 'No');
+    await w.leave.reject(l.id, BOSS, 'No');
     const t = w.prisma.task.rows[0];
     t.status = 'in_progress';
     await expect(w.linked.beforeTaskStatus({ ...t }, 'done', BOSS)).rejects.toBeInstanceOf(BadRequestException);
@@ -491,7 +495,7 @@ describe('nothing else changes', () => {
     const w = world();
     const bare = new LeaveService(w.prisma as never);
     const l = await bare.create('e-anna', ASK) as Row;
-    await bare.approve(l.id, 'u-boss');
+    await bare.approve(l.id, BOSS);
     expect(w.prisma.task.create).not.toHaveBeenCalled();
     expect(w.prisma.leaveRequest.rows[0].status).toBe('approved');
   });

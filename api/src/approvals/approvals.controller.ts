@@ -11,9 +11,9 @@ import { ApprovalRequestService } from './approval-request.service';
 import { AgencyService } from '../agency/agency.service';
 import { AGENCY_APPROVER_ROLES, AGENCY_AWAITING_APPROVAL } from '../agency/agency-approval.rules';
 import { LeaveService } from '../leave/leave.service';
-import { LEAVE_APPROVER_ROLES } from '../leave/leave-approval.rules';
+import { canApproveLeave, LEAVE_REQUESTER, mayDecideLeave, requesterOf } from '../leave/leave-approval.rules';
 import { PrService } from '../pr/pr.service';
-import { canApprovePr } from '../pr/pr-workflow';
+import { canApprovePr, prDecisionRefusal } from '../pr/pr-workflow';
 import { DocsService } from '../docs/docs.service';
 import { DOC_APPROVER_ROLES, DOC_REJECTED_STATUS } from '../docs/docs-approval.rules';
 
@@ -27,7 +27,7 @@ interface ReqUser { user: { id: string; activeRole?: string; role?: string; empl
  */
 export function decides(user: ReqUser['user'], module: string): boolean {
   switch (module) {
-    case 'leave': return can(user, LEAVE_APPROVER_ROLES);
+    case 'leave': return canApproveLeave(user); // the top tier, any role held (owner, 2026-12-01)
     case 'pr': return canApprovePr(user);
     case 'document': return (DOC_APPROVER_ROLES as readonly string[]).includes(effectiveRole(user));
     // the Expenses page's own roles (a manager included - a manager's claim goes to another manager,
@@ -81,23 +81,35 @@ export class ApprovalsController {
     const results: unknown[] = [];
 
     if (wants('leave')) {
+      // Only the leave this person may decide: never their own - a manager's leave is for another
+      // manager (owner, 2026-12-01). The leave's own rule, per row; the requester's login and roles
+      // are read for it and not handed to the page.
       const leaves = await this.db.leaveRequest.findMany({
         where: { status: 'pending' },
-        include: { employee: { select: { id: true, name: true, code: true } } },
+        include: { employee: { select: { id: true, name: true, code: true, ...LEAVE_REQUESTER } } },
         orderBy: { createdAt: 'asc' },
         take: 50,
       });
-      results.push(...leaves.map(l => ({ ...l, _module: 'leave', _label: `Leave: ${l.employee.name}` })));
+      results.push(...leaves
+        .filter(l => mayDecideLeave(req.user, requesterOf(l)))
+        .map(({ employee: { userId: _u, user: _r, ...employee }, ...l }) => ({ ...l, employee, canDecide: true, _module: 'leave', _label: `Leave: ${employee.name}` })));
     }
 
     if (wants('pr')) {
       const prs = await this.db.purchaseRequest.findMany({
-        where: { status: 'waiting_approval' },
-        include: { createdBy: { select: { id: true, name: true } } },
+        where: { status: 'waiting_approval', createdById: { not: req.user.id } },
+        // the raiser's roles too: the rank rule reads them (2026-12-01); they are not sent on
+        include: { createdBy: { select: { id: true, name: true, role: true, activeRole: true, additionalRoles: true } } },
         orderBy: { createdAt: 'asc' },
         take: 50,
       });
-      results.push(...prs.map(p => ({ ...p, _module: 'pr', _label: `PR: ${p.title}` })));
+      // Only the PRs this person may decide - the PR page's own rule (prDecisionRefusal): never their
+      // own, a closer only for people below a closer, a manager's PR for another manager (2026-12-01).
+      results.push(...prs
+        .filter(p => prDecisionRefusal(req.user, p.createdBy ?? { id: p.createdById }, 'approved') === null)
+        .map(({ createdBy, ...p }) => ({
+          ...p, createdBy: createdBy && { id: createdBy.id, name: createdBy.name }, _module: 'pr', _label: `PR: ${p.title}`,
+        })));
     }
 
     if (wants('document')) {
@@ -180,7 +192,8 @@ export class ApprovalsController {
       if (!decides(req.user, module)) throw new ForbiddenException(`You may not decide this ${module === 'pr' ? 'PR' : module}`);
       if (action !== 'approve' && action !== 'reject') throw new BadRequestException('action must be approve or reject');
       const approve = action === 'approve';
-      if (module === 'leave') return approve ? this.leave.approve(id, userId) : this.leave.reject(id, userId, note);
+      // the person, not just the id: the leave's rule grades their roles and whose leave it is
+      if (module === 'leave') return approve ? this.leave.approve(id, req.user) : this.leave.reject(id, req.user, note);
       if (module === 'pr') {
         return this.prs.changeStatus(id, userId, req.user.activeRole ?? req.user.role ?? '', approve ? 'approved' : 'rejected', note, req.user);
       }

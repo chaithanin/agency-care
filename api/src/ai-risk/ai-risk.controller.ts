@@ -1,6 +1,8 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
+import { bangkokToday } from '../common/day-range';
+import { overdueTaskSql } from '../task/task-overdue.rules';
 
 type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
 
@@ -118,8 +120,7 @@ export class AiRiskController {
       SELECT agency_id, COUNT(*) AS overdue_count
       FROM tasks
       WHERE agency_id = ANY(${ids})
-        AND status != 'done'
-        AND due_date < NOW()
+        AND ${overdueTaskSql(bangkokToday())}
       GROUP BY agency_id
     `;
 
@@ -249,7 +250,7 @@ export class AiRiskController {
     }[]>`
       SELECT
         assigned_to_id,
-        COUNT(CASE WHEN status = 'overdue' OR (due_date < NOW() AND status != 'done') THEN 1 END) AS overdue_count,
+        COUNT(CASE WHEN ${overdueTaskSql(bangkokToday())} THEN 1 END) AS overdue_count,
         COUNT(CASE WHEN status != 'done' THEN 1 END) AS total_open
       FROM tasks
       WHERE assigned_to_id = ANY(${empIds})
