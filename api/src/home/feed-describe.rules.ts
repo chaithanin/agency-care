@@ -87,6 +87,36 @@ export function reportHeadline(plan?: FeedPlan | null): string {
 }
 
 /** 2026-11-26 → "26 Nov". Bangkok, because every plan date and due date is a Bangkok day. */
+/**
+ * A tick in the Agency Matrix, as a Home feed card (owner, 2026-12-01: "Phak updated the task and
+ * it does not show on the main page"). Marking LINE / call / visit "done" in the Matrix writes an
+ * `agency_matrix` History row and a done VisitPlan, but no visit REPORT - and the feed showed
+ * activities only through reports, so the work was invisible on Home.
+ *
+ * Only the rows a person writes from the Matrix (`via: 'matrix'`); the rows an appointment writes
+ * into the Matrix (`via: 'appointment_*'`) already reach the feed as the appointment itself.
+ * Returns null for anything else, so an unknown row never becomes a misleading card.
+ */
+const MATRIX_DONE_TITLE: Record<string, string> = {
+  plan: 'Plan done', call: 'Called the agency', line: 'Contacted the agency on LINE', visit: 'Visited the agency',
+  visit_us: 'The agency visited us', bring_customer: 'The agency brought a customer', event: 'Event done', other: 'Activity done',
+};
+export function matrixFeedEntry(meta: any): { kind: string; label: string; title: string; day: string | null } | null {
+  if (!meta || meta.via !== 'matrix') return null;
+  const t = String(meta.activityType ?? '');
+  if (!Object.prototype.hasOwnProperty.call(MATRIX_DONE_TITLE, t)) return null;
+  const label = (ACTIVITY_LABEL as Record<string, string>)[t] ?? t;
+  const day = typeof meta.date === 'string' ? meta.date : null;
+  const status = String(meta.status ?? '');
+  let title: string;
+  if (typeof meta.note === 'string' && meta.note.startsWith('removed ')) title = `Removed a ${label} mark`;
+  else if (Array.isArray(meta.changes) && meta.changes.includes('tags')) title = `Updated the follow-up flags on a ${label}`;
+  else if (status === 'done') title = MATRIX_DONE_TITLE[t];
+  else if (status === 'cancelled') title = `${label} cancelled`;
+  else title = `${label} planned`;
+  return { kind: t, label, title, day };
+}
+
 export function shortDay(v: unknown): string | null {
   if (v === null || v === undefined || v === '') return null;
   const d = new Date(v as string);

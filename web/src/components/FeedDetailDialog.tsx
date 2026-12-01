@@ -24,7 +24,7 @@ interface Detail {
 
 const ENTITY_LABEL: Record<string, string> = {
   visit_plan: 'Site Visit plan', agency: 'Agency', booking: 'Booking', appointment: 'Appointment',
-  customer_lead: 'Customer', office_visit: 'Office visit', agency_location: 'Agency location',
+  customer_lead: 'Customer', office_visit: 'Office visit', agency_location: 'Agency location', agency_matrix: 'Agency Matrix',
 };
 const ACTION_COLOR: Record<string, any> = { create: 'success', update: 'info', delete: 'error' };
 
