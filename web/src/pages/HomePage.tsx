@@ -98,6 +98,7 @@ const KIND_STYLE: Record<string, { color: string; icon: typeof EventIcon; label?
   booking: { color: '#9333EA', icon: ReceiptIcon, label: 'Booking' },
   deposit: { color: '#9333EA', icon: PaymentsIcon, label: 'Deposit' },
   office_visit: { color: '#0891B2', icon: StorefrontIcon, label: 'Office visit' },
+  agency_matrix: { color: '#475569', icon: BusinessIcon, label: 'Agency Matrix' },
   agency: { color: '#475569', icon: BusinessIcon, label: 'Agency' },
   agency_location: { color: '#475569', icon: PlaceIcon, label: 'Agency location' },
   appointment: { color: '#0EA5E9', icon: TodayIcon, label: 'Appointment' },

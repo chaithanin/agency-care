@@ -7,7 +7,7 @@ import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rule
 import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
 import { checkinGpsLabel, officeVisitPurposeLabel, photoUrls } from './feed.rules';
 import { labelFromKey, prettyValue } from './pretty-value';
-import { bangkokDay, capitalise, feedKindOf, foldFeed, planChange, reportHeadline, shortDay } from './feed-describe.rules';
+import { bangkokDay, capitalise, feedKindOf, foldFeed, matrixFeedEntry, planChange, reportHeadline, shortDay } from './feed-describe.rules';
 import { SELLING_POSITIONS } from '../common/positions';
 import { NotificationService } from '../notification/notification.service';
 import { overdueTaskWhere } from '../task/task-overdue.rules';
@@ -225,14 +225,16 @@ export class HomeService {
     // Agency / Appointment / Plan activity (add / edit / delete) — everything sale/closer do in the system (from audit log)
     if (!type || ['agency', 'appointment', 'plan', 'activity', 'call', 'text'].includes(type)) {
       const entWhere = type
-        ? { entity: type === 'plan' ? { in: ['visit_plan', 'plans'] } : ['call', 'text'].includes(type) ? 'visit_plan' : type }
-        : { entity: { in: ['agency', 'appointment', 'booking', 'office_visit', 'customer_lead', 'visit_plan', 'plans', 'agency_location'] } };
+        ? { entity: type === 'plan' ? { in: ['visit_plan', 'plans'] } : ['call', 'text'].includes(type) ? { in: ['visit_plan', 'agency_matrix'] } : type === 'activity' ? { in: ['activity', 'agency_matrix'] } : type }
+        // agency_matrix: ticks made in the Agency Matrix (owner, 2026-12-01) - see matrixFeedEntry
+        : { entity: { in: ['agency', 'appointment', 'booking', 'office_visit', 'customer_lead', 'visit_plan', 'plans', 'agency_location', 'agency_matrix'] } };
       const audits = await this.prisma.auditLog.findMany({
         where: entWhere as any,
         orderBy: { createdAt: 'desc' }, take: 150,
         include: { user: { select: { name: true, photoUrl: true } } },
       }).catch(() => [] as any[]);
-      const agIds = [...new Set(audits.filter((a) => a.entity === 'agency').map((a) => a.entityId).filter(Boolean) as string[])];
+      // an agency_matrix row is keyed by the agency's id too
+      const agIds = [...new Set(audits.filter((a) => a.entity === 'agency' || a.entity === 'agency_matrix').map((a) => a.entityId).filter(Boolean) as string[])];
       const ags = agIds.length ? await this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true } }) : [];
       const agMap = new Map(ags.map((a) => [a.id, a.name]));
       // A plan's audit rows carry only what changed — `{ changes: ['checklist'], checklist }` — so
@@ -262,6 +264,23 @@ export class HomeService {
       const entLabel: Record<string, string> = { agency: 'Agency', appointment: 'Appointment', booking: 'Booking', office_visit: 'Office visit', customer_lead: 'Customer', plans: 'Plan', agency_location: 'Agency location' };
       for (const a of audits as any[]) {
         const meta: any = a.metadata ?? {};
+        if (a.entity === 'agency_matrix') {
+          const m = matrixFeedEntry(meta);
+          if (!m) continue; // written by an appointment, not by a person in the Matrix
+          posts.push({
+            id: `au-${a.id}`, type: 'agency_matrix', kind: m.kind, kindLabel: m.label,
+            occurredAt: a.createdAt,
+            actor: a.user?.name,
+            actorPhoto: a.user?.photoUrl ?? null,
+            title: m.title,
+            customerName: (a.entityId ? agMap.get(a.entityId) : undefined) ?? '',
+            description: [m.day ? `For ${shortDay(m.day) ?? m.day}` : '', meta.reason ? `Reason: ${meta.reason}` : ''].filter(Boolean).join(' · '),
+            status: meta.status,
+            // the same tick changed several times on one day is one card
+            foldKey: `agency_matrix|${a.userId ?? ''}|${a.entityId ?? ''}|${m.kind}|${bangkokDay(a.createdAt)}`, changeKey: m.title, foldNoun: `${m.label} mark`,
+          });
+          continue;
+        }
         if (a.entity === 'visit_plan') {
           const plan = a.entityId ? planMap.get(a.entityId) : undefined;
           const kind = plan
