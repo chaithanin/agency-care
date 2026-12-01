@@ -4,8 +4,11 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
+import { auditQuietly } from '../audit/audit-changes';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
@@ -25,7 +28,19 @@ export class AuthService {
     private jwt: JwtService,
     private config: ConfigService,
     private richMenu: LineRichMenuService,
+    // Optional so the specs that build this service by hand keep working (History, 2026-12-01).
+    @Optional() private audit?: AuditService,
   ) {}
+
+  /**
+   * Linking or unlinking a messaging account, for the History (owner, 2026-12-01). The channel and
+   * the person only: never the LINE user id, chat id or phone number itself.
+   */
+  private messagingAudited(userId: string, employeeId: string, linked: boolean, channel: string) {
+    auditQuietly(() => this.audit?.log(userId, linked ? 'create' : 'delete', 'messaging_link', employeeId, {
+      name: channel, channel, note: linked ? `linked ${channel}` : `unlinked ${channel}`,
+    }));
+  }
 
   async login(email: string, password: string, ip?: string) {
     // อีเมลต้องไม่แคร์ตัวพิมพ์เล็ก/ใหญ่ — เก็บไว้แบบมีตัวใหญ่ (เช่น Joy@) แต่ผู้ใช้พิมพ์ตัวเล็กได้
@@ -235,6 +250,7 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { employee: { select: { id: true } } } });
     if (!user?.employee) throw new BadRequestException('Employee record not found');
     await this.prisma.employee.update({ where: { id: user.employee.id }, data: { telegramChatId: null } });
+    this.messagingAudited(userId, user.employee.id, false, 'Telegram');
     return { ok: true };
   }
 
@@ -267,6 +283,7 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { employee: { select: { id: true } } } });
     if (!user?.employee) throw new BadRequestException('Employee record not found');
     await this.prisma.employee.update({ where: { id: user.employee.id }, data: { whatsappNumber: null } });
+    this.messagingAudited(userId, user.employee.id, false, 'WhatsApp');
     return { ok: true };
   }
 
@@ -302,6 +319,7 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { employee: { select: { id: true } } } });
     if (!user?.employee) throw new BadRequestException('Employee record not found');
     await this.prisma.employee.update({ where: { id: user.employee.id }, data: { wecomUserId: null } });
+    this.messagingAudited(userId, user.employee.id, false, 'WeCom');
     return { ok: true };
   }
 
@@ -353,6 +371,7 @@ export class AuthService {
       where: { id: payload.employeeId },
       data: { lineUserId },
     });
+    this.messagingAudited(payload.sub, payload.employeeId, true, 'LINE');
     // switch this LINE chat to the staff rich menu straight away (never fails the link)
     await this.richMenu.refreshFor(lineUserId);
 
@@ -377,6 +396,7 @@ export class AuthService {
     if (!user?.employee) throw new BadRequestException('Employee record not found');
     const before = await this.prisma.employee.findUnique({ where: { id: user.employee.id }, select: { lineUserId: true } });
     await this.prisma.employee.update({ where: { id: user.employee.id }, data: { lineUserId: null } });
+    this.messagingAudited(userId, user.employee.id, false, 'LINE');
     await this.richMenu.refreshFor(before?.lineUserId); // back to the default menu
     return { ok: true };
   }
