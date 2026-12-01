@@ -136,12 +136,14 @@ export class SocialAccountService {
     this.realtime.emitChange('social', { id: accountId });
   }
 
-  async testConnection(id: string) {
+  async testConnection(id: string, userId?: string) {
     await this.assertOwnConnection(id);
     const built = await this.buildAuth(id);
     if (!built) throw new NotFoundException('Account not found or not connected.');
     const ok = await this.providers.get(built.platform).validateConnection(built.auth).catch(() => false);
     await this.prisma.socialAccount.update({ where: { id }, data: { status: ok ? 'active' : 'reauth_required', lastSyncAt: new Date() } });
+    // The test's outcome sets the account's status, so it is a change somebody made. No token.
+    if (userId) this.audit.log(userId, 'update', 'social_account', id, { platform: built.platform, note: 'connection tested', changes: ['status'], after: { status: ok ? 'active' : 'reauth_required' } }).catch?.(() => {});
     this.realtime.emitChange('social', { id });
     return { ok };
   }
@@ -177,6 +179,7 @@ export class SocialAccountService {
         tokenExpiresAt: result.tokenExpiresAt ?? null, scopes: result.scopes as any, meta: { mock: true } as any, lastSyncAt: new Date(),
       }, select: { id: true },
     });
+    if (userId) this.audit.log(userId, 'create', 'social_account', saved.id, { platform, accountName: result.accountName, mock: true }).catch?.(() => {});
     this.realtime.emitChange('social', { id: saved.id });
     return { id: saved.id, platform, accountName: result.accountName, mock: true };
   }

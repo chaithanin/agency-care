@@ -90,9 +90,13 @@ export class VisitService {
   private async auditPlan(
     userId: string | undefined, action: 'create' | 'update' | 'delete', entityId: string, metadata?: Record<string, unknown>,
   ) {
-    await this.prisma.auditLog.create({
-      data: { userId, action, entity: 'visit_plan', entityId, metadata: (metadata ?? undefined) as never },
-    }).catch(() => {});
+    // try/catch as well as .catch: a database without the audit table (a test fake, a cold
+    // replica) must not turn a visit write into an error, awaited or not (owner, 2026-12-01).
+    try {
+      await this.prisma.auditLog.create({
+        data: { userId, action, entity: 'visit_plan', entityId, metadata: (metadata ?? undefined) as never },
+      }).catch(() => {});
+    } catch { /* never fail the visit because of its History row */ }
   }
 
   // ลบแผน — เฉพาะ manager/super_admin/admin หรือ position=agency_support_manager (ลบได้ทั้ง closer/sales)
@@ -533,6 +537,20 @@ export class VisitService {
         ...(callOrText.value ? { plannedCommunicationType: callOrText.value } : {}),
       },
     });
+    {
+      // History (owner, 2026-12-01): which Plan-stage fields changed. The note is the salesperson's
+      // own text - named as changed, not copied.
+      const changes = (['purpose', 'note', 'planTime', 'plannedCommunicationType'] as const).filter((k) =>
+        JSON.stringify((plan as Record<string, unknown>)[k] ?? null) !== JSON.stringify((updated as Record<string, unknown>)[k] ?? null));
+      if (changes.length) {
+        const shown = changes.filter((k) => k !== 'note');
+        void this.auditPlan(user.id, 'update', plan.id, {
+          changes,
+          before: Object.fromEntries(shown.map((k) => [k, (plan as Record<string, unknown>)[k] ?? null])),
+          after: Object.fromEntries(shown.map((k) => [k, (updated as Record<string, unknown>)[k] ?? null])),
+        });
+      }
+    }
     this.realtime.emitChange('visits', { planId: plan.id });
 
     // #routine-visit-redesign / #call-text-redesign — both guided-Plan-stage templates mark the
@@ -599,6 +617,10 @@ export class VisitService {
         // edit, which is how an "Actual" column quietly turns into a last-touched column.
         ...(plan.communicationAt ? {} : { communicationAt: new Date() }),
       },
+    });
+    void this.auditPlan(user.id, 'update', plan.id, {
+      changes: ['communicationType', 'communicationPlatform'],
+      after: { communicationType: type, communicationPlatform: platformOther ?? platform }, via: 'call_text',
     });
     this.realtime.emitChange('visits', { planId: plan.id });
     return updated;
@@ -671,6 +693,10 @@ export class VisitService {
     // synthetic cells). Normal completion → C ✓ is driven by the synthetic cell (actionType='call',
     // status='done'); no explicit mark needed.
     if (unable) await this.setMatrixMark(user, plan, 'call', 'cancelled', plan.checkinSkippedReason ?? undefined);
+    void this.auditPlan(user.id, 'update', plan.id, {
+      changes: ['nextActionType', 'status'], before: { status: plan.status }, after: { status: updated.status, nextActionType: type },
+      via: 'call_text_next_action',
+    });
     this.realtime.emitChange('visits', { planId: plan.id, status: updated.status });
     return updated;
   }
@@ -738,9 +764,12 @@ export class VisitService {
   ) {
     const plan = await this.getPlan(user, planId);
     const url = await this.storage.save(file);
-    return this.prisma.visitWorkPhoto.create({
+    const photo = await this.prisma.visitWorkPhoto.create({
       data: { visitPlanId: plan.id, url, caption, latitude: coords?.latitude, longitude: coords?.longitude },
     });
+    // That a photo was added - never its URL or GPS.
+    void this.auditPlan(user.id, 'update', plan.id, { note: 'work photo added', photoId: photo?.id });
+    return photo;
   }
 
   // ---- Check-in (GPS 3 ระดับ + กันปลอม) ----
@@ -1302,6 +1331,7 @@ export class VisitService {
       where: { id: checkinId },
       data: { checkOutAt: now, durationMinutes: minutes },
     });
+    void this.auditPlan(user.id, 'update', checkin.visitPlanId, { changes: ['checkout'], durationMinutes: minutes });
     // Check-out can be the step that finishes a Visit Agency plan — when Next Action was saved
     // first. Before this, that order left the plan at `pending` with nothing to move it.
     await settleTerminalStatus(this.prisma, checkin.visitPlanId, this.logger);
@@ -1441,6 +1471,14 @@ export class VisitService {
         rescheduledTo: dto.rescheduledTo ? new Date(dto.rescheduledTo) : undefined,
       },
     });
+    void this.auditPlan(user.id, 'update', planId, {
+      changes: newStatus !== plan.status ? ['status', 'callConfirmResult'] : ['callConfirmResult'],
+      before: { status: plan.status }, after: { status: newStatus, callConfirmResult: dto.result },
+      via: 'call_confirm', ...(rescheduledPlanId ? { rescheduledPlanId } : {}),
+    });
+    if (rescheduledPlanId) {
+      void this.auditPlan(user.id, 'create', rescheduledPlanId, { after: { planDate: dto.rescheduledTo, status: 'pending' }, via: 'call_confirm_reschedule' });
+    }
 
     return { updated, rescheduledPlanId };
   }
@@ -1460,14 +1498,17 @@ export class VisitService {
     if (dto.contactName !== undefined) data.contactName = dto.contactName;
     if (dto.contactPosition !== undefined) data.contactPosition = dto.contactPosition;
     if (dto.contactPhone !== undefined) data.contactPhone = dto.contactPhone;
-    return this.prisma.visitCheckin.update({ where: { id: checkinId }, data });
+    const row = await this.prisma.visitCheckin.update({ where: { id: checkinId }, data });
+    // Who was met: the field names only - the contact's phone is never copied into the log.
+    void this.auditPlan(user.id, 'update', checkin.visitPlanId, { changes: Object.keys(data).map((k) => k), note: 'visit contact updated' });
+    return row;
   }
 
   // ---- Follow-up tasks ----
   async createFollowUp(user: RequestUser, planId: string, dto: import('./dto/visit.dto').FollowUpDto) {
     const plan = await this.getPlan(user, planId);
     const emp = await this.prisma.employee.findUnique({ where: { userId: user.id } });
-    return this.prisma.followUpTask.create({
+    const task = await this.prisma.followUpTask.create({
       data: {
         agencyId: plan.agencyId,
         visitPlanId: plan.id,
@@ -1478,6 +1519,8 @@ export class VisitService {
         dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
       },
     });
+    void this.auditPlan(user.id, 'update', plan.id, { note: `follow-up added: ${dto.title ?? ''}`.trim(), followUpId: task?.id });
+    return task;
   }
 
   async listFollowUps(planId: string) {
@@ -1492,10 +1535,14 @@ export class VisitService {
     const t = await this.prisma.followUpTask.findUnique({ where: { id: taskId } });
     if (!t) throw new NotFoundException('Follow-up task not found');
     const done = t.status !== 'done';
-    return this.prisma.followUpTask.update({
+    const row = await this.prisma.followUpTask.update({
       where: { id: taskId },
       data: { status: done ? 'done' : 'open', doneAt: done ? new Date() : null },
     });
+    if (t.visitPlanId) {
+      void this.auditPlan(user.id, 'update', t.visitPlanId, { note: `follow-up ${done ? 'done' : 'reopened'}: ${t.title ?? ''}`.trim(), followUpId: taskId });
+    }
+    return row;
   }
 
   // ---- Photo ----
@@ -1514,7 +1561,7 @@ export class VisitService {
     // อัปโหลดขึ้น GCS (หรือ local ตอน dev) แล้วเก็บ url
     const url = await this.storage.save(file);
 
-    return this.prisma.visitPhoto.create({
+    const photo = await this.prisma.visitPhoto.create({
       data: {
         checkinId,
         url,
@@ -1523,6 +1570,8 @@ export class VisitService {
         longitude: coords.longitude,
       },
     });
+    void this.auditPlan(user.id, 'update', checkin.visitPlanId, { note: `${phase} photo added`, photoId: photo?.id });
+    return photo;
   }
 
   // ---- Report ----
@@ -1602,6 +1651,11 @@ export class VisitService {
         });
       }
     }
+    // History: which report fields were filled in - their text is the report itself and stays there.
+    void this.auditPlan(user.id, 'update', plan.id, {
+      changes: ['report', ...Object.keys(data).filter((k) => (data as Record<string, unknown>)[k] !== undefined && (data as Record<string, unknown>)[k] !== null && (data as Record<string, unknown>)[k] !== '')],
+      note: 'report saved', ...(dto.attendees !== undefined ? { attendees: Array.isArray(dto.attendees) ? dto.attendees.length : 0 } : {}),
+    });
     // The Report step is the other one that can be last — a plan checked out and given a Next
     // Action is finished the moment its summary and result are saved.
     await settleTerminalStatus(this.prisma, plan.id, this.logger);

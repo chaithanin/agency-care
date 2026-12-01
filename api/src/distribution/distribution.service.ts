@@ -1,5 +1,6 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../storage/storage.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { InventoryActor, inventoryCan } from '../inventory/inventory.permissions';
@@ -21,6 +22,8 @@ export class DistributionService {
     private storage: StorageService,
     private inventory: InventoryService,
     private outbox: OutboxService,
+    // History drawer (owner, 2026-12-01). Optional so the specs that build this with fakes keep working.
+    @Optional() private audit?: AuditService,
   ) {}
 
   async actorOf(user: { id: string; role?: string; employeeId?: string }): Promise<InventoryActor> {
@@ -126,6 +129,12 @@ export class DistributionService {
       title: `Brochures distributed: ${itemRow?.name ?? 'item'}`,
       body: `${qty} ${itemRow?.unit ?? ''} to ${agencyRow?.name ?? 'an agency'}${dto.project?.trim() ? ` (${dto.project.trim()})` : ''}.`,
     }).catch(() => 0);
+    // History: against the item, like every other stock move (inventory.service.ts). Names and
+    // counts only - the evidence files stay private and are not named by path.
+    void this.audit?.log(actor.userId, 'update', 'posm_item', dto.itemId, {
+      name: itemRow?.name ?? null, note: `distributed ${qty} ${itemRow?.unit ?? ''} to ${agencyRow?.name ?? 'an agency'}`.replace(/\s+/g, ' ').trim(),
+      agencyId: dto.agencyId, distributionId: created.id, evidenceFiles: saved.length,
+    })?.catch(() => {});
     return created;
   }
 

@@ -1,5 +1,6 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { stripSystemFields } from '../common/sanitize';
 import { bangkokToday, businessInstants, dayRangeFilter } from '../common/day-range';
 
@@ -11,7 +12,28 @@ const STEP_ORDER = [
 
 @Injectable()
 export class AcquisitionService {
-  constructor(private prisma: PrismaService) {}
+  // AuditService is optional so the specs that build this with a fake database keep working.
+  constructor(private prisma: PrismaService, @Optional() private audit?: AuditService) {}
+
+  /**
+   * One History row per staff step on a recruiting lead (owner, 2026-12-01: "whom edit information
+   * or add new information"). The lead's own name is the subject; a step that moves the pipeline
+   * says from which stage to which. Never the lead's phone, email or social links. Fire-and-forget.
+   */
+  private audited(
+    actorId: string | undefined, action: 'create' | 'update' | 'assign',
+    lead: { id: string; agencyName?: string | null; status?: string | null } | null | undefined,
+    meta: Record<string, unknown>, nextStatus?: string | null,
+  ) {
+    if (!actorId || !lead?.id) return;
+    const moved = nextStatus && nextStatus !== lead.status
+      ? { changes: ['status'], before: { status: lead.status ?? null }, after: { status: nextStatus } }
+      : {};
+    void this.audit?.log(actorId, action, 'agency_lead', lead.id, { name: lead.agencyName ?? null, ...moved, ...meta })?.catch(() => {});
+  }
+
+  /** Lead fields that are contact details: a History entry names them as changed, never copies them. */
+  private static readonly CONTACT_FIELDS = ['phone', 'email', 'facebook', 'website', 'contactPerson'];
 
   async list(query: { status?: string; assignedTo?: string; search?: string; from?: string; to?: string }) {
     const where: any = {};
@@ -38,7 +60,7 @@ export class AcquisitionService {
   }
 
   async create(userId: string, dto: any) {
-    return this.prisma.agencyLead.create({
+    const created = await this.prisma.agencyLead.create({
       data: {
         agencyName: dto.agencyName,
         contactPerson: dto.contactPerson,
@@ -55,6 +77,8 @@ export class AcquisitionService {
         status: dto.assignedToId ? 'assigned' : 'new_lead',
       },
     });
+    this.audited(userId, 'create', created, { after: { name: created?.agencyName ?? dto.agencyName ?? null, source: created?.source ?? null, status: created?.status ?? null } });
+    return created;
   }
 
   async findOne(id: string) {
@@ -73,16 +97,29 @@ export class AcquisitionService {
     return lead;
   }
 
-  async update(id: string, dto: any) {
-    await this.findOne(id);
+  async update(id: string, dto: any, actorId?: string) {
+    const lead = await this.findOne(id);
     // Mass-assignment guard: strip system-managed + ownership fields a client must not set.
     const data = stripSystemFields(dto, ['recordedById', 'assignedAt', 'assignedToId']);
-    return this.prisma.agencyLead.update({ where: { id }, data });
+    const updated = await this.prisma.agencyLead.update({ where: { id }, data });
+    const was = lead as unknown as Record<string, unknown>;
+    const changed = Object.keys(data ?? {}).filter((k) => {
+      const v = (data as Record<string, unknown>)[k];
+      if (v === undefined || (v !== null && typeof v === 'object' && !(v instanceof Date))) return false;
+      return String(was[k] ?? '') !== String(v ?? '');
+    });
+    const shown = changed.filter((k) => !AcquisitionService.CONTACT_FIELDS.includes(k));
+    this.audited(actorId, 'update', lead, {
+      changes: changed,
+      before: Object.fromEntries(shown.map((k) => [k, was[k] ?? null])),
+      after: Object.fromEntries(shown.map((k) => [k, (data as Record<string, unknown>)[k] ?? null])),
+    }, (data as Record<string, unknown>)?.status as string | undefined);
+    return updated;
   }
 
-  async assign(id: string, employeeId: string) {
-    await this.findOne(id);
-    return this.prisma.agencyLead.update({
+  async assign(id: string, employeeId: string, actorId?: string) {
+    const lead = await this.findOne(id);
+    const written = await this.prisma.agencyLead.update({
       where: { id },
       data: {
         assignedToId: employeeId || null,
@@ -90,12 +127,16 @@ export class AcquisitionService {
         status: employeeId ? 'assigned' : 'new_lead',
       },
     });
+    this.audited(actorId, employeeId ? 'assign' : 'update', lead, {
+      changes: ['assignedToId'], before: { assignedToId: lead.assignedToId ?? null }, after: { assignedToId: employeeId || null },
+    });
+    return written;
   }
 
-  async saveQualification(id: string, dto: any) {
-    await this.findOne(id);
+  async saveQualification(id: string, dto: any, actorId?: string) {
+    const lead = await this.findOne(id);
     const nextStatus = dto.result === 'qualified' ? 'qualification' : (dto.result === 'not_qualified' ? 'not_qualified' : 'qualification');
-    return this.prisma.agencyLead.update({
+    const written = await this.prisma.agencyLead.update({
       where: { id },
       data: {
         qualResult: dto.result,
@@ -110,10 +151,12 @@ export class AcquisitionService {
         status: nextStatus,
       },
     });
+    this.audited(actorId, 'update', lead, { note: `qualification saved: ${dto.result ?? 'no result'}` }, nextStatus);
+    return written;
   }
 
-  async addContact(id: string, dto: any) {
-    await this.findOne(id);
+  async addContact(id: string, dto: any, actorId?: string) {
+    const lead = await this.findOne(id);
     const [contact] = await this.prisma.$transaction([
       this.prisma.leadContact.create({
         data: {
@@ -131,11 +174,12 @@ export class AcquisitionService {
         },
       }),
     ]);
+    this.audited(actorId, 'update', lead, { note: `contact logged: ${dto.result ?? ''}`.trim() }, dto.result === 'not_interested' ? 'not_qualified' : 'contacted');
     return contact;
   }
 
-  async addAppointment(id: string, dto: any) {
-    await this.findOne(id);
+  async addAppointment(id: string, dto: any, actorId?: string) {
+    const lead = await this.findOne(id);
     const [appt] = await this.prisma.$transaction([
       this.prisma.leadAppointmentEntry.create({
         data: {
@@ -149,11 +193,12 @@ export class AcquisitionService {
       }),
       this.prisma.agencyLead.update({ where: { id }, data: { status: 'appointment' } }),
     ]);
+    this.audited(actorId, 'update', lead, { note: `appointment added: ${dto.type ?? ''} ${String(dto.apptDate ?? '').slice(0, 10)}`.trim() }, 'appointment');
     return appt;
   }
 
-  async addSiteVisit(id: string, dto: any) {
-    await this.findOne(id);
+  async addSiteVisit(id: string, dto: any, actorId?: string) {
+    const lead = await this.findOne(id);
     const [visit] = await this.prisma.$transaction([
       this.prisma.leadSiteVisit.create({
         data: {
@@ -167,15 +212,16 @@ export class AcquisitionService {
       }),
       this.prisma.agencyLead.update({ where: { id }, data: { status: 'site_visit' } }),
     ]);
+    this.audited(actorId, 'update', lead, { note: 'site visit recorded' }, 'site_visit');
     return visit;
   }
 
-  async saveEvaluation(id: string, dto: any) {
-    await this.findOne(id);
+  async saveEvaluation(id: string, dto: any, actorId?: string) {
+    const lead = await this.findOne(id);
     const scores = [dto.relationship, dto.businessPotential, dto.marketing,
       dto.location, dto.salesTeam, dto.financial, dto.competition].map(Number);
     const total = scores.reduce((a, b) => a + (b || 0), 0);
-    return this.prisma.agencyLead.update({
+    const written = await this.prisma.agencyLead.update({
       where: { id },
       data: {
         evalRelationship: scores[0],
@@ -191,12 +237,14 @@ export class AcquisitionService {
         status: 'evaluation',
       },
     });
+    this.audited(actorId, 'update', lead, { note: `evaluation saved: total ${total}` }, 'evaluation');
+    return written;
   }
 
   async saveApproval(id: string, userId: string, dto: any) {
-    await this.findOne(id);
+    const lead = await this.findOne(id);
     const nextStatus = dto.decision === 'approved' ? 'agreement' : 'rejected';
-    return this.prisma.agencyLead.update({
+    const written = await this.prisma.agencyLead.update({
       where: { id },
       data: {
         approvalDecision: dto.decision,
@@ -207,11 +255,15 @@ export class AcquisitionService {
         status: nextStatus,
       },
     });
+    this.audited(userId, 'update', lead, {
+      note: `decision: ${dto.decision ?? 'none'}`, ...(dto.rejectReason ? { reason: String(dto.rejectReason) } : {}),
+    }, nextStatus);
+    return written;
   }
 
-  async saveAgreement(id: string, dto: any) {
-    await this.findOne(id);
-    return this.prisma.agencyLead.update({
+  async saveAgreement(id: string, dto: any, actorId?: string) {
+    const lead = await this.findOne(id);
+    const written = await this.prisma.agencyLead.update({
       where: { id },
       data: {
         agreementNo: dto.agreementNo,
@@ -222,12 +274,15 @@ export class AcquisitionService {
         status: 'onboarding',
       },
     });
+    this.audited(actorId, 'update', lead, { note: `agreement saved${dto.agreementNo ? ` (${dto.agreementNo})` : ''}${dto.signed ? ', signed' : ''}` }, 'onboarding');
+    return written;
   }
 
-  async saveOnboarding(id: string, dto: any) {
-    await this.findOne(id);
+  async saveOnboarding(id: string, dto: any, actorId?: string) {
+    const lead = await this.findOne(id);
     const allDone = Object.values(dto.checklist ?? {}).every(Boolean);
-    return this.prisma.agencyLead.update({
+    const ticked = Object.values(dto.checklist ?? {}).filter(Boolean).length;
+    const written = await this.prisma.agencyLead.update({
       where: { id },
       data: {
         onboardingChecklist: dto.checklist,
@@ -235,11 +290,13 @@ export class AcquisitionService {
         status: allDone ? 'training' : 'onboarding',
       },
     });
+    this.audited(actorId, 'update', lead, { note: `onboarding checklist ${ticked} of ${Object.keys(dto.checklist ?? {}).length} done` }, allDone ? 'training' : 'onboarding');
+    return written;
   }
 
-  async saveTraining(id: string, dto: any) {
-    await this.findOne(id);
-    return this.prisma.agencyLead.update({
+  async saveTraining(id: string, dto: any, actorId?: string) {
+    const lead = await this.findOne(id);
+    const written = await this.prisma.agencyLead.update({
       where: { id },
       data: {
         trainingDate: dto.date ? new Date(dto.date) : undefined,
@@ -250,11 +307,13 @@ export class AcquisitionService {
         status: 'marketing_support',
       },
     });
+    this.audited(actorId, 'update', lead, { note: `training saved${dto.certified ? ', certified' : ''}` }, 'marketing_support');
+    return written;
   }
 
-  async addMarketingItem(id: string, dto: any) {
-    await this.findOne(id);
-    return this.prisma.leadMarketingItem.create({
+  async addMarketingItem(id: string, dto: any, actorId?: string) {
+    const lead = await this.findOne(id);
+    const written = await this.prisma.leadMarketingItem.create({
       data: {
         leadId: id,
         type: dto.type,
@@ -263,11 +322,13 @@ export class AcquisitionService {
         deliveredAt: dto.deliveredAt ? new Date(dto.deliveredAt) : undefined,
       },
     });
+    this.audited(actorId, 'update', lead, { note: `marketing support added: ${dto.type ?? ''}`.trim() });
+    return written;
   }
 
-  async recordFirstSale(id: string, dto: any) {
-    await this.findOne(id);
-    return this.prisma.agencyLead.update({
+  async recordFirstSale(id: string, dto: any, actorId?: string) {
+    const lead = await this.findOne(id);
+    const written = await this.prisma.agencyLead.update({
       where: { id },
       data: {
         firstSaleDate: dto.date ? new Date(dto.date) : new Date(),
@@ -277,6 +338,8 @@ export class AcquisitionService {
         status: 'active_agency',
       },
     });
+    this.audited(actorId, 'update', lead, { note: `first sale recorded${dto.project ? `: ${dto.project}` : ''}` }, 'active_agency');
+    return written;
   }
 
   async dashboard() {
@@ -313,11 +376,11 @@ export class AcquisitionService {
     });
   }
 
-  async updateLeadStatus(id: string, newStatus: string) {
+  async updateLeadStatus(id: string, newStatus: string, actorId?: string) {
     const lead = await this.prisma.agencyLead.findUnique({ where: { id } });
     if (!lead) throw new Error('Lead not found');
 
-    return this.prisma.agencyLead.update({
+    const written = await this.prisma.agencyLead.update({
       where: { id },
       data: { status: newStatus },
       include: {
@@ -329,5 +392,7 @@ export class AcquisitionService {
         marketingItems: true,
       },
     });
+    this.audited(actorId, 'update', lead, {}, newStatus);
+    return written;
   }
 }

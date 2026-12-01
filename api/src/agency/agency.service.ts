@@ -14,6 +14,8 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
+import { AuditService } from '../audit/audit.service';
+import { changedFields } from '../audit/audit-changes';
 import { VENIO_TIMELINE_BASIS, leadIsFromVenio, leadPhotoEvents, officeVisitPhotos, venioDealEvent } from './timeline-extra.rules';
 import { agencyNamesEverUsed } from './agency-names.rules';
 import {
@@ -117,9 +119,28 @@ export class AgencyService {
     // Puts a new agency on the Onboarding page. Optional so the many specs that build this
     // service with a handful of fakes keep working; every use is guarded.
     @Optional() private onboardingAuto?: AgencyOnboardingService,
+    // History drawer (owner, 2026-12-01). Optional for the same reason; fire-and-forget.
+    @Optional() private audit?: AuditService,
   ) {}
 
   private readonly logger = new Logger(AgencyService.name);
+
+  /**
+   * One History row for a staff action on an agency or its sub-records (owner, 2026-12-01: "whom
+   * edit information or add new information"). Never awaited, never thrown: the agency write has
+   * already happened and must not fail because the audit log did. No phone, email, LINE id or
+   * file path goes in `meta` - names, counts and changed field names only.
+   *
+   * Office staff, commissions and files are rows OF the agency, so they are written against the
+   * agency's id: the History on an agency's own page then shows them without a new record type.
+   */
+  private audited(
+    userId: string | undefined, action: 'create' | 'update' | 'delete', agencyId: string | undefined,
+    meta: Record<string, unknown>,
+  ) {
+    if (!userId) return;
+    void this.audit?.log(userId, action, 'agency', agencyId, meta)?.catch(() => {});
+  }
 
   /**
    * Tells CTN Booking an agency changed.
@@ -375,7 +396,7 @@ export class AgencyService {
   }
 
   /** ลบ agency — เฉพาะที่ไม่มีข้อมูลผูกอยู่ (กันลบของจริงพลาด) */
-  async remove(id: string) {
+  async remove(id: string, actorId?: string) {
     const ag = await this.prisma.agency.findUnique({ where: { id }, select: { id: true, name: true } });
     if (!ag) throw new NotFoundException('Agency not found');
     const [assigns, bookings, leads] = await Promise.all([
@@ -391,6 +412,7 @@ export class AgencyService {
       throw new BadRequestException(`Cannot delete "${ag.name}" — it still has ${blockers.join(', ')}. Reassign or remove those first.`);
     }
     await this.prisma.agency.delete({ where: { id } });
+    this.audited(actorId, 'delete', id, { name: ag.name });
     return { ok: true, deleted: ag.name };
   }
 
@@ -432,10 +454,10 @@ export class AgencyService {
     });
   }
 
-  async addStaff(agencyId: string, dto: any) {
+  async addStaff(agencyId: string, dto: any, actorId?: string) {
     const agency = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true } });
     if (!agency) throw new NotFoundException('Agency not found');
-    return this.prisma.agencyStaff.create({
+    const staff = await this.prisma.agencyStaff.create({
       data: {
         agencyId,
         name: String(dto.name ?? '').trim(),
@@ -444,9 +466,14 @@ export class AgencyService {
         soldForUs: !!dto.soldForUs, note: dto.note ?? null,
       },
     });
+    this.audited(actorId, 'update', agencyId, { note: `added office staff ${staff.name}`, staffId: staff.id });
+    return staff;
   }
 
-  async updateStaff(staffId: string, dto: any) {
+  /** Fields of an office-staff row that a History entry may name. Phone, email and LINE id never. */
+  private static readonly STAFF_AUDIT_FIELDS = ['name', 'position', 'soldForUs', 'isActive'] as const;
+
+  async updateStaff(staffId: string, dto: any, actorId?: string) {
     const data: any = {};
     for (const k of ['name', 'position', 'phone', 'email', 'lineId', 'photoUrl', 'soldForUs', 'note'] as const) {
       if (dto[k] !== undefined) data[k] = dto[k];
@@ -456,11 +483,24 @@ export class AgencyService {
       data.isActive = !!dto.isActive;
       data.leftAt = dto.isActive ? null : new Date();
     }
-    return this.prisma.agencyStaff.update({ where: { id: staffId }, data });
+    const before = actorId ? await this.prisma.agencyStaff.findUnique({ where: { id: staffId } }).catch(() => null) : null;
+    const updated = await this.prisma.agencyStaff.update({ where: { id: staffId }, data });
+    if (actorId) {
+      const d = changedFields(before as Record<string, unknown> | null, data, AgencyService.STAFF_AUDIT_FIELDS);
+      // Contact details are named as changed, never copied (they are an agency person's phone and email).
+      const contact = ['phone', 'email', 'lineId', 'photoUrl', 'note'].filter((k) => data[k] !== undefined
+        && String((before as Record<string, unknown> | null)?.[k] ?? '') !== String(data[k] ?? ''));
+      this.audited(actorId, 'update', updated.agencyId, {
+        note: `edited office staff ${updated.name}`, staffId,
+        changes: [...d.changes, ...contact], before: d.before, after: d.after,
+      });
+    }
+    return updated;
   }
 
-  async removeStaff(staffId: string) {
-    await this.prisma.agencyStaff.delete({ where: { id: staffId } });
+  async removeStaff(staffId: string, actorId?: string) {
+    const gone = await this.prisma.agencyStaff.delete({ where: { id: staffId } });
+    this.audited(actorId, 'update', gone?.agencyId, { note: `removed office staff ${gone?.name ?? ''}`.trim(), staffId });
     return { ok: true };
   }
 
@@ -479,8 +519,10 @@ export class AgencyService {
   }
 
   // ── Focus list ── agency เป้าหมายที่ manager เลือก + เกรด A ที่ยังไม่ได้เลือก
-  async setFocus(id: string, isFocus: boolean) {
-    return this.prisma.agency.update({ where: { id }, data: { isFocus: !!isFocus } });
+  async setFocus(id: string, isFocus: boolean, actorId?: string) {
+    const row = await this.prisma.agency.update({ where: { id }, data: { isFocus: !!isFocus } });
+    this.audited(actorId, 'update', id, { name: row?.name, changes: ['isFocus'], after: { isFocus: !!isFocus } });
+    return row;
   }
 
   async focusList() {
@@ -642,7 +684,14 @@ export class AgencyService {
   }
 
   // Name-based Venio master import — จับคู่ด้วยชื่อ, เติมเฉพาะช่องว่าง (ไม่ทับของเดิม), สร้างใหม่ถ้าไม่มี
-  async importMaster(rows: any[]): Promise<{ created: number; updated: number; skipped: number; errors: string[] }> {
+  async importMaster(rows: any[], actorId?: string): Promise<{ created: number; updated: number; skipped: number; errors: string[] }> {
+    const res = await this.importMasterRows(rows);
+    // One row for the whole import - the counts, never the rows themselves.
+    this.audited(actorId, 'update', undefined, { via: 'venio_master_import', rows: rows.length, created: res.created, updated: res.updated, skipped: res.skipped, errors: res.errors.length });
+    return res;
+  }
+
+  private async importMasterRows(rows: any[]): Promise<{ created: number; updated: number; skipped: number; errors: string[] }> {
     let created = 0, updated = 0, skipped = 0;
     const errors: string[] = [];
     // text fields ที่เติมได้ (เฉพาะตอนของเดิมว่าง)
@@ -703,11 +752,13 @@ export class AgencyService {
     return { created, updated, skipped, errors };
   }
 
-  async setOriginalMessageFile(id: string, file: { path: string; name: string }) {
+  async setOriginalMessageFile(id: string, file: { path: string; name: string }, actorId?: string) {
     await this.prisma.agency.update({
       where: { id },
       data: { originalMessageFile: file.path, originalMessageFileName: file.name },
     });
+    // The file's NAME, never its private storage path.
+    this.audited(actorId, 'update', id, { changes: ['originalMessageFile'], note: `uploaded original message ${file.name}` });
     return { originalMessageFile: file.path, originalMessageFileName: file.name };
   }
 
@@ -717,18 +768,22 @@ export class AgencyService {
     return ag?.originalMessageFile ?? null;
   }
 
-  async addAgreementFile(id: string, file: { name: string; path: string; type: string; size: number }) {
+  async addAgreementFile(id: string, file: { name: string; path: string; type: string; size: number }, actorId?: string) {
     const ag = await this.prisma.agency.findUnique({ where: { id }, select: { agreementFiles: true } });
     const files = Array.isArray(ag?.agreementFiles) ? (ag!.agreementFiles as any[]) : [];
     files.push({ ...file, uploadedAt: new Date().toISOString() });
     await this.prisma.agency.update({ where: { id }, data: { agreementFiles: files as Prisma.InputJsonValue } });
+    this.audited(actorId, 'update', id, { changes: ['agreementFiles'], note: `uploaded agreement ${file.name}` });
     return { agreementFiles: files };
   }
 
-  async removeAgreementFile(id: string, path: string) {
+  async removeAgreementFile(id: string, path: string, actorId?: string) {
     const ag = await this.prisma.agency.findUnique({ where: { id }, select: { agreementFiles: true } });
-    const files = (Array.isArray(ag?.agreementFiles) ? (ag!.agreementFiles as any[]) : []).filter((f) => f.path !== path);
+    const all = Array.isArray(ag?.agreementFiles) ? (ag!.agreementFiles as any[]) : [];
+    const files = all.filter((f) => f.path !== path);
     await this.prisma.agency.update({ where: { id }, data: { agreementFiles: files as Prisma.InputJsonValue } });
+    const removed = all.find((f) => f.path === path);
+    this.audited(actorId, 'update', id, { changes: ['agreementFiles'], note: `removed agreement ${removed?.name ?? 'file'}` });
     return { agreementFiles: files };
   }
 
@@ -1524,7 +1579,13 @@ export class AgencyService {
   }
 
   // ── Bulk Import (Venio CRM / Excel) ──────────────────────────────────────
-  async bulkImport(rows: any[]): Promise<{ created: number; updated: number; skipped: number; errors: string[] }> {
+  async bulkImport(rows: any[], actorId?: string): Promise<{ created: number; updated: number; skipped: number; errors: string[] }> {
+    const res = await this.bulkImportRows(rows);
+    this.audited(actorId, 'update', undefined, { via: 'bulk_import', rows: rows.length, created: res.created, updated: res.updated, skipped: res.skipped, errors: res.errors.length });
+    return res;
+  }
+
+  private async bulkImportRows(rows: any[]): Promise<{ created: number; updated: number; skipped: number; errors: string[] }> {
     let created = 0, updated = 0, skipped = 0;
     const errors: string[] = [];
 
@@ -1635,7 +1696,13 @@ export class AgencyService {
     return { latitude: hit.lat, longitude: hit.lng };
   }
 
-  async geocodeMissing(limit = 50) {
+  async geocodeMissing(limit = 50, actorId?: string) {
+    const res = await this.geocodeMissingRows(limit);
+    this.audited(actorId, 'update', undefined, { via: 'auto_geocode', changes: ['latitude', 'longitude'], processed: res.processed, found: res.found, failed: res.failed });
+    return res;
+  }
+
+  private async geocodeMissingRows(limit: number) {
     const key = this.config.get<string>('GOOGLE_MAPS_API_KEY');
     if (!key) {
       throw new BadRequestException('GOOGLE_MAPS_API_KEY is not set in .env');
@@ -1806,7 +1873,7 @@ export class AgencyService {
     data: { type: string; amount: number; periodDate: string; description?: string },
     userId: string,
   ) {
-    return this.prisma.agencyCommission.create({
+    const row = await this.prisma.agencyCommission.create({
       data: {
         agencyId,
         type: data.type,
@@ -1816,25 +1883,37 @@ export class AgencyService {
         recordedById: userId,
       },
     });
+    this.audited(userId, 'update', agencyId, {
+      note: `recorded ${data.type} ${data.amount} for ${String(data.periodDate).slice(0, 10)}`, commissionId: row?.id,
+    });
+    return row;
   }
 
-  async deleteCommission(agencyId: string, commissionId: string) {
-    return this.prisma.agencyCommission.delete({
+  async deleteCommission(agencyId: string, commissionId: string, actorId?: string) {
+    const row = await this.prisma.agencyCommission.delete({
       where: { id: commissionId, agencyId },
     });
+    this.audited(actorId, 'update', agencyId, {
+      note: `deleted ${row?.type ?? 'commission'} ${row?.amount ?? ''}`.trim(), commissionId,
+    });
+    return row;
   }
 
   // ── Stop/Resume Automation ────────────────────────────────────────────────
-  async toggleAutomation(id: string) {
+  async toggleAutomation(id: string, actorId?: string) {
     const agency = await this.prisma.agency.findUnique({ where: { id }, select: { automationPaused: true, name: true } });
     if (!agency) throw new NotFoundException('Agency not found');
     const next = !agency.automationPaused;
     await this.prisma.agency.update({ where: { id }, data: { automationPaused: next } });
+    this.audited(actorId, 'update', id, {
+      name: agency.name, changes: ['automationPaused'],
+      before: { automationPaused: agency.automationPaused }, after: { automationPaused: next },
+    });
     return { id, automationPaused: next, message: next ? `Automation paused for ${agency.name}` : `Automation enabled for ${agency.name}` };
   }
 
   // สร้างโค้ดผูก LINE (agency ส่งโค้ดให้ bot → webhook ผูก lineUserId)
-  async generateLineBindCode(id: string) {
+  async generateLineBindCode(id: string, actorId?: string) {
     const agency = await this.prisma.agency.findUnique({ where: { id }, select: { id: true, name: true, lineUserId: true } });
     if (!agency) throw new NotFoundException('Agency not found');
     // โค้ด AG-XXXXXX (ตัดตัวที่สับสน 0/O/1/I ออก)
@@ -1842,6 +1921,8 @@ export class AgencyService {
     let code = 'AG-';
     for (let i = 0; i < 6; i++) code += alphabet[Math.floor(Math.random() * alphabet.length)];
     await this.prisma.agency.update({ where: { id }, data: { lineBindCode: code } });
+    // That a code was issued, never the code itself (it binds a LINE account to the agency).
+    this.audited(actorId, 'update', id, { name: agency.name, changes: ['lineBindCode'], note: 'issued a LINE link code' });
     const botId = process.env.LINE_BOT_BASIC_ID ?? '';
     return {
       code,
@@ -1850,9 +1931,10 @@ export class AgencyService {
     };
   }
 
-  async unlinkLine(id: string) {
+  async unlinkLine(id: string, actorId?: string) {
     const before = await this.prisma.agency.findUnique({ where: { id }, select: { lineUserId: true } });
     await this.prisma.agency.update({ where: { id }, data: { lineUserId: null, lineBindCode: null } });
+    this.audited(actorId, 'update', id, { changes: ['lineUserId'], note: 'unlinked LINE' });
     await this.richMenu.refreshFor(before?.lineUserId); // back to the default menu
     return { id, unlinked: true };
   }

@@ -61,14 +61,14 @@ export class PosmController {
 
   @Roles('admin', 'closer')
   @Post('items')
-  createItem(@Body() dto: CreatePosmItemDto) {
-    return this.service.createItem(dto);
+  createItem(@Body() dto: CreatePosmItemDto, @CurrentUser() user?: RequestUser) {
+    return this.service.createItem(dto, user?.id);
   }
 
   @Roles('admin', 'closer')
   @Patch('items/:id')
-  updateItem(@Param('id') id: string, @Body() dto: UpdatePosmItemDto) {
-    return this.service.updateItem(id, dto);
+  updateItem(@Param('id') id: string, @Body() dto: UpdatePosmItemDto, @CurrentUser() user?: RequestUser) {
+    return this.service.updateItem(id, dto, user?.id);
   }
 
   // แจกสื่อในงานเยี่ยม

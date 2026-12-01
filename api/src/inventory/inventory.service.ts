@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -28,9 +29,28 @@ export interface PostMove {
   refId?: string;
 }
 
+/** The audit entity for a stock location (a move is recorded against its item, `posm_item`). */
+export const STOCK_LOCATION_ENTITY = 'stock_location';
+
 @Injectable()
 export class InventoryService {
-  constructor(private prisma: PrismaService, private outbox: OutboxService) {}
+  constructor(
+    private prisma: PrismaService,
+    private outbox: OutboxService,
+    // History drawer (owner, 2026-12-01). Optional so the specs that build this with fakes keep working.
+    @Optional() private audit?: AuditService,
+  ) {}
+
+  /**
+   * One History row per staff action on the stock pages: a location (`stock_location`), or a
+   * manual move / transfer recorded against the ITEM (`posm_item`), so an item's history reads as
+   * one list. Moves made for a material request, a distribution or a POSM handout are recorded by
+   * those modules. Fire-and-forget.
+   */
+  private audited(userId: string | undefined, action: 'create' | 'update', entity: typeof STOCK_LOCATION_ENTITY | 'posm_item', id: string | undefined, meta: Record<string, unknown>) {
+    if (!userId) return;
+    void this.audit?.log(userId, action, entity, id, meta)?.catch(() => {});
+  }
 
   async actorOf(user: { id: string; role?: string; employeeId?: string }): Promise<InventoryActor> {
     const emp = user.employeeId
@@ -53,13 +73,15 @@ export class InventoryService {
     if (!isStockLocationType(dto.type)) {
       throw new BadRequestException(`type must be one of ${STOCK_LOCATION_TYPES.join(', ')}`);
     }
-    return this.prisma.stockLocation.create({
+    const row = await this.prisma.stockLocation.create({
       data: {
         name: dto.name.trim(), type: dto.type as StockLocationType,
         project: dto.project?.trim() || null, note: dto.note?.trim() || null,
         createdById: actor.userId,
       },
     });
+    this.audited(actor.userId, 'create', STOCK_LOCATION_ENTITY, row?.id, { after: { name: dto.name.trim(), type: dto.type } });
+    return row;
   }
 
   async updateLocation(actor: InventoryActor, id: string, dto: { name?: string; type?: string; project?: string; note?: string; isActive?: boolean }) {
@@ -75,7 +97,14 @@ export class InventoryService {
     if (dto.project !== undefined) data.project = dto.project.trim() || null;
     if (dto.note !== undefined) data.note = dto.note.trim() || null;
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
-    return this.prisma.stockLocation.update({ where: { id }, data });
+    const row = await this.prisma.stockLocation.update({ where: { id }, data });
+    const changes = (Object.keys(data) as (keyof typeof loc)[]).filter((k) => String(loc[k] ?? '') !== String((row as typeof loc)?.[k] ?? ''));
+    this.audited(actor.userId, 'update', STOCK_LOCATION_ENTITY, id, {
+      name: loc.name, changes,
+      before: Object.fromEntries(changes.map((k) => [k, loc[k] ?? null])),
+      after: Object.fromEntries(changes.map((k) => [k, (row as typeof loc)?.[k] ?? null])),
+    });
+    return row;
   }
 
   // ── balances / reads ─────────────────────────────────────────
@@ -161,6 +190,9 @@ export class InventoryService {
     if (!opts.skipPermission) assertInventory(actor, 'postTransaction', 'change stock');
     const posted = await this.prisma.$transaction((tx) => this.postWithin(tx, actor, dto));
     await this.notifyIfLow(dto.itemId, posted.delta, posted.id, actor.userId);
+    this.audited(actor.userId, 'update', 'posm_item', dto.itemId, {
+      note: `${dto.type} ${posted.delta > 0 ? '+' : ''}${posted.delta}, balance ${posted.balanceAfter}`, locationId: dto.locationId, stockTransactionId: posted.id,
+    });
     return { id: posted.id, balanceAfter: posted.balanceAfter };
   }
 
@@ -253,7 +285,7 @@ export class InventoryService {
     dto: { itemId: string; sourceLocationId: string; destLocationId: string; qty: number; note?: string },
   ) {
     assertInventory(actor, 'postTransaction', 'transfer stock');
-    return this.prisma.$transaction(async (tx) => {
+    const moved = await this.prisma.$transaction(async (tx) => {
       const srcBalId = await this.lockOrCreateBalance(tx, dto.itemId, dto.sourceLocationId);
       const dstBalId = await this.lockOrCreateBalance(tx, dto.itemId, dto.destLocationId);
       const src = await tx.stockBalance.findUnique({ where: { id: srcBalId }, select: { qty: true } });
@@ -286,6 +318,10 @@ export class InventoryService {
       await this.mirrorPosmStock(tx, dto.itemId);
       return { transferGroupId: group, sourceBalance: outLeg.balanceAfter, destBalance: inLeg.balanceAfter };
     });
+    this.audited(actor.userId, 'update', 'posm_item', dto.itemId, {
+      note: `transferred ${dto.qty}`, fromLocationId: dto.sourceLocationId, toLocationId: dto.destLocationId, transferGroupId: moved.transferGroupId,
+    });
+    return moved;
   }
 
   /**

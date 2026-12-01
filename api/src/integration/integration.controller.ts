@@ -18,6 +18,7 @@ import {
   Controller,
   Get,
   HttpCode,
+  Optional,
   Post,
   Query,
   Req,
@@ -29,6 +30,7 @@ import { IntegrationConfig } from './integration.config';
 import { CtnSsoService, type CtnSsoUser } from './ctn-sso.service';
 import { CtnInboundService } from './ctn-inbound.service';
 import { CtnOutboxService } from './ctn-outbox.service';
+import { AuditService } from '../audit/audit.service';
 import { verifyBody, SIGNATURE_HEADER, TIMESTAMP_HEADER } from './webhook-signature';
 
 interface RawBodyRequest extends Request {
@@ -42,6 +44,8 @@ export class IntegrationController {
     private readonly sso: CtnSsoService,
     private readonly inbound: CtnInboundService,
     private readonly outbox: CtnOutboxService,
+    // History drawer (owner, 2026-12-01): the operator's Retry is a staff action. Optional for tests.
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   /**
@@ -77,8 +81,11 @@ export class IntegrationController {
   @Roles('admin', 'manager', 'super_admin')
   @Post('outbox/retry')
   @HttpCode(200)
-  retry(@Body() body: { ids?: string[] }) {
-    return this.outbox.retry(Array.isArray(body?.ids) ? body.ids : undefined);
+  async retry(@Body() body: { ids?: string[] }, @CurrentUser() user?: { id?: string }) {
+    const res = await this.outbox.retry(Array.isArray(body?.ids) ? body.ids : undefined);
+    // Who re-queued what, as counts - the events themselves carry agency ids and raw errors.
+    if (user?.id) void this.audit?.log(user.id, 'update', 'ctn_outbox', undefined, { via: 'retry', ...res })?.catch(() => {});
+    return res;
   }
 
   /**

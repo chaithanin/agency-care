@@ -24,7 +24,11 @@ export interface PageRule {
   record?: string[];
 }
 
-const AGENCY_FAMILY = ['agency', 'agency_location', 'agency_onboarding', 'agency_matrix', 'agency_transfer', 'agency_promotion'];
+const AGENCY_FAMILY = [
+  'agency', 'agency_location', 'agency_onboarding', 'agency_matrix', 'agency_transfer', 'agency_promotion',
+  // the Agencies hub's other sections: New Acquisition, Scores, Agency Sales (owner, 2026-12-01)
+  'agency_lead', 'agency_score', 'agency_sale_import',
+];
 /** Rows keyed by the agency's own id, so an agency's page can ask for exactly its history. */
 const AGENCY_RECORD = ['agency', 'agency_onboarding', 'agency_matrix'];
 const DEAL_FAMILY = ['deal', 'deal_stage', 'deal_commission', 'deal_promotion_value', 'seller_name_link'];
@@ -58,7 +62,7 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/bookings\/holding(?:\/|$)/, label: 'Holding', entities: HOLDING_FAMILY },
   { re: /^\/bookings\/sold(?:\/|$)/, label: 'Sold', entities: ['deal', 'booking'] },
   { re: /^\/bookings(?:\/|$)/, label: 'Bookings', entities: ['booking', 'unit'] },
-  { re: /^\/booking-events(?:\/|$)/, label: 'Booking events', entities: NONE },
+  { re: /^\/booking-events(?:\/|$)/, label: 'Booking events', entities: ['booking_event'] },
   { re: /^\/holdings(?:\/|$)/, label: 'Holding', entities: HOLDING_FAMILY },
   { re: /^\/payments(?:\/|$)/, label: 'Payments', entities: PAYMENT_FAMILY },
   { re: /^\/payment-plans(?:\/|$)/, label: 'Payment plans', entities: ['payment_plan_master', 'deal_payment_plan'] },
@@ -76,19 +80,25 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/agency-approvals(?:\/|$)/, label: 'Agency approvals', entities: ['agency'] },
   { re: /^\/agency-location-verification(?:\/|$)/, label: 'Location checks', entities: ['agency_location', 'agency'] },
   { re: /^\/agency-matrix(?:\/|$)/, label: 'Agency matrix', entities: ['agency_matrix'] },
-  { re: /^\/agency-care\/promotions\/(?!create(?:\/|$))([^/]+)/, label: 'Agency promotions', entities: ['agency_promotion'], record: ['agency_promotion'] },
-  { re: /^\/agency-care\/promotion/, label: 'Agency promotions', entities: ['agency_promotion'] },
-  { re: /^\/agency-scores(?:\/|$)/, label: 'Agency scores', entities: NONE },
-  { re: /^\/agency-acquisition(?:\/|$)/, label: 'Acquisition', entities: NONE },
+  { re: /^\/agency-care\/promotions\/(?!create(?:\/|$))([^/]+)/, label: 'Agency promotions', entities: ['agency_promotion', 'promotion_template'], record: ['agency_promotion'] },
+  { re: /^\/agency-care\/promotion/, label: 'Agency promotions', entities: ['agency_promotion', 'promotion_template'] },
+  { re: /^\/agency-scores(?:\/|$)/, label: 'Agency scores', entities: ['agency_score'] },
+  { re: /^\/agency-acquisition(?:\/|$)/, label: 'Acquisition', entities: ['agency_lead'] },
   { re: /^\/onboarding(?:\/|$)/, label: 'Onboarding', entities: ['agency_onboarding'] },
-  { re: /^\/assignments(?:\/|$)/, label: 'Assignments', entities: ['agency'] },
-  { re: /^\/(?:assignment-planner|auto-assign|quick-assign)(?:\/|$)/, label: 'Assignments', entities: NONE },
+  { re: /^\/assignments(?:\/|$)/, label: 'Assignments', entities: ['agency', 'assignment_plan'] },
+  { re: /^\/(?:assignment-planner|auto-assign|quick-assign)(?:\/|$)/, label: 'Assignments', entities: ['agency', 'assignment_plan'] },
   { re: /^\/advertising\/([^/]+)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'], record: ['advertising_request'] },
   { re: /^\/advertising(?:\/|$)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'] },
   { re: /^\/material-requests\/([^/]+)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'], record: ['material_request'] },
   { re: /^\/material-requests(?:\/|$)/, label: 'Agency requests', entities: ['advertising_request', 'material_request'] },
   { re: /^\/promotions(?:\/|$)/, label: 'Promotions', entities: ['promotion'] },
-  { re: /^\/promotion-messages(?:\/|$)/, label: 'Promotion messages', entities: NONE },
+  { re: /^\/promotion-messages(?:\/|$)/, label: 'Promotion messages', entities: ['promotion_message'] },
+  // Marketing materials stock and the field-work logs (owner, 2026-12-01). Listed before the
+  // "none" rule below, which still names them - first match wins.
+  { re: /^\/(?:posm|inventory)(?:\/|$)/, label: 'Marketing materials', entities: ['posm_item', 'stock_location'] },
+  { re: /^\/calls(?:\/|$)/, label: 'Calls', entities: ['call_history'] },
+  { re: /^\/venio(?:\/|$)/, label: 'Venio', entities: ['venio_import'] },
+  { re: /^\/ctn-delivery(?:\/|$)/, label: 'CTN delivery', entities: ['ctn_outbox'] },
 
   // ── Visits, calendar, tasks ──
   { re: /^\/visits\/([^/]+)/, label: 'Visits', entities: ['visit_plan'], record: ['visit_plan'] },
@@ -184,6 +194,25 @@ export function linkOf(entity: string, id: string | null | undefined): string | 
     case 'visit_plan': return `/visits/${e}`;
     case 'ad_draft': return `/marketing/drafts/${e}`;
     case 'agency_promotion': return `/agency-care/promotions/${e}`;
+    // Agency side, field work and marketing (owner, 2026-12-01): the module's list page.
+    case 'agency_lead': return '/agencies?section=acquisition';
+    case 'agency_score': return '/agencies?section=scores';
+    case 'agency_sale_import': return '/agencies?section=sales';
+    case 'agency_transfer': return '/agency-transfers';
+    case 'agency_location': return '/agency-location-verification';
+    case 'assignment_plan': return '/assignments';
+    case 'promotion': return '/promotions';
+    case 'promotion_template': return '/agency-care/promotion-templates';
+    case 'promotion_message': return '/promotion-messages';
+    case 'appointment': return '/appointments';
+    case 'office_visit': return '/office-visits';
+    case 'conversation_log': return '/conversations';
+    case 'posm_item': return '/posm';
+    case 'stock_location': return '/inventory';
+    case 'call_history': return '/calls';
+    case 'booking_event': return '/booking-events';
+    case 'ctn_outbox': return '/ctn-delivery';
+    case 'venio_import': return '/venio?section=deals';
     // List pages with no per-record route: open the module, where the record is one click away.
     case 'company_document': return '/management/documents';
     case 'help_request': return '/help-requests';

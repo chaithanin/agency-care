@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
 import {
@@ -16,7 +17,18 @@ export class MessageService {
     private notif: NotificationService,
     private line: LineService,
     private outbox: OutboxService,
+    // History drawer (owner, 2026-12-01). Optional so a spec can build the service without it.
+    @Optional() private audit?: AuditService,
   ) {}
+
+  /**
+   * One History row per staff action on a promotion message. The title names it; the body is the
+   * message itself and is not copied. A send records the channel and the count, never the
+   * recipients (emails / LINE ids). Fire-and-forget.
+   */
+  private audited(actor: MsgActor, action: 'create' | 'update', id: string, meta: Record<string, unknown>) {
+    void this.audit?.log(actor.userId, action, 'promotion_message', id, meta)?.catch(() => {});
+  }
 
   async actorOf(user: { id: string; role?: string; employeeId?: string }): Promise<MsgActor> {
     const emp = user.employeeId
@@ -47,19 +59,30 @@ export class MessageService {
     if (!dto.body?.trim()) throw new BadRequestException('Message body is required');
     const promo = await this.prisma.promotion.findUnique({ where: { id: promotionId }, select: { id: true } });
     if (!promo) throw new NotFoundException('Promotion not found');
-    return this.prisma.promotionMessage.create({
+    const created = await this.prisma.promotionMessage.create({
       data: { promotionId, scope, title: dto.title?.trim() || null, body: dto.body.trim(), createdById: actor.userId },
     });
+    this.audited(actor, 'create', created.id, { after: { title: created.title ?? 'Message', scope, promotionId } });
+    return created;
   }
 
   async update(actor: MsgActor, id: string, dto: { title?: string; body?: string }) {
     const msg = await this.prisma.promotionMessage.findUnique({ where: { id } });
     if (!msg) throw new NotFoundException('Message not found');
     assertWrite(actor, msg.scope as MessageScope);
-    return this.prisma.promotionMessage.update({
+    const updated = await this.prisma.promotionMessage.update({
       where: { id },
       data: { ...(dto.title !== undefined ? { title: dto.title.trim() || null } : {}), ...(dto.body !== undefined ? { body: dto.body.trim() } : {}) },
     });
+    const changes = [
+      ...(dto.title !== undefined && (dto.title.trim() || null) !== msg.title ? ['title'] : []),
+      ...(dto.body !== undefined && dto.body.trim() !== msg.body ? ['body'] : []),
+    ];
+    this.audited(actor, 'update', id, {
+      title: updated.title ?? msg.title ?? 'Message', changes,
+      ...(changes.includes('title') ? { before: { title: msg.title }, after: { title: updated.title } } : {}),
+    });
+    return updated;
   }
 
   /** Preview the exact text that would be sent — no send happens, external only. */
@@ -118,6 +141,7 @@ export class MessageService {
     const send = await this.prisma.promotionMessageSend.create({
       data: { messageId: id, channel: dto.channel, method, target: dto.target ?? null, result, detail, sentById: actor.userId },
     });
+    this.audited(actor, 'update', id, { title: msg.title ?? 'Message', channel: dto.channel, note: `${result}${detail ? `: ${detail}` : ''}` });
 
     // module 8 — tell the promotion's author and the managers; a failed send is not announced.
     // The body carries counts only, never the recipients' emails or LINE ids.

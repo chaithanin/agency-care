@@ -53,8 +53,8 @@ export class AssignmentController {
   }
 
   @Post('capacity/:employeeId')
-  setCapacity(@Param('employeeId') employeeId: string, @Body() body: { capacity: number }) {
-    return this.service.setCapacity(employeeId, Number(body.capacity));
+  setCapacity(@CurrentUser() user: RequestUser, @Param('employeeId') employeeId: string, @Body() body: { capacity: number }) {
+    return this.service.setCapacity(employeeId, Number(body.capacity), user?.id);
   }
 
   @Get('employee/:employeeId')

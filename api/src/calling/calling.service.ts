@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { SureMdmClient } from './suremdm.client';
@@ -24,7 +25,22 @@ export interface CallQuery {
 export class CallingService {
   private readonly logger = new Logger('CallingService');
 
-  constructor(private prisma: PrismaService, private sure: SureMdmClient) {}
+  constructor(
+    private prisma: PrismaService,
+    private sure: SureMdmClient,
+    // History drawer (owner, 2026-12-01). Optional so the specs that build this with fakes keep working.
+    @Optional() private audit?: AuditService,
+  ) {}
+
+  /**
+   * One History row per staff action on the call log. Never a phone number, a recording URL or a
+   * transcript - the direction, the status, the agency and which fields were filled in. The
+   * scheduled SureMDM sync is a system job and writes none; the manual "Sync now" does.
+   */
+  audited(userId: string | undefined, action: 'create' | 'update', id: string | undefined, meta: Record<string, unknown>) {
+    if (!userId) return;
+    void this.audit?.log(userId, action, 'call_history', id, meta)?.catch(() => {});
+  }
 
   private str(v: unknown): string | null { return v == null ? null : String(v).trim() || null; }
 
@@ -162,7 +178,7 @@ export class CallingService {
     // An agency the caller names is kept as given; otherwise the number decides, by the one rule.
     const agencyId = dto.agencyId
       || matchCallToAgency(await loadAgencyPhoneIndex(this.prisma).catch(() => null), { direction, fromNumber, toNumber });
-    return this.prisma.callHistory.create({
+    const row = await this.prisma.callHistory.create({
       data: {
         leadId: dto.leadId || null, agencyId: agencyId || null, employeeId,
         direction,
@@ -176,6 +192,10 @@ export class CallingService {
         createdById: user.id,
       },
     });
+    this.audited(user?.id, 'create', row?.id, {
+      after: { direction, status: dto.status || 'completed', agencyId: agencyId || null, provider: dto.provider || 'manual' },
+    });
+    return row;
   }
 
   /**
@@ -318,8 +338,9 @@ export class CallingService {
   }
 
   /** Attach AI results (transcript/summary/key points/follow-up/action items) to a call. */
-  async saveAi(id: string, dto: any) {
-    return this.prisma.callHistory.update({
+  async saveAi(id: string, dto: any, userId?: string) {
+    const fields = ['transcript', 'summary', 'keyPoints', 'followUp', 'actionItems', 'recordingUrl'].filter((k) => dto?.[k] != null);
+    const row = await this.prisma.callHistory.update({
       where: { id },
       data: {
         transcript: dto.transcript ?? undefined,
@@ -330,5 +351,7 @@ export class CallingService {
         recordingUrl: dto.recordingUrl ?? undefined,
       },
     });
+    this.audited(userId, 'update', id, { changes: fields, note: 'call notes saved' });
+    return row;
   }
 }
