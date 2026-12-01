@@ -44,7 +44,13 @@ describe('a cancelled task is not overdue', () => {
   });
 
   it('the open-task count uses the same list, so the two cannot disagree', () => {
-    expect([...teamMethod.matchAll(/notIn:\s*OPEN_TASK_EXCLUDED/g)]).toHaveLength(2);
+    // Since 2026-12-01 the overdue count is the one definition of overdue (task-overdue.rules.ts:
+    // open AND (carryCount > 0 OR dueDate < today)) - the nightly roll-over moves a late task's due
+    // date onto today, so `dueDate < today` alone found none. Its "open" is the same two statuses.
+    expect([...teamMethod.matchAll(/notIn:\s*OPEN_TASK_EXCLUDED/g)]).toHaveLength(1);
+    expect(teamMethod).toMatch(/where: overdueTaskWhere\(today\)/);
+    const rules = fs.readFileSync(path.join(SRC, 'task', 'task-overdue.rules.ts'), 'utf8');
+    expect(rules).toMatch(/CLOSED_TASK_STATUSES = \['done', 'cancelled'\]/);
   });
 });
 

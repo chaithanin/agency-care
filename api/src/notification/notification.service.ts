@@ -12,7 +12,8 @@ import { CatchCron } from '../common/catch-cron';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { reminders, remindable, unassigned } from './onboarding-reminder.rules';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
-import { businessDayStart } from '../common/day-range';
+import { bangkokToday, businessDayStart } from '../common/day-range';
+import { overdueTaskWhere } from '../task/task-overdue.rules';
 
 @Injectable()
 export class NotificationService {
@@ -362,7 +363,9 @@ export class NotificationService {
     const lines = emps.map(e => `• ${e.name}: ${dMap.get(e.id) ?? 0}/${pMap.get(e.id) ?? 0}`).join('\n');
     const dateLabel = day.toISOString().slice(0, 10);
     let overdueTasks = 0;
-    try { overdueTasks = await this.prisma.task.count({ where: { status: 'overdue' } }); } catch { /* table may not exist yet */ }
+    // the one definition of overdue (task-overdue.rules.ts): `status = 'overdue'` is cleared by the
+    // nightly roll-over, so this read 0 every day (owner, 2026-12-01)
+    try { overdueTasks = await this.prisma.task.count({ where: overdueTaskWhere(dateStr ? day : bangkokToday()) }); } catch { /* table may not exist yet */ }
 
     const text =
       `📊 Daily Summary ${dateLabel}\n` +

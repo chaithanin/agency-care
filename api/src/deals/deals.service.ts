@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { carryAfterRedate } from '../task/task-overdue.rules';
 import { parsePipeline, pipelineWhere } from './pipeline.rules';
 import { photoUrls } from '../home/feed.rules';
 import {
@@ -2403,7 +2404,9 @@ export class DealsService {
     if (existing) {
       await this.prisma.task.update({
         where: { id: existing.id },
-        data: { dueDate: deal.nextFollowUpAt, title, assignedToId: emp.id, assigneeIds: [emp.id] },
+        // a new follow-up date starts the task again: the lateness the nightly roll-over carried
+        // belonged to the old date (task-overdue.rules.ts, owner 2026-12-01)
+        data: { dueDate: deal.nextFollowUpAt, title, assignedToId: emp.id, assigneeIds: [emp.id], ...carryAfterRedate(existing.dueDate, deal.nextFollowUpAt) },
       });
     } else {
       await this.prisma.task.create({

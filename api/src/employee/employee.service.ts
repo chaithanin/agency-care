@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { CreateEmployeeDto, UpdateEmployeeDto } from './dto/employee.dto';
 import { businessInstants, dayRangeFilter } from '../common/day-range';
+import { isTaskOverdue } from '../task/task-overdue.rules';
 
 /**
  * A `position` query turned into a where-clause, or nothing at all.
@@ -137,7 +138,7 @@ export class EmployeeService {
           OR: [{ assignedToId: id }, { assigneeIds: { has: id } }], // งานที่แชร์ก็เป็นงานของเขา
           dueDate: { gte: from, lt: toExcl },
         },
-        select: { id: true, title: true, status: true, priority: true, dueDate: true, tag: true, agency: { select: { id: true, name: true } } },
+        select: { id: true, title: true, status: true, priority: true, dueDate: true, carryCount: true, tag: true, agency: { select: { id: true, name: true } } },
         orderBy: { dueDate: 'desc' }, take: 300,
       }).catch(() => [] as any[]),
       this.prisma.officeVisit.findMany({
@@ -166,7 +167,8 @@ export class EmployeeService {
         checkins: plans.filter((p: any) => p.checkin).length,
         tasksTotal: tasks.length,
         tasksDone: tasks.filter((t: any) => t.status === 'done').length,
-        tasksOverdue: tasks.filter((t: any) => ['pending', 'in_progress', 'overdue'].includes(t.status) && t.dueDate && new Date(t.dueDate) < new Date(`${today}T00:00:00.000Z`)).length,
+        // the one definition of overdue (task-overdue.rules.ts, owner 2026-12-01)
+        tasksOverdue: tasks.filter((t: any) => isTaskOverdue(t, today)).length,
         officeVisits: officeVisits.length,
         // "วันนี้ทำอะไร / เมื่อวานทำอะไร / แผนต่อไป" ตามที่สเปกขอ
         today: plans.filter((p: any) => isDay(p.planDate, today)).length,
