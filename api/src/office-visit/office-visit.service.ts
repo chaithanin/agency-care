@@ -12,6 +12,44 @@ import { normaliseNextPlanStatus } from './next-plan.rules';
 import { ambiguityMessage, dealToSync, syncAuditNote } from './deal-sync.rules';
 import { UnitHoldService } from '../deals/unit-hold.service';
 import { activityScope, closerFor } from './activity-scope';
+import { RequestUser } from '../common/current-user.decorator';
+import { assertCanSeeDeal, assertInternal, seesEveryDeal, visibleDealOr } from '../common/deal-visibility';
+import {
+  OLD_CUSTOMER_PURPOSE_KEYS, PURCHASE_STATUS_LABEL, isOldCustomerVisit, oldCustomerPatch, purchaseStatusOf,
+  purchasedDealWhere, purchasedUnitLabel, reportComplete as reportIsComplete, searchWords,
+} from './old-customer.rules';
+
+/** The deal fields a purchased unit is read from - the picker and the report use the same ones. */
+const PURCHASED_DEAL_SELECT = {
+  id: true, bookingNo: true, leadId: true, customerName: true, customerPhone: true,
+  projectId: true, projectName: true, building: true, floor: true, unit: true, roomType: true,
+  unitId: true, unitIds: true, status: true, subStatus: true, soldAt: true, deletedAt: true,
+} as const;
+
+type PurchasedDealRow = {
+  id: string; bookingNo: string; leadId: string | null; customerName: string | null; customerPhone: string | null;
+  projectId: string | null; projectName: string | null; building: string | null; floor: string | null;
+  unit: string | null; roomType: string | null; unitId: string | null; unitIds: string[];
+  status: string; subStatus: string | null; soldAt: Date | null; deletedAt: Date | null;
+};
+
+/** One purchased unit, as the Office Visit form offers it and the report shows it. */
+export type PurchasedUnitView = {
+  bookingId: string;
+  bookingNo: string;
+  leadId: string | null;
+  customerName: string | null;
+  customerPhone: string | null;
+  projectName: string | null;
+  unit: string | null;
+  building: string | null;
+  floor: string | null;
+  propertyType: string | null;
+  purchaseStatus: 'purchased' | 'reserved' | null;
+  purchaseStatusLabel: string | null;
+  label: string;
+  dealDeleted: boolean;
+};
 
 const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
 
@@ -126,11 +164,166 @@ export class OfficeVisitService {
    * ≥1 Purpose of Visit + Discussion Topics + Result. (Interested Project/Quota + Next Appointment
    * are optional.) Status is derived from this — not from which button was clicked — so Agency Support
    * can save a header-only assignment (→ pending) without being blocked, and a full report auto-completes.
+   *
+   * An old customer's visit (2026-12-03) needs a purpose from its own list and the Visit Report, and
+   * no separate Result — see `reportComplete` in old-customer.rules.ts.
    */
-  private reportComplete(purpose?: string | null, note?: string | null, result?: string | null): boolean {
-    const purposes = String(purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)
-      .filter((t) => !OfficeVisitService.ENTRY_KEYS.includes(t));
-    return purposes.length >= 1 && !!String(note ?? '').trim() && !!String(result ?? '').trim();
+  private reportComplete(v: {
+    purpose?: string | null; customerKind?: string | null; customerPurposes?: unknown; note?: string | null; result?: string | null;
+  }): boolean {
+    return reportIsComplete(v, OfficeVisitService.ENTRY_KEYS);
+  }
+
+  /** Won and lost stage keys, for deciding which deals are a unit the customer bought. */
+  private async wonLostKeys(): Promise<{ won: string[]; lost: string[] }> {
+    const stages = await this.db.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } })
+      .catch(() => [] as { key: string; isWon: boolean; isLost: boolean }[]);
+    return { won: stages.filter((s) => s.isWon).map((s) => s.key), lost: stages.filter((s) => s.isLost).map((s) => s.key) };
+  }
+
+  /**
+   * Deals as purchased units: project, unit and property type, read the way the deal page reads them.
+   *
+   * The project a deal was entered against is `projectId`; `projectName` holds only a typed "Other"
+   * project (the Closed Deals list learned this on 2026-11-26). The unit is the deal's own `unit`
+   * text, else the rooms of the units it is linked to; the property type is the deal's room type,
+   * else the linked unit's.
+   */
+  private async purchasedUnitViews(deals: PurchasedDealRow[]): Promise<PurchasedUnitView[]> {
+    if (!deals.length) return [];
+    const projectIds = [...new Set(deals.map((d) => d.projectId).filter(Boolean) as string[])];
+    const unitIds = [...new Set(deals.flatMap((d) => [d.unitId, ...(d.unitIds ?? [])]).filter(Boolean) as string[])];
+    const leadIds = [...new Set(deals.filter((d) => !d.customerName || !d.customerPhone).map((d) => d.leadId).filter(Boolean) as string[])];
+    const [projects, units, leads, keys] = await Promise.all([
+      projectIds.length ? this.db.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true } }).catch(() => []) : [],
+      unitIds.length ? this.db.unit.findMany({ where: { id: { in: unitIds } }, select: { id: true, project: true, room: true, roomType: true } }).catch(() => []) : [],
+      leadIds.length ? this.db.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true, phone: true, mobile: true } }).catch(() => []) : [],
+      this.wonLostKeys(),
+    ]);
+    const projectName = new Map(projects.map((p) => [p.id, p.name]));
+    const unitOf = new Map(units.map((u) => [u.id, u]));
+    const leadOf = new Map(leads.map((l) => [l.id, l]));
+    const won = new Set(keys.won);
+    const lost = new Set(keys.lost);
+    return deals.map((d) => {
+      const linked = [d.unitId, ...(d.unitIds ?? [])].filter(Boolean).map((id) => unitOf.get(id as string)).filter(Boolean) as typeof units;
+      const firstUnit = linked[0];
+      const lead = d.leadId ? leadOf.get(d.leadId) : undefined;
+      const view = {
+        bookingId: d.id,
+        bookingNo: d.bookingNo,
+        leadId: d.leadId,
+        customerName: d.customerName || lead?.name || null,
+        customerPhone: d.customerPhone || lead?.mobile || lead?.phone || null,
+        projectName: d.projectName || (d.projectId ? projectName.get(d.projectId) ?? null : null) || firstUnit?.project || null,
+        unit: d.unit || [...new Set(linked.map((u) => u.room))].join(', ') || null,
+        building: d.building,
+        floor: d.floor,
+        propertyType: d.roomType || firstUnit?.roomType || null,
+        purchaseStatus: purchaseStatusOf(d, won, lost),
+        purchaseStatusLabel: null as string | null,
+        dealDeleted: !!d.deletedAt,
+      };
+      view.purchaseStatusLabel = view.purchaseStatus ? PURCHASE_STATUS_LABEL[view.purchaseStatus] : null;
+      return { ...view, label: purchasedUnitLabel(view) };
+    });
+  }
+
+  /**
+   * The units this customer bought, for the Old Customer section of the form (2026-12-03).
+   *
+   * Searched by customer name, phone, project or unit - every word must match somewhere, so
+   * "Harmonia 1203" narrows rather than widens. Who sees which deal is the one rule the deal board,
+   * Payments and Commission already share (`common/deal-visibility`); agency accounts get nothing.
+   * With no search, the visit's own customer (`leadId`) is shown, or the most recent units.
+   */
+  async purchasedUnits(user: RequestUser, q?: string, leadId?: string): Promise<PurchasedUnitView[]> {
+    assertInternal(user, 'Purchased units');
+    const keys = await this.wonLostKeys();
+    const and: Record<string, unknown>[] = [purchasedDealWhere(keys.won, keys.lost)];
+    if (!seesEveryDeal(user)) and.push({ OR: await visibleDealOr(this.db, user) });
+    const words = searchWords(q);
+    for (const w of words) and.push({ OR: await this.purchasedUnitWordOr(w) });
+    if (!words.length && leadId) and.push({ leadId: String(leadId) });
+    const rows = await this.db.booking.findMany({
+      where: { AND: and } as never,
+      select: PURCHASED_DEAL_SELECT,
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+    });
+    const views = await this.purchasedUnitViews(rows as PurchasedDealRow[]);
+    // the visit's own customer first, then as found
+    if (leadId) views.sort((a, b) => Number(b.leadId === leadId) - Number(a.leadId === leadId));
+    return views.slice(0, 30);
+  }
+
+  /** Where one search word may match a purchased unit: the deal, its customer, its project, its rooms. */
+  private async purchasedUnitWordOr(w: { word: string; digits: string | null }): Promise<Record<string, unknown>[]> {
+    const t = w.word;
+    const or: Record<string, unknown>[] = [
+      { customerName: { contains: t, mode: 'insensitive' } },
+      { dealName: { contains: t, mode: 'insensitive' } },
+      { bookingNo: { contains: t, mode: 'insensitive' } },
+      { projectName: { contains: t, mode: 'insensitive' } },
+      { unit: { contains: t, mode: 'insensitive' } },
+      { building: { contains: t, mode: 'insensitive' } },
+      { roomType: { contains: t, mode: 'insensitive' } },
+      { customerPhone: { contains: t } },
+      ...(w.digits ? [{ customerPhone: { contains: w.digits } }] : []),
+    ];
+    // a one-letter word matches most of every table and the deal's own fields cover it anyway
+    if (t.length < 2) return or;
+    const phone = [t, ...(w.digits ? [w.digits] : [])];
+    const [leads, projects, units] = await Promise.all([
+      this.db.customerLead.findMany({
+        where: { OR: [{ name: { contains: t, mode: 'insensitive' } }, ...phone.flatMap((p) => [{ phone: { contains: p } }, { mobile: { contains: p } }])] },
+        select: { id: true }, take: 500,
+      }).catch(() => [] as { id: string }[]),
+      this.db.project.findMany({
+        where: { OR: [{ name: { contains: t, mode: 'insensitive' } }, { nameTh: { contains: t, mode: 'insensitive' } }] },
+        select: { id: true }, take: 50,
+      }).catch(() => [] as { id: string }[]),
+      this.db.unit.findMany({ where: { room: { contains: t, mode: 'insensitive' } }, select: { id: true }, take: 200 })
+        .catch(() => [] as { id: string }[]),
+    ]);
+    if (leads.length) or.push({ leadId: { in: leads.map((l) => l.id) } });
+    if (projects.length) or.push({ projectId: { in: projects.map((p) => p.id) } });
+    if (units.length) {
+      const ids = units.map((u) => u.id);
+      or.push({ unitId: { in: ids } }, { unitIds: { hasSome: ids } });
+    }
+    return or;
+  }
+
+  /**
+   * The deal an old customer's visit is being linked to: one the person can see (the same rule as
+   * the picker), and a unit that was actually bought or reserved. Its customer is the visit's
+   * customer from then on - the unit names whose visit this was.
+   */
+  private async purchasedDealToLink(user: RequestUser, bookingId: string): Promise<{ id: string; leadId: string | null }> {
+    await assertCanSeeDeal(this.db, user, bookingId);
+    const deal = await this.db.booking.findFirst({
+      where: { id: bookingId, deletedAt: null },
+      select: { id: true, leadId: true, status: true, subStatus: true, soldAt: true },
+    });
+    if (!deal) throw new NotFoundException('That deal no longer exists.');
+    const keys = await this.wonLostKeys();
+    if (!purchaseStatusOf(deal, new Set(keys.won), new Set(keys.lost))) {
+      throw new BadRequestException('That deal is not a purchased or reserved unit, so it cannot be the customer\'s purchased unit.');
+    }
+    return { id: deal.id, leadId: deal.leadId };
+  }
+
+  /** The purchased unit of each old-customer visit that names one, keyed by visit id. */
+  private async purchasedUnitsForVisits(rows: any[]): Promise<Map<string, PurchasedUnitView>> {
+    const own = rows.filter((r) => r.bookingId && isOldCustomerVisit(r));
+    if (!own.length) return new Map();
+    const deals = await this.db.booking.findMany({
+      where: { id: { in: [...new Set(own.map((r) => r.bookingId as string))] } },
+      select: PURCHASED_DEAL_SELECT,
+    }).catch(() => [] as PurchasedDealRow[]);
+    const views = new Map((await this.purchasedUnitViews(deals as PurchasedDealRow[])).map((v) => [v.bookingId, v]));
+    return new Map(own.filter((r) => views.has(r.bookingId)).map((r) => [r.id as string, views.get(r.bookingId)!]));
   }
 
   // Edit-history log for one office visit (create + each update), newest first — shown in the dialog
@@ -211,13 +404,15 @@ export class OfficeVisitService {
       ...rows.map((r) => r.deletedById).filter(Boolean),
       ...rows.map((r) => r.closerId).filter(Boolean),
       ...rows.map((r) => dealByRow.get(r.id)?.deal?.closerId).filter(Boolean),
+      ...rows.map((r) => r.followUpResponsibleId).filter(Boolean),
     ] as string[])];
     // the agent who was met - the column and the API have always held it, nothing showed it
     const staffIds = [...new Set(rows.map((r) => r.agencyStaffId).filter(Boolean) as string[])];
-    const [ags, users, staff] = await Promise.all([
+    const [ags, users, staff, purchased] = await Promise.all([
       agIds.length ? this.db.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true, code: true } }) : [],
       saleIds.length ? this.db.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }) : [],
       staffIds.length ? this.db.agencyStaff.findMany({ where: { id: { in: staffIds } }, select: { id: true, name: true, position: true } }) : [],
+      this.purchasedUnitsForVisits(rows),
     ]);
     const agMap = new Map(ags.map((a) => [a.id, a]));
     const uMap = new Map(users.map((u) => [u.id, u.name]));
@@ -249,6 +444,9 @@ export class OfficeVisitService {
         dealAmbiguous: link?.ambiguous ?? 0,
         agencyStaffName: r.agencyStaffId ? stMap.get(r.agencyStaffId)?.name ?? null : null,
         agencyStaffPosition: r.agencyStaffId ? stMap.get(r.agencyStaffId)?.position ?? null : null,
+        // Old Customer report (2026-12-03): the unit they bought, and who does the follow-up
+        purchasedUnit: purchased.get(r.id) ?? null,
+        followUpResponsibleName: r.followUpResponsibleId ? uMap.get(r.followUpResponsibleId) ?? 'Unknown user' : null,
         createdByName: r.createdById ? uMap.get(r.createdById) ?? null : null,
         deletedByName: r.deletedById ? uMap.get(r.deletedById) ?? null : null,
       };
@@ -268,7 +466,7 @@ export class OfficeVisitService {
     return hit ? { name: typeof hit.name === 'string' ? hit.name : undefined } : null;
   }
 
-  async create(userId: string, dto: any) {
+  async create(userId: string, dto: any, user?: RequestUser) {
     // #5 — ถ้าผูกกับ agency ต้องมีข้อมูล agency ครบก่อน (กติกาเดียวกับ Plan/Call/LINE/Visit)
     if (dto.agencyId && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
       const ag = await this.db.agency.findUnique({ where: { id: String(dto.agencyId) } });
@@ -290,6 +488,19 @@ export class OfficeVisitService {
       const problem = missingFieldsError(visitType, typed.missing);
       if (problem) throw new BadRequestException(problem);
       for (const field of Object.keys(typed.patch)) (dto as Record<string, unknown>)[field] = null;
+    }
+
+    // Old Customer report (2026-12-03): its purposes and follow-up, checked and normalised - and
+    // cleared on any visit that is not a Walk-in old customer's.
+    const oldCustomer = oldCustomerPatch(dto);
+    if (oldCustomer.error) throw new BadRequestException(oldCustomer.error);
+    Object.assign(dto, oldCustomer.patch);
+    // The purchased unit: a deal this person may see, that was bought or reserved. Its customer is
+    // the visit's customer, so the visit is filed under the right customer record. (Any other visit
+    // keeps `bookingId` exactly as before - this is only the old-customer picker's rule.)
+    if (dto.bookingId && isOldCustomerVisit(dto)) {
+      const deal = await this.purchasedDealToLink(user ?? ({ id: userId } as RequestUser), String(dto.bookingId));
+      if (deal.leadId) dto.leadId = deal.leadId;
     }
 
     const visitNo = await this.genVisitNo();
@@ -317,7 +528,7 @@ export class OfficeVisitService {
         nextPlanStatus: normaliseNextPlanStatus(dto.nextPlanStatus),
         closerId: dto.closerId ? String(dto.closerId) : null,
         nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : null,
-        status: this.reportComplete(dto.purpose, dto.note, dto.result) ? 'completed' : 'checked_in',
+        status: this.reportComplete(dto) ? 'completed' : 'checked_in',
         discussionTopics: Array.isArray(dto.discussionTopics) ? dto.discussionTopics.map(String) : [],
         customerKind: dto.customerKind ? String(dto.customerKind) : null,
         appointmentStatus: dto.appointmentStatus ? String(dto.appointmentStatus) : null,
@@ -335,6 +546,11 @@ export class OfficeVisitService {
         feedback: dto.feedback ? String(dto.feedback) : null,
         bookingId: dto.bookingId ? String(dto.bookingId) : null,
         photos: (Array.isArray(dto.photos) ? dto.photos : []) as never,
+        // ── Old Customer report — already normalised by oldCustomerPatch above ──
+        customerPurposes: dto.customerPurposes as string[],
+        customerPurposeOther: dto.customerPurposeOther as string | null,
+        followUpRequired: dto.followUpRequired as boolean | null,
+        followUpResponsibleId: dto.followUpResponsibleId as string | null,
       },
     });
 
@@ -429,7 +645,11 @@ export class OfficeVisitService {
   async list(
     userId: string,
     role: string,
-    q: { from?: string; to?: string; saleId?: string; agencyId?: string; purpose?: string; status?: string; search?: string; limit?: string; leadId?: string },
+    q: {
+      from?: string; to?: string; saleId?: string; agencyId?: string; purpose?: string; status?: string; search?: string; limit?: string; leadId?: string;
+      // Old Customer report filters (2026-12-03)
+      customerKind?: string; customerPurpose?: string; project?: string; unit?: string;
+    },
   ) {
     const isAdmin = ADMIN_ROLES.includes(role);
     const where: any = {};
@@ -469,6 +689,41 @@ export class OfficeVisitService {
         { note: { contains: q.search, mode: 'insensitive' } },
       ] }];
     }
+    // ── Old Customer report filters (2026-12-03) ──
+    // New / Old is the answer the form already records; "blank" finds the walk-ins nobody answered.
+    if (q.customerKind) {
+      if (!['new', 'existing', 'blank'].includes(q.customerKind)) throw new BadRequestException('customerKind must be new, existing or blank.');
+      where.customerKind = q.customerKind === 'blank' ? null : q.customerKind;
+    }
+    if (q.customerPurpose) {
+      if (!OLD_CUSTOMER_PURPOSE_KEYS.includes(q.customerPurpose)) throw new BadRequestException(`Unknown purpose of visit: ${q.customerPurpose}`);
+      where.customerPurposes = { has: q.customerPurpose };
+    }
+    // Project and Unit are the PURCHASED unit's - the deal the visit names - matched the way the
+    // picker matches them, so a unit found when the visit was recorded is found again here.
+    if (q.project?.trim() || q.unit?.trim()) {
+      const deal: Record<string, unknown>[] = [];
+      const project = q.project?.trim();
+      const unit = q.unit?.trim();
+      if (project) {
+        const projects = await this.db.project.findMany({ where: { name: { contains: project, mode: 'insensitive' } }, select: { id: true } });
+        deal.push({ OR: [
+          { projectName: { contains: project, mode: 'insensitive' } },
+          ...(projects.length ? [{ projectId: { in: projects.map((p) => p.id) } }] : []),
+        ] });
+      }
+      if (unit) {
+        const units = await this.db.unit.findMany({ where: { room: { contains: unit, mode: 'insensitive' } }, select: { id: true }, take: 500 });
+        const ids = units.map((u) => u.id);
+        deal.push({ OR: [
+          { unit: { contains: unit, mode: 'insensitive' } },
+          ...(ids.length ? [{ unitId: { in: ids } }, { unitIds: { hasSome: ids } }] : []),
+        ] });
+      }
+      // no cap: a cap would silently drop visits past it, and only ids are read
+      const deals = await this.db.booking.findMany({ where: { AND: deal } as never, select: { id: true } });
+      where.bookingId = { in: deals.map((d) => d.id) };
+    }
     const take = Math.min(parseInt(q.limit || '200') || 200, 500);
     const rows = await this.db.officeVisit.findMany({ where, orderBy: { visitAt: 'desc' }, take });
     return this.decorate(rows);
@@ -496,7 +751,7 @@ export class OfficeVisitService {
     return (await this.decorate([row]))[0];
   }
 
-  async update(id: string, userId: string, role: string, dto: any) {
+  async update(id: string, userId: string, role: string, dto: any, user?: RequestUser) {
     const row = await this.db.officeVisit.findUnique({ where: { id } });
     if (!row) throw new NotFoundException();
     if (row.deletedAt) throw new BadRequestException('This office visit was deleted and can no longer be edited');
@@ -505,6 +760,7 @@ export class OfficeVisitService {
       id: _id, visitNo: _vn, createdById: _cb, createdAt: _ca, updatedAt: _ua,
       agencyName: _an, saleName: _sn, createdByName: _cbn, photoCount: _pc,
       closerName: _cn, agencyStaffName: _asn, agencyStaffPosition: _asp,
+      purchasedUnit: _pu, followUpResponsibleName: _frn, // read-only, added by decorate()
       reportStatus, // ไม่ใช่คอลัมน์ของ visit — เขียนลงที่ lead แทน
       // the link to the appointment an arrival created is set once, never by the edit form
       appointmentId: _appt, meetingMode: _mm, visitProjectIds: _vp, deletedAt: _da, deletedById: _dbi, deleteReason: _dr,
@@ -520,7 +776,30 @@ export class OfficeVisitService {
     const effResult = data.result !== undefined ? data.result : row.result;
     // the same validation create uses, so an edit cannot store a status create would refuse
     if (data.nextPlanStatus !== undefined) data.nextPlanStatus = normaliseNextPlanStatus(data.nextPlanStatus);
-    const derivedStatus = this.reportComplete(effPurpose, effNote, effResult) ? 'completed' : 'checked_in';
+
+    // Old Customer report (2026-12-03) — judged on the visit as it will be after this save, so an
+    // edit that switches New ↔ Old clears or asks for exactly what create would.
+    const eff = <K extends string>(k: K) => (data[k] !== undefined ? data[k] : (row as Record<string, unknown>)[k]);
+    const oldCustomer = oldCustomerPatch({
+      purpose: effPurpose, customerKind: eff('customerKind') as string | null,
+      customerPurposes: eff('customerPurposes'), customerPurposeOther: eff('customerPurposeOther'),
+      followUpRequired: eff('followUpRequired'), followUpResponsibleId: eff('followUpResponsibleId'),
+      nextAction: eff('nextAction'), nextVisitDate: eff('nextVisitDate'),
+    });
+    if (oldCustomer.error) throw new BadRequestException(oldCustomer.error);
+    Object.assign(data, oldCustomer.patch);
+    if (data.bookingId === '') data.bookingId = null;
+    // A NEWLY chosen purchased unit is checked like on create; one already on the visit is not
+    // re-judged, so somebody who cannot see that deal can still correct the rest of the report.
+    if (data.bookingId && data.bookingId !== row.bookingId
+      && isOldCustomerVisit({ purpose: effPurpose, customerKind: eff('customerKind') as string | null })) {
+      const deal = await this.purchasedDealToLink(user ?? ({ id: userId, role } as RequestUser), String(data.bookingId));
+      if (deal.leadId) data.leadId = deal.leadId;
+    }
+    const derivedStatus = this.reportComplete({
+      purpose: effPurpose, customerKind: eff('customerKind') as string | null,
+      customerPurposes: data.customerPurposes, note: effNote, result: effResult,
+    }) ? 'completed' : 'checked_in';
 
     // Phase 4 — switching the type must CLEAR the fields the new type hides, even though the form
     // has already stopped showing them. Otherwise a Site Visit keeps the agency of the Agency Visit
@@ -545,7 +824,8 @@ export class OfficeVisitService {
         ...(saleIds ? { saleIds, saleId: saleIds[0] ?? null } : {}),
         status: derivedStatus,
         visitAt: data.visitAt ? new Date(data.visitAt) : undefined,
-        nextVisitDate: data.nextVisitDate ? new Date(data.nextVisitDate) : undefined,
+        // null clears it (an old customer's "No follow-up"); empty / absent leaves it as stored
+        nextVisitDate: data.nextVisitDate === null ? null : data.nextVisitDate ? new Date(data.nextVisitDate) : undefined,
         photos: data.photos !== undefined ? (Array.isArray(data.photos) ? data.photos : []) : undefined,
       },
     });

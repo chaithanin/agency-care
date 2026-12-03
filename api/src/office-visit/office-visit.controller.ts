@@ -7,6 +7,7 @@ import { memoryStorage } from 'multer';
 import { JwtAuthGuard, CurrentUser, Roles } from '../auth/guards';
 import { StorageService } from '../storage/storage.service';
 import { OfficeVisitService } from './office-visit.service';
+import { RequestUser } from '../common/current-user.decorator';
 
 @UseGuards(JwtAuthGuard)
 @Controller('office-visits')
@@ -26,8 +27,8 @@ export class OfficeVisitController {
   }
 
   @Post()
-  create(@CurrentUser('id') userId: string, @Body() dto: any) {
-    return this.svc.create(userId, dto);
+  create(@CurrentUser() user: RequestUser, @Body() dto: any) {
+    return this.svc.create(user.id, dto, user);
   }
 
   @Get()
@@ -43,8 +44,24 @@ export class OfficeVisitController {
     @Query('search') search?: string,
     @Query('limit') limit?: string,
     @Query('leadId') leadId?: string,
+    @Query('customerKind') customerKind?: string,
+    @Query('customerPurpose') customerPurpose?: string,
+    @Query('project') project?: string,
+    @Query('unit') unit?: string,
   ) {
-    return this.svc.list(userId, role, { from, to, saleId, agencyId, purpose, status, search, limit, leadId });
+    return this.svc.list(userId, role, {
+      from, to, saleId, agencyId, purpose, status, search, limit, leadId, customerKind, customerPurpose, project, unit,
+    });
+  }
+
+  /**
+   * Old Customer report (2026-12-03): the units a customer bought, for the form's searchable
+   * dropdown. Declared before `:id` so it is not read as a visit id. Who sees which deal is the
+   * shared deal-visibility rule; agency accounts are refused.
+   */
+  @Get('purchased-units')
+  purchasedUnits(@CurrentUser() user: RequestUser, @Query('q') q?: string, @Query('leadId') leadId?: string) {
+    return this.svc.purchasedUnits(user, q, leadId);
   }
 
   @Get(':id')
@@ -63,8 +80,9 @@ export class OfficeVisitController {
     @CurrentUser('id') userId: string,
     @CurrentUser('role') role: string,
     @Body() dto: any,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.svc.update(id, userId, role, dto);
+    return this.svc.update(id, userId, role, dto, user);
   }
 
   @Post(':id/complete')

@@ -61,6 +61,87 @@ export interface OfficeVisit {
   saleName?: string | null;
   createdByName?: string | null;
   createdAt: string;
+  // ── Old Customer report (2026-12-03) — Walk-in Customer + Old Customer only ──
+  // The purchased unit is `bookingId`, the visit report is `note`, the follow-up details/date are
+  // `nextAction`/`nextVisitDate` - see api/src/office-visit/old-customer.rules.ts.
+  bookingId?: string | null;
+  purchasedUnit?: PurchasedUnit | null;
+  customerPurposes?: string[];
+  customerPurposeOther?: string | null;
+  /** null = never asked (every visit before this report existed), not "no" */
+  followUpRequired?: boolean | null;
+  followUpResponsibleId?: string | null;
+  followUpResponsibleName?: string | null;
+}
+
+/** A unit the customer bought (or reserved), as the Old Customer section offers it. */
+export interface PurchasedUnit {
+  bookingId: string;
+  bookingNo: string;
+  leadId: string | null;
+  customerName: string | null;
+  customerPhone: string | null;
+  projectName: string | null;
+  unit: string | null;
+  building: string | null;
+  floor: string | null;
+  propertyType: string | null;
+  purchaseStatus: 'purchased' | 'reserved' | null;
+  purchaseStatusLabel: string | null;
+  /** "Project · Unit X · Property type", made by the server so every screen reads the same */
+  label: string;
+  dealDeleted: boolean;
+}
+
+/** Old Customer - Purpose of Visit. Same keys and order as the server (old-customer.rules.ts). */
+export const OLD_CUSTOMER_PURPOSES = [
+  { key: 'make_payment', label: 'Make Payment', emoji: '💰' },
+  { key: 'sign_contract', label: 'Sign Contract', emoji: '📃' },
+  { key: 'construction_progress', label: 'See Construction Progress', emoji: '🏗️' },
+  { key: 'documents', label: 'Document / Contract Related', emoji: '📁' },
+  { key: 'meet_staff', label: 'Meet Sales / Agency Staff', emoji: '🤝' },
+  { key: 'inspection', label: 'Property Inspection', emoji: '🔍' },
+  { key: 'ask_property', label: 'Ask About Property / Project', emoji: '❓' },
+  { key: 'other', label: 'Other', emoji: '📝' },
+] as const;
+
+export const VISIT_REPORT_PLACEHOLDER = "Please describe the customer's visit, discussion, actions taken, payment details, "
+  + 'contract updates, construction progress, or follow-up requirements.';
+
+export function oldCustomerPurposeLabel(key: string): string {
+  return OLD_CUSTOMER_PURPOSES.find((p) => p.key === key)?.label ?? key;
+}
+
+/** Walk-in Customer + Old Customer - the visits that carry the Old Customer report. */
+export function isOldCustomerVisit(v: Pick<OfficeVisit, 'purpose' | 'customerKind'>): boolean {
+  return (v.purpose ?? '').split(',')[0]?.trim() === 'old_customer' && v.customerKind === 'existing';
+}
+
+/** The old-customer purposes in words, with the "Other" text in place of the word Other. */
+export function customerPurposesText(v: Pick<OfficeVisit, 'customerPurposes' | 'customerPurposeOther'>): string {
+  return (v.customerPurposes ?? [])
+    .map((k) => (k === 'other' && v.customerPurposeOther ? `Other: ${v.customerPurposeOther}` : oldCustomerPurposeLabel(k)))
+    .join(', ');
+}
+
+/** New / Old, in words, for the visit types that ask it. */
+export function customerKindLabel(k?: string | null): string {
+  return k === 'existing' ? 'Old Customer' : k === 'new' ? 'New Customer' : '';
+}
+
+/**
+ * The Type cell of the Office Visits report: the visit type, New / Old where it was answered, and an
+ * old customer's purposes - so the report says why they came without opening each row.
+ */
+export function visitTypeText(v: Pick<OfficeVisit, 'purpose' | 'customerKind' | 'customerPurposes' | 'customerPurposeOther'>): string {
+  return [purposeLabel(v.purpose), customerKindLabel(v.customerKind), customerPurposesText(v)].filter(Boolean).join(' · ');
+}
+
+/** The follow-up an old customer's visit asked for, in words - "No follow-up" is an answer too. */
+export function followUpText(v: Pick<OfficeVisit, 'followUpRequired' | 'followUpResponsibleName'>): string {
+  if (v.followUpRequired === false) return 'No follow-up';
+  if (v.followUpRequired === true) return v.followUpResponsibleName ? `Follow-up by ${v.followUpResponsibleName}` : 'Follow-up needed';
+  return '';
 }
 
 export interface OfficeVisitInput {
@@ -75,13 +156,20 @@ export interface OfficeVisitInput {
   locationDetail?: string | null;
   note?: string;
   result?: string;
-  nextAction?: string;
+  // null clears it (an old customer's "No follow-up"); undefined leaves whatever is stored alone
+  nextAction?: string | null;
   problemHelp?: string;
-  nextPlanStatus?: string;
+  nextPlanStatus?: string | null;
   // null clears the choice; undefined leaves whatever is stored alone
   closerId?: string | null;
   agencyStaffId?: string | null;
-  nextVisitDate?: string;
+  nextVisitDate?: string | null;
+  // ── Old Customer report — null clears, undefined leaves as stored ──
+  bookingId?: string | null;
+  customerPurposes?: string[];
+  customerPurposeOther?: string | null;
+  followUpRequired?: boolean | null;
+  followUpResponsibleId?: string | null;
   reportStatus?: string;
   status?: string;
   discussionTopics?: string[];
@@ -210,6 +298,10 @@ export const officeVisitsApi = {
   update: (id: string, dto: Partial<OfficeVisitInput>) =>
     api.patch<OfficeVisit>(`/office-visits/${id}`, dto).then((r) => r.data),
   complete: (id: string) => api.post<OfficeVisit>(`/office-visits/${id}/complete`).then((r) => r.data),
+  /** Old Customer: units the customer bought, searched by customer name, phone, project or unit. */
+  purchasedUnits: (q: string, leadId?: string) =>
+    api.get<PurchasedUnit[]>('/office-visits/purchased-units', { params: { q: q || undefined, leadId: leadId || undefined } })
+      .then((r) => r.data),
   remove: (id: string, reason: string) => api.delete(`/office-visits/${id}`, { data: { reason } }).then((r) => r.data),
   uploadPhoto: (file: File) => {
     const fd = new FormData();

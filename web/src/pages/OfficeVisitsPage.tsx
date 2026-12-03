@@ -30,6 +30,10 @@ import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, 
   ACTIVITY_SCOPES, ActivityScopeFilter, scopeLabel, closerText, dealText } from '../api/officeVisits';
 import { Link as RouterLink } from 'react-router-dom';
 import { nextPlanStatusLabel, canEditOfficeVisit } from '../api/officeVisits';
+import {
+  OLD_CUSTOMER_PURPOSES, customerPurposesText, followUpText, isOldCustomerVisit, visitTypeText,
+} from '../api/officeVisits';
+import { PROJECTS } from '../api/projects';
 
 const today = () => businessToday();
 const daysAgo = (n: number) => businessDaysAgo(n);
@@ -53,6 +57,11 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
   const [purpose, setPurpose] = useState('');
   const [search, setSearch] = useState('');
   const [saleId, setSaleId] = useState<UserOpt | null>(null);
+  // Old Customer report filters (2026-12-03) — all applied by the server
+  const [customerKind, setCustomerKind] = useState(''); // '' | new | existing | blank
+  const [customerPurpose, setCustomerPurpose] = useState('');
+  const [project, setProject] = useState('');
+  const [unit, setUnit] = useState('');
   // Agency activities and customer activities are two reports now (owner, 2026-10-29). The
   // filter is client-side on purpose: the server already labels every row, and splitting here
   // keeps one fetch, so switching between the two reports is instant and the totals agree.
@@ -120,12 +129,23 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
     if (purpose) params.purpose = purpose;
     if (search.trim()) params.search = search.trim();
     if (isAdmin && saleId) params.saleId = saleId.id;
+    if (customerKind) params.customerKind = customerKind;
+    if (customerPurpose) params.customerPurpose = customerPurpose;
+    if (project.trim()) params.project = project.trim();
+    if (unit.trim()) params.unit = unit.trim();
     officeVisitsApi.list(params).then(setRows).catch((e) => { setRows([]); setLoadError(errMsg(e)); });
-  }, [from, to, purpose, search, saleId, isAdmin]);
+  }, [from, to, purpose, search, saleId, isAdmin, customerKind, customerPurpose, project, unit]);
 
   useEffect(() => { load(); }, [load]);
 
   const totalPhotos = visible.reduce((s, r) => s + (r.photoCount ?? r.photos?.length ?? 0), 0);
+  // Visit Purpose analytics for old customers, over exactly the rows on screen (deleted ones excluded,
+  // as in every report). A purpose with no visits is left out rather than shown as 0.
+  const oldRows = visible.filter((r) => !r.deletedAt && isOldCustomerVisit(r));
+  const purposeCounts = OLD_CUSTOMER_PURPOSES
+    .map((o) => ({ ...o, n: oldRows.filter((r) => r.customerPurposes?.includes(o.key)).length }))
+    .filter((o) => o.n > 0);
+  const followUpsNeeded = oldRows.filter((r) => r.followUpRequired === true).length;
 
   const handleExportPdf = () => {
     // Exports exactly what is on screen, including the Agency / Customer split — a report that
@@ -136,19 +156,21 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
       visible.map((r) => ({
         date: new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }),
         customer: r.customerName ?? '-',
-        type: [purposeLabel(r.purpose), r.onlineChannel ? channelLabel(r.onlineChannel) : '', r.location === 'project' && r.locationDetail ? r.locationDetail : '']
+        type: [visitTypeText(r), r.onlineChannel ? channelLabel(r.onlineChannel) : '', r.location === 'project' && r.locationDetail ? r.locationDetail : '']
           .filter(Boolean).join(' · ') || '-',
         discussion: r.note || '-',
         result: r.result || '-',
         problemHelp: r.problemHelp || '-',
-        nextPlan: r.nextAction || '-',
+        // an old customer's follow-up says who does it, and "No follow-up" is printed as an answer
+        nextPlan: [r.nextAction, isOldCustomerVisit(r) ? followUpText(r) : ''].filter(Boolean).join(' — ') || '-',
         nextPlanDate: r.nextVisitDate ? formatDate(r.nextVisitDate) : '-',
         nextPlanStatus: nextPlanStatusLabel(r.nextPlanStatus),
         agency: r.agencyName ?? '-',
         agencyStaff: r.agencyStaffName ?? '-',
         sales: r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-'),
         closer: closerText(r),
-        deal: dealText(r),
+        // an old customer's purchased unit, with its project and type; otherwise the deal as before
+        deal: r.purchasedUnit ? `${r.purchasedUnit.bookingNo} · ${r.purchasedUnit.label}` : dealText(r),
         photos: String(r.photoCount ?? r.photos?.length ?? 0),
         status: r.deletedAt ? 'Deleted' : (r.status === 'completed' ? 'Completed' : 'Pending'),
       })),
@@ -174,8 +196,11 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
       {/* Filters — one row, proportionate widths (wraps on small screens) */}
       <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
         <ResponsiveFilters
-          activeCount={[purpose, search.trim(), saleId].filter(Boolean).length}
-          onClear={() => { setPurpose(''); setSearch(''); setSaleId(null); }}
+          activeCount={[purpose, search.trim(), saleId, customerKind, customerPurpose, project.trim(), unit.trim()].filter(Boolean).length}
+          onClear={() => {
+            setPurpose(''); setSearch(''); setSaleId(null);
+            setCustomerKind(''); setCustomerPurpose(''); setProject(''); setUnit('');
+          }}
         >
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
           <TextField label="From" type="date" size="small" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 155 }} />
@@ -193,6 +218,25 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               renderInput={(p) => <TextField {...p} label="Sales" size="small" />}
             />
           )}
+          {/* Old Customer report (2026-12-03): New / Old, why they came, and the unit they bought */}
+          <TextField label="New / Old" select size="small" value={customerKind} onChange={(e) => setCustomerKind(e.target.value)} sx={{ width: 160 }}>
+            <MenuItem value="">All customers</MenuItem>
+            <MenuItem value="new">New Customer</MenuItem>
+            <MenuItem value="existing">Old Customer</MenuItem>
+            <MenuItem value="blank">Not answered</MenuItem>
+          </TextField>
+          <TextField label="Visit purpose" select size="small" value={customerPurpose} onChange={(e) => setCustomerPurpose(e.target.value)} sx={{ width: 230 }}>
+            <MenuItem value="">All purposes</MenuItem>
+            {OLD_CUSTOMER_PURPOSES.map((o) => <MenuItem key={o.key} value={o.key}>{o.emoji} {o.label}</MenuItem>)}
+          </TextField>
+          <Autocomplete
+            freeSolo options={[...PROJECTS]} value={project || null}
+            onChange={(_, v) => setProject(v ?? '')}
+            onInputChange={(_e, _v, reason) => { if (reason === 'clear') setProject(''); }}
+            sx={{ width: 220 }}
+            renderInput={(p) => <TextField {...p} label="Purchased project" size="small" onBlur={(e) => setProject(e.target.value)} />}
+          />
+          <TextField label="Unit" size="small" value={unit} onChange={(e) => setUnit(e.target.value)} sx={{ width: 120 }} />
         </Box>
         </ResponsiveFilters>
       </Paper>
@@ -225,6 +269,27 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
         <Chip variant="outlined" icon={<PhotoCameraRoundedIcon />} label={`${totalPhotos} photos`} />
       </Stack>
 
+      {/* Old customer visits by purpose — tap a purpose to list only those visits */}
+      {oldRows.length > 0 && (
+        <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+          <Typography variant="subtitle2" gutterBottom>
+            Old customer visits — purpose of visit ({oldRows.length} visit{oldRows.length === 1 ? '' : 's'})
+          </Typography>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {purposeCounts.map((o) => (
+              <Chip
+                key={o.key} size="small" label={`${o.emoji} ${o.label} · ${o.n}`}
+                color={customerPurpose === o.key ? 'secondary' : 'default'}
+                variant={customerPurpose === o.key ? 'filled' : 'outlined'}
+                onClick={() => setCustomerPurpose(customerPurpose === o.key ? '' : o.key)}
+              />
+            ))}
+            {!purposeCounts.length && <Typography variant="caption" color="text.secondary">No purposes recorded on these visits yet.</Typography>}
+            <Chip size="small" color="warning" variant="outlined" label={`Follow-up needed · ${followUpsNeeded}`} />
+          </Stack>
+        </Paper>
+      )}
+
       {rows === null && (isMobile ? <ListSkeleton /> : (
         <Paper variant="outlined"><Table size="small"><TableBody><TableSkeleton cols={summary ? 10 : 11} /></TableBody></Table></Paper>
       ))}
@@ -237,7 +302,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
       )}
       {!loadError && rows !== null && visible.length === 0 && (
         <Paper variant="outlined">
-          {purpose || search.trim() || saleId || scope !== 'all'
+          {purpose || search.trim() || saleId || scope !== 'all' || customerKind || customerPurpose || project.trim() || unit.trim()
             ? <EmptyState
                 title="No matching office visits"
                 message={scope !== 'all' && rows?.length
@@ -263,7 +328,13 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               </Stack>
               <Stack spacing={0.5} mt={1}>
                 <Typography variant="caption" color="text.secondary">Date/Time: {formatDateTime(r.visitAt)}</Typography>
-                <Typography variant="caption" color="text.secondary">Type: {purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</Typography>
+                <Typography variant="caption" color="text.secondary">Type: {purposeEmoji(r.purpose)} {visitTypeText(r)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</Typography>
+                {r.purchasedUnit && <Typography variant="caption" color="text.secondary">Purchased unit: {r.purchasedUnit.label}</Typography>}
+                {isOldCustomerVisit(r) && followUpText(r) && (
+                  <Typography variant="caption" color="text.secondary">
+                    {followUpText(r)}{r.followUpRequired && r.nextVisitDate ? ` · ${formatDate(r.nextVisitDate)}` : ''}
+                  </Typography>
+                )}
                 <Typography variant="caption" color="text.secondary">Agency: {r.agencyName ?? '-'}</Typography>
                 <Typography variant="caption" color="text.secondary">Sales: {r.saleName ? <StaffName name={r.saleName} userId={r.saleId} inline variant="caption" size={18} /> : '-'}</Typography>
                 {/* A closer inherited from the deal is looked up by name: the visit's `closerId` is not theirs. */}
@@ -288,7 +359,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                     with the visitor's name, not eleven columns away */}
                 <TableCell>Sales</TableCell>
                 <TableCell>Type</TableCell>
-                <TableCell>Discussion Topics</TableCell>
+                <TableCell>Discussion Topics / Visit Report</TableCell>
                 <TableCell>Result</TableCell>
                 <TableCell>Problem / Help</TableCell>
                 <TableCell>Next Plan</TableCell>
@@ -314,11 +385,17 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                   <TableCell>{r.saleNames?.length
                     ? <Stack spacing={0.5}>{r.saleNames.map((n, i) => <StaffName key={`${n}-${i}`} name={n} />)}</Stack>
                     : (r.saleName ? <StaffName name={r.saleName} userId={r.saleId} /> : '-')}</TableCell>
-                  <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</TableCell>
+                  <TableCell>{purposeEmoji(r.purpose)} {visitTypeText(r)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.note || '-'}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.result || '-'}</TableCell>
                   <TableCell sx={{ maxWidth: 220, whiteSpace: 'pre-wrap' }}>{r.problemHelp || '-'}</TableCell>
-                  <TableCell sx={{ maxWidth: 220, whiteSpace: 'pre-wrap' }}>{r.nextAction || '-'}</TableCell>
+                  <TableCell sx={{ maxWidth: 220, whiteSpace: 'pre-wrap' }}>
+                    {r.nextAction || '-'}
+                    {/* an old customer's follow-up: who does it - and "No follow-up" is an answer, not a blank */}
+                    {isOldCustomerVisit(r) && followUpText(r) && (
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{followUpText(r)}</Typography>
+                    )}
+                  </TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.nextVisitDate ? formatDate(r.nextVisitDate) : '-'}</TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{nextPlanStatusLabel(r.nextPlanStatus)}</TableCell>
                   <TableCell>
@@ -354,7 +431,16 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                           {dealText(r)}
                         </Typography>
                       </Tooltip>
-                    ) : (
+                    ) : null}
+                    {/* An old customer's purchased unit IS the linked deal: its project, unit and type
+                        under the deal number, in this column rather than a new one, so the screen and
+                        the PDF keep the same sixteen columns. */}
+                    {r.purchasedUnit && (
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', whiteSpace: 'normal', maxWidth: 220 }}>
+                        🏠 {r.purchasedUnit.label}{r.purchasedUnit.purchaseStatusLabel ? ` · ${r.purchasedUnit.purchaseStatusLabel}` : ''}
+                      </Typography>
+                    )}
+                    {r.dealId ? null : (
                       // why there is no link, rather than a bare dash somebody has to guess about
                       <Typography variant="body2" color="text.disabled">{dealText(r)}</Typography>
                     )}
@@ -436,7 +522,24 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 {detail.agencyName && <Typography variant="body2">🏢 {detail.agencyName}</Typography>}
                 {detail.saleName && <Typography variant="body2">Sales: <StaffName name={detail.saleName} userId={detail.saleId} inline /></Typography>}
                 {detail.customerPhone && <Typography variant="body2">📞 {detail.customerPhone}</Typography>}
-                {detail.note && <Typography variant="body2">📝 {detail.note}</Typography>}
+                {/* Old Customer report — the unit they bought, why they came, and the follow-up */}
+                {isOldCustomerVisit(detail) && (
+                  <Paper variant="outlined" sx={{ p: 1.25, borderLeft: 4, borderLeftColor: 'secondary.main' }}>
+                    <Typography variant="subtitle2" gutterBottom>Existing Customer Visit Report</Typography>
+                    <Typography variant="body2">🏠 Purchased unit: {detail.purchasedUnit
+                      ? `${detail.purchasedUnit.label} (${detail.purchasedUnit.bookingNo})`
+                      : 'not linked'}</Typography>
+                    {!!detail.customerPurposes?.length && (
+                      <Typography variant="body2">🎯 Purpose: {customerPurposesText(detail)}</Typography>
+                    )}
+                    {followUpText(detail) && (
+                      <Typography variant="body2">
+                        🔔 {followUpText(detail)}{detail.followUpRequired && detail.nextVisitDate ? ` · due ${formatDate(detail.nextVisitDate)}` : ''}
+                      </Typography>
+                    )}
+                  </Paper>
+                )}
+                {detail.note && <Typography variant="body2">📝 {isOldCustomerVisit(detail) ? 'Visit report: ' : ''}{detail.note}</Typography>}
                 {detail.result && <Typography variant="body2">✅ Result: {detail.result}</Typography>}
                 {detail.problemHelp && <Typography variant="body2">⚠️ Problem / help needed: {detail.problemHelp}</Typography>}
                 {detail.nextAction && <Typography variant="body2">➡️ Next plan: {detail.nextAction}</Typography>}

@@ -2950,6 +2950,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // ── Gallery Appointments · PR 3 — the office visit an arrival creates ──
     await this.ensureArrivalColumns();
 
+    // ── Office Visit · Old Customer report — four nullable / defaulted columns ──
+    await this.ensureOldCustomerVisitColumns();
+
     // ── Commission · PR 1 — agency type + contract rate, company defaults, rate history ──
     await this.ensureAgencyCommissionRate();
 
@@ -4021,6 +4024,32 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`arrival columns: ${(e as Error).message}`));
     }
     this.logger.log('Arrival columns ready');
+  }
+
+  /**
+   * Office Visit · Old Customer report (2026-12-03): the four things a Walk-in old-customer visit now
+   * records that no column held - the purposes, the "Other" text, whether a follow-up is needed and
+   * who does it. The purchased unit, the report and the follow-up details/date reuse `booking_id`,
+   * `note`, `next_action` and `next_visit_date` (see office-visit/old-customer.rules.ts).
+   *
+   * Additive only: nothing is backfilled, and NULL `follow_up_required` is what marks a visit from
+   * before this - "never asked", not "no". No index: the report always filters by date first.
+   *
+   * To undo: roll the container back - the columns simply stop being read. Or:
+   *   ALTER TABLE "office_visits" DROP COLUMN "customer_purposes", DROP COLUMN "customer_purpose_other",
+   *     DROP COLUMN "follow_up_required", DROP COLUMN "follow_up_responsible_id";
+   */
+  private async ensureOldCustomerVisitColumns() {
+    const stmts = [
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "customer_purposes" TEXT[] NOT NULL DEFAULT '{}'`,
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "customer_purpose_other" TEXT`,
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "follow_up_required" BOOLEAN`,
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "follow_up_responsible_id" TEXT`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`old-customer visit columns: ${(e as Error).message}`));
+    }
+    this.logger.log('Old-customer visit columns ready');
   }
 
   /**

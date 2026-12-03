@@ -13,7 +13,8 @@ import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
 import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, channelOptions, ONLINE_CHANNEL_KEYS, HEARD_CHANNELS } from '../api/officeVisits'
-import { NEXT_PLAN_STATUSES } from '../api/officeVisits';
+import { NEXT_PLAN_STATUSES, PurchasedUnit, isOldCustomerVisit } from '../api/officeVisits';
+import OldCustomerVisitSection, { FollowUpAnswer } from './OldCustomerVisitSection';
 import { useAuth } from '../auth/AuthContext';
 import { formatDateTime } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -79,6 +80,13 @@ export default function OfficeVisitDialog({
   const [history, setHistory] = useState<OfficeVisitHistory[]>([]);
   const [photos, setPhotos] = useState<OfficeVisitPhoto[]>([]);
   const [leadId, setLeadId] = useState<string | undefined>(undefined);
+  // Old Customer report (Walk-in Customer + Old Customer). The Visit Report is `note`, the follow-up
+  // details / date / status are `nextAction` / `nextVisitDate` / `nextPlanStatus` above.
+  const [purchasedUnit, setPurchasedUnit] = useState<PurchasedUnit | null>(null);
+  const [customerPurposes, setCustomerPurposes] = useState<string[]>([]);
+  const [customerPurposeOther, setCustomerPurposeOther] = useState('');
+  const [followUp, setFollowUp] = useState<FollowUpAnswer>('');
+  const [followUpBy, setFollowUpBy] = useState<UserOpt | null>(null);
 
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -93,6 +101,7 @@ export default function OfficeVisitDialog({
     customerKind, broughtCustomer, onlineChannel, onlineChannelOther, newAgencyName, heardChannels,
     interestedProjects, interestedQuota, photos, agency, sales,
     closer, agencyStaff, nextPlanStatus,
+    purchasedUnit, customerPurposes, customerPurposeOther, followUp, followUpBy,
   };
   const formSnap = JSON.stringify(formValue);
   const [resetTick, setResetTick] = useState(0);
@@ -120,6 +129,8 @@ export default function OfficeVisitDialog({
     setPhotos(d.photos ?? []); setAgency(d.agency ?? null); setSales(d.sales ?? []);
     setCloser(d.closer ?? null); setAgencyStaff(d.agencyStaff ?? null);
     setNextPlanStatus(d.nextPlanStatus ?? '');
+    setPurchasedUnit(d.purchasedUnit ?? null); setCustomerPurposes(d.customerPurposes ?? []);
+    setCustomerPurposeOther(d.customerPurposeOther ?? ''); setFollowUp(d.followUp ?? ''); setFollowUpBy(d.followUpBy ?? null);
   };
 
   const searchAgencies = useCallback(async (q: string) => {
@@ -186,6 +197,17 @@ export default function OfficeVisitDialog({
           : (editFor.saleId ? [{ id: editFor.saleId, name: editFor.saleName ?? '' }] : []),
       );
       setLeadId(editFor.leadId ?? undefined);
+      // Old Customer report — `purchasedUnit` comes back only for an old-customer visit that names one
+      setPurchasedUnit(editFor.purchasedUnit ?? null);
+      setCustomerPurposes(Array.isArray(editFor.customerPurposes) ? editFor.customerPurposes : []);
+      setCustomerPurposeOther(editFor.customerPurposeOther ?? '');
+      // A visit from before this report was never asked; one that already has a Next Plan clearly
+      // had a follow-up, so it opens on Yes with that plan in place rather than blank.
+      setFollowUp(editFor.followUpRequired === true ? 'yes' : editFor.followUpRequired === false ? 'no'
+        : (editFor.nextAction ? 'yes' : ''));
+      setFollowUpBy(editFor.followUpResponsibleId
+        ? { id: editFor.followUpResponsibleId, name: editFor.followUpResponsibleName ?? '' }
+        : null);
     } else {
       // Convert from Lead → เติมข้อมูลอัตโนมัติ (prefill) ไม่งั้นเป็นฟอร์มเปล่า
       setCustomerName(prefill?.customerName ?? ''); setCustomerPhone(prefill?.customerPhone ?? '');
@@ -207,6 +229,9 @@ export default function OfficeVisitDialog({
         : (user ? [{ id: user.id, name: user.name }] : []),
       );
       setLeadId(prefill?.leadId ?? undefined);
+      // a fresh form: the follow-up of the visit saved before must not ride into this one
+      setPurchasedUnit(null); setCustomerPurposes([]); setCustomerPurposeOther('');
+      setFollowUp(''); setFollowUpBy(null); setNextAction(''); setNextPlanStatus('');
     }
     setResetTick((n) => n + 1);
   }, [open, user, editFor]);
@@ -238,13 +263,24 @@ export default function OfficeVisitDialog({
 
   const removePhoto = (i: number) => setPhotos((prev) => prev.filter((_, idx) => idx !== i));
 
+  // Walk-in Customer + Old Customer → the "Existing Customer Visit Report" section (2026-12-03).
+  const isOld = entryType === 'old_customer' && customerKind === 'existing';
+  // This visit was an old customer's and named its unit: switching it away must drop the unit too.
+  const hadOwnUnit = !!editFor && isOldCustomerVisit(editFor) && !!editFor.bookingId;
+
   // Report completion = ≥1 Purpose + Discussion Topics + Result (Interested Project/Quota + Next Appt optional).
   // Drives the live hint; the server derives the actual Pending/Completed status from the same fields.
-  const reportMissing = ([
-    !purposes.length && 'Purpose of Visit',
-    !note.trim() && 'Discussion Topics',
-    !result.trim() && 'Result',
-  ].filter(Boolean)) as string[];
+  // An old customer: ≥1 purpose + the Visit Report (which holds what Result would) — old-customer.rules.ts.
+  const reportMissing = (isOld
+    ? [
+      !customerPurposes.length && !purposes.length && 'Purpose of Visit',
+      !note.trim() && 'Visit Report',
+    ]
+    : [
+      !purposes.length && 'Purpose of Visit',
+      !note.trim() && 'Discussion Topics',
+      !result.trim() && 'Result',
+    ]).filter(Boolean) as string[];
   const reportDone = reportMissing.length === 0;
 
   // New / existing customer: required for a Walk-in and a Direct Call (their CRM 360 lanes split on it);
@@ -267,6 +303,17 @@ export default function OfficeVisitDialog({
       setError('Please select the online channel (platform)'); return;
     }
     if (location === 'project' && !locationDetail) { setError('Please select a project for the Project location'); return; }
+    if (isOld) {
+      if (customerPurposes.includes('other') && !customerPurposeOther.trim()) { setError('Please describe the other purpose of the visit'); return; }
+      if (!note.trim()) { setError('Please write the Visit Report / Details'); return; }
+      if (!followUp) { setError('Please answer Follow-up Required — Yes or No'); return; }
+      if (followUp === 'yes') {
+        if (!nextAction.trim()) { setError('Please enter the follow-up details'); return; }
+        if (!followUpBy) { setError('Please choose the person responsible for the follow-up'); return; }
+        if (!nextVisitDate) { setError('Please choose the follow-up date'); return; }
+      }
+    }
+    const followUpYes = isOld && followUp === 'yes';
     setSaving(true); setError('');
     try {
       const payload = {
@@ -300,7 +347,27 @@ export default function OfficeVisitDialog({
         photos,
         // status is DERIVED on the server from the report fields (≥1 Purpose + Discussion Topics + Result),
         // not sent by the client — Agency Support can save a header-only assignment without being blocked.
+        // Old Customer report: the unit, purposes and follow-up. "No" clears the follow-up; any other
+        // visit sends none of it (the server clears it there too) and drops a unit it no longer shows.
+        ...(isOld
+          ? {
+            bookingId: purchasedUnit?.bookingId ?? null,
+            customerPurposes,
+            customerPurposeOther: customerPurposes.includes('other') ? customerPurposeOther.trim() : null,
+            followUpRequired: followUp === 'yes',
+            followUpResponsibleId: followUpYes ? followUpBy?.id ?? null : null,
+          }
+          : (hadOwnUnit ? { bookingId: null } : {})),
       };
+      // An old customer's Next Plan IS their follow-up: "No" clears it (null), "Yes" defaults to
+      // Planned. Every other visit sends exactly the lines above, as it always did.
+      if (isOld) {
+        Object.assign(payload, {
+          nextAction: followUpYes ? nextAction.trim() : null,
+          nextVisitDate: followUpYes ? nextVisitDate : null,
+          nextPlanStatus: followUpYes ? (nextPlanStatus || 'planned') : null,
+        });
+      }
       if (editFor) await officeVisitsApi.update(editFor.id, payload);
       else { await officeVisitsApi.create(payload); if (draftable) draft.clear(); }
       onSaved?.();
@@ -504,9 +571,40 @@ export default function OfficeVisitDialog({
           <Divider sx={{ mt: 1 }} />
           <Typography variant="subtitle2">Salesperson to input report below</Typography>
 
-          {/* Purpose of Visit — the categorised purposes (select more than one) */}
+          {/* Walk-in Customer + Old Customer → the Existing Customer Visit Report. It takes the place of
+              the general Purpose of Visit, Discussion Topics and Next Plan fields below, and writes to
+              the same columns for the report and the follow-up. */}
+          {isOld && (
+            <OldCustomerVisitSection
+              leadId={leadId}
+              unit={purchasedUnit}
+              onUnit={(u) => {
+                setPurchasedUnit(u);
+                // the deal's customer, only where nothing was typed - the visitor may be a relative
+                if (u?.customerName && !customerName.trim()) setCustomerName(u.customerName);
+                if (u?.customerPhone && !customerPhone.trim()) setCustomerPhone(u.customerPhone);
+              }}
+              purposes={customerPurposes} onPurposes={setCustomerPurposes}
+              purposeOther={customerPurposeOther} onPurposeOther={setCustomerPurposeOther}
+              report={note} onReport={setNote}
+              followUp={followUp}
+              onFollowUp={(v) => { setFollowUp(v); if (v === 'yes' && !followUpBy && sales[0]) setFollowUpBy(sales[0]); }}
+              details={nextAction} onDetails={setNextAction}
+              responsible={followUpBy} onResponsible={setFollowUpBy}
+              date={nextVisitDate} onDate={setNextVisitDate}
+              status={nextPlanStatus} onStatus={setNextPlanStatus}
+              userOpts={userOpts}
+            />
+          )}
+
+          {/* Purpose of Visit — the categorised purposes (select more than one). For an old customer
+              only when a visit from before the Old Customer report already has some: shown, never hidden. */}
+          {(!isOld || purposes.length > 0) && (
           <Box>
-            <Typography variant="subtitle2" gutterBottom>Purpose of Visit <Typography component="span" variant="caption" color="text.secondary">(can select more than one)</Typography></Typography>
+            <Typography variant="subtitle2" gutterBottom>
+              {isOld ? 'Purpose of Visit (recorded before)' : 'Purpose of Visit'}{' '}
+              <Typography component="span" variant="caption" color="text.secondary">(can select more than one)</Typography>
+            </Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
               {PURPOSES.map((p) => {
                 const on = purposes.includes(p.key);
@@ -523,6 +621,7 @@ export default function OfficeVisitDialog({
               })}
             </Box>
           </Box>
+          )}
 
           <ProjectMultiSelect value={interestedProjects} onChange={setInterestedProjects} />
           <TextField select label="Interested Quota" value={interestedQuota} onChange={(e) => setInterestedQuota(e.target.value)} fullWidth size="small">
@@ -530,8 +629,9 @@ export default function OfficeVisitDialog({
             {INTERESTED_QUOTA.map((q) => <MenuItem key={q} value={q}>{q}</MenuItem>)}
           </TextField>
 
-          <TextField label="Discussion Topics" value={note} onChange={(e) => setNote(e.target.value)} fullWidth size="small" multiline minRows={2} />
-          <TextField label="Result" value={result} onChange={(e) => setResult(e.target.value)} fullWidth size="small" />
+          {/* an old customer writes this as the Visit Report, in the section above */}
+          {!isOld && <TextField label="Discussion Topics" value={note} onChange={(e) => setNote(e.target.value)} fullWidth size="small" multiline minRows={2} />}
+          <TextField label={isOld ? 'Result (optional)' : 'Result'} value={result} onChange={(e) => setResult(e.target.value)} fullWidth size="small" />
           {/*
             Two facts the Result box was being asked to hold at once. Result is what happened
             today; Problem / help is what is still wrong and who needs to do something about it;
@@ -542,6 +642,8 @@ export default function OfficeVisitDialog({
           <TextField label="Problem / help needed" placeholder="What went wrong, or what you need help with"
             value={problemHelp} onChange={(e) => setProblemHelp(e.target.value)}
             fullWidth size="small" multiline minRows={2} />
+          {/* An old customer's Next Plan is the Follow-up in the section above — same three columns. */}
+          {!isOld && (<>
           <TextField label="Next plan" placeholder="What you plan to do next"
             value={nextAction} onChange={(e) => setNextAction(e.target.value)}
             fullWidth size="small" multiline minRows={2} />
@@ -554,6 +656,7 @@ export default function OfficeVisitDialog({
             <MenuItem value="">—</MenuItem>
             {NEXT_PLAN_STATUSES.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
           </TextField>
+          </>)}
 
           {/* Live report-status hint — the report auto-completes once these are filled */}
           <Alert severity={reportDone ? 'success' : 'info'} sx={{ py: 0.5 }}>
