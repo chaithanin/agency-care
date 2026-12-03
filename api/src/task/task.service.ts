@@ -7,7 +7,7 @@ import { NotificationGate } from '../notification-gate/notification-gate.service
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
-import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import { BULK_TASK_MAX, CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
 import { pickClientOrigins } from './task-origin.rules';
 import {
   dueChangeBody, dueChangeRecipients, dueChangeTitle, dueDateChanged,
@@ -416,6 +416,50 @@ export class TaskService {
       this.workflow.advanceOnTaskDone(task.workflowInstanceId, task.workflowStep).catch(() => {});
     }
     return updated;
+  }
+
+  /**
+   * Close or cancel several tasks at once (requested 2026-12-03: "ปิด / ยกเลิก task ทีละหลายรายการ"
+   * on Tasks & Reminders, which held about 800 open tasks that could only be closed one by one).
+   *
+   * Deliberately NOT one `updateMany`. Each task goes through `update()` - the PATCH /tasks/:id path -
+   * one after another, so every rule and every consequence is exactly what clicking that task's
+   * button does: who may change it, which moves its status allows (a Management-flow task is closed
+   * by its approval, not here), the reason a cancel needs, a task opened for a request moving that
+   * request by the request's own rule, the audit entry, the follow-up a finished customer task
+   * spawns. A second, faster copy of those rules is the thing that would drift.
+   *
+   * A task that is refused does not stop the rest: the answer says how many changed and lists the
+   * ones that did not, with the reason each was given.
+   */
+  async bulkStatus(user: RequestUser, dto: { ids: string[]; status: 'done' | 'cancelled'; reason?: string }) {
+    if (dto.status !== 'done' && dto.status !== 'cancelled') throw new BadRequestException('Choose Done or Cancelled');
+    const ids = [...new Set((dto.ids ?? []).filter((x) => typeof x === 'string' && x.trim()))];
+    if (!ids.length) throw new BadRequestException('Choose at least one task');
+    if (ids.length > BULK_TASK_MAX) throw new BadRequestException(`Up to ${BULK_TASK_MAX} tasks at a time`);
+    const reason = (dto.reason ?? '').trim();
+    // Said once, before anything is written - not once per task after half of them changed.
+    if (dto.status === 'cancelled' && !reason) throw new BadRequestException('Please give a reason for cancelling.');
+
+    const changed: string[] = [];
+    const refused: { id: string; title: string | null; reason: string }[] = [];
+    for (const id of ids) {
+      try {
+        await this.update(user, id, { status: dto.status, ...(dto.status === 'cancelled' ? { reason } : {}) } as UpdateTaskDto);
+        changed.push(id);
+      } catch (e) {
+        const status = (e as { getStatus?: () => number }).getStatus?.();
+        // A 4xx is the rule's own answer, worth showing. Anything else is not the person's to read.
+        const why = status && status < 500 ? (e as Error).message : 'Could not change this task';
+        refused.push({ id, title: null, reason: why });
+      }
+    }
+    if (refused.length) {
+      const titles = await this.prisma.task.findMany({ where: { id: { in: refused.map((r) => r.id) } }, select: { id: true, title: true } });
+      const byId = new Map(titles.map((x) => [x.id, x.title]));
+      for (const r of refused) r.title = byId.get(r.id) ?? null;
+    }
+    return { status: dto.status, asked: ids.length, changed: changed.length, refused };
   }
 
   async delete(user: RequestUser, id: string) {
