@@ -1,5 +1,9 @@
 # คู่มือตั้งค่า Google AI Studio ให้ Gemini ทำงานเหมือน Claude Code (โปรเจกต์ Agency Care)
 
+> ⚠️ **ล้าสมัย — เขียนเมื่อ มิ.ย. 2026** (หมายเหตุ 2026-12-03) stack ในไฟล์นี้ยังเขียนว่า Neon และ Railway
+> ซึ่งไม่ใช่ระบบปัจจุบันแล้ว (Cloud SQL + Google Cloud Run ผ่าน `deploy.ps1`) ข้อมูลที่ถูกต้องดู
+> [README.md](README.md), [ARCHITECTURE.md](ARCHITECTURE.md) และ [DEPLOYMENT.md](DEPLOYMENT.md)
+
 > เป้าหมาย: วาง System Instructions ด้านล่างใน https://aistudio.google.com/ แล้ว Gemini จะกลายเป็น
 > วิศวกร/coding agent ของโปรเจกต์นี้ — ตอบไทย ใช้ stack เดิม ให้โค้ดรันได้จริง
 

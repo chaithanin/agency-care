@@ -2,6 +2,31 @@
 
 Notable changes. The app deploys continuously to Cloud Run (revisions `agency-care-XXXXX`); dates are Asia/Bangkok.
 
+> Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
+> `git log`. Entries resume from 2026-12-03.
+
+## 2026-12-03 (revision 01476, PR #489)
+
+### Dashboard
+- The "Today" card is titled **Plan of today for Sales**; stat-card labels are larger (16px / 13px).
+- **New Lead Registered** list shows the **Agency** that brought each customer and its **Photo Evidence**.
+- **Seller Performance**: every "done / planned" figure opens the plans it counts (each marked done
+  or not, a row opens the report); the Agency figure opens the agencies assigned.
+
+### Agencies
+- **Agency Performance**: a running **No.** per agency with the count beside the Grand Total, and an
+  **"Agency brought customers, not sold"** filter.
+- **Agency Requests** moved under the Agency menu group.
+- **Agency Approvals**: a **manager** can now approve / send back (was admin and super admin only).
+- A new request from Agency Approvals can carry pictures and files (attached to each person's task).
+
+### Other
+- New meeting: files can be attached on the form.
+- CRM 360 report summary: **Edit report** opens the office-visit edit form.
+- Mobile top bar no longer overlaps the menu button and the role switch.
+- Data: 29 open Management tasks originally due before 2026-10-01 were marked Completed (backup
+  table `task_bulk_close_20261203`).
+
 ## 2026-08 (revisions 00593 → 00652)
 
 ### Lead Status / Deals (multi-assignee)

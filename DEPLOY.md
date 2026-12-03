@@ -1,69 +1,51 @@
-# Deploy Agency Care → Google Cloud Run
+# Deploy Agency Care → Google Cloud Run (ฉบับย่อ)
 
-Project: `gtg-crm-499607` · Region: `asia-east2` · DB: Neon Postgres · ไฟล์: Google Cloud Storage
+Project: `gtg-crm-499607` · Region: `asia-east2` · Service: `agency-care`
+DB: Cloud SQL `agency-care-db` (POSTGRES_16, db-g1-small) · ไฟล์: Google Cloud Storage (public + private bucket)
 
-> ทำ **ขั้น 1–4 ครั้งเดียว** จากนั้น deploy ซ้ำได้ด้วย `.\deploy.ps1`
+> ฉบับเต็ม (การตรวจ canary, env-var traps, migrations, rollback) อยู่ใน [DEPLOYMENT.md](DEPLOYMENT.md)
+>
+> ไฟล์นี้เคยเป็นคู่มือตั้งระบบครั้งแรกบน Neon (มิ.ย. 2026) ซึ่งไม่ตรงกับระบบปัจจุบันแล้ว — เขียนใหม่ 2026-12-03
 
----
+## ก่อนเริ่ม
 
-## 1) เตรียม Database (Neon) + migration แรก
+- ติดตั้ง Google Cloud SDK แล้ว `gcloud auth login` ด้วยบัญชีที่มีสิทธิ์ deploy และ `gcloud config set project gtg-crm-499607`
+- อยู่บน commit ที่ merge เข้า trunk แล้ว (ไฟล์ที่ใช้ build ต้องไม่มีส่วนที่แก้ค้าง ไม่งั้น revision จะถูกติด `-dirty`)
+
+## 1) ขึ้น canary ที่ 0% traffic
+
+รันจาก root ของ repo เท่านั้น (สคริปต์ตรวจโฟลเดอร์ให้เอง):
+
 ```powershell
-# สร้าง DB ที่ neon.tech → copy connection string
-$env:DATABASE_URL = "postgresql://USER:PASS@HOST.neon.tech/DB?sslmode=require"
-
-cd D:\github\agency-care\api
-pnpm prisma migrate dev --name init    # สร้างไฟล์ migration + ตาราง (ครั้งแรกเท่านั้น)
-pnpm prisma:seed                       # admin คนแรก
-pnpm prisma:import                     # 144 agency (ถ้าต้องการ)
-cd ..
-git add api/prisma/migrations; git commit -m "add initial migration"   # commit migration ลง repo
-```
-
-## 2) สร้าง GCS bucket (เก็บรูป check-in)
-```powershell
-$PROJECT="gtg-crm-499607"; $REGION="asia-east2"; $BUCKET="agency-care-uploads-$PROJECT"
-gcloud storage buckets create gs://$BUCKET --location=$REGION --uniform-bucket-level-access
-# ให้รูปเปิดดูผ่าน <img> ได้ (⚠️ public-read: ใครมี url ก็ดูได้)
-gcloud storage buckets add-iam-policy-binding gs://$BUCKET --member=allUsers --role=roles/storage.objectViewer
-# ให้ Cloud Run upload ได้
-$NUM = gcloud projects describe $PROJECT --format="value(projectNumber)"
-gcloud storage buckets add-iam-policy-binding gs://$BUCKET --member="serviceAccount:$NUM-compute@developer.gserviceaccount.com" --role=roles/storage.objectAdmin
-```
-
-## 3) เก็บ secrets ใน Secret Manager (ไม่ใส่ในคำสั่งตรงๆ)
-```powershell
-# DATABASE_URL
-$env:DATABASE_URL | gcloud secrets create agency-database-url --data-file=-
-# JWT secrets (สุ่มค่า)
-node -e "console.log(require('crypto').randomBytes(48).toString('hex'))" | gcloud secrets create agency-jwt-access --data-file=-
-node -e "console.log(require('crypto').randomBytes(48).toString('hex'))" | gcloud secrets create agency-jwt-refresh --data-file=-
-# (ตัวเลือก) key อื่นๆ — แล้วไป uncomment ใน deploy.ps1
-# "YOUR_GEMINI_KEY"      | gcloud secrets create agency-gemini-key --data-file=-
-# "YOUR_MAPS_KEY"        | gcloud secrets create agency-maps-key --data-file=-
-# "YOUR_LINE_TOKEN"      | gcloud secrets create agency-line-token --data-file=-
-
-# ให้ Cloud Run SA อ่าน secret ได้
-$NUM = gcloud projects describe gtg-crm-499607 --format="value(projectNumber)"
-gcloud projects add-iam-policy-binding gtg-crm-499607 --member="serviceAccount:$NUM-compute@developer.gserviceaccount.com" --role=roles/secretmanager.secretAccessor
-```
-
-## 4) Deploy
-```powershell
-$env:DATABASE_URL = "postgresql://...neon..."   # เพื่อให้ migrate ทำงาน
 .\deploy.ps1
 ```
-→ ได้ URL `https://agency-care-xxxx.a.run.app` (HTTPS — GPS check-in ใช้ได้)
 
----
+สคริปต์ตรวจ secret ทุกตัวก่อน, ใส่ `COMMIT_SHA` ให้ build, deploy แบบ `--no-traffic --tag canary`
+และเช็คว่า traffic ที่ใช้งานอยู่ไม่ถูกขยับ — **ไม่สลับ traffic ให้เอง**
 
-## ครั้งถัดไป (แก้โค้ดแล้ว deploy ใหม่)
+## 2) ตรวจ canary ก่อนสลับ
+
+- เรียก `https://canary---agency-care-oohrdxzlwq-df.a.run.app/api/health` ราว 40 ครั้ง — ต้องได้ `commit` และ `revision` ใหม่
+- log ของ revision ใหม่ต้องมีบรรทัด "tables ready" และไม่มี `severity>=ERROR`
+- ฟีเจอร์ใหม่อยู่จริง (route ใหม่ตอบ 401 ไม่ใช่ 404 / ข้อความใหม่อยู่ในไฟล์หน้าเว็บใต้ `/assets/`)
+
+## 3) สลับ traffic แบบระบุชื่อ revision
+
 ```powershell
-$env:DATABASE_URL = "..."   # ถ้ามี migration ใหม่
-.\deploy.ps1
+gcloud run services update-traffic agency-care --project gtg-crm-499607 --region asia-east2 --to-revisions <revision>=100 --remove-tags canary
+```
+
+**ห้ามใช้ `--to-latest`** และห้ามรัน `gcloud run deploy` ตรง ๆ — ทั้งสองอย่างย้าย traffic ทันทีโดยไม่มีการตรวจ
+
+## ย้อนกลับ
+
+```powershell
+.\rollback.ps1            # เสนอ revision ก่อนหน้า และถามก่อนขยับอะไร
+.\rollback.ps1 -DryRun    # แสดงสิ่งที่จะทำ โดยไม่เปลี่ยนอะไร
 ```
 
 ## หมายเหตุ
-- **CORS**: ตอนนี้ตั้ง `CORS_ORIGIN=*` (web เสิร์ฟจาก origin เดียวกับ api อยู่แล้ว) — ปรับให้เข้มได้ถ้าต้องการ
-- **รูปเป็น private**: ถ้าไม่อยากให้ bucket public → เปลี่ยนเป็น signed URL / API proxy (ขอให้ช่วยได้)
-- **ค่าใช้จ่าย**: `min-instances 0` = scale-to-zero (จ่ายเฉพาะตอนมีคนใช้) · cold start ~2-5 วิ
-- **ข้อมูล PII** (`api/prisma/data/`) ไม่ถูกส่งขึ้น build (กันไว้ใน `.gcloudignore`)
+
+- ต้องคง `min-instances=1` และ `max-instances=1` (cron ทำงานในตัวแอป และ socket.io ไม่มี Redis adapter)
+- Migrations เป็น SQL ในตัวแอป รันตอน start (หรือแยกเป็น job ด้วย `.\deploy.ps1 -RunMigrationJob`) — ไม่ใช้ `prisma migrate`
+- ข้อมูล PII (`api/prisma/data/`) และสคริปต์ `.ps1` ที่ root ไม่ถูกส่งขึ้น build (กันไว้ใน `.gcloudignore`)

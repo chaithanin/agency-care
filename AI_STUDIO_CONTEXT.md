@@ -1,5 +1,10 @@
 # Agency Care Enterprise — Project Context (สำหรับ Google AI Studio / Gemini)
 
+> ⚠️ **ล้าสมัย — เขียนเมื่อ มิ.ย. 2026** (หมายเหตุ 2026-12-03) ระบบปัจจุบันไม่ได้ใช้ Neon หรือ Railway แล้ว:
+> ฐานข้อมูลคือ Cloud SQL (POSTGRES_16), deploy บน Google Cloud Run ผ่าน `deploy.ps1` (canary),
+> มี role มากกว่า 3 แบบ และมี test อัตโนมัติราว 500 ชุด ข้อมูลที่ถูกต้องดู [README.md](README.md),
+> [ARCHITECTURE.md](ARCHITECTURE.md), [DATABASE.md](DATABASE.md) และ [DEPLOYMENT.md](DEPLOYMENT.md)
+
 > วางทั้งไฟล์นี้ใน **System Instructions** ของ AI Studio (หรือข้อความแรก) เพื่อให้ Gemini เข้าใจโปรเจกต์ทั้งหมดก่อนช่วยงานต่อ
 
 ---

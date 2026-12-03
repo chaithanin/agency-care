@@ -7,21 +7,46 @@ Production runs on **Google Cloud Run** as a single Docker container that serves
 | Service | `agency-care` |
 | Region | `asia-east2` |
 | Project | `gtg-crm-499607` |
-| DB | Cloud SQL Postgres `agency-care-db` (f1-micro) |
+| DB | Cloud SQL `agency-care-db` (POSTGRES_16, db-g1-small, zonal) |
 | Domain | `agency.chaithanin.com` |
 | URLs | `https://agency-care-1027220843311.asia-east2.run.app` / `…-oohrdxzlwq-df.a.run.app` (same service) |
 
 ## Deploy
 
-Always deploy **from the repo root** (absolute path) so pnpm workspaces resolve:
+Deploy with **`deploy.ps1`**, run from the repo root on the merged commit. Do not run a bare
+`gcloud run deploy`: it routes traffic to the new revision immediately, with nothing checked.
 
-```bash
-gcloud run deploy agency-care --source . --region asia-east2 --project gtg-crm-499607 --quiet
+```powershell
+.\deploy.ps1                    # build + deploy a canary revision at 0% traffic (tag "canary")
+.\deploy.ps1 -RunMigrationJob   # same, with the database changes run as their own job first
 ```
 
-The Dockerfile: `pnpm install --no-frozen-lockfile` → `pnpm --filter ./web build` → `prisma generate` → `pnpm --filter ./api build`. Docker builds are always clean (no local cache).
+What the script does, in order: checks every required secret has an enabled version (and stops if
+one is missing), stamps the build with `COMMIT_SHA` (`-dirty` if build inputs differ from HEAD),
+records the live traffic split, deploys with `--no-traffic --tag canary`, and puts the split back if
+the deploy moved it.
 
-**Deploy discipline:** batch changes and deploy **once**. Rapid successive deploys leak DB connections on the f1-micro during old/new revision overlap ("Too many database connections" — transient, self-heals).
+Then, before any traffic moves:
+
+1. Warm the canary - about 40 hits on `https://canary---agency-care-oohrdxzlwq-df.a.run.app/api/health`.
+   The answer names the `commit` and `revision`; check both.
+2. Check its logs: "tables ready" lines, and nothing at `severity>=ERROR` for that revision.
+3. Check the change itself is there (a new route answers 401, not 404; new text is in the page's
+   chunk under `/assets/` - pages are lazy-loaded, so it is not in the entry script).
+
+Only then switch, **pinned to the revision** - never `--to-latest`:
+
+```powershell
+gcloud run services update-traffic agency-care --project gtg-crm-499607 --region asia-east2 --to-revisions <revision>=100 --remove-tags canary
+```
+
+To go back, use `.\rollback.ps1` (it reads the live state and asks before moving anything;
+`-DryRun` shows what it would do). The Dockerfile installs with `--frozen-lockfile`; Docker builds are
+always clean (no local cache).
+
+**Deploy discipline:** batch changes and deploy **once**. Rapid successive deploys leak DB
+connections during old/new revision overlap ("Too many database connections" - transient,
+self-heals); each instance uses one connection (`startup.sh`).
 
 ## Instance configuration (required)
 
@@ -32,11 +57,11 @@ gcloud run services update agency-care --region asia-east2 --project gtg-crm-499
 
 - **`max-instances=1`** — socket.io has no Redis adapter; with >1 instance an emit on A never reaches a client on B. Deploy also uses `--session-affinity`.
 - **`min-instances=1`** — all scheduled work is in-process `@Cron` (broadcast/reports/reminders/compliance). With `min=0` the service scales to zero when idle and **scheduled LINE reports/broadcasts silently never fire**.
-- Prisma pool is 1 + `enableShutdownHooks` (f1-micro has few connections).
+- Prisma pool is 1 + `enableShutdownHooks` (`startup.sh` adds `connection_limit=1`).
 
 ## Migrations
 
-**No `prisma migrate` in production.** Migrations are idempotent inline SQL in `api/src/prisma/prisma.service.ts` → `applyPendingMigrations()`, run on every startup.
+**No `prisma migrate` in production.** Migrations are idempotent inline SQL in `api/src/prisma/prisma.service.ts` → `applyPendingMigrations()`, run on every startup - or once, as their own Cloud Run job, with `.\deploy.ps1 -RunMigrationJob`.
 
 To add a column:
 1. Add the field to `api/prisma/schema.prisma`.
