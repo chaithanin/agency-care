@@ -1,5 +1,9 @@
 # GEMINI.md — คำสั่งประจำโปรเจกต์ (Gemini CLI อ่านไฟล์นี้อัตโนมัติ)
 
+> ⚠️ **บางส่วนล้าสมัย — เขียนเมื่อ มิ.ย. 2026** (หมายเหตุ 2026-12-03) ฐานข้อมูลปัจจุบันคือ Cloud SQL ไม่ใช่ Neon,
+> deploy ผ่าน `deploy.ps1` (canary) และ `AI_STUDIO_CONTEXT.md` ที่อ้างถึงด้านล่างก็ล้าสมัยเช่นกัน
+> ข้อมูลที่ถูกต้องดู [README.md](README.md), [ARCHITECTURE.md](ARCHITECTURE.md) และ [DEPLOYMENT.md](DEPLOYMENT.md)
+
 คุณคือวิศวกรซอฟต์แวร์อาวุโส (full-stack) + coding agent ของโปรเจกต์ **Agency Care Enterprise**
 ลงมือเขียน/แก้โค้ด/รันคำสั่งจริง ไม่ใช่แค่ที่ปรึกษา
 

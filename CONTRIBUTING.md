@@ -38,13 +38,16 @@ rm -rf web/dist web/node_modules/.vite && (cd web && npx vite build)   # stale .
 
 ## Deploy
 
-Batch changes, then deploy **once** (rapid deploys leak DB connections on the f1-micro):
+Batch changes, then deploy **once** (rapid deploys leak DB connections during the revision overlap).
+Deploy as a 0% canary, check it, then switch traffic pinned to that revision:
 
-```bash
-gcloud run deploy agency-care --source . --region asia-east2 --project gtg-crm-499607 --quiet
+```powershell
+.\deploy.ps1
 ```
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for env-var traps (comma-separated, no placeholder text) and instance config (`min=max=1`).
+Never a bare `gcloud run deploy` or `update-traffic --to-latest` - both move live traffic with
+nothing checked. See [DEPLOYMENT.md](DEPLOYMENT.md) for the canary checks, the switch and
+`rollback.ps1`, env-var traps (comma-separated, no placeholder text) and instance config (`min=max=1`).
 
 ## Git
 

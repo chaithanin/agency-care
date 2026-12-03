@@ -2,6 +2,10 @@
 
 Status as of 2026-08. Grouped by horizon. Items reflect current pending work and known follow-ups.
 
+> **Not reviewed since 2026-08** (noted 2026-12-03). Some items below may already be done - the work
+> since then is in the merged pull requests (#200-#489) and `git log`. Check there before planning
+> from this list.
+
 ## 🔜 Near-term (in flight / next)
 
 ### Multi-assignee Lead Status — finish the spec
@@ -41,7 +45,7 @@ Status as of 2026-08. Grouped by horizon. Items reflect current pending work and
 
 ## Cross-cutting hardening
 
-- Reliability: keep `min=max=1 instance`; watch f1-micro DB connections (batch deploys).
+- Reliability: keep `min=max=1 instance`; watch DB connections on the db-g1-small instance (batch deploys).
 - Observability: structured logs for scheduler runs and integration syncs.
 - Data: converge Employee↔User linkage so assignment/visibility never depends on a fragile mapping.
 

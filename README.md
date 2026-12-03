@@ -92,11 +92,14 @@ pnpm dev                      # api :3000 + web :5173
 
 ## Deploy (production)
 
-รันจาก repo root — Docker build บน Cloud Run:
+รันจาก repo root บน commit ที่ merge แล้ว — ขึ้นเป็น canary ที่ 0% traffic ก่อนเสมอ:
 
-```bash
-gcloud run deploy agency-care --source . --region asia-east2 --project gtg-crm-499607 --quiet
+```powershell
+.\deploy.ps1
 ```
+
+ตรวจ canary ก่อน (health / log / ฟีเจอร์ใหม่) แล้วจึงสลับ traffic แบบระบุชื่อ revision — ห้ามใช้ `--to-latest`
+ขั้นตอนเต็ม การตรวจ และการย้อนกลับ (`.\rollback.ps1`) อยู่ใน [DEPLOYMENT.md](DEPLOYMENT.md)
 
 - DB migrations = inline SQL ใน `PrismaService.applyPendingMigrations()` (ไม่ใช่ `prisma migrate`)
 - ต้องตั้ง `--min-instances=1 --max-instances=1` (in-process cron + socket.io ไม่มี Redis adapter)
@@ -107,5 +110,5 @@ gcloud run deploy agency-care --source . --region asia-east2 --project gtg-crm-4
 | Backend | NestJS 10, Prisma 5, PostgreSQL (Cloud SQL) |
 | Frontend | React 18, MUI 6, Vite 5, react-router, socket.io |
 | Auth | JWT (access/refresh) + argon2 |
-| Deploy | Docker · Google Cloud Run (asia-east2) · Cloud SQL |
+| Deploy | Docker · Google Cloud Run (asia-east2) · Cloud SQL (POSTGRES_16, db-g1-small) |
 | Integrations | LINE OA/LIFF · Telegram · WhatsApp · WeCom · SureMDM · Venio · Mango ERP · Gemini |
