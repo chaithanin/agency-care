@@ -237,7 +237,8 @@ export function toActivityRow(module: HistoryModule, d: Raw, parentRef: string |
 
 /** What one sync run did — the counts shown on the Zoho page. */
 export interface SyncResult {
-  trigger: 'cron' | 'manual';
+  /** `webhook`: one record Zoho pushed (2026-12-03); it never becomes the page's "last run" */
+  trigger: 'cron' | 'manual' | 'webhook';
   startedAt: string;
   finishedAt?: string;
   since: string;

@@ -1,7 +1,8 @@
-import { ROLES_KEY } from '../../src/auth/guards';
+import { IS_PUBLIC_KEY, ROLES_KEY } from '../../src/auth/guards';
 import { ZohoController } from '../../src/integrations/zoho/zoho.controller';
 import { ZohoImportService } from '../../src/integrations/zoho/zoho-import.service';
 import { ZohoSyncService } from '../../src/integrations/zoho/zoho-sync.service';
+import { parseWebhook, secretFrom, secretMatches } from '../../src/integrations/zoho/zoho-webhook.rules';
 import {
   coqlParentRef, coqlWhere, durationSeconds, firstCursor, noteParentRef, pickFields, readSince, toActivityRow, when, zohoDateTime,
 } from '../../src/integrations/zoho/zoho-history.rules';
@@ -137,12 +138,18 @@ function fakeDb(seed: { customers?: any[]; conn?: any; batches?: any[] } = {}) {
 }
 
 /** A read-only fake: it has get and coql and nothing that could write to Zoho. */
-function fakeZoho(o: { leads?: any[]; calls?: any[]; contactCalls?: any[]; failLeads?: boolean; contactsStatus?: number } = {}) {
+function fakeZoho(o: { leads?: any[]; calls?: any[]; contactCalls?: any[]; failLeads?: boolean; contactsStatus?: number; byId?: Record<string, any> } = {}) {
   const queries: string[] = [];
   return {
     queries,
     coql: jest.fn(async (q: string) => {
       queries.push(q);
+      // the webhook's read of ONE record by id
+      const one = / from (Leads|Contacts) where id = (\d+) limit 1$/.exec(q);
+      if (one) {
+        const d = o.byId?.[`${one[1]}:${one[2]}`];
+        return d ? { status: 200, body: { data: [d], info: { more_records: false } } } : { status: 204, body: null };
+      }
       if (o.failLeads && q.includes(' from Leads ')) return { status: 500, body: null };
       const page1 = q.includes('id > 0');
       if (q.includes('Who_Id')) {
@@ -286,8 +293,23 @@ describe('the 30-minute sync', () => {
     busyDb.conn().syncRunningUntil = new Date(Date.now() + 60_000);
     const busy = setup(busyDb, fakeZoho());
     const quiet = jest.spyOn((busy as any).logger, 'error').mockImplementation(() => undefined);
+    const pause = jest.spyOn(busy as any, 'pause').mockResolvedValue(undefined);
     await busy.scheduledSync();
     expect(quiet).not.toHaveBeenCalled();
+    // it waited twice for a short holder (a webhook) before letting the half hour go
+    expect(pause).toHaveBeenCalledTimes(2);
+  });
+
+  it('the scheduled run waits out a webhook\'s short claim instead of skipping the half hour', async () => {
+    const db = fakeDb();
+    db.conn().syncRunningUntil = new Date(Date.now() + 60_000);
+    const z = fakeZoho({ leads: [lead('L8', { Email: 'eight@x.co' })] });
+    const svc = setup(db, z);
+    // the webhook lets go while the run waits
+    jest.spyOn(svc as any, 'pause').mockImplementation(async () => { db.conn().syncRunningUntil = null; });
+    await svc.scheduledSync();
+    expect(db.customers).toHaveLength(1);
+    expect(db.conn().lastSyncResult).toMatchObject({ ok: true, trigger: 'cron' });
   });
 
   it('while a sync holds the claim, a review decision, an Undo and an import are refused — never two writers', async () => {
@@ -393,5 +415,204 @@ describe('who may do what', () => {
     expect(roles('runSync')).toEqual(['admin', 'super_admin']);
     expect(roles('loadHistory')).toEqual(['admin', 'super_admin']);
     expect(roles('syncState')).toEqual(['admin', 'super_admin', 'manager']);
+  });
+});
+
+// ─── real time: Zoho's webhook (owner, 2026-12-03) ───────────────────────────────────────────
+
+describe('the webhook rules', () => {
+  it('the secret is compared in constant time; a wrong, empty or unset one never matches', () => {
+    expect(secretMatches('s3cret-value', 's3cret-value')).toBe(true);
+    expect(secretMatches(' s3cret-value ', 's3cret-value')).toBe(true);
+    expect(secretMatches('s3cret-valuE', 's3cret-value')).toBe(false);
+    expect(secretMatches('short', 's3cret-value')).toBe(false); // a different length is just "no"
+    expect(secretMatches('', 's3cret-value')).toBe(false);
+    expect(secretMatches('anything', '')).toBe(false);
+    expect(secretMatches('anything', undefined)).toBe(false);
+    expect(secretMatches(123 as any, '123')).toBe(false);
+  });
+
+  it('takes the secret from the header, else from a `secret` body parameter', () => {
+    expect(secretFrom({ 'x-webhook-secret': 'h' }, { secret: 'b' })).toBe('h');
+    expect(secretFrom({}, { secret: 'b' })).toBe('b');
+    expect(secretFrom({ 'x-webhook-secret': ['h1', 'h2'] }, {})).toBe('h1');
+    expect(secretFrom({}, {})).toBeNull();
+    expect(secretFrom({}, null)).toBeNull();
+  });
+
+  it('reads only which record: a digits-only id and Leads or Contacts', () => {
+    expect(parseWebhook({ id: '5725767000012345678' })).toEqual({ module: 'Leads', id: '5725767000012345678' });
+    expect(parseWebhook({ id: 5001, module: 'contacts' })).toEqual({ module: 'Contacts', id: '5001' });
+    expect(parseWebhook({ id: ' 5001 ', module: 'Leads', Email: 'ignored@x.co' })).toEqual({ module: 'Leads', id: '5001' });
+    expect(parseWebhook({ id: '5001 or 1=1' })).toHaveProperty('error');
+    expect(parseWebhook({ id: '' })).toHaveProperty('error');
+    expect(parseWebhook({})).toHaveProperty('error');
+    expect(parseWebhook({ id: '5001', module: 'Deals' })).toHaveProperty('error');
+  });
+});
+
+describe('the webhook', () => {
+  const zohoLead = (zid: string, o: any = {}) => lead(zid, o);
+
+  it('a new Zoho lead arrives at once, the same as the sync would make it - and the sync\'s own state is untouched', async () => {
+    const db = fakeDb();
+    const cursor = db.conn().syncCursor;
+    // a lead made in Zoho just now - the case the webhook is for
+    const z = fakeZoho({ byId: { 'Leads:5001': zohoLead('5001', { Email: 'now@x.co', Created_Time: new Date().toISOString() }) } });
+    const out = await setup(db, z).fromWebhook({ module: 'Leads', id: '5001' });
+    expect(out).toMatchObject({ status: 'applied', module: 'Leads', id: '5001', leads: { read: 1, created: 1 } });
+    expect(z.queries).toEqual([expect.stringMatching(/^select .* from Leads where id = 5001 limit 1$/)]);
+    expect(db.customers[0]).toMatchObject({
+      leadType: 'online', dataSource: 'zoho_import', externalRecordId: 'zoho:Leads:5001', importedByUserId: 'admin1', email: 'now@x.co',
+    });
+    expect(db.customers[0].responseDueAt).toBeInstanceOf(Date); // answered within the hour, as a synced lead is
+    expect(db.batches[0]).toMatchObject({ status: 'completed', fileName: 'zoho sync webhook', createdCount: 1 });
+    // the 30-minute window and its "last run" are not the webhook's to move
+    expect(db.conn().syncCursor).toBe(cursor);
+    expect(db.conn().lastSyncResult).toBeUndefined();
+    expect(db.conn().syncRunningUntil).toBeNull(); // claim given back
+  });
+
+  it('the same call twice changes nothing twice', async () => {
+    const db = fakeDb();
+    const z = fakeZoho({ byId: { 'Leads:5002': zohoLead('5002', { Email: 'twice@x.co' }) } });
+    const svc = setup(db, z);
+    await svc.fromWebhook({ module: 'Leads', id: '5002' });
+    const again = await svc.fromWebhook({ module: 'Leads', id: '5002' });
+    expect(again).toMatchObject({ status: 'applied', leads: { read: 1, created: 0 } });
+    expect(db.customers).toHaveLength(1);
+  });
+
+  it('a record Zoho does not have writes nothing', async () => {
+    const db = fakeDb();
+    const out = await setup(db, fakeZoho()).fromWebhook({ module: 'Contacts', id: '404' });
+    expect(out).toMatchObject({ status: 'not_found', module: 'Contacts' });
+    expect(db.customers).toHaveLength(0);
+    expect(db.batches).toHaveLength(0);
+    expect(db.conn().syncRunningUntil).toBeNull();
+  });
+
+  it('obeys the server kill switch, the sync switch and the connection', async () => {
+    const z = fakeZoho({ byId: { 'Leads:5003': zohoLead('5003', { Email: 'x@x.co' }) } });
+    process.env.ZOHO_SYNC_DISABLED = 'true';
+    try {
+      expect(await setup(fakeDb(), z).fromWebhook({ module: 'Leads', id: '5003' })).toMatchObject({ status: 'disabled' });
+    } finally {
+      delete process.env.ZOHO_SYNC_DISABLED;
+    }
+    const off = fakeDb({ conn: { provider: 'zoho', status: 'active', syncEnabled: false } });
+    expect(await setup(off, z).fromWebhook({ module: 'Leads', id: '5003' })).toMatchObject({ status: 'sync_off' });
+    const gone = fakeDb({ conn: null });
+    expect(await setup(gone, z).fromWebhook({ module: 'Leads', id: '5003' })).toMatchObject({ status: 'not_connected' });
+    expect(z.coql).not.toHaveBeenCalled();
+  });
+
+  it('while another run holds the data it waits a little, then leaves the lead to the 30-minute sync', async () => {
+    const db = fakeDb();
+    db.conn().syncRunningUntil = new Date(Date.now() + 60_000);
+    const z = fakeZoho({ byId: { 'Leads:5004': zohoLead('5004', { Email: 'later@x.co' }) } });
+    const svc = setup(db, z);
+    const pause = jest.spyOn(svc as any, 'pause').mockResolvedValue(undefined);
+    const out = await svc.fromWebhook({ module: 'Leads', id: '5004' });
+    expect(out).toMatchObject({ status: 'deferred' });
+    expect(pause).toHaveBeenCalled();
+    expect(z.coql).not.toHaveBeenCalled();
+    expect(db.customers).toHaveLength(0);
+  });
+
+  it('two calls at once take turns on one server - both are applied, neither is lost', async () => {
+    const db = fakeDb();
+    const z = fakeZoho({ byId: { 'Leads:6001': zohoLead('6001', { Email: 'a@x.co' }), 'Leads:6002': zohoLead('6002', { Email: 'b@x.co' }) } });
+    const svc = setup(db, z);
+    const [a, b] = await Promise.all([svc.fromWebhook({ module: 'Leads', id: '6001' }), svc.fromWebhook({ module: 'Leads', id: '6002' })]);
+    expect([a.status, b.status]).toEqual(['applied', 'applied']);
+    expect(db.customers.map((c) => c.externalRecordId).sort()).toEqual(['zoho:Leads:6001', 'zoho:Leads:6002']);
+  });
+
+  it('a full queue is left to the sync rather than piling up', async () => {
+    const svc = setup(fakeDb(), fakeZoho());
+    (svc as any).webhookWaiting = 50;
+    expect(await svc.fromWebhook({ module: 'Leads', id: '7001' })).toMatchObject({ status: 'deferred' });
+  });
+
+  it('the Settings page learns whether the webhook is set up and what this server last heard - never the secret', async () => {
+    const db = fakeDb();
+    const svc = setup(db, fakeZoho());
+    process.env.ZOHO_WEBHOOK_SECRET = 'top-secret';
+    try {
+      await svc.fromWebhook({ module: 'Leads', id: '8001' });
+      const st = await svc.state();
+      expect(st.webhook).toMatchObject({ configured: true, path: '/api/integrations/zoho/webhook', lastOnThisServer: { status: 'not_found' } });
+      expect(JSON.stringify(st)).not.toContain('top-secret');
+    } finally {
+      delete process.env.ZOHO_WEBHOOK_SECRET;
+    }
+    expect((await svc.state()).webhook.configured).toBe(false);
+  });
+});
+
+describe('the webhook endpoint', () => {
+  const fakeRes = () => {
+    const r: any = { code: 0, body: null };
+    r.status = (c: number) => { r.code = c; return r; };
+    r.json = (b: unknown) => { r.body = b; return r; };
+    return r;
+  };
+  const req = (body: any, headers: Record<string, string> = {}) => ({ body, headers, ip: '203.0.113.9' }) as any;
+  const ctlWith = (sync: any) => {
+    const ctl = new ZohoController({} as any, {} as any, sync);
+    jest.spyOn((ctl as any).logger, 'warn').mockImplementation(() => undefined);
+    jest.spyOn((ctl as any).logger, 'error').mockImplementation(() => undefined);
+    return ctl;
+  };
+  afterEach(() => { delete process.env.ZOHO_WEBHOOK_SECRET; });
+
+  it('is closed (503) until the secret is configured', async () => {
+    const sync = { fromWebhook: jest.fn() };
+    const res = fakeRes();
+    await ctlWith(sync).webhook(req({ id: '1', secret: 'x' }), res);
+    expect(res.code).toBe(503);
+    expect(sync.fromWebhook).not.toHaveBeenCalled();
+  });
+
+  it('refuses a wrong or missing secret (401) and a bad id (400) before touching anything', async () => {
+    process.env.ZOHO_WEBHOOK_SECRET = 'top-secret';
+    const sync = { fromWebhook: jest.fn() };
+    const ctl = ctlWith(sync);
+    const r1 = fakeRes(); await ctl.webhook(req({ id: '1', secret: 'wrong' }), r1);
+    const r2 = fakeRes(); await ctl.webhook(req({ id: '1' }), r2);
+    const r3 = fakeRes(); await ctl.webhook(req({ id: 'abc', secret: 'top-secret' }), r3);
+    expect([r1.code, r2.code, r3.code]).toEqual([401, 401, 400]);
+    expect(sync.fromWebhook).not.toHaveBeenCalled();
+  });
+
+  it('passes on only which record (body secret or header secret), and answers 200 with what happened', async () => {
+    process.env.ZOHO_WEBHOOK_SECRET = 'top-secret';
+    const sync = { fromWebhook: jest.fn(async (t: any) => ({ status: 'applied', ...t })) };
+    const ctl = ctlWith(sync);
+    const r1 = fakeRes();
+    await ctl.webhook(req({ id: '5001', secret: 'top-secret', Email: 'payload@x.co', Last_Name: 'Ignored' }), r1);
+    expect(sync.fromWebhook).toHaveBeenLastCalledWith({ module: 'Leads', id: '5001' });
+    expect(r1).toMatchObject({ code: 200, body: { ok: true, status: 'applied' } });
+    const r2 = fakeRes();
+    await ctl.webhook(req({ id: '5002', module: 'Contacts' }, { 'x-webhook-secret': 'top-secret' }), r2);
+    expect(sync.fromWebhook).toHaveBeenLastCalledWith({ module: 'Contacts', id: '5002' });
+    expect(r2.code).toBe(200);
+  });
+
+  it('a failure answers 500, so it shows in Zoho\'s webhook log', async () => {
+    process.env.ZOHO_WEBHOOK_SECRET = 'top-secret';
+    const res = fakeRes();
+    await ctlWith({ fromWebhook: jest.fn(async () => { throw new Error('db down'); }) }).webhook(req({ id: '9', secret: 'top-secret' }), res);
+    expect(res).toMatchObject({ code: 500, body: { ok: false, status: 'failed' } });
+  });
+
+  it('is the one public, rate-limited route here; everything else still needs a login', () => {
+    const isPublic = (m: keyof ZohoController) => Reflect.getMetadata(IS_PUBLIC_KEY, ZohoController.prototype[m]);
+    expect(isPublic('webhook')).toBe(true);
+    expect(isPublic('callback')).toBe(true);
+    for (const m of ['syncState', 'runSync', 'setSyncEnabled', 'status'] as const) expect(isPublic(m)).toBeUndefined();
+    const limits = Reflect.getMetadataKeys(ZohoController.prototype.webhook).filter((k) => String(k).startsWith('THROTTLER'));
+    expect(limits.length).toBeGreaterThan(0);
   });
 });

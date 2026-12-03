@@ -5,8 +5,21 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
-## Unreleased — Office Visit: Old Customer report
+## Unreleased — Zoho: leads in real time (webhook)
 
+- New public endpoint `POST /api/integrations/zoho/webhook`: a Zoho **Workflow Rule** (Lead created or
+  edited) calls it with the record id, and the lead reaches Agency Care in seconds instead of within 30
+  minutes. Only the id is used: the lead is read again from Zoho with the read-only token and applied with
+  the 30-minute sync's own rules (new → Online Lead, one match → joined, unsure → review, already here →
+  blanks filled). The 30-minute sync stays on as the backstop.
+- Closed until the secret `agency-zoho-webhook-secret` (`ZOHO_WEBHOOK_SECRET`) exists; Zoho sends it as a
+  `secret` parameter or `X-Webhook-Secret` header. Obeys `ZOHO_SYNC_DISABLED` and the sync switch.
+- Settings → Zoho CRM shows whether it is set up, the address to paste into Zoho and the steps.
+
+## 2026-12-03 (revision 01480, PR #492; PR #493 follows) — Office Visit: Old Customer report
+
+- PR #493: in the purchased-unit picker a deal with no project shows "Interested: …" (its projects of
+  interest, marked as such) instead of "Project not recorded".
 - **Office Visit → Walk-in Customer → Old Customer** now opens an **Existing Customer Visit Report**:
   the customer's **purchased unit** (searchable by customer name, phone, project or unit; shows project,
   unit and property type), **Purpose of Visit** (several; "Other" asks for text), a mandatory **Visit

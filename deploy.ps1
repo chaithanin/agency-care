@@ -114,6 +114,10 @@ $OPTIONAL_SECRETS = [ordered]@{
   "ZOHO_CLIENT_ID"          = @("agency-zoho-client-id")
   "ZOHO_CLIENT_SECRET"      = @("agency-zoho-client-secret")
   "INTEGRATION_TOKEN_KEY"   = @("agency-integration-token-key")
+  # Zoho webhook (2026-12-03): the word a Zoho Workflow Rule sends so a new lead arrives in seconds.
+  # Optional: until it exists /api/integrations/zoho/webhook answers 503 (closed) and leads still
+  # arrive by the 30-minute sync.
+  "ZOHO_WEBHOOK_SECRET"     = @("agency-zoho-webhook-secret")
   "VENIO_CLIENT_ID"         = @("venio-client-id")
   "VENIO_CLIENT_SECRET"     = @("venio-client-secret")
   "VENIO_SUBSCRIPTION_KEY"  = @("venio-subscription-key")

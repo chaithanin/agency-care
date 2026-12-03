@@ -154,13 +154,16 @@ describe('the refresh token', () => {
 
 describe('who may do what', () => {
   const ctl = readFileSync(join(__dirname, '..', '..', 'src', 'integrations', 'zoho', 'zoho.controller.ts'), 'utf8').replace(/\r\n/g, '\n');
-  it('connect and disconnect: administrators; status and test: managers too; the callback alone is public', () => {
+  it('connect and disconnect: administrators; status and test: managers too; only the callback and the webhook are public', () => {
     expect(ctl).toMatch(/@Roles\('admin', 'super_admin'\)\n  @Get\('connect'\)/);
     expect(ctl).toMatch(/@Roles\('admin', 'super_admin'\)\n  @Delete\('connection'\)/);
     expect(ctl).toMatch(/@Roles\('admin', 'super_admin', 'manager'\)\n  @Get\('status'\)/);
     expect(ctl).toMatch(/@Roles\('admin', 'super_admin', 'manager'\)\n  @Post\('test'\)/);
-    expect((ctl.match(/@Public\(\)/g) ?? []).length).toBe(1);
+    // two public routes, each proving the caller another way: the callback by its one-time state,
+    // the webhook (2026-12-03) by ZOHO_WEBHOOK_SECRET - see zoho-sync.spec.ts "the webhook endpoint"
+    expect((ctl.match(/@Public\(\)/g) ?? []).length).toBe(2);
     expect(ctl).toMatch(/@Public\(\)\n  @Get\('callback'\)/);
+    expect(ctl).toMatch(/@Public\(\)\n  @Throttle\([^\n]*\)\n  @Post\('webhook'\)\n  async webhook[\s\S]{0,400}secretMatches\(/);
   });
 
   it('the three secrets are optional, so the deploy does not fail before they exist', () => {
