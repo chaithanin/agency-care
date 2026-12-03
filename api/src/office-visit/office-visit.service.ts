@@ -15,7 +15,7 @@ import { activityScope, closerFor } from './activity-scope';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertCanSeeDeal, assertInternal, seesEveryDeal, visibleDealOr } from '../common/deal-visibility';
 import {
-  OLD_CUSTOMER_PURPOSE_KEYS, PURCHASE_STATUS_LABEL, isOldCustomerVisit, oldCustomerPatch, purchaseStatusOf,
+  OLD_CUSTOMER_PURPOSE_KEYS, PURCHASE_STATUS_LABEL, interestedOnly, isOldCustomerVisit, oldCustomerPatch, purchaseStatusOf,
   purchasedDealWhere, purchasedUnitLabel, reportComplete as reportIsComplete, searchWords,
 } from './old-customer.rules';
 
@@ -24,6 +24,7 @@ const PURCHASED_DEAL_SELECT = {
   id: true, bookingNo: true, leadId: true, customerName: true, customerPhone: true,
   projectId: true, projectName: true, building: true, floor: true, unit: true, roomType: true,
   unitId: true, unitIds: true, status: true, subStatus: true, soldAt: true, deletedAt: true,
+  interestedProjects: true,
 } as const;
 
 type PurchasedDealRow = {
@@ -31,6 +32,7 @@ type PurchasedDealRow = {
   projectId: string | null; projectName: string | null; building: string | null; floor: string | null;
   unit: string | null; roomType: string | null; unitId: string | null; unitIds: string[];
   status: string; subStatus: string | null; soldAt: Date | null; deletedAt: Date | null;
+  interestedProjects?: string[] | null;
 };
 
 /** One purchased unit, as the Office Visit form offers it and the report shows it. */
@@ -41,6 +43,8 @@ export type PurchasedUnitView = {
   customerName: string | null;
   customerPhone: string | null;
   projectName: string | null;
+  /** Only when the deal has no project: the projects it was interested in. Never the project bought. */
+  interestedProjects: string[];
   unit: string | null;
   building: string | null;
   floor: string | null;
@@ -209,13 +213,15 @@ export class OfficeVisitService {
       const linked = [d.unitId, ...(d.unitIds ?? [])].filter(Boolean).map((id) => unitOf.get(id as string)).filter(Boolean) as typeof units;
       const firstUnit = linked[0];
       const lead = d.leadId ? leadOf.get(d.leadId) : undefined;
+      const project = d.projectName || (d.projectId ? projectName.get(d.projectId) ?? null : null) || firstUnit?.project || null;
       const view = {
         bookingId: d.id,
         bookingNo: d.bookingNo,
         leadId: d.leadId,
         customerName: d.customerName || lead?.name || null,
         customerPhone: d.customerPhone || lead?.mobile || lead?.phone || null,
-        projectName: d.projectName || (d.projectId ? projectName.get(d.projectId) ?? null : null) || firstUnit?.project || null,
+        projectName: project,
+        interestedProjects: project ? [] : interestedOnly(d.interestedProjects),
         unit: d.unit || [...new Set(linked.map((u) => u.room))].join(', ') || null,
         building: d.building,
         floor: d.floor,

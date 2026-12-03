@@ -225,10 +225,26 @@ export function searchWords(q: string | null | undefined): { word: string; digit
   });
 }
 
+/**
+ * The projects a deal was only INTERESTED in, cleaned for display: trimmed, blanks dropped, each once.
+ *
+ * Production, 2026-12-03: 28 of the 30 latest bought/reserved deals had no project and no unit on
+ * the deal, so the picker read "Project not recorded" for almost every customer. 10 of them still
+ * carried `interestedProjects` - the hint the deal board and CRM 360 already show. It is shown only
+ * when the deal has no project of its own, and always as "Interested: ...", never as the project
+ * bought: a deal can list several (e.g. "Love It, Harmonia, Marina Golden Bay").
+ */
+export function interestedOnly(list: string[] | null | undefined): string[] {
+  return [...new Set((list ?? []).map((p) => String(p ?? '').trim()).filter(Boolean))];
+}
+
 /** How one purchased unit reads in the picker and on the report. */
-export function purchasedUnitLabel(u: { projectName?: string | null; unit?: string | null; propertyType?: string | null }): string {
+export function purchasedUnitLabel(u: {
+  projectName?: string | null; interestedProjects?: string[] | null; unit?: string | null; propertyType?: string | null;
+}): string {
+  const interested = u.projectName ? [] : interestedOnly(u.interestedProjects);
   return [
-    u.projectName || 'Project not recorded',
+    u.projectName || (interested.length ? `Interested: ${interested.join(', ')}` : 'Project not recorded'),
     u.unit ? `Unit ${u.unit}` : 'Unit not recorded',
     u.propertyType || null,
   ].filter(Boolean).join(' · ');

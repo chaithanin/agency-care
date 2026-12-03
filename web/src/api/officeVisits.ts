@@ -82,6 +82,8 @@ export interface PurchasedUnit {
   customerName: string | null;
   customerPhone: string | null;
   projectName: string | null;
+  /** Only when the deal has no project: the projects it was interested in, not the one bought */
+  interestedProjects?: string[];
   unit: string | null;
   building: string | null;
   floor: string | null;
