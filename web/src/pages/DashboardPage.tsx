@@ -16,6 +16,7 @@ import { CardSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import DashboardAppointments from '../components/DashboardAppointments';
 import { AuthPhoto } from '../components/LeadPhotosTab';
+import DrillDown from '../components/DrillDown';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import { businessDaysAgo, businessToday } from '../utils/today';
@@ -49,19 +50,63 @@ const SELLER_COLUMNS: { key: SplitBucket; label: string; hint: string }[] = [
 ];
 const pair = (p?: DonePlanned) => `${p?.done ?? 0}/${p?.planned ?? 0}`;
 
+/** The two buckets with no column, by the name the drill-down shows. */
+const EXTRA_LABEL: Record<'callTextUnmarked' | 'other', string> = {
+  callTextUnmarked: 'Call / Text not marked',
+  other: 'Event / other',
+};
+
 /** What a row counts that has no column: Call / Text not marked call or text, and events / other plans. */
-function sellerExtras(s: OvSeller): { short: string; long: string } | null {
+function sellerExtras(s: OvSeller): { parts: { bucket: 'callTextUnmarked' | 'other'; text: string }[]; long: string } | null {
   const u = s.split?.callTextUnmarked; const o = s.split?.other;
-  const parts: string[] = []; const long: string[] = [];
+  const parts: { bucket: 'callTextUnmarked' | 'other'; text: string }[] = []; const long: string[] = [];
   if (u?.planned) {
-    parts.push(`${u.planned} call/text unmarked`);
+    parts.push({ bucket: 'callTextUnmarked', text: `${u.planned} call/text unmarked` });
     long.push(`${u.planned} planned call/text not yet marked call or text (${u.done} done) — counted in neither Call nor Text`);
   }
   if (o?.planned) {
-    parts.push(`${o.planned} other`);
+    parts.push({ bucket: 'other', text: `${o.planned} other` });
     long.push(`${o.planned} event / other plans (${o.done} done) — no column of their own`);
   }
-  return parts.length ? { short: `+ ${parts.join(' · ')}`, long: long.join('. ') } : null;
+  return parts.length ? { parts, long: long.join('. ') } : null;
+}
+
+/**
+ * Seller Performance drill-downs (requested 2026-12-03: "when we click the number it should open and
+ * show the data"). A "done / planned" cell opens the planned plans behind it, each marked done or
+ * not; the AGENCY figure opens the agencies assigned. The server counts both the way the table does
+ * (`GET /dashboard/seller-plans` and `/seller-agencies`), so a list has as many rows as the figure.
+ */
+interface SellerPlanRow {
+  id: string; date: string; time: string | null; agencyId: string | null; agency: string;
+  status: string; outcome: string | null; done: boolean; reportComplete: boolean; summary: string | null;
+}
+interface SellerAgencyRow {
+  assignmentId: string; assignedAt: string; agencyId: string | null; code: string; name: string;
+  level: string | null; zone: string | null; province: string | null; status: string | null; lastVisitAt: string | null;
+}
+type SellerDrill =
+  | { kind: 'plans'; seller: OvSeller; bucket: SplitBucket; label: string; figure: string; rows: SellerPlanRow[] | null; error: string }
+  | { kind: 'agencies'; seller: OvSeller; label: string; figure: string; rows: SellerAgencyRow[] | null; error: string };
+
+/**
+ * A figure in the Seller Performance table that opens what it counts, through the app's one
+ * drill-down primitive (`DrillDown`), so a click means the same thing here as on every dashboard.
+ *
+ * No `onClick` means nothing to open - "0/0" would only open an empty list - and DrillDown then
+ * renders the plain number, with no hover or pointer it could not honour.
+ */
+function DrillFigure({ text, label, onClick }: { text: string; label: string; onClick?: () => void }) {
+  return (
+    <DrillDown onClick={onClick} label={onClick ? `Show the ${label}` : undefined}>
+      <Box component="span" sx={onClick ? {
+        display: 'block', textAlign: 'center', fontWeight: 700, color: 'primary.main',
+        textDecoration: 'underline', textUnderlineOffset: 3, px: 1, py: 0.25,
+      } : undefined}>
+        {text}
+      </Box>
+    </DrillDown>
+  );
 }
 interface OvAppt { id: string; time: string; seller: string; agency: string; contact: string; type: string; status: string }
 interface Overview {
@@ -179,6 +224,9 @@ export default function DashboardPage() {
   const [holdInfo, setHoldInfo] = useState<HoldingRow | null>(null);
   // Activity breakdown drill
   const [actDrill, setActDrill] = useState(false);
+  // Seller Performance drill (2026-12-03) - the plans behind a cell, or the agencies behind a row
+  const [sellerDrill, setSellerDrill] = useState<SellerDrill | null>(null);
+  const [sellerDrillDoneOnly, setSellerDrillDoneOnly] = useState(false);
 
   const q = () => { const p = new URLSearchParams(); p.set('from', from); p.set('to', to); if (team) p.set('team', team); if (seller) p.set('seller', seller); return p.toString(); };
   const scopeQ = () => { const p = new URLSearchParams(); if (team) p.set('team', team); if (seller) p.set('seller', seller); return p.toString(); };
@@ -210,6 +258,29 @@ export default function DashboardPage() {
     setPlanDrill({ title, rows: [] });
     try { const r = await api.get<PlanRow[]>(`/dashboard/plan-list?bucket=${bucket}&${scopeQ()}`); setPlanDrill({ title, rows: r.data ?? [] }); }
     catch { setPlanDrill({ title, rows: [] }); }
+  };
+  /** The range the table is showing, in words, for the drill-down's title. */
+  const rangeWords = from === to ? (from === todayStr() ? 'today' : fmtDate(from)) : `${fmtShort(from)} – ${fmtDate(to)}`;
+  const openSellerPlans = async (s: OvSeller, bucket: SplitBucket, label: string) => {
+    const figure = pair(s.split?.[bucket]);
+    setSellerDrillDoneOnly(false);
+    setSellerDrill({ kind: 'plans', seller: s, bucket, label, figure, rows: null, error: '' });
+    try {
+      const p = new URLSearchParams({ employeeId: s.id, bucket, from, to });
+      const r = await api.get<SellerPlanRow[]>(`/dashboard/seller-plans?${p.toString()}`);
+      setSellerDrill((d) => (d && d.kind === 'plans' && d.seller.id === s.id && d.bucket === bucket ? { ...d, rows: r.data ?? [] } : d));
+    } catch (e) {
+      setSellerDrill((d) => (d && d.kind === 'plans' && d.seller.id === s.id && d.bucket === bucket ? { ...d, rows: [], error: errMsg(e) } : d));
+    }
+  };
+  const openSellerAgencies = async (s: OvSeller) => {
+    setSellerDrill({ kind: 'agencies', seller: s, label: 'Agencies assigned', figure: String(s.agencies), rows: null, error: '' });
+    try {
+      const r = await api.get<SellerAgencyRow[]>(`/dashboard/seller-agencies?${new URLSearchParams({ employeeId: s.id }).toString()}`);
+      setSellerDrill((d) => (d && d.kind === 'agencies' && d.seller.id === s.id ? { ...d, rows: r.data ?? [] } : d));
+    } catch (e) {
+      setSellerDrill((d) => (d && d.kind === 'agencies' && d.seller.id === s.id ? { ...d, rows: [], error: errMsg(e) } : d));
+    }
   };
   const openReport = async (planId: string) => {
     try { const r = await api.get<PlanReport>(`/dashboard/plan/${planId}/report`); setReport(r.data); } catch (e) { toast.error(errMsg(e)); }
@@ -421,7 +492,7 @@ export default function DashboardPage() {
                 <Typography variant="subtitle1" fontWeight={700}>Seller Performance</Typography>
               </Stack>
               <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-                Done / planned · {from === to ? (from === todayStr() ? 'today' : fmtDate(from)) : `${fmtShort(from)} – ${fmtDate(to)}`} · done = completed with a report
+                Done / planned · {rangeWords} · done = completed with a report · click a number to see what it counts
               </Typography>
               <Box sx={{ maxHeight: 340, overflowY: 'auto', overflowX: 'auto' }}>
                 <Table size="small" stickyHeader sx={{ minWidth: 760 }}>
@@ -447,12 +518,32 @@ export default function DashboardPage() {
                           <Typography variant="body2" fontWeight={600}>{s.name}</Typography><Typography variant="caption" color="text.secondary">{s.code}</Typography>
                           {extras && (
                             <Tooltip title={extras.long}>
-                              <Typography variant="caption" color="text.disabled" display="block" sx={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>{extras.short}</Typography>
+                              <Typography variant="caption" color="text.secondary" display="block" sx={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>
+                                {'+ '}
+                                {extras.parts.map((x, i) => (
+                                  <Box component="span" key={x.bucket}>
+                                    {i > 0 && ' · '}
+                                    <Box component="button" type="button" onClick={() => openSellerPlans(s, x.bucket, EXTRA_LABEL[x.bucket])}
+                                      aria-label={`Show ${s.name}'s ${EXTRA_LABEL[x.bucket]} plans`}
+                                      sx={{ font: 'inherit', color: 'inherit', bgcolor: 'transparent', border: 0, p: 0, cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 2 }}>
+                                      {x.text}
+                                    </Box>
+                                  </Box>
+                                ))}
+                              </Typography>
                             </Tooltip>
                           )}
                         </TableCell>
-                        <TableCell align="center">{s.agencies}</TableCell>
-                        {SELLER_COLUMNS.map((c) => <TableCell key={c.key} align="center">{pair(s.split?.[c.key])}</TableCell>)}
+                        <TableCell align="center">
+                          <DrillFigure text={String(s.agencies)} label={`agencies assigned to ${s.name}`}
+                            onClick={s.agencies > 0 ? () => openSellerAgencies(s) : undefined} />
+                        </TableCell>
+                        {SELLER_COLUMNS.map((c) => (
+                          <TableCell key={c.key} align="center">
+                            <DrillFigure text={pair(s.split?.[c.key])} label={`${c.label} plans of ${s.name}`}
+                              onClick={(s.split?.[c.key]?.planned ?? 0) > 0 ? () => openSellerPlans(s, c.key, c.label) : undefined} />
+                          </TableCell>
+                        ))}
                         <TableCell align="center">
                           {s.status === 'off'
                             ? <Chip size="small" color="error" icon={<DoNotDisturbOn />} label={s.offReason || 'off'} />
@@ -529,6 +620,114 @@ export default function DashboardPage() {
             </TableBody>
           </Table>
           <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>Click a row to see the report the sales person filled in.</Typography>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Seller Performance drill (2026-12-03) ──
+          Rendered BEFORE the report modal: a report opened from a row here must sit on top of it. */}
+      <Dialog open={!!sellerDrill} onClose={() => setSellerDrill(null)} maxWidth="md" fullWidth>
+        <DialogTitle>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" gap={2}>
+            <Box>
+              <Typography fontWeight={700}>
+                {sellerDrill?.seller.name} · {sellerDrill?.label}
+                <Typography component="span" fontWeight={800} color="primary.main" sx={{ ml: 1 }}>{sellerDrill?.figure}</Typography>
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                {sellerDrill?.kind === 'plans'
+                  ? `${rangeWords} · done = completed with a report · cancelled, rescheduled and postponed plans are not counted`
+                  : 'Agencies this salesperson looks after now (active assignments)'}
+              </Typography>
+            </Box>
+            <Tooltip title="Close"><IconButton onClick={() => setSellerDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip>
+          </Stack>
+        </DialogTitle>
+        <DialogContent dividers sx={{ overflowX: 'auto' }}>
+          {sellerDrill && sellerDrill.rows === null && <LinearProgress sx={{ mb: 1 }} />}
+          {sellerDrill?.error && <LoadError compact what="this list" error={sellerDrill.error}
+            onRetry={() => (sellerDrill.kind === 'plans'
+              ? openSellerPlans(sellerDrill.seller, sellerDrill.bucket, sellerDrill.label)
+              : openSellerAgencies(sellerDrill.seller))} />}
+
+          {sellerDrill?.kind === 'plans' && sellerDrill.rows && !sellerDrill.error && (() => {
+            const all = sellerDrill.rows;
+            const doneCount = all.filter((r) => r.done).length;
+            const shown = sellerDrillDoneOnly ? all.filter((r) => r.done) : all;
+            return (
+              <>
+                <Stack direction="row" gap={1} mb={1.5} flexWrap="wrap">
+                  <Chip label={`Planned (${all.length})`} onClick={() => setSellerDrillDoneOnly(false)}
+                    color={!sellerDrillDoneOnly ? 'primary' : 'default'} variant={!sellerDrillDoneOnly ? 'filled' : 'outlined'} />
+                  <Chip label={`Done (${doneCount})`} onClick={() => setSellerDrillDoneOnly(true)}
+                    color={sellerDrillDoneOnly ? 'success' : 'default'} variant={sellerDrillDoneOnly ? 'filled' : 'outlined'} />
+                </Stack>
+                <Table size="small" stickyHeader>
+                  <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                    <TableCell>Date</TableCell><TableCell>Agency</TableCell><TableCell>Status</TableCell><TableCell>Report</TableCell>
+                  </TableRow></TableHead>
+                  <TableBody>
+                    {shown.map((r) => (
+                      <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => openReport(r.id)}>
+                        <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                          {fmtShort(r.date)}{r.time ? ` · ${r.time}` : ''}
+                        </TableCell>
+                        <TableCell>
+                          {r.agencyId
+                            ? <Link to={`/agencies/${r.agencyId}`} onClick={(e) => e.stopPropagation()}>{r.agency || '—'}</Link>
+                            : (r.agency || '—')}
+                          {r.summary && (
+                            <Typography variant="caption" color="text.secondary" display="block" noWrap sx={{ maxWidth: 360 }}>{r.summary}</Typography>
+                          )}
+                        </TableCell>
+                        <TableCell><Chip size="small" label={statusLabel(r.status)} color={statusColor(r.status, 'plan')} /></TableCell>
+                        <TableCell>
+                          <Chip size="small" variant="outlined"
+                            label={r.done ? '✓ Done' : r.reportComplete ? 'Report written' : 'No report yet'}
+                            color={r.done ? 'success' : r.reportComplete ? 'info' : 'warning'} />
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {shown.length === 0 && (
+                      <TableRow><TableCell colSpan={4} align="center" sx={{ color: 'text.secondary', py: 3 }}>
+                        {sellerDrillDoneOnly ? 'None of these is done yet' : 'No plans'}
+                      </TableCell></TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+                <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>
+                  Click a row to see the report the salesperson filled in, or the agency name to open the agency.
+                </Typography>
+              </>
+            );
+          })()}
+
+          {sellerDrill?.kind === 'agencies' && sellerDrill.rows && !sellerDrill.error && (
+            <Table size="small" stickyHeader>
+              <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                <TableCell align="right">No.</TableCell><TableCell>Agency</TableCell><TableCell>Level</TableCell>
+                <TableCell>Zone</TableCell><TableCell>Assigned</TableCell>
+              </TableRow></TableHead>
+              <TableBody>
+                {sellerDrill.rows.map((a, i) => (
+                  <TableRow key={a.assignmentId} hover>
+                    <TableCell align="right" sx={{ color: 'text.secondary' }}>{i + 1}</TableCell>
+                    <TableCell>
+                      {a.agencyId ? <Link to={`/agencies/${a.agencyId}`}>{a.name || a.code}</Link> : (a.name || a.code)}
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        {[a.code, a.status && a.status !== 'active' ? a.status : ''].filter(Boolean).join(' · ')}
+                      </Typography>
+                    </TableCell>
+                    <TableCell>{a.level ?? '—'}</TableCell>
+                    <TableCell>{[a.zone, a.province].filter(Boolean).join(' · ') || '—'}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtShort(a.assignedAt.slice(0, 10))}</TableCell>
+                  </TableRow>
+                ))}
+                {sellerDrill.rows.length === 0 && (
+                  <TableRow><TableCell colSpan={5} align="center" sx={{ color: 'text.secondary', py: 3 }}>No agencies assigned</TableCell></TableRow>
+                )}
+              </TableBody>
+            </Table>
+          )}
         </DialogContent>
       </Dialog>
 
