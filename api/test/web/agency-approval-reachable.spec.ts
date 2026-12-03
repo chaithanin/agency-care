@@ -24,6 +24,7 @@ const CONTROLLER = fs.readFileSync(api('agency', 'agency.controller.ts'), 'utf8'
 const SCHEMA = fs.readFileSync(path.join(__dirname, '..', '..', 'prisma', 'schema.prisma'), 'utf8');
 const CLIENT = fs.readFileSync(web('api', 'agencyApproval.ts'), 'utf8');
 const PAGE = fs.readFileSync(web('pages', 'AgencyApprovalsPage.tsx'), 'utf8');
+const ROLE_ACCESS = fs.readFileSync(web('auth', 'roleAccess.ts'), 'utf8');
 const DIALOG = fs.readFileSync(web('components', 'AgencyInfoDialog.tsx'), 'utf8');
 const APP = fs.readFileSync(web('App.tsx'), 'utf8');
 const LAYOUT = fs.readFileSync(web('components', 'Layout.tsx'), 'utf8');
@@ -78,12 +79,19 @@ describe('what approving actually does is said before it is done', () => {
     // The routes read the shared rule (agency-approval.rules.ts, 2026-11-28), which the page mirrors.
     const approve = CONTROLLER.slice(CONTROLLER.indexOf("@Patch(':id/approve')"), CONTROLLER.indexOf("@Patch(':id/approve')") + 120);
     expect(approve).toMatch(/@Roles\(\.\.\.AGENCY_APPROVER_ROLES\)/);
-    expect([...AGENCY_APPROVER_ROLES]).toEqual(['admin', 'super_admin']);
-    expect(PAGE).toMatch(/const canDecide = can\(user, \['admin', 'super_admin'\]\)/);
+    // A manager decides too since 2026-12-03 (confirmed by the requester before the change).
+    expect([...AGENCY_APPROVER_ROLES]).toEqual(['admin', 'super_admin', 'manager']);
+    // The page names the web's shared list rather than spelling the roles out, so the two cannot
+    // drift apart by somebody editing one spelling: that list must BE the server's three roles.
+    expect(PAGE).toMatch(/const canDecide = can\(user, ADMIN_ROLES\)/);
+    const shared = /export const ADMIN_ROLES = \[([^\]]+)\] as const;/.exec(ROLE_ACCESS);
+    expect(shared).not.toBeNull();
+    const webRoles = shared![1].split(',').map((r) => r.trim().replace(/'/g, '')).sort();
+    expect(webRoles).toEqual([...AGENCY_APPROVER_ROLES].sort());
   });
 
   it('and somebody who may only watch is told so, not shown dead buttons', () => {
-    expect(PAGE).toMatch(/You can see this queue, but approving and sending back are for an administrator/);
+    expect(PAGE).toMatch(/You can see this queue, but approving and sending back are for a manager or an administrator/);
     expect(PAGE).toMatch(/\{canDecide && tab !== 'approved' &&/);
   });
 });

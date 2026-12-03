@@ -29,7 +29,7 @@ import StaffName from '../components/StaffName';
 import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, channelLabel,
   ACTIVITY_SCOPES, ActivityScopeFilter, scopeLabel, closerText, dealText } from '../api/officeVisits';
 import { Link as RouterLink } from 'react-router-dom';
-import { nextPlanStatusLabel } from '../api/officeVisits';
+import { nextPlanStatusLabel, canEditOfficeVisit } from '../api/officeVisits';
 
 const today = () => businessToday();
 const daysAgo = (n: number) => businessDaysAgo(n);
@@ -43,8 +43,9 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
   const [cardFor, setCardFor] = useState<string | null>(null);
   const { user } = useAuth();
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
-  // แก้ Office Visit ได้: Agency Support Manager ขึ้นไป (หรือเจ้าของ/ผู้บันทึก visit นั้น)
-  const canEditVisits = isAdmin || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
+  // Who may edit an office visit is `canEditOfficeVisit` (api/officeVisits.ts): Agency Support
+  // Manager and up, or the visit's own recorder / sales. It moved there on 2026-12-03 because the
+  // CRM 360 report summary offers the same button.
   const isMobile = useMediaQuery('(max-width:600px)');
 
   const [from, setFrom] = useState(searchParams.get('from') || daysAgo(2)); // default: today + the past 2 days (or ?from=)
@@ -460,7 +461,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               </Stack>
             </DialogContent>
             <DialogActions>
-              {(canEditVisits || detail.createdById === user?.id || detail.saleId === user?.id || (detail.saleIds?.includes(user?.id ?? '') ?? false)) && (
+              {canEditOfficeVisit(user, detail) && (
                 <Button variant="contained" onClick={() => { setEditFor(detail); setDetail(null); }}>Edit</Button>
               )}
               <Button onClick={() => setDetail(null)}>Close</Button>

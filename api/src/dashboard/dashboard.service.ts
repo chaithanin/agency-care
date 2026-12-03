@@ -358,7 +358,7 @@ export class DashboardService {
       orderBy: { createdAt: 'desc' },
       select: {
         id: true, name: true, leadType: true, onlineChannel: true, phone: true, mobile: true, email: true,
-        ownerIds: true, reportStatus: true, status: true, interestedProjects: true, agencyName: true, createdAt: true,
+        ownerIds: true, reportStatus: true, status: true, interestedProjects: true, agencyId: true, agencyName: true, createdAt: true,
       },
     });
     const ownerIdSet = new Set<string>();
@@ -367,6 +367,28 @@ export class DashboardService {
       ? await this.prisma.employee.findMany({ where: { id: { in: [...ownerIdSet] } }, select: { id: true, name: true } })
       : [];
     const ownerMap = new Map(owners.map((o) => [o.id, o.name]));
+
+    // Which agency brought the customer (requested 2026-12-03 — the list showed "Agency" as a type
+    // and never said which one). `agencyName` is what registration stored; when a lead carries only
+    // the link, the name is read from the agency itself so the column is not blank for it.
+    const linkOnly = [...new Set(rows.filter((r) => r.agencyId && !r.agencyName?.trim()).map((r) => r.agencyId as string))];
+    const linked = linkOnly.length
+      ? await this.prisma.agency.findMany({ where: { id: { in: linkOnly } }, select: { id: true, name: true } })
+      : [];
+    const agencyMap = new Map(linked.map((a) => [a.id, a.name]));
+
+    // Photo Evidence on each lead: the record ids only, oldest first. The picture itself is served
+    // by GET /customer-leads/records/:id/photo, which checks access per customer — so this list
+    // hands out no image and keeps no second copy of that rule.
+    const photoRows = rows.length
+      ? await this.prisma.customerRecord.findMany({
+          where: { customerLeadId: { in: rows.map((r) => r.id) }, kind: 'photo' },
+          orderBy: { createdAt: 'asc' },
+          select: { id: true, customerLeadId: true },
+        })
+      : [];
+    const photoMap = new Map<string, string[]>();
+    for (const p of photoRows) photoMap.set(p.customerLeadId, [...(photoMap.get(p.customerLeadId) ?? []), p.id]);
     const CH_LABEL: Record<string, string> = {
       facebook: 'Facebook', instagram: 'Instagram', google_ads: 'Google Ads', direct_call: 'Direct Call',
       whatsapp: 'WhatsApp', line: 'LINE', line_official: 'LINE Official', tiktok: 'TikTok', telegram: 'Telegram',
@@ -385,6 +407,8 @@ export class DashboardService {
       status: r.reportStatus || r.status || '',
       interestedProject: (r.interestedProjects || []).join(', '),
       registered: r.createdAt.toISOString(),
+      agency: r.agencyName?.trim() || (r.agencyId ? agencyMap.get(r.agencyId) ?? '' : ''),
+      photoIds: photoMap.get(r.id) ?? [],
     }));
   }
 

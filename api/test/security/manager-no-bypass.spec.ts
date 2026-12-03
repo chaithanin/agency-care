@@ -26,6 +26,12 @@ import { NotificationController } from '../../src/notification/notification.cont
  * (Meta and Zoho connections, role migration, agency approval, impersonation, marketing sync,
  * deleting promotions and regulations). Account changes are bounded in UserService: nobody gives or
  * touches a role above their own.
+ *
+ * 2026-12-03 - agency approval moved out of the administrators-only group. Asked for from the
+ * Agency Approvals page, where a manager saw the queue and could not decide ("manager needs to be
+ * able to approve it"), and confirmed before the change. It is done the only way this file allows:
+ * the two routes NAME `manager`. Nothing else in the administrators-only group moved, and the
+ * bypass did not come back - both are still asserted below.
  */
 
 type Req = { method: string; originalUrl: string; user?: { role?: string; deptCode?: string } };
@@ -69,7 +75,7 @@ const rolesOf = (cls: any, handler: string): string[] =>
 const managerIn = (roles: string[]) => ['manager', 'closer', 'sales', 'staff'].some((r) => roles.includes(r));
 
 describe('the owner’s choices, route by route', () => {
-  it('administrators only: Zoho and Meta connections, role migration, agency approval', () => {
+  it('administrators only: Zoho and Meta connections, role migration', () => {
     for (const h of ['connect', 'undoImport', 'disconnect']) {
       expect((ZohoController.prototype as any)[h]).toBeDefined();
       expect(managerIn(rolesOf(ZohoController, h))).toBe(false);
@@ -79,8 +85,19 @@ describe('the owner’s choices, route by route', () => {
       expect(managerIn(rolesOf(MetaController, h))).toBe(false);
     }
     expect(managerIn(rolesOf(PeopleController, 'applyMigration'))).toBe(false);
-    expect(managerIn(rolesOf(AgencyController, 'approveAgency'))).toBe(false);
-    expect(managerIn(rolesOf(AgencyController, 'rejectAgency'))).toBe(false);
+  });
+
+  it('agency approval: a manager by name since 2026-12-03 - and nobody below a manager', () => {
+    for (const h of ['approveAgency', 'rejectAgency']) {
+      const roles = rolesOf(AgencyController, h);
+      expect(roles).toEqual(['admin', 'super_admin', 'manager']);
+      // NEGATIVE - opening it to a manager did not open it to a closer, a seller or staff
+      expect(['closer', 'sales', 'staff'].some((r) => roles.includes(r))).toBe(false);
+      // and the guard itself agrees: a manager passes, a closer and a seller are refused
+      expect(guard(roles, { role: 'manager' }, 'PATCH')()).toBe(true);
+      expect(guard(roles, { role: 'closer' }, 'PATCH')).toThrow(ForbiddenException);
+      expect(guard(roles, { role: 'sales' }, 'PATCH')).toThrow(ForbiddenException);
+    }
   });
 
   it('a manager kept by name: users, tags, LINE rich menu, notification settings', () => {

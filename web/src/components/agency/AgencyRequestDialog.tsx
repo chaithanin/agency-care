@@ -4,6 +4,7 @@ import {
 } from '@mui/material';
 import { api, errMsg } from '../../api/client';
 import { toast } from '../toast';
+import PendingAttachments from '../PendingAttachments';
 import { TASK_TYPES } from '../../utils/taskTypes';
 
 /**
@@ -16,6 +17,12 @@ import { TASK_TYPES } from '../../utils/taskTypes';
  * assignment notification (in-app and LINE, per the notification switches) is the one every task
  * already sends, and who may assign whom is the server's existing rule: a seller can assign only
  * themselves, and the refusal says so.
+ *
+ * Pictures and files (requested 2026-12-03): chosen on the form, then attached to EACH person's
+ * task once it exists - a task is already something a file can hang off (`task` in
+ * attachments.rules.ts), and whoever created a task may attach to it. Each person opens their own
+ * task and finds the photo there; nothing is stored on the request itself, because the request is
+ * only those tasks. A file that fails is named, and can be attached again from the task.
  */
 interface EmpOption { id: string; name: string; code: string }
 interface AgencyOption { id: string; name?: string; code?: string }
@@ -38,11 +45,13 @@ export default function AgencyRequestDialog({ open, onClose, agency, onCreated }
   const [priority, setPriority] = useState('medium');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
 
   useEffect(() => {
     if (!open) return;
     setPicked(agency ? { id: agency.id, name: agency.name } : null);
     setPeople([]); setTitle(''); setDetails(''); setTag('other'); setDue(''); setPriority('medium'); setError('');
+    setFiles([]);
     api.get<EmpOption[]>('/employees/options').then((r) => setEmployees(r.data ?? [])).catch(() => setEmployees([]));
     if (!agency) api.get<{ items: AgencyOption[] }>('/agencies/picker').then((r) => setAgencies(r.data?.items ?? [])).catch(() => setAgencies([]));
   }, [open, agency]);
@@ -55,10 +64,13 @@ export default function AgencyRequestDialog({ open, onClose, agency, onCreated }
     setSaving(true); setError('');
     const failed: string[] = [];
     let firstError = '';
+    // Files that did not reach at least one of the tasks, by name, and why the first one failed.
+    const filesFailed = new Set<string>();
+    let fileError = '';
     // one at a time, so a refusal names the person it was about
     for (const p of people) {
       try {
-        await api.post('/tasks', {
+        const res = await api.post('/tasks', {
           title: title.trim(),
           description: details.trim() || undefined,
           tag,
@@ -67,6 +79,20 @@ export default function AgencyRequestDialog({ open, onClose, agency, onCreated }
           agencyId: target.id,
           assignedToId: p.id,
         });
+        // The task exists, so the pictures have something to hang off. A failed file never undoes
+        // the task: the person has it and was notified, and the file is reported below.
+        const taskId = (res.data as { id?: string } | undefined)?.id;
+        for (const f of files) {
+          try {
+            if (!taskId) throw new Error('the task was created without an id');
+            const fd = new FormData();
+            fd.append('file', f);
+            await api.post(`/attachments/task/${taskId}`, fd);
+          } catch (e) {
+            filesFailed.add(f.name);
+            if (!fileError) fileError = errMsg(e);
+          }
+        }
       } catch (e) {
         failed.push(p.name);
         if (!firstError) firstError = errMsg(e);
@@ -75,7 +101,13 @@ export default function AgencyRequestDialog({ open, onClose, agency, onCreated }
     setSaving(false);
     const sent = people.length - failed.length;
     if (sent) {
-      toast.success(`Request sent to ${sent} ${sent === 1 ? 'person' : 'people'} — each has a task and a notification`);
+      const withFiles = files.length && !filesFailed.size
+        ? `, with ${files.length} ${files.length === 1 ? 'file' : 'files'} attached`
+        : '';
+      toast.success(`Request sent to ${sent} ${sent === 1 ? 'person' : 'people'} — each has a task and a notification${withFiles}`);
+      if (filesFailed.size) {
+        toast.error(`Could not attach ${[...filesFailed].join(', ')}: ${fileError}. Open the task to attach it again.`);
+      }
       onCreated?.();
     }
     if (failed.length) {
@@ -119,6 +151,7 @@ export default function AgencyRequestDialog({ open, onClose, agency, onCreated }
               Without a due date the task is in each person's task list but not on their schedule or calendar.
             </Typography>
           )}
+          <PendingAttachments files={files} onChange={setFiles} label="Pictures and files" />
         </Stack>
       </DialogContent>
       <DialogActions>

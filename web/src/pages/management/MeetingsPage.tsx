@@ -12,6 +12,7 @@ import LoadError from '../../components/LoadError';
 import { ListSkeleton } from '../../components/Skeletons';
 import { toast } from '../../components/toast';
 import MeetingFormDialog, { type MeetingFormValue, useEmployeeOptions } from './MeetingFormDialog';
+import { uploadPending } from '../../components/PendingAttachments';
 
 /**
  * Meetings (owner, 2026-11-30): the morning meeting, the weekly meeting and any other - agenda,
@@ -55,9 +56,13 @@ export default function MeetingsPage() {
   }, [type, query]);
   useEffect(() => { load(); }, [load]);
 
-  const create = async (v: MeetingFormValue) => {
+  const create = async (v: MeetingFormValue, files: File[]) => {
     const { data: m } = await api.post<{ id: string }>('/meetings', v);
-    toast.success('Meeting created');
+    // The meeting exists now, so the files chosen on the form have an id to hang off (2026-12-03).
+    // uploadPending says how many went up and names any that failed; a failed one can be attached
+    // again from the meeting's own page, which is where this goes next.
+    if (files.length) await uploadPending('meeting', m.id, files);
+    else toast.success('Meeting created');
     setCreating(false);
     nav(`/management/meetings/${m.id}`);
   };

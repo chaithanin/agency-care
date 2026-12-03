@@ -141,6 +141,24 @@ const LEGACY_ENTRY: Record<string, string> = {
 };
 export const ENTRY_KEYS: readonly string[] = [...ENTRY_TYPES.map((e) => e.key), ...Object.keys(LEGACY_ENTRY)];
 
+/**
+ * Who is OFFERED the Edit button on an office-visit report: management, an Agency Support Manager
+ * or Businessman, or somebody on the visit itself (who recorded it, or one of its sales).
+ *
+ * One function because two screens now offer that button - the Office Visits page, and the report
+ * summary inside CRM 360 (2026-12-03). It only hides a button: `PATCH /office-visits/:id` decides
+ * for real (`assertOfficeVisitAccess`), so a wrong answer here is a refused save, never an edit.
+ */
+export function canEditOfficeVisit(
+  user: { id?: string; role?: string; employee?: { position?: string | null } | null } | null | undefined,
+  v: Pick<OfficeVisit, 'createdById' | 'saleId' | 'saleIds'>,
+): boolean {
+  if (!user) return false;
+  if (['manager', 'super_admin', 'admin'].includes(user.role ?? '')) return true;
+  if (['agency_support_manager', 'businessman'].includes(user.employee?.position ?? '')) return true;
+  return v.createdById === user.id || v.saleId === user.id || (v.saleIds?.includes(user.id ?? '') ?? false);
+}
+
 // Purpose of Visit in the Office
 export const PURPOSES = [
   { key: 'buy_condo', label: 'Buy condo', emoji: '🏢' },

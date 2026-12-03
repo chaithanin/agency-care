@@ -15,6 +15,11 @@ import { AgencyController } from '../../src/agency/agency.controller';
  * counted 0; it decided with a bare update that skipped the audit entry, onboarding and welcome,
  * and rejected to `rejected`, where the Agency Approvals page sends back to `draft`; and it let a
  * closer decide where the agency routes do not. A plain agency edit could also set the status.
+ *
+ * 2026-12-03 - a manager decides too. Asked for from the Agency Approvals page ("manager needs to
+ * be able to approve it"), where a manager saw the queue and no buttons; confirmed before the
+ * change because approving starts onboarding and writes to the agency. The one list both screens
+ * read gained `manager`; a closer and a salesperson are still refused.
  */
 
 type Row = Record<string, any>;
@@ -54,7 +59,7 @@ describe('the Approval Center lists what is actually waiting', () => {
   });
 
   it('shows agencies to the people who may decide on them, and not to a closer', async () => {
-    for (const role of ['admin', 'super_admin']) {
+    for (const role of ['admin', 'super_admin', 'manager']) {
       const { ctl, db } = controller();
       await ctl.queue(as('u', role) as never);
       expect(db.agency.findMany).toHaveBeenCalled();
@@ -86,6 +91,19 @@ describe('a decision made in the Approval Center is the Agency Approvals decisio
     expect(db.agency.update).not.toHaveBeenCalled();
   });
 
+  it('a manager approves and sends back, through the same service (2026-12-03)', async () => {
+    const { ctl, db, agencies } = controller();
+    await ctl.doAction(as('u-mgr', 'manager') as never, 'agency', 'ag1', { action: 'approve' });
+    expect(agencies.approveAgency).toHaveBeenCalledWith('ag1', 'u-mgr');
+    await ctl.doAction(as('u-mgr', 'manager') as never, 'agency', 'ag1', { action: 'reject', note: 'Wrong address' });
+    expect(agencies.rejectAgency).toHaveBeenCalledWith('ag1', 'u-mgr', 'Wrong address');
+    expect(db.agency.update).not.toHaveBeenCalled();
+    // and a manager whose switcher sits at sales still decides - either role grants it
+    const second = controller();
+    await second.ctl.doAction(as('u-mgr', 'manager', 'sales') as never, 'agency', 'ag1', { action: 'approve' });
+    expect(second.agencies.approveAgency).toHaveBeenCalledWith('ag1', 'u-mgr');
+  });
+
   it('refuses a closer and a salesperson, and an action that is neither', async () => {
     for (const role of ['closer', 'sales']) {
       const { ctl, agencies } = controller();
@@ -100,7 +118,11 @@ describe('a decision made in the Approval Center is the Agency Approvals decisio
     const proto = AgencyController.prototype as Row;
     expect(Reflect.getMetadata(ROLES_KEY, proto.approveAgency)).toEqual([...AGENCY_APPROVER_ROLES]);
     expect(Reflect.getMetadata(ROLES_KEY, proto.rejectAgency)).toEqual([...AGENCY_APPROVER_ROLES]);
-    expect([...AGENCY_APPROVER_ROLES]).toEqual(['admin', 'super_admin']);
+    expect([...AGENCY_APPROVER_ROLES]).toEqual(['admin', 'super_admin', 'manager']);
+    // NEGATIVE - the roles that only watch the queue are not in the list
+    for (const role of ['closer', 'sales', 'hr', 'marketing', 'support']) {
+      expect((AGENCY_APPROVER_ROLES as readonly string[]).includes(role)).toBe(false);
+    }
   });
 });
 

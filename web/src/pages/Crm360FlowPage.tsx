@@ -11,7 +11,10 @@ import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
 import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
-import { officeVisitsApi, OfficeVisit, purposeLabel, channelLabel } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisit, purposeLabel, channelLabel, canEditOfficeVisit } from '../api/officeVisits';
+import OfficeVisitDialog from '../components/OfficeVisitDialog';
+import { useAuth } from '../auth/AuthContext';
+import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import MonthCalendar from '../components/MonthCalendar';
 import IncompleteNotice from '../components/IncompleteNotice';
 import PersonChip from '../components/PersonChip';
@@ -66,6 +69,9 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState('');
   const [retry, setRetry] = useState(0);
+  // Edit the report without leaving the drill-down (requested 2026-12-03) - see the button below.
+  const { user } = useAuth();
+  const [editing, setEditing] = useState(false);
   // Office-visit sales are resolved through `user.findMany` on the server, so these are user ids.
   const photos = useStaffPhotos();
   useEffect(() => {
@@ -161,13 +167,33 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
             <SummaryRow label="Status" value={statusLabel(v.status)} />
             <SummaryRow label="Recorded by" value={v.createdByName} />
             {/* go to the activity itself, to edit it, add to it or assign something on it (2026-11-26) */}
-            <Box sx={{ mt: 1.5 }}>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center" sx={{ mt: 1.5 }}>
               <RecordActions r={{
                 link: `/office-visits?open=${v.id}`, openLabel: 'Open visit',
                 agencyId: v.agencyId, agencyName: v.agencyName, leadId: v.leadId, customerName: v.customerName,
               }} />
-            </Box>
+              {/*
+                Edit report (requested 2026-12-03): the same form the Office Visits page opens, so a
+                wrong purpose, customer or note found while reading the report is fixed here instead
+                of after a trip to another screen. Offered by the one rule both screens share; the
+                save is decided by the server either way.
+              */}
+              {canEditOfficeVisit(user, v) && (
+                <Button size="small" variant="outlined" startIcon={<EditRoundedIcon />} onClick={() => setEditing(true)}>
+                  Edit report
+                </Button>
+              )}
+            </Stack>
           </Box>
+        )}
+        {/*
+          Saving reloads the summary above. The list of reports and the figures on the page behind
+          keep what they showed when the drill-down opened, as they always have; they are right
+          again the next time the page loads its data.
+        */}
+        {v && editing && (
+          <OfficeVisitDialog open editFor={v} onClose={() => setEditing(false)}
+            onSaved={() => { setEditing(false); setRetry((n) => n + 1); }} />
         )}
       </DialogContent>
     </Dialog>

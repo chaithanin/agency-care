@@ -220,8 +220,9 @@ export class AgencyController {
    * 'approval-queue' as an agency id: the page that calls it, added 2026-10-26, said
    * "Agency not found" from its first day.
    *
-   * `manager` is listed for the reader, not for the guard: RolesGuard lets manager and
-   * super_admin through every @Roles, so adding it changes nothing about who gets in.
+   * `manager` is listed because it has to be: since 2026-11-30 RolesGuard lets only super_admin
+   * through every @Roles, so a manager reads this queue by being named here. (This note used to
+   * say the opposite; it predated that change.)
    */
   @Get('approval-queue')
   @Roles('admin', 'super_admin', 'manager', 'closer')

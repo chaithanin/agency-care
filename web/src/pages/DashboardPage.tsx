@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box, Chip, LinearProgress, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography, Grid, Card, CardContent,
@@ -15,6 +15,7 @@ import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import DashboardAppointments from '../components/DashboardAppointments';
+import { AuthPhoto } from '../components/LeadPhotosTab';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import { businessDaysAgo, businessToday } from '../utils/today';
@@ -77,7 +78,45 @@ interface Overview {
 }
 interface FilterOpts { teams: { id: string; name: string }[]; sellers: { id: string; name: string; code: string; teamId: string | null; position: string }[] }
 interface ComplianceRow { name: string; position: string; planned: number; met: boolean }
-interface NewLeadRow { id: string; name: string; type: string; phone: string; email: string; sales: string; status: string; interestedProject: string; registered: string }
+/**
+ * `agency` and `photoIds` (2026-12-03) are optional on purpose: the page and the API deploy as one
+ * image but a browser can hold the old page for a while, and an older answer must still render.
+ */
+interface NewLeadRow { id: string; name: string; type: string; phone: string; email: string; sales: string; status: string; interestedProject: string; registered: string; agency?: string; photoIds?: string[] }
+
+/**
+ * One Photo Evidence thumbnail in the New Leads list.
+ *
+ * The picture is fetched only once its cell is on screen. A photo can be 2 MB and a month-long
+ * range lists hundreds of leads, so loading every one when the list opens would download far more
+ * than anyone looks at. The image comes through `AuthPhoto`, i.e. the access-checked photo route —
+ * someone who may not see that customer gets "unavailable" here, exactly as on the customer page.
+ */
+function LeadThumb({ recordId, more, onOpen }: { recordId: string; more: number; onOpen: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || seen) return undefined;
+    if (typeof IntersectionObserver === 'undefined') { setSeen(true); return undefined; }
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) { setSeen(true); io.disconnect(); }
+    }, { rootMargin: '120px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [seen]);
+  const open = (e: { stopPropagation: () => void }) => { e.stopPropagation(); onOpen(); };
+  return (
+    <Stack direction="row" alignItems="center" gap={0.75}>
+      <Box ref={ref} role="button" tabIndex={0} aria-label="Open photo"
+        onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } }}
+        sx={{ width: 56, height: 56, borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider', flexShrink: 0, cursor: 'pointer', bgcolor: 'action.hover' }}>
+        {seen && <AuthPhoto recordId={recordId} style={{ cursor: 'pointer' }} />}
+      </Box>
+      {more > 0 && <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>+{more}</Typography>}
+    </Stack>
+  );
+}
 interface HoldingRow { id: string; bookingNo: string; customer: string; phone: string; agency: string; project: string; unit: string; value: number | null; bookingFee: number | null; quota: string; bookingDate: string; sales: string; closer: string }
 interface PlanRow { id: string; date: string; agency: string; seller: string; status: string; reportComplete: boolean; reason: string }
 interface PlanReport {
@@ -133,6 +172,8 @@ export default function DashboardPage() {
   // New Lead drill (list + inline detail)
   const [nlDrill, setNlDrill] = useState<{ rows: NewLeadRow[]; loading: boolean } | null>(null);
   const [nlInfo, setNlInfo] = useState<NewLeadRow | null>(null);
+  /** The Photo Evidence viewer for one lead: its photo record ids and which one is showing. */
+  const [nlPhotos, setNlPhotos] = useState<{ name: string; ids: string[]; i: number } | null>(null);
   // Holding drill (list + inline detail)
   const [holdDrill, setHoldDrill] = useState<{ rows: HoldingRow[]; loading: boolean } | null>(null);
   const [holdInfo, setHoldInfo] = useState<HoldingRow | null>(null);
@@ -224,25 +265,31 @@ export default function DashboardPage() {
       {ov && (
         <Box mb={3}>
           {/* Stat cards: New Lead Registered (range) · Holding (live) · Sellers Active Today (live) */}
+          {/*
+            Label sizes (requested 2026-12-03: "the boss needs to read it clearly"). These labels were
+            12px with 10px grey lines under them, which is unreadable from across a desk. The label
+            under each figure is now 16px and the line that explains it 13px, in the secondary text
+            colour rather than the disabled one. The Compliance row below follows the same sizes.
+          */}
           <Grid container spacing={2} mb={1}>
             <Grid item xs={12} sm={6} md={4}>
               <Card variant="outlined" onClick={openNewLeads} sx={{ borderTop: '3px solid #4F46E5', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
                 <CardContent sx={{ py: 1.75 }}>
-                  <Typography variant="caption" color="text.secondary">New Lead Registered</Typography>
+                  <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>New Lead Registered</Typography>
                   <Typography variant="h4" fontWeight={800} sx={{ color: '#4F46E5', lineHeight: 1.1 }}>
                     <CountUp value={nl?.total ?? 0} format={int} index={0} />
                   </Typography>
-                  <Typography variant="caption" color="text.disabled" sx={{ fontSize: 10 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ fontSize: 13 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography>
                   <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center' }}>
                     {breakdown.map(([lab, n], i) => (
-                      <Typography key={lab} variant="caption" sx={{ fontSize: 11.5 }}>
+                      <Typography key={lab} variant="body2" sx={{ fontSize: 14 }}>
                         {i > 0 && <Box component="span" sx={{ color: 'text.disabled', mx: 0.4 }}>·</Box>}
                         <b>{lab}</b> {n}
                       </Typography>
                     ))}
                   </Box>
                   {nl && nl.byType.online > 0 && nl.platforms.length > 0 && (
-                    <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 0.5, fontSize: 10.5 }}>
+                    <Typography variant="body2" color="text.secondary" sx={{ display: 'block', mt: 0.5, fontSize: 13 }}>
                       Online: {nl.platforms.map((p) => `${p.label} ${p.count}`).join(' · ')}
                     </Typography>
                   )}
@@ -256,8 +303,8 @@ export default function DashboardPage() {
                   <Typography variant="h4" fontWeight={800} sx={{ color: '#f59e0b', lineHeight: 1.1 }}>
                     <CountUp value={ov.holdings} format={int} index={1} />
                   </Typography>
-                  <Typography variant="caption" color="text.secondary">Holding</Typography>
-                  <Typography variant="caption" color="text.disabled" display="block" sx={{ fontSize: 10 }}>deals in the Holding stage now</Typography>
+                  <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>Holding</Typography>
+                  <Typography variant="body2" color="text.secondary" display="block" sx={{ fontSize: 13 }}>deals in the Holding stage now</Typography>
                 </CardContent>
               </Card>
             </Grid>
@@ -268,8 +315,8 @@ export default function DashboardPage() {
                   <Typography variant="h4" fontWeight={800} sx={{ color: '#16a34a', lineHeight: 1.1 }}>
                     <CountUp value={ov.activity.total} format={int} index={2} />
                   </Typography>
-                  <Typography variant="caption" color="text.secondary">Total Salespeople Activity Today</Typography>
-                  <Typography variant="caption" color="text.disabled" display="block" sx={{ fontSize: 10 }}>visit agency + call/text + office visit</Typography>
+                  <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>Total Salespeople Activity Today</Typography>
+                  <Typography variant="body2" color="text.secondary" display="block" sx={{ fontSize: 13 }}>visit agency + call/text + office visit</Typography>
                 </CardContent>
               </Card>
             </Grid>
@@ -301,7 +348,7 @@ export default function DashboardPage() {
                         <Typography variant="h5" fontWeight={800} sx={{ color }}>
                           <CountUp value={val} format={int} index={i} />
                         </Typography>
-                        <Typography variant="caption" color="text.secondary">{label}</Typography>
+                        <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16, lineHeight: 1.3 }}>{label}</Typography>
                       </CardContent>
                     </Card>
                   </Grid>
@@ -511,12 +558,12 @@ export default function DashboardPage() {
       </Dialog>
 
       {/* ── New Lead Registered drill: list ── */}
-      <Dialog open={!!nlDrill} onClose={() => setNlDrill(null)} maxWidth="md" fullWidth>
+      <Dialog open={!!nlDrill} onClose={() => setNlDrill(null)} maxWidth="lg" fullWidth>
         <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>New Leads Registered ({nlDrill?.rows.length ?? 0})<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography></Typography><Tooltip title="Close"><IconButton onClick={() => setNlDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
         <DialogContent dividers sx={{ overflowX: 'auto' }}>
           {nlDrill?.loading && <LinearProgress sx={{ mb: 1 }} />}
           <Table size="small" stickyHeader>
-            <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}><TableCell>Name</TableCell><TableCell>Type</TableCell><TableCell>Registered</TableCell><TableCell>Sales</TableCell><TableCell>Phone</TableCell></TableRow></TableHead>
+            <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}><TableCell>Name</TableCell><TableCell>Type</TableCell><TableCell>Registered</TableCell><TableCell>Sales</TableCell><TableCell>Agency</TableCell><TableCell>Phone</TableCell><TableCell>Photo</TableCell></TableRow></TableHead>
             <TableBody>
               {(nlDrill?.rows ?? []).map((r) => (
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setNlInfo(r)}>
@@ -524,13 +571,49 @@ export default function DashboardPage() {
                   <TableCell><Typography variant="caption">{r.type}</Typography></TableCell>
                   <TableCell><Typography variant="caption" color="text.secondary">{fmtShort(r.registered)}</Typography></TableCell>
                   <TableCell><Typography variant="caption">{r.sales}</Typography></TableCell>
+                  {/* Which agency brought the customer, then the Photo Evidence (2026-12-03). */}
+                  <TableCell><Typography variant="body2" fontWeight={r.agency ? 600 : 400} color={r.agency ? 'text.primary' : 'text.secondary'}>{r.agency || '—'}</Typography></TableCell>
                   <TableCell><Typography variant="caption" color="text.secondary">{r.phone || '—'}</Typography></TableCell>
+                  <TableCell>
+                    {r.photoIds?.length
+                      ? <LeadThumb recordId={r.photoIds[0]} more={r.photoIds.length - 1} onOpen={() => setNlPhotos({ name: r.name, ids: r.photoIds ?? [], i: 0 })} />
+                      : <Typography variant="caption" color="text.secondary">—</Typography>}
+                  </TableCell>
                 </TableRow>
               ))}
-              {!nlDrill?.loading && (nlDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ color: 'text.secondary', py: 3 }}>No new leads in this range</TableCell></TableRow>}
+              {!nlDrill?.loading && (nlDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ color: 'text.secondary', py: 3 }}>No new leads in this range</TableCell></TableRow>}
             </TableBody>
           </Table>
-          <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>Click a lead to see its details.</Typography>
+          <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>Click a lead to see its details, or a photo to enlarge it.</Typography>
+        </DialogContent>
+      </Dialog>
+
+      {/* Photo Evidence viewer for one lead (2026-12-03): opened from a thumbnail in the list or in Lead Details. */}
+      <Dialog open={!!nlPhotos} onClose={() => setNlPhotos(null)} maxWidth="lg">
+        <DialogTitle>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" gap={2}>
+            <Typography fontWeight={700}>
+              {nlPhotos?.name}
+              {nlPhotos && nlPhotos.ids.length > 1 && (
+                <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{nlPhotos.i + 1} / {nlPhotos.ids.length}</Typography>
+              )}
+            </Typography>
+            <Tooltip title="Close"><IconButton onClick={() => setNlPhotos(null)} aria-label="Close"><Close /></IconButton></Tooltip>
+          </Stack>
+        </DialogTitle>
+        <DialogContent dividers sx={{ textAlign: 'center' }}>
+          <Box sx={{ minWidth: 280, minHeight: 200, display: 'grid', placeItems: 'center' }}>
+            {nlPhotos && (
+              <AuthPhoto key={nlPhotos.ids[nlPhotos.i]} recordId={nlPhotos.ids[nlPhotos.i]}
+                style={{ objectFit: 'contain', maxWidth: '85vw', maxHeight: '70vh', width: 'auto', height: 'auto', cursor: 'default' }} />
+            )}
+          </Box>
+          {nlPhotos && nlPhotos.ids.length > 1 && (
+            <Stack direction="row" justifyContent="center" gap={1} mt={1.5}>
+              <Button size="small" variant="outlined" disabled={nlPhotos.i === 0} onClick={() => setNlPhotos((p) => (p ? { ...p, i: p.i - 1 } : p))}>Previous</Button>
+              <Button size="small" variant="outlined" disabled={nlPhotos.i === nlPhotos.ids.length - 1} onClick={() => setNlPhotos((p) => (p ? { ...p, i: p.i + 1 } : p))}>Next</Button>
+            </Stack>
+          )}
         </DialogContent>
       </Dialog>
 
@@ -544,12 +627,23 @@ export default function DashboardPage() {
               {([
                 ['Contact', [nlInfo.phone, nlInfo.email].filter(Boolean).join(' · ')],
                 ['Assigned Sales', nlInfo.sales],
+                ['Agency', nlInfo.agency ?? ''],
                 ['Status', nlInfo.status],
                 ['Interested Project', nlInfo.interestedProject],
                 ['Registered', fmtDate(nlInfo.registered)],
               ] as [string, string][]).filter(([, v]) => v && v.trim()).map(([lab, v]) => (
                 <Box key={lab}><Typography variant="caption" color="text.secondary" fontWeight={700} display="block">{lab}</Typography><Typography variant="body2">{v}</Typography></Box>
               ))}
+              {!!nlInfo.photoIds?.length && (
+                <Box>
+                  <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" mb={0.5}>Photo Evidence ({nlInfo.photoIds.length})</Typography>
+                  <Stack direction="row" gap={0.75} flexWrap="wrap">
+                    {nlInfo.photoIds.map((pid, i) => (
+                      <LeadThumb key={pid} recordId={pid} more={0} onOpen={() => setNlPhotos({ name: nlInfo.name, ids: nlInfo.photoIds ?? [], i })} />
+                    ))}
+                  </Stack>
+                </Box>
+              )}
               <Button component={Link} to={`/customers/${nlInfo.id}`} variant="outlined" size="small" sx={{ alignSelf: 'flex-start', mt: 0.5 }}>→ Open full lead</Button>
             </Stack>
           )}

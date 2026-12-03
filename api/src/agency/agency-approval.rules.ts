@@ -11,7 +11,8 @@ import { BadRequestException } from '@nestjs/common';
  *  - it decided with a bare update - no audit entry, no onboarding, no welcome email or LINE
  *    greeting - and a rejection there set `rejected`, a status nothing else knows, where the
  *    Agency Approvals page sends the agency back to `draft` for the seller to fix;
- *  - it let a closer decide, while the agency routes allow only admin and super_admin.
+ *  - it let a closer decide, while the agency routes allowed only admin and super_admin
+ *    (a manager was added to both on 2026-12-03 - see AGENCY_APPROVER_ROLES).
  * Both screens now read their rule from here and decide through AgencyService.
  */
 
@@ -37,12 +38,19 @@ export function assertAwaitingDecision(agency: { name: string; approvalStatus: s
 }
 
 /**
- * The roles that may approve or send back a submitted agency: the agency routes' rule, and the
- * rule the Agency Approvals page shows its buttons by. Unchanged, except that the Approval Center
- * no longer adds closers. (RolesGuard also lets a manager through every @Roles - a known,
- * separate decision; neither screen offers a manager the buttons.)
+ * The roles that may approve or send back a submitted agency: the agency routes' rule, the rule
+ * the Agency Approvals page shows its buttons by, and the Approval Center's rule for its Agency
+ * tab. Closers are not in it (they watch the queue).
+ *
+ * A MANAGER decides too (confirmed 2026-12-03: "manager needs to be able to approve"). This
+ * REVERSES one of the choices of 2026-11-30, when RolesGuard lost its manager bypass and agency
+ * approval was put in the administrators-only group (test/security/manager-no-bypass.spec.ts) -
+ * from that day until this one the server refused a manager here, and neither screen offered the
+ * buttons. `manager` is now named, which is the only way a manager passes a role check; the rest
+ * of that administrators-only group is untouched. The web page reads the same three roles
+ * (`ADMIN_ROLES` in auth/roleAccess.ts).
  */
-export const AGENCY_APPROVER_ROLES = ['admin', 'super_admin'] as const;
+export const AGENCY_APPROVER_ROLES = ['admin', 'super_admin', 'manager'] as const;
 
 /**
  * The approval decision is made only through submit / approve / reject. A plain create or edit of
