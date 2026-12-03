@@ -6,7 +6,7 @@ import { OfficeVisitService } from '../../src/office-visit/office-visit.service'
 import { OfficeVisitController } from '../../src/office-visit/office-visit.controller';
 import {
   OLD_CUSTOMER_PURPOSE_KEYS, isOldCustomerVisit, oldCustomerPatch, purchaseStatusOf, purchasedDealWhere,
-  purchasedUnitLabel, reportComplete, searchWords, toFollowUpRequired,
+  interestedOnly, purchasedUnitLabel, reportComplete, searchWords, toFollowUpRequired,
 } from '../../src/office-visit/old-customer.rules';
 
 /**
@@ -168,6 +168,17 @@ describe('which deals are a unit the customer bought', () => {
   it('a unit reads "Project · Unit · Type", and says what is missing', () => {
     expect(purchasedUnitLabel({ projectName: 'Harmonia', unit: 'A-1203', propertyType: '1 Bedroom' })).toBe('Harmonia · Unit A-1203 · 1 Bedroom');
     expect(purchasedUnitLabel({})).toBe('Project not recorded · Unit not recorded');
+  });
+
+  it('a deal with no project shows the projects it was interested in, marked as such', () => {
+    expect(purchasedUnitLabel({ interestedProjects: ['Love It'] })).toBe('Interested: Love It · Unit not recorded');
+    expect(purchasedUnitLabel({ interestedProjects: [' Love It ', 'Harmonia', 'Love It', ''] }))
+      .toBe('Interested: Love It, Harmonia · Unit not recorded');
+    // the deal's own project always wins - an interest is never shown beside or instead of it
+    expect(purchasedUnitLabel({ projectName: 'Harmonia', interestedProjects: ['Love It'], unit: 'A-1203' }))
+      .toBe('Harmonia · Unit A-1203');
+    expect(purchasedUnitLabel({ interestedProjects: [] })).toBe('Project not recorded · Unit not recorded');
+    expect(interestedOnly(null)).toEqual([]);
   });
 });
 
@@ -413,6 +424,20 @@ describe('purchased units - the searchable dropdown', () => {
       bookingId: 'd1', bookingNo: 'BK-0042', customerName: 'Mr Old', projectName: 'Harmonia', unit: 'A-1203',
       propertyType: '1 Bedroom', purchaseStatus: 'purchased', purchaseStatusLabel: 'Purchased',
       label: 'Harmonia · Unit A-1203 · 1 Bedroom',
+    });
+    expect(u.interestedProjects).toEqual([]); // it has a project, so no interest is shown
+  });
+
+  it('a deal with no project and no unit offers its interested projects as a hint', async () => {
+    const bare: Deal = {
+      ...HARMONIA_DEAL, id: 'd2', bookingNo: 'BK-20261111-07', projectId: null, projectName: null,
+      unit: null, building: null, floor: null, unitId: null, unitIds: [], interestedProjects: ['Love It', 'Harmonia'],
+    };
+    const { svc } = harness({ deals: [bare] });
+    const [u] = await svc.purchasedUnits(MANAGER, 'mr old');
+    expect(u).toMatchObject({
+      bookingNo: 'BK-20261111-07', projectName: null, interestedProjects: ['Love It', 'Harmonia'],
+      label: 'Interested: Love It, Harmonia · Unit not recorded', purchaseStatus: 'purchased',
     });
   });
 });

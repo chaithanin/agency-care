@@ -105,6 +105,11 @@ export default function OldCustomerVisitSection(p: {
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                       {[o.customerName, o.customerPhone, o.bookingNo].filter(Boolean).join(' · ')}
                     </Typography>
+                    {!o.projectName && !!o.interestedProjects?.length && (
+                      <Typography variant="caption" color="warning.main" sx={{ display: 'block' }}>
+                        No project on the deal - showing the project(s) the customer was interested in
+                      </Typography>
+                    )}
                   </Box>
                   {o.purchaseStatusLabel && (
                     <Chip size="small" variant="outlined" label={o.purchaseStatusLabel}
