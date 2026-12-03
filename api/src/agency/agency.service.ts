@@ -23,7 +23,7 @@ import {
   describePeriod, locationView, soldUnitsSummary,
 } from './sold-units.rules';
 import { totalsByAgency, totalsFor } from './commission-totals';
-import { buildPerformanceTable, performanceSearchWords } from './agency-performance.rules';
+import { agenciesWithoutSales, buildPerformanceTable, performanceSearchWords, performanceSoldFilter } from './agency-performance.rules';
 import { ESC, escapeLike } from '../legacy/legacy.service';
 // Bangkok's today, not the database's. Postgres `CURRENT_DATE` is UTC here and would move the
 // cut-off by seven hours — the boundary class this project keeps hitting.
@@ -1981,7 +1981,7 @@ export class AgencyService {
    * No `dataScope` filter, deliberately: legacy Venio deals are most of 2023 and 2024.
    * `deleted_at IS NULL` is NOT optional — a deleted deal must not count for anybody.
    */
-  async performance(years?: string, project?: string, q?: string) {
+  async performance(years?: string, project?: string, q?: string, sold?: string) {
     /**
      * Years are filtered in the RULES, not in this query, on purpose.
      *
@@ -2125,15 +2125,61 @@ export class AgencyService {
       if (a.employee?.id && !emps.some((x) => x.id === a.employee.id)) emps.push({ id: a.employee.id, name });
       sellerEmployeesBy.set(a.agencyId, emps);
     }
+
+    /**
+     * `?sold=none` (2026-12-03): only the agencies that introduced deals in this selection and won
+     * none of them. What that means, and why an agency with an undated won deal is left out rather
+     * than listed, is in agency-performance.rules.ts (`agenciesWithoutSales`).
+     *
+     * Applied here, to the server's own table, so the Grand Total row is the total of the rows that
+     * are listed. The extra query runs only when the filter is on: the won deals the table could NOT
+     * count - no date at all, or a date after today - by agency, under the same project and search.
+     */
+    const soldFilter = performanceSoldFilter(sold);
+    let view = table;
+    let soldUncountedLeftOut = 0;
+    if (soldFilter === 'none') {
+      const uncounted = wonKeys.length
+        ? await this.prisma.$queryRaw<Array<{ agencyId: string }>>`
+            SELECT DISTINCT b.agency_id AS "agencyId"
+              FROM bookings b
+              LEFT JOIN agencies a ON a.id = b.agency_id
+              LEFT JOIN venio_deals vd ON vd.deal_no = b.venio_deal_no
+              LEFT JOIN projects p ON p.id = b.project_id
+             WHERE b.deleted_at IS NULL
+               AND b.agency_id IS NOT NULL
+               AND b.status IN (${Prisma.join(wonKeys)})
+               AND (COALESCE(b.booking_date, vd.expected_close_date) IS NULL
+                    OR COALESCE(b.booking_date, vd.expected_close_date)::date > ${today}::date)
+               ${projectSql}
+               ${searchSql}`
+        : [];
+      const filtered = agenciesWithoutSales(
+        table,
+        new Set(won.filter((w) => w.agencyId && Number(w.deals) > 0).map((w) => w.agencyId as string)),
+        new Set(uncounted.map((u) => u.agencyId)),
+      );
+      view = filtered.table;
+      soldUncountedLeftOut = filtered.leftOut;
+    }
+
     return {
-      ...table,
+      ...view,
       project: (project ?? '').trim() || null,
       /** The search as applied - the words, so the page can say what it is showing. */
       q: performanceSearchWords(q).join(' ') || null,
-      // Summed from the full grouped aggregate, never from rows a page might cap.
-      soldTotal: won.reduce((t, w) => ({ deals: t.deals + Number(w.deals), units: t.units + Number(w.units) }), { deals: 0, units: 0 }),
+      /** The sold filter as applied, and how many agencies it left out for an uncountable won deal. */
+      soldFilter,
+      soldUncountedLeftOut,
+      /** How many agencies are listed - the row for deals with no agency is not one (2026-12-03). */
+      agencyCount: view.agencies.filter((a) => a.agencyId).length,
+      // Summed from the full grouped aggregate, never from rows a page might cap. Under `sold=none`
+      // every row listed has sold nothing, so the total of the rows listed is nothing.
+      soldTotal: soldFilter === 'none'
+        ? { deals: 0, units: 0 }
+        : won.reduce((t, w) => ({ deals: t.deals + Number(w.deals), units: t.units + Number(w.units) }), { deals: 0, units: 0 }),
       projects: projects.map((x) => x.name),
-      agencies: table.agencies.map((a) => ({
+      agencies: view.agencies.map((a) => ({
         ...a,
         sold: wonBy.get(a.agencyId ?? '') ?? { deals: 0, units: 0 },
         sellers: a.agencyId ? sellersBy.get(a.agencyId) ?? [] : [],

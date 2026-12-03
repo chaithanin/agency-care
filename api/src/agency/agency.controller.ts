@@ -193,10 +193,16 @@ export class AgencyController {
    */
   @Roles('manager', 'super_admin', 'admin')
   @Get('performance')
-  performance(@Query('years') years?: string, @Query('project') project?: string, @Query('q') q?: string) {
+  performance(
+    @Query('years') years?: string,
+    @Query('project') project?: string,
+    @Query('q') q?: string,
+    @Query('sold') sold?: string,
+  ) {
     // `?years=2024,2025` picks the columns. Absent or empty means every year in the data.
     // `?q=` searches agency, seller, customer, unit and booking number (owner, 2026-11-30).
-    return this.service.performance(years, project, q);
+    // `?sold=none` lists only agencies that introduced deals and won none of them (2026-12-03).
+    return this.service.performance(years, project, q, sold);
   }
 
   /** The deals behind one row of the performance report. Declared above `:id` for the same reason. */
@@ -220,8 +226,9 @@ export class AgencyController {
    * 'approval-queue' as an agency id: the page that calls it, added 2026-10-26, said
    * "Agency not found" from its first day.
    *
-   * `manager` is listed for the reader, not for the guard: RolesGuard lets manager and
-   * super_admin through every @Roles, so adding it changes nothing about who gets in.
+   * `manager` is listed because it has to be: since 2026-11-30 RolesGuard lets only super_admin
+   * through every @Roles, so a manager reads this queue by being named here. (This note used to
+   * say the opposite; it predated that change.)
    */
   @Get('approval-queue')
   @Roles('admin', 'super_admin', 'manager', 'closer')

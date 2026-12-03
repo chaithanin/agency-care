@@ -195,8 +195,13 @@ export default function DashboardAppointments({ search = '' }: { search?: string
             block below counts. The title names what the card covers; each half keeps its OWN
             count, because one number summing appointments and visits would be a figure whose unit
             is two different things and which no list could then open honestly.
+
+            Renamed "Today" → "Plan of today for Sales" (requested 2026-12-03). The appointments
+            half is hidden (SHOW_TODAY_APPOINTMENTS), so what the card shows is the sales team's
+            visit / call / text plans for the day. If that half is switched back on, this title
+            stops covering the whole card and needs another look.
           */}
-          <Typography variant="subtitle1" fontWeight={700}>Today</Typography>
+          <Typography variant="subtitle1" fontWeight={700}>Plan of today for Sales</Typography>
         </Stack>
 
         {/*

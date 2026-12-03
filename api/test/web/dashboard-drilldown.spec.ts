@@ -81,6 +81,9 @@ const MUST_STAY_WIRED = [
   // would have opened roughly three times the rows the figure counted.
   'components/DashboardTodayVisits.tsx:VisitFigure',
   'pages/AgencySalesPage.tsx:Stat',                // every tile opens the agency table it totals
+  // Dashboard -> Seller Performance (2026-12-03): each "done / planned" cell opens the plans it
+  // counts and AGENCY opens the agencies assigned - test/dashboard/seller-performance-drill.spec.ts.
+  'pages/DashboardPage.tsx:DrillFigure',
 ];
 
 describe('dashboard figures can open the data behind them', () => {

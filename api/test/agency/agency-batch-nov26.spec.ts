@@ -50,8 +50,10 @@ describe('Agency Performance — project, sold units, sellers', () => {
   it('the project filter applies to the table, the counts and the sold units alike', () => {
     // If only the table were filtered, "sold" could exceed "introduced" for a project.
     expect(code).toMatch(/function performanceProjectSql[\s\S]{0,300}COALESCE\(p\.name, b\.project_name\) = \$\{proj\}/);
-    expect((perf.match(/\$\{projectSql\}/g) ?? []).length).toBe(3);
-    expect((perf.match(/LEFT JOIN projects p ON p\.id = b\.project_id/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    // Four since 2026-12-03: the "not sold" filter's query for won deals no year column can hold
+    // carries the same project (agency-performance-not-sold.spec.ts).
+    expect((perf.match(/\$\{projectSql\}/g) ?? []).length).toBe(4);
+    expect((perf.match(/LEFT JOIN projects p ON p\.id = b\.project_id/g) ?? []).length).toBeGreaterThanOrEqual(4);
     expect(deals).toContain('${projectSql}');
   });
 
@@ -66,7 +68,9 @@ describe('Agency Performance — project, sold units, sellers', () => {
   });
 
   it('the sold grand total is summed on the server from the full aggregate', () => {
-    expect(perf).toMatch(/soldTotal: won\.reduce/);
+    // Under `?sold=none` (2026-12-03) every row listed sold nothing, so the total is zero there;
+    // otherwise it is still the sum of the full aggregate.
+    expect(perf).toMatch(/soldTotal: soldFilter === 'none'\s*\? \{ deals: 0, units: 0 \}\s*: won\.reduce/);
   });
 
   it('the drill-down uses the row\'s own date rule, and the "no agency" row is reachable', () => {

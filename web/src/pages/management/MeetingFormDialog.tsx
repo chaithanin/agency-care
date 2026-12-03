@@ -4,6 +4,7 @@ import {
 } from '@mui/material';
 import { api, errMsg } from '../../api/client';
 import { toast } from '../../components/toast';
+import PendingAttachments from '../../components/PendingAttachments';
 import { BIG, MEETING_TYPES, bangkokToday } from './mgmt';
 
 /** An employee as the pickers need one. These are EMPLOYEE ids - what a task is assigned to. */
@@ -35,14 +36,21 @@ const DEFAULT_TIME: Record<string, string> = { morning: '08:30', weekly: '10:00'
 const DEFAULT_TITLE: Record<string, string> = { morning: 'Morning meeting', weekly: 'Weekly meeting', other: '' };
 
 /**
- * Create or edit a meeting's own fields. Action items and files are added on the meeting's page,
- * where the meeting already has an id for them to hang off.
+ * Create or edit a meeting's own fields. Action items are added on the meeting's page, where the
+ * meeting already has an id for them to hang off.
+ *
+ * Files (requested 2026-12-03): a NEW meeting can have files chosen right here. They wait in the
+ * form and are sent once the meeting exists - the same pattern as Company Documents and the Assign
+ * Task wizard (PendingAttachments). When EDITING, the dialog shows no file picker: the meeting's
+ * page already has its Files block directly behind this dialog, and a second way to attach to the
+ * same record is how two lists drift apart.
  */
 export default function MeetingFormDialog({ initial, employees, onClose, onSave }: {
   initial?: Partial<MeetingFormValue>;
   employees: EmpOption[];
   onClose: () => void;
-  onSave: (v: MeetingFormValue) => Promise<void>;
+  /** `files` is always empty when editing. */
+  onSave: (v: MeetingFormValue, files: File[]) => Promise<void>;
 }) {
   /** No `initial` = a new meeting. */
   const editing = !!initial;
@@ -57,6 +65,7 @@ export default function MeetingFormDialog({ initial, employees, onClose, onSave 
     minutes: initial?.minutes ?? '',
   });
   const [busy, setBusy] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
   const set = (patch: Partial<MeetingFormValue>) => setV((cur) => ({ ...cur, ...patch }));
 
   const changeType = (type: string) => {
@@ -74,7 +83,7 @@ export default function MeetingFormDialog({ initial, employees, onClose, onSave 
     if (!v.title.trim()) { toast.error('Please enter a title'); return; }
     if (!v.meetingDate) { toast.error('Please choose the meeting date'); return; }
     setBusy(true);
-    try { await onSave(v); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+    try { await onSave(v, editing ? [] : files); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
 
   const chosen = employees.filter((e) => v.attendeeIds.includes(e.id));
@@ -107,6 +116,7 @@ export default function MeetingFormDialog({ initial, employees, onClose, onSave 
           <TextField label="Agenda" value={v.agenda} onChange={(e) => set({ agenda: e.target.value })} multiline minRows={3} />
           <TextField label="Minutes" value={v.minutes} onChange={(e) => set({ minutes: e.target.value })} multiline minRows={4}
             helperText={editing ? undefined : 'You can also write the minutes after the meeting.'} />
+          {!editing && <PendingAttachments files={files} onChange={setFiles} label="Files" />}
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>

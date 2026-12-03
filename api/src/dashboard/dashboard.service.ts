@@ -3,7 +3,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { businessDay, businessInstants, dayRangeFilter } from '../common/day-range';
 import { SELLING_POSITIONS } from '../common/positions';
-import { addToSplit, emptySplit, type SellerActivitySplit } from './seller-activity-split';
+import {
+  SELLER_ACTIVITY_BUCKETS, addToSplit, emptySplit, isDonePlan, isPlannedPlan, sellerActivityBucket,
+  type SellerActivityBucket, type SellerActivitySplit,
+} from './seller-activity-split';
 
 // Outcomes where the rep went/attempted but the visit did NOT succeed (kept out of "Visited Successfully").
 const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancelled_by_agency', 'cannot_contact'];
@@ -140,6 +143,20 @@ export class DashboardService {
     return { dayKey: d.dateKey, dayStart: d.start, dayEndExcl: d.endExclusive, todayStr: d.ymd };
   }
 
+  /**
+   * The `planDate` bounds of the dashboard's date range - what the Seller Performance table counts.
+   *
+   * One function because two places must use the same bounds: the table (`overview`) and the list
+   * behind each of its cells (`sellerPlans`, 2026-12-03). If they disagreed, clicking "1/4" would
+   * open a list of some other length. `planDate` is a date key (UTC midnight), so it is bounded by
+   * the range's keys, not by Bangkok instants. A missing range is today.
+   */
+  private plannedKeys(fromStr?: string, toStr?: string) {
+    const { dayKey } = this.bkkDay();
+    const asked = dayRangeFilter(fromStr, toStr, 'The dashboard date range');
+    return { asked, planned: { gte: asked?.gte ?? dayKey, lt: asked?.lt ?? new Date(dayKey.getTime() + 86_400_000) } };
+  }
+
   // ── Interactive overview — New Lead (date-range) + live snapshots (Holding / Active / Plan vs Actual) ──
   async overview(fromStr?: string, toStr?: string, team?: string, seller?: string) {
     const { dayKey, dayStart, dayEndExcl, todayStr } = this.bkkDay();
@@ -148,10 +165,9 @@ export class DashboardService {
     // Bangkok days (owner, 2026-11-19). An asked range is read and refused by the shared rule (a bad
     // or backwards range is a 400, not a 500 or an empty board); its keys bound `planDate` (@db.Date)
     // and its Bangkok instants bound `createdAt`. A missing end is today, as before.
-    const asked = dayRangeFilter(fromStr, toStr, 'The dashboard date range');
+    const { asked, planned } = this.plannedKeys(fromStr, toStr);
     const askedAt = businessInstants(asked);
     const created = { gte: askedAt?.gte ?? dayStart, lt: askedAt?.lt ?? dayEndExcl };
-    const planned = { gte: asked?.gte ?? dayKey, lt: asked?.lt ?? new Date(dayKey.getTime() + 86_400_000) };
     const weekStart = new Date(dayKey); weekStart.setUTCDate(dayKey.getUTCDate() - dayKey.getUTCDay()); // Sunday
 
     const { emps, empIds, userIds, filtered } = await this.scope(team, seller);
@@ -334,6 +350,86 @@ export class DashboardService {
     return list.map(map);
   }
 
+  /**
+   * The plans behind one cell of Seller Performance (requested 2026-12-03: "when we click the number
+   * it should open and show the data").
+   *
+   * A cell reads "done / planned" for one salesperson and one kind of activity. This returns the
+   * PLANNED plans of that cell - as many rows as the number after the slash - each saying whether it
+   * is one of the DONE ones. It is the table's own counting, not a second copy of it:
+   *  - the same `planDate` bounds (`plannedKeys`, shared with `overview`);
+   *  - the same rule for which column a plan is in (`sellerActivityBucket`);
+   *  - the same "planned" and "done" (`isPlannedPlan` / `isDonePlan`).
+   * So the list cannot hold a different number of rows from the figure that was clicked.
+   *
+   * The salesperson must be one the table lists (`scope`, with no team: the same active selling
+   * staff). Anyone else gets an empty list rather than plans the table never showed.
+   */
+  async sellerPlans(employeeId: string, bucket: string, fromStr?: string, toStr?: string) {
+    // No salesperson named means no list - NOT everybody's plans: `scope()` reads a missing seller as
+    // "all", and Prisma drops an `employeeId: undefined` from the where.
+    if (!employeeId || !(SELLER_ACTIVITY_BUCKETS as readonly string[]).includes(bucket)) return [];
+    const { planned } = this.plannedKeys(fromStr, toStr);
+    const { emps } = await this.scope(undefined, employeeId);
+    if (!emps.length) return [];
+    const rows = await this.prisma.visitPlan.findMany({
+      where: { planDate: planned, employeeId },
+      orderBy: [{ planDate: 'asc' }, { planTime: 'asc' }],
+      select: {
+        id: true, planDate: true, planTime: true, status: true, outcome: true,
+        workflowTemplate: true, actionType: true, communicationType: true, plannedCommunicationType: true,
+        agency: { select: { id: true, code: true, name: true } },
+        report: { select: { id: true, summary: true } },
+      },
+    });
+    return rows
+      .filter((p) => isPlannedPlan(p) && sellerActivityBucket(p) === (bucket as SellerActivityBucket))
+      .map((p) => ({
+        id: p.id,
+        date: p.planDate.toISOString().slice(0, 10),
+        time: p.planTime ?? null,
+        agencyId: p.agency?.id ?? null,
+        agency: `${p.agency?.code ?? ''} ${p.agency?.name ?? ''}`.trim(),
+        status: p.status,
+        outcome: p.outcome ?? null,
+        done: isDonePlan(p),
+        reportComplete: !!p.report,
+        summary: p.report?.summary ?? null,
+      }));
+  }
+
+  /**
+   * The agencies behind the AGENCY figure of a Seller Performance row (2026-12-03): the salesperson's
+   * ACTIVE assignments - the rows `overview` counts with its `agencyAssignment.groupBy`, so the list
+   * has exactly that many rows.
+   */
+  async sellerAgencies(employeeId: string) {
+    if (!employeeId) return []; // see sellerPlans: a missing id must not mean "everybody"
+    const { emps } = await this.scope(undefined, employeeId);
+    if (!emps.length) return [];
+    const rows = await this.prisma.agencyAssignment.findMany({
+      where: { isActive: true, employeeId },
+      select: {
+        id: true, assignedAt: true,
+        agency: { select: { id: true, code: true, name: true, level: true, zone: true, province: true, status: true, lastVisitAt: true } },
+      },
+    });
+    return rows
+      .map((r) => ({
+        assignmentId: r.id,
+        assignedAt: r.assignedAt.toISOString(),
+        agencyId: r.agency?.id ?? null,
+        code: r.agency?.code ?? '',
+        name: r.agency?.name ?? '',
+        level: r.agency?.level ?? null,
+        zone: r.agency?.zone ?? null,
+        province: r.agency?.province ?? null,
+        status: r.agency?.status ?? null,
+        lastVisitAt: r.agency?.lastVisitAt ? r.agency.lastVisitAt.toISOString() : null,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   // ── Report summary behind one plan (drill: click a plan → what the sales input) ──
   async planReport(planId: string) {
     return this.prisma.visitPlan.findUnique({
@@ -358,7 +454,7 @@ export class DashboardService {
       orderBy: { createdAt: 'desc' },
       select: {
         id: true, name: true, leadType: true, onlineChannel: true, phone: true, mobile: true, email: true,
-        ownerIds: true, reportStatus: true, status: true, interestedProjects: true, agencyName: true, createdAt: true,
+        ownerIds: true, reportStatus: true, status: true, interestedProjects: true, agencyId: true, agencyName: true, createdAt: true,
       },
     });
     const ownerIdSet = new Set<string>();
@@ -367,6 +463,28 @@ export class DashboardService {
       ? await this.prisma.employee.findMany({ where: { id: { in: [...ownerIdSet] } }, select: { id: true, name: true } })
       : [];
     const ownerMap = new Map(owners.map((o) => [o.id, o.name]));
+
+    // Which agency brought the customer (requested 2026-12-03 — the list showed "Agency" as a type
+    // and never said which one). `agencyName` is what registration stored; when a lead carries only
+    // the link, the name is read from the agency itself so the column is not blank for it.
+    const linkOnly = [...new Set(rows.filter((r) => r.agencyId && !r.agencyName?.trim()).map((r) => r.agencyId as string))];
+    const linked = linkOnly.length
+      ? await this.prisma.agency.findMany({ where: { id: { in: linkOnly } }, select: { id: true, name: true } })
+      : [];
+    const agencyMap = new Map(linked.map((a) => [a.id, a.name]));
+
+    // Photo Evidence on each lead: the record ids only, oldest first. The picture itself is served
+    // by GET /customer-leads/records/:id/photo, which checks access per customer — so this list
+    // hands out no image and keeps no second copy of that rule.
+    const photoRows = rows.length
+      ? await this.prisma.customerRecord.findMany({
+          where: { customerLeadId: { in: rows.map((r) => r.id) }, kind: 'photo' },
+          orderBy: { createdAt: 'asc' },
+          select: { id: true, customerLeadId: true },
+        })
+      : [];
+    const photoMap = new Map<string, string[]>();
+    for (const p of photoRows) photoMap.set(p.customerLeadId, [...(photoMap.get(p.customerLeadId) ?? []), p.id]);
     const CH_LABEL: Record<string, string> = {
       facebook: 'Facebook', instagram: 'Instagram', google_ads: 'Google Ads', direct_call: 'Direct Call',
       whatsapp: 'WhatsApp', line: 'LINE', line_official: 'LINE Official', tiktok: 'TikTok', telegram: 'Telegram',
@@ -385,6 +503,8 @@ export class DashboardService {
       status: r.reportStatus || r.status || '',
       interestedProject: (r.interestedProjects || []).join(', '),
       registered: r.createdAt.toISOString(),
+      agency: r.agencyName?.trim() || (r.agencyId ? agencyMap.get(r.agencyId) ?? '' : ''),
+      photoIds: photoMap.get(r.id) ?? [],
     }));
   }
 

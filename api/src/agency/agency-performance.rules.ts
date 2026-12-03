@@ -174,6 +174,64 @@ export function buildPerformanceTable(
 }
 
 /**
+ * `?sold=none` - the agencies that brought customers and have not sold (requested 2026-12-03, from
+ * the Performance tab: "agency bring customer and not sold for us ... the agency list who bring us
+ * the customer but they did not sold for us").
+ *
+ * ── What it means, exactly ───────────────────────────────────────────────────
+ *
+ * A row of this report is an agency that INTRODUCED at least one deal in the selection (the years
+ * shown, the project, the search). "Not sold" is the same selection with no deal in a won stage -
+ * i.e. the rows whose Sold units cell is blank. So choosing 2026 and this filter answers "who
+ * brought us customers in 2026 and closed nothing in 2026"; All years answers "never".
+ *
+ * ── The one case where a blank cell is not "has not sold" ────────────────────
+ *
+ * A won deal with no date, or dated after today, is in no year column - the report says so in its
+ * notes - and so it is not in the Sold units cell either. An agency whose only won deal is like
+ * that has a blank cell and HAS sold. Listing it here would send a manager to ask an agency why it
+ * never sells when it did, so those agencies are left out of the list and counted (`leftOut`), and
+ * the page says how many. Erring that way round is deliberate: this list is acted on.
+ *
+ * The row for deals with no agency is never in the list: it is not an agency anybody can call.
+ */
+export type PerformanceSoldFilter = 'none';
+
+export function performanceSoldFilter(v?: string | null): PerformanceSoldFilter | null {
+  return String(v ?? '').trim().toLowerCase() === 'none' ? 'none' : null;
+}
+
+export function agenciesWithoutSales(
+  table: PerformanceTable,
+  /** Agencies with a won deal among the deals the table counted. */
+  soldCounted: ReadonlySet<string>,
+  /** Agencies with a won deal the table could not place in a year (no date, or a future one). */
+  soldUncounted: ReadonlySet<string> = new Set(),
+): { table: PerformanceTable; leftOut: number } {
+  let leftOut = 0;
+  const agencies = table.agencies.filter((a) => {
+    if (!a.agencyId || soldCounted.has(a.agencyId)) return false;
+    if (soldUncounted.has(a.agencyId)) { leftOut += 1; return false; }
+    return true;
+  });
+  // The totals are the totals of the rows that remain - never the unfiltered ones left above a
+  // shorter list - and a year none of them has a deal in is not a column.
+  const byYear: Record<number, number> = {};
+  for (const a of agencies) {
+    for (const [y, n] of Object.entries(a.byYear)) byYear[Number(y)] = (byYear[Number(y)] ?? 0) + n;
+  }
+  return {
+    table: {
+      ...table,
+      years: Object.keys(byYear).map(Number).sort((a, b) => a - b),
+      agencies,
+      grandTotal: { byYear, total: agencies.reduce((s, a) => s + a.total, 0) },
+    },
+    leftOut,
+  };
+}
+
+/**
  * The words of a search on the performance report (owner, 2026-11-30: "search by agency name or
  * key words name or unit number").
  *

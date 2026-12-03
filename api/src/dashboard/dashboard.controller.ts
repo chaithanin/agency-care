@@ -42,6 +42,25 @@ export class DashboardController {
     return this.service.planList(bucket, team, seller);
   }
 
+  /**
+   * Seller Performance drill-downs (2026-12-03): the plans behind one "done / planned" cell, and the
+   * agencies behind a row's AGENCY figure. Same range and counting as `overview` - see the service.
+   */
+  @Get('seller-plans')
+  sellerPlans(
+    @Query('employeeId') employeeId: string,
+    @Query('bucket') bucket: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.service.sellerPlans(employeeId, bucket, from, to);
+  }
+
+  @Get('seller-agencies')
+  sellerAgencies(@Query('employeeId') employeeId: string) {
+    return this.service.sellerAgencies(employeeId);
+  }
+
   // Report summary behind one plan
   @Get('plan/:id/report')
   planReport(@Param('id') id: string) {

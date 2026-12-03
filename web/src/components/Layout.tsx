@@ -138,6 +138,13 @@ import { MARKETING_PREVIEW_ROLES } from '../auth/marketingAccess';
 
 const DRAWER_WIDTH = 252;
 
+/**
+ * The narrowest the left half of the top bar may get: the width of its fixed-size buttons, which
+ * cannot shrink with it. Below `md` that is Back + Menu (40 + 12 gap + 40); from `md` up the Menu
+ * button is not there, so it is Back alone. See the note on the top bar for why this exists.
+ */
+const TOPBAR_LEFT_MIN = { xs: 96, md: 48 };
+
 function initials(name?: string) {
   if (!name) return '?';
   const p = name.trim().split(/\s+/);
@@ -345,6 +352,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/onboarding', label: 'Onboarding', icon: <RocketLaunchRoundedIcon /> },
       { to: '/agency-care/promotions', label: 'Agency Promotions', icon: <LocalOfferRoundedIcon /> },
       { to: '/agency-care/promotion-templates', label: 'Promotion Templates', icon: <MenuBookRoundedIcon /> },
+      // Agency Requests sits with the other agency pages (requested 2026-12-03). It was under
+      // Requests & Documents, where staff looking for something to do with an agency did not look.
+      { to: '/advertising', label: 'Agency Requests', icon: <CampaignRoundedIcon /> },
     ] },
     { key: 'activity', label: 'Activity', items: [
       // Visits is the one record set — Site Visit Report and Visit Summary Report fold into it
@@ -360,7 +370,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
       // Employee Chat lives under Overview, beside Home — it was listed here as well, so the same
       // entry appeared twice in one menu (owner's call, 2026-10-20: keep the Overview one).
-      { to: '/advertising', label: 'Agency Requests', icon: <CampaignRoundedIcon /> },
+      // Agency Requests moved to the Agency group on 2026-12-03.
       { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
       { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
       { to: '/pr', label: 'PR Tracking', icon: <ReceiptLongRoundedIcon /> },
@@ -802,13 +812,30 @@ export default function Layout({ children }: { children: ReactNode }) {
         {/* Main */}
         <Box sx={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           {/* Top bar */}
+          {/*
+            The bar WRAPS when its two halves do not fit on one line (2026-12-03, a manager's phone:
+            "the menu and the role switch overlap on mobile").
+
+            What was wrong: the left half (Back, Menu, greeting) could shrink to nothing while the
+            right half (role switch, history, search, theme, bell, avatar) could not shrink at all.
+            On a phone the right half is about 340px of a 380px line, so the left half was squeezed
+            to a sliver, the greeting vanished, and the Menu button - which has a fixed size and
+            cannot shrink with its parent - spilled out over the role switch.
+
+            Now the left half never goes below the width of its buttons (`TOPBAR_LEFT_MIN`), and
+            that is also the width it claims when the line is being filled. So: if the buttons and
+            the right half fit, it is one line exactly as before, with the greeting cut short by an
+            ellipsis; if they do not, the right half moves to a second line, right-aligned, and the
+            greeting gets the first line to itself. Nothing is hidden to make room.
+          */}
           <Stack
             direction="row"
             alignItems="center"
             justifyContent="space-between"
-            sx={{ px: { xs: 2, md: 3.5 }, pt: { xs: 2, md: 3 }, pb: 1.5, gap: 1 }}
+            sx={{ px: { xs: 2, md: 3.5 }, pt: { xs: 2, md: 3 }, pb: 1.5, gap: 1, flexWrap: 'wrap' }}
           >
-            <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minWidth: 0 }}>
+            <Stack direction="row" alignItems="center" spacing={1.5}
+              sx={{ minWidth: TOPBAR_LEFT_MIN, flexGrow: 1, flexShrink: 1, flexBasis: TOPBAR_LEFT_MIN }}>
               {/* Back, on every page (owner, 2026-11-17). In the Layout rather than on each page:
                   the pages that already have a back button send you to a FIXED list - "Back to
                   agencies" - which is a different promise from "the page you came from", and they
@@ -841,7 +868,11 @@ export default function Layout({ children }: { children: ReactNode }) {
               </Box>
             </Stack>
 
-            <Stack direction="row" alignItems="center" spacing={{ xs: 0.5, sm: 1 }} sx={{ flexShrink: 0 }}>
+            {/* `ml: auto` keeps it on the right when it is alone on the second line. It may itself
+                wrap (and never be wider than the bar) so that on a very narrow phone the last
+                button drops down rather than running off the edge of the screen. */}
+            <Stack direction="row" alignItems="center" spacing={{ xs: 0.25, sm: 1 }} useFlexGap
+              sx={{ flexShrink: 0, ml: 'auto', maxWidth: '100%', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               <Tooltip title="Export PDF (data on this page)">
                 <IconButton
                   aria-label="Export PDF of this page"
@@ -874,10 +905,16 @@ export default function Layout({ children }: { children: ReactNode }) {
                       sx={{
                         color: 'text.secondary',
                         border: '1px solid', borderColor: 'divider',
-                        borderRadius: 2.5, px: 1.5, gap: 0.5, textTransform: 'none',
+                        // Tighter on a phone. Measured on the screenshot that reported the overlap, the
+                        // right half was 338px; a 360px phone has 328px. These three trims (padding,
+                        // icon gap, and the 2px spacing on the Stack above) bring it to about 314px,
+                        // so it sits on ONE line there instead of dropping its last button.
+                        borderRadius: 2.5, px: { xs: 1, sm: 1.5 }, gap: 0.5, textTransform: 'none', minWidth: 0,
+                        '& .MuiButton-startIcon': { mr: { xs: 0.25, sm: 1 } },
                       }}
                     >
-                      <Typography variant="caption" fontWeight={700}>
+                      {/* a long role name is cut short on a phone rather than pushing a button off the line */}
+                      <Typography variant="caption" fontWeight={700} noWrap sx={{ maxWidth: { xs: 88, sm: 'none' } }}>
                         {user?.activeRole ? roleLabel[user.activeRole] : ''}
                       </Typography>
                     </Button>

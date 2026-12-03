@@ -10,7 +10,7 @@ import AgencyRequestDialog from '../components/agency/AgencyRequestDialog';
 import { errMsg } from '../api/client';
 import { agencyApproval, type ApprovalRow, type ApprovalStatus } from '../api/agencyApproval';
 import { useAuth } from '../auth/AuthContext';
-import { can } from '../auth/roleAccess';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
@@ -43,7 +43,9 @@ const TABS: { value: ApprovalStatus; label: string; help: string }[] = [
 
 export default function AgencyApprovalsPage() {
   const { user } = useAuth();
-  const canDecide = can(user, ['admin', 'super_admin']);
+  // Manager, admin and super admin decide (a manager since 2026-12-03). The same three roles as
+  // AGENCY_APPROVER_ROLES in api/src/agency/agency-approval.rules.ts, which the routes read.
+  const canDecide = can(user, ADMIN_ROLES);
   const [tab, setTab] = useState<ApprovalStatus>('pending_approval');
   const [rows, setRows] = useState<ApprovalRow[] | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -122,7 +124,7 @@ export default function AgencyApprovalsPage() {
 
       {!canDecide && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          You can see this queue, but approving and sending back are for an administrator.
+          You can see this queue, but approving and sending back are for a manager or an administrator.
         </Alert>
       )}
 
