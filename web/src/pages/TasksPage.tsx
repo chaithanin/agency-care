@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions,
+  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, FormControl, FormControlLabel, IconButton,
   InputLabel, LinearProgress, Link, Menu, MenuItem, Paper, Select, Stack, Switch, Tab, Table,
   TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
@@ -113,6 +113,14 @@ function statusActionLabel(from: string, to: string): string {
   if (to === 'cancelled') return "Cancel (can't do)…";
   return to;
 }
+/**
+ * Close or cancel several tasks at once (requested 2026-12-03). The server takes up to this many
+ * per request (BULK_TASK_MAX in api/src/task/dto/task.dto.ts); a larger selection goes in chunks.
+ */
+const BULK_CHUNK = 100;
+interface BulkRefusal { id: string; title: string | null; reason: string }
+interface BulkResult { severity: 'success' | 'warning' | 'error'; text: string; refused: BulkRefusal[] }
+
 const managementPath = (id: string) => `/management/tasks/${id}`;
 const helpRequestPath = (id: string) => `/help-requests?id=${id}`;
 /** An approval request, opened in the Approval Center (owner, 2026-11-30). */
@@ -183,6 +191,15 @@ export default function TasksPage() {
   const [editError, setEditError] = useState('');
   const guardEdit = useUnsavedGuard(editOpen && !!editInitial && JSON.stringify(editForm) !== JSON.stringify(editInitial));
 
+  // ─── Several at once (2026-12-03) ────────────────────────────────────────
+  // Ids of the ticked rows. Cleared whenever the list reloads, so a tick never outlives the row it
+  // was put on (a filter change or a status change can take the row out of the list).
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkCancelOpen, setBulkCancelOpen] = useState(false);
+  const [bulkReason, setBulkReason] = useState('');
+  const [bulkResult, setBulkResult] = useState<BulkResult | null>(null);
+
   const [followups, setFollowups] = useState<FollowUp[]>([]);
   const [followupMsg, setFollowupMsg] = useState('');
   const [followupsLoading, setFollowupsLoading] = useState(false);
@@ -205,6 +222,7 @@ export default function TasksPage() {
       ]);
       setTasks(tk.data);
       setSummary(s.data);
+      setSelected(new Set());
     } catch (e) { setLoadError(errMsg(e)); }
     finally { setLoading(false); }
   }, [filterStatus, filterEmployee, filterTag, filterCustomer, filterFrom, filterTo]);
@@ -351,6 +369,67 @@ export default function TasksPage() {
     catch (e) { setMsg(errMsg(e)); }
   };
 
+  /**
+   * A row can be ticked when it is open and this person may move it to Done or Cancelled - the same
+   * `allowedStatuses` the row's own buttons use, from the server. A Management-flow task has none
+   * (its approval closes it), so it is never offered here.
+   */
+  const bulkEligible = (tk: Task) => canEditRow(tk) && isOpen(tk.status)
+    && (nextOf(tk).includes('done') || nextOf(tk).includes('cancelled'));
+  const eligibleAll = filtered.filter(bulkEligible);
+  const eligiblePage = taskPg.pageRows.filter(bulkEligible);
+  const pageTicked = eligiblePage.filter((tk) => selected.has(tk.id)).length;
+  const toggleOne = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const togglePage = () => setSelected((s) => {
+    const n = new Set(s);
+    const allOn = eligiblePage.length > 0 && eligiblePage.every((tk) => n.has(tk.id));
+    for (const tk of eligiblePage) { if (allOn) n.delete(tk.id); else n.add(tk.id); }
+    return n;
+  });
+  const chosen = eligibleAll.filter((tk) => selected.has(tk.id));
+  const canDoneIds = chosen.filter((tk) => nextOf(tk).includes('done')).map((tk) => tk.id);
+  const canCancelIds = chosen.filter((tk) => nextOf(tk).includes('cancelled')).map((tk) => tk.id);
+
+  /** Sends the ticked tasks in chunks and reports what changed and what each refusal said. */
+  const runBulk = async (status: 'done' | 'cancelled', ids: string[], reason?: string) => {
+    if (!ids.length || bulkBusy) return;
+    setBulkBusy(true); setBulkResult(null);
+    let changed = 0;
+    const refused: BulkRefusal[] = [];
+    const titleOf = (id: string) => tasks.find((x) => x.id === id)?.title ?? null;
+    for (let i = 0; i < ids.length; i += BULK_CHUNK) {
+      const part = ids.slice(i, i + BULK_CHUNK);
+      try {
+        const r = await api.post<{ changed: number; refused: BulkRefusal[] }>('/tasks/bulk-status', { ids: part, status, reason });
+        changed += r.data.changed;
+        refused.push(...(r.data.refused ?? []));
+      } catch (e) {
+        // the whole chunk was turned away (e.g. no reason, or the connection dropped) - say so per task
+        refused.push(...part.map((id) => ({ id, title: titleOf(id), reason: errMsg(e) })));
+      }
+    }
+    // ticked rows this move does not apply to (e.g. Done is not offered for them) were not sent
+    const skipped = chosen.length - ids.length;
+    const verb = status === 'done' ? 'marked Done' : 'cancelled';
+    const parts = [`${changed} task${changed === 1 ? '' : 's'} ${verb}.`];
+    if (refused.length) parts.push(`${refused.length} could not be changed.`);
+    if (skipped > 0) parts.push(`${skipped} ticked task${skipped === 1 ? '' : 's'} left as they were - this move is not open for them.`);
+    setBulkResult({ severity: refused.length ? (changed ? 'warning' : 'error') : 'success', text: parts.join(' '), refused });
+    setBulkBusy(false);
+    setBulkCancelOpen(false); setBulkReason('');
+    load();
+  };
+  const bulkDone = async () => {
+    const n = canDoneIds.length;
+    if (!n) return;
+    const ok = await confirmAction({
+      title: `Mark ${n} task${n === 1 ? '' : 's'} as Done?`,
+      message: 'Each one is closed exactly as its own Done button would close it. You can reopen a task from its Status menu.',
+      confirmLabel: 'Mark as Done',
+    });
+    if (ok) await runBulk('done', canDoneIds);
+  };
+
   const markFollowupDone = async (id: string) => {
     try { await api.patch(`/followups/${id}/done`); loadFollowups(); }
     catch (e) { setFollowupMsg(errMsg(e)); }
@@ -433,6 +512,59 @@ export default function TasksPage() {
             </Stack>
           </Paper>
 
+          {/* Several at once (2026-12-03): tick rows, then Done or Cancel for all of them. */}
+          {bulkResult && (
+            <Alert severity={bulkResult.severity} sx={{ mb: 2 }} onClose={() => setBulkResult(null)}>
+              {bulkResult.text}
+              {bulkResult.refused.length > 0 && (
+                <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5 }}>
+                  {bulkResult.refused.slice(0, 10).map((r) => (
+                    <li key={r.id}><b>{r.title ?? 'A task'}</b> — {r.reason}</li>
+                  ))}
+                  {bulkResult.refused.length > 10 && <li>… and {bulkResult.refused.length - 10} more</li>}
+                </Box>
+              )}
+            </Alert>
+          )}
+          {!loadError && eligibleAll.length > 0 && (
+            <Paper variant="outlined" sx={{ p: 1, mb: 1.5, position: 'sticky', top: 0, zIndex: 2, bgcolor: 'background.paper' }}>
+              <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
+                <Checkbox size="small" checked={eligiblePage.length > 0 && pageTicked === eligiblePage.length}
+                  indeterminate={pageTicked > 0 && pageTicked < eligiblePage.length}
+                  onChange={togglePage} disabled={!eligiblePage.length || bulkBusy}
+                  inputProps={{ 'aria-label': 'Select the open tasks on this page' }} />
+                {selected.size === 0 ? (
+                  <>
+                    <Typography variant="body2" color="text.secondary">Select tasks to close or cancel several at once</Typography>
+                    <Button size="small" onClick={() => setSelected(new Set(eligibleAll.map((tk) => tk.id)))} disabled={bulkBusy}>
+                      Select all {eligibleAll.length} open in this list
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Typography variant="body2" fontWeight={700}>{chosen.length} selected</Typography>
+                    {chosen.length < eligibleAll.length && (
+                      <Button size="small" onClick={() => setSelected(new Set(eligibleAll.map((tk) => tk.id)))} disabled={bulkBusy}>
+                        Select all {eligibleAll.length}
+                      </Button>
+                    )}
+                    <Box sx={{ flexGrow: 1 }} />
+                    <Button size="small" variant="contained" color="success" startIcon={<CheckCircleOutlineIcon />}
+                      disabled={bulkBusy || !canDoneIds.length} onClick={bulkDone}>
+                      Mark as Done ({canDoneIds.length})
+                    </Button>
+                    <Button size="small" variant="outlined" color="warning" startIcon={<CancelIcon />}
+                      disabled={bulkBusy || !canCancelIds.length} onClick={() => { setBulkReason(''); setBulkCancelOpen(true); }}>
+                      Cancel… ({canCancelIds.length})
+                    </Button>
+                    <Button size="small" onClick={() => setSelected(new Set())} disabled={bulkBusy}>Clear</Button>
+                  </>
+                )}
+              </Stack>
+              {bulkBusy && <LinearProgress sx={{ mt: 1 }} />}
+            </Paper>
+          )}
+
           {/* Task list */}
           <Stack spacing={1.5}>
             {loadError && <LoadError what="tasks" error={loadError} onRetry={load} />}
@@ -452,6 +584,13 @@ export default function TasksPage() {
             {!loadError && taskPg.pageRows.map((tk) => (
               <Paper key={tk.id} sx={{ p: 2, opacity: tk.status === 'done' ? 0.6 : 1 }}>
                 <Stack direction="row" alignItems="flex-start" spacing={1.5}>
+                  {/* a tick only where Done or Cancel is open to this person - see bulkEligible */}
+                  {eligibleAll.length > 0 && (
+                    bulkEligible(tk)
+                      ? <Checkbox size="small" checked={selected.has(tk.id)} onChange={() => toggleOne(tk.id)} disabled={bulkBusy}
+                          sx={{ p: 0.25, mt: -0.25 }} inputProps={{ 'aria-label': `Select ${tk.title}` }} />
+                      : <Box sx={{ width: 28, flexShrink: 0 }} />
+                  )}
                   <Box sx={{ color: 'text.secondary', mt: 0.3 }}>{typeIcon(tk.type)}</Box>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
@@ -901,6 +1040,26 @@ export default function TasksPage() {
         <DialogActions>
           <Button onClick={() => setCancelFor(null)}>Close</Button>
           <Button variant="contained" color="warning" onClick={doCancel} disabled={!cancelReason.trim()}>Confirm Cancel</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Cancel several at once: one reason, saved on each task (2026-12-03) */}
+      <Dialog open={bulkCancelOpen} onClose={() => (bulkBusy ? undefined : setBulkCancelOpen(false))} fullWidth maxWidth="xs">
+        <DialogTitle>Cancel {canCancelIds.length} task{canCancelIds.length === 1 ? '' : 's'}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" mb={1.5}>
+            The same reason is saved on every task, as it would be when cancelling each one.
+          </Typography>
+          <TextField autoFocus fullWidth multiline minRows={2} label="Reason (saved as a Log)" inputProps={{ maxLength: 500 }}
+            value={bulkReason} onChange={(e) => setBulkReason(e.target.value)} />
+          {bulkBusy && <LinearProgress sx={{ mt: 1.5 }} />}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setBulkCancelOpen(false)} disabled={bulkBusy}>Close</Button>
+          <Button variant="contained" color="warning" disabled={!bulkReason.trim() || bulkBusy}
+            onClick={() => runBulk('cancelled', canCancelIds, bulkReason.trim())}>
+            Cancel {canCancelIds.length} task{canCancelIds.length === 1 ? '' : 's'}
+          </Button>
         </DialogActions>
       </Dialog>
     </Box>

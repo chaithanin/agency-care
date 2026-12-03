@@ -1,4 +1,4 @@
-import { IsArray, IsBoolean, IsEnum, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEnum, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import { IsRealDate } from '../../common/is-real-date';
 import { TaskPriority, TaskType } from '@prisma/client';
 
@@ -118,4 +118,28 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsString()
   customerName?: string;
+}
+
+/** How many tasks one bulk request may change. The page sends larger selections in chunks of this. */
+export const BULK_TASK_MAX = 100;
+
+/**
+ * Close or cancel several tasks at once (requested 2026-12-03, Tasks & Reminders: "ปิด / ยกเลิก
+ * task ทีละหลายรายการ"). Only the two moves people asked for - Done and Cancelled - and each task
+ * still goes through PATCH /tasks/:id's own rule; see TaskService.bulkStatus.
+ */
+export class BulkTaskStatusDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(BULK_TASK_MAX)
+  @IsString({ each: true })
+  ids!: string[];
+
+  @IsIn(['done', 'cancelled'])
+  status!: 'done' | 'cancelled';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
 }
