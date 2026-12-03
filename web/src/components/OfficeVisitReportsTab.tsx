@@ -5,6 +5,7 @@ import {
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import { officeVisitsApi, OfficeVisit, purposeLabel, purposeEmoji, channelLabel } from '../api/officeVisits';
+import { customerPurposesText, followUpText, isOldCustomerVisit, visitTypeText } from '../api/officeVisits';
 import { errMsg } from '../api/client';
 import { statusColor } from '../utils/status';
 import { formatDate as fmtDate, formatDateTime as fmtDateTime } from '../utils/format';
@@ -111,8 +112,11 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
                       {deleted && <Chip size="small" color="error" variant="outlined" label="Deleted" />}
                     </Stack>
                     <Typography variant="body2" sx={{ mt: 0.25 }}>
-                      {purposeEmoji(r.purpose)} {purposeLabel(r.purpose) || '—'}
+                      {purposeEmoji(r.purpose)} {visitTypeText(r) || '—'}
                     </Typography>
+                    {r.purchasedUnit && (
+                      <Typography variant="caption" color="text.secondary" display="block">🏠 {r.purchasedUnit.label}</Typography>
+                    )}
                     {salePeople.length > 0 && (
                       <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25 }}>
                         <Typography variant="caption" color="text.secondary">Sales:</Typography>
@@ -185,6 +189,15 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
                 <Grid item xs={6}><Field label="Agency" value={sel.agencyName ? `${sel.agencyName}${sel.agencyCode ? ` (${sel.agencyCode})` : ''}` : (sel.newAgencyName ?? null)} /></Grid>
                 <Grid item xs={6}><Field label="Location" value={[sel.location, sel.locationDetail].filter(Boolean).join(' · ')} /></Grid>
                 <Grid item xs={12}><Field label="Purpose of Visit" value={purposeLabel(sel.purpose)} /></Grid>
+                {/* Old Customer report (2026-12-03) — the visit report itself is `note`, shown below */}
+                {isOldCustomerVisit(sel) && (<>
+                  <Grid item xs={12}><Field label="Purchased Unit"
+                    value={sel.purchasedUnit ? `${sel.purchasedUnit.label} (${sel.purchasedUnit.bookingNo})` : 'Not linked'} /></Grid>
+                  <Grid item xs={12}><Field label="Old Customer — Purpose of Visit" value={customerPurposesText(sel)} /></Grid>
+                  <Grid item xs={12}><Field label="Follow-up"
+                    value={[followUpText(sel), sel.followUpRequired && sel.nextAction ? sel.nextAction : null,
+                      sel.followUpRequired && sel.nextVisitDate ? `Due ${fmtDate(sel.nextVisitDate)}` : null].filter(Boolean).join(' — ')} /></Grid>
+                </>)}
                 {/* The dialog's own "Discussion Topics" box is stored in `note` — the column called
                     `discussionTopics` is only ever written by the older Visit Records form. Reading
                     the column alone left this field permanently blank for everything typed on

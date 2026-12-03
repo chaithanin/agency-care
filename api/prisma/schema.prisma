@@ -2859,6 +2859,13 @@ model OfficeVisit {
   appointmentId   String?  @map("appointment_id")
   meetingMode     String?  @map("meeting_mode") // marina_office | online_meeting | project_visit
   visitProjectIds String[] @default([]) @map("visit_project_ids") // Project Visit: the 1–3 projects visited
+  // ── Old Customer report (2026-12-03) — Walk-in Customer + Old Customer only; see old-customer.rules.ts ──
+  // The purchased unit is `bookingId`, the visit report is `note`, the follow-up details/date are
+  // `nextAction`/`nextVisitDate`. Only what nothing held before is new:
+  customerPurposes      String[] @default([]) @map("customer_purposes") // make_payment|sign_contract|construction_progress|documents|meet_staff|inspection|ask_property|other
+  customerPurposeOther  String?  @map("customer_purpose_other") // the text when "other" is picked
+  followUpRequired      Boolean? @map("follow_up_required") // null = never asked (every visit before this)
+  followUpResponsibleId String?  @map("follow_up_responsible_id") // User — who does the follow-up
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 

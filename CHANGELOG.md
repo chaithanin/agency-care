@@ -5,6 +5,20 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Office Visit: Old Customer report
+
+- **Office Visit → Walk-in Customer → Old Customer** now opens an **Existing Customer Visit Report**:
+  the customer's **purchased unit** (searchable by customer name, phone, project or unit; shows project,
+  unit and property type), **Purpose of Visit** (several; "Other" asks for text), a mandatory **Visit
+  Report**, and **Follow-up Required** (Yes → details, responsible person, date). New Customer is unchanged.
+- Stored on the office visit itself: the unit is the visit's linked deal (`booking_id`, which also files
+  the visit under that deal's customer), the report is `note`, the follow-up is the Next Plan
+  (`next_action` / `next_visit_date`). Four new columns: `customer_purposes`, `customer_purpose_other`,
+  `follow_up_required`, `follow_up_responsible_id`.
+- **Office Visits report**: filters for New / Old, visit purpose, purchased project and unit; old-customer
+  purpose counts; the unit shows under Deal (screen and PDF). Customer 360 → Office Visit Reports shows the
+  same fields.
+
 ## 2026-12-03 (revision 01476, PR #489)
 
 ### Dashboard
