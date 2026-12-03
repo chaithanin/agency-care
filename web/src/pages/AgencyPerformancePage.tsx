@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, Button, Alert, ToggleButton, ToggleButtonGroup, Autocomplete, TextField,
@@ -63,6 +63,12 @@ interface Performance {
   definition: string;
   projects?: string[];
   soldTotal?: { deals: number; units: number };
+  /** `'none'` when the list is the agencies that brought customers and sold nothing (2026-12-03). */
+  soldFilter?: 'none' | null;
+  /** Under that filter: agencies left out because their only won deal has no date or a future one. */
+  soldUncountedLeftOut?: number;
+  /** Agencies listed, from the server - the "no agency recorded" row is not one. */
+  agencyCount?: number;
 }
 
 /** A blank cell, not a zero. A 0 reads as "we checked and there were none". */
@@ -103,10 +109,16 @@ export default function AgencyPerformancePage() {
     const t = setTimeout(() => setQ(typed.trim()), 350);
     return () => clearTimeout(t);
   }, [typed]);
+  /**
+   * "Brought customers, not sold" (requested 2026-12-03): only the agencies that introduced deals in
+   * this selection and won none of them. Sent as `?sold=none` and decided by the server, for the
+   * same reason as the search - the Grand Total row must be the total of the rows listed.
+   */
+  const [onlyUnsold, setOnlyUnsold] = useState(false);
   /** Only the newest request may write: an answer for "ann" landing after "anna" must not win. */
   const seq = useRef(0);
 
-  const load = useCallback((years: number[], proj: string | null, search: string) => {
+  const load = useCallback((years: number[], proj: string | null, search: string, unsold = false) => {
     const mine = ++seq.current;
     setData(null);
     setError(null);
@@ -114,12 +126,14 @@ export default function AgencyPerformancePage() {
     if (years.length) params.years = years.join(',');
     if (proj) params.project = proj;
     if (search) params.q = search;
+    if (unsold) params.sold = 'none';
     api.get<Performance>('/agencies/performance', { params })
       .then((r) => {
         if (mine !== seq.current) return;
         setData(r.data);
         // The year chips are kept from an UNSEARCHED answer: a search narrows the years it
         // returns, and the chips would otherwise shrink and grow with every word typed.
+        // (`availableYears` is computed before the sold filter, so that filter cannot shrink them.)
         if (r.data.availableYears?.length && !search) setAllYears(r.data.availableYears);
         // Kept across reloads like the years: a filtered response still lists every project, but
         // holding only the latest would blank the picker while it loads.
@@ -128,15 +142,29 @@ export default function AgencyPerformancePage() {
       .catch((e) => { if (mine === seq.current) setError(errMsg(e)); });
   }, []);
 
-  useEffect(() => { load(picked, project, q); }, [load, picked, project, q]);
+  useEffect(() => { load(picked, project, q, onlyUnsold); }, [load, picked, project, q, onlyUnsold]);
+
+  /**
+   * The running number of each row - 1, 2, 3 ... (requested 2026-12-03: "running number ... so we
+   * can see total how many agency"). Only agencies are numbered: the "No agency recorded" row is
+   * deals with nobody behind them, so it gets no number and the last number is the agency count.
+   * Numbered in the order the server sent, which is the order on screen.
+   */
+  const rowNo = useMemo(() => {
+    const m = new Map<Agency, number>();
+    let n = 0;
+    for (const a of data?.agencies ?? []) if (a.agencyId) m.set(a, ++n);
+    return m;
+  }, [data]);
+  const agencyCount = data?.agencyCount ?? rowNo.size;
 
   const exportCsv = () => {
     if (!data) return;
-    const head = ['Agency Name', 'Seller', ...data.years.map(String), 'Grand Total', 'Sold units'];
+    const head = ['No.', 'Agency Name', 'Seller', ...data.years.map(String), 'Grand Total', 'Sold units'];
     const body = data.agencies.map((a) => [
-      a.name, (a.sellers ?? []).join(' / '), ...data.years.map((y) => a.byYear[y] ?? ''), a.total, a.sold?.units ?? 0,
+      rowNo.get(a) ?? '', a.name, (a.sellers ?? []).join(' / '), ...data.years.map((y) => a.byYear[y] ?? ''), a.total, a.sold?.units ?? 0,
     ]);
-    const total = ['Grand Total', '', ...data.years.map((y) => data.grandTotal.byYear[y] ?? ''), data.grandTotal.total, data.soldTotal?.units ?? 0];
+    const total = ['', `Grand Total (${agencyCount} agencies)`, '', ...data.years.map((y) => data.grandTotal.byYear[y] ?? ''), data.grandTotal.total, data.soldTotal?.units ?? 0];
     // Quoted: agency names contain commas ("Siam Luxury Group Co., Ltd.").
     const csv = [head, total, ...body]
       .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
@@ -146,7 +174,7 @@ export default function AgencyPerformancePage() {
     a.href = url;
     // businessToday(), not toISOString().slice(0,10) — the second is UTC, so an export taken in
     // Bangkok before 07:00 would be filed under yesterday. `business-today.spec.ts` caught this.
-    a.download = `agency-performance${project ? `-${project.replace(/[^\w-]+/g, '_')}` : ''}-${businessToday()}.csv`;
+    a.download = `agency-performance${onlyUnsold ? '-not-sold' : ''}${project ? `-${project.replace(/[^\w-]+/g, '_')}` : ''}-${businessToday()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -209,32 +237,54 @@ export default function AgencyPerformancePage() {
         )}
       </Stack>
 
-      {allYears.length > 1 && (
-        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mb={2}>
-          <Typography variant="caption" color="text.secondary" fontWeight={700}>YEARS</Typography>
-          <ToggleButtonGroup
-            size="small"
-            value={picked}
-            onChange={(_, v: number[]) => setPicked(v)}
-            aria-label="Years to show"
-            sx={{ flexWrap: 'wrap', gap: 0.5, '& .MuiToggleButton-root': { border: '1px solid', borderColor: 'divider', borderRadius: '999px !important', px: 1.75, py: 0.3, textTransform: 'none' } }}
-          >
-            {allYears.map((y) => (
-              <ToggleButton key={y} value={y} aria-label={`Show ${y}`}>{y}</ToggleButton>
-            ))}
-          </ToggleButtonGroup>
-          <Button size="small" onClick={() => setPicked([])} disabled={!picked.length}>All years</Button>
-          {picked.length > 0 && (
-            <Typography variant="caption" color="text.secondary">
-              Totals below cover {picked.length === 1 ? 'this year' : 'these years'} only
-            </Typography>
-          )}
-        </Stack>
-      )}
+      {/* The years, and beside them the "not sold" filter (2026-12-03). The filter is outside the
+          years condition so it is there even when the data holds a single year. */}
+      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mb={2}>
+        {allYears.length > 1 && (
+          <>
+            <Typography variant="caption" color="text.secondary" fontWeight={700}>YEARS</Typography>
+            <ToggleButtonGroup
+              size="small"
+              value={picked}
+              onChange={(_, v: number[]) => setPicked(v)}
+              aria-label="Years to show"
+              sx={{ flexWrap: 'wrap', gap: 0.5, '& .MuiToggleButton-root': { border: '1px solid', borderColor: 'divider', borderRadius: '999px !important', px: 1.75, py: 0.3, textTransform: 'none' } }}
+            >
+              {allYears.map((y) => (
+                <ToggleButton key={y} value={y} aria-label={`Show ${y}`}>{y}</ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+            <Button size="small" onClick={() => setPicked([])} disabled={!picked.length}>All years</Button>
+          </>
+        )}
+        <Tooltip title="Only the agencies that brought us customers in this selection and have no sale in it">
+          <Button size="small" color="warning" aria-pressed={onlyUnsold}
+            variant={onlyUnsold ? 'contained' : 'outlined'}
+            onClick={() => setOnlyUnsold((v) => !v)}
+            sx={{ textTransform: 'none', borderRadius: 999, fontWeight: 700 }}>
+            Agency brought customers, not sold
+          </Button>
+        </Tooltip>
+        {(picked.length > 0 || onlyUnsold) && (
+          <Typography variant="caption" color="text.secondary">
+            {[
+              picked.length > 0 ? `Totals below cover ${picked.length === 1 ? 'this year' : 'these years'} only` : '',
+              onlyUnsold ? 'Only agencies with no sale in this selection' : '',
+            ].filter(Boolean).join(' · ')}
+          </Typography>
+        )}
+      </Stack>
 
-      {error ? <LoadError what="the agency performance figures" error={error} onRetry={() => load(picked, project, q)} />
+      {error ? <LoadError what="the agency performance figures" error={error} onRetry={() => load(picked, project, q, onlyUnsold)} />
         : !data ? <TableSkeletonBlock rows={10} />
-        : !data.agencies.length && q ? (
+        : !data.agencies.length && onlyUnsold && !q ? (
+          <EmptyState
+            title="Every agency in this selection has sold"
+            message={`No agency brought customers ${picked.length ? 'in these years ' : ''}${project ? `for ${project} ` : ''}without a sale.`}
+          >
+            <Button size="small" onClick={() => setOnlyUnsold(false)}>Show all agencies</Button>
+          </EmptyState>
+        ) : !data.agencies.length && q ? (
           <EmptyState
             title="No agency matches"
             message={`Nothing matches “${q}” by agency name or code, seller, customer, unit or booking number${picked.length || project ? ' in this selection' : ''}.`}
@@ -283,12 +333,24 @@ export default function AgencyPerformancePage() {
         </Alert>
       )}
 
+      {/* Under the "not sold" filter: agencies whose only sale is a deal this report cannot place
+          in a year. Their Sold cell would be blank, but they HAVE sold, so they are not listed -
+          and the reader is told how many, rather than left to wonder where they went. */}
+      {onlyUnsold && (data.soldUncountedLeftOut ?? 0) > 0 && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          <b>{data.soldUncountedLeftOut!.toLocaleString('en-US')} agency(ies) are not listed</b> although
+          their sold column would be blank: each has a won deal with no date or a date after today,
+          so it has sold even if no year column shows it.
+        </Alert>
+      )}
+
       <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: 640 }}>
         <Table size="small" stickyHeader>
           <TableHead>
             {/* bgcolor set explicitly: the glass theme makes head cells transparent, which lets
                 rows scroll visibly underneath a sticky header. */}
             <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper' } }}>
+              <TableCell align="right" sx={{ width: 56 }}>No.</TableCell>
               <TableCell>Agency Name</TableCell>
               <TableCell>Seller</TableCell>
               {data.years.map((y) => <TableCell key={y} align="right">{y}</TableCell>)}
@@ -297,7 +359,13 @@ export default function AgencyPerformancePage() {
               <TableCell padding="checkbox" aria-label="Actions" />
             </TableRow>
             <TableRow sx={{ '& th': { fontWeight: 800, bgcolor: 'background.paper', top: 37 } }}>
-              <TableCell component="th">Grand Total</TableCell>
+              <TableCell component="th" />
+              <TableCell component="th">
+                Grand Total
+                <Typography component="span" variant="body2" color="text.secondary" fontWeight={700} sx={{ ml: 1 }}>
+                  ({agencyCount.toLocaleString('en-US')} {agencyCount === 1 ? 'agency' : 'agencies'})
+                </Typography>
+              </TableCell>
               <TableCell component="th" />
               {data.years.map((y) => (
                 <TableCell component="th" key={y} align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -317,6 +385,9 @@ export default function AgencyPerformancePage() {
             {data.agencies.map((a) => (
               <TableRow key={a.agencyId ?? a.name} hover onClick={() => setOpened(a)} sx={{ cursor: 'pointer' }}
                 title="Open the deals behind this row">
+                <TableCell align="right" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
+                  {rowNo.get(a) ?? ''}
+                </TableCell>
                 {/* The name opens the agency's profile (owner, 2026-11-30); the rest of the row
                     still opens the deals behind it. stopPropagation keeps one click one action. */}
                 <TableCell>

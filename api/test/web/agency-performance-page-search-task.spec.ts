@@ -39,7 +39,8 @@ describe('the search box', () => {
   it('is sent to the server as ?q=, after a pause, and reloads when it changes', () => {
     expect(page).toContain('if (search) params.q = search;');
     expect(page).toMatch(/setTimeout\(\(\) => setQ\(typed\.trim\(\)\), \d+\)/);
-    expect(page).toContain('useEffect(() => { load(picked, project, q); }, [load, picked, project, q]);');
+    // the "not sold" filter (2026-12-03) is one more thing that reloads the report
+    expect(page).toContain('useEffect(() => { load(picked, project, q, onlyUnsold); }, [load, picked, project, q, onlyUnsold]);');
   });
 
   it('only the newest answer is shown - a slow "ann" cannot overwrite "anna"', () => {

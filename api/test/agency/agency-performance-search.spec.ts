@@ -217,8 +217,9 @@ describe('the drill-down takes the same search', () => {
 
   it('the controller passes ?q= to both routes', () => {
     const ctl = readFileSync(join(__dirname, '..', '..', 'src', 'agency', 'agency.controller.ts'), 'utf8');
-    expect(ctl).toMatch(/performance\(@Query\('years'\) years\?: string, @Query\('project'\) project\?: string, @Query\('q'\) q\?: string\)/);
-    expect(ctl).toContain('this.service.performance(years, project, q)');
+    // `?sold=` joined the report route on 2026-12-03 (agency-performance-not-sold.spec.ts)
+    expect(ctl).toMatch(/performance\(\s*@Query\('years'\) years\?: string,\s*@Query\('project'\) project\?: string,\s*@Query\('q'\) q\?: string,/);
+    expect(ctl).toContain('this.service.performance(years, project, q, sold)');
     expect(ctl).toContain('this.service.performanceDeals(agencyId || null, years, project, q)');
   });
 });
