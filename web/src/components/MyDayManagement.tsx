@@ -42,7 +42,7 @@ export default function MyDayManagement({ work }: { work: MyDayManagementWork })
   return (
     <>
       {tasks && (
-        <Paper sx={{ mb: 2 }} id="my-day-tasks">
+        <Paper sx={{ mb: 2, scrollMarginTop: 80 }} id="my-day-tasks">
           <Typography variant="subtitle1" fontWeight={700} sx={{ p: 2, pb: 1 }}>
             Tasks ({tasks.length}) — open work due in this range, late first, and work finished in it
           </Typography>
@@ -71,7 +71,7 @@ export default function MyDayManagement({ work }: { work: MyDayManagementWork })
         </Paper>
       )}
 
-      <Paper sx={{ mb: 2 }} id="my-day-meetings">
+      <Paper sx={{ mb: 2, scrollMarginTop: 80 }} id="my-day-meetings">
         <Typography variant="subtitle1" fontWeight={700} sx={{ p: 2, pb: 1 }}>
           Meetings ({work.meetings.length})
         </Typography>

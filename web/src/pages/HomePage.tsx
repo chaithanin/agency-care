@@ -125,13 +125,13 @@ const QUICK_MANAGER = [
   { icon: HandshakeIcon, label: 'Deal', to: '/deals' }, { icon: DescriptionIcon, label: 'Quotation', to: '/customers?tab=Quotation' },
   { icon: ReceiptIcon, label: 'Sales Order', to: '/customers?tab=Sales Order' }, { icon: ReportProblemIcon, label: 'Case', to: '/customers?tab=Case' },
   { icon: PaymentsIcon, label: 'Expense', to: '/expenses' }, { icon: GavelIcon, label: 'Contract', to: '/customers?tab=Contract' },
-  { icon: PersonIcon, label: 'Customer', to: '/customers' }, { icon: TaskAltIcon, label: 'Task', to: '/tasks' },
+  { icon: PersonIcon, label: 'Customer', to: '/customers' }, { icon: TaskAltIcon, label: 'Task', to: '/tasks?tab=tasks' },
   { icon: EmailIcon, label: 'Notifications', to: '/notification-center' }, { icon: TodayIcon, label: 'Appointment', to: '/appointments' },
 ];
 // Sales quick actions — only the menus sales can access (RBAC)
 const QUICK_SALES = [
   { icon: EventIcon, label: 'Office Visits', to: '/my-visits' }, { icon: TodayIcon, label: 'Appointment', to: '/appointments' },
-  { icon: ReceiptIcon, label: 'Booking', to: '/bookings' }, { icon: TaskAltIcon, label: 'Task', to: '/tasks' },
+  { icon: ReceiptIcon, label: 'Booking', to: '/bookings' }, { icon: TaskAltIcon, label: 'Task', to: '/tasks?tab=tasks' },
   { icon: PersonIcon, label: 'Customer', to: '/customers' }, { icon: PaymentsIcon, label: 'Expense', to: '/expenses' },
   { icon: EmailIcon, label: 'Notifications', to: '/notifications' },
 ];
@@ -224,7 +224,7 @@ export default function HomePage() {
           <Paper sx={{ p: 1.5 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
               <Typography variant="subtitle2" fontWeight={700}>Overdue Tasks <Chip size="small" color="error" label={overdue.length} /></Typography>
-              <Button size="small" onClick={() => navigate('/tasks')}>See All</Button>
+              <Button size="small" onClick={() => navigate('/tasks?status=overdue')}>See All</Button>
             </Stack>
             <Stack spacing={1}>
               {overdue.length === 0 && <Typography variant="caption" color="text.secondary">No overdue tasks</Typography>}

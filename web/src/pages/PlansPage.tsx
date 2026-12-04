@@ -1014,7 +1014,7 @@ export default function PlansPage() {
             <Typography variant="caption" color="text.secondary">of {tasks.length} — filtered by the sellers above</Typography>
           )}
           <Box sx={{ flex: 1 }} />
-          <Button size="small" component={Link} to="/tasks">All tasks</Button>
+          <Button size="small" component={Link} to="/tasks?tab=tasks">All tasks</Button>
         </Box>
 
         {tasksError && <LoadError what="tasks" error={tasksError} onRetry={loadTasks} />}
