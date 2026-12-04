@@ -751,7 +751,7 @@ export class TaskService {
       if (!preview) {
         // Same route the daily digest uses, under its own key so the switch is separate.
         await this.notif
-          .createInAppFor('task_overdue_escalation', emp.userId, `⏰ ${list.length} task(s) more than a day late`, body, 'task_reminder', '/tasks')
+          .createInAppFor('task_overdue_escalation', emp.userId, `⏰ ${list.length} task(s) more than a day late`, body, 'task_reminder', '/tasks?status=overdue')
           .catch(() => undefined);   // one person's channel failing must not stop the rest
       }
       sent++;
@@ -827,7 +827,7 @@ export class TaskService {
       }
 
       if (emp.userId) {
-        await this.notif.createInAppFor('task_overdue_daily', emp.userId, `⏰ ${list.length} overdue task(s)`, lines.slice(0, 3).join('\n'), 'task_reminder', '/tasks').catch(() => {});
+        await this.notif.createInAppFor('task_overdue_daily', emp.userId, `⏰ ${list.length} overdue task(s)`, lines.slice(0, 3).join('\n'), 'task_reminder', '/tasks?status=overdue').catch(() => {});
       }
       await this.messaging.notifyEmployeeFor('task_overdue_daily', emp.id, text).catch(() => {});
       sent++;

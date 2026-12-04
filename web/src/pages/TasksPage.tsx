@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions,
+  Alert, Box, Button, ButtonBase, Checkbox, Chip, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, FormControl, FormControlLabel, IconButton,
   InputLabel, LinearProgress, Link, Menu, MenuItem, Paper, Select, Stack, Switch, Tab, Table,
   TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
@@ -40,6 +40,16 @@ import { TASK_TYPES, taskTypeLabel } from '../utils/taskTypes';
 import { taskDaysOverdue } from '../utils/taskOverdue';
 import { businessToday } from '../utils/today';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+
+/**
+ * My Day lives here as the Today tab (owner, 2026-12-04: "เอามารวมเป็นหน้าเดียวกัน"). Loaded only when
+ * the tab is opened, so the Tasks list costs nothing more. /my-day hands over to ?tab=today (App.tsx).
+ */
+const MyDayPage = lazy(() => import('./MyDayPage'));
+
+/** The page's tabs, and the `?tab=` that opens each. */
+type TabKey = 'today' | 'tasks' | 'followups';
+const TAB_KEYS: TabKey[] = ['today', 'tasks', 'followups'];
 
 interface Task {
   id: string;
@@ -142,8 +152,8 @@ export default function TasksPage() {
   const isAdmin = can(user, ADMIN_ROLES);
   const isCloser = can(user, ['closer']);
   const isManager = isAdmin || isCloser;
-
-  const [tab, setTab] = useState(0);
+  // HR and Marketing have no field day: their menu opens Tasks, and so does the page.
+  const isStaff = can(user, ['hr', 'marketing']);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [employees, setEmployees] = useState<Opt[]>([]);
@@ -156,12 +166,41 @@ export default function TasksPage() {
   // figure on the Notification Center was a number you could not follow).
   const [sp, setSp] = useSearchParams();
   const [filterStatus, setFilterStatus] = useState(() => sp.get('status') ?? '');
+  // The tab is in the address (?tab=), so a link, a refresh and Back land on the same one. A link
+  // that filters the list (?status=) means the Tasks tab; otherwise the day comes first.
+  const tabFromUrl = (): TabKey => {
+    if (sp.get('status')) return 'tasks';
+    const q = sp.get('tab') as TabKey | null;
+    return q && TAB_KEYS.includes(q) ? q : (isStaff ? 'tasks' : 'today');
+  };
+  const [tab, setTabState] = useState<TabKey>(tabFromUrl);
+  const setTab = (v: TabKey) => {
+    setTabState(v);
+    const n = new URLSearchParams(sp); n.set('tab', v); n.delete('status'); setSp(n, { replace: true });
+  };
   useEffect(() => {
     const s = sp.get('status');
-    if (!s) return;
-    setFilterStatus(s);
-    const n = new URLSearchParams(sp); n.delete('status'); setSp(n, { replace: true });
+    if (s) {
+      setFilterStatus(s);
+      setTabState('tasks');
+      const n = new URLSearchParams(sp); n.delete('status'); n.set('tab', 'tasks'); setSp(n, { replace: true });
+      return;
+    }
+    const q = sp.get('tab') as TabKey | null;
+    if (q && TAB_KEYS.includes(q)) setTabState(q);
   }, [sp, setSp]);
+  // Today stays mounted once opened (its person and dates survive a look at Tasks), and reloads when
+  // opened again so a task just closed on the Tasks tab is not still listed as late.
+  const [todayOpened, setTodayOpened] = useState(tab === 'today');
+  const [todayKey, setTodayKey] = useState(0);
+  const prevTab = useRef(tab);
+  useEffect(() => {
+    if (tab === 'today' && prevTab.current !== 'today') {
+      if (todayOpened) setTodayKey((k) => k + 1); else setTodayOpened(true);
+    }
+    prevTab.current = tab;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
   const [filterEmployee, setFilterEmployee] = useState('');
   const [filterTag, setFilterTag] = useState('');
   const [filterCustomer, setFilterCustomer] = useState('');
@@ -239,7 +278,7 @@ export default function TasksPage() {
     if (isManager) api.get('/employees').then((r) => setEmployees(r.data)).catch(() => {});
   }, [load, isManager]);
 
-  useEffect(() => { if (tab === 1) loadFollowups(); }, [tab]);
+  useEffect(() => { if (tab === 'followups') loadFollowups(); }, [tab]);
 
   // Client-side agency filter (for quick text search without extra API)
   // Open work first (owner, 2026-11-30). The list is by due date across every status, so months-old
@@ -449,31 +488,52 @@ export default function TasksPage() {
 
       {msg && <Alert severity={msg.startsWith('Generated') ? 'success' : 'error'} sx={{ mb: 2 }} onClose={() => setMsg('')}>{msg}</Alert>}
 
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
-        <Tab label={t('tk.tabTasks')} />
-        <Tab label={t('tk.tabFollowups')} />
+      {/*
+        The task figures, above the tabs so they show on Today too. Each opens the Tasks tab filtered
+        to what it counts; on the Tasks tab a second click clears the filter, as before.
+      */}
+      {summary && (
+        <Stack direction="row" spacing={2} mb={2} flexWrap="wrap" useFlexGap>
+          {[
+            { label: t('tk.pending'), value: summary.pending, color: '#6366f1', key: 'pending' },
+            { label: t('tk.in_progress'), value: summary.inProgress, color: '#0ea5e9', key: 'in_progress' },
+            { label: t('tk.done'), value: summary.done, color: '#22c55e', key: 'done' },
+            { label: t('tk.overdue'), value: summary.overdue, color: '#ef4444', key: 'overdue' },
+          ].map((c) => (
+            <Paper key={c.key} sx={{ minWidth: 110, flex: '1 1 110px', borderTop: `3px solid ${c.color}`,
+              outline: tab === 'tasks' && filterStatus === c.key ? `2px solid ${c.color}` : 'none' }}>
+              <ButtonBase sx={{ p: 2, width: '100%', display: 'block', textAlign: 'left', borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}
+                aria-label={`${c.label} tasks: ${c.value} - open the list`}
+                onClick={() => {
+                  if (tab !== 'tasks') { setFilterStatus(c.key); setTab('tasks'); return; }
+                  setFilterStatus((f) => (f === c.key ? '' : c.key));
+                }}>
+                <Typography variant="h4" fontWeight={700} color={c.color}>{c.value}</Typography>
+                <Typography variant="caption" color="text.secondary">{c.label}</Typography>
+              </ButtonBase>
+            </Paper>
+          ))}
+        </Stack>
+      )}
+
+      <Tabs value={tab} onChange={(_, v: TabKey) => setTab(v)} sx={{ mb: 2 }} variant="scrollable" allowScrollButtonsMobile>
+        <Tab value="today" label={t('tk.tabToday')} />
+        <Tab value="tasks" label={t('tk.tabTasks')} />
+        <Tab value="followups" label={t('tk.tabFollowups')} />
       </Tabs>
 
+      {/* ===== Today Tab: My Day ===== */}
+      {todayOpened && (
+        <Box sx={{ display: tab === 'today' ? 'block' : 'none' }}>
+          <Suspense fallback={<LinearProgress />}>
+            <MyDayPage embedded refreshKey={todayKey} />
+          </Suspense>
+        </Box>
+      )}
+
       {/* ===== Tasks Tab ===== */}
-      {tab === 0 && (
+      {tab === 'tasks' && (
         <>
-          {/* Summary cards */}
-          {summary && (
-            <Stack direction="row" spacing={2} mb={2} flexWrap="wrap" useFlexGap>
-              {[
-                { label: t('tk.pending'), value: summary.pending, color: '#6366f1', key: 'pending' },
-                { label: t('tk.in_progress'), value: summary.inProgress, color: '#0ea5e9', key: 'in_progress' },
-                { label: t('tk.done'), value: summary.done, color: '#22c55e', key: 'done' },
-                { label: t('tk.overdue'), value: summary.overdue, color: '#ef4444', key: 'overdue' },
-              ].map((c) => (
-                <Paper key={c.key} sx={{ p: 2, minWidth: 110, flex: '1 1 110px', cursor: 'pointer', borderTop: `3px solid ${c.color}` }}
-                  onClick={() => setFilterStatus((f) => (f === c.key ? '' : c.key))}>
-                  <Typography variant="h4" fontWeight={700} color={c.color}>{c.value}</Typography>
-                  <Typography variant="caption" color="text.secondary">{c.label}</Typography>
-                </Paper>
-              ))}
-            </Stack>
-          )}
 
           {/* Search filters */}
           <Paper sx={{ p: 2, mb: 2 }}>
@@ -686,7 +746,7 @@ export default function TasksPage() {
       )}
 
       {/* ===== Follow-ups Tab ===== */}
-      {tab === 1 && (
+      {tab === 'followups' && (
         <>
           {followupMsg && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setFollowupMsg('')}>{followupMsg}</Alert>}
           {followupsError ? (

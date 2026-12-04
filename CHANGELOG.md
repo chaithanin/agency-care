@@ -5,7 +5,38 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
-## Unreleased — Zoho: leads in real time (webhook)
+## Unreleased — My Day and Tasks on one page; every figure opens its data
+
+- **My Day & Tasks** (`/tasks`): one page with **Today**, **Tasks** and **Follow-ups** tabs. Today is
+  My Day as it was (person picker, dates, appointments, routine visits and calls, office visit reports,
+  and the management Tasks and Meetings below). The tab is in the address (`?tab=`).
+- The page opens on Today; a link that filters tasks (`?status=`) opens Tasks; HR and Marketing, who
+  have no field day, open on Tasks.
+- `/my-day` (notifications, reminders, the LINE menu, bookmarks) opens the Today tab; `?legacy=1`
+  shows the old page. The manager and sales menus have one entry, **My Day & Tasks**; HR and Marketing
+  keep **Task**.
+- **Every figure opens what it counts**: the task figures (Pending, In Progress, Done, Overdue) sit
+  above the tabs and open the Tasks tab filtered; on Today, Visits & calls done, Appointments today,
+  Office visit reports to write, Tasks (late) and Meetings scroll to their lists; this month's visits
+  open Visits for the person being viewed (was the Office Visits summary, a sales-only address).
+- Overdue-task reminders and Home's "See All" open the overdue tasks; Home's Task button and Activity
+  Plan's "All tasks" open the Tasks tab.
+
+## Unreleased — My Day: Tasks and Meetings for management
+
+- Lennie's My Day was empty: it lists visit plans, office visits and gallery appointments, and a person
+  who runs the business has no visit plans. For **management** (role manager / admin / super_admin, or
+  position Businessman / Agency Support Manager — the rule that already says who manages Meetings and
+  Documents) My Day now also shows:
+  - **Tasks**: their Management-board tasks, open and due by the end of the range (late first, with the
+    days late), plus those finished in the range. Not the automatic call / report reminders.
+  - **Meetings**: meetings in the range they attend or recorded.
+- A row opens the task or the meeting. The header reads "Management" instead of "Sales".
+- Someone else may open a manager's day (a closer, for their team) and sees the meetings, but the task
+  list only if they could open those tasks: the person themself or a manager / admin / super_admin.
+- Everyone else's My Day is unchanged, with no extra query.
+
+## 2026-12-04 (revision 01484, PR #494) — Zoho: leads in real time (webhook)
 
 - New public endpoint `POST /api/integrations/zoho/webhook`: a Zoho **Workflow Rule** (Lead created or
   edited) calls it with the record id, and the lead reaches Agency Care in seconds instead of within 30

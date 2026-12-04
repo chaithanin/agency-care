@@ -31,7 +31,12 @@ import GalleryArrivalDialog from './GalleryArrivalDialog';
  *   the row's click     the gallery dialog reads /gallery-appointments/:id, which refuses it too,
  *                       so it opens on the Appointments page instead
  */
-export default function MyDayAppointments({ saleId, onArrived }: { saleId?: string; onArrived?: () => void }) {
+export default function MyDayAppointments({ saleId, onArrived, onCount }: {
+  saleId?: string;
+  onArrived?: () => void;
+  /** How many are listed, for the page's clickable "Appointments today" figure (2026-12-04). */
+  onCount?: (n: number) => void;
+}) {
   const { user } = useAuth();
   const nav = useNavigate();
   const canWrite = !!user?.role && !['read_only', 'agency_user'].includes(user.role);
@@ -46,9 +51,11 @@ export default function MyDayAppointments({ saleId, onArrived }: { saleId?: stri
   }, [saleId]);
   useEffect(() => { setRows(null); load(); }, [load]);
   useRealtime(['appointments'], load);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (rows) onCount?.(rows.length); }, [rows]);
 
   return (
-    <Paper sx={{ mb: 2 }}>
+    <Paper sx={{ mb: 2, scrollMarginTop: 80 }} id="my-day-appointments">
       <Typography variant="subtitle1" fontWeight={700} sx={{ p: 2, pb: 1 }}>
         Today&apos;s Appointments{rows ? ` (${rows.length})` : ''}
       </Typography>

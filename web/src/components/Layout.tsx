@@ -359,11 +359,11 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'activity', label: 'Activity', items: [
       // Visits is the one record set — Site Visit Report and Visit Summary Report fold into it
       { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
-      { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
       { to: '/plans', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
       { to: '/appointments', label: 'Calendar', icon: <CalendarMonthRoundedIcon /> },
       { to: '/assignments', label: 'Assignments', icon: <EventNoteRoundedIcon /> },
-      { to: '/tasks', label: 'Tasks & Reminders', icon: <AssignmentRoundedIcon /> },
+      // My Day and Tasks & Reminders are one page since 2026-12-04: Today, Tasks and Follow-ups tabs
+      { to: '/tasks', label: 'My Day & Tasks', icon: <TodayRoundedIcon /> },
       { to: '/approvals', label: 'Approvals', icon: <HowToVoteRoundedIcon /> },
     ] },
     { key: 'work', label: 'Requests & Documents', items: [
@@ -461,8 +461,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
     { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
-    { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
-    { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
+    // My Day and Task are one page since 2026-12-04 (it opens on Today)
+    { to: '/tasks', label: 'My Day & Tasks', icon: <TodayRoundedIcon /> },
     { to: '/help-requests', label: 'Request Help', icon: <HelpOutlineRoundedIcon /> },
     // Every signed-in staff member reads these (owner, 2026-11-30).
     { to: '/management/documents', label: 'Company Documents', icon: <FolderSpecialRoundedIcon /> },

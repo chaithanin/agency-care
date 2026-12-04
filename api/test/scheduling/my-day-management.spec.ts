@@ -1,0 +1,173 @@
+import 'reflect-metadata';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { SchedulingService } from '../../src/scheduling/scheduling.service';
+import {
+  managementTasksWhere, meetingsWhere, orderTasks, showsManagementWork, viewerMayReadTasks,
+} from '../../src/scheduling/my-day-management.rules';
+import { MGMT_TAGS } from '../../src/management/management.service';
+
+/**
+ * My Day for management (owner, 2026-12-04). Lennie (role admin, position Businessman) has no visit
+ * plans, so her My Day was empty while her Management tasks lived elsewhere. Management now also
+ * sees their Tasks and Meetings; everyone else's day is unchanged.
+ */
+
+describe('who counts as management - the Meetings / Documents rule', () => {
+  it.each([
+    [{ role: 'admin' }, 'businessman', true], // Lennie
+    [{ role: 'admin' }, 'sales', true],
+    [{ role: 'manager' }, null, true],
+    [{ role: 'super_admin' }, null, true],
+    [{ role: 'sales', activeRole: 'manager' }, 'sales', true],
+    [{ role: 'sales' }, 'businessman', true],
+    [{ role: 'sales' }, 'agency_support_manager', true],
+    [{ role: 'sales' }, 'sales', false],
+    [{ role: 'closer' }, 'closer', false],
+    [null, 'sales', false],
+  ])('%j with position %s → %s', (person, position, expected) => {
+    expect(showsManagementWork(person as never, position)).toBe(expected);
+  });
+});
+
+describe('who may see the task list on somebody\'s day - the task page\'s read rule', () => {
+  it('the person themself and managers; a closer looking at a teammate does not', () => {
+    expect(viewerMayReadTasks({ id: 'u1', role: 'sales' }, 'u1')).toBe(true);
+    expect(viewerMayReadTasks({ id: 'boss', role: 'manager' }, 'u1')).toBe(true);
+    expect(viewerMayReadTasks({ id: 'root', role: 'super_admin' }, 'u1')).toBe(true);
+    expect(viewerMayReadTasks({ id: 'c1', role: 'closer' }, 'u1')).toBe(false);
+  });
+});
+
+describe('which tasks and meetings', () => {
+  const lastDay = new Date('2026-12-04T00:00:00Z');
+  const doneIn = { gte: new Date('2026-12-03T17:00:00Z'), lt: new Date('2026-12-04T17:00:00Z') };
+
+  it('Management-board tasks the person is on: open and due by the last day (or undated), or done in the range', () => {
+    const w: any = managementTasksWhere('emp-l', MGMT_TAGS, lastDay, doneIn);
+    expect(w.tag.in).toEqual(MGMT_TAGS);
+    // not the system's automatic reminders, which have their own sections and pages
+    expect(w.tag.in).not.toContain('auto_call');
+    expect(w.tag.in).not.toContain('office_visit');
+    expect(w.AND[0]).toEqual({ OR: [{ assignedToId: 'emp-l' }, { assigneeIds: { has: 'emp-l' } }] });
+    const [open, done] = w.AND[1].OR;
+    expect(open.status.in).toEqual(expect.arrayContaining(['pending', 'in_progress', 'waiting', 'submitted', 'overdue']));
+    expect(open.status.in).not.toContain('done');
+    expect(open.status.in).not.toContain('cancelled');
+    expect(open.OR).toEqual([{ dueDate: null }, { dueDate: { lte: lastDay } }]);
+    expect(done.status).toBe('done');
+    expect(done.OR).toEqual([{ doneAt: doneIn }, { doneAt: null, updatedAt: doneIn }]);
+  });
+
+  it('meetings in the range that the person attends or recorded, never deleted ones', () => {
+    const first = new Date('2026-12-01T00:00:00Z');
+    expect(meetingsWhere('emp-l', 'user-l', first, lastDay)).toEqual({
+      deletedAt: null,
+      meetingDate: { gte: first, lte: lastDay },
+      OR: [{ attendeeIds: { has: 'emp-l' } }, { createdById: 'user-l' }],
+    });
+  });
+
+  it('late work first, most days late on top; then by due date; finished work last', () => {
+    const today = new Date('2026-12-04T00:00:00Z');
+    const d = (s: string) => new Date(`${s}T00:00:00Z`);
+    const rows = [
+      { id: 'done', status: 'done', dueDate: d('2026-12-01'), carryCount: 0 },
+      { id: 'today', status: 'pending', dueDate: d('2026-12-04'), carryCount: 0 },
+      { id: 'late1', status: 'pending', dueDate: d('2026-12-03'), carryCount: 0 },
+      { id: 'late3', status: 'submitted', dueDate: d('2026-12-04'), carryCount: 3 }, // rolled forward 3 times
+      { id: 'undated', status: 'in_progress', dueDate: null, carryCount: 0 },
+    ];
+    expect(orderTasks(rows, today).map((r) => r.id)).toEqual(['late3', 'late1', 'today', 'undated', 'done']);
+  });
+});
+
+describe('SchedulingService.myDay', () => {
+  const visibility = (userId: string) => ({ resolveTarget: async () => ({ userId }) }) as any;
+
+  function prismaFor(emp: Record<string, unknown>) {
+    return {
+      employee: { findUnique: jest.fn().mockResolvedValue(emp) },
+      visitPlan: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
+      dailySchedule: { findUnique: jest.fn().mockResolvedValue(null) },
+      monthlyPlan: { findUnique: jest.fn().mockResolvedValue(null) },
+      agencyAssignment: { count: jest.fn().mockResolvedValue(0) },
+      officeVisit: { findMany: jest.fn().mockResolvedValue([]) },
+      agency: { findMany: jest.fn().mockResolvedValue([]) },
+      task: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 't-today', title: 'Pricelist artwork', status: 'pending', priority: 'medium', dueDate: new Date('2026-12-04T00:00:00Z'), carryCount: 0, customerName: null, projectName: null },
+          { id: 't-late', title: 'Job description', status: 'submitted', priority: 'urgent', dueDate: new Date('2026-12-04T00:00:00Z'), carryCount: 2, customerName: null, projectName: 'Harmonia' },
+        ]),
+      },
+      meeting: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'm1', type: 'weekly', title: 'Sales weekly', meetingDate: new Date('2026-12-04T00:00:00Z'), startTime: '09:30' },
+        ]),
+      },
+    } as any;
+  }
+  const lennie = { id: 'emp-l', name: 'Lennie', code: 'CMO', position: 'businessman', userId: 'user-l', user: { role: 'admin', activeRole: 'admin' } };
+  const seller = { id: 'emp-s', name: 'Sam', code: 'S1', position: 'sales', userId: 'user-s', user: { role: 'sales', activeRole: 'sales' } };
+
+  it('a manager\'s own day carries their tasks (late first) and meetings', async () => {
+    const prisma = prismaFor(lennie);
+    const res: any = await new SchedulingService(prisma, {} as any, visibility('user-l'))
+      .myDay('user-l', undefined, '2026-12-04', '2026-12-04', 'admin');
+    expect(res.management.tasks.map((t: any) => t.id)).toEqual(['t-late', 't-today']);
+    // rolled forward twice: at least 2 days late (more if this runs after 4 Dec)
+    expect(res.management.tasks[0].overdueDays).toBeGreaterThanOrEqual(2);
+    expect(res.management.tasks[0]).toMatchObject({ dueDate: '2026-12-04', priority: 'urgent', projectName: 'Harmonia' });
+    expect(res.management.meetings).toEqual([{ id: 'm1', type: 'weekly', title: 'Sales weekly', meetingDate: '2026-12-04', startTime: '09:30' }]);
+    // the queries are the rules' own
+    expect(prisma.task.findMany.mock.calls[0][0].where.tag.in).toEqual(MGMT_TAGS);
+    expect(prisma.meeting.findMany.mock.calls[0][0].where.OR).toEqual([{ attendeeIds: { has: 'emp-l' } }, { createdById: 'user-l' }]);
+    // the visits, office visits and month numbers are still there, unchanged
+    expect(res.visits).toEqual([]);
+    expect(res.officeVisits).toEqual([]);
+    expect(res.month).toBeDefined();
+  });
+
+  it('a salesperson\'s day is unchanged: no management key, and no extra query', async () => {
+    const prisma = prismaFor(seller);
+    const res: any = await new SchedulingService(prisma, {} as any, visibility('user-s'))
+      .myDay('user-s', undefined, '2026-12-04', '2026-12-04', 'sales');
+    expect(res).not.toHaveProperty('management');
+    expect(prisma.task.findMany).not.toHaveBeenCalled();
+    expect(prisma.meeting.findMany).not.toHaveBeenCalled();
+  });
+
+  it('a closer who may open a manager\'s day sees the meetings but not tasks they could not open', async () => {
+    const prisma = prismaFor(lennie);
+    const res: any = await new SchedulingService(prisma, {} as any, visibility('user-l'))
+      .myDay('user-c', undefined, '2026-12-04', '2026-12-04', 'closer', 'user-l');
+    expect(res.management.tasks).toBeNull();
+    expect(res.management.meetings).toHaveLength(1);
+    expect(prisma.task.findMany).not.toHaveBeenCalled();
+  });
+
+  it('a failed task or meeting query empties that list and the day still loads', async () => {
+    const prisma = prismaFor(lennie);
+    prisma.task.findMany.mockRejectedValue(new Error('boom'));
+    prisma.meeting.findMany.mockRejectedValue(new Error('relation "meetings" does not exist'));
+    const res: any = await new SchedulingService(prisma, {} as any, visibility('user-l'))
+      .myDay('user-l', undefined, '2026-12-04', '2026-12-04', 'admin');
+    expect(res.management).toEqual({ tasks: [], meetings: [] });
+    expect(res.visits).toEqual([]);
+  });
+});
+
+describe('the page', () => {
+  const page = readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', 'pages', 'MyDayPage.tsx'), 'utf8');
+  const part = readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', 'components', 'MyDayManagement.tsx'), 'utf8');
+
+  it('draws the Tasks and Meetings only when the server sent them', () => {
+    expect(page).toMatch(/data\.management && <MyDayManagement work=\{data\.management\} \/>/);
+  });
+
+  it('each row opens the task or meeting itself; the task list is left out when it is null', () => {
+    expect(part).toMatch(/nav\(`\/management\/tasks\/\$\{t\.id\}`\)/);
+    expect(part).toMatch(/nav\(`\/management\/meetings\/\$\{m\.id\}`\)/);
+    expect(part).toMatch(/\{tasks && \(/);
+  });
+});

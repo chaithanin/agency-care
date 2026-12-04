@@ -259,7 +259,8 @@ export default function App() {
             <Route path="/people/master" element={<PeopleMasterPage />} />
             <Route path="/people/roles" element={<RolesPage />} />
             <Route path="/plans" element={<ActivityPlanPage />} />
-            <Route path="/my-day" element={<MyDayPage />} />
+            {/* My Day is the Today tab of My Day & Tasks (2026-12-04); ?legacy=1 still shows the old page */}
+            <Route path="/my-day" element={<FoldedRoute to="/tasks" preset={{ tab: 'today' }} legacy={<MyDayPage />} />} />
             {/* Agency Requests: one page, three tabs. The tab is the URL - see tabForPath. */}
             <Route path="/advertising" element={<AgencyRequestsPage />} />
             <Route path="/advertising/:id" element={<AgencyRequestsPage />} />
@@ -393,7 +394,8 @@ export default function App() {
             <Route path="/regulations" element={<RegulationsPage />} />
             <Route path="/agency-location-verification" element={<AgencyLocationVerificationPage />} />
             <Route path="/price-list" element={<PriceListPage />} />
-            <Route path="/my-day" element={<MyDayPage />} />
+            {/* My Day is the Today tab of My Day & Tasks (2026-12-04); ?legacy=1 still shows the old page */}
+            <Route path="/my-day" element={<FoldedRoute to="/tasks" preset={{ tab: 'today' }} legacy={<MyDayPage />} />} />
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/activity-calendar" element={<PremiumActivityCalendar />} />
             <Route path="/appointments" element={<AppointmentPage />} />
