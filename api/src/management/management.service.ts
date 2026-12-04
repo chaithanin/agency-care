@@ -58,7 +58,8 @@ const dueTodayWhere = (today: Date) => ({ status: { in: OPEN.filter((x) => x !==
 // Help requests are on it too (owner, 2026-11-30: "if someone makes a help request, it needs to show
 // also in management task") - each one opens a task tagged HELP_TASK_TAG. So are general approval
 // requests ("every time someone requests approval it needs to be copied to management task").
-const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup', HELP_TASK_TAG, APPROVAL_TASK_TAG, PR_TASK_TAG,
+// Exported for My Day (2026-12-04), which lists a manager's tasks by the same tags as this board.
+export const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup', HELP_TASK_TAG, APPROVAL_TASK_TAG, PR_TASK_TAG,
   EXPENSE_TASK_TAG, // a submitted expense claim (owner, 2026-11-30)
   LEAVE_TASK_TAG, // a new leave request (owner, 2026-11-30)
   AGENCY_REQUEST_TASK_TAG, // a submitted advertising or material request (owner, 2026-11-30)

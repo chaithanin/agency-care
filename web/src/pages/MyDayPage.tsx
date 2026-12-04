@@ -29,6 +29,7 @@ import OfficeVisitDialog from '../components/OfficeVisitDialog';
 import { officeVisitsApi, OfficeVisit, purposeLabel } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 import MyDayAppointments from '../components/MyDayAppointments';
+import MyDayManagement, { type MyDayManagementWork } from '../components/MyDayManagement';
 import StaffName from '../components/StaffName';
 import { callTextState } from '../utils/callOrText';
 
@@ -62,6 +63,8 @@ interface MyDay {
   inOffice: boolean;
   visits: Visit[];
   officeVisits: OfficeVisitTask[];
+  /** Present only for management: their Tasks and Meetings (2026-12-04, components/MyDayManagement). */
+  management?: MyDayManagementWork;
   month: { assigned: number; visitTarget: number; visitDone: number; newAgencyTarget: number };
   error?: string;
   /**
@@ -163,7 +166,7 @@ export default function MyDayPage() {
         <Box>
           <Typography variant="h5" fontWeight={700}>{t('page.myDay')}</Typography>
           <Typography variant="caption" color="text.secondary">
-            <StaffName name={data.employee.name} employeeId={data.employee.id} inline variant="caption" size={18} /> · {data.employee.position === 'closer' ? 'Closer' : 'Sales'}
+            <StaffName name={data.employee.name} employeeId={data.employee.id} inline variant="caption" size={18} /> · {data.management ? 'Management' : data.employee.position === 'closer' ? 'Closer' : 'Sales'}
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
@@ -202,6 +205,9 @@ export default function MyDayPage() {
 
       {/* Gallery appointments for today — "Customer arrived" creates the office visit reported below */}
       <MyDayAppointments saleId={saleId?.id} onArrived={load} />
+
+      {/* Management: their Tasks and Meetings - the work a person who visits no agencies actually has */}
+      {data.management && <MyDayManagement work={data.management} />}
 
       <Paper id="my-day-table">
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ p: 2, pb: 1 }} gap={1}>

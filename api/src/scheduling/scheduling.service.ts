@@ -18,6 +18,11 @@ import { WorkVisibilityService } from '../common/work-visibility';
 import {
   appointmentIsFor, buildCalendarDays, type AppointmentRow, type CalendarDayRow,
 } from './calendar-merge.rules';
+import { MGMT_TAGS } from '../management/management.service';
+import { taskDaysOverdue } from '../task/task-overdue.rules';
+import {
+  managementTasksWhere, meetingsWhere, orderTasks, showsManagementWork, viewerMayReadTasks,
+} from './my-day-management.rules';
 
 // Re-exported: these moved to calendar-merge.rules.ts when appointments joined the merge (FR11),
 // and the old import path is what the existing calendar tests and callers use.
@@ -288,7 +293,11 @@ export class SchedulingService {
       { id: userId, role, activeRole },
       targetUserId,
     );
-    const emp = await this.prisma.employee.findUnique({ where: { userId: effectiveUserId } });
+    // `user` = this person's roles, for the management sections (managementWork below)
+    const emp = await this.prisma.employee.findUnique({
+      where: { userId: effectiveUserId },
+      include: { user: { select: { role: true, activeRole: true } } },
+    });
     if (!emp) return { error: 'This account is not linked to an employee' };
     // Date RANGE (From–To). Default = yesterday → tomorrow. A legacy single `date` maps to a 1-day range.
     // `parseDayUTC` rather than `new Date(s)`: the round trip it does is what refuses '2026-02-30',
@@ -380,6 +389,11 @@ export class SchedulingService {
         status: o.status,
       }))
       .sort((a, b) => Number(a.status === 'completed') - Number(b.status === 'completed'));
+    // Management Tasks and Meetings, for a person who runs the business rather than visits agencies
+    // (2026-12-04) - see my-day-management.rules.ts. Absent for everyone else.
+    const management = await this.managementWork(
+      emp, effectiveUserId, { id: userId, role, activeRole }, rangeFrom, rangeToDay, rangeInstants,
+    );
     // route order (nearest-neighbor); show each plan's EXECUTION date (planDate), not a synthetic time slot
     const ordered = this.orderByRoute(plansInRange);
     const items = ordered.map((p) => ({
@@ -408,12 +422,64 @@ export class SchedulingService {
       inOffice: !!standby?.inOffice,
       visits: items,
       officeVisits,
+      ...(management ? { management } : {}),
       month: {
         year: y, month: m, assigned,
         visitTarget: plannedCount || plan?.visitTarget || assigned * RULES.VISITS_PER_AGENCY,
         visitDone: doneCount,
         newAgencyTarget: plan?.newAgencyTarget ?? RULES.NEW_AGENCY_TARGET,
       },
+    };
+  }
+
+  /**
+   * A manager's Tasks and Meetings for My Day, or null when this person is not management.
+   * `tasks` is null when the VIEWER could not open them (viewerMayReadTasks). Either query failing
+   * leaves its list empty and logs why: the rest of the day must still load.
+   */
+  private async managementWork(
+    emp: { id: string; position: string | null; user?: { role: string; activeRole: string } | null },
+    targetUserId: string,
+    viewer: { id: string; role?: string; activeRole?: string },
+    firstDay: Date,
+    lastDay: Date,
+    doneIn: { gte: Date; lt: Date },
+  ) {
+    if (!showsManagementWork(emp.user, emp.position)) return null;
+    const readTasks = viewerMayReadTasks(viewer, targetUserId);
+    const failed = (what: string) => (e: unknown) => {
+      this.logger.warn(`My Day ${what} for employee ${emp.id} failed: ${(e as Error)?.message ?? e}`);
+      return [];
+    };
+    const [tasks, meetings] = await Promise.all([
+      readTasks
+        ? this.prisma.task.findMany({
+            where: managementTasksWhere(emp.id, MGMT_TAGS, lastDay, doneIn),
+            select: { id: true, title: true, status: true, priority: true, dueDate: true, carryCount: true, customerName: true, projectName: true },
+            take: 100,
+          }).catch(failed('tasks'))
+        : Promise.resolve(null),
+      this.prisma.meeting.findMany({
+        where: meetingsWhere(emp.id, targetUserId, firstDay, lastDay),
+        select: { id: true, type: true, title: true, meetingDate: true, startTime: true },
+        orderBy: [{ meetingDate: 'asc' }, { startTime: 'asc' }],
+        take: 50,
+      }).catch(failed('meetings')),
+    ]);
+    const today = businessDay().dateKey;
+    return {
+      tasks: tasks
+        ? orderTasks(tasks, today).map((t) => ({
+            id: t.id, title: t.title, status: t.status, priority: t.priority,
+            dueDate: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : null,
+            overdueDays: t.status === 'done' ? 0 : taskDaysOverdue(t, today),
+            customerName: t.customerName, projectName: t.projectName,
+          }))
+        : null,
+      meetings: meetings.map((m) => ({
+        id: m.id, type: m.type, title: m.title,
+        meetingDate: m.meetingDate.toISOString().slice(0, 10), startTime: m.startTime,
+      })),
     };
   }
 
