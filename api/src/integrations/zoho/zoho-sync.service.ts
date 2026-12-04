@@ -6,7 +6,10 @@ import { CatchCron } from '../../common/catch-cron';
 import { describeError } from '../../common/swallow';
 import { ZohoService } from './zoho.service';
 import { ZohoImportService } from './zoho-import.service';
-import { CONTACT_FIELDS, LEAD_FIELDS, ZohoModule, blanksToFill, classify, externalIdOf } from './zoho-import.rules';
+import { CONTACT_FIELDS, LEAD_FIELDS, ZohoModule, ZohoRecord, blanksToFill, classify, externalIdOf } from './zoho-import.rules';
+import {
+  WEBHOOK_CLAIM_RETRY_MS, WEBHOOK_CLAIM_WAIT_MS, WEBHOOK_QUEUE_MAX, WebhookOutcome, WebhookTarget, ZOHO_WEBHOOK_PATH,
+} from './zoho-webhook.rules';
 import {
   ActivityRow, CoqlHistoryModule, HISTORY_FIELDS, LINKS, NOTE_FIELDS, SyncResult, coqlParentRef, coqlWhere,
   emptyResult, firstCursor, linkColumn, noteParentRef, pickFields, readSince, toActivityRow, zohoDateTime,
@@ -21,6 +24,9 @@ const MAX_PAGES = 30;
 const NOTE_PAGE = 200;
 const NOTE_MAX_PAGES = 10;
 const UPSERT_CHUNK = 200;
+/** The 30-minute run, finding a webhook's claim: tries this many times, this far apart. */
+const CRON_CLAIM_ATTEMPTS = 3;
+const CRON_CLAIM_RETRY_MS = 5_000;
 /** The only columns the sync ever fills on a customer, written by name (never from the payload). */
 const FILLABLE = ['email', 'phone', 'mobile'] as const;
 
@@ -80,6 +86,12 @@ export class ZohoSyncService {
       // this instance, or another one holding the claim
       running: this.running || (!!row?.syncRunningUntil && row.syncRunningUntil.getTime() > Date.now()),
       history: Object.fromEntries(counts.map((c) => [c.module, { total: Number(c.total), linked: Number(c.linked), noParent: Number(c.no_parent ?? 0) }])),
+      // real time (2026-12-03): whether Zoho can call in, where, and what this server last heard
+      webhook: {
+        configured: !!process.env.ZOHO_WEBHOOK_SECRET?.trim(),
+        path: ZOHO_WEBHOOK_PATH,
+        lastOnThisServer: this.lastWebhook,
+      },
     };
   }
 
@@ -120,14 +132,25 @@ export class ZohoSyncService {
     const row = await this.prisma.integrationConnection.findUnique({ where: { provider: PROVIDER } }).catch(() => null);
     if (!row?.syncEnabled || row.status !== 'active') return;
     if (this.running || this.importer.busy) return;
-    let res: SyncResult;
-    try {
-      res = await this.runSync('cron');
-    } catch (e) {
-      if (e instanceof ConflictException) return;
-      throw e;
+    let res: SyncResult | null = null;
+    // A webhook holds the claim for a few seconds per lead (2026-12-03): wait out a short one rather
+    // than skip the whole half hour. A longer holder (another server's run, an import) is still
+    // skipped quietly, as before.
+    for (let attempt = 1; !res; attempt++) {
+      try {
+        res = await this.runSync('cron');
+      } catch (e) {
+        if (!(e instanceof ConflictException)) throw e;
+        if (attempt >= CRON_CLAIM_ATTEMPTS || this.running) return;
+        await this.pause(CRON_CLAIM_RETRY_MS);
+      }
     }
     if (!res.ok) throw new Error(`Zoho sync failed: ${res.error ?? 'unknown error'}`);
+  }
+
+  /** A wait between tries; its own method so a test need not really wait. */
+  protected pause(ms: number): Promise<void> {
+    return new Promise((r) => setTimeout(r, ms));
   }
 
   /**
@@ -173,6 +196,84 @@ export class ZohoSyncService {
     return res;
   }
 
+  // ─── real time: Zoho's webhook (owner, 2026-12-03) ─────────────────────────────────────────
+
+  private webhookWaiting = 0;
+  private webhookChain: Promise<unknown> = Promise.resolve();
+  /** The last webhook THIS server answered - for the Settings page; another server keeps its own. */
+  private lastWebhook: { at: string; status: WebhookOutcome['status'] } | null = null;
+
+  /**
+   * One record Zoho says was created or changed, applied now. On one server webhooks take turns,
+   * each inside its own request (so Cloud Run keeps the CPU on); across servers the run claim
+   * decides. Whatever is not applied here - a full queue, a long run elsewhere holding the data,
+   * a failure - is still inside the next 30-minute run's window, so it arrives then.
+   */
+  async fromWebhook(t: WebhookTarget): Promise<WebhookOutcome> {
+    if (this.webhookWaiting >= WEBHOOK_QUEUE_MAX) {
+      return this.noteWebhook({ status: 'deferred', ...t, note: 'Too many at once - the 30-minute sync takes this one' });
+    }
+    this.webhookWaiting++;
+    const turn = this.webhookChain.then(() => this.applyWebhook(t));
+    this.webhookChain = turn.catch(() => undefined);
+    try {
+      return this.noteWebhook(await turn);
+    } catch (e) {
+      this.noteWebhook({ status: 'failed', ...t, note: describeError(e, 200) });
+      throw e;
+    } finally {
+      this.webhookWaiting--;
+    }
+  }
+
+  private noteWebhook(o: WebhookOutcome): WebhookOutcome {
+    this.lastWebhook = { at: new Date().toISOString(), status: o.status };
+    const l = o.leads;
+    this.logger.log(`Zoho webhook ${o.module}:${o.id} -> ${o.status}${l ? ` · new ${l.created}, joined ${l.linked}, filled ${l.updated}, review ${l.review}, excluded ${l.skippedDuplicated}` : ''}${o.note ? ` · ${o.note}` : ''}`);
+    return o;
+  }
+
+  private async applyWebhook(t: WebhookTarget): Promise<WebhookOutcome> {
+    if (killed()) return { status: 'disabled', ...t };
+    const row = await this.prisma.integrationConnection.findUnique({ where: { provider: PROVIDER } });
+    if (!row || row.status !== 'active') return { status: 'not_connected', ...t };
+    if (!row.syncEnabled) return { status: 'sync_off', ...t };
+    const actor = row.syncEnabledById ?? row.connectedById;
+    if (!actor) return { status: 'sync_off', ...t, note: 'Nobody to import under: switch the sync on again' };
+
+    const claim = await this.claimForWebhook();
+    if (claim === undefined) return { status: 'deferred', ...t, note: 'Another Zoho run holds the data - the 30-minute sync takes this one' };
+    const now = new Date();
+    const res = emptyResult('webhook', now, now);
+    try {
+      // the call only says WHICH record: it is read again from Zoho, the same fields the sync reads
+      const fields = t.module === 'Leads' ? LEAD_FIELDS : CONTACT_FIELDS;
+      const r = await this.zoho.coql(`select ${fields.join(', ')} from ${t.module} where id = ${t.id} limit 1`);
+      if (r.status !== 200 && r.status !== 204) throw new BadRequestException(`Zoho ${t.module} answered ${r.status}`);
+      const d = r.status === 200 && Array.isArray(r.body?.data) ? (r.body!.data as Record<string, unknown>[])[0] : undefined;
+      if (!d) return { status: 'not_found', ...t };
+      const names = await this.importer.zohoUserNames();
+      await this.applyRecords(res, [{ module: t.module, d, r: this.importer.toRecord(t.module, d, names) }], actor, now);
+      return { status: 'applied', ...t, leads: res.leads, batchId: res.batchId };
+    } finally {
+      await this.importer.releaseRun(claim);
+    }
+  }
+
+  /** The run claim, waiting a few seconds for a short holder. `undefined`: still held - leave it to the sync. */
+  private async claimForWebhook(): Promise<Date | null | undefined> {
+    const giveUpAt = Date.now() + WEBHOOK_CLAIM_WAIT_MS;
+    for (;;) {
+      try {
+        return await this.importer.claimRun();
+      } catch (e) {
+        if (!(e instanceof ConflictException)) throw e;
+        if (Date.now() + WEBHOOK_CLAIM_RETRY_MS > giveUpAt) return undefined;
+        await this.pause(WEBHOOK_CLAIM_RETRY_MS);
+      }
+    }
+  }
+
   /**
    * Changed leads and contacts, applied oldest first with the import's rules. A batch row (the one
    * the review screen and Undo read) is written only when something was created, joined or sent
@@ -189,6 +290,17 @@ export class ZohoSyncService {
       ...contacts.rows.map((d) => ({ module: 'Contacts' as ZohoModule, d })),
     ].map((x) => ({ ...x, r: this.importer.toRecord(x.module, x.d, names) }))
       .sort((a, b) => String(a.r.createdTime ?? '').localeCompare(String(b.r.createdTime ?? '')) || a.r.id.localeCompare(b.r.id));
+    await this.applyRecords(res, raw, actor, now);
+  }
+
+  /**
+   * The rules, one record at a time: excluded, already here (fill blanks), unsure (review), one
+   * match (join) or new (Online Lead). The 30-minute sync and the webhook both come through here,
+   * so a lead is treated the same however it arrived.
+   */
+  private async applyRecords(
+    res: SyncResult, raw: { module: ZohoModule; d: Record<string, unknown>; r: ZohoRecord }[], actor: string, now: Date,
+  ) {
     res.leads.read = raw.length;
     if (!raw.length) return;
 

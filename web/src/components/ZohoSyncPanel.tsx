@@ -34,7 +34,15 @@ interface SyncState {
   historyLoadedAt: string | null;
   running: boolean;
   history: Record<string, { total: number; linked: number; noParent?: number }>;
+  /** Real time (2026-12-03): Zoho calls this server when a lead is created or edited */
+  webhook?: { configured: boolean; path: string; lastOnThisServer: { at: string; status: string } | null };
 }
+
+const WEBHOOK_STATUS: Record<string, string> = {
+  applied: 'applied', not_found: 'not found in Zoho', deferred: 'left to the 30-minute sync',
+  disabled: 'ignored - sync turned off on the server', sync_off: 'ignored - sync switched off',
+  not_connected: 'ignored - Zoho not connected', failed: 'failed',
+};
 
 const MODULE_LABEL: Record<string, string> = { Calls: 'Calls', Events: 'Meetings', Tasks: 'Tasks', Notes: 'Notes', Deals: 'Zoho deals' };
 const n = (v: number) => v.toLocaleString('en-US');
@@ -153,6 +161,8 @@ export default function ZohoSyncPanel({ canAct, onImported }: { canAct: boolean;
       {s.disabledByServer && <Alert severity="warning" sx={{ mt: 1 }}>The server has the sync turned off (ZOHO_SYNC_DISABLED); the switch, Sync now and Load history do nothing until that is removed.</Alert>}
       {!canAct && <Typography variant="caption" color="text.secondary" display="block" mt={1}>Switching the sync and loading the history are for an administrator.</Typography>}
 
+      {s.webhook && <WebhookSetup w={s.webhook} />}
+
       {r && (
         <Box mt={1.5}>
           {r.ok
@@ -176,5 +186,63 @@ export default function ZohoSyncPanel({ canAct, onImported }: { canAct: boolean;
         </Box>
       )}
     </Paper>
+  );
+}
+
+/**
+ * Real time from Zoho (owner, 2026-12-03). Whether the server can take Zoho's call, the address to
+ * paste into Zoho, and the steps a Zoho administrator follows. The secret itself is never shown here.
+ */
+function WebhookSetup({ w }: { w: NonNullable<SyncState['webhook']> }) {
+  const url = `${window.location.origin}${w.path}`;
+  const copy = () => {
+    navigator.clipboard?.writeText(url).then(() => toast.success('Webhook URL copied'), () => toast.error('Could not copy - select the address instead'));
+  };
+  return (
+    <Box mt={2}>
+      <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+        <Typography variant="subtitle2" fontWeight={700} sx={{ flex: 1, minWidth: 220 }}>Real time from Zoho (webhook)</Typography>
+        <Chip size="small" color={w.configured ? 'success' : 'default'} variant="outlined" label={w.configured ? 'Ready for Zoho' : 'Not set up'} />
+      </Stack>
+      {!w.configured ? (
+        <Alert severity="info" sx={{ mt: 1 }}>
+          Not set up yet: the server needs the secret <b>agency-zoho-webhook-secret</b> (ZOHO_WEBHOOK_SECRET) and a new deploy.
+          Until then new Zoho leads arrive with the 30-minute sync.
+        </Alert>
+      ) : (
+        <>
+          <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
+            A Zoho Workflow Rule calls this address when a lead is created or edited; the lead is then read from Zoho
+            and applied with the same rules as the 30-minute sync, which keeps running as a backstop. The sync switch above
+            must be on.
+          </Typography>
+          <Stack direction="row" alignItems="center" gap={1} mt={1}>
+            <Typography variant="body2" sx={{ fontFamily: 'monospace', wordBreak: 'break-all', flex: 1 }}>{url}</Typography>
+            <Button size="small" variant="outlined" onClick={copy}>Copy</Button>
+          </Stack>
+          <Box component="ol" sx={{ pl: 2.5, my: 1, '& li': { mb: 0.5 } }}>
+            <Typography component="li" variant="caption">
+              Zoho CRM → Setup → Automation → Actions → <b>Webhooks</b> → Configure Webhook: method <b>POST</b>, the address above, module <b>Leads</b>.
+            </Typography>
+            <Typography component="li" variant="caption">
+              Parameters: a module parameter named <b>id</b> = Leads → <b>Lead Id</b>, and a custom parameter named <b>secret</b> = the
+              webhook secret (ask the server administrator; it is never shown in Agency Care).
+            </Typography>
+            <Typography component="li" variant="caption">
+              Setup → Automation → <b>Workflow Rules</b> → new rule on Leads, "On a record action" → <b>Create or Edit</b>, instant action:
+              the webhook above.
+            </Typography>
+            <Typography component="li" variant="caption">
+              Contacts too (optional): the same webhook and rule on Contacts, with one more custom parameter <b>module</b> = <b>Contacts</b>.
+            </Typography>
+          </Box>
+          <Typography variant="caption" color="text.secondary">
+            {w.lastOnThisServer
+              ? `Last call this server answered: ${formatDateTime(w.lastOnThisServer.at)} - ${WEBHOOK_STATUS[w.lastOnThisServer.status] ?? w.lastOnThisServer.status}`
+              : 'No call from Zoho on this server yet.'}
+          </Typography>
+        </>
+      )}
+    </Box>
   );
 }

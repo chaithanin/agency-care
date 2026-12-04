@@ -1,6 +1,9 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Logger, Param, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser, Public, Roles } from '../../auth/guards';
+import { describeError } from '../../common/swallow';
+import { parseWebhook, secretFrom, secretMatches } from './zoho-webhook.rules';
 import type { RequestUser } from '../../common/current-user.decorator';
 import { can } from '../../common/role-access';
 import { ZohoService } from './zoho.service';
@@ -13,6 +16,8 @@ import { ZohoSyncService } from './zoho-sync.service';
  */
 @Controller('integrations/zoho')
 export class ZohoController {
+  private readonly logger = new Logger(ZohoController.name);
+
   constructor(
     private readonly zoho: ZohoService,
     private readonly importer: ZohoImportService,
@@ -54,6 +59,36 @@ export class ZohoController {
       return res.redirect(`${back}?connected=1`);
     } catch (e) {
       return res.redirect(`${back}?error=${encodeURIComponent((e as Error)?.message ?? 'connect_failed')}`);
+    }
+  }
+
+  /**
+   * Zoho's webhook (owner, 2026-12-03): a Workflow Rule on Leads (or Contacts) calls this when a
+   * record is created or edited, so the lead arrives in seconds instead of within 30 minutes.
+   *
+   * Public - Zoho has no Agency Care login - so it proves itself with ZOHO_WEBHOOK_SECRET, in the
+   * `X-Webhook-Secret` header or a `secret` body parameter. Unset: closed (503). The body names the
+   * record (`id`, optional `module`) and nothing else is used: the record is read from Zoho again.
+   * Every outcome but a failure answers 200, so Zoho's webhook log shows only what really broke.
+   */
+  @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 120 } })
+  @Post('webhook')
+  async webhook(@Req() req: Request, @Res() res: Response) {
+    const secret = process.env.ZOHO_WEBHOOK_SECRET?.trim();
+    if (!secret) return res.status(503).json({ ok: false, message: 'ZOHO_WEBHOOK_SECRET is not configured' });
+    if (!secretMatches(secretFrom(req.headers as Record<string, unknown>, req.body), secret)) {
+      this.logger.warn(`Zoho webhook: wrong or missing secret from ${req.ip}`);
+      return res.status(401).json({ ok: false, message: 'Invalid secret' });
+    }
+    const target = parseWebhook(req.body);
+    if ('error' in target) return res.status(400).json({ ok: false, message: target.error });
+    try {
+      const outcome = await this.sync.fromWebhook(target);
+      return res.status(200).json({ ok: true, ...outcome });
+    } catch (e) {
+      this.logger.error(`Zoho webhook ${target.module}:${target.id} failed: ${describeError(e, 300)}`);
+      return res.status(500).json({ ok: false, status: 'failed', message: 'Processing failed - the 30-minute sync will read it again' });
     }
   }
 
