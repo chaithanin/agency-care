@@ -6499,3 +6499,54 @@ model MeetingActionItem {
   @@index([meetingId])
   @@map("meeting_action_items")
 }
+
+/// A commission report exported from Mango and imported here (owner, 2026-12-05: "show the
+/// commission amount, connected to the Mango report ... collect day by day"). Importing a report
+/// that covers days already imported REPLACES those days (`MangoCommission.replacedByImportId`),
+/// so the same day imported twice is never counted twice.
+model MangoCommissionImport {
+  id             String   @id @default(cuid())
+  fileName       String   @map("file_name")
+  fromDate       DateTime @map("from_date") @db.Date
+  toDate         DateTime @map("to_date") @db.Date
+  rowCount       Int      @map("row_count")
+  total          Decimal  @db.Decimal(16, 2)
+  skippedCount   Int      @default(0) @map("skipped_count")
+  skippedTotal   Decimal  @default(0) @map("skipped_total") @db.Decimal(16, 2)
+  replacedCount  Int      @default(0) @map("replaced_count")
+  replacedTotal  Decimal  @default(0) @map("replaced_total") @db.Decimal(16, 2)
+  /// which column each field was read from - offered again on the next import
+  mapping        Json
+  uploadedById   String?  @map("uploaded_by_id")
+  uploadedByName String?  @map("uploaded_by_name")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  rows MangoCommission[]
+
+  @@index([createdAt])
+  @@map("mango_commission_imports")
+}
+
+/// One commission line of an imported Mango report. Counted while `replacedByImportId` is null.
+model MangoCommission {
+  id                 String   @id @default(cuid())
+  importId           String   @map("import_id")
+  rowNo              Int      @map("row_no")
+  date               DateTime @db.Date
+  agentCode          String?  @map("agent_code")
+  agentName          String?  @map("agent_name")
+  project            String?
+  unit               String?
+  customerName       String?  @map("customer_name")
+  ref                String?
+  note               String?
+  amount             Decimal  @db.Decimal(16, 2)
+  replacedByImportId String?  @map("replaced_by_import_id")
+
+  import MangoCommissionImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+
+  @@index([date])
+  @@index([agentCode])
+  @@index([replacedByImportId])
+  @@map("mango_commissions")
+}

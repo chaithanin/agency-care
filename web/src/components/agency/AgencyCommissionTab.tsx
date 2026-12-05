@@ -9,6 +9,7 @@ import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { can } from '../../auth/roleAccess';
 import AgencyRateCard from '../AgencyRateCard';
+import AgencyMangoCommission from './AgencyMangoCommission';
 import { formatDate, formatMoney } from '../../utils/format';
 import { businessToday } from '../../utils/today';
 
@@ -19,6 +20,8 @@ import { businessToday } from '../../utils/today';
  * roles and nobody else, matching the server.
  */
 const COMMISSION_EDIT_ROLES = ['manager', 'super_admin', 'admin', 'closer'] as const;
+/** Commission imported from Mango: managers and admins, like Agency Sales and the server (2026-12-05). */
+const MANGO_COMMISSION_ROLES = ['manager', 'super_admin', 'admin'] as const;
 
 interface Entry { id: string; type: string; amount: number | string; periodDate: string; description?: string | null }
 
@@ -57,6 +60,7 @@ export default function AgencyCommissionTab({ agencyId }: { agencyId: string }) 
 
   return (
     <>
+      {can(user, MANGO_COMMISSION_ROLES) && <AgencyMangoCommission agencyId={agencyId} />}
       <AgencyRateCard agencyId={agencyId} />
       <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ my: 1 }}>
         <Typography variant="subtitle2" fontWeight={700}>Commission and bonus entries</Typography>
