@@ -72,7 +72,17 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
       setAgencies(ags);
       setProjects(prj);
       setUsers(usr);
-      if (agencyId) setAgency(ags.find((a) => a.id === agencyId) ?? null);
+      if (!agencyId) return;
+      const hit = ags.find((a) => a.id === agencyId);
+      if (hit) { setAgency(hit); return; }
+      // opened from an agency that is past the first 500 (the Agencies list's Visit button): fetch it
+      api.get<Opt>(`/agencies/${agencyId}`)
+        .then((r) => {
+          const one = { id: r.data.id, name: r.data.name };
+          setAgencies((list) => [one, ...list]);
+          setAgency(one);
+        })
+        .catch(() => setAgency(null));
     });
   }, [open, agencyId]);
 

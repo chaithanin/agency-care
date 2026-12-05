@@ -5,6 +5,18 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Agencies: General Request Support, and task / visit / call on every agency
+
+- **Agency Requests** has a fourth tab, **General Request Support**: anything asked for on an agency's
+  behalf that is not advertising or marketing materials. **New request** asks for one (pick the agency,
+  the people or team it goes to, priority); each is a help request of the new category
+  *General Request Support*, so it reaches the usual handlers with the usual response time and opens on
+  Help Requests to be worked. The **All** tab lists them with the other two kinds.
+- **Agencies** and **My agencies**: three buttons on every agency, row and phone card — **Task** (the
+  task form on that agency), **Visit** (Add Visit with the agency filled in) and **Call** (dial the
+  agency's number, then save how it went and what was said; it counts as a call with that agency).
+- A call logged by hand now keeps **what was said** (it was sent and dropped).
+
 ## Unreleased — Holding: faces, the deadline, why, follow-ups, the team, sold or cancelled
 
 - **Bookings > Holding**, "On hold now": each deal shows the **seller's and closer's faces**, its

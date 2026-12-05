@@ -22,6 +22,7 @@ import { businessToday } from '../utils/today';
 import { exportAgencyListPdf } from '../utils/exportAgencyPdf';
 import AddAgencyDialog from '../components/AddAgencyDialog';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import AgencyQuickActions from '../components/agency/AgencyQuickActions';
 
 /**
  * Salesperson Agency List (Items 1g–1h).
@@ -329,6 +330,7 @@ export default function SalesAgencyListPage() {
                 </Box>
                 <Stack direction="row" gap={0.5} alignItems="center">
                   <StatusChip s={a.status} />
+                  <AgencyQuickActions agency={{ id: a.id, name: a.name, phone: a.phone }} onDone={load} />
                   <Tooltip title={`Open ${a.name}`}>
                     <IconButton size="small" aria-label={`Open ${a.name}`}
                       onClick={() => navigate(`/agencies/${a.id}`)}>
@@ -432,12 +434,16 @@ export default function SalesAgencyListPage() {
                     cost more than it gives.
                   */}
                   <TableCell align="right">
-                    <Tooltip title={`Open ${a.name}`}>
-                      <IconButton size="small" aria-label={`Open ${a.name}`}
-                        onClick={() => navigate(`/agencies/${a.id}`)}>
-                        <OpenInNewRoundedIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
+                    <Stack direction="row" spacing={0.25} justifyContent="flex-end">
+                      {/* task / visit / call on this agency (owner, 2026-12-05) */}
+                      <AgencyQuickActions agency={{ id: a.id, name: a.name, phone: a.phone }} onDone={load} />
+                      <Tooltip title={`Open ${a.name}`}>
+                        <IconButton size="small" aria-label={`Open ${a.name}`}
+                          onClick={() => navigate(`/agencies/${a.id}`)}>
+                          <OpenInNewRoundedIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    </Stack>
                   </TableCell>
                 </TableRow>
               ))}
