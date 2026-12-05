@@ -1299,6 +1299,8 @@ export class HomeService {
       data: { feedId, userId: user.id, message: text },
     });
 
+    // /home, not /: the root redirects by role and drops the query, so the old link opened nothing.
+    const link = `/home?feed=${encodeURIComponent(feedId)}`;
     const ownerId = await this.feedOwnerUserId(feedId);
     let notified = false;
     if (ownerId && ownerId !== user.id) {
@@ -1308,11 +1310,30 @@ export class HomeService {
         'New comment on your activity',
         `${user.name ?? 'Someone'}: ${text.slice(0, 140)}`,
         'feed_comment',
-        `/?feed=${encodeURIComponent(feedId)}`,
+        link,
       );
       notified = !!sent;
     }
+    // Everybody already in the conversation hears the reply too, so it can go back and forth
+    // (owner, 2026-12-05: "open the activity and we can communicate with the persons about this
+    // activity"). Before, only the owner was ever told - so the owner's own answer told nobody.
+    const earlier = await this.prisma.feedComment.findMany({
+      where: { feedId, userId: { notIn: [user.id, ...(ownerId ? [ownerId] : [])] } },
+      select: { userId: true }, distinct: ['userId'], take: 20,
+    }).catch(() => [] as { userId: string }[]);
+    let others = 0;
+    for (const c of earlier) {
+      const sent = await this.notif.createInAppFor(
+        'feed_comment',
+        c.userId,
+        'New reply on an activity you commented on',
+        `${user.name ?? 'Someone'}: ${text.slice(0, 140)}`,
+        'feed_comment',
+        link,
+      ).catch(() => null);
+      if (sent) others += 1;
+    }
     this.realtime.emitChange('feed-comments', { feedId });
-    return { id: row.id, notified };
+    return { id: row.id, notified, others };
   }
 }

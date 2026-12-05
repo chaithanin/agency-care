@@ -5,6 +5,17 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — An activity opens, and people can talk about it
+
+- **Activity history** (the History button and the clock icon on every page) and the **full audit
+  log**: an entry opens the activity — what changed from what to what, the record it was on
+  (**Open the record**), and a **conversation**. A comment tells the person who did it.
+- **Replies reach the conversation**: a comment on an activity now also tells everybody who wrote in
+  it before (it used to tell only the person who did it, so their answer told nobody). The message
+  after posting says who was told.
+- **"New comment on your activity" opens it**: the notification went to `/`, which redirects by role
+  and lost the item, so it opened nothing. It now opens the activity on Home.
+
 ## Unreleased — Tasks reach everybody on them: calendar, matrix, repeats, a time
 
 - **Everybody on a task sees it**: a task with several people was on the calendar, Sale Plan, Home

@@ -103,7 +103,8 @@ describe('the notification is gated, addressed and honest', () => {
   it('and whether anyone was told comes back to the caller', () => {
     const fn = HOME_CODE.slice(HOME_CODE.indexOf('async addFeedComment('));
     expect(fn).toContain('notified = !!sent');
-    expect(fn).toContain('return { id: row.id, notified }');
+    // 2026-12-05: and how many of the others already in the conversation were told
+    expect(fn).toContain('return { id: row.id, notified, others }');
   });
 
   it('an announcement comment now tells its author — it used to tell nobody', () => {

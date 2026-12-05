@@ -34,7 +34,12 @@ const fmtDT = (d?: string) => formatDateTime(d);
  * รายละเอียดของรายการใน Activity Feed
  * feed บอกแค่ "Changed: outcome" — ตรงนี้โชว์ว่าเปลี่ยนจากอะไรเป็นอะไร พร้อมบริบทของงาน
  */
-export default function FeedDetailDialog({ feedId, onClose }: { feedId: string | null; onClose: () => void }) {
+export default function FeedDetailDialog({ feedId, onClose, fallbackLink }: {
+  feedId: string | null;
+  onClose: () => void;
+  /** Where "Open the record" goes when the server knows no page for it (the history drawer's map). */
+  fallbackLink?: string | null;
+}) {
   const navigate = useNavigate();
   const [data, setData] = useState<Detail | null>(null);
   const [err, setErr] = useState('');
@@ -53,6 +58,7 @@ export default function FeedDetailDialog({ feedId, onClose }: { feedId: string |
   if (!feedId) return null;
   const changes = data?.changes ?? [];
   const context = Object.entries(data?.context ?? {});
+  const openTo = data?.link || fallbackLink || null;
 
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
@@ -151,10 +157,10 @@ export default function FeedDetailDialog({ feedId, onClose }: { feedId: string |
       </DialogContent>
 
       <DialogActions sx={{ px: 3, pb: 2 }}>
-        {data?.link && (
+        {data && openTo && (
           <Button startIcon={<OpenInNewIcon />} sx={{ mr: 'auto' }}
-            onClick={() => { navigate(data.link!); onClose(); }}>
-            Open
+            onClick={() => { navigate(openTo); onClose(); }}>
+            Open the record
           </Button>
         )}
         <Button onClick={onClose}>Close</Button>
@@ -199,13 +205,18 @@ function FeedComments({ feedId }: { feedId: string }) {
     if (!msg) return;
     setBusy(true); setNote(null);
     try {
-      const { data } = await api.post<{ id: string; notified: boolean }>(
+      const { data } = await api.post<{ id: string; notified: boolean; others?: number }>(
         `/home/feed/${feedId}/comments`, { message: msg },
       );
       setText('');
+      // the others are the people already in this conversation: they hear the reply too
+      const others = data.others ?? 0;
+      const andOthers = others ? ` and ${others} ${others === 1 ? 'person' : 'people'} in this conversation` : '';
       setNote(data.notified
-        ? 'Posted — the owner of this activity has been notified.'
-        : 'Posted. Nobody was notified: this is your own activity, it has no owner on record, or the notification is switched off.');
+        ? `Posted — the owner of this activity has been notified${andOthers}.`
+        : others
+          ? `Posted —${andOthers.replace(/^ and/, '')} told. The owner was not: this is your own activity, it has no owner on record, or the notification is switched off.`
+          : 'Posted. Nobody was notified: this is your own activity, it has no owner on record, or the notification is switched off.');
       load();
     } catch (e) { setErr(errMsg(e)); }
     finally { setBusy(false); }
@@ -223,7 +234,8 @@ function FeedComments({ feedId }: { feedId: string }) {
           <Stack spacing={1.25} sx={{ mt: 1 }}>
             {rows.length === 0 && (
               <Typography variant="body2" color="text.secondary">
-                No comments yet. The first one notifies whoever this activity belongs to.
+                No comments yet. Ask or answer here: the person who did this is told, and so is
+                everybody who writes in this conversation after you.
               </Typography>
             )}
             {rows.map((c) => (

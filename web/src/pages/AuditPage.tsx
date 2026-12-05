@@ -13,6 +13,8 @@ import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import StaffName from '../components/StaffName';
 import { formatDateTime } from '../utils/format';
+import FeedDetailDialog from '../components/FeedDetailDialog';
+import { linkOf } from '../utils/activityHistory';
 
 const ACTION_LABELS: Record<string, { label: string; color: string }> = {
   create: { label: 'Create', color: '#16A34A' },
@@ -34,6 +36,8 @@ interface AuditLog {
 
 export default function AuditPage() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  // a row opens the entry: what changed, its record, and comments to whoever did it (2026-12-05)
+  const [opened, setOpened] = useState<AuditLog | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -183,7 +187,8 @@ export default function AuditPage() {
               ) : logs.map(log => {
                 const ac = ACTION_LABELS[log.action] ?? { label: log.action, color: '#6B7280' };
                 return (
-                  <TableRow key={log.id} hover>
+                  <TableRow key={log.id} hover onClick={() => setOpened(log)} sx={{ cursor: 'pointer' }}
+                    tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setOpened(log); }}>
                     <TableCell>
                       <Typography variant="caption">{formatDateTime(log.createdAt)}</Typography>
                     </TableCell>
@@ -224,6 +229,11 @@ export default function AuditPage() {
           </Box>
         </Box>
       </Paper>
+      <FeedDetailDialog
+        feedId={opened ? `au-${opened.id}` : null}
+        fallbackLink={opened ? linkOf(opened.entity, opened.entityId) : null}
+        onClose={() => setOpened(null)}
+      />
     </Box>
   );
 }

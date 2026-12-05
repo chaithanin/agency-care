@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import OverdueTasksWidget from '../components/home/OverdueTasksWidget';
 import {
   Box, Grid, Paper, Stack, Typography, Avatar, Chip, Button, Tabs, Tab,
@@ -162,6 +162,14 @@ export default function HomePage() {
   const [pending, setPending] = useState<any[]>([]);
   const [news, setNews] = useState<any[]>([]);
   const [feedDetailId, setFeedDetailId] = useState<string | null>(null);
+  // A "comment on your activity" notification links here with ?feed=<item>: open that item.
+  const [params, setParams] = useSearchParams();
+  const feedParam = params.get('feed');
+  useEffect(() => { if (feedParam) setFeedDetailId(feedParam); }, [feedParam]);
+  const closeFeedDetail = () => {
+    setFeedDetailId(null);
+    if (feedParam) { const next = new URLSearchParams(params); next.delete('feed'); setParams(next, { replace: true }); }
+  };
 
   const loadOverdue = () => { api.get('/home/overdue').then((r) => setOverdue(r.data ?? [])).catch(() => {}); };
   useEffect(() => {
@@ -492,7 +500,7 @@ export default function HomePage() {
 
         </Grid>
       </Grid>
-      <FeedDetailDialog feedId={feedDetailId} onClose={() => setFeedDetailId(null)} />
+      <FeedDetailDialog feedId={feedDetailId} onClose={closeFeedDetail} />
 
     </Box>
   );
