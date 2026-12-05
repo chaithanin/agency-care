@@ -171,7 +171,12 @@ describe('the dialog sends it to the right address', () => {
     // Sending them as well would let a body disagree with the deal it was raised from.
     // 2026-11-26: the non-deal branch also carries agencyId / customerName (CRM 360 tasks on an
     // agency or a customer with no lead); the deal branch still sends nothing of its own.
-    expect(DIALOG).toContain("...(dealId ? {} : { customerLeadId, depositId, onboardingId, agencyId, customerName })");
+    // 2026-12-05: the non-deal branch also carries details, people, repeats and a time.
+    const nonDeal = DIALOG.slice(DIALOG.indexOf('...(dealId ? {} : {'), DIALOG.indexOf('}),', DIALOG.indexOf('...(dealId ? {} : {')));
+    expect(nonDeal).toContain('customerLeadId, depositId, onboardingId, customerName,');
+    expect(nonDeal).toContain('agencyId: agencyId ?? agency?.id ?? undefined,');
+    expect(DIALOG.slice(DIALOG.indexOf("await api.post(dealId ?"), DIALOG.indexOf('...(dealId ? {} : {')))
+      .not.toMatch(/customerLeadId|agencyId|customerName/);
   });
 
   it('the deal dialog passes the deal and refreshes the panel the task lands in', () => {

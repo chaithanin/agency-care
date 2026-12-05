@@ -1,4 +1,4 @@
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEnum, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEnum, IsIn, IsOptional, IsString, Matches, MaxLength, ValidateIf } from 'class-validator';
 import { IsRealDate } from '../../common/is-real-date';
 import { TaskPriority, TaskType } from '@prisma/client';
 
@@ -73,6 +73,11 @@ export class CreateTaskDto {
   @IsOptional()
   @IsRealDate()
   recurringUntil?: string;
+
+  /** Bangkok "HH:mm" the task is for; its people are rung then (owner, 2026-12-05). */
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'The time must be HH:mm' })
+  dueTime?: string;
 }
 
 export class UpdateTaskDto {
@@ -118,6 +123,12 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsString()
   customerName?: string;
+
+  /** Bangkok "HH:mm", or null / "" to clear it (owner, 2026-12-05). */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'The time must be HH:mm' })
+  dueTime?: string | null;
 }
 
 /** How many tasks one bulk request may change. The page sends larger selections in chunks of this. */

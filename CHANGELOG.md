@@ -5,6 +5,24 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Tasks reach everybody on them: calendar, matrix, repeats, a time
+
+- **Everybody on a task sees it**: a task with several people was on the calendar, Sale Plan, Home
+  and the seller's figures of the responsible person only. It is now on each of theirs.
+- **Agency Matrix**: a task under an agency is on the matrix of everybody on it, on its due day, as
+  its type (call, visit, visit us, bring a customer, event); the agency row appears even when the
+  agency is not assigned to that seller. Clicking it opens the task.
+- **Add task** (agency, customer and deal pages, Home): details, **an agency** (when the task is not
+  already on one), **several people with their faces** (the first is responsible), priority, **a time**
+  and **repeats** (every day or every week, until a day).
+- **Management > Assign task**: a step **"Does it repeat? At what time?"** — once, every day, every
+  week or chosen days, until a day (at most 260). Each day is its own task, so it can be done, moved or
+  cancelled on its own. The task page shows the time and how it repeats.
+- **At the time set on a task**, everybody on it is rung (once), between 07:00 and 21:55. It can be
+  switched off in Notification settings ("Task Time Reached").
+- **Home, Overdue Tasks**: **Select** to tick tasks (or all), then **Done** or **Cancel…** with a
+  reason. A task this person may not close is refused and said so.
+
 ## Unreleased — The task as one place: open, edit, talk, ring
 
 - **Every task list opens the task**: Home's Overdue Tasks rows, a task's title on My Day & Tasks, and

@@ -919,6 +919,10 @@ model Task {
   isRecurring        Boolean      @default(false) @map("is_recurring")
   recurringFreq      String?      @map("recurring_freq") // daily/weekly
   recurringUntil     DateTime?    @map("recurring_until") @db.Date
+  // The time of day it is for, Bangkok wall clock "HH:mm" (owner, 2026-12-05); at that time the
+  // people on it are rung once, and timeRemindedAt says it was done. See task/task-repeat.rules.ts.
+  dueTime            String?      @map("due_time")
+  timeRemindedAt     DateTime?    @map("time_reminded_at")
   doneAt             DateTime?    @map("done_at")
   workflowInstanceId String?      @map("workflow_instance_id")
   workflowStep       Int?         @map("workflow_step")

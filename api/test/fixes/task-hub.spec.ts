@@ -216,7 +216,7 @@ describe('wired in', () => {
 
   it('every list that shows a task opens it', () => {
     const home = read('web', 'src', 'pages', 'HomePage.tsx');
-    expect(home).toContain('onClick={() => navigate(`/management/tasks/${t.id}`)}');
+    expect(read('web', 'src', 'components', 'home', 'OverdueTasksWidget.tsx')).toContain('navigate(`/management/tasks/${t.id}`)');
     expect(home).toContain('onClick={() => openPending(p)}');
     expect(home).toContain('onClick={() => showPerson(r)}');
     expect(read('api', 'src', 'home', 'home.service.ts')).toContain('link: x.link ?? null, type: x.type }));');

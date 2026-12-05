@@ -78,6 +78,7 @@ interface Mark {
   hasPhoto?: boolean; photoUrl?: string | null; latitude?: number | null; longitude?: number | null; substituteForId?: string | null;
   preCheck?: PreCheckSaved | null;
   visitPlanId?: string | null; // #visit-agency-redesign — set for Plan/Visit cells → open the workflow
+  taskId?: string | null; // a task given under this agency (2026-12-05) → the cell opens the task
 }
 
 // #12 — ONE shared master Purpose list (17 items) used across Plan / Call / LINE / Visit Agency,
@@ -238,6 +239,11 @@ export default function AgencyMatrixPage() {
   // existing VisitPlan workflow (never a duplicate); everything else opens the cell dialog (empty
   // Plan → template selection; cancelled cell → reason view; other activity types → record dialog).
   const openCell = (agency: Agency, day: Day, type: ActType, mk?: Mark) => {
+    // a task given under this agency opens the task: details, conversation, history (2026-12-05)
+    if (mk?.taskId) {
+      nav(`/management/tasks/${mk.taskId}`);
+      return;
+    }
     // #call-text-redesign — a 'call' cell is navigable only when it's backed by a Call/Text workflow
     // plan (the backend attaches visitPlanId only in that case; direct call_followup cells stay null).
     if (mk?.visitPlanId && mk.status !== 'cancelled' && (type === 'plan' || type === 'visit' || type === 'call')) {
@@ -1195,7 +1201,7 @@ function CellDialog({
           )}
 
           {/* Conversation version control — only for a saved mark (not synthetic vp:/ap:) */}
-          {existing && !existing.id.startsWith('vp:') && !existing.id.startsWith('ap:') && (
+          {existing && !existing.id.startsWith('vp:') && !existing.id.startsWith('ap:') && !existing.id.startsWith('tk:') && (
             <ConversationVersions activityId={existing.id} agencyId={cell.agency.id} markStatus={status} />
           )}
 

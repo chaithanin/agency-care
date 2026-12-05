@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import OverdueTasksWidget from '../components/home/OverdueTasksWidget';
 import {
-  Box, Grid, Paper, Stack, Typography, Avatar, Chip, Button, Divider, Tabs, Tab,
+  Box, Grid, Paper, Stack, Typography, Avatar, Chip, Button, Tabs, Tab,
   Select, MenuItem, FormControl, Badge,
   ToggleButton, ToggleButtonGroup, TextField, Autocomplete, Tooltip,
 } from '@mui/material';
@@ -162,9 +163,10 @@ export default function HomePage() {
   const [news, setNews] = useState<any[]>([]);
   const [feedDetailId, setFeedDetailId] = useState<string | null>(null);
 
+  const loadOverdue = () => { api.get('/home/overdue').then((r) => setOverdue(r.data ?? [])).catch(() => {}); };
   useEffect(() => {
     api.get('/home/performance-week').then((r) => setPerf(r.data)).catch(() => {});
-    api.get('/home/overdue').then((r) => setOverdue(r.data ?? [])).catch(() => {});
+    loadOverdue();
     api.get('/home/pending-replies').then((r) => setPending(r.data ?? [])).catch(() => {});
     api.get('/announcements', { params: { limit: 5 } }).then((r) => setNews(r.data ?? [])).catch(() => {});
     api.get('/employees/options').then((r) => setStaff(r.data ?? [])).catch(() => {});
@@ -240,28 +242,8 @@ export default function HomePage() {
         {/* LEFT column — บนมือถือให้อยู่หลัง Quick actions */}
         <Grid item xs={12} md={3} sx={{ order: { xs: 2, md: 1 } }}>
           <Paper sx={{ p: 1.5 }}>
-            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
-              <Typography variant="subtitle2" fontWeight={700}>Overdue Tasks <Chip size="small" color="error" label={overdue.length} /></Typography>
-              <Button size="small" onClick={() => navigate('/tasks?status=overdue')}>See All</Button>
-            </Stack>
-            <Stack spacing={1}>
-              {overdue.length === 0 && <Typography variant="caption" color="text.secondary">No overdue tasks</Typography>}
-              {overdue.slice(0, 6).map((t) => (
-                // opens the task: its details, conversation and history (owner, 2026-12-05)
-                <Box key={t.id} role="button" tabIndex={0} onClick={() => navigate(`/management/tasks/${t.id}`)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/management/tasks/${t.id}`); }}
-                  sx={{ cursor: 'pointer', borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
-                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                    <Box sx={{ minWidth: 0 }}>
-                      <Typography variant="body2" fontWeight={600} noWrap>{t.title}</Typography>
-                      <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{t.customerName}</Typography>
-                    </Box>
-                    <Typography variant="caption" color="error" sx={{ whiteSpace: 'nowrap' }}>⏰ {relTime(t.dueDate)}</Typography>
-                  </Stack>
-                  <Divider sx={{ mt: 1 }} />
-                </Box>
-              ))}
-            </Stack>
+            {/* rows open their task; Select ticks several to close or cancel (owner, 2026-12-05) */}
+            <OverdueTasksWidget items={overdue} onChanged={loadOverdue} ago={relTime} />
           </Paper>
         </Grid>
 

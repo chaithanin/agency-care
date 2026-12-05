@@ -21,6 +21,7 @@ import { carryAfterRedate, isTaskOverdue, overdueTaskWhere, taskDaysOverdue } fr
 import { allowedStatuses, canChangeTask } from '../task/task-edit.rules';
 import { describeTaskEvent, followUpCount, waitingForReply } from './task-conversation.rules';
 import { TASK_CATEGORIES } from './task-categories';
+import { describeRepeat, normaliseTime, repeatDates, type RepeatRule } from '../task/task-repeat.rules';
 
 // The categories live in their own file so the task rules can read them without importing this
 // service (and this service can use the task rules): see task-categories.ts.
@@ -354,6 +355,8 @@ export class ManagementService {
       ...talk,
       createdById: t.createdById,
       dueDateRaw: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : null,
+      dueTime: t.dueTime ?? null, isRecurring: t.isRecurring, recurringFreq: t.recurringFreq,
+      recurringUntil: t.recurringUntil ? t.recurringUntil.toISOString().slice(0, 10) : null,
       customerLeadId: t.customerLeadId, agencyId: t.agencyId, dealId: t.dealId,
       customer: await this.customerOf(t),
       // what this person may do from the task page: edit its details, and move it to which status
@@ -384,6 +387,10 @@ export class ManagementService {
     description?: string; agencyId?: string; checklist?: string[];
     /** Everyone else on the task (EMPLOYEE ids). The lead is `assignedToId`. */
     assigneeIds?: string[];
+    /** Bangkok "HH:mm" it is for; its people are rung then (owner, 2026-12-05). */
+    dueTime?: string;
+    /** Repeats: one task per day it falls on, from dueDate (task/task-repeat.rules.ts). */
+    repeat?: RepeatRule | null;
   }) {
     if (!this.isManager(user) && (user.role ?? user.activeRole) !== 'closer') {
       // Agency Support, Agency Support Manager and Businessman (by position) may assign - Businessman is
@@ -406,25 +413,43 @@ export class ManagementService {
     const description = typeof dto.description === 'string' && dto.description.trim() ? dto.description.trim().slice(0, 8000) : null;
 
     const checklist = (dto.checklist?.length ? dto.checklist : cat.checklist).map((text) => ({ text, done: false }));
+    const dueTime = dto.dueTime ? normaliseTime(dto.dueTime) : null;
+    if (dto.dueTime && !dueTime) throw new BadRequestException('The time is not a time of day (use HH:mm)');
+    // the days a repeating task falls on - checked before anything is written
+    let dates: string[] = [];
+    if (dto.repeat) {
+      if (!dto.dueDate) throw new BadRequestException('Choose the first day');
+      try { dates = repeatDates(String(dto.dueDate).slice(0, 10), dto.repeat); } catch (e) { throw new BadRequestException((e as Error).message); }
+    }
+    const data = {
+      title, description,
+      assignedToId: dto.assignedToId, assigneeIds: ids,
+      priority: (['urgent', 'high', 'medium'].includes(dto.priority ?? '') ? dto.priority : 'medium') as never,
+      status: 'pending' as const, type: 'manual' as const, tag: cat.key,
+      projectName: dto.projectName ?? null, unitNo: dto.unitNo ?? null, customerName: dto.customerName ?? null,
+      agencyId: dto.agencyId ?? null, createdById: user.id,
+      checklist: checklist as never,
+      dueTime,
+      ...(dto.repeat ? {
+        isRecurring: true, recurringFreq: dto.repeat.freq === 'days' ? `days:${(dto.repeat.days ?? []).join(',')}` : dto.repeat.freq,
+        recurringUntil: new Date(dto.repeat.until),
+      } : {}),
+    };
     const task = await this.prisma.task.create({
-      data: {
-        title, description,
-        assignedToId: dto.assignedToId, assigneeIds: ids,
-        dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
-        priority: (['urgent', 'high', 'medium'].includes(dto.priority ?? '') ? dto.priority : 'medium') as never,
-        status: 'pending', type: 'manual', tag: cat.key,
-        projectName: dto.projectName ?? null, unitNo: dto.unitNo ?? null, customerName: dto.customerName ?? null,
-        agencyId: dto.agencyId ?? null, createdById: user.id,
-        checklist: checklist as never,
-      },
+      data: { ...data, dueDate: dates[0] ? new Date(dates[0]) : dto.dueDate ? new Date(dto.dueDate) : null },
     });
-    this.audited(user, 'create', task, { via: 'management' });
+    // the other days of a repeating task: the same task, one per day, each its own to finish
+    if (dates.length > 1) {
+      await this.prisma.task.createMany({ data: dates.slice(1).map((d) => ({ ...data, dueDate: new Date(d) })) });
+    }
+    this.audited(user, 'create', task, { via: 'management', ...(dates.length > 1 ? { repeats: dates.length } : {}) });
     // Everyone on it is told, each once; the names list says who else shares it.
     const ordered = ids.map((id) => people.find((p) => p.id === id)!);
     if (ordered.some((p) => p.userId)) {
       const assigner = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { name: true } }).catch(() => null);
       const body = taskAssignedBody({
-        title, description,
+        title: dto.repeat && dates.length ? `${title} (${describeRepeat(dto.repeat, dates.length)})` : title,
+        description: dueTime ? `At ${dueTime}${description ? ` — ${description}` : ''}` : description,
         assignerName: assigner?.name ?? null, assigneeNames: ordered.map((p) => p.name),
         assignedAt: task.createdAt, dueDate: task.dueDate,
       });

@@ -923,6 +923,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(
       `CREATE INDEX IF NOT EXISTS "task_comments_task_id_created_at_idx" ON "task_comments"("task_id","created_at")`,
     ).catch(() => {});
+    // A task's time of day and whether its people were rung at it (owner, 2026-12-05). Additive.
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "due_time" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "time_reminded_at" TIMESTAMP(3)`).catch(() => {});
     // People named with @ in a task comment (owner, 2026-12-05). Additive, empty for every old row.
     await this.$executeRawUnsafe(
       `ALTER TABLE "task_comments" ADD COLUMN IF NOT EXISTS "mention_ids" TEXT[] NOT NULL DEFAULT '{}'`,

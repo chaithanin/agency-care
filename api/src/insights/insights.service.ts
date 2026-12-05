@@ -1,3 +1,4 @@
+import { onTaskWhere } from '../task/task-people.rules';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SELLING_POSITIONS } from '../common/positions';
@@ -137,7 +138,7 @@ export class InsightsService {
         },
       }),
       this.prisma.task.findMany({
-        where: { assignedToId: employeeId, status: { in: ['pending', 'in_progress'] }, dueDate: { lt: tomorrowKey } },
+        where: { ...onTaskWhere(employeeId), status: { in: ['pending', 'in_progress'] }, dueDate: { lt: tomorrowKey } },
         select: { id: true, title: true, tag: true, dueDate: true, status: true, carryCount: true, agency: { select: { name: true } } },
         orderBy: { dueDate: 'asc' }, take: 100,
       }),

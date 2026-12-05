@@ -106,8 +106,10 @@ describe('FR10 · a task with no due date is honest about it', () => {
   it('the dialog shows that warning rather than refusing to save', () => {
     const dlg = WEB('components', 'AddTaskDialog.tsx');
     expect(dlg).toContain('not on a schedule or calendar');
-    // the Add button is gated on a title only - a task without a due date is still a real task
-    expect(dlg).toContain('disabled={saving || !title.trim()}');
+    // the Add button is gated on a title (and, for a repeating task, a first and last day) - a task
+    // without a due date is still a real task
+    expect(dlg).toContain('disabled={saving || !title.trim() || !!repeatWhy}');
+    expect(dlg).toContain("const repeatWhy = repeat && (!dueDate ? 'Choose the first day'");
   });
 });
 
