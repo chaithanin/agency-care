@@ -111,7 +111,10 @@ export default function MeetingFormDialog({ initial, employees, onClose, onSave 
             getOptionLabel={(e) => (e.code ? `${e.name} (${e.code})` : e.name)}
             isOptionEqualToValue={(a, b) => a.id === b.id}
             filterSelectedOptions
-            renderInput={(params) => <TextField {...params} label="Attendees" placeholder="Add a person" />}
+            renderInput={(params) => (
+              <TextField {...params} label="People (tag them)" placeholder="Add a person"
+                helperText="For a meeting still to come, each person added is rung and gets a task for it" />
+            )}
           />
           <TextField label="Agenda" value={v.agenda} onChange={(e) => set({ agenda: e.target.value })} multiline minRows={3} />
           <TextField label="Minutes" value={v.minutes} onChange={(e) => set({ minutes: e.target.value })} multiline minRows={4}

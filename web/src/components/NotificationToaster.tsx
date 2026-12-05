@@ -16,7 +16,7 @@ const AUTO_HIDE_MS = 9000;
  * notification for the task ... it needs to ring like a telephone ring"). A task given to you, a
  * reminder about one, and being asked by name (@). An ordinary comment keeps the short beep.
  */
-export const RING_TYPES: ReadonlySet<string> = new Set(['task_assigned', 'task_remind', 'task_mention']);
+export const RING_TYPES: ReadonlySet<string> = new Set(['task_assigned', 'task_remind', 'task_mention', 'meeting_tagged']);
 /** Rings at most this many times, then stops on its own - the card stays until it is handled. */
 const RING_CYCLES = 5;
 

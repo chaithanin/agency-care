@@ -3112,6 +3112,21 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       // One task per action item, ever: "Make it a task" claims the item with a conditional update
       // and this index is the backstop if two clicks race. NULLs do not collide in Postgres.
       `CREATE UNIQUE INDEX IF NOT EXISTS "meeting_action_items_task_id_key" ON "meeting_action_items" ("task_id")`,
+      // The topics each person brings to a meeting (owner, 2026-12-05). A new table only.
+      `CREATE TABLE IF NOT EXISTS "meeting_agenda_items" (
+        "id" TEXT PRIMARY KEY,
+        "meeting_id" TEXT NOT NULL REFERENCES "meetings"("id") ON DELETE CASCADE,
+        "text" TEXT NOT NULL,
+        "topic" TEXT NOT NULL DEFAULT 'other',
+        "agency_id" TEXT,
+        "added_by_id" TEXT NOT NULL,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "deleted_at" TIMESTAMP(3),
+        "deleted_by_id" TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "meeting_agenda_items_meeting_id_idx" ON "meeting_agenda_items" ("meeting_id")`,
+      `CREATE INDEX IF NOT EXISTS "meeting_agenda_items_agency_id_idx" ON "meeting_agenda_items" ("agency_id")`,
     ];
     for (const sql of stmts) {
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`documents/meetings migration step failed: ${(e as Error).message}`));
