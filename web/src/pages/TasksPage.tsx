@@ -654,9 +654,11 @@ export default function TasksPage() {
                   <Box sx={{ color: 'text.secondary', mt: 0.3 }}>{typeIcon(tk.type)}</Box>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
-                      <Typography fontWeight={600} sx={{ textDecoration: tk.status === 'done' ? 'line-through' : 'none' }}>
+                      {/* the title opens the task: details, conversation, history (owner, 2026-12-05) */}
+                      <Link component={RouterLink} to={managementPath(tk.id)} underline="hover" color="inherit"
+                        fontWeight={600} sx={{ textDecoration: tk.status === 'done' ? 'line-through' : 'none' }}>
                         {tk.title}
-                      </Typography>
+                      </Link>
                       {tk.isRecurring && <Tooltip title={t('task.recurring')}><RepeatIcon fontSize="small" color="action" titleAccess={t('task.recurring')} /></Tooltip>}
                       <Chip size="small" label={priorityLabel(tk.priority)} color={statusColor(tk.priority, 'priority')} />
                       {/*

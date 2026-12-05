@@ -158,8 +158,12 @@ describe('FR08 · the wiring', () => {
   });
 });
 
-describe('FR08 · mentions are not claimed', () => {
-  it('no mention notification is registered, because the app has no mentions', () => {
-    for (const n of NOTIFICATIONS) expect(n.key).not.toMatch(/mention/);
+describe('FR08 · mentions: registered only where they exist', () => {
+  // Until 2026-12-05 the app had no mentions and this asserted that none was registered. The task
+  // conversation gained @ (owner, 2026-12-05), so the claim is now narrower: the ONE mention
+  // notification is that one, and something really sends it.
+  it('the only mention notification is the task @, and the task conversation sends it', () => {
+    expect(NOTIFICATIONS.map((n) => n.key).filter((k) => /mention/.test(k))).toEqual(['task_mention']);
+    expect(SRC('management', 'management.service.ts')).toContain(".createInAppFor('task_mention', userId,");
   });
 });

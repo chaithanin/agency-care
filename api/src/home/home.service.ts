@@ -788,7 +788,8 @@ export class HomeService {
     const n = await this.prisma.inAppNotification.findMany({
       where: { userId, read: false }, orderBy: { createdAt: 'desc' }, take: 10,
     });
-    return n.map((x) => ({ id: x.id, title: x.title, body: x.body, createdAt: x.createdAt }));
+    // `link` so the widget opens what the notification is about (owner, 2026-12-05)
+    return n.map((x) => ({ id: x.id, title: x.title, body: x.body, createdAt: x.createdAt, link: x.link ?? null, type: x.type }));
   }
 
   // ── รายละเอียดของรายการใน Activity Feed ────────────────────────────────

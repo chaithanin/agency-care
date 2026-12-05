@@ -5,6 +5,24 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — The task as one place: open, edit, talk, ring
+
+- **Every task list opens the task**: Home's Overdue Tasks rows, a task's title on My Day & Tasks, and
+  each Pending Reply (which opens what it is about and stops being pending). A Leaderboard name shows
+  that person's activity in the feed.
+- **The task page** (`/management/tasks/:id`) now shows the people on the task with big photos and who
+  gave it; **Followed up N times** (reminders), the number of messages, and **who is still waiting to
+  answer** (with their faces and since when); the **customer or agency** it is about with a call
+  button; **Edit details** (title, details, due date, priority, customer) and **Move to** the statuses
+  this task may go to — the same rules as the Tasks page; and the **History**: every change, who made
+  it and when.
+- **@ in the conversation**: type `@` (or press the @ button) to ask somebody by name. They are told
+  ("needs your answer"), may open and answer the task even if it is not theirs, and the line shows
+  who was asked.
+- **Ringing**: a task given to you, a reminder about one and being asked with @ ring like a telephone
+  on the screen and stay until **Answer** or **Later**; other notifications keep the short beep. The
+  @ notification can be switched off in Notification settings ("Asked on a Task (@)").
+
 ## Unreleased — Wrong data and filters that did nothing
 
 - **Home, Activity Feed**: a card from a customer record (a conversation, deal, quotation, sales
