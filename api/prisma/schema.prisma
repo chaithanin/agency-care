@@ -3044,6 +3044,11 @@ model Booking {
   expireDate         DateTime? @map("expire_date") @db.Date
   lostReason         String?   @map("lost_reason") // เหตุผลเมื่อ cancelled
   note               String?
+  // Why a deal is still on hold, in the team's words, and who wrote it when (owner, 2026-12-05:
+  // "show why its still on hold"). See deals/hold-follow-up.service.ts.
+  holdNote           String?   @map("hold_note")
+  holdNoteAt         DateTime? @map("hold_note_at")
+  holdNoteById       String?   @map("hold_note_by_id")
   createdById        String?   @map("created_by_id")
   // Follow-up / Report Status — Sales เลือกเองตอนลงรายงาน (แยกจาก pipeline stage 13 ขั้น)
   // holding|reservation|open|first_follow_up|second_follow_up|third_follow_up|missed
@@ -6435,6 +6440,21 @@ model Meeting {
   @@index([meetingDate])
   @@index([deletedAt])
   @@map("meetings")
+}
+
+/// One follow-up on a deal on hold: with the customer or with the agency, how, and what came of it
+/// (owner, 2026-12-05: "show how many time we follow up with agency and customer"). `byId` is a USER.
+model DealFollowUp {
+  id        String   @id @default(cuid())
+  bookingId String   @map("booking_id")
+  withWhom  String   @map("with_whom") // customer | agency
+  channel   String? // call | line | meeting | email | other
+  note      String
+  byId      String   @map("by_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([bookingId, createdAt])
+  @@map("deal_follow_ups")
 }
 
 /// One topic somebody brings to a meeting (owner, 2026-12-05: "every person can add his own agenda

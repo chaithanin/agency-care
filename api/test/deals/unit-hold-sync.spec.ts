@@ -387,6 +387,7 @@ describe('every path that writes a stage onto a deal calls it', () => {
       'customer-lead/customer-lead.service.ts': 2,     // status move (synced) + seller ids
       'deals/deals.service.ts': 8,                     // 5 synced, 2 imports (synced after the loop), 1 timestamp
       'deals/departed-deals.service.ts': 2,            // seller ids
+      'deals/hold-follow-up.service.ts': 1,            // why on hold + deadline (expire date), no stage
       'deals/seller-link.service.ts': 1,               // seller id
       'integrations/mango/mango.service.ts': 1,        // feed (synced after the loop)
       'notifications/reminder.service.ts': 2,          // a timestamp
