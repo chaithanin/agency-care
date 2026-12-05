@@ -48,8 +48,8 @@ describe('the form records both facts', () => {
 
 describe('the report shows both', () => {
   it('has the two column headings next to Result', () => {
-    expect(page).toContain('<TableCell>Problem / Help</TableCell>');
-    expect(page).toContain('<TableCell>Next Plan</TableCell>');
+    expect(page).toContain('<TableCell sx={{ minWidth: 200 }}>Problem / Help</TableCell>');
+    expect(page).toContain('<TableCell sx={{ minWidth: 200 }}>Next Plan</TableCell>');
   });
 
   it('fills the two cells from the record', () => {

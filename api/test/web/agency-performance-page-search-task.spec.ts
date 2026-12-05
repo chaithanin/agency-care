@@ -40,7 +40,7 @@ describe('the search box', () => {
     expect(page).toContain('if (search) params.q = search;');
     expect(page).toMatch(/setTimeout\(\(\) => setQ\(typed\.trim\(\)\), \d+\)/);
     // the "not sold" filter (2026-12-03) is one more thing that reloads the report
-    expect(page).toContain('useEffect(() => { load(picked, project, q, onlyUnsold); }, [load, picked, project, q, onlyUnsold]);');
+    expect(page).toContain("useEffect(() => { load(picked, project, q, onlyUnsold, seller?.id ?? ''); }, [load, picked, project, q, onlyUnsold, seller]);");
   });
 
   it('only the newest answer is shown - a slow "ann" cannot overwrite "anna"', () => {
@@ -62,13 +62,13 @@ describe('the search box', () => {
   });
 
   it('the deals dialog uses the row\'s search, so its list adds up to the number clicked', () => {
-    expect(page).toContain('q={q} onClose={() => setOpened(null)}');
+    expect(page).toContain("q={q} sellerId={seller?.id ?? ''} onClose={() => setOpened(null)}");
     expect(page).toContain('if (q) params.q = q;');
-    expect(page).toContain('}, [agency.agencyId, years, project, q]);');
+    expect(page).toContain('}, [agency.agencyId, years, project, q, sellerId]);');
   });
 
   it('the year chips are not rebuilt from a searched answer', () => {
-    expect(page).toContain('if (r.data.availableYears?.length && !search) setAllYears(r.data.availableYears);');
+    expect(page).toContain('if (r.data.availableYears?.length && !search && !sellerId) setAllYears(r.data.availableYears);');
   });
 });
 

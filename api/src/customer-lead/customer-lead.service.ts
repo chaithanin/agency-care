@@ -929,7 +929,16 @@ export class CustomerLeadService {
       if (stage) {
         // after the Holding/Reservation merge the stage alone is not enough — carry the sub status
         const sub = subStatusForReportStatus(rsValue);
-        const moving = { leadId: id, deletedAt: null, OR: [{ status: { not: stage } }, ...(sub ? [{ subStatus: { not: sub } }] : [])] };
+        // A deal already won or lost stays where it is (2026-12-05): moving every deal of the lead
+        // pulled finished and cancelled deals back into Holding, and the report counted them.
+        const finished = (await this.prisma.dealStage.findMany({
+          where: { OR: [{ isWon: true }, { isLost: true }] }, select: { key: true },
+        }).catch(() => [] as { key: string }[])).map((x) => x.key);
+        const moving = {
+          leadId: id, deletedAt: null,
+          AND: [{ status: { notIn: finished } }],
+          OR: [{ status: { not: stage } }, ...(sub ? [{ subStatus: { not: sub } }] : [])],
+        };
         // Which deals are about to move - `updateMany` does not say, and the unit hold has to be
         // brought into step for each of them afterwards.
         const movedIds = this.unitHold

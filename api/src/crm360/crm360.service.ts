@@ -14,6 +14,7 @@ import { DrillTags, DrillVisit, TAG } from './drill.rules';
 import {
   HOLDING_DEAL_SELECT, HOLDING_STAGE_KEYS, HoldingRow, holdingRow, holdingSummary, sortHoldingRows,
 } from '../deals/holding-bucket.rules';
+import { loadHoldingExtras } from '../deals/holding-extras';
 import { buildDemand } from './demand';
 import { ActivityRow, agentOf, sortActivityRows, visitTimeLabel } from './activity-rows';
 import { openDeals, openStageKeys } from './opportunities';
@@ -380,11 +381,13 @@ export class Crm360Service {
       hrAgencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: hrAgencyIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('the agencies on hold deals')) : [],
     ]);
     const leadTypeOf = new Map(snapLeads.map((l) => [l.id, l.leadType ?? null]));
+    const hrExtras = await loadHoldingExtras(this.prisma as never, hrDeals);
     const hrAll: HoldingRow[] = sortHoldingRows(hrDeals
       .map((d) => holdingRow(d, {
         user: new Map(hrUsers.map((u) => [u.id, u.name])),
         agency: new Map(hrAgencies.map((a) => [a.id, a.name])),
         leadType: leadTypeOf,
+        ...hrExtras,
       }))
       .filter((r): r is HoldingRow => !!r));
     const hrSum = holdingSummary(hrAll, instants.gte, instants.lt);

@@ -350,19 +350,23 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
         </Stack>
       ) : (
         <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-          <Table id="office-visits-table" size="small">
+          {/* 17 columns in auto layout used to shrink the long-text ones to a single word, so a row
+              grew dozens of lines tall and Date / Customer / Sales / Type sat in its middle, out of
+              sight - they read as blank (owner, 2026-12-05). A real minimum width for the table and
+              its text columns, top-aligned cells, and a clamped note (the dialog shows all of it). */}
+          <Table id="office-visits-table" size="small" sx={{ minWidth: 2100, '& td': { verticalAlign: 'top' } }}>
             <TableHead>
               <TableRow>
-                <TableCell>Date/Time</TableCell>
-                <TableCell>Customer</TableCell>
+                <TableCell sx={{ minWidth: 120 }}>Date/Time</TableCell>
+                <TableCell sx={{ minWidth: 160 }}>Customer</TableCell>
                 {/* Sales sits beside Customer (owner, 2026-10-27) — who owns the visitor is read
                     with the visitor's name, not eleven columns away */}
-                <TableCell>Sales</TableCell>
-                <TableCell>Type</TableCell>
-                <TableCell>Discussion Topics / Visit Report</TableCell>
-                <TableCell>Result</TableCell>
-                <TableCell>Problem / Help</TableCell>
-                <TableCell>Next Plan</TableCell>
+                <TableCell sx={{ minWidth: 150 }}>Sales</TableCell>
+                <TableCell sx={{ minWidth: 170 }}>Type</TableCell>
+                <TableCell sx={{ minWidth: 300 }}>Discussion Topics / Visit Report</TableCell>
+                <TableCell sx={{ minWidth: 220 }}>Result</TableCell>
+                <TableCell sx={{ minWidth: 200 }}>Problem / Help</TableCell>
+                <TableCell sx={{ minWidth: 200 }}>Next Plan</TableCell>
                 <TableCell>Next Plan Date</TableCell>
                 <TableCell>Next Plan Status</TableCell>
                 <TableCell>Agency</TableCell>
@@ -380,16 +384,18 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                 return (
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer', opacity: deleted ? 0.55 : 1 }} onClick={() => setDetail(r)}>
                   <TableCell sx={{ whiteSpace: 'nowrap', textDecoration: deleted ? 'line-through' : 'none' }}>{formatDateTime(r.visitAt)}</TableCell>
-                  <TableCell sx={{ textDecoration: deleted ? 'line-through' : 'none' }}>{r.customerName}</TableCell>
+                  <TableCell sx={{ fontWeight: 600, textDecoration: deleted ? 'line-through' : 'none' }}>{r.customerName}</TableCell>
                   {/* `saleNames` lines up with `saleIds` since 2026-11-18 (alignedSaleNames); by name here all the same. */}
                   <TableCell>{r.saleNames?.length
-                    ? <Stack spacing={0.5}>{r.saleNames.map((n, i) => <StaffName key={`${n}-${i}`} name={n} />)}</Stack>
-                    : (r.saleName ? <StaffName name={r.saleName} userId={r.saleId} /> : '-')}</TableCell>
+                    ? <Stack spacing={0.75}>{r.saleNames.map((n, i) => (
+                        <StaffName key={`${n}-${i}`} name={n} size={36} userId={r.saleIds?.length ? r.saleIds[i] : r.saleId} />
+                      ))}</Stack>
+                    : (r.saleName ? <StaffName name={r.saleName} userId={r.saleId} size={36} /> : '-')}</TableCell>
                   <TableCell>{purposeEmoji(r.purpose)} {visitTypeText(r)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</TableCell>
-                  <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.note || '-'}</TableCell>
-                  <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.result || '-'}</TableCell>
-                  <TableCell sx={{ maxWidth: 220, whiteSpace: 'pre-wrap' }}>{r.problemHelp || '-'}</TableCell>
-                  <TableCell sx={{ maxWidth: 220, whiteSpace: 'pre-wrap' }}>
+                  <TableCell><Box sx={{ whiteSpace: 'pre-wrap', display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{r.note || '-'}</Box></TableCell>
+                  <TableCell><Box sx={{ whiteSpace: 'pre-wrap', display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{r.result || '-'}</Box></TableCell>
+                  <TableCell><Box sx={{ whiteSpace: 'pre-wrap', display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{r.problemHelp || '-'}</Box></TableCell>
+                  <TableCell sx={{ whiteSpace: 'pre-wrap' }}>
                     {r.nextAction || '-'}
                     {/* an old customer's follow-up: who does it - and "No follow-up" is an answer, not a blank */}
                     {isOldCustomerVisit(r) && followUpText(r) && (

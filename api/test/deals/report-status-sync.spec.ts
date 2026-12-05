@@ -119,6 +119,8 @@ describe('Direction 1 — CustomerLeadService.update syncs linked deal status', 
     const db = {
       customerLead: { update: jest.fn().mockResolvedValue({ id: 'L1', status: 'active' }) },
       booking: { updateMany: bookingUpdateMany },
+      // the won / lost stages: a deal already there is not moved (2026-12-05)
+      dealStage: { findMany: jest.fn().mockResolvedValue([{ key: 'transferred' }, { key: 'lost' }]) },
     } as any;
     const audit = { log: jest.fn() } as any;
     const wf = { emit: jest.fn() } as any;
@@ -140,6 +142,11 @@ describe('Direction 1 — CustomerLeadService.update syncs linked deal status', 
     expect(arg.where.deletedAt).toBeNull();
     expect(arg.where.OR).toEqual([{ status: { not: 'fourth_follow_up' } }]);
     expect(arg.data).toMatchObject({ status: 'fourth_follow_up', subStatus: null });
+  });
+
+  it('NEGATIVE - a deal already won or lost is not pulled back by a lead update', async () => {
+    const arg = (await update('holding')).mock.calls[0][0];
+    expect(arg.where.AND).toEqual([{ status: { notIn: ['transferred', 'lost'] } }]);
   });
 
   it('→ holding moves the deal to the merged stage with sub status holding', async () => {
