@@ -5,6 +5,17 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Whole groups in one pick; Add task asks for a type and a comment
+
+- **New meeting > Add a whole group**: Everyone, Management, All sales team, each department, each
+  team and each position, with how many people each adds. Picking one adds its people to whoever is
+  already chosen; anyone can still be taken out one by one. Management means the same people as
+  everywhere else (manager logins, Agency Support Managers, Businessmen); the sales team is sales,
+  closers and online sale. The groups are for staff only - an external agency login cannot read them.
+- **Add task** now asks for the **Type of task** (the same list as the Tasks page: call, visit agency
+  office, invitation for party or event ...) and has a **Comment / details** box, also on a deal's
+  task. Several people on one task, as before, plus the same **Add a whole group** picker.
+
 ## Unreleased — Invite campaigns: calls inviting people to an event, and who called whom
 
 - **Call Log > Invite campaigns** (new): a manager starts a campaign - for example "Grand Opening -
