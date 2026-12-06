@@ -17,6 +17,7 @@ import SellerTargetsDialog from '../components/SellerTargetsDialog';
 import { CardSkeleton } from '../components/Skeletons';
 import { presetRange } from '../components/dateRangePresets';
 import { PicVisitModal, type PicVisitRef } from './Crm360FlowPage';
+import { AuthPhoto } from '../components/LeadPhotosTab';
 import { businessToday } from '../utils/today';
 import { formatDate, formatDateTime, formatMoney, formatMoneyShort } from '../utils/format';
 import { statusLabel } from '../utils/status';
@@ -90,7 +91,10 @@ type Report = {
   deals: { reservation: MoveTotal; holding: MoveTotal; closed: MoveTotal; cancelled: MoveTotal; rows: DealRow[]; now: { holding: number; reservation: number; total: number; value: number } | null };
   tasks: { open: number; overdue: number; waiting: number; awaiting: number; team: { employeeId: string; name: string; position: string; photoUrl: string | null; active: number; today: number; overdue: number; waiting: number; workload: string }[] };
   meetings: { id: string; type: string; title: string; date: string; time: string | null; attendees: number; agendaItems: number; actionItems: number }[];
-  photos: { visits: number; photos: number; rows: (PlanRow & { urls: string[] })[] };
+  photos: {
+    visits: number; photos: number; rows: (PlanRow & { urls: string[] })[];
+    customerReports: { total: number; customers: number; cards: { leadId: string; customer: string; by: string; date: string; at: string; recordIds: string[] }[] };
+  };
   sellers: {
     employeeId: string; name: string; code: string | null; position: string | null; photoUrl: string | null;
     split: Split; callLog: number; onlineLeads: number; tasks: { open: number; overdue: number };
@@ -498,9 +502,10 @@ export default function ManagerReportPage({ role }: { role?: string }) {
               <Fig label="Call plans done" value={data.calls.done} tone="#0891b2" />
               <Fig label="Call plans planned" value={data.calls.planned} />
               <Fig label="Texts done" value={data.calls.textsDone} />
-              <Fig label="Calls in the phone log" value={data.calls.log.total} to="/calls" />
-              <Fig label="Outgoing" value={data.calls.log.outbound} to="/calls" />
-              <Fig label="Missed" value={data.calls.log.missed} tone="#dc2626" to="/calls" />
+              {/* the log below is this figure's list: the Calls page takes no range from a link */}
+              <Fig label="Calls in the phone log" value={data.calls.log.total} onClick={() => document.getElementById('mr-call-log')?.scrollIntoView({ behavior: 'smooth' })} />
+              <Fig label="Outgoing" value={data.calls.log.outbound} />
+              <Fig label="Missed" value={data.calls.log.missed} tone="#dc2626" />
             </Grid>
             <Box sx={{ display: 'grid', gap: 2, mt: 2, gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' } }}>
               <Box>
@@ -513,7 +518,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                     { label: 'Summary', render: (r) => r.summary || '—' },
                   ]} />
               </Box>
-              <Box>
+              <Box id="mr-call-log">
                 <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>Phone log</Typography>
                 <RowsTable rows={data.calls.log.rows} empty="No call in the phone log for this period." max={25}
                   onRow={(c) => nav(c.leadId ? `/customers/${c.leadId}` : c.agencyId ? `/agencies/${c.agencyId}` : '/calls')}
@@ -684,7 +689,30 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── photo reports ── */}
-          <Section id="photos" title="Photo reports" hint={`${num(data.photos.visits)} visits with ${num(data.photos.photos)} check-in photos in the period. Press a visit to open its report.`}>
+          <Section id="photos" title="Photo reports" hint={data.counting.photos}>
+            <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>
+              Customer photo reports · {num(data.photos.customerReports.total)} photos, {num(data.photos.customerReports.customers)} customers
+            </Typography>
+            {data.photos.customerReports.cards.length === 0 ? <Empty>No photo report was added to a customer in this period.</Empty> : (
+              <Box sx={{ display: 'grid', gap: 1.5, mb: 2, gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))' }}>
+                {data.photos.customerReports.cards.map((c) => (
+                  <Paper key={`${c.leadId}-${c.by}-${c.date}`} variant="outlined" sx={{ p: 1.25, borderRadius: 1.5, cursor: 'pointer', '&:hover': { boxShadow: 2 } }}
+                    onClick={() => nav(`/customers/${c.leadId}?tab=${encodeURIComponent('Photo report')}`)}>
+                    <Stack direction="row" spacing={0.5} sx={{ mb: 1, overflow: 'hidden' }}>
+                      {c.recordIds.slice(0, 4).map((id) => (
+                        <Box key={id} sx={{ width: 56, height: 56, borderRadius: 1, overflow: 'hidden', flexShrink: 0 }}><AuthPhoto recordId={id} /></Box>
+                      ))}
+                      {c.recordIds.length > 4 && <Avatar variant="rounded" sx={{ width: 56, height: 56, fontSize: 14 }}>+{c.recordIds.length - 4}</Avatar>}
+                    </Stack>
+                    <Typography sx={{ fontWeight: 700, fontSize: 15 }} noWrap>{c.customer}</Typography>
+                    <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>{formatDate(c.date)} · {c.by} · {c.recordIds.length} photo{c.recordIds.length === 1 ? '' : 's'}</Typography>
+                  </Paper>
+                ))}
+              </Box>
+            )}
+            <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>
+              Visit check-in photos · {num(data.photos.photos)} photos on {num(data.photos.visits)} visits
+            </Typography>
             {data.photos.rows.length === 0 ? <Empty>No visit with photos in this period.</Empty> : (
               <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))' }}>
                 {data.photos.rows.map((p) => (

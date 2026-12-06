@@ -42,6 +42,7 @@ const COUNTING = {
   marketing: 'Meta ad spend and impressions by day, from the same synced figures as the Marketing Report.',
   deals: 'Deals that moved on the deal board in the period, from their stage history; each deal once per move.',
   tasks: 'Management tasks (the Management board), open and overdue by the shared overdue rule.',
+  photos: 'Check-in photos on visit plans, and photo reports added to customers (their Photo report tab), in the period.',
   targets: 'Monthly targets per seller - the same targets the KPI page shows. Visits = visits done this month that are not calls or texts, as the KPI page counts them; calls = Call plans done; sales = deals closed this month, sales value (leases not counted).',
 } as const;
 
@@ -96,14 +97,15 @@ export class ManagerReportService {
     const photoOf = (e: (typeof sellers)[number]) => e.photoUrl || e.user?.photoUrl || null;
 
     const stagesP = this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } }).catch(reads.emptyOn('the deal stages'));
-    const [crm, plans, callLog, leads, adRows, campaignRows, lastSync, moves, meetings, stages, targetRows, monthPlans, monthMoves, mgmtCounts, team, sellerTasks] = await Promise.all([
+    const [crm, plans, callLog, leads, adRows, campaignRows, lastSync, moves, meetings, stages, targetRows, monthPlans, monthMoves, mgmtCounts, team, sellerTasks, photoRecords] = await Promise.all([
       reads.of('visitors', this.crm360.daily(user, { dateFrom: from, dateTo: to, ownerId: one?.userId ?? undefined }), null),
       this.prisma.visitPlan.findMany({ where: { planDate: keys, ...(scopeEmp ? { employeeId: scopeEmp } : {}) }, select: PLAN_SELECT, orderBy: [{ planDate: 'asc' }, { planTime: 'asc' }], take: 5000 })
         .catch(reads.emptyOn('agency visits and calls')),
+      // by startedAt on Bangkok days, as the Calls page counts them (calling.service.ts callWhere)
       this.prisma.callHistory.findMany({
-        where: { createdAt: instants, ...(scopeEmp ? { employeeId: scopeEmp } : {}) },
+        where: { startedAt: instants, ...(scopeEmp ? { employeeId: scopeEmp } : {}) },
         select: { id: true, createdAt: true, startedAt: true, employeeId: true, contactName: true, toNumber: true, fromNumber: true, direction: true, status: true, durationSec: true, leadId: true, agencyId: true, campaignId: true },
-        orderBy: { createdAt: 'desc' }, take: 1000,
+        orderBy: [{ startedAt: 'desc' }, { createdAt: 'desc' }], take: 1000,
       }).catch(reads.emptyOn('the call log')),
       this.prisma.customerLead.findMany({
         where: { createdAt: instants, dataScope: { not: 'legacy' }, leadType: 'online', ...(one ? { ownerIds: { has: one.id } } : {}) },
@@ -148,6 +150,12 @@ export class ManagerReportService {
         select: { assignedToId: true, assigneeIds: true, status: true, dueDate: true, carryCount: true },
         take: 20000,
       }).catch(reads.emptyOn("the sellers' tasks")),
+      // photo reports added to customers (the customer's "Photo report" tab); createdById is a user id
+      this.prisma.customerRecord.findMany({
+        where: { kind: 'photo', createdAt: instants, ...(one ? { createdById: one.userId ?? '__none__' } : {}) },
+        select: { id: true, customerLeadId: true, createdById: true, createdAt: true },
+        orderBy: { createdAt: 'desc' }, take: 500,
+      }).catch(reads.emptyOn('photo reports')),
     ]);
 
     // ── names for the ids the rows carry ───────────────────────────────────────────────────────
@@ -228,10 +236,32 @@ export class ManagerReportService {
 
     // ── photo reports: agency visits in the period that carry check-in photos ─────────────────
     const withPhotos = plans.filter((p) => (p.checkin?.photos?.length ?? 0) > 0);
+    // customer photo reports, one card per customer, person and day; the pictures are private, so
+    // the page loads each through the customer-leads photo route by record id
+    const photoLeadIds = [...new Set(photoRecords.map((r) => r.customerLeadId))];
+    const photoUserIds = [...new Set(photoRecords.map((r) => r.createdById).filter(Boolean))] as string[];
+    const [photoLeads, photoUsers] = await Promise.all([
+      photoLeadIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: photoLeadIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('photo reports')) : [],
+      photoUserIds.length ? this.prisma.user.findMany({ where: { id: { in: photoUserIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('photo reports')) : [],
+    ]);
+    const photoLeadName = new Map(photoLeads.map((l) => [l.id, l.name]));
+    const photoUserName = new Map(photoUsers.map((u) => [u.id, u.name]));
+    const reportCards = new Map<string, { leadId: string; customer: string; by: string; date: string; at: string; recordIds: string[] }>();
+    for (const r of photoRecords) {
+      const date = bangkokToday(r.createdAt); // the Bangkok day of that instant
+      const k = `${r.customerLeadId}|${r.createdById ?? ''}|${date}`;
+      const c = reportCards.get(k) ?? {
+        leadId: r.customerLeadId, customer: photoLeadName.get(r.customerLeadId) ?? '—',
+        by: r.createdById ? (photoUserName.get(r.createdById) ?? '—') : '—', date, at: r.createdAt.toISOString(), recordIds: [],
+      };
+      c.recordIds.push(r.id);
+      reportCards.set(k, c);
+    }
     const photos = {
       visits: withPhotos.length,
       photos: withPhotos.reduce((s, p) => s + (p.checkin?.photos?.length ?? 0), 0),
       rows: withPhotos.slice(-60).reverse().map((p) => ({ ...planRow(p), urls: (p.checkin?.photos ?? []).map((x) => x.url) })),
+      customerReports: { total: photoRecords.length, customers: photoLeadIds.length, cards: [...reportCards.values()].slice(0, 60) },
     };
 
     // ── online leads ──────────────────────────────────────────────────────────────────────────

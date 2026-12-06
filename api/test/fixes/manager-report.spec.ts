@@ -154,6 +154,15 @@ describe('the Manager Report route', () => {
     // orientations from the drill tags, not from the top-ten purpose list
     expect(svc).toContain("tagged('purpose:Project Orientation')");
     expect(svc).toContain('const asOf = targetAsOf(to, today)');
+    // the phone log by start time on Bangkok days, as the Calls page counts it
+    expect(svc).toContain('where: { startedAt: instants');
+    expect(svc).not.toMatch(/callHistory\.findMany\(\{\s*where: \{ createdAt/);
+  });
+
+  it('photo reports include the ones added to customers, not only visit check-in photos', () => {
+    const svc = API('manager-report', 'manager-report.service.ts');
+    expect(svc).toContain("kind: 'photo', createdAt: instants");
+    expect(svc).toContain('bangkokToday(r.createdAt)');
   });
 });
 
@@ -175,6 +184,9 @@ describe('the page', () => {
     expect(page).toContain('nav(`/customers/${l.id}`)');
     expect(page).toContain('nav(`/management/meetings/${m.id}`)');
     expect(page).toContain('/management/tasks?filter=overdue');
+    // a customer photo report opens on the customer's Photo report tab; private pictures load by id
+    expect(page).toContain("nav(`/customers/${c.leadId}?tab=${encodeURIComponent('Photo report')}`)");
+    expect(page).toContain('<AuthPhoto recordId={id} />');
   });
 
   it('keeps the range and the person in the URL, so Back from a record returns to the same report', () => {
