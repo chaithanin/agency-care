@@ -7,12 +7,12 @@ import CloseIcon from '@mui/icons-material/Close';
 import CheckIcon from '@mui/icons-material/Check';
 import DoneAllIcon from '@mui/icons-material/DoneAll';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api, hasCredentials } from '../api/client';
 import { isSessionOver, onSessionOver } from '../api/sessionState';
 import { pushSupported, isPushEnabled, enablePush, serverPushReady } from '../push';
 import { useAuth } from '../auth/AuthContext';
-import { openBriefForToday } from '../utils/dailyBrief';
+import { openBriefForToday, rememberBriefReturn, isBriefReturn, forgetBriefReturn } from '../utils/dailyBrief';
 import DailyBriefDialog from './DailyBriefDialog';
 
 interface Notif { id: string; title: string; body: string; type: string; read: boolean; link?: string; createdAt: string }
@@ -42,6 +42,9 @@ interface Group { key: string; emoji: string; text: string; severity: Severity; 
 
 export default function PushBanner() {
   const navigate = useNavigate();
+  const location = useLocation();
+  // This history entry, as the brief remembers it - see utils/dailyBrief.ts rememberBriefReturn.
+  const here = { key: location.key, path: `${location.pathname}${location.search}` };
   const [items, setItems] = useState<Notif[]>([]);
   // Separates "not fetched yet" from "fetched, nothing waiting". The brief needs the
   // difference, because somebody with nothing waiting may still need to link LINE.
@@ -151,6 +154,17 @@ export default function PushBanner() {
     if (openBriefForToday(user.id, hasSomething)) setBriefOpen(true);
   }, [items, user?.id, briefDecided, loaded, needsLineLink]);
 
+  /**
+   * Back from something opened in the brief brings the brief back (owner, 2026-12-06). Watches the
+   * history entry rather than deciding once, and waits for the list so it never opens empty. The
+   * once-a-day rule above is not involved: this only re-shows a brief the person already had open.
+   */
+  useEffect(() => {
+    if (!loaded || !isBriefReturn(here)) return;
+    if (items.length > 0 || needsLineLink) setBriefOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key, loaded]);
+
   const ack = async (id: string) => {
     await api.patch(`/notifications/my/${id}/read`).catch(() => {});
     setItems(prev => prev.filter(n => n.id !== id));
@@ -189,8 +203,9 @@ export default function PushBanner() {
       // The LINE prompt rides in the brief only. The banner below stays a list of real
       // notifications, so nothing that is not a notification can be acknowledged or cleared there.
       groups={briefGroups}
-      onClose={() => setBriefOpen(false)}
-      onOpenItem={(link) => { setBriefOpen(false); navigate(link); }}
+      // Closing it on purpose ends the trip: Back after "Got it" just goes back.
+      onClose={() => { forgetBriefReturn(); setBriefOpen(false); }}
+      onOpenItem={(link) => { rememberBriefReturn(here); setBriefOpen(false); navigate(link); }}
     />
   );
 
