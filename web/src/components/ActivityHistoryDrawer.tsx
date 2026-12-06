@@ -12,6 +12,7 @@ import { useAuth } from '../auth/AuthContext';
 import { can } from '../auth/roleAccess';
 import LoadError from './LoadError';
 import StaffName from './StaffName';
+import FeedDetailDialog from './FeedDetailDialog';
 import { agoText, bangkokDateTime, historyParams, linkOf, pageEntityOf } from '../utils/activityHistory';
 
 /**
@@ -62,6 +63,8 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
   const [error, setError] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);
   const [retry, setRetry] = useState(0);
+  // the entry opened: what changed, its record, and a conversation with whoever did it
+  const [opened, setOpened] = useState<LogRow | null>(null);
 
   // A new page opens on that page's own scope.
   useEffect(() => { setScope(startScope); }, [loc.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -145,8 +148,16 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
           {!rows.length && <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>Nothing recorded yet.</Typography>}
           {rows.map((r) => {
             const to = linkOf(r.entity, r.entityId);
+            // Owner, 2026-12-05: "if we can click and open the activities ... the activity open and
+            // we can communicate with the persons about this activity". The whole entry opens it.
             return (
-              <Box key={r.id} sx={{ py: 1.1, borderBottom: '1px solid', borderColor: 'divider' }}>
+              <Box key={r.id} role="button" tabIndex={0} aria-label={`Open: ${r.description}`}
+                onClick={() => setOpened(r)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpened(r); } }}
+                sx={{
+                  py: 1.1, px: 1, mx: -1, borderBottom: '1px solid', borderColor: 'divider', cursor: 'pointer', borderRadius: 1,
+                  '&:hover, &:focus-visible': { bgcolor: 'action.hover', outline: 'none' },
+                }}>
                 <Stack direction="row" alignItems="center" gap={1} mb={0.25}>
                   {r.actor ? <StaffName name={r.actor.name} userId={r.actor.id} bold /> : <Typography variant="body2" fontWeight={700}>System</Typography>}
                   <Box sx={{ flex: 1 }} />
@@ -159,8 +170,10 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
                   <Chip size="small" variant="outlined" label={r.entity.replace(/_/g, ' ')} sx={{ height: 18, fontSize: 10.5 }} />
                   <Typography variant="caption" color="text.secondary">{bangkokDateTime(r.createdAt)}</Typography>
                   {to && (
-                    <MuiLink component={RouterLink} to={to} onClick={onClose} variant="caption" underline="hover">Open the record</MuiLink>
+                    <MuiLink component={RouterLink} to={to} onClick={(e) => { e.stopPropagation(); onClose(); }}
+                      variant="caption" underline="hover">Open the record</MuiLink>
                   )}
+                  <Typography variant="caption" color="primary.main" sx={{ ml: 'auto' }}>Details &amp; comments ›</Typography>
                 </Stack>
               </Box>
             );
@@ -174,6 +187,12 @@ export function ActivityHistoryDrawer({ open, onClose }: { open: boolean; onClos
           )}
         </Box>
       )}
+      {/* above the drawer; closing it leaves the drawer where it was */}
+      <FeedDetailDialog
+        feedId={opened ? `au-${opened.id}` : null}
+        fallbackLink={opened ? linkOf(opened.entity, opened.entityId) : null}
+        onClose={() => setOpened(null)}
+      />
     </Drawer>
   );
 }
