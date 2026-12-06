@@ -132,6 +132,7 @@ const BookingEventsPage = lazy(() => import('./pages/BookingEventsPage'));
 const TagsPage = lazy(() => import('./pages/TagsPage'));
 const AgencyApprovalsPage = lazy(() => import('./pages/AgencyApprovalsPage'));
 const CallsPage = lazy(() => import('./pages/CallsPage'));
+const CallCampaignsPage = lazy(() => import('./pages/CallCampaignsPage'));
 const LineHealthPage = lazy(() => import('./pages/LineHealthPage'));
 const LineRichMenuPage = lazy(() => import('./pages/LineRichMenuPage'));
 const PriceListPage = lazy(() => import('./pages/PriceListPage'));
@@ -446,6 +447,7 @@ export default function App() {
         <Route path="/payment-plans" element={<PaymentPlansPage />} />
         <Route path="/commissions" element={<CommissionsPage />} />
         <Route path="/calls" element={<CallsPage />} />
+        <Route path="/calls/invites" element={<CallCampaignsPage />} />
         <Route path="/line-checker" element={<LineHealthPage />} />
         <Route path="/line-rich-menu" element={<LineRichMenuPage />} />
         <Route path="/social" element={<MarketingOnly><SocialHub /></MarketingOnly>} />

@@ -11,6 +11,7 @@ import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import SyncRoundedIcon from '@mui/icons-material/SyncRounded';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
+import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
@@ -23,6 +24,10 @@ import { businessToday } from '../utils/today';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import CallStatsPanel from '../components/CallStatsPanel';
 import SharedNumbersDialog, { type SharedNumberRow } from '../components/SharedNumbersDialog';
+import CallCampaignFields, { NO_CAMPAIGN, campaignPayload, type CampaignValue } from '../components/CallCampaignFields';
+import CallCampaignTag from '../components/CallCampaignTag';
+import { CAMPAIGN_REPORT_PATH, RESPONSE_COLOR, responseLabel, type CallCampaign, type CampaignResponse } from '../utils/callCampaigns';
+import { useNavigate } from 'react-router-dom';
 import {
   ANY_MISSED, MISSED_STATUSES, fmtTalk, groupsFor, hasNextPeriod, periodRange, shiftPeriod, statusMatches, totalsOf,
   type CallGroup, type PeriodKind, type PersonSort,
@@ -38,6 +43,8 @@ interface Call {
   recordingUrl?: string | null; transcript?: string | null; summary?: string | null;
   keyPoints?: string[] | null; followUp?: string | null; actionItems?: { text: string; done?: boolean }[] | null;
   provider?: string | null; createdAt: string;
+  employeeId?: string | null; createdById?: string | null;
+  campaignId?: string | null; campaignName?: string | null; campaignResponse?: string | null;
 }
 
 const fmtDur = (s?: number | null) => (s == null ? '—' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
@@ -54,6 +61,13 @@ export default function CallsPage() {
   const [msg, setMsg] = useState('');
   const { user } = useAuth();
   const isMgr = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
+  const navigate = useNavigate();
+  // Every campaign, once for the page: each call's row offers them, and a list of a hundred rows
+  // must not ask a hundred times.
+  const [campaigns, setCampaigns] = useState<CallCampaign[]>([]);
+  useEffect(() => {
+    api.get<CallCampaign[]>('/calls/campaigns').then((r) => setCampaigns(r.data ?? [])).catch(() => setCampaigns([]));
+  }, []);
 
   // filters — from/to are server-side (bound the dataset); the rest filter the loaded set live
   const [from, setFrom] = useState('');
@@ -255,6 +269,9 @@ export default function CallsPage() {
             {syncing ? 'Syncing…' : 'Sync from SureMDM'}
           </Button>
         )}
+        <Button variant="outlined" startIcon={<CampaignRoundedIcon />} onClick={() => navigate(CAMPAIGN_REPORT_PATH)} sx={{ mr: 1 }}>
+          Invite campaigns
+        </Button>
         <Button variant="outlined" startIcon={<FileDownloadRoundedIcon />} onClick={exportCsv} disabled={!filtered.length} sx={{ mr: 1 }}>
           Export ({filtered.length.toLocaleString()})
         </Button>
@@ -408,6 +425,10 @@ export default function CallsPage() {
                           <Chip size="small" color={c.matchedType === 'agency' ? 'primary' : 'info'} variant="outlined"
                             label={`${c.matchedType === 'agency' ? '🏢' : '👤'} ${c.matchedName}`} />
                         ) : <Typography variant="caption" color="text.disabled">—</Typography>}
+                        {c.campaignName && (
+                          <Chip size="small" sx={{ ml: 0.5 }} color={RESPONSE_COLOR[(c.campaignResponse as CampaignResponse) || 'none']}
+                            label={`${c.campaignName} · ${responseLabel(c.campaignResponse)}`} />
+                        )}
                       </TableCell>
                       <TableCell>{fmtDur(c.durationSec)}</TableCell>
                       <TableCell><Chip size="small" color={statusColor(c.status)} label={c.status} sx={{ textTransform: 'capitalize' }} /></TableCell>
@@ -423,6 +444,7 @@ export default function CallsPage() {
                                 <audio controls src={c.recordingUrl} style={{ display: 'block', width: '100%', maxWidth: 420 }} />
                               </Box>
                             )}
+                            <CallCampaignTag call={c} campaigns={campaigns} onSaved={load} />
                             {!hasAi && !c.recordingUrl && <Typography variant="body2" color="text.secondary">No recording or AI results yet.</Typography>}
                             {c.summary && (<><Typography variant="subtitle2">📝 Summary</Typography><Typography variant="body2" sx={{ mb: 1 }}>{c.summary}</Typography></>)}
                             {(c.keyPoints?.length ?? 0) > 0 && (
@@ -467,13 +489,14 @@ export default function CallsPage() {
 
 function LogCallDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState({ direction: 'outbound', toNumber: '', fromNumber: '', status: 'completed', durationSec: '', note: '' });
+  const [campaign, setCampaign] = useState<CampaignValue>(NO_CAMPAIGN);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const upd = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
-  const guard = useUnsavedGuard(!!(f.toNumber || f.fromNumber || f.durationSec || f.note || f.direction !== 'outbound' || f.status !== 'completed'));
+  const guard = useUnsavedGuard(!!(f.toNumber || f.fromNumber || f.durationSec || f.note || campaign.campaignId || f.direction !== 'outbound' || f.status !== 'completed'));
   const save = async () => {
     setBusy(true); setErr('');
-    try { await api.post('/calls', { ...f, durationSec: f.durationSec ? Number(f.durationSec) : undefined, provider: 'manual' }); onSaved(); }
+    try { await api.post('/calls', { ...f, durationSec: f.durationSec ? Number(f.durationSec) : undefined, provider: 'manual', ...campaignPayload(campaign) }); onSaved(); }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
   return (
@@ -495,6 +518,7 @@ function LogCallDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () 
             </TextField>
             <TextField size="small" fullWidth label="Duration (sec)" type="number" inputProps={{ min: 0 }} value={f.durationSec} onChange={(e) => upd('durationSec', e.target.value)} />
           </Stack>
+          <CallCampaignFields value={campaign} onChange={setCampaign} />
           <TextField size="small" label="Note" multiline minRows={2} value={f.note} onChange={(e) => upd('note', e.target.value)} />
         </Stack>
       </DialogContent>

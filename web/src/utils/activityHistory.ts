@@ -78,7 +78,7 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/settings\/seller-mapping(?:\/|$)/, label: 'Seller mapping', entities: ['seller_name_link'] },
   // Sales, product and reference data (History, owner 2026-12-01 - these wrote no audit rows before).
   { re: /^\/contacts(?:\/|$)/, label: 'Contacts', entities: ['customer_record', 'customer_lead'] },
-  { re: /^\/calls(?:\/|$)/, label: 'Calls', entities: ['call_history'] },
+  { re: /^\/calls(?:\/|$)/, label: 'Calls', entities: ['call_history', 'call_campaign'] },
   { re: /^\/deposits(?:\/|$)/, label: 'Deposits', entities: ['agency_deposit', 'deposit_transaction'] },
   { re: /^\/projects(?:\/|$)/, label: 'Projects', entities: ['project'] },
   { re: /^\/construction(?:\/|$)/, label: 'Construction', entities: ['construction_schedule', 'construction_round'] },
@@ -251,6 +251,7 @@ export function linkOf(entity: string, id: string | null | undefined): string | 
     // Sales, product and reference data: list pages, the record is one click away.
     case 'customer_record': case 'customer_duplicate_override': case 'customer_import': return '/customers';
     case 'call_history': return '/calls';
+    case 'call_campaign': return '/calls/invites';
     case 'agency_deposit': case 'deposit_transaction': return '/deposits';
     case 'project': return '/projects';
     case 'construction_schedule': case 'construction_round': return '/construction';
