@@ -5,6 +5,16 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Good morning popup: everything opens, and Back comes back
+
+- **Every row of the Good morning popup opens something.** A row used to be clickable only when it
+  held a single notification, so groups like "New lead created ×6" did nothing. Now a group with one
+  place to go opens it straight away (the overdue reminders open the overdue list); a group whose
+  notifications go to different places unfolds, and each one opens its own page. A notification with
+  no page of its own opens the Notifications list.
+- **Back brings the popup back**, on the page it was on, with the same group still unfolded. Closing
+  it with "Got it" ends that: Back then just goes back. Nothing is marked read either way.
+
 ## Unreleased — Mango commission: export from Mango, import here, every agency day by day
 
 - **Agencies > Mango Commission** (managers and admins): export the commission report from Mango and

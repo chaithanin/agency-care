@@ -77,3 +77,68 @@ export function openBriefForToday(
   if (store.get(briefKey(userId)) !== today) return false; // no durable memory → stay silent
   return true;
 }
+
+/**
+ * Everything in the brief opens something (owner, 2026-12-06: "if we click on the data the data
+ * should open for us, and if we go back it take us to here").
+ *
+ * A row used to be clickable only when its group held exactly one notification, so most of the
+ * popup - "New lead created ×6", "task(s) more than a day late ×5" - was grey text that did nothing.
+ */
+
+/** Where a notification with no link of its own is shown: the full list, so it is never a dead end. */
+export const NOTIFICATIONS_PAGE = '/notifications';
+
+export function itemTarget(item: { link?: string | null }): string {
+  return item.link?.trim() || NOTIFICATIONS_PAGE;
+}
+
+/**
+ * A group opens straight onto its page when there is only one place to go - one notification, or
+ * several that all point at the same page (the overdue reminders all go to the overdue list).
+ * `null` means its notifications go to different places, so the row unfolds to list each one.
+ */
+export function groupTarget(items: { link?: string | null }[]): string | null {
+  if (!items.length) return NOTIFICATIONS_PAGE;
+  const targets = new Set(items.map(itemTarget));
+  return targets.size === 1 ? [...targets][0] : null;
+}
+
+/**
+ * Back from something opened in the brief comes back to the brief.
+ *
+ * What is remembered is the history entry the popup sat on (react-router's `location.key`, which
+ * Back restores) and its address. Session storage, not local: it belongs to this tab, so another tab
+ * does not pop the brief open. The address is checked as well as the key because a fresh page load
+ * has no key of its own ("default"), and that alone must not reopen it. Forgotten when the brief is
+ * closed, so Back after "Got it" just goes back.
+ */
+const RETURN_KEY = 'agency-daily-brief-return';
+
+export const sessionStore: Store = {
+  get: (key) => {
+    try { return sessionStorage.getItem(key); } catch { return null; }
+  },
+  set: (key, value) => {
+    try { sessionStorage.setItem(key, value); } catch { /* ignore */ }
+  },
+};
+
+export interface HistoryEntry { key: string; path: string }
+
+export function rememberBriefReturn(entry: HistoryEntry, store: Store = sessionStore): void {
+  store.set(RETURN_KEY, JSON.stringify(entry));
+}
+
+export function isBriefReturn(entry: HistoryEntry, store: Store = sessionStore): boolean {
+  try {
+    const saved = JSON.parse(store.get(RETURN_KEY) || 'null') as Partial<HistoryEntry> | null;
+    return !!saved && saved.key === entry.key && saved.path === entry.path;
+  } catch {
+    return false;
+  }
+}
+
+export function forgetBriefReturn(store: Store = sessionStore): void {
+  store.set(RETURN_KEY, '');
+}
