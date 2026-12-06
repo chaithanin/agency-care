@@ -185,7 +185,7 @@ interface Comment {
  * three are invisible from here. So the server returns `notified` and this says which happened.
  * Showing "Sent" regardless would be a claim the reader cannot check and is sometimes false.
  */
-function FeedComments({ feedId }: { feedId: string }) {
+export function FeedComments({ feedId }: { feedId: string }) {
   const [rows, setRows] = useState<Comment[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [text, setText] = useState('');

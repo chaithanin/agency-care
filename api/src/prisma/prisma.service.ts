@@ -5609,6 +5609,27 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "bookings_incomplete_since" ON "bookings"("incomplete_since")`).catch(() => {});
     this.logger.log('Deal incomplete-since column ready');
 
+    // Holding follow-up (owner, 2026-12-05): why a deal is still on hold, and every follow-up on it
+    // with the customer or the agency. New columns and a new table only.
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "hold_note" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "hold_note_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "hold_note_by_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "deal_follow_ups" (
+        "id"         TEXT PRIMARY KEY,
+        "booking_id" TEXT NOT NULL,
+        "with_whom"  TEXT NOT NULL,
+        "channel"    TEXT,
+        "note"       TEXT NOT NULL,
+        "by_id"      TEXT NOT NULL,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "deal_follow_ups_booking_created_idx" ON "deal_follow_ups"("booking_id", "created_at")`,
+    ).catch(() => {});
+    this.logger.log('Holding follow-up columns ready');
+
     // One row per scheduled job, so that of two live instances only one runs each tick. Every job
     // ran twice on 31 Oct 2026 — a canary and the outgoing revision are both kept alive by
     // minScale=1 and both point at this database. See common/cron-lock.ts for the log lines.

@@ -5,6 +5,20 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Holding: faces, the deadline, why, follow-ups, the team, sold or cancelled
+
+- **Bookings > Holding**, "On hold now": each deal shows the **seller's and closer's faces**, its
+  **deadline** (the deal's expiry date) as days left / due today / days over — deals past it first, and
+  a count of how many are past it — **why it is still on hold**, and **how many follow-ups** with the
+  customer and with the agency (recorded ones plus calls logged with them since it went on hold), with
+  the size of the team conversation.
+- **Follow up** opens the hold: big faces; set the deadline; write why it is still on hold (who wrote it
+  and when is kept); record a follow-up with the customer or the agency (call, LINE, meeting, email);
+  the list of follow-ups; the **team conversation** (the deal's own thread, which tells the people in
+  it); **Mark as sold** (opens the deal's Convert to Sold) or **Cancel…** with a required reason.
+- **Left the hold in the last 30 days**: how many were sold and cancelled, and for each cancelled deal
+  **why** — read from the deal's stage history, so it does not matter which screen moved it.
+
 ## Unreleased — Meetings: everybody's agenda, tagged people, the Monday reminders and the week
 
 - **Agenda from the team** on every meeting: anybody signed in (sellers too) adds a topic, chooses

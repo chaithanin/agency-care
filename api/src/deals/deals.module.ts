@@ -4,6 +4,7 @@ import { DealsService } from './deals.service';
 import { DealsScheduler } from './deals.scheduler';
 import { SellerLinkService } from './seller-link.service';
 import { DepartedDealsService } from './departed-deals.service';
+import { HoldFollowUpController, HoldFollowUpService } from './hold-follow-up.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { NotificationModule } from '../notification/notification.module';
 import { CommissionModule } from '../commission/commission.module';
@@ -14,8 +15,8 @@ import { TaskModule } from '../task/task.module';
 // NotificationModule ไม่ใช่ global → import เพื่อใช้ createInApp (แจ้งเตือน won/lost + digest)
 @Module({
   imports: [PrismaModule, NotificationModule, CommissionModule, TagModule, TaskModule],
-  controllers: [DealsController],
-  providers: [DealsService, DealsScheduler, SellerLinkService, DepartedDealsService],
+  controllers: [DealsController, HoldFollowUpController],
+  providers: [DealsService, DealsScheduler, SellerLinkService, DepartedDealsService, HoldFollowUpService],
   exports: [DealsService, SellerLinkService], // ให้ customer-lead สร้าง deal อัตโนมัติตอนสร้าง lead
 })
 export class DealsModule {}
