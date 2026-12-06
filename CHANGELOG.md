@@ -5,6 +5,26 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Meetings: everybody's agenda, tagged people, the Monday reminders and the week
+
+- **Agenda from the team** on every meeting: anybody signed in (sellers too) adds a topic, chooses
+  the **department** it is for (Sales, Agency, Marketing, Management, Admin & HR, Finance, Other) and,
+  if it is about one, the **agency**. Topics are grouped by department with the face and name of who
+  added each and when; the person who added a topic (or a manager) can edit or remove it.
+- **Tag people**: each person added to a meeting still to come is **rung** and gets a **task** for it
+  on their list and calendar, at the meeting's day and time (the task's time rings them again). If the
+  meeting moves, their tasks move; a person taken off has their task cancelled with the reason.
+- **Monday meeting reminders** (switch: "Monday Meeting Agenda"): Friday 09:00 the Monday meeting is
+  made if nobody has, and each manager without a topic on it gets a task due Saturday 17:00 and is
+  rung; Saturday 10:00 is the last reminder. The task closes by itself when they add a topic.
+- **Plan next week** (switch: "Plan Next Week"): Friday 09:00 each seller with nothing planned for next
+  week gets a task (visits, calls, materials, customers to follow up) due Saturday 17:00; Saturday 10:00
+  closes it for those who planned and rings the others.
+- **The week on the Monday meeting**: last week's bookings (with value; each opens the deal), agency
+  visits done / planned by seller, office visits, calls and new leads by type — each opens its list —
+  and **this week's agency plans** by seller with their agencies, purposes and focus; a plan opens it.
+  On other meetings: "Show this week's agency plans and last week's figures".
+
 ## Unreleased — An activity opens, and people can talk about it
 
 - **Activity history** (the History button and the clock icon on every page) and the **full audit

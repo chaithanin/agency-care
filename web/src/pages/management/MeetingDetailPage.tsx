@@ -17,6 +17,7 @@ import Attachments from '../../components/Attachments';
 import { toast } from '../../components/toast';
 import { confirmAction } from '../../components/confirm';
 import MeetingFormDialog, { type EmpOption, type MeetingFormValue, useEmployeeOptions } from './MeetingFormDialog';
+import { MeetingBriefing, TeamAgenda, type AgendaItem } from './MeetingAgenda';
 
 /**
  * One meeting (owner, 2026-11-30): agenda, minutes, attendees, files and action items.
@@ -40,6 +41,7 @@ interface Meeting {
   attendeeIds: string[];
   attendees: { id: string; name: string | null; position: string | null; userId: string | null }[];
   actionItems: ActionItem[];
+  agendaItems?: AgendaItem[];
   createdById: string | null; createdByName: string | null;
 }
 
@@ -55,6 +57,7 @@ export default function MeetingDetailPage() {
   const [loadError, setLoadError] = useState('');
   const [editing, setEditing] = useState(false);
   const [busyItem, setBusyItem] = useState('');
+  const [showWeek, setShowWeek] = useState(false);
 
   const load = useCallback(() => {
     setLoadError('');
@@ -124,6 +127,8 @@ export default function MeetingDetailPage() {
   if (!m) return <Box sx={{ p: { xs: 2, md: 3 } }}><MgmtNav /><CardSkeleton count={3} /></Box>;
 
   const t = meetingTypeMeta(m.type);
+  // the week's plans and last week's figures: open on the weekly meeting and on any Monday meeting
+  const isMondayMeeting = m.type === 'weekly' || (!!m.meetingDate && new Date(`${m.meetingDate}T00:00:00Z`).getUTCDay() === 1);
   const section = (title: string) => <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mb: 1 }}>{title}</Typography>;
 
   return (
@@ -155,7 +160,10 @@ export default function MeetingDetailPage() {
 
       <Stack spacing={2}>
         <Paper sx={{ p: 3, borderRadius: 2 }}>
-          {section(`Attendees (${m.attendees.length})`)}
+          {section(`People on this meeting (${m.attendees.length})`)}
+          <Typography color="text.secondary" sx={{ fontSize: 15, mb: 1 }}>
+            Each person added to a meeting still to come is rung and gets a task for it on their list and calendar.
+          </Typography>
           {m.attendees.length === 0 ? (
             <Typography sx={{ fontSize: 17 }} color="text.disabled">No attendees recorded</Typography>
           ) : (
@@ -173,6 +181,16 @@ export default function MeetingDetailPage() {
             {m.agenda || 'No agenda written'}
           </Typography>
         </Paper>
+
+        <TeamAgenda<Meeting> meetingId={m.id} items={m.agendaItems ?? []} onChanged={setM} />
+
+        {isMondayMeeting || showWeek ? (
+          <MeetingBriefing meetingId={m.id} />
+        ) : (
+          <Button variant="outlined" onClick={() => setShowWeek(true)} sx={{ alignSelf: 'flex-start', textTransform: 'none', fontSize: 16 }}>
+            Show this week's agency plans and last week's figures
+          </Button>
+        )}
 
         <Paper sx={{ p: 3, borderRadius: 2 }}>
           {section('Minutes')}

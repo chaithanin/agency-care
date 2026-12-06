@@ -6430,10 +6430,33 @@ model Meeting {
   deletedAt   DateTime?           @map("deleted_at")
   deletedById String?             @map("deleted_by_id")
   actionItems MeetingActionItem[]
+  agendaItems MeetingAgendaItem[]
 
   @@index([meetingDate])
   @@index([deletedAt])
   @@map("meetings")
+}
+
+/// One topic somebody brings to a meeting (owner, 2026-12-05: "every person can add his own agenda
+/// ... and see from which topic details he add the topic on ... if there is any agency involve also
+/// can be recorded under the agency"). `addedById` is a USER id; `topic` is the department it is
+/// for (meetings.service AGENDA_TOPICS). Soft-deleted like the rest of a meeting.
+model MeetingAgendaItem {
+  id          String    @id @default(cuid())
+  meetingId   String    @map("meeting_id")
+  text        String
+  topic       String    @default("other")
+  agencyId    String?   @map("agency_id")
+  addedById   String    @map("added_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+  deletedById String?   @map("deleted_by_id")
+  meeting     Meeting   @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId])
+  @@index([agencyId])
+  @@map("meeting_agenda_items")
 }
 
 /// One thing to do that a meeting decided. `taskId` is set once, when "Make it a task" created a

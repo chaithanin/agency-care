@@ -1,9 +1,21 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { auditChanges, auditQuietly } from '../audit/audit-changes';
 import { assertCanManageRecords, mayManageRecords } from '../common/mgmt-records-access';
 import type { RequestUser } from '../common/current-user.decorator';
+import { NotificationService } from '../notification/notification.service';
+import { bangkokToday } from '../common/day-range';
+import { assertInternal } from '../common/deal-visibility';
+import {
+  AGENDA_TOPICS, MAX_AGENDA_ITEMS, addDays, bangkokStart, newlyTagged, parseAgendaInput, reminderSource, shortDay, weekOf,
+  type AgendaInput,
+} from './meeting-week.rules';
+
+/** A read a test fake or an older database may not have: the page still opens without it. */
+const soft = <T>(run: () => Promise<T>, fallback: T): Promise<T> => Promise.resolve().then(run).catch(() => fallback);
 
 /**
  * Meetings on the Management page (owner, 2026-11-30): the morning meeting, the weekly meeting and
@@ -120,12 +132,19 @@ export function parseActionInput(dto: ActionInput, partial = false) {
 
 @Injectable()
 export class MeetingsService {
+  private readonly logger = new Logger(MeetingsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    // Optional so a test can build the service with the two it reads; Nest always provides it.
+    @Optional() private readonly notif?: NotificationService,
   ) {}
 
   types() { return MEETING_TYPES; }
+
+  /** The departments an agenda topic can be for. */
+  agendaTopics() { return AGENDA_TOPICS; }
 
   async access(user: RequestUser) {
     return { canManage: await mayManageRecords(this.prisma, user) };
@@ -166,12 +185,13 @@ export class MeetingsService {
     };
   }
 
-  async get(_user: RequestUser, id: string) {
+  async get(user: RequestUser, id: string) {
     const m = await this.prisma.meeting.findUnique({
       where: { id },
       include: { actionItems: { where: { deletedAt: null }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] } },
     });
     if (!m || m.deletedAt) throw new NotFoundException('Meeting not found');
+    const agendaItems = await this.agendaOf(user, id);
     const employeeIds = [...new Set([...m.attendeeIds, ...m.actionItems.map((a) => a.responsibleId).filter(Boolean) as string[]])];
     const taskIds = m.actionItems.map((a) => a.taskId).filter(Boolean) as string[];
     const [employees, tasks, creator] = await Promise.all([
@@ -206,9 +226,39 @@ export class MeetingsService {
           task: t ? { id: t.id, title: t.title, status: t.status } : null,
         };
       }),
+      // the topics each person brought, oldest first, with who and for which department
+      agendaItems,
       createdById: m.createdById, createdByName: creator?.name ?? null,
       createdAt: m.createdAt, updatedAt: m.updatedAt,
     };
+  }
+
+  /** The agenda items of a meeting, with the person who added each (photo) and its agency. */
+  private async agendaOf(user: RequestUser, meetingId: string) {
+    const rows = await soft(() => this.prisma.meetingAgendaItem.findMany({
+      where: { meetingId, deletedAt: null }, orderBy: { createdAt: 'asc' }, take: MAX_AGENDA_ITEMS,
+    }), [] as Array<{ id: string; text: string; topic: string; agencyId: string | null; addedById: string; createdAt: Date; updatedAt: Date }>);
+    if (!rows.length) return [];
+    const userIds = [...new Set(rows.map((r) => r.addedById))];
+    const agencyIds = [...new Set(rows.map((r) => r.agencyId).filter(Boolean) as string[])];
+    const [users, agencies] = await Promise.all([
+      soft(() => this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, photoUrl: true } }), [] as { id: string; name: string; photoUrl: string | null }[]),
+      agencyIds.length
+        ? soft(() => this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }), [] as { id: string; name: string }[])
+        : Promise.resolve([] as { id: string; name: string }[]),
+    ]);
+    const who = new Map(users.map((u) => [u.id, u]));
+    const ag = new Map(agencies.map((a) => [a.id, a.name]));
+    const canManage = await soft(() => mayManageRecords(this.prisma, user), false);
+    return rows.map((r) => ({
+      id: r.id, text: r.text, topic: r.topic,
+      topicLabel: AGENDA_TOPICS.find((t) => t.key === r.topic)?.label ?? 'Other',
+      agencyId: r.agencyId, agencyName: r.agencyId ? ag.get(r.agencyId) ?? null : null,
+      addedById: r.addedById, addedByName: who.get(r.addedById)?.name ?? 'Former staff member',
+      addedByPhoto: who.get(r.addedById)?.photoUrl ?? null,
+      createdAt: r.createdAt, updatedAt: r.updatedAt,
+      canChange: r.addedById === user.id || canManage,
+    }));
   }
 
   async create(user: RequestUser, dto: MeetingInput & { actionItems?: unknown }) {
@@ -237,6 +287,7 @@ export class MeetingsService {
       },
     });
     void this.audit.log(user.id, 'create', 'meeting', m.id, { type: m.type, title: m.title, meetingDate: dayOut(m.meetingDate) });
+    await this.tellTagged(user, m, attendeeIds);
     return this.get(user, m.id);
   }
 
@@ -256,7 +307,249 @@ export class MeetingsService {
     if (diff.changes.length) {
       auditQuietly(() => this.audit.log(user.id, 'update', 'meeting', id, { title: data.title ?? before.title, ...diff }));
     }
+    const now = {
+      id, type: data.type ?? before.type, title: data.title ?? before.title,
+      meetingDate: data.meetingDate ?? before.meetingDate,
+      startTime: data.startTime !== undefined ? data.startTime : before.startTime,
+    };
+    // the meeting moved: the tasks of the people on it move with it, and ring again at the new time
+    if (data.meetingDate || data.startTime !== undefined) {
+      await soft(() => this.prisma.task.updateMany({
+        where: { sourceType: 'meeting_attend', sourceId: { startsWith: `${id}:` }, status: { notIn: ['done', 'cancelled'] } },
+        data: { dueDate: now.meetingDate, dueTime: now.startTime ?? null, timeRemindedAt: null },
+      }), null);
+    }
+    if (data.attendeeIds) {
+      await this.tellTagged(user, now, newlyTagged(before.attendeeIds, data.attendeeIds));
+      // somebody taken off the meeting: their task for it is cancelled, with the reason
+      const removed = newlyTagged(data.attendeeIds, before.attendeeIds);
+      if (removed.length) {
+        await soft(() => this.prisma.task.updateMany({
+          where: {
+            sourceType: 'meeting_attend', sourceId: { in: removed.map((e) => reminderSource.attend(id, e).sourceId) },
+            status: { notIn: ['done', 'cancelled'] },
+          },
+          data: { status: 'cancelled', reason: 'Taken off the meeting' },
+        }), null);
+      }
+    }
     return this.get(user, id);
+  }
+
+  /**
+   * The people put on a meeting (owner, 2026-12-05: "add people and tag the people ... so those
+   * people can see and get notifications ringing notice and task"). Each is rung, and gets a task on
+   * the meeting's day and time - so it is on their task list and calendar, and the task's time rings
+   * them again when it comes. Not the person doing the tagging, and not for a meeting already past
+   * (that is a record being typed up, not an invitation). Once per person per meeting.
+   */
+  private async tellTagged(
+    user: RequestUser,
+    m: { id: string; type: string; title: string; meetingDate: Date; startTime: string | null },
+    employeeIds: string[],
+  ): Promise<number> {
+    const day = dayOut(m.meetingDate);
+    if (!employeeIds.length || !day || day < bangkokToday()) return 0;
+    const people = await soft(() => this.prisma.employee.findMany({
+      where: { id: { in: employeeIds } }, select: { id: true, userId: true },
+    }), [] as { id: string; userId: string | null }[]);
+    const others = people.filter((p) => p.userId !== user.id);
+    if (!others.length) return 0;
+    const label = MEETING_TYPES.find((t) => t.key === m.type)?.label ?? 'Meeting';
+    const when = `${shortDay(day)}${m.startTime ? ` at ${m.startTime}` : ''}`;
+    const link = `/management/meetings/${m.id}`;
+    await Promise.resolve().then(() => this.prisma.task.createMany({
+      data: others.map((p) => ({
+        title: `Meeting: ${m.title}`.slice(0, 200),
+        description: `You are on the ${label.toLowerCase()} "${m.title}" on ${when}. Add your topics to its agenda: ${link}`,
+        dueDate: m.meetingDate, dueTime: m.startTime ?? null,
+        assignedToId: p.id, assigneeIds: [p.id], createdById: user.id,
+        status: 'pending' as const, type: 'auto' as const, tag: 'general', priority: 'medium' as const,
+        ...reminderSource.attend(m.id, p.id),
+      })),
+      skipDuplicates: true,
+    })).catch((e) => this.logger.warn(`meeting ${m.id}: tasks for the people tagged were not made: ${(e as Error).message}`));
+    for (const p of others) {
+      if (!p.userId) continue;
+      await this.notif?.createInAppFor(
+        'meeting_tagged', p.userId, `📅 ${user.name ?? 'Somebody'} put you on a meeting`, `${m.title} — ${when}`, 'meeting_tagged', link,
+      ).catch(() => null);
+    }
+    return others.length;
+  }
+
+  // ── Agenda items: anybody may bring a topic (owner, 2026-12-05) ─────────────
+  /**
+   * Add a topic. Anybody signed in may - "every person can add his own agenda", "every seller can
+   * also share the agenda" - which is why this does not ask `assertCanManageRecords`. Adding one
+   * closes the person's "send your agenda" reminder for this meeting.
+   */
+  async addAgendaItem(user: RequestUser, meetingId: string, dto: AgendaInput) {
+    // staff only: an agency's own login is not in the company's meetings (read-only accounts are
+    // refused every write by the roles guard already)
+    assertInternal(user);
+    await this.load(meetingId);
+    const data = parseAgendaInput(dto);
+    const agencyName = data.agencyId ? await this.agencyName(data.agencyId) : null;
+    const count = await this.prisma.meetingAgendaItem.count({ where: { meetingId, deletedAt: null } });
+    if (count >= MAX_AGENDA_ITEMS) throw new BadRequestException(`Up to ${MAX_AGENDA_ITEMS} topics on one meeting`);
+    const row = await this.prisma.meetingAgendaItem.create({
+      data: { meetingId, text: data.text!, topic: data.topic ?? 'other', agencyId: data.agencyId ?? null, addedById: user.id },
+    });
+    void this.audit.log(user.id, 'create', 'meeting_agenda_item', row.id, {
+      meetingId, topic: row.topic, ...(row.agencyId ? { agencyId: row.agencyId, agencyName } : {}),
+    });
+    const me = await soft(() => this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } }), null);
+    if (me) {
+      await soft(() => this.prisma.task.updateMany({
+        where: { ...reminderSource.agenda(meetingId, me.id), status: { notIn: ['done', 'cancelled'] } },
+        data: { status: 'done', doneAt: new Date() },
+      }), null);
+    }
+    return this.get(user, meetingId);
+  }
+
+  /** Change a topic: the person who added it, or somebody who manages the records. */
+  async updateAgendaItem(user: RequestUser, meetingId: string, itemId: string, dto: AgendaInput) {
+    const item = await this.loadAgendaItem(user, meetingId, itemId);
+    const data = parseAgendaInput(dto, true);
+    if (data.agencyId) await this.agencyName(data.agencyId);
+    await this.prisma.meetingAgendaItem.update({ where: { id: itemId }, data });
+    const diff = auditChanges(item, data, { lengthOnly: ['text'] });
+    if (diff.changes.length) {
+      auditQuietly(() => this.audit.log(user.id, 'update', 'meeting_agenda_item', itemId, { meetingId, ...diff }));
+    }
+    return this.get(user, meetingId);
+  }
+
+  async removeAgendaItem(user: RequestUser, meetingId: string, itemId: string) {
+    const item = await this.loadAgendaItem(user, meetingId, itemId);
+    await this.prisma.meetingAgendaItem.update({ where: { id: itemId }, data: { deletedAt: new Date(), deletedById: user.id } });
+    void this.audit.log(user.id, 'delete', 'meeting_agenda_item', itemId, { meetingId, topic: item.topic, soft: true });
+    return this.get(user, meetingId);
+  }
+
+  private async loadAgendaItem(user: RequestUser, meetingId: string, itemId: string) {
+    await this.load(meetingId);
+    const item = await this.prisma.meetingAgendaItem.findUnique({ where: { id: itemId } });
+    if (!item || item.deletedAt || item.meetingId !== meetingId) throw new NotFoundException('Topic not found');
+    if (item.addedById !== user.id && !(await mayManageRecords(this.prisma, user))) {
+      throw new ForbiddenException('Only the person who added this topic, or a manager, can change it');
+    }
+    return item;
+  }
+
+  private async agencyName(id: string): Promise<string> {
+    const a = await this.prisma.agency.findUnique({ where: { id }, select: { name: true } });
+    if (!a) throw new BadRequestException('That agency was not found - choose it again');
+    return a.name;
+  }
+
+  // ── What the Monday meeting looks at (owner, 2026-12-05) ────────────────────
+  /**
+   * "in monday meeting we need to see the weekly agency plan which agency they going to meet this
+   * week ... and the report of last week sales and agency and data performance". Read live, so it
+   * is up to date whenever the page is opened ("daily will update").
+   *
+   * This week = Monday to Sunday of the meeting's day; last week = the seven days before. Each
+   * figure carries what it counted, so the page can list it and open each record.
+   */
+  async briefing(_user: RequestUser, id: string) {
+    const m = await this.load(id);
+    const day = dayOut(m.meetingDate)!;
+    const week = weekOf(day);
+    const last = weekOf(addDays(week.from, -7));
+    const d = (k: string) => new Date(`${k}T00:00:00.000Z`);
+    const at = { gte: bangkokStart(last.from), lt: bangkokStart(addDays(last.to, 1)) };
+    type PlanRow = {
+      id: string; planDate: Date; status: string; actionType: string | null; note: string | null; employeeId: string;
+      employee: { name: string; photoUrl: string | null } | null; agency: { id: string; name: string } | null;
+    };
+    const planSelect = {
+      id: true, planDate: true, status: true, actionType: true, note: true, employeeId: true,
+      employee: { select: { name: true, photoUrl: true } }, agency: { select: { id: true, name: true } },
+    };
+    const [plans, lastPlans, bookings, officeVisits, calls, leads] = await Promise.all([
+      soft(() => this.prisma.visitPlan.findMany({
+        where: { planDate: { gte: d(week.from), lte: d(week.to) }, status: { not: 'cancelled' } },
+        select: planSelect, orderBy: [{ planDate: 'asc' }], take: 3000,
+      }) as Promise<PlanRow[]>, [] as PlanRow[]),
+      soft(() => this.prisma.visitPlan.findMany({
+        where: { planDate: { gte: d(last.from), lte: d(last.to) } },
+        select: { status: true, employeeId: true, employee: { select: { name: true } } }, take: 5000,
+      }), [] as { status: string; employeeId: string; employee: { name: string } | null }[]),
+      soft(() => this.prisma.booking.findMany({
+        where: { bookingDate: { gte: d(last.from), lte: d(last.to) }, deletedAt: null },
+        select: { id: true, customerName: true, projectName: true, sellingPrice: true, status: true, bookingDate: true, saleId: true },
+        orderBy: { bookingDate: 'asc' }, take: 500,
+      }), [] as { id: string; customerName: string | null; projectName: string | null; sellingPrice: number | null; status: string; bookingDate: Date | null; saleId: string | null }[]),
+      soft(() => this.prisma.officeVisit.count({ where: { visitAt: at, deletedAt: null } }), 0),
+      soft(() => this.prisma.callHistory.count({ where: { createdAt: at } }), 0),
+      soft(() => this.prisma.customerLead.findMany({
+        where: { createdAt: at, dataScope: { not: 'legacy' } }, select: { leadType: true }, take: 20000,
+      }), [] as { leadType: string | null }[]),
+    ]);
+
+    // this week, by seller: how many, which agencies, and what they wrote as the focus
+    const bySeller = new Map<string, {
+      employeeId: string; name: string; photoUrl: string | null; planned: number; done: number;
+      agencies: { id: string; name: string }[]; plans: { id: string; day: string; agency: string | null; purpose: string | null; note: string | null; status: string }[];
+    }>();
+    for (const p of plans) {
+      const s = bySeller.get(p.employeeId) ?? {
+        employeeId: p.employeeId, name: p.employee?.name ?? 'Former staff member', photoUrl: p.employee?.photoUrl ?? null,
+        planned: 0, done: 0, agencies: [], plans: [],
+      };
+      s.planned += 1;
+      if (p.status === 'done') s.done += 1;
+      if (p.agency && !s.agencies.some((a) => a.id === p.agency!.id)) s.agencies.push(p.agency);
+      if (s.plans.length < 60) {
+        s.plans.push({ id: p.id, day: dayOut(p.planDate)!, agency: p.agency?.name ?? null, purpose: p.actionType, note: p.note, status: p.status });
+      }
+      bySeller.set(p.employeeId, s);
+    }
+
+    const lastBySeller = new Map<string, { name: string; planned: number; done: number }>();
+    for (const p of lastPlans) {
+      const s = lastBySeller.get(p.employeeId) ?? { name: p.employee?.name ?? 'Former staff member', planned: 0, done: 0 };
+      if (p.status !== 'cancelled') s.planned += 1;
+      if (p.status === 'done') s.done += 1;
+      lastBySeller.set(p.employeeId, s);
+    }
+    const saleIds = [...new Set(bookings.map((b) => b.saleId).filter(Boolean) as string[])];
+    const sellers = saleIds.length
+      ? await soft(() => this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }), [] as { id: string; name: string }[])
+      : [];
+    const sellerName = new Map(sellers.map((s) => [s.id, s.name]));
+    const leadTypes: Record<string, number> = {};
+    for (const l of leads) { const k = l.leadType || 'unspecified'; leadTypes[k] = (leadTypes[k] ?? 0) + 1; }
+
+    return {
+      meetingDay: day,
+      thisWeek: {
+        ...week,
+        planned: plans.length,
+        sellers: [...bySeller.values()].sort((a, b) => b.planned - a.planned),
+      },
+      lastWeek: {
+        ...last,
+        plans: {
+          planned: lastPlans.filter((p) => p.status !== 'cancelled').length,
+          done: lastPlans.filter((p) => p.status === 'done').length,
+          bySeller: [...lastBySeller.entries()].map(([employeeId, s]) => ({ employeeId, ...s })).sort((a, b) => b.done - a.done),
+        },
+        bookings: {
+          count: bookings.length,
+          value: bookings.reduce((s, b) => s + (b.sellingPrice ?? 0), 0),
+          rows: bookings.map((b) => ({
+            id: b.id, customerName: b.customerName, projectName: b.projectName, price: b.sellingPrice, status: b.status,
+            day: dayOut(b.bookingDate), seller: b.saleId ? sellerName.get(b.saleId) ?? null : null,
+          })),
+        },
+        officeVisits, calls,
+        leads: { total: leads.length, byType: leadTypes },
+      },
+    };
   }
 
   /** Soft delete. Its action items and files stay, unreachable while the meeting is deleted. */

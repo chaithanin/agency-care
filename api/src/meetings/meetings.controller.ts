@@ -16,6 +16,9 @@ export class MeetingsController {
   @Get('types')
   types() { return this.svc.types(); }
 
+  @Get('agenda-topics')
+  agendaTopics() { return this.svc.agendaTopics(); }
+
   /** Declared above `:id` so "access" is never read as a meeting id. */
   @Get('access')
   access(@CurrentUser() user: RequestUser) { return this.svc.access(user); }
@@ -27,6 +30,29 @@ export class MeetingsController {
 
   @Get(':id')
   get(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.get(user, id); }
+
+  /** This week's agency plans and last week's figures, for the Monday meeting. */
+  @Get(':id/briefing')
+  briefing(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.briefing(user, id); }
+
+  /** Anybody signed in may bring a topic; the service checks who may change or remove one. */
+  @Post(':id/agenda-items')
+  addAgendaItem(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return this.svc.addAgendaItem(user, id, body ?? {});
+  }
+
+  @Patch(':id/agenda-items/:itemId')
+  updateAgendaItem(
+    @CurrentUser() user: RequestUser, @Param('id') id: string, @Param('itemId') itemId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.svc.updateAgendaItem(user, id, itemId, body ?? {});
+  }
+
+  @Delete(':id/agenda-items/:itemId')
+  removeAgendaItem(@CurrentUser() user: RequestUser, @Param('id') id: string, @Param('itemId') itemId: string) {
+    return this.svc.removeAgendaItem(user, id, itemId);
+  }
 
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() body: Record<string, unknown>) {

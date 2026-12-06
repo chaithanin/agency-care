@@ -207,7 +207,8 @@ describe('wired in', () => {
 
   it('a task given to you, a reminder or an @ rings like a phone until answered', () => {
     const t = read('web', 'src', 'components', 'NotificationToaster.tsx');
-    expect(t).toContain("new Set(['task_assigned', 'task_remind', 'task_mention'])");
+    // 2026-12-05: being put on a meeting rings too (meetings-agenda.spec)
+    expect(t).toContain("new Set(['task_assigned', 'task_remind', 'task_mention', 'meeting_tagged'])");
     expect(t).toContain('for (const f of [440, 480])');
     expect(t).toContain('live.set(key, ringLikeAPhone());');
     // a ringing card does not hide itself
