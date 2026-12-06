@@ -99,12 +99,34 @@ export function performanceSearchSql(q?: string | null) {
         OR b.booking_no ILIKE ${like} ${esc}
         OR b.deal_name ILIKE ${like} ${esc}
         OR COALESCE(p.name, b.project_name) ILIKE ${like} ${esc}
-        OR EXISTS (SELECT 1 FROM agency_assignments aa JOIN employees e ON e.id = aa.employee_id
-                    WHERE aa.agency_id = b.agency_id AND aa.is_active AND e.name ILIKE ${like} ${esc})
-        OR EXISTS (SELECT 1 FROM users u
-                    WHERE u.id IN (b.sale_id, b.closer_id) AND u.name ILIKE ${like} ${esc})
       )`;
   }), '\n');
+}
+
+/** The salesperson a performance view is narrowed to, as both of their ids. */
+export interface PerformanceSeller { employeeId: string; userId: string | null; name: string }
+
+/**
+ * Only the deals this person SOLD (owner, 2026-12-05: "when we search by seller the report figure
+ * shows wrong data"). The free-text search used to keep a deal when the name appeared anywhere -
+ * the agency's assigned seller, the deal's closer, a customer called Harry - and the Seller column
+ * then showed the agency's seller, not the person counted. Matched by id now, never by text:
+ *
+ *   - `bookings.sale_id` is the seller (a USER id)
+ *   - a co-seller is on the linked lead's `owner_ids` (EMPLOYEE ids; a few rows hold user ids)
+ *   - a deal imported before the seller's name resolved keeps it in `imported_seller_name`
+ *
+ * Being the Closer is not selling - the same rule as `deals.service.salespersonOr`.
+ */
+export function performanceSellerSql(seller: PerformanceSeller | null) {
+  if (!seller) return Prisma.empty;
+  const uid = seller.userId ?? '__no_login__';
+  return Prisma.sql`AND (
+         b.sale_id = ${uid}
+      OR EXISTS (SELECT 1 FROM customer_leads cl
+                  WHERE cl.id = b.lead_id AND (${seller.employeeId} = ANY(cl.owner_ids) OR ${uid} = ANY(cl.owner_ids)))
+      OR (b.sale_id IS NULL AND lower(trim(b.imported_seller_name)) = lower(trim(${seller.name})))
+    )`;
 }
 
 @Injectable()
@@ -1981,7 +2003,7 @@ export class AgencyService {
    * No `dataScope` filter, deliberately: legacy Venio deals are most of 2023 and 2024.
    * `deleted_at IS NULL` is NOT optional — a deleted deal must not count for anybody.
    */
-  async performance(years?: string, project?: string, q?: string, sold?: string) {
+  async performance(years?: string, project?: string, q?: string, sold?: string, sellerId?: string) {
     /**
      * Years are filtered in the RULES, not in this query, on purpose.
      *
@@ -2023,7 +2045,10 @@ export class AgencyService {
      */
     const today = bangkokToday();
     const projectSql = performanceProjectSql(project);
-    const searchSql = performanceSearchSql(q);
+    const { seller, rest } = await this.performanceSeller(sellerId, q);
+    q = rest;
+    // every query below takes the seller with the search, so all the figures count the same deals
+    const searchSql = Prisma.sql`${performanceSearchSql(q)} ${performanceSellerSql(seller)}`;
     const [rows, counts] = await Promise.all([
       this.prisma.$queryRaw<Array<{ agencyId: string | null; agencyName: string | null; year: number; deals: bigint }>>`
         SELECT b.agency_id                                                            AS "agencyId",
@@ -2168,6 +2193,8 @@ export class AgencyService {
       project: (project ?? '').trim() || null,
       /** The search as applied - the words, so the page can say what it is showing. */
       q: performanceSearchWords(q).join(' ') || null,
+      /** The salesperson the figures are narrowed to (picked, or the name typed in the search). */
+      seller: seller ? { employeeId: seller.employeeId, name: seller.name } : null,
       /** The sold filter as applied, and how many agencies it left out for an uncountable won deal. */
       soldFilter,
       soldUncountedLeftOut,
@@ -2189,19 +2216,48 @@ export class AgencyService {
   }
 
   /**
+   * Who the performance figures are narrowed to. An explicit `sellerId` (Employee or User id) wins.
+   * Otherwise a search that is exactly one active salesperson's name - "harry", or "Harry" for
+   * "Harry Smith" - is read as that person and taken out of the text search, because typing a
+   * seller's name is how the owner asks for their figures. A name two people share stays text.
+   */
+  private async performanceSeller(sellerId?: string, q?: string): Promise<{ seller: PerformanceSeller | null; rest: string | undefined }> {
+    if (sellerId) {
+      const e = await this.prisma.employee.findFirst({
+        where: { OR: [{ id: sellerId }, { userId: sellerId }] }, select: { id: true, userId: true, name: true },
+      });
+      if (!e) throw new BadRequestException('That salesperson is not on the staff list');
+      return { seller: { employeeId: e.id, userId: e.userId, name: e.name }, rest: q };
+    }
+    const typed = (q ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!typed) return { seller: null, rest: q };
+    const first = typed.split(' ')[0];
+    const candidates = await this.prisma.employee.findMany({
+      where: { isActive: true, name: { contains: first, mode: 'insensitive' } },
+      select: { id: true, userId: true, name: true },
+    });
+    const norm = (n: string) => n.trim().toLowerCase().replace(/\s+/g, ' ');
+    const exact = candidates.filter((e) => norm(e.name) === typed);
+    const byFirst = candidates.filter((e) => norm(e.name).split(' ')[0] === typed);
+    const hit = exact.length === 1 ? exact[0] : exact.length === 0 && byFirst.length === 1 ? byFirst[0] : null;
+    return hit ? { seller: { employeeId: hit.id, userId: hit.userId, name: hit.name }, rest: undefined } : { seller: null, rest: q };
+  }
+
+  /**
    * The deals behind one row of the performance report (owner, 2026-11-26: "when we click we can
    * see the units they sold for us, and the data we have"). Same date rule, years and project as the
    * row, so the list adds up to the number that was clicked. Won deals first.
    */
-  async performanceDeals(agencyId: string | null, years?: string, project?: string, q?: string) {
+  async performanceDeals(agencyId: string | null, years?: string, project?: string, q?: string, sellerId?: string) {
     const selected = (years ?? '')
       .split(',')
       .map((y) => Number.parseInt(y.trim(), 10))
       .filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2999);
     const today = bangkokToday();
     const projectSql = performanceProjectSql(project);
-    // The row's own search too, so the list adds up to the number that was clicked.
-    const searchSql = performanceSearchSql(q);
+    // The row's own search and seller too, so the list adds up to the number that was clicked.
+    const { seller, rest } = await this.performanceSeller(sellerId, q);
+    const searchSql = Prisma.sql`${performanceSearchSql(rest)} ${performanceSellerSql(seller)}`;
     const agencySql = agencyId ? Prisma.sql`AND b.agency_id = ${agencyId}` : Prisma.sql`AND b.agency_id IS NULL`;
     const yearSql = selected.length
       ? Prisma.sql`AND EXTRACT(YEAR FROM COALESCE(b.booking_date, vd.expected_close_date))::int IN (${Prisma.join(selected)})`

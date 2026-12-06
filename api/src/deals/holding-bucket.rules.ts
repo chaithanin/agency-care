@@ -53,6 +53,8 @@ export const HOLDING_DEAL_SELECT = {
   customerName: true, leadId: true, projectName: true, interestedProjects: true, unit: true,
   roomType: true, sellingPrice: true, discount: true, unitCount: true, saleId: true, closerId: true,
   stageChangedAt: true, createdAt: true, dealType: true, customerSource: true,
+  // the unit picker's own fields, read through loadHoldingExtras (2026-12-05)
+  projectId: true, unitIds: true, unitId: true,
 } as const;
 
 export interface HoldingDeal {
@@ -77,6 +79,9 @@ export interface HoldingDeal {
   createdAt?: Date | null;
   dealType?: string | null;
   customerSource?: string | null;
+  projectId?: string | null;
+  unitIds?: string[] | null;
+  unitId?: string | null;
 }
 
 export interface HoldingRow {
@@ -93,6 +98,10 @@ export interface HoldingRow {
   room: string;
   roomType: string;
   value: number;
+  /** `value` is the rooms' list price, because the deal was saved without a price of its own */
+  valueIsListPrice: boolean;
+  /** Rooms of this deal already booked or sold in the unit master - the deal was not moved on */
+  roomsGone: string[];
   units: number;
   saleId: string | null;
   sale: string;
@@ -130,11 +139,22 @@ export function holdingSourceOf(d: HoldingDeal, leadType?: string | null): Holdi
 
 export function holdingRow(
   d: HoldingDeal,
-  names: { user: Map<string, string>; agency: Map<string, string>; leadType?: Map<string, string | null> },
+  names: {
+    user: Map<string, string>; agency: Map<string, string>; leadType?: Map<string, string | null>;
+    /** loadHoldingExtras: projects and units by id, and when each deal entered the bucket */
+    project?: Map<string, string>;
+    unit?: Map<string, { project: string; room: string; roomType: string | null; status: string; price: number | null }>;
+    enteredAt?: Map<string, Date>;
+  },
 ): HoldingRow | null {
   const side = holdingSideOf(d.status, d.subStatus);
   if (!side) return null;
-  const since = d.stageChangedAt ?? d.createdAt ?? null;
+  const since = names.enteredAt?.get(d.id) ?? d.stageChangedAt ?? d.createdAt ?? null;
+  const units = [...new Set([d.unitId, ...(d.unitIds ?? [])].filter(Boolean) as string[])]
+    .map((id) => names.unit?.get(id)).filter((u): u is NonNullable<typeof u> => !!u);
+  const typed = holdingValueOf(d);
+  const listed = d.dealType === 'rental' ? 0 : units.reduce((n, u) => n + (u.price ?? 0), 0);
+  const gone = units.filter((u) => u.status === 'sold' || u.status === 'booked').map((u) => u.room);
   return {
     id: d.id,
     bookingNo: d.bookingNo ?? null,
@@ -145,10 +165,14 @@ export function holdingRow(
     agent: d.agentName?.trim() || '—',
     customer: d.customerName?.trim() || '—',
     leadId: d.leadId ?? null,
-    project: d.projectName || d.interestedProjects?.[0] || '—',
-    room: d.unit || '—',
-    roomType: d.roomType?.trim() || '—',
-    value: holdingValueOf(d),
+    project: d.projectName || (d.projectId ? names.project?.get(d.projectId) : null) || units[0]?.project || d.interestedProjects?.[0] || '—',
+    room: d.unit || units.map((u) => u.room).join(', ') || '—',
+    roomType: d.roomType?.trim() || [...new Set(units.map((u) => u.roomType).filter(Boolean))].join(', ') || '—',
+    // the deal's own price; the rooms' list price when the deal was saved without one
+    value: typed || listed,
+    valueIsListPrice: !typed && listed > 0,
+    // the room is already booked or sold in the unit master, so this deal should have moved on
+    roomsGone: gone,
     units: Math.max(1, d.unitCount ?? 1),
     saleId: d.saleId ?? null,
     sale: (d.saleId ? names.user.get(d.saleId) : null) ?? '—',

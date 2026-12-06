@@ -6,7 +6,10 @@ import { Cron } from '@nestjs/schedule';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseDayUTC, requireDayUTC } from '../common/day-range';
-import { businessDay, businessDayStart, businessInstantRange } from '../common/day-range';
+import { businessDay, businessDayStart, businessInstantRange, businessInstants } from '../common/day-range';
+import { appointmentKeys, officeVisitKeys, planKeys, taskKeys } from './sale-plan-keys.rules';
+import { activityScope } from '../office-visit/activity-scope';
+import { bangkokDay } from '../home/feed-describe.rules';
 
 /** The same days as the instants they span in Bangkok, named so `ym()` can spread them. */
 const instants = (gte: Date, lt: Date) => {
@@ -799,7 +802,8 @@ export class SchedulingService {
     const empIds = staff.map((s) => s.id);
     const userIds = staff.map((s) => s.userId).filter(Boolean) as string[];
 
-    const [plans, tasks, appts, assigns] = await Promise.all([
+    const ovRange = businessInstants({ gte, lt });
+    const [plans, tasks, appts, assigns, officeVisits] = await Promise.all([
       this.prisma.visitPlan.findMany({
         where: { planDate: { gte, lt }, employeeId: { in: empIds } },
         include: { agency: { select: { name: true } }, report: { select: { id: true } } },
@@ -829,6 +833,15 @@ export class SchedulingService {
         },
         orderBy: { agency: { name: 'asc' } },
       }),
+      // An agency or a customer at our office (owner, 2026-12-05: Key Activity could not find
+      // "office visit", "visit us" or "customer"). Filed under the first salesperson on it.
+      this.prisma.officeVisit.findMany({
+        where: {
+          deletedAt: null, visitAt: ovRange,
+          OR: [{ saleId: { in: userIds } }, { saleIds: { hasSome: userIds } }],
+        },
+        select: { id: true, visitAt: true, saleId: true, saleIds: true, agencyId: true, customerName: true, purpose: true, status: true },
+      }).catch(() => [] as Array<{ id: string; visitAt: Date; saleId: string | null; saleIds: string[]; agencyId: string | null; customerName: string; purpose: string; status: string | null }>),
     ]);
     const empByUser = new Map(staff.filter((e) => e.userId).map((e) => [e.userId as string, e.id]));
 
@@ -847,23 +860,41 @@ export class SchedulingService {
     const activities: any[] = [];
     for (const p of plans) {
       const status = p.status === 'done' ? (p.report ? 'done' : 'pending_report') : (p.status ?? 'pending_plan');
+      const keys = planKeys(p);
       activities.push({
         id: `vp-${p.id}`, employeeId: p.employeeId, agencyId: p.agencyId, date: iso(p.planDate), type: 'activity',
-        title: p.actionType ?? 'Visit', keyActivity: p.actionType ?? '', customerName: p.agency?.name ?? '', status,
+        title: p.actionType ?? 'Visit', keyActivity: keys[0], keys, customerName: p.agency?.name ?? '', status,
+        searchText: [p.note, p.requestDetails, p.callNote].filter(Boolean).join(' '),
       });
     }
     for (const tk of tasks) {
       if (!tk.dueDate) continue;
+      const keys = taskKeys(tk);
       activities.push({
         id: `tk-${tk.id}`, employeeId: tk.assignedToId, agencyId: tk.agencyId ?? null, date: iso(tk.dueDate), type: 'task',
-        title: tk.title, keyActivity: tk.tag ?? '', customerName: tk.agency?.name ?? tk.customerName ?? '', status: tk.status,
+        title: tk.title, keyActivity: keys[0], keys, customerName: tk.agency?.name ?? tk.customerName ?? '', status: tk.status,
+        searchText: [tk.description, tk.customerName].filter(Boolean).join(' '),
       });
     }
     for (const a of appts) {
       const eid = a.saleId ? empByUser.get(a.saleId) : undefined;
+      const keys = appointmentKeys(a);
       activities.push({
         id: `ap-${a.id}`, employeeId: eid ?? null, agencyId: a.agencyId ?? null, date: iso(a.apptDate), type: 'conversation',
-        title: a.apptType ?? 'Appointment', keyActivity: a.meetingType ?? '', customerName: a.agency?.name ?? '', status: a.status,
+        title: a.apptType ?? 'Appointment', keyActivity: keys[0], keys, customerName: a.agency?.name ?? '', status: a.status,
+        searchText: [a.customerName, a.notes].filter(Boolean).join(' '),
+      });
+    }
+    for (const o of officeVisits) {
+      const seller = o.saleIds?.find((u) => empByUser.has(u)) ?? (o.saleId && empByUser.has(o.saleId) ? o.saleId : null);
+      if (!seller) continue;
+      const keys = officeVisitKeys(o, activityScope(o.purpose));
+      activities.push({
+        id: `ov-${o.id}`, employeeId: empByUser.get(seller) ?? null, agencyId: o.agencyId ?? null,
+        date: bangkokDay(o.visitAt), type: 'activity',
+        title: 'Office visit', keyActivity: keys[0], keys,
+        customerName: o.customerName ?? '', status: o.status ?? 'done',
+        searchText: o.customerName ?? '',
       });
     }
 

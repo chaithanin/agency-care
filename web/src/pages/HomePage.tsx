@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Box, Grid, Paper, Stack, Typography, Avatar, Chip, Button, Divider, Tabs, Tab,
   Select, MenuItem, FormControl, Badge,
-  ToggleButton, ToggleButtonGroup, TextField,
+  ToggleButton, ToggleButtonGroup, TextField, Autocomplete,
 } from '@mui/material';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
@@ -151,6 +151,9 @@ export default function HomePage() {
   const [feedReload, setFeedReload] = useState(0);
   const [feedView, setFeedView] = useState<'list' | 'calendar'>('list');
   const [feedSearch, setFeedSearch] = useState('');
+  // One person's activity, filtered on the server so a quiet person still gets a full feed
+  const [feedPerson, setFeedPerson] = useState<{ id: string; name: string } | null>(null);
+  const [staff, setStaff] = useState<{ id: string; name: string }[]>([]);
   const [feedFrom, setFeedFrom] = useState('');
   const [feedTo, setFeedTo] = useState('');
   const [lbMetric, setLbMetric] = useState('activity');
@@ -164,6 +167,7 @@ export default function HomePage() {
     api.get('/home/overdue').then((r) => setOverdue(r.data ?? [])).catch(() => {});
     api.get('/home/pending-replies').then((r) => setPending(r.data ?? [])).catch(() => {});
     api.get('/announcements', { params: { limit: 5 } }).then((r) => setNews(r.data ?? [])).catch(() => {});
+    api.get('/employees/options').then((r) => setStaff(r.data ?? [])).catch(() => {});
   }, []);
   useEffect(() => {
     setFeedLoading(true);
@@ -172,12 +176,13 @@ export default function HomePage() {
     const params: Record<string, string> = { type: feedFilter === 'General Note' ? 'conversation' : feedFilter.toLowerCase() };
     if (feedFrom) params.from = feedFrom;
     if (feedTo) params.to = feedTo;
+    if (feedPerson) params.person = feedPerson.id;
     // มุมมองปฏิทินต้องเห็นทั้งเดือน ไม่ใช่แค่ 40 รายการล่าสุด
     if (feedView === 'calendar') params.limit = '500';
     api.get('/home/feed', { params }).then((r) => setFeed(r.data ?? []))
       .catch((e) => { setFeed([]); setFeedError(errMsg(e)); })
       .finally(() => setFeedLoading(false));
-  }, [feedFilter, feedFrom, feedTo, feedView, feedReload]);
+  }, [feedFilter, feedFrom, feedTo, feedView, feedReload, feedPerson]);
   useEffect(() => {
     api.get('/home/leaderboard', { params: { metric: lbMetric } }).then((r) => setLeaderboard(r.data ?? [])).catch(() => {});
   }, [lbMetric]);
@@ -317,6 +322,11 @@ export default function HomePage() {
 
             {/* ค้นหา + ช่วงวันที่ */}
             <Stack direction="row" spacing={1} alignItems="center" mb={1.5} flexWrap="wrap" useFlexGap>
+              <Autocomplete size="small" options={staff} value={feedPerson}
+                onChange={(_, v) => setFeedPerson(v)}
+                getOptionLabel={(o) => o.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+                renderInput={(params) => <TextField {...params} label="Person" placeholder="Everyone" />}
+                sx={{ width: 200 }} />
               <TextField size="small" placeholder="Search — person / agency / detail" value={feedSearch}
                 onChange={(e) => setFeedSearch(e.target.value)} sx={{ minWidth: 240, flex: 1 }} />
               <TextField type="date" size="small" label="From" value={feedFrom} InputLabelProps={{ shrink: true }}

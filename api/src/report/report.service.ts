@@ -27,6 +27,7 @@ import {
 import {
   HOLDING_DEAL_SELECT, HOLDING_STAGE_KEYS, HoldingRow, holdingRow, holdingSummary, sortHoldingRows,
 } from '../deals/holding-bucket.rules';
+import { loadHoldingExtras } from '../deals/holding-extras';
 import { MangoSaleRow, soldIn, totals as mangoTotals } from '../integrations/mango-re/mango-sales.rules';
 import { ADMIN_OR_CLOSER_ROLES, can } from '../common/role-access';
 import {
@@ -1666,6 +1667,7 @@ export class ReportService {
       user: new Map(users.map((u) => [u.id, u.name])),
       agency: new Map(agencies.map((a) => [a.id, a.name])),
       leadType: new Map(leads.map((l) => [l.id, l.leadType ?? null])),
+      ...(await loadHoldingExtras(this.prisma as never, deals)),
     };
     return sortHoldingRows(deals.map((d) => holdingRow(d, names)).filter((r): r is HoldingRow => !!r));
   }

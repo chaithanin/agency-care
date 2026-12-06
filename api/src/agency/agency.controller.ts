@@ -198,11 +198,13 @@ export class AgencyController {
     @Query('project') project?: string,
     @Query('q') q?: string,
     @Query('sold') sold?: string,
+    @Query('sellerId') sellerId?: string,
   ) {
     // `?years=2024,2025` picks the columns. Absent or empty means every year in the data.
     // `?q=` searches agency, seller, customer, unit and booking number (owner, 2026-11-30).
     // `?sold=none` lists only agencies that introduced deals and won none of them (2026-12-03).
-    return this.service.performance(years, project, q, sold);
+    // `?sellerId=` (or a search that is one salesperson's name) counts only the deals they sold.
+    return this.service.performance(years, project, q, sold, sellerId);
   }
 
   /** The deals behind one row of the performance report. Declared above `:id` for the same reason. */
@@ -213,9 +215,10 @@ export class AgencyController {
     @Query('years') years?: string,
     @Query('project') project?: string,
     @Query('q') q?: string,
+    @Query('sellerId') sellerId?: string,
   ) {
     // `agencyId` empty = the "no agency" row of the report.
-    return this.service.performanceDeals(agencyId || null, years, project, q);
+    return this.service.performanceDeals(agencyId || null, years, project, q, sellerId);
   }
 
   /**

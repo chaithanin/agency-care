@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { toast } from '../components/toast';
 import {
   Box, Paper, Stack, Typography, Button, IconButton, CircularProgress, Menu, MenuItem,
@@ -13,17 +13,27 @@ import DownloadIcon from '@mui/icons-material/Download';
 import PhoneIcon from '@mui/icons-material/Phone';
 import PlaceIcon from '@mui/icons-material/Place';
 import AddIcon from '@mui/icons-material/Add';
+import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import ActivityDetailDialog from '../components/ActivityDetailDialog';
 import { statusColor, statusLabel, statusIcon } from '../utils/status';
 import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters';
+import SearchIcon from '@mui/icons-material/Search';
+import InputAdornment from '@mui/material/InputAdornment';
 import { formatDate } from '../utils/format';
 import { ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ddmmyy } from '../utils/exportName';
 
-interface Activity { id: string; employeeId: string | null; agencyId: string | null; date: string; type: string; title: string; keyActivity: string; customerName: string; status: string }
+interface Activity {
+  id: string; employeeId: string | null; agencyId: string | null; date: string; type: string; title: string;
+  keyActivity: string; customerName: string; status: string;
+  /** Every Key Activity true of the item (a Visit Us orientation is both) - the server's sale-plan-keys.rules */
+  keys?: string[];
+  /** Notes and names the search box also looks in */
+  searchText?: string;
+}
 interface AgencyRef { id: string; name: string; phone?: string; location?: string; mapLink?: string }
 interface Staff { id: string; name: string; position?: string; agencies?: AgencyRef[] }
 interface Resp { from: string; to: string; days: string[]; staff: Staff[]; activities: Activity[] }
@@ -31,7 +41,6 @@ interface Resp { from: string; to: string; days: string[]; staff: Staff[]; activ
 // activity status accent (left border) — same meaning as the shared status chips
 const statusBorder = (s: string) => { const c = statusColor(s); return c === 'default' ? 'grey.400' : `${c}.main`; };
 const TYPE_COLOR: Record<string, string> = { activity: '#2563eb', task: '#f59e0b', conversation: '#10b981' };
-const ALL_STATUS = ['pending_plan', 'pending_approval', 'pending_checkin', 'in_progress', 'done', 'pending_report'];
 const ALL_TYPE = ['activity', 'conversation', 'task'];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const NO_AGENCY = '__none__';
@@ -44,27 +53,50 @@ type RangeMode = 'week' | '2weeks' | 'month';
 const RANGE_DAYS: Record<RangeMode, number> = { week: 7, '2weeks': 14, month: 28 };
 const RANGE_LABEL: Record<RangeMode, string> = { week: 'Week', '2weeks': '2 Weeks', month: '1 Month' };
 
-// multi-select dropdown filter
+/**
+ * A multi-select dropdown filter (owner, 2026-12-05: "we can unselect all or select all").
+ *
+ * Nothing ticked means no filter. Ticking an item picks it, so "only customer" is one click (it
+ * used to take twelve: every box started ticked and a click took one away). "Select all" ticks
+ * every box, or clears them when they are all ticked already; all ticked is the same as none.
+ */
 function MultiFilter({ label, options, selected, onChange }: { label: string; options: string[]; selected: Set<string>; onChange: (s: Set<string>) => void }) {
   const [anchor, setAnchor] = useState<null | HTMLElement>(null);
-  const allOn = selected.size === 0 || selected.size === options.length;
-  const toggle = (o: string) => { const n = new Set(selected.size === 0 ? options : selected); if (n.has(o)) n.delete(o); else n.add(o); onChange(n); };
+  const picked = options.filter((o) => selected.has(o));
+  const on = picked.length > 0 && picked.length < options.length;
+  const all = options.length > 0 && picked.length === options.length;
+  const toggle = (o: string) => { const n = new Set(picked); if (n.has(o)) n.delete(o); else n.add(o); onChange(n); };
   return (
     <>
-      <Button size="small" variant={allOn ? 'outlined' : 'contained'} onClick={(e) => setAnchor(e.currentTarget)} sx={{ textTransform: 'none' }}>
-        {label}{!allOn && ` (${selected.size})`}
+      <Button size="small" variant={on ? 'contained' : 'outlined'} onClick={(e) => setAnchor(e.currentTarget)} sx={{ textTransform: 'none' }}>
+        {label}{on && ` (${picked.length})`}
       </Button>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
-        <MenuItem onClick={() => onChange(new Set())}><em>Select All</em></MenuItem>
+        <MenuItem dense onClick={() => onChange(all ? new Set() : new Set(options))}>
+          <Checkbox size="small" checked={all} indeterminate={on} />
+          <ListItemText primary={all ? 'Unselect all' : 'Select all'} primaryTypographyProps={{ fontWeight: 600 }} />
+        </MenuItem>
+        {picked.length > 0 && (
+          <MenuItem dense onClick={() => onChange(new Set())}>
+            <ListItemText inset primary="Clear" primaryTypographyProps={{ color: 'text.secondary' }} />
+          </MenuItem>
+        )}
         {options.map((o) => (
           <MenuItem key={o} dense onClick={() => toggle(o)}>
-            <Checkbox size="small" checked={selected.size === 0 ? true : selected.has(o)} />
+            <Checkbox size="small" checked={selected.has(o)} />
             <ListItemText primary={o.replace(/_/g, ' ')} />
           </MenuItem>
         ))}
+        {options.length === 0 && <MenuItem disabled dense>Nothing in this period</MenuItem>}
       </Menu>
     </>
   );
+}
+
+/** The selection as a filter: only picks still on offer count, and none or all of them is no filter. */
+function activeSet(selected: Set<string>, options: string[]): Set<string> | null {
+  const s = new Set(options.filter((o) => selected.has(o)));
+  return s.size === 0 || s.size === options.length ? null : s;
 }
 
 function startOfWeek(d: Date) { const x = new Date(d); const day = x.getDay(); x.setDate(x.getDate() - day + (day === 0 ? -6 : 1)); x.setHours(0, 0, 0, 0); return x; } // Monday
@@ -83,7 +115,13 @@ export default function SalePlanView() {
   const [fKey, setFKey] = useState<Set<string>>(new Set());
   const [fCustomer, setFCustomer] = useState<Set<string>>(new Set());
   const [fOwner, setFOwner] = useState<Set<string>>(new Set());
+  // Any word: agency, customer, person, topic, note (owner, 2026-12-05)
+  const [q, setQ] = useState('');
+  const qDeferred = useDeferredValue(q);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const navigate = useNavigate();
+  // An office visit is not an activity the detail dialog knows: it opens on its own page.
+  const openActivity = (id: string) => (id.startsWith('ov-') ? navigate(`/office-visits?open=${encodeURIComponent(id.slice(3))}`) : setDetailId(id));
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [onlyPlanned, setOnlyPlanned] = useState(true);
   const [rangeMode, setRangeMode] = useState<RangeMode>('week');
@@ -101,18 +139,41 @@ export default function SalePlanView() {
       .then((r) => setData(r.data)).catch((e) => setLoadError(errMsg(e))).finally(() => setLoading(false));
   }, [from, to, reloadKey]);
 
-  const keyOptions = useMemo(() => [...new Set((data?.activities ?? []).map((a) => a.keyActivity).filter(Boolean))].sort(), [data]);
+  const keyOptions = useMemo(() => [...new Set((data?.activities ?? []).flatMap((a) => a.keys ?? [a.keyActivity]).filter(Boolean))].sort(), [data]);
+  // Statuses as the server sends them - the old fixed list named statuses nothing has, so picking
+  // "pending approval" or "pending check-in" always gave nothing
+  const statusOptions = useMemo(() => [...new Set((data?.activities ?? []).map((a) => a.status).filter(Boolean))].sort(), [data]);
   const custOptions = useMemo(() => [...new Set((data?.activities ?? []).map((a) => a.customerName).filter(Boolean))].sort(), [data]);
   const ownerOptions = useMemo(() => (data?.staff ?? []).map((s) => s.name), [data]);
 
-  const match = (a: Activity) => {
-    if (fType.size && !fType.has(a.type)) return false;
-    if (fStatus.size && !fStatus.has(a.status)) return false;
-    if (fKey.size && !fKey.has(a.keyActivity)) return false;
-    if (fCustomer.size && !fCustomer.has(a.customerName)) return false;
-    return true;
-  };
-  const filtered = useMemo(() => (data?.activities ?? []).filter(match), [data, fType, fStatus, fKey, fCustomer]);
+  const staffName = useMemo(() => new Map((data?.staff ?? []).map((s) => [s.id, s.name])), [data]);
+  const words = qDeferred.toLowerCase().split(/\s+/).filter(Boolean);
+  const filtered = useMemo(() => {
+    const t = activeSet(fType, ALL_TYPE);
+    const st = activeSet(fStatus, statusOptions);
+    const k = activeSet(fKey, keyOptions);
+    const c = activeSet(fCustomer, custOptions);
+    return (data?.activities ?? []).filter((a) => {
+      if (t && !t.has(a.type)) return false;
+      if (st && !st.has(a.status)) return false;
+      if (k && !(a.keys ?? [a.keyActivity]).some((x) => k.has(x))) return false;
+      if (c && !c.has(a.customerName)) return false;
+      if (words.length) {
+        const hay = [a.title, a.keyActivity, ...(a.keys ?? []), a.customerName, a.status, a.type, a.searchText,
+          a.employeeId ? staffName.get(a.employeeId) : ''].filter(Boolean).join(' ').toLowerCase().replace(/_/g, ' ');
+        if (!words.every((w) => hay.includes(w.replace(/_/g, ' ')))) return false;
+      }
+      return true;
+    });
+  }, [data, fType, fStatus, fKey, fCustomer, statusOptions, keyOptions, custOptions, words.join(' '), staffName]);
+  // While anything narrows the plan, only the people with a match are listed, opened up - a match
+  // used to sit under a closed row below the fold, and every visible row said "0 activities".
+  const narrowing = !!(activeSet(fType, ALL_TYPE) || activeSet(fStatus, statusOptions) || activeSet(fKey, keyOptions)
+    || activeSet(fCustomer, custOptions) || words.length);
+  const matchedStaff = useMemo(() => new Set(filtered.map((a) => a.employeeId).filter(Boolean) as string[]), [filtered]);
+  useEffect(() => {
+    if (narrowing) setExpanded(new Set(matchedStaff));
+  }, [narrowing, matchedStaff]);
 
   // cell key = employeeId | agencyId | date
   const byCell = useMemo(() => {
@@ -159,7 +220,8 @@ export default function SalePlanView() {
     }
   };
 
-  const visibleStaff = (data?.staff ?? []).filter((s) => fOwner.size === 0 || fOwner.has(s.name));
+  const owners = activeSet(fOwner, ownerOptions);
+  const visibleStaff = (data?.staff ?? []).filter((s) => (!owners || owners.has(s.name)) && (!narrowing || matchedStaff.has(s.id)));
   const staffTotal = (empId: string) => filtered.filter((a) => a.employeeId === empId).length;
   const unallocated = filtered.filter((a) => !a.employeeId);
   const days = data?.days ?? [];
@@ -197,14 +259,17 @@ export default function SalePlanView() {
               <ToggleButton key={m} value={m} sx={{ textTransform: 'none', px: 1.5 }}>{RANGE_LABEL[m]}</ToggleButton>
             ))}
           </ToggleButtonGroup>
+          <TextField size="small" placeholder="Search agency, customer, person, topic…" value={q}
+            onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 240, flexGrow: 1, maxWidth: 380 }}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
           <Box sx={{ flexGrow: 1 }} />
           <ResponsiveFilters
-            activeCount={countActive(fType, fKey, fStatus, fCustomer, fOwner)}
-            onClear={() => { setFType(new Set()); setFKey(new Set()); setFStatus(new Set()); setFCustomer(new Set()); setFOwner(new Set()); }}
+            activeCount={countActive(fType, fKey, fStatus, fCustomer, fOwner) + (q.trim() ? 1 : 0)}
+            onClear={() => { setFType(new Set()); setFKey(new Set()); setFStatus(new Set()); setFCustomer(new Set()); setFOwner(new Set()); setQ(''); }}
           >
             <MultiFilter label="Type" options={ALL_TYPE} selected={fType} onChange={setFType} />
             <MultiFilter label="Key Activity" options={keyOptions} selected={fKey} onChange={setFKey} />
-            <MultiFilter label="Status" options={ALL_STATUS} selected={fStatus} onChange={setFStatus} />
+            <MultiFilter label="Status" options={statusOptions} selected={fStatus} onChange={setFStatus} />
             <MultiFilter label="Customer" options={custOptions} selected={fCustomer} onChange={setFCustomer} />
             <MultiFilter label="Owner" options={ownerOptions} selected={fOwner} onChange={setFOwner} />
           </ResponsiveFilters>
@@ -303,7 +368,7 @@ export default function SalePlanView() {
                           onClick={empty ? () => setPickCell({ empId: s.id, empName: s.name, agencyId: ag.id, agencyName: ag.name, date: d }) : undefined}
                           sx={{ p: 0.5, borderRight: '1px solid', borderColor: 'divider', minWidth: 0,
                             ...(empty && { cursor: 'pointer', '&:hover': { bgcolor: 'action.hover', '& .addicon': { opacity: 1 } } }) }}>
-                          {acts.map((a) => <ActivityChip key={a.id} a={a} onClick={() => setDetailId(a.id)} />)}
+                          {acts.map((a) => <ActivityChip key={a.id} a={a} onClick={() => openActivity(a.id)} />)}
                           {empty && <AddIcon className="addicon" sx={{ fontSize: 14, color: 'text.disabled', opacity: 0, transition: 'opacity .15s', display: 'block', mx: 'auto' }} />}
                         </Box>;
                       })}
@@ -323,7 +388,7 @@ export default function SalePlanView() {
                 {days.map((d) => {
                   const acts = unallocated.filter((a) => a.date === d);
                   return <Box key={d} sx={{ p: 0.5, borderRight: '1px solid', borderColor: 'divider', minWidth: 0 }}>
-                    {acts.map((a) => <ActivityChip key={a.id} a={a} onClick={() => setDetailId(a.id)} />)}
+                    {acts.map((a) => <ActivityChip key={a.id} a={a} onClick={() => openActivity(a.id)} />)}
                   </Box>;
                 })}
               </Box>

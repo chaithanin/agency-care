@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Prisma } from '@prisma/client';
-import { AgencyService, performanceSearchSql } from '../../src/agency/agency.service';
+import { AgencyService, performanceSearchSql, performanceSellerSql } from '../../src/agency/agency.service';
 import {
   PERFORMANCE_SEARCH_MAX_WORDS, performanceSearchWords,
 } from '../../src/agency/agency-performance.rules';
@@ -58,16 +58,19 @@ describe('the SQL a search builds', () => {
     expect(performanceSearchSql(undefined).values).toEqual([]);
   });
 
-  it('tests every field the owner named, and the seller', () => {
+  it('tests every field the owner named', () => {
     const { sql } = performanceSearchSql('anna');
     for (const field of [
       'a.name ILIKE', 'a.code ILIKE', 'b.customer_name ILIKE', 'b.unit ILIKE', 'b.booking_no ILIKE',
       'b.deal_name ILIKE', 'COALESCE(p.name, b.project_name) ILIKE',
     ]) expect(sql).toContain(field);
-    // the Seller column: the agency's ACTIVE assignments, by employee name
-    expect(sql).toMatch(/FROM agency_assignments aa JOIN employees e ON e\.id = aa\.employee_id[\s\S]*aa\.agency_id = b\.agency_id AND aa\.is_active AND e\.name ILIKE/);
-    // the deal's own sale and closer, which are USER ids on bookings
-    expect(sql).toMatch(/FROM users u[\s\S]*u\.id IN \(b\.sale_id, b\.closer_id\) AND u\.name ILIKE/);
+  });
+
+  it('a seller is never matched as text: that mixed closers and other sellers agencies into the figures (2026-12-05)', () => {
+    const { sql } = performanceSearchSql('harry');
+    expect(sql).not.toContain('agency_assignments');
+    expect(sql).not.toContain('b.closer_id');
+    expect(sql).not.toContain('FROM users u');
   });
 
   it('every word must match: one AND group per word, OR across the fields inside it', () => {
@@ -131,6 +134,8 @@ function fakeDb() {
       return [];
     },
     dealStage: { findMany: async () => [{ key: 'transferred' }] },
+    // nobody on the staff list is called like the search, so it stays a text search
+    employee: { findMany: async () => [], findFirst: async () => null },
     agencyAssignment: {
       findMany: async () => [
         { agencyId: 'ag1', employee: { id: 'emp-anna', name: 'Anna' } },
@@ -204,6 +209,7 @@ describe('the drill-down takes the same search', () => {
       },
       dealStage: { findMany: async () => [] },
       user: { findMany: async () => [] },
+      employee: { findMany: async () => [], findFirst: async () => null },
     };
     const svc = new AgencyService(db as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
     await svc.performanceDeals('ag1', undefined, undefined, '1203');
@@ -219,7 +225,75 @@ describe('the drill-down takes the same search', () => {
     const ctl = readFileSync(join(__dirname, '..', '..', 'src', 'agency', 'agency.controller.ts'), 'utf8');
     // `?sold=` joined the report route on 2026-12-03 (agency-performance-not-sold.spec.ts)
     expect(ctl).toMatch(/performance\(\s*@Query\('years'\) years\?: string,\s*@Query\('project'\) project\?: string,\s*@Query\('q'\) q\?: string,/);
-    expect(ctl).toContain('this.service.performance(years, project, q, sold)');
-    expect(ctl).toContain('this.service.performanceDeals(agencyId || null, years, project, q)');
+    // `?sellerId=` joined both on 2026-12-05 (figures for one salesperson, below)
+    expect(ctl).toContain('this.service.performance(years, project, q, sold, sellerId)');
+    expect(ctl).toContain('this.service.performanceDeals(agencyId || null, years, project, q, sellerId)');
+  });
+});
+
+describe('figures for one salesperson count the deals they SOLD (owner, 2026-12-05)', () => {
+  const harry = { employeeId: 'emp-harry', userId: 'user-harry', name: 'Harry' };
+
+  it('no seller, no SQL', () => {
+    expect(performanceSellerSql(null).sql).toBe('');
+  });
+
+  it('the deal seller, a co-seller on the lead, or an import whose seller name never resolved', () => {
+    const { sql, values } = performanceSellerSql(harry);
+    expect(sql).toContain('b.sale_id =');
+    expect(sql).toMatch(/FROM customer_leads cl[\s\S]*cl\.id = b\.lead_id[\s\S]*ANY\(cl\.owner_ids\)/);
+    expect(sql).toMatch(/b\.sale_id IS NULL AND lower\(trim\(b\.imported_seller_name\)\)/);
+    expect(values).toEqual(expect.arrayContaining(['user-harry', 'emp-harry', 'Harry']));
+  });
+
+  it('being the closer is not selling', () => {
+    expect(performanceSellerSql(harry).sql).not.toContain('closer');
+  });
+
+  it('someone with no login matches nothing on the user-keyed column, not everything', () => {
+    const { values } = performanceSellerSql({ ...harry, userId: null });
+    expect(values).toContain('__no_login__');
+    expect(values).not.toContain(null);
+  });
+});
+
+describe('typing a salesperson\'s name narrows to them', () => {
+  const svc = (employees: Array<{ id: string; userId: string | null; name: string }>) => {
+    const prisma: any = {
+      employee: {
+        findMany: jest.fn(async () => employees),
+        findFirst: jest.fn(async ({ where }: any) => employees.find((e) => e.id === where.OR[0].id || e.userId === where.OR[1].userId) ?? null),
+      },
+    };
+    return new AgencyService(prisma as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never) as any;
+  };
+
+  it('"harry" is Harry, and the text search is emptied', async () => {
+    const r = await svc([{ id: 'e1', userId: 'u1', name: 'Harry' }, { id: 'e2', userId: 'u2', name: 'Harrison Lee' }]).performanceSeller(undefined, 'harry');
+    expect(r.seller).toEqual({ employeeId: 'e1', userId: 'u1', name: 'Harry' });
+    expect(r.rest).toBeUndefined();
+  });
+
+  it('a first name matches when only one person has it', async () => {
+    const r = await svc([{ id: 'e1', userId: 'u1', name: 'Harry Smith' }]).performanceSeller(undefined, 'Harry');
+    expect(r.seller?.employeeId).toBe('e1');
+  });
+
+  it('a name two people share stays a text search', async () => {
+    const r = await svc([{ id: 'e1', userId: 'u1', name: 'Harry Smith' }, { id: 'e2', userId: 'u2', name: 'Harry Jones' }]).performanceSeller(undefined, 'harry');
+    expect(r.seller).toBeNull();
+    expect(r.rest).toBe('harry');
+  });
+
+  it('a customer or agency word is not a seller', async () => {
+    const r = await svc([]).performanceSeller(undefined, 'Polar Property');
+    expect(r.seller).toBeNull();
+    expect(r.rest).toBe('Polar Property');
+  });
+
+  it('a picked seller wins and keeps the text search', async () => {
+    const r = await svc([{ id: 'e1', userId: 'u1', name: 'Harry' }]).performanceSeller('e1', 'polar');
+    expect(r.seller?.name).toBe('Harry');
+    expect(r.rest).toBe('polar');
   });
 });

@@ -99,7 +99,7 @@ export function quotationRow(
   const s = (v: unknown) => { const t = String(v ?? '').trim(); return t || null; };
   return {
     quotationNo: q.quotationNo,
-    createdAt: q.createdAt,
+    createdAt: issuedAt(q as never)?.toISOString() ?? q.createdAt,
     date: s(q.date),
     expireDate: s(q.expireDate),
     project: s(q.project) ?? '—',
@@ -116,11 +116,25 @@ export function quotationRow(
   };
 }
 
+/**
+ * When a quotation was issued. `createdAt` is the field Booking documents; `created_at` and the
+ * quotation's own `date` are read when it is missing, because a row with no readable time was
+ * dropped without a word and the panel then said "no quotation was issued" (2026-12-05).
+ */
+export function issuedAt(r: { createdAt?: unknown; created_at?: unknown; date?: unknown }): Date | null {
+  for (const v of [r.createdAt, r.created_at, r.date]) {
+    if (v == null || v === '') continue;
+    const t = new Date(String(v));
+    if (!Number.isNaN(t.getTime())) return t;
+  }
+  return null;
+}
+
 /** Rows newest first (the API's own order), kept to the half-open instant range [from, toExcl). */
 export function inRange<T extends { createdAt: string }>(rows: T[], from: Date, toExcl: Date): T[] {
   return rows.filter((r) => {
-    const t = new Date(r.createdAt);
-    return !Number.isNaN(t.getTime()) && t >= from && t < toExcl;
+    const t = issuedAt(r as never);
+    return !!t && t >= from && t < toExcl;
   });
 }
 

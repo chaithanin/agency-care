@@ -120,6 +120,8 @@ function fakeDb(opts: { uncounted?: string[] } = {}) {
       return [];
     },
     dealStage: { findMany: async () => [{ key: 'transferred' }] },
+    // nobody on the staff list is called like the search, so it stays a text search
+    employee: { findMany: async () => [], findFirst: async () => null },
     agencyAssignment: { findMany: async () => [] },
   };
   return { db, calls };
@@ -191,7 +193,7 @@ describe('the page', () => {
     expect(PAGE).toContain('Agency brought customers, not sold');
     expect(PAGE).toContain('onClick={() => setOnlyUnsold((v) => !v)}');
     expect(CTL).toContain("@Query('sold') sold?: string");
-    expect(CTL).toContain('this.service.performance(years, project, q, sold)');
+    expect(CTL).toContain('this.service.performance(years, project, q, sold, sellerId)');
   });
 
   it('a No. column, numbering agencies only, and the count beside the Grand Total', () => {

@@ -65,6 +65,10 @@ interface Performance {
   soldTotal?: { deals: number; units: number };
   /** `'none'` when the list is the agencies that brought customers and sold nothing (2026-12-03). */
   soldFilter?: 'none' | null;
+  /** The salesperson the figures count (picked, or a search that is one person's name), 2026-12-05. */
+  seller?: { employeeId: string; name: string } | null;
+  /** The text search as applied - empty when the typed words were a salesperson's name. */
+  q?: string | null;
   /** Under that filter: agencies left out because their only won deal has no date or a future one. */
   soldUncountedLeftOut?: number;
   /** Agencies listed, from the server - the "no agency recorded" row is not one. */
@@ -115,10 +119,18 @@ export default function AgencyPerformancePage() {
    * same reason as the search - the Grand Total row must be the total of the rows listed.
    */
   const [onlyUnsold, setOnlyUnsold] = useState(false);
+  /**
+   * One salesperson's figures, matched by id on the server (owner, 2026-12-05: "when we search by
+   * seller the report figure shows wrong data"). Counts the deals they SOLD - not the ones they
+   * closed for someone else, and not every deal of the agencies they look after.
+   */
+  const [seller, setSeller] = useState<{ id: string; name: string } | null>(null);
+  const [staff, setStaff] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => { api.get('/employees/options').then((r) => setStaff(r.data ?? [])).catch(() => {}); }, []);
   /** Only the newest request may write: an answer for "ann" landing after "anna" must not win. */
   const seq = useRef(0);
 
-  const load = useCallback((years: number[], proj: string | null, search: string, unsold = false) => {
+  const load = useCallback((years: number[], proj: string | null, search: string, unsold = false, sellerId = '') => {
     const mine = ++seq.current;
     setData(null);
     setError(null);
@@ -127,6 +139,7 @@ export default function AgencyPerformancePage() {
     if (proj) params.project = proj;
     if (search) params.q = search;
     if (unsold) params.sold = 'none';
+    if (sellerId) params.sellerId = sellerId;
     api.get<Performance>('/agencies/performance', { params })
       .then((r) => {
         if (mine !== seq.current) return;
@@ -134,7 +147,7 @@ export default function AgencyPerformancePage() {
         // The year chips are kept from an UNSEARCHED answer: a search narrows the years it
         // returns, and the chips would otherwise shrink and grow with every word typed.
         // (`availableYears` is computed before the sold filter, so that filter cannot shrink them.)
-        if (r.data.availableYears?.length && !search) setAllYears(r.data.availableYears);
+        if (r.data.availableYears?.length && !search && !sellerId) setAllYears(r.data.availableYears);
         // Kept across reloads like the years: a filtered response still lists every project, but
         // holding only the latest would blank the picker while it loads.
         if (r.data.projects?.length) setAllProjects(r.data.projects);
@@ -142,7 +155,9 @@ export default function AgencyPerformancePage() {
       .catch((e) => { if (mine === seq.current) setError(errMsg(e)); });
   }, []);
 
-  useEffect(() => { load(picked, project, q, onlyUnsold); }, [load, picked, project, q, onlyUnsold]);
+  useEffect(() => { load(picked, project, q, onlyUnsold, seller?.id ?? ''); }, [load, picked, project, q, onlyUnsold, seller]);
+  /** Who the figures are for, as the server applied it - a typed name counts as picking them. */
+  const sellerShown = data?.seller ?? null;
 
   /**
    * The running number of each row - 1, 2, 3 ... (requested 2026-12-03: "running number ... so we
@@ -225,14 +240,19 @@ export default function AgencyPerformancePage() {
               renderInput={(p) => <TextField {...p} placeholder="All projects" />} />
           </>
         )}
+        <Autocomplete size="small" sx={{ minWidth: 200 }} options={staff} value={seller}
+          onChange={(_, v) => setSeller(v)}
+          getOptionLabel={(o) => o.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+          renderInput={(p) => <TextField {...p} label="Seller" placeholder="All sellers" />} />
         <SearchField value={typed} onChange={setTyped} width={300}
           placeholder="Search agency, seller, customer or unit" />
-        {(project || q) && (
+        {(project || data?.q || sellerShown) && (
           <Typography variant="caption" color="text.secondary">
             {[
               project ? `Deals and units sold in ${project} only` : '',
-              q ? `Deals matching “${q}” only — the totals count these` : '',
-            ].filter(Boolean).join(' · ')}
+              sellerShown ? `Deals sold by ${sellerShown.name} (as the seller, not as closer)` : '',
+              data?.q ? `Deals matching “${data.q}” only` : '',
+            ].filter(Boolean).join(' · ')}{' — the totals count these'}
           </Typography>
         )}
       </Stack>
@@ -398,8 +418,17 @@ export default function AgencyPerformancePage() {
                     </MuiLink>
                   ) : a.name}
                 </TableCell>
-                <TableCell sx={{ color: a.sellers?.length ? 'text.primary' : 'text.disabled', whiteSpace: 'nowrap' }}>
-                  {a.sellers?.length ? a.sellers.join(', ') : a.agencyId ? 'Unassigned' : ''}
+                <TableCell sx={{ color: a.sellers?.length || sellerShown ? 'text.primary' : 'text.disabled', whiteSpace: 'nowrap' }}>
+                  {/* Under a seller filter the figures are that person's deals, so the column says so;
+                      the agency's own assigned seller follows, smaller, when it is someone else. */}
+                  {sellerShown ? (
+                    <>
+                      {sellerShown.name}
+                      {a.sellers?.length && !a.sellers.includes(sellerShown.name) ? (
+                        <Typography component="span" variant="caption" color="text.secondary"> · agency: {a.sellers.join(', ')}</Typography>
+                      ) : null}
+                    </>
+                  ) : a.sellers?.length ? a.sellers.join(', ') : a.agencyId ? 'Unassigned' : ''}
                 </TableCell>
                 {data.years.map((y) => (
                   <TableCell key={y} align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -430,7 +459,7 @@ export default function AgencyPerformancePage() {
         </>
       )}
       {opened && (
-        <PerformanceDealsDialog agency={opened} years={picked} project={project} q={q} onClose={() => setOpened(null)} />
+        <PerformanceDealsDialog agency={opened} years={picked} project={project} q={q} sellerId={seller?.id ?? ''} onClose={() => setOpened(null)} />
       )}
       {/* The agency profile's own Add task dialog and route (POST /tasks with the agencyId), not a
           second task system: the task shows on the agency's Tasks tab and timeline like any other.
@@ -450,8 +479,8 @@ export default function AgencyPerformancePage() {
  * us, and the data we have"). Same years and project as the row, from the server, so the list adds
  * up to the number clicked. Each deal opens on the Deals board, where it is edited.
  */
-function PerformanceDealsDialog({ agency, years, project, q, onClose }: {
-  agency: Agency; years: number[]; project: string | null; q: string; onClose: () => void;
+function PerformanceDealsDialog({ agency, years, project, q, sellerId, onClose }: {
+  agency: Agency; years: number[]; project: string | null; q: string; sellerId: string; onClose: () => void;
 }) {
   const [rows, setRows] = useState<PerfDeal[] | null>(null);
   const [sold, setSold] = useState<{ deals: number; units: number } | null>(null);
@@ -465,10 +494,11 @@ function PerformanceDealsDialog({ agency, years, project, q, onClose }: {
     if (project) params.project = project;
     // The row's search as well, or the list would not add up to the number that was clicked.
     if (q) params.q = q;
+    if (sellerId) params.sellerId = sellerId;
     api.get<{ deals: PerfDeal[]; sold: { deals: number; units: number }; capped: boolean }>('/agencies/performance/deals', { params })
       .then((r) => { setRows(r.data.deals ?? []); setSold(r.data.sold); setCapped(!!r.data.capped); })
       .catch((e) => setError(errMsg(e)));
-  }, [agency.agencyId, years, project, q]);
+  }, [agency.agencyId, years, project, q, sellerId]);
 
   const shown = (rows ?? []).filter((d) => !onlySold || d.won);
   return (

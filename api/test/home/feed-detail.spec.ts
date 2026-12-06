@@ -31,7 +31,7 @@ describe('home feed — every emitted kind can be opened', () => {
   })();
 
   it('the feed emits the prefixes we think it does', () => {
-    expect(emitted).toEqual(['ann', 'au', 'bk', 'ci', 'dep', 'ov', 'task', 'vr']);
+    expect(emitted).toEqual(['ann', 'au', 'bk', 'ci', 'cr', 'dep', 'ov', 'task', 'vr']);
   });
 
   it('every prefix the feed emits has a detail handler', () => {

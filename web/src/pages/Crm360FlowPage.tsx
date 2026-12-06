@@ -507,6 +507,11 @@ type HoldingRowT = {
   project: string; room: string; roomType: string; value: number; units: number;
   sale: string; closer: string; since: string | null; source: 'agency' | 'walkin' | 'online' | 'call';
   kind?: 'new' | 'existing'; link: string;
+  saleId?: string | null; closerId?: string | null;
+  /** the value is the rooms' list price - the deal has no price of its own (2026-12-05) */
+  valueIsListPrice?: boolean;
+  /** rooms already booked or sold in the unit master: the deal was never moved on */
+  roomsGone?: string[];
 };
 type HoldingFilter ={ side?: 'holding' | 'reservation'; source?: HoldingRowT['source']; kind?: 'new' | 'existing'; label: string } | null;
 
@@ -522,6 +527,7 @@ function HoldingTable({ rows, total, filter, onClear }: { rows: HoldingRowT[]; t
   const navigate = useNavigate();
   const t = useTheme();
   const [sel, setSel] = useState<HoldingRowT | null>(null);
+  const photos = useStaffPhotos();
   const shown = rows.filter((r) => !filter
     || ((!filter.side || (filter.side === 'holding' ? r.side !== 'reservation' : r.side === 'reservation'))
       && (!filter.source || r.source === filter.source)
@@ -556,7 +562,14 @@ function HoldingTable({ rows, total, filter, onClear }: { rows: HoldingRowT[]; t
               const cell = { fontSize: 11.5, px: 1.25, py: 1.1, borderBottom: '1px solid', borderColor: 'divider', bgcolor: bg, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', cursor: 'pointer' } as const;
               const open = () => setSel(r);
               return [
-                <Box key={`${r.id}-s`} sx={cell} onClick={open}>{r.status}</Box>,
+                <Box key={`${r.id}-s`} sx={cell} onClick={open}>
+                  {r.status}
+                  {!!r.roomsGone?.length && (
+                    <Tooltip title={`Room ${r.roomsGone.join(', ')} is already booked or sold - update this deal`}>
+                      <Box component="span" sx={{ ml: 0.75, px: 0.6, py: 0.1, borderRadius: 1, bgcolor: 'error.main', color: 'error.contrastText', fontSize: 10, fontWeight: 700 }}>Room gone</Box>
+                    </Tooltip>
+                  )}
+                </Box>,
                 <Box key={`${r.id}-a`} sx={cell} onClick={open} title={r.agency}>
                   {r.agencyId
                     ? <Box component="span" role="link" tabIndex={0} onClick={(e) => { e.stopPropagation(); navigate(`/agencies/${r.agencyId}`); }}
@@ -568,10 +581,17 @@ function HoldingTable({ rows, total, filter, onClear }: { rows: HoldingRowT[]; t
                 <Box key={`${r.id}-p`} sx={cell} onClick={open} title={r.project}>{r.project}</Box>,
                 <Box key={`${r.id}-r`} sx={cell} onClick={open}>{r.room}</Box>,
                 <Box key={`${r.id}-t`} sx={cell} onClick={open}>{r.roomType}</Box>,
-                <Box key={`${r.id}-sa`} sx={cell} onClick={open} title={r.sale}>{r.sale}</Box>,
-                <Box key={`${r.id}-cl`} sx={cell} onClick={open} title={r.closer}>{r.closer}</Box>,
+                <Box key={`${r.id}-sa`} sx={cell} onClick={open} title={r.sale}>
+                  {r.sale !== '—' ? <PersonChip name={r.sale} size={28} photoUrl={r.saleId ? photos.byUser[r.saleId] : undefined} /> : '—'}
+                </Box>,
+                <Box key={`${r.id}-cl`} sx={cell} onClick={open} title={r.closer}>
+                  {r.closer !== '—' ? <PersonChip name={r.closer} size={28} photoUrl={r.closerId ? photos.byUser[r.closerId] : undefined} /> : '—'}
+                </Box>,
                 <Box key={`${r.id}-d`} sx={cell} onClick={open}>{r.since ? formatDateTime(r.since) : '—'}</Box>,
-                <Box key={`${r.id}-v`} sx={{ ...cell, textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 600 }} onClick={open}>{formatMoneyShort(r.value)}</Box>,
+                <Box key={`${r.id}-v`} sx={{ ...cell, textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 600 }} onClick={open}
+                  title={r.valueIsListPrice ? 'List price of the room - the deal was saved without a price' : undefined}>
+                  {formatMoneyShort(r.value)}{r.valueIsListPrice ? '*' : ''}
+                </Box>,
               ];
             })}
           </Box>

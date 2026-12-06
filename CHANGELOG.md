@@ -5,6 +5,34 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Wrong data and filters that did nothing
+
+- **Home, Activity Feed**: a card from a customer record (a conversation, deal, quotation, sales
+  order…) said "Item not found" when opened. It now opens, with who wrote it, the record's fields and a
+  link to the right Customer 360 tab. The Zoho / Meta import bookkeeping (owner sync, lead source) is
+  no longer listed under "All".
+- **Activity Feed by person**: a **Person** picker shows one person's activity, filtered in every
+  source (tasks, visit reports, bookings, office visits, check-ins, audit, announcements, records).
+- **Agency Performance by seller**: the figures were wrong because a seller's name was searched as
+  text across the seller, the closer and the agency's assigned seller. A **Seller** picker (or typing
+  exactly one person's name) now counts the deals that person sold: the booking's seller, the lead's
+  owner, or the imported seller name. The caption says which; the deal list follows the same rule.
+- **Office Visits**: Date, Customer, Sales and Type looked blank (vertically centred beside long
+  reports). Cells are top-aligned, the text columns have real widths, reports clamp at six lines, and
+  the sellers' faces are bigger.
+- **Sale Plan**: Key Activity could not find customer, office visit, visit us or bring customer.
+  Every activity now carries all its keys, office visits are included, the Status list is the
+  statuses really present, the filters have **Select all / Unselect all**, and a **search box** finds
+  any agency, customer, person, topic or note (rows without a match are hidden, matches expanded).
+  An office visit opens on the Office Visits page.
+- **Holding / Reservation**: project, room, type and value came from text fields the deal editor does
+  not write; they now fall back to the picked units (value marked * when it is the list price). "On
+  hold since" is the move into the bucket from the stage history. A room already sold or booked is
+  flagged **Room gone**. Sales and closer show with their photos. A lead update no longer pulls a won or
+  lost deal back into the bucket.
+- **Booking quotations**: a quotation without the documented `createdAt` field was dropped from the
+  day; its time is read from `created_at` or the quotation date as well.
+
 ## Unreleased — My Day and Tasks on one page; every figure opens its data
 
 - **My Day & Tasks** (`/tasks`): one page with **Today**, **Tasks** and **Follow-ups** tabs. Today is

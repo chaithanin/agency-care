@@ -9,7 +9,57 @@
  */
 
 /** Every prefix `feed()` puts in a post id. A new feed kind must be added here AND given a loader. */
-export const FEED_DETAIL_PREFIXES = ['au', 'task', 'ann', 'ov', 'ci', 'vr', 'bk', 'dep'] as const;
+export const FEED_DETAIL_PREFIXES = ['au', 'task', 'ann', 'ov', 'ci', 'vr', 'bk', 'dep', 'cr'] as const;
+
+/**
+ * The customer-record kinds that are something a person did, and so belong in the activity feed.
+ * Everything else in `customer_records` is data the record holds (contact, address, file) or an
+ * import's bookkeeping (zoho_owner, zoho_interest, zoho_link, attribution, meta_lead, whatsapp),
+ * which showed as "System" cards that nobody did and that could not be opened (owner, 2026-12-05).
+ */
+export const FEED_RECORD_KINDS = ['conversation', 'deal', 'task', 'case', 'expense', 'quotation', 'sales_order', 'contract', 'activity'] as const;
+
+const RECORD_LABEL: Record<string, string> = {
+  conversation: 'General Note', deal: 'Deal', task: 'Task', case: 'Case', expense: 'Expense',
+  quotation: 'Quotation', sales_order: 'Sales Order', contract: 'Contract', activity: 'Activity',
+  zoho_owner: 'Zoho owner', zoho_interest: 'Zoho interest', zoho_link: 'Zoho link', attribution: 'Lead source',
+};
+
+/** What a customer record is called on screen. */
+export function customerRecordLabel(kind: string): string {
+  return RECORD_LABEL[kind] ?? capitaliseWords(kind.replace(/_/g, ' '));
+}
+
+/** The Customer 360 tab that lists a record of this kind (`?tab=` takes the tab's label). */
+export function customerRecordTab(kind: string): string {
+  const tab: Record<string, string> = {
+    conversation: 'General Note', deal: 'Deal', task: 'Task', quotation: 'Quotation',
+    sales_order: 'Sales Order', contract: 'Contract', activity: 'Activity',
+    zoho_owner: 'Zoho', zoho_interest: 'Zoho', zoho_link: 'Zoho', attribution: 'Zoho', whatsapp: 'WhatsApp',
+  };
+  return tab[kind] ?? 'Home';
+}
+
+/**
+ * The readable fields of a record's `data`, for the detail dialog: plain text and numbers only,
+ * with their keys turned into words. Ids, nested objects and empty values are left out.
+ */
+export function customerRecordFacts(data: Record<string, unknown> | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(data ?? {})) {
+    if (v == null || v === '' || typeof v === 'object') continue;
+    if (/(^id$|Id$|_id$|Ids$)/.test(k)) continue;
+    const text = typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v);
+    if (text.length > 600) continue;
+    out[capitaliseWords(k.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase())] = text;
+    if (Object.keys(out).length >= 12) break;
+  }
+  return out;
+}
+
+function capitaliseWords(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
 
 /** At most this many photos travel with one feed row — the feed is a summary, not an album. */
 export const FEED_PHOTO_LIMIT = 6;

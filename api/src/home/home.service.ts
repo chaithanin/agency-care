@@ -5,7 +5,9 @@ import { RequestUser } from '../common/current-user.decorator';
 import { businessDay, businessDayStart, businessInstants, dayRangeFilter, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rules';
 import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
-import { checkinGpsLabel, officeVisitPurposeLabel, photoUrls } from './feed.rules';
+import {
+  FEED_RECORD_KINDS, checkinGpsLabel, customerRecordFacts, customerRecordLabel, customerRecordTab, officeVisitPurposeLabel, photoUrls,
+} from './feed.rules';
 import { labelFromKey, prettyValue } from './pretty-value';
 import { bangkokDay, capitalise, feedKindOf, foldFeed, matrixFeedEntry, planChange, reportHeadline, shortDay } from './feed-describe.rules';
 import { SELLING_POSITIONS } from '../common/positions';
@@ -57,11 +59,17 @@ export class HomeService {
   }
 
   /** Unified activity feed — aggregates recent events from customer records + tasks + visit reports. */
-  async feed(userId: string, params: { type?: string; scope?: string; limit?: string; from?: string; to?: string }) {
+  async feed(userId: string, params: { type?: string; scope?: string; limit?: string; from?: string; to?: string; person?: string }) {
     const emp = await this.resolveEmployee(userId);
     const limit = Math.min(500, Number(params.limit ?? 40));
     const type = params.type && params.type !== 'all' ? params.type : undefined;
     const posts: any[] = [];
+    // One person's activity (owner, 2026-12-05: "search on the user name ... the data needs to
+    // show"). Filtered inside each source's query, not afterwards: every source has its own `take`
+    // cap, and a post-filter would leave a quiet person with an empty feed.
+    const who = await this.feedPerson(params.person);
+    const byUser = (col: string) => (who ? { [col]: who.userId } : {});
+    const byEmp = (col: string) => (who ? { [col]: who.employeeId } : {});
     // ช่วงวันที่ — กรองตอนท้ายด้วย occurredAt เพราะแต่ละแหล่งใช้ชื่อคอลัมน์เวลาต่างกัน
     // A malformed date used to give NaN here, and every `ts > NaN` is false, so the feed came back
     // EMPTY — "no activity" rather than "that date could not be read". `dayRangeFilter` says so.
@@ -71,18 +79,29 @@ export class HomeService {
     const toTsExcl = askedRange?.lt?.getTime() ?? null;
 
     // customer sub-records (conversation/deal/task/case/expense/quotation/...)
-    if (!type || ['conversation', 'deal', 'task', 'case', 'expense', 'quotation', 'sales_order', 'contract', 'activity'].includes(type)) {
+    if (!type || (FEED_RECORD_KINDS as readonly string[]).includes(type)) {
+      // "All" used to read every record kind, so the Zoho / Meta import's own bookkeeping
+      // (zoho_owner, zoho_interest, attribution, zoho_link, contact, address...) showed as
+      // "System" activity that nobody did and that could not be opened (owner, 2026-12-05).
       const recs = await this.prisma.customerRecord.findMany({
-        where: { ...(type ? { kind: type } : {}) },
+        where: { kind: type ?? { in: [...FEED_RECORD_KINDS] }, ...byUser('createdById') },
         orderBy: { createdAt: 'desc' }, take: 200,
       });
       const leadIds = [...new Set(recs.map((r) => r.customerLeadId))];
       const leads = await this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true } });
       const leadMap = new Map(leads.map((l) => [l.id, l.name]));
+      const writerIds = [...new Set(recs.map((r) => r.createdById).filter((x): x is string => !!x))];
+      const writers = writerIds.length
+        ? await this.prisma.user.findMany({ where: { id: { in: writerIds } }, select: { id: true, name: true, photoUrl: true } })
+        : [];
+      const writerMap = new Map(writers.map((u) => [u.id, u]));
       for (const r of recs) {
         const d: any = r.data ?? {};
+        const writer = r.createdById ? writerMap.get(r.createdById) : undefined;
         posts.push({
-          id: r.id, type: r.kind,
+          id: `cr-${r.id}`, type: r.kind,
+          actor: writer?.name,
+          actorPhoto: writer?.photoUrl ?? null,
           occurredAt: r.createdAt,
           title: d.subject || d.dealName || d.conversationType || d.contractName || d.eventName || r.kind,
           customerName: leadMap.get(r.customerLeadId) ?? '',
@@ -95,7 +114,8 @@ export class HomeService {
     // tasks (assigned / completed)
     if (!type || ['task', 'activity'].includes(type)) {
       const tasks = await this.prisma.task.findMany({
-        where: {}, orderBy: { updatedAt: 'desc' }, take: 100,
+        where: who ? { OR: [{ assignedToId: who.employeeId }, { assigneeIds: { has: who.employeeId } }, { createdById: who.userId }] } : {},
+        orderBy: { updatedAt: 'desc' }, take: 100,
         include: {
           agency: { select: { name: true } },
           // Employee ไม่มีรูป ต้องดึงผ่าน user ที่ผูกไว้
@@ -119,7 +139,7 @@ export class HomeService {
     // visit reports (activity)
     if (!type || ['activity', 'call', 'text'].includes(type)) {
       const reports = await this.prisma.visitReport.findMany({
-        where: { summary: { not: null } }, orderBy: { createdAt: 'desc' }, take: 60,
+        where: { summary: { not: null }, ...(who ? { visitPlan: { employeeId: who.employeeId } } : {}) }, orderBy: { createdAt: 'desc' }, take: 60,
         include: {
           visitPlan: {
             include: {
@@ -151,7 +171,7 @@ export class HomeService {
     if (!type || ['booking'].includes(type)) {
       const bookings = await this.prisma.booking.findMany({
         // ดีลที่ลบแล้ว + ข้อมูล legacy ที่ import เข้ามา ต้องไม่ขึ้น feed (ให้ตรงกับ /deals)
-        where: { deletedAt: null, dataScope: { not: 'legacy' } },
+        where: { deletedAt: null, dataScope: { not: 'legacy' }, ...byUser('saleId') },
         orderBy: { createdAt: 'desc' }, take: 50,
       });
       const agIds = [...new Set(bookings.map((b) => b.agencyId).filter(Boolean) as string[])];
@@ -177,7 +197,8 @@ export class HomeService {
     }
 
     // deposits (เงินจอง) — เชื่อมข้อมูลจาก /deposits มาแสดงใน feed
-    if (!type || ['deposit'].includes(type)) {
+    // a deposit names no person, so it has no place in one person's feed
+    if (!who && (!type || ['deposit'].includes(type))) {
       const deposits = await this.prisma.agencyDeposit.findMany({
         orderBy: { createdAt: 'desc' }, take: 50,
         include: { lead: { select: { agencyName: true } } },
@@ -195,7 +216,10 @@ export class HomeService {
 
     // office visits (ลูกค้าเข้าออฟฟิศ — Walk-in/นัดหมาย/ชำระเงิน/เอกสาร/ติดตามงาน)
     if (!type || ['office_visit', 'visit'].includes(type)) {
-      const ovs = await this.prisma.officeVisit.findMany({ where: { deletedAt: null }, orderBy: { visitAt: 'desc' }, take: 50 }).catch(() => [] as any[]);
+      const ovs = await this.prisma.officeVisit.findMany({
+        where: { deletedAt: null, ...(who ? { OR: [{ saleId: who.userId }, { saleIds: { has: who.userId } }, { createdById: who.userId }] } : {}) },
+        orderBy: { visitAt: 'desc' }, take: 50,
+      }).catch(() => [] as any[]);
       const agIds = [...new Set(ovs.map((o) => o.agencyId).filter(Boolean) as string[])];
       const saleIds = [...new Set(ovs.map((o) => o.saleId).filter(Boolean) as string[])];
       const [ags, sales] = await Promise.all([
@@ -229,7 +253,7 @@ export class HomeService {
         // agency_matrix: ticks made in the Agency Matrix (owner, 2026-12-01) - see matrixFeedEntry
         : { entity: { in: ['agency', 'appointment', 'booking', 'office_visit', 'customer_lead', 'visit_plan', 'plans', 'agency_location', 'agency_matrix'] } };
       const audits = await this.prisma.auditLog.findMany({
-        where: entWhere as any,
+        where: { ...(entWhere as any), ...byUser('userId') },
         orderBy: { createdAt: 'desc' }, take: 150,
         include: { user: { select: { name: true, photoUrl: true } } },
       }).catch(() => [] as any[]);
@@ -338,6 +362,7 @@ export class HomeService {
     // Site-visit check-ins (เข้าเยี่ยม agency หน้างาน) — sale ที่เช็คอินจริง
     if (!type || ['visit', 'activity'].includes(type)) {
       const checkins = await this.prisma.visitCheckin.findMany({
+        where: byEmp('employeeId'),
         orderBy: { checkinAt: 'desc' }, take: 60,
         include: {
           employee: { select: { name: true, user: { select: { photoUrl: true } } } },
@@ -365,7 +390,7 @@ export class HomeService {
     // Announcements / company news — ประกาศที่เผยแพร่แล้วและส่งถึง user คนนี้
     if (!type || ['announcement', 'news'].includes(type)) {
       const anns = await this.prisma.announcement.findMany({
-        where: { status: 'published' },
+        where: { status: 'published', ...byUser('authorId') },
         orderBy: [{ isPinned: 'desc' }, { publishedAt: 'desc' }], take: 40,
       }).catch(() => [] as any[]);
       const ctx = await this.announcementCtx(userId);
@@ -784,6 +809,22 @@ export class HomeService {
   }
 
   /**
+   * The person the feed is narrowed to, as both ids: sources keep a person as a User id (bookings,
+   * office visits, audit, announcements, customer records) or an Employee id (tasks, visit plans,
+   * check-ins). `person` is the Employee id the staff picker sends; a User id is accepted too.
+   * Someone with no login still has Employee-keyed work, so a missing userId matches nothing on
+   * the User-keyed sources rather than everything.
+   */
+  private async feedPerson(person?: string): Promise<{ employeeId: string; userId: string } | null> {
+    if (!person || person === 'all') return null;
+    const e = await this.prisma.employee.findFirst({
+      where: { OR: [{ id: person }, { userId: person }] }, select: { id: true, userId: true },
+    });
+    if (!e) throw new BadRequestException('That person is not on the staff list');
+    return { employeeId: e.id, userId: e.userId ?? '__no_login__' };
+  }
+
+  /**
    * คลิกรายการใน feed แล้วดูรายละเอียด
    * จุดสำคัญคือ audit log — feed บอกแค่ "Changed: outcome" แต่ของจริงมี before/after อยู่
    */
@@ -878,6 +919,30 @@ export class HomeService {
 
     // รายการที่ไม่ใช่ audit — ชี้ไปยังตัวงานจริง
     const loaders: Record<string, () => Promise<any>> = {
+      cr: async () => {
+        const r = await this.prisma.customerRecord.findUnique({ where: { id } });
+        if (!r) return null;
+        const [lead, writer] = await Promise.all([
+          this.prisma.customerLead.findUnique({ where: { id: r.customerLeadId }, select: { name: true } }),
+          r.createdById ? this.prisma.user.findUnique({ where: { id: r.createdById }, select: { name: true, photoUrl: true } }) : null,
+        ]);
+        const d: any = r.data ?? {};
+        return {
+          kind: r.kind,
+          title: d.subject || d.dealName || d.conversationType || d.contractName || d.eventName || customerRecordLabel(r.kind),
+          actor: writer?.name ?? 'System',
+          actorPhoto: writer?.photoUrl ?? null,
+          occurredAt: r.createdAt,
+          link: `/customers/${r.customerLeadId}?tab=${encodeURIComponent(customerRecordTab(r.kind))}`,
+          context: {
+            Customer: lead?.name ?? '—',
+            Type: customerRecordLabel(r.kind),
+            ...(r.status ? { Status: r.status } : {}),
+            ...(r.dueDate ? { Due: r.dueDate.toISOString().slice(0, 10) } : {}),
+            ...customerRecordFacts(d),
+          },
+        };
+      },
       task: async () => {
         const t = await this.prisma.task.findUnique({
           where: { id },
@@ -1183,6 +1248,11 @@ export class HomeService {
       case 'ann': {
         const n = await q(() => this.prisma.announcement.findUnique({ where: { id }, select: { authorId: true } }));
         return n?.authorId ?? null;
+      }
+      case 'cr': {
+        // CustomerRecord.createdById is a USER id (the customer tabs write req.user.id)
+        const r = await q(() => this.prisma.customerRecord.findUnique({ where: { id }, select: { createdById: true } }));
+        return r?.createdById ?? null;
       }
       default:
         return null; // `dep` and anything new: no person on the record
