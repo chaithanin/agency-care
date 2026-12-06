@@ -30,7 +30,7 @@ export interface HubCustomer {
 }
 export interface HubTask {
   id: string; title: string; status: string; priority: string; description?: string | null;
-  customerName?: string | null; dueDateRaw?: string | null;
+  customerName?: string | null; dueDateRaw?: string | null; dueTime?: string | null;
   assignees?: HubPerson[]; assignedBy?: string | null; createdById?: string | null;
   followUps?: number; commentCount?: number; lastReminderAt?: string | null;
   waitingFor?: { userId: string; name: string | null; since: string }[];
@@ -141,7 +141,7 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [form, setForm] = useState({ title: '', description: '', dueDate: '', priority: 'medium', customerName: '' });
+  const [form, setForm] = useState({ title: '', description: '', dueDate: '', dueTime: '', priority: 'medium', customerName: '' });
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState('');
   const next = t.nextStatuses ?? [];
@@ -149,7 +149,7 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
   const edit = () => {
     setErr('');
     setForm({
-      title: t.title ?? '', description: t.description ?? '', dueDate: t.dueDateRaw ?? '',
+      title: t.title ?? '', description: t.description ?? '', dueDate: t.dueDateRaw ?? '', dueTime: t.dueTime ?? '',
       priority: t.priority ?? 'medium', customerName: t.customerName ?? '',
     });
     setOpen(true);
@@ -160,6 +160,7 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
       await api.patch(`/tasks/${t.id}`, {
         title: form.title.trim(), description: form.description, priority: form.priority,
         customerName: form.customerName, ...(form.dueDate ? { dueDate: form.dueDate } : {}),
+        dueTime: form.dueTime || null,
       });
       toast.success('Task updated');
       setOpen(false); onChanged();
@@ -198,6 +199,8 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
             <Stack direction="row" spacing={2}>
               <TextField label="Due date" type="date" InputLabelProps={{ shrink: true }} value={form.dueDate}
                 onChange={(e) => setForm({ ...form, dueDate: e.target.value })} fullWidth />
+              <TextField label="Time" type="time" InputLabelProps={{ shrink: true }} value={form.dueTime}
+                onChange={(e) => setForm({ ...form, dueTime: e.target.value })} sx={{ minWidth: 130 }} />
               <TextField select label="Priority" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} fullWidth>
                 {[['urgent', 'Urgent'], ['high', 'High'], ['medium', 'Regular'], ['follow_up', 'Follow up'], ['low', 'Low']].map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
               </TextField>

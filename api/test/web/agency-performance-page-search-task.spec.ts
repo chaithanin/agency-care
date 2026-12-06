@@ -113,15 +113,18 @@ describe('assign a task to contact the agency', () => {
   it('the dialog pre-selects the assignee only when it can name them', () => {
     // an employee id, applied only if the picker lists that employee (a resigned seller is not)
     expect(dialog).toContain('defaultAssignedToId?: string;');
-    expect(dialog).toContain('if (defaultAssignedToId && list.some((e) => e.id === defaultAssignedToId)) setAssignedToId(defaultAssignedToId);');
+    // 2026-12-05: the preset becomes the first (responsible) person of the people on the task
+    expect(dialog).toContain('const pre = defaultAssignedToId ? list.find((e) => e.id === defaultAssignedToId) : undefined;');
+    expect(dialog).toContain('if (pre) setPeople([pre]);');
     // it posts the agency to the same route the profile's button uses
     expect(dialog).toMatch(/api\.post\(dealId \? `\/deals\/\$\{dealId\}\/tasks` : '\/tasks'/);
-    expect(dialog).toContain('{ customerLeadId, depositId, onboardingId, agencyId, customerName }');
+    expect(dialog).toContain('customerLeadId, depositId, onboardingId, customerName,');
+    expect(dialog).toContain('agencyId: agencyId ?? agency?.id ?? undefined,');
   });
 
   it('NEGATIVE - a caller that passes no default keeps its old behaviour', () => {
     // the reset is guarded: the profile's own dialog (no default) does not lose a pick on reopen
-    expect(dialog).toContain("if (defaultAssignedToId) setAssignedToId('');");
+    expect(dialog).toContain('if (defaultAssignedToId) setPeople([]);');
     expect(detail).not.toContain('defaultAssignedToId');
   });
 });

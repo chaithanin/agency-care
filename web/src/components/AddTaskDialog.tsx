@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
-  Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField,
+  Alert, Autocomplete, Avatar, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack,
+  TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 
 /**
  * Raise a follow-up task from the record you are looking at (FR10).
@@ -59,48 +61,90 @@ interface Props extends TaskOriginProps {
 }
 
 interface EmpOption { id: string; name: string; code: string }
+interface AgencyOption { id: string; code?: string; name?: string | null }
 
-const PRIORITIES = ['low', 'medium', 'high'];
+const PRIORITIES: [string, string][] = [['urgent', 'Urgent'], ['high', 'High'], ['medium', 'Regular'], ['low', 'Low']];
+const initials = (name?: string | null) =>
+  (name ?? '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || '?';
 
+/**
+ * Owner, 2026-12-05: "add option to add task under agency name ... also add option to assign few
+ * people in the same task and see their face", and "mark as recurring". So the dialog asks:
+ *   - what it is about: an agency (fixed when opened from one, picked otherwise), or nothing - a
+ *     general task
+ *   - who: several people, with their faces; the first is responsible, the others work with them.
+ *     Nobody chosen keeps the task for yourself, as before
+ *   - when, and whether it repeats (every day or every week, until a date) - one task per day it
+ *     falls on, each on the calendar of everybody on it
+ */
 export default function AddTaskDialog({
   open, onClose, onCreated, defaultTitle, defaultAssignedToId, originLabel,
   customerLeadId, depositId, onboardingId, dealId, agencyId, customerName,
 }: Props) {
+  const photos = useStaffPhotos();
   const [title, setTitle] = useState(defaultTitle ?? '');
-  const [assignedToId, setAssignedToId] = useState('');
+  const [details, setDetails] = useState('');
+  const [people, setPeople] = useState<EmpOption[]>([]);
   const [dueDate, setDueDate] = useState('');
+  const [dueTime, setDueTime] = useState('');
   const [priority, setPriority] = useState('medium');
+  const [repeat, setRepeat] = useState<'' | 'daily' | 'weekly'>('');
+  const [until, setUntil] = useState('');
+  const [agency, setAgency] = useState<AgencyOption | null>(null);
+  const [agencies, setAgencies] = useState<AgencyOption[] | null>(null);
   const [employees, setEmployees] = useState<EmpOption[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // the agency is asked for only when the task is not already attached to a record
+  const askAgency = !agencyId && !dealId && !customerLeadId && !depositId && !onboardingId;
 
   useEffect(() => {
     if (!open) return;
     setTitle(defaultTitle ?? '');
+    setDetails(''); setRepeat(''); setUntil(''); setAgency(null); setDueTime('');
     setError('');
-    if (defaultAssignedToId) setAssignedToId('');
+    // a caller with no preset keeps the people picked last time (the profile's own dialog)
+    if (defaultAssignedToId) setPeople([]);
     // the picker endpoint, open to any signed-in user - not the admin-only roster
     api.get<EmpOption[]>('/employees/options')
       .then((r) => {
         const list = r.data ?? [];
         setEmployees(list);
-        if (defaultAssignedToId && list.some((e) => e.id === defaultAssignedToId)) setAssignedToId(defaultAssignedToId);
+        const pre = defaultAssignedToId ? list.find((e) => e.id === defaultAssignedToId) : undefined;
+        if (pre) setPeople([pre]);
       })
       .catch((e) => setError(errMsg(e)));
   }, [open, defaultTitle, defaultAssignedToId]);
 
+  useEffect(() => {
+    if (open && askAgency && agencies === null) {
+      // scoped to the agencies this person may see, like every other agency picker
+      api.get<{ items: AgencyOption[] }>('/agencies/picker').then((r) => setAgencies(r.data?.items ?? [])).catch(() => setAgencies([]));
+    }
+  }, [open, askAgency, agencies]);
+
+  const repeatWhy = repeat && (!dueDate ? 'Choose the first day' : !until ? 'Choose until when it repeats' : until < dueDate ? 'The last day is before the first' : '');
+
   const submit = async () => {
-    if (!title.trim()) return;
+    if (!title.trim() || repeatWhy) return;
     setSaving(true); setError('');
     try {
+      const [lead, ...others] = people;
       // The deal route fills in the lead, the agency and the customer name from the deal itself,
       // so they are not sent twice and cannot disagree with it.
       await api.post(dealId ? `/deals/${dealId}/tasks` : '/tasks', {
         title: title.trim(),
         dueDate: dueDate || undefined,
         priority,
-        assignedToId: assignedToId || undefined,
-        ...(dealId ? {} : { customerLeadId, depositId, onboardingId, agencyId, customerName }),
+        assignedToId: lead?.id || undefined,
+        ...(dealId ? {} : {
+          description: details.trim() || undefined,
+          customerLeadId, depositId, onboardingId, customerName,
+          agencyId: agencyId ?? agency?.id ?? undefined,
+          ...(others.length ? { assigneeIds: people.map((p) => p.id) } : {}),
+          ...(repeat ? { isRecurring: true, recurringFreq: repeat, recurringUntil: until } : {}),
+          ...(dueTime ? { dueTime } : {}),
+        }),
       });
       onCreated?.();
       onClose();
@@ -118,22 +162,61 @@ export default function AddTaskDialog({
         <Stack spacing={2} sx={{ mt: 1 }}>
           {error && <Alert severity="error">{error}</Alert>}
           <TextField label="Task" value={title} onChange={(e) => setTitle(e.target.value)} fullWidth autoFocus />
-          <TextField select label="Assign to" value={assignedToId} onChange={(e) => setAssignedToId(e.target.value)} fullWidth
-            helperText="Leave empty to keep it yourself">
-            <MenuItem value="">Myself</MenuItem>
-            {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
-          </TextField>
-          <TextField type="date" label="Due date" value={dueDate} onChange={(e) => setDueDate(e.target.value)}
-            fullWidth InputLabelProps={{ shrink: true }}
-            helperText={dueDate ? ' ' : 'Without a due date this task appears in the task list only, not on a schedule or calendar'} />
-          <TextField select label="Priority" value={priority} onChange={(e) => setPriority(e.target.value)} fullWidth>
-            {PRIORITIES.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
-          </TextField>
+          <TextField label="Details" value={details} onChange={(e) => setDetails(e.target.value)} fullWidth multiline minRows={2}
+            disabled={!!dealId} helperText={dealId ? 'Write the details on the task after it is created' : ' '} />
+          {askAgency && (
+            <Autocomplete options={agencies ?? []} loading={agencies === null} value={agency} onChange={(_, v) => setAgency(v)}
+              getOptionLabel={(o) => `${o.name ?? o.code ?? ''}${o.code && o.name ? ` (${o.code})` : ''}`}
+              isOptionEqualToValue={(a, b) => a.id === b.id}
+              renderInput={(params) => <TextField {...params} label="Agency (optional)" helperText="Leave empty for a general task. With an agency, it shows on the Agency Matrix" />} />
+          )}
+          <Autocomplete multiple options={employees} value={people} onChange={(_, v) => setPeople(v)}
+            getOptionLabel={(o) => `${o.name} (${o.code})`} isOptionEqualToValue={(a, b) => a.id === b.id}
+            renderOption={(props, o) => (
+              <li {...props} key={o.id}>
+                <Avatar src={photos.byEmployee[o.id]} sx={{ width: 32, height: 32, mr: 1.25, fontSize: 13 }}>{initials(o.name)}</Avatar>
+                {o.name} <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.75 }}>{o.code}</Typography>
+              </li>
+            )}
+            renderTags={(list, getTagProps) => list.map((o, i) => (
+              <Chip {...getTagProps({ index: i })} key={o.id} label={i === 0 ? `${o.name} · responsible` : o.name}
+                color={i === 0 ? 'primary' : 'default'}
+                avatar={<Avatar src={photos.byEmployee[o.id]}>{initials(o.name)}</Avatar>} />
+            ))}
+            renderInput={(params) => (
+              <TextField {...params} label="Assign to"
+                helperText={people.length ? (people.length > 1 ? 'The first is responsible; everybody sees it in their calendar' : ' ') : 'Leave empty to keep it yourself. Add several people to share it'} />
+            )} />
+          <Stack direction="row" spacing={2}>
+            <TextField type="date" label={repeat ? 'First day' : 'Due date'} value={dueDate} onChange={(e) => setDueDate(e.target.value)}
+              fullWidth InputLabelProps={{ shrink: true }}
+              helperText={dueDate ? ' ' : 'Without a due date this task appears in the task list only, not on a schedule or calendar'} />
+            {!dealId && (
+              <TextField type="time" label="Time" value={dueTime} onChange={(e) => setDueTime(e.target.value)}
+                InputLabelProps={{ shrink: true }} sx={{ minWidth: 130 }} helperText={dueTime ? 'Rings everybody on it' : 'Optional'} />
+            )}
+            <TextField select label="Priority" value={priority} onChange={(e) => setPriority(e.target.value)} sx={{ minWidth: 150 }}>
+              {PRIORITIES.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
+            </TextField>
+          </Stack>
+          {!dealId && (
+            <Stack direction="row" spacing={2} alignItems="flex-start">
+              <ToggleButtonGroup size="small" exclusive value={repeat} onChange={(_, v) => setRepeat((v ?? '') as '' | 'daily' | 'weekly')}>
+                <ToggleButton value="">Once</ToggleButton>
+                <ToggleButton value="daily">Every day</ToggleButton>
+                <ToggleButton value="weekly">Every week</ToggleButton>
+              </ToggleButtonGroup>
+              {repeat && (
+                <TextField type="date" size="small" label="Until" value={until} onChange={(e) => setUntil(e.target.value)}
+                  InputLabelProps={{ shrink: true }} error={!!repeatWhy} helperText={repeatWhy || 'One task for each day'} />
+              )}
+            </Stack>
+          )}
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={submit} disabled={saving || !title.trim()}>
+        <Button variant="contained" onClick={submit} disabled={saving || !title.trim() || !!repeatWhy}>
           {saving ? 'Saving…' : 'Add task'}
         </Button>
       </DialogActions>

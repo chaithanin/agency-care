@@ -48,6 +48,11 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
   const [projectName, setProjectName] = useState('');
   const [unitNo, setUnitNo] = useState('');
   const [customerName, setCustomerName] = useState('');
+  // Repeats and a time (owner, 2026-12-05): one task per day it falls on; its people are rung at the time
+  const [repeat, setRepeat] = useState<'' | 'daily' | 'weekly' | 'days'>('');
+  const [repeatDays, setRepeatDays] = useState<number[]>([]);
+  const [repeatUntil, setRepeatUntil] = useState('');
+  const [dueTime, setDueTime] = useState('');
   // Guard closing mid-wizard once something has been picked or typed (not on the success screen).
   const guard = useUnsavedGuard(open && !okId && !saving && !!(category || people.length || due.kind || projectName || unitNo || customerName || description || files.length));
 
@@ -56,6 +61,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
     setStep(0); setErr(''); setOkId(null);
     setCategory(null); setTitle(''); setPeople([]); setDescription(''); setFiles([]); setDue({ kind: '', date: '' });
     setPriority('medium'); setProjectName(''); setUnitNo(''); setCustomerName('');
+    setRepeat(''); setRepeatDays([]); setRepeatUntil(''); setDueTime('');
     // Without categories or team the wizard can't move past steps 1–2, so say so instead of showing an empty step.
     api.get<Category[]>('/management/categories').then((r) => setCats(r.data)).catch((e) => setErr(errMsg(e)));
     api.get<Member[]>('/management/team').then((r) => setTeam(r.data)).catch((e) => setErr(errMsg(e)));
@@ -68,6 +74,12 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
     return '';
   };
   const finalDue = due.kind === 'custom' ? due.date : dateFor(due.kind);
+  // a repeat needs a first day (the due date), a last day after it, and for "Choose days" a day
+  const repeatWhy = !repeat ? ''
+    : !finalDue ? 'Choose the due date first: it is the first day'
+      : !repeatUntil ? 'Choose until when it repeats'
+        : repeatUntil < finalDue ? 'The last day is before the first'
+          : repeat === 'days' && !repeatDays.length ? 'Choose at least one day' : '';
 
   /**
    * "Only myself" (owner, 2026-11-30: "need to be able to add few people with this task or only
@@ -97,6 +109,8 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
         dueDate: finalDue || undefined,
         priority, projectName: projectName || undefined, unitNo: unitNo || undefined,
         customerName: customerName || undefined,
+        dueTime: dueTime || undefined,
+        repeat: repeat ? { freq: repeat, until: repeatUntil, ...(repeat === 'days' ? { days: repeatDays } : {}) } : undefined,
       });
       // Files go up once the task exists; a failed file is reported and the task still stands.
       if (files.length && data?.id) await uploadPending('task', data.id, files);
@@ -278,6 +292,40 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
               )}
             </Box>
             <Box>
+              <Typography sx={{ fontSize: BIG.body, fontWeight: 800, mb: 1.5 }}>Does it repeat? At what time?</Typography>
+              <Grid container spacing={1.5}>
+                {([['', 'Once'], ['daily', 'Every day'], ['weekly', 'Every week'], ['days', 'Choose days']] as const).map(([k, l]) => (
+                  <Grid item xs={6} sm={3} key={k || 'once'}>
+                    <Button fullWidth variant={repeat === k ? 'contained' : 'outlined'} onClick={() => setRepeat(k)}
+                      sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>{l}</Button>
+                  </Grid>
+                ))}
+              </Grid>
+              {repeat === 'days' && (
+                <Stack direction="row" spacing={1} sx={{ mt: 2 }} flexWrap="wrap" useFlexGap>
+                  {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => {
+                    const on = repeatDays.includes(i);
+                    return <Chip key={d} label={d} color={on ? 'primary' : 'default'} variant={on ? 'filled' : 'outlined'}
+                      onClick={() => setRepeatDays((cur) => (on ? cur.filter((x) => x !== i) : [...cur, i]))} sx={{ fontSize: 16, height: 40, px: 1 }} />;
+                  })}
+                </Stack>
+              )}
+              <Grid container spacing={2} sx={{ mt: 0.5 }}>
+                {repeat && (
+                  <Grid item xs={12} sm={6}>
+                    <TextField type="date" label="Repeat until" value={repeatUntil} onChange={(e) => setRepeatUntil(e.target.value)}
+                      fullWidth InputLabelProps={{ shrink: true }} sx={{ '& input': { fontSize: BIG.body, py: 1.8 } }}
+                      error={!!repeatWhy} helperText={repeatWhy || 'One task for each day it falls on, starting on the due date'} />
+                  </Grid>
+                )}
+                <Grid item xs={12} sm={6}>
+                  <TextField type="time" label="Time (optional)" value={dueTime} onChange={(e) => setDueTime(e.target.value)}
+                    fullWidth InputLabelProps={{ shrink: true }} sx={{ '& input': { fontSize: BIG.body, py: 1.8 } }}
+                    helperText="At this time everybody on the task is rung" />
+                </Grid>
+              </Grid>
+            </Box>
+            <Box>
               <Typography sx={{ fontSize: BIG.body, fontWeight: 800, mb: 1.5 }}>How important is it?</Typography>
               <Grid container spacing={1.5}>
                 {Object.entries(PRIORITY).map(([k, p]) => (
@@ -325,7 +373,8 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
                     ))}
                   </Stack>
                 ) : '—'],
-                ['Due', finalDue ? formatDate(finalDue, { day: 'numeric', month: 'long', year: 'numeric' }) : 'No due date'],
+                ['Due', `${finalDue ? formatDate(finalDue, { day: 'numeric', month: 'long', year: 'numeric' }) : 'No due date'}${dueTime ? ` at ${dueTime}` : ''}`],
+                ['Repeats', repeat ? `${repeat === 'daily' ? 'Every day' : repeat === 'weekly' ? 'Every week' : `Every ${repeatDays.slice().sort().map((d) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ')}`} until ${repeatUntil ? formatDate(repeatUntil, { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}` : 'No'],
                 ['Priority', PRIORITY[priority]?.label ?? '—'],
               ] as [string, ReactNode][]).map(([k, v]) => (
                 <Stack key={k} direction="row" spacing={2} sx={{ borderBottom: '1px solid', borderColor: 'divider', pb: 1.2 }}>
@@ -344,7 +393,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
         {step > 0 && <Button variant="outlined" onClick={() => setStep(step - 1)} sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>Go back and edit</Button>}
         {step < LAST && (
           <Button variant="contained" sx={bigBtn}
-            disabled={(step === 0 && !category) || (step === 1 && !title.trim()) || (step === 2 && !people.length)}
+            disabled={(step === 0 && !category) || (step === 1 && !title.trim()) || (step === 2 && !people.length) || (step === 3 && !!repeatWhy)}
             onClick={() => setStep(step + 1)}>Next</Button>
         )}
         {step === LAST && (

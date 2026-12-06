@@ -26,7 +26,8 @@ interface Detail {
   /** Everyone on the task, lead first (owner, 2026-11-30: several people on one task). */
   assignees?: { id: string; name: string | null; userId?: string | null }[];
   /** The task hub (owner, 2026-12-05): see components/task/TaskHubPanels.tsx. */
-  createdById?: string | null; dueDateRaw?: string | null;
+  createdById?: string | null; dueDateRaw?: string | null; dueTime?: string | null;
+  isRecurring?: boolean; recurringFreq?: string | null; recurringUntil?: string | null;
   followUps?: number; commentCount?: number; lastReminderAt?: string | null;
   waitingFor?: HubTask['waitingFor']; customer?: HubTask['customer'];
   canEdit?: boolean; nextStatuses?: string[];
@@ -60,6 +61,17 @@ const REJECT_REASONS = [
   'Please contact the customer again',
   'Please update the details in the notes',
 ];
+
+/** How a repeating task repeats, in words: 'daily', 'weekly' or 'days:1,3,5'. */
+function repeatText(freq?: string | null): string {
+  if (freq === 'daily') return 'Every day';
+  if (freq === 'weekly') return 'Every week';
+  if (freq?.startsWith('days:')) {
+    const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    return `Every ${freq.slice(5).split(',').map((d) => names[Number(d)]).filter(Boolean).join(', ')}`;
+  }
+  return 'Yes';
+}
 
 export default function TaskDetailPage() {
   const { id } = useParams();
@@ -186,7 +198,8 @@ export default function TaskDetailPage() {
               ? [['Together with', (t.assignees ?? []).slice(1).map((a) => a.name ?? '—').join(', ')]]
               : []),
             ['Assigned by', t.assignedBy ? `${t.assignedBy}${t.assignedByPosition ? ` (${t.assignedByPosition})` : ''}` : '—'],
-            ['Due', dueText(t.dueDate, t.overdueDays)],
+            ['Due', `${dueText(t.dueDate, t.overdueDays)}${t.dueTime ? ` at ${t.dueTime}` : ''}`],
+            ...(t.isRecurring ? [['Repeats', `${repeatText(t.recurringFreq)}${t.recurringUntil ? ` until ${formatDate(t.recurringUntil)}` : ''}`]] : []),
             ['Priority', PRIORITY[t.priority]?.label ?? 'Normal'],
             ['Project', t.projectName ?? '—'],
             ['Unit / Room', t.unitNo ?? '—'],

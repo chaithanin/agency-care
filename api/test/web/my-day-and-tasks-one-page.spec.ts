@@ -93,7 +93,8 @@ describe('links that meant the task list still reach it', () => {
 
   it('Home and Activity Plan open the Tasks tab', () => {
     const home = read('web', 'src', 'pages', 'HomePage.tsx');
-    expect(home).toContain("navigate('/tasks?status=overdue')");
+    // Home's overdue list lives in its own widget since the select-and-clear change (2026-12-05)
+    expect(read('web', 'src', 'components', 'home', 'OverdueTasksWidget.tsx')).toContain("navigate('/tasks?status=overdue')");
     expect(home.match(/label: 'Task', to: '\/tasks\?tab=tasks'/g)).toHaveLength(2);
     expect(read('web', 'src', 'pages', 'PlansPage.tsx')).toContain('to="/tasks?tab=tasks">All tasks');
   });

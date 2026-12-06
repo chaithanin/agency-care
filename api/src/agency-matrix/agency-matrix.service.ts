@@ -11,6 +11,7 @@ import { bangkokToday, requireDayUTC } from '../common/day-range';
 import { checkCallOrText } from '../common/call-or-text';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { WorkVisibilityService } from '../common/work-visibility';
+import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
 
 export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -259,6 +260,8 @@ export class AgencyMatrixService {
       // workflow (/visits/:id) when a Plan/Visit cell is clicked instead of creating a duplicate.
       // Filled in below for plan/visit cells; null for other activity types.
       visitPlanId: null as string | null,
+      // a task given under the agency (owner, 2026-12-05): the cell opens the task
+      taskId: null as string | null,
     }));
 
     // เชื่อมข้อมูล (อ่าน): แสดง VisitPlan (จาก Sale Plan/Calendar/scheduler) เป็นมาร์คใน matrix ด้วย
@@ -289,7 +292,7 @@ export class AgencyMatrixService {
         status: vp.status === 'done' ? 'done' : 'planned',
         note: vp.note, reason: null, purpose: null, customerName: null, tags: [],
         hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: vp.createdAt as Date | null,
-        visitPlanId: navigable ? vp.id : null,
+        visitPlanId: navigable ? vp.id : null, taskId: null,
       });
     }
     // #visit-agency-fix — a completed Visit Agency VisitPlan re-keys from 'plan' → 'visit' because
@@ -352,9 +355,36 @@ export class AgencyMatrixService {
           status: ['completed', 'done', 'checked_in'].includes(ap.status) ? 'done' : 'planned',
           note: `Appointment${ap.meetingRoom ? ' @' + ap.meetingRoom : ''}`, reason: null, purpose: null, customerName: ap.customerName ?? null, tags: [],
           hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: ap.createdAt as Date | null,
-          visitPlanId: null,
+          visitPlanId: null, taskId: null,
         });
       }
+    }
+
+    // Tasks given under an agency (owner, 2026-12-05: "when we assign task it needs to show in seller
+    // calendar schedule and agency matrix as well"), on the matrix of everybody on the task, on its
+    // due date. An agency the seller does not look after still gets its row, so the task is seen.
+    const tasks = await Promise.resolve()
+      .then(() => this.prisma.task.findMany({
+        where: { ...onTaskWhere(employeeId), agencyId: { not: null }, dueDate: { gte: from, lte: to }, status: { not: 'cancelled' } },
+        select: { id: true, agencyId: true, dueDate: true, tag: true, title: true, status: true, customerName: true, createdAt: true, agency: { select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, gradeRelationship: true, isFocus: true, officeType: true } } },
+      }))
+      .catch(() => [] as never[]);
+    const listed = new Set(agencies.map((a) => a!.id));
+    for (const tk of tasks) {
+      if (!tk.agencyId || !tk.dueDate) continue;
+      if (tk.agency && !listed.has(tk.agency.id)) { agencies.push(tk.agency as never); listed.add(tk.agency.id); }
+      const type = taskMatrixType(tk.tag, tk.status === 'done');
+      const dstr = ymd(tk.dueDate);
+      const key = `${tk.agencyId}|${dstr}|${type}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        id: `tk:${tk.id}`, agencyId: tk.agencyId, date: dstr, activityType: type,
+        status: tk.status === 'done' ? 'done' : 'planned',
+        note: `Task: ${tk.title}`, reason: null, purpose: null, customerName: tk.customerName ?? null, tags: [],
+        hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: tk.createdAt as Date | null,
+        visitPlanId: null, taskId: tk.id,
+      });
     }
 
     return {

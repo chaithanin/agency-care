@@ -64,7 +64,7 @@ const STATUS_WORDS: Record<string, string> = {
   done: 'Done', cancelled: 'Cancelled', overdue: 'Overdue',
 };
 const FIELD_WORDS: Record<string, string> = {
-  status: 'Status', dueDate: 'Due date', title: 'Title', description: 'Description', priority: 'Priority',
+  status: 'Status', dueDate: 'Due date', dueTime: 'Time', title: 'Title', description: 'Description', priority: 'Priority',
   customerName: 'Customer', tag: 'Type', reason: 'Reason', assignedToId: 'Responsible person',
   assigneeIds: 'People on the task',
 };

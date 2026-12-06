@@ -20,6 +20,7 @@ import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
 import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
 import { CatchCron } from '../common/catch-cron';
+import { bangkokTime } from './task-repeat.rules';
 import { bangkokToday } from '../common/day-range';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 import { LinkedTaskService } from '../task-link/linked-task.service';
@@ -170,6 +171,7 @@ export class TaskService {
       ...owned,
       isRecurring: dto.isRecurring ?? false,
       recurringFreq: dto.recurringFreq,
+      dueTime: dto.dueTime || null,
       recurringUntil: dto.recurringUntil ? new Date(dto.recurringUntil) : undefined,
     };
 
@@ -199,6 +201,20 @@ export class TaskService {
       else cur.setDate(cur.getDate() + 7);
     }
     await this.prisma.task.createMany({ data: dates.map((d) => ({ ...baseData, dueDate: d })) });
+    // The people on a repeating task are told once, about the first one (owner, 2026-12-05) -
+    // before, a recurring task arrived in nobody's notifications at all.
+    const first = dates[0]
+      ? await this.prisma.task.findFirst({
+        where: { title: baseData.title, assignedToId, dueDate: dates[0], isRecurring: true },
+        orderBy: { createdAt: 'desc' }, select: { id: true, title: true, description: true, dueDate: true, createdAt: true },
+      }).catch(() => null)
+      : null;
+    if (first) {
+      await this.notifyAssignment(
+        { ...first, title: `${first.title} (every ${dto.recurringFreq === 'daily' ? 'day' : 'week'} until ${dto.recurringUntil}, ${dates.length} times)` },
+        assigneeIds, callerEmp.id,
+      );
+    }
     await this.audit.log(user.id, 'create', 'task', undefined, {
       after: {
         title: baseData.title,
@@ -366,6 +382,9 @@ export class TaskService {
     if (dto.tag !== undefined) data.tag = dto.tag;
     if (dto.reason !== undefined && !viaRecord) data.reason = dto.reason.trim();
     if (dto.customerName !== undefined) data.customerName = dto.customerName;
+    if (dto.dueTime !== undefined) data.dueTime = dto.dueTime || null;
+    // a new time or a new day is a new moment to be rung at
+    if ((dto.dueTime !== undefined && (dto.dueTime || null) !== (task.dueTime ?? null)) || data.dueDate) data.timeRemindedAt = null;
     const updated = await this.prisma.task.update({ where: { id }, data });
     // A task opened for a help request moves its request (help-request/help-task-link.rules.ts).
     if (nextStatus) {
@@ -398,6 +417,7 @@ export class TaskService {
         title: dto.title, description: dto.description, priority: dto.priority, tag: dto.tag,
         reason: dto.reason, customerName: dto.customerName,
         dueDate: dto.dueDate !== undefined ? day(dto.dueDate) : undefined,
+        dueTime: dto.dueTime !== undefined ? (dto.dueTime || null) : undefined,
         status: nextStatus,
         assignedToId: mayReassign ? dto.assignedToId : undefined,
         assigneeIds: mayReassign && dto.assigneeIds !== undefined ? updated.assigneeIds : undefined,
@@ -693,6 +713,43 @@ export class TaskService {
    * day one is the digest's job, and sending both would be the volume the pace was designed to
    * avoid. Its own switch, so this half can be turned off without losing the daily list.
    */
+  /**
+   * The time set on a task has come (owner, 2026-12-05): everybody on it is rung, once. Every five
+   * minutes in the working day; a task is rung when its day is today, its time has passed, it is
+   * still open and it was not rung already - so a run that was missed is made up by the next one
+   * rather than lost.
+   */
+  @Cron('*/5 7-21 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
+  async taskTimeCron() {
+    if (!(await this.gate.isOn('task_time_reminder'))) return;
+    await this.ringTasksAtTheirTime();
+  }
+
+  /** Split out so it can be run by hand or from a test. Returns how many tasks were rung. */
+  async ringTasksAtTheirTime(now: Date = new Date()): Promise<number> {
+    const today = new Date(`${bangkokToday(now)}T00:00:00.000Z`);
+    const due = await this.prisma.task.findMany({
+      where: {
+        dueDate: today, dueTime: { not: null, lte: bangkokTime(now) }, timeRemindedAt: null,
+        status: { notIn: ['done', 'cancelled'] },
+      },
+      select: { id: true, title: true, dueTime: true, assignedToId: true, assigneeIds: true },
+      take: 200,
+    });
+    for (const t of due) {
+      // claimed first, so two runs never ring the same task twice
+      const claimed = await this.prisma.task.updateMany({ where: { id: t.id, timeRemindedAt: null }, data: { timeRemindedAt: now } });
+      if (!claimed.count) continue;
+      const ids = [...new Set([t.assignedToId, ...(t.assigneeIds ?? [])].filter(Boolean))];
+      const emps = await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { userId: true } }).catch(() => []);
+      for (const userId of new Set(emps.map((e) => e.userId).filter(Boolean) as string[])) {
+        await this.notif.createInAppFor('task_time_reminder', userId, `⏰ It is ${t.dueTime} — ${t.title}`, 'The time set on this task has come.', 'task_remind', taskLink(t.id)).catch(() => {});
+      }
+    }
+    return due.length;
+  }
+
   @Cron('0 9,11,13,15,17 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async overdueEscalationCron() {

@@ -24,7 +24,8 @@ describe('a task can be raised from every tab', () => {
   });
 
   it('the task dialog sends the agency (POST /tasks already accepted it)', () => {
-    expect(web('components', 'AddTaskDialog.tsx')).toMatch(/\{ customerLeadId, depositId, onboardingId, agencyId, customerName \}/);
+    // 2026-12-05: the agency the caller gives, else the one picked in the dialog
+    expect(web('components', 'AddTaskDialog.tsx')).toContain('agencyId: agencyId ?? agency?.id ?? undefined,');
   });
 });
 

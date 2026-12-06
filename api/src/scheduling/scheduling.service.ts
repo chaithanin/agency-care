@@ -1,3 +1,4 @@
+import { onAnyTaskWhere, onTaskWhere, peopleOnTask } from '../task/task-people.rules';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { SELLING_POSITIONS } from '../common/positions';
@@ -756,7 +757,8 @@ export class SchedulingService {
         orderBy: { planDate: 'asc' },
       }),
       this.prisma.task.findMany({
-        where: { dueDate: { gte, lt }, ...(employeeId ? { assignedToId: employeeId } : {}) },
+        // everybody on the task, not only its lead (task-people.rules.ts)
+        where: { dueDate: { gte, lt }, ...(employeeId ? onTaskWhere(employeeId) : {}) },
         include: { agency: { select: { name: true } }, assignedTo: { select: { name: true } } },
         orderBy: { dueDate: 'asc' },
       }),
@@ -810,7 +812,7 @@ export class SchedulingService {
         orderBy: { planDate: 'asc' },
       }),
       this.prisma.task.findMany({
-        where: { dueDate: { gte, lt }, assignedToId: { in: empIds } },
+        where: { dueDate: { gte, lt }, ...onAnyTaskWhere(empIds) },
         include: { agency: { select: { name: true } } },
       }),
       this.prisma.appointment.findMany({
@@ -867,14 +869,18 @@ export class SchedulingService {
         searchText: [p.note, p.requestDetails, p.callNote].filter(Boolean).join(' '),
       });
     }
+    const staffSet = new Set(empIds);
     for (const tk of tasks) {
       if (!tk.dueDate) continue;
       const keys = taskKeys(tk);
-      activities.push({
-        id: `tk-${tk.id}`, employeeId: tk.assignedToId, agencyId: tk.agencyId ?? null, date: iso(tk.dueDate), type: 'task',
-        title: tk.title, keyActivity: keys[0], keys, customerName: tk.agency?.name ?? tk.customerName ?? '', status: tk.status,
-        searchText: [tk.description, tk.customerName].filter(Boolean).join(' '),
-      });
+      // one entry in the row of each person on the task (a shared task is in everybody's plan)
+      for (const who of peopleOnTask(tk, staffSet)) {
+        activities.push({
+          id: `tk-${tk.id}`, employeeId: who, agencyId: tk.agencyId ?? null, date: iso(tk.dueDate), type: 'task',
+          title: tk.title, keyActivity: keys[0], keys, customerName: tk.agency?.name ?? tk.customerName ?? '', status: tk.status,
+          searchText: [tk.description, tk.customerName].filter(Boolean).join(' '),
+        });
+      }
     }
     for (const a of appts) {
       const eid = a.saleId ? empByUser.get(a.saleId) : undefined;
@@ -1112,7 +1118,8 @@ export class SchedulingService {
         orderBy: { planDate: 'asc' },
       }),
       this.prisma.task.findMany({
-        where: { dueDate: { gte, lt }, ...(employeeId ? { assignedToId: employeeId } : {}) },
+        // everybody on the task, not only its lead (task-people.rules.ts)
+        where: { dueDate: { gte, lt }, ...(employeeId ? onTaskWhere(employeeId) : {}) },
         include: { agency: { select: { name: true } }, assignedTo: { select: { name: true } } },
         orderBy: { dueDate: 'asc' },
       }),

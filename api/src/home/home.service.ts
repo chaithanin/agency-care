@@ -1,3 +1,4 @@
+import { onTaskWhere } from '../task/task-people.rules';
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -452,7 +453,7 @@ export class HomeService {
     const [conversation, deal, task, activity, newCustomer] = await Promise.all([
       this.prisma.customerRecord.count({ where: { kind: 'conversation', createdAt: { gte: weekAgo } } }),
       this.prisma.customerRecord.count({ where: { kind: 'deal', createdAt: { gte: weekAgo } } }),
-      emp ? this.prisma.task.count({ where: { assignedToId: emp.id, updatedAt: { gte: weekAgo } } }) : 0,
+      emp ? this.prisma.task.count({ where: { ...onTaskWhere(emp.id), updatedAt: { gte: weekAgo } } }) : 0,
       emp ? this.prisma.visitReport.count({ where: { createdAt: { gte: weekAgo }, visitPlan: { employeeId: emp.id } } }) : 0,
       this.prisma.customerLead.count({ where: { createdAt: { gte: weekAgo } } }),
     ]);
@@ -482,7 +483,8 @@ export class HomeService {
     // date onto today, so `dueDate < today` alone missed every one; `not: 'done'` also counted
     // cancelled tasks (owner, 2026-12-01)
     const tasks = await this.prisma.task.findMany({
-      where: { assignedToId: emp.id, ...overdueTaskWhere(today) },
+      // every task the person is on, not only those they lead (task-people.rules.ts)
+      where: { AND: [onTaskWhere(emp.id), overdueTaskWhere(today)] },
       orderBy: [{ carryCount: 'desc' }, { dueDate: 'asc' }], take: 20,
       include: { agency: { select: { name: true } } },
     });
