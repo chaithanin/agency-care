@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, Stack, TextField,
   MenuItem, ToggleButtonGroup, ToggleButton, Alert, Chip, Typography, CircularProgress,
-  Box, IconButton, Paper,
+  Box, IconButton, Paper, Autocomplete,
 } from '@mui/material';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
@@ -37,7 +37,8 @@ const RECIPIENT_ROLES = [
 const CATEGORY_LABEL: Record<string, string> = {
   closing_assistance: 'Closing Assistance', agency_support: 'Agency Support', customer_issue: 'Customer Issue',
   booking: 'Booking', contract: 'Contract', document: 'Document', pricing_approval: 'Pricing Approval',
-  promotion: 'Promotion', technical_problem: 'Technical Problem', payment: 'Payment', complaint: 'Complaint', other: 'Other',
+  promotion: 'Promotion', technical_problem: 'Technical Problem', payment: 'Payment', complaint: 'Complaint',
+  general_support: 'General Request Support', other: 'Other',
 };
 const PRIORITY_SLA: Record<string, string> = { low: '24 hours', normal: '8 hours', high: '2 hours', urgent: '30 minutes' };
 
@@ -50,13 +51,20 @@ export interface RequestHelpContext {
 }
 
 export default function RequestHelpDialog({
-  open, onClose, onCreated, context = {}, title = 'Request Help',
+  open, onClose, onCreated, context = {}, title = 'Request Help', defaultCategory = 'closing_assistance', pickAgency = false,
 }: {
   open: boolean; onClose: () => void; onCreated?: () => void; context?: RequestHelpContext;
   /** What the page calls this request. A visit asks for a "Request Task Plan" (owner, 2026-11-18). */
   title?: string;
+  /** The category it opens on - Agency Requests opens on General Request Support. */
+  defaultCategory?: string;
+  /** Ask which agency it is for, when the page has none to pass in `context`. */
+  pickAgency?: boolean;
 }) {
-  const [category, setCategory] = useState('closing_assistance');
+  const [category, setCategory] = useState(defaultCategory);
+  const [agency, setAgency] = useState<{ id: string; name: string; code?: string | null } | null>(null);
+  const [agencyQ, setAgencyQ] = useState('');
+  const [agencyOpts, setAgencyOpts] = useState<{ id: string; name: string; code?: string | null }[]>([]);
   const [priority, setPriority] = useState('normal');
   const [recipientType, setRecipientType] = useState<'role' | 'team' | 'user'>('role');
   const [recipientRole, setRecipientRole] = useState('closer');
@@ -115,6 +123,20 @@ export default function RequestHelpDialog({
     if (files.length) addFiles(files);
   };
 
+  useEffect(() => { if (open) setCategory(defaultCategory); }, [open, defaultCategory]);
+
+  // the agency picker: searched as you type, the same list other request forms use
+  useEffect(() => {
+    if (!open || !pickAgency || context.agencyId) return;
+    let stale = false;
+    const t = setTimeout(() => {
+      api.get<{ id: string; name: string; code?: string | null }[]>('/agencies/options', { params: agencyQ.trim() ? { q: agencyQ.trim() } : {} })
+        .then((r) => { if (!stale) setAgencyOpts(Array.isArray(r.data) ? r.data : []); })
+        .catch(() => { if (!stale) setAgencyOpts([]); });
+    }, 250);
+    return () => { stale = true; clearTimeout(t); };
+  }, [open, pickAgency, context.agencyId, agencyQ]);
+
   useEffect(() => {
     if (!open) return;
     api.get<{ categories: string[] }>('/help-requests/options').then((r) => setCategories(r.data.categories ?? [])).catch(() => {});
@@ -128,7 +150,8 @@ export default function RequestHelpDialog({
   }, [open]);
 
   const reset = () => {
-    setCategory('closing_assistance'); setPriority('normal'); setRecipientType('role');
+    setCategory(defaultCategory); setPriority('normal'); setRecipientType('role');
+    setAgency(null); setAgencyQ('');
     setRecipientRole('closer'); setRecipientTeamId(''); setRecipientUserId('');
     setSubject(''); setDescription(''); setErr('');
     attachments.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
@@ -151,6 +174,7 @@ export default function RequestHelpDialog({
         subject, description: description || undefined,
         attachments: attachments.filter((a) => a.path).map((a) => ({ path: a.path, name: a.name, type: a.type, size: a.size })),
         ...context,
+        ...(pickAgency && !context.agencyId && agency ? { agencyId: agency.id } : {}),
         ...(category === 'complaint' ? {
           complaintSubject,
           incidentDate: incidentDate || undefined,
@@ -182,6 +206,17 @@ export default function RequestHelpDialog({
           </Alert>
         )}
         <Stack spacing={2} sx={{ mt: 0.5 }}>
+          {pickAgency && !context.agencyId && (
+            <Autocomplete
+              size="small" options={agencyOpts} value={agency}
+              onChange={(_, v) => setAgency(v)}
+              onInputChange={(_, v) => setAgencyQ(v)}
+              getOptionLabel={(o) => (o.code ? `${o.name} (${o.code})` : o.name)}
+              isOptionEqualToValue={(a, b) => a.id === b.id}
+              filterOptions={(x) => x}
+              renderInput={(p) => <TextField {...p} label="Agency" helperText="Which agency this is for - leave empty if it is for none in particular" />}
+            />
+          )}
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
             <TextField select fullWidth size="small" label="Help Category" value={category} onChange={(e) => setCategory(e.target.value)}>
               {categories.map((c) => <MenuItem key={c} value={c}>{CATEGORY_LABEL[c] ?? c}</MenuItem>)}

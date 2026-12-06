@@ -8,18 +8,28 @@
  * wrong tab.
  */
 
-export type RequestTab = 'all' | 'advertising' | 'materials';
-export type RequestKind = 'advertising' | 'materials';
+export type RequestTab = 'all' | 'advertising' | 'materials' | 'support';
+export type RequestKind = 'advertising' | 'materials' | 'support';
+
+/**
+ * General Request Support (owner, 2026-12-05: "Add another topic data here as General request
+ * support") - anything else asked for on an agency's behalf. Underneath it is a help request of
+ * category `general_support`: the handlers, SLA and the page it is worked on are the help
+ * requests' own, so a row opens there.
+ */
+export const SUPPORT_CATEGORY = 'general_support';
 
 export const REQUEST_TABS: { key: RequestTab; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'advertising', label: 'Advertising Support' },
   { key: 'materials', label: 'Marketing Materials' },
+  { key: 'support', label: 'General Request Support' },
 ];
 
 export const KIND_LABEL: Record<RequestKind, string> = {
   advertising: 'Advertising',
   materials: 'Materials',
+  support: 'General support',
 };
 
 /**
@@ -34,19 +44,24 @@ export function tabForPath(pathname: string, search = ''): RequestTab {
   if (path === '/material-requests' || path.startsWith('/material-requests/')) return 'materials';
   if (path.startsWith('/advertising/')) return 'advertising';
   const asked = new URLSearchParams(search).get('tab');
-  if (asked === 'advertising' || asked === 'materials') return asked;
+  if (asked === 'advertising' || asked === 'materials' || asked === 'support') return asked;
   return 'all';
 }
 
-/** Where a tab lives. The inverse of `tabForPath` for the three tab clicks. */
+/** Where a tab lives. The inverse of `tabForPath` for the tab clicks. */
 export function pathForTab(tab: RequestTab): string {
   if (tab === 'materials') return '/material-requests';
   if (tab === 'advertising') return '/advertising?tab=advertising';
+  if (tab === 'support') return '/advertising?tab=support';
   return '/advertising';
 }
 
-/** Where one request opens. */
+/**
+ * Where one request opens. A general support request is a help request, and opens on the Help
+ * Requests page - where it is accepted, worked and closed.
+ */
 export function pathForRequest(kind: RequestKind, id: string): string {
+  if (kind === 'support') return `/help-requests?id=${encodeURIComponent(id)}`;
   return kind === 'materials' ? `/material-requests/${id}` : `/advertising/${id}`;
 }
 
@@ -59,11 +74,37 @@ export function materialStageTone(stage: string): string {
 
 const ADVERTISING_DONE = ['completed', 'rejected'];
 const MATERIALS_DONE = ['delivered', 'rejected', 'cancelled'];
+const SUPPORT_DONE = ['completed', 'cancelled', 'rejected'];
 
 /** Is somebody still expected to do something about this request? */
 export function isOpenRequest(kind: RequestKind, stage: string): boolean {
-  return !(kind === 'materials' ? MATERIALS_DONE : ADVERTISING_DONE).includes(stage);
+  const done = kind === 'materials' ? MATERIALS_DONE : kind === 'support' ? SUPPORT_DONE : ADVERTISING_DONE;
+  return !done.includes(stage);
 }
+
+/** A help request as `GET /help-requests` lists it - the fields this page reads. */
+export interface SupportListRow {
+  id: string;
+  requestNo: string;
+  subject: string;
+  status: string;
+  priority: string;
+  agencyId?: string | null;
+  agencyName?: string | null;
+  requesterId: string;
+  requesterName?: string;
+  acceptedById?: string | null;
+  acceptedByName?: string | null;
+  overdue?: boolean;
+  attachments?: unknown[] | null;
+  createdAt: string;
+}
+
+const SUPPORT_STATUS_LABEL: Record<string, string> = {
+  pending: 'Pending', accepted: 'Accepted', in_progress: 'In progress', waiting: 'Waiting',
+  completed: 'Completed', cancelled: 'Cancelled', rejected: 'Rejected',
+};
+export const supportStatusLabel = (s: string) => SUPPORT_STATUS_LABEL[s] ?? s;
 
 export interface AdvertisingListRow {
   id: string;
@@ -106,8 +147,8 @@ export interface AnyRequestRow {
   open: boolean;
 }
 
-/** Both lists as one, newest first. */
-export function mergeRequests(ads: AdvertisingListRow[], materials: MaterialListRow[]): AnyRequestRow[] {
+/** Every list as one, newest first. */
+export function mergeRequests(ads: AdvertisingListRow[], materials: MaterialListRow[], support: SupportListRow[] = []): AnyRequestRow[] {
   const rows: AnyRequestRow[] = [
     ...ads.map((r): AnyRequestRow => ({
       key: `advertising:${r.id}`, kind: 'advertising', id: r.id, requestNo: r.requestNo,
@@ -121,6 +162,13 @@ export function mergeRequests(ads: AdvertisingListRow[], materials: MaterialList
       what: r.summary || r.purpose || '', stage: r.stage, stageLabel: r.stageLabel ?? r.stage,
       fileCount: r.fileCount ?? 0, createdAt: r.createdAt, open: isOpenRequest('materials', r.stage),
     })),
+    ...support.map((r): AnyRequestRow => ({
+      key: `support:${r.id}`, kind: 'support', id: r.id, requestNo: r.requestNo,
+      agencyName: r.agencyName ?? '', agencyCode: '',
+      what: r.subject ?? '', stage: r.status, stageLabel: supportStatusLabel(r.status),
+      fileCount: Array.isArray(r.attachments) ? r.attachments.length : 0, createdAt: r.createdAt,
+      open: isOpenRequest('support', r.status),
+    })),
   ];
   // ISO timestamps sort as text. Ties broken by key so the order does not shuffle between loads.
   return rows.sort((a, b) => (a.createdAt === b.createdAt ? a.key.localeCompare(b.key) : a.createdAt < b.createdAt ? 1 : -1));
@@ -128,16 +176,19 @@ export function mergeRequests(ads: AdvertisingListRow[], materials: MaterialList
 
 /** Each API returns at most this many. A list that reaches it may be missing older requests. */
 export const LIST_CAP = 500;
+/** The help requests list returns at most 200. */
+export const SUPPORT_CAP = 200;
 
 /**
  * The line above the combined list. It counts what was LOADED, and says so when a list came back
  * full - a total quietly computed from a capped list reads as a fact about the business.
  */
-export function monitorLine(rows: AnyRequestRow[], adsLoaded: number, materialsLoaded: number): string {
+export function monitorLine(rows: AnyRequestRow[], adsLoaded: number, materialsLoaded: number, supportLoaded = 0): string {
   const open = rows.filter((r) => r.open).length;
   const capped = adsLoaded >= LIST_CAP || materialsLoaded >= LIST_CAP;
   const base = `${rows.length} ${rows.length === 1 ? 'request' : 'requests'} · ${open} still open`;
-  return capped ? `${base} · showing the newest ${LIST_CAP} of each kind` : base;
+  if (capped) return `${base} · showing the newest ${LIST_CAP} of each kind`;
+  return supportLoaded >= SUPPORT_CAP ? `${base} · showing the newest ${SUPPORT_CAP} general support requests` : base;
 }
 
 // ─── the material request form ────────────────────────────────────────────────

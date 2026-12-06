@@ -179,6 +179,11 @@ export class CallingService {
     // An agency the caller names is kept as given; otherwise the number decides, by the one rule.
     const agencyId = dto.agencyId
       || matchCallToAgency(await loadAgencyPhoneIndex(this.prisma).catch(() => null), { direction, fromNumber, toNumber });
+    // What was said, written by the person who made a call by hand (Log a call, an agency's Call
+    // button). The form always sent it and nothing kept it. It goes in `summary`, the call's
+    // summary field - a hand-logged call has no recording for anything else to summarise.
+    const provider = dto.provider || 'manual';
+    const note = provider === 'manual' && typeof dto.note === 'string' ? dto.note.trim().slice(0, 2000) : '';
     const call = await this.prisma.callHistory.create({
       data: {
         leadId: dto.leadId || null, agencyId: agencyId || null, employeeId,
@@ -189,7 +194,8 @@ export class CallingService {
         endedAt: dto.endedAt ? new Date(dto.endedAt) : null,
         durationSec: dto.durationSec != null ? Number(dto.durationSec) || null : null,
         recordingUrl: dto.recordingUrl || null,
-        provider: dto.provider || 'manual', externalCallId: dto.externalCallId || null,
+        provider, externalCallId: dto.externalCallId || null,
+        ...(note ? { summary: note } : {}),
         createdById: user.id,
       },
     });

@@ -66,6 +66,7 @@ import { exportAgencyListPdf } from '../utils/exportAgencyPdf';
 import { formatDate, formatDateTime, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
 import DownloadIcon from '@mui/icons-material/Download';
+import AgencyQuickActions from '../components/agency/AgencyQuickActions';
 
 /** ค่าพิเศษของฟิลเตอร์ Seller = agency ที่ยังไม่ได้ assign ใครเลย */
 const SELLER_NONE = '__none__';
@@ -1055,6 +1056,7 @@ export default function AgenciesPage() {
                   </Stack>
 
                   <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap justifyContent="flex-end" sx={{ mt: 1 }}>
+                    <AgencyQuickActions agency={{ id: a.id, name: a.name, phone: a.phone }} onDone={load} size="medium" />
                     <Tooltip title={t('ag.gpsTooltip')}>
                       <Chip size="small" clickable
                         aria-label={a.latitude == null ? 'GPS coordinates missing, set GPS' : a.geocodeSource === 'google' ? 'GPS from Google, edit GPS' : 'GPS set manually, edit GPS'}
@@ -1206,6 +1208,8 @@ export default function AgenciesPage() {
                   </TableCell>
                   <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }}>
                     <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
+                      {/* task / visit / call on this agency (owner, 2026-12-05) */}
+                      <AgencyQuickActions agency={{ id: a.id, name: a.name, phone: a.phone }} onDone={load} />
                       {/* Coordinates — same quick dialog the phone view has (2026-09-28) */}
                       <Tooltip title={a.latitude == null ? 'No coordinates yet — set them' : `${a.latitude}, ${a.longitude}`}>
                         <Chip size="small" clickable

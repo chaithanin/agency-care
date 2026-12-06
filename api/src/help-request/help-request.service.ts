@@ -20,9 +20,13 @@ import {
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
+// 'general_support' is the Agency Requests page's own topic (owner, 2026-12-05: "Add another topic
+// data here as General request support") - anything asked for on an agency's behalf that is not
+// advertising or marketing materials. It is an ordinary help request underneath: same handlers,
+// same SLA, same page to work it on.
 export const HELP_CATEGORIES = [
   'closing_assistance', 'agency_support', 'customer_issue', 'booking', 'contract', 'document',
-  'pricing_approval', 'promotion', 'technical_problem', 'payment', 'complaint', 'other',
+  'pricing_approval', 'promotion', 'technical_problem', 'payment', 'complaint', 'general_support', 'other',
 ] as const;
 export const HELP_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;
 export const HELP_STATUSES = ['pending', 'accepted', 'in_progress', 'waiting', 'completed', 'cancelled', 'rejected'] as const;

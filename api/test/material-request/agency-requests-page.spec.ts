@@ -10,7 +10,7 @@ import { MATERIAL_STAGES, proofRefusal } from '../../src/material-request/materi
  * Agency Requests - the one page (2026-11-18): "so we can add up here all requests for agency
  * for monitoring".
  *
- * The page that was Advertising Support Requests became one tab of three. The two things such a
+ * The page that was Advertising Support Requests became one tab of three (four since 2026-12-05). The two things such a
  * page gets quietly wrong are both here: a link that lands on the wrong tab, and a combined list
  * whose rows open the wrong record or whose count reads as more than it is.
  */
@@ -18,9 +18,11 @@ import { MATERIAL_STAGES, proofRefusal } from '../../src/material-request/materi
 const WEB = (...p: string[]) => readFileSync(join(__dirname, '../../../web/src', ...p), 'utf8');
 
 describe('the tab is the URL', () => {
-  it('three tabs, in this order', () => {
+  it('four tabs, in this order', () => {
+    // 2026-12-05: General Request Support added ("Add another topic data here as General request support")
     expect(REQUEST_TABS.map((t) => [t.key, t.label])).toEqual([
       ['all', 'All'], ['advertising', 'Advertising Support'], ['materials', 'Marketing Materials'],
+      ['support', 'General Request Support'],
     ]);
   });
 
@@ -122,7 +124,7 @@ describe('both kinds as one list', () => {
   });
 
   it('a kind has a short name for the Type column', () => {
-    expect(KIND_LABEL).toEqual({ advertising: 'Advertising', materials: 'Materials' });
+    expect(KIND_LABEL).toEqual({ advertising: 'Advertising', materials: 'Materials', support: 'General support' });
   });
 });
 
