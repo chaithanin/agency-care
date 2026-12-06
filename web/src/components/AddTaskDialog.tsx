@@ -5,6 +5,8 @@ import {
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
+import { TASK_TYPES } from '../utils/taskTypes';
+import StaffGroupPicker from './StaffGroupPicker';
 
 /**
  * Raise a follow-up task from the record you are looking at (FR10).
@@ -84,6 +86,7 @@ export default function AddTaskDialog({
   const photos = useStaffPhotos();
   const [title, setTitle] = useState(defaultTitle ?? '');
   const [details, setDetails] = useState('');
+  const [tag, setTag] = useState('');
   const [people, setPeople] = useState<EmpOption[]>([]);
   const [dueDate, setDueDate] = useState('');
   const [dueTime, setDueTime] = useState('');
@@ -101,7 +104,7 @@ export default function AddTaskDialog({
   useEffect(() => {
     if (!open) return;
     setTitle(defaultTitle ?? '');
-    setDetails(''); setRepeat(''); setUntil(''); setAgency(null); setDueTime('');
+    setDetails(''); setTag(''); setRepeat(''); setUntil(''); setAgency(null); setDueTime('');
     setError('');
     // a caller with no preset keeps the people picked last time (the profile's own dialog)
     if (defaultAssignedToId) setPeople([]);
@@ -137,11 +140,14 @@ export default function AddTaskDialog({
         dueDate: dueDate || undefined,
         priority,
         assignedToId: lead?.id || undefined,
+        // The comment, the type and the people go to both routes: the deal route passes them on to
+        // the same task service (owner, 2026-12-06: comment, type of task, several staff on one task).
+        description: details.trim() || undefined,
+        tag: tag || undefined,
+        ...(others.length ? { assigneeIds: people.map((p) => p.id) } : {}),
         ...(dealId ? {} : {
-          description: details.trim() || undefined,
           customerLeadId, depositId, onboardingId, customerName,
           agencyId: agencyId ?? agency?.id ?? undefined,
-          ...(others.length ? { assigneeIds: people.map((p) => p.id) } : {}),
           ...(repeat ? { isRecurring: true, recurringFreq: repeat, recurringUntil: until } : {}),
           ...(dueTime ? { dueTime } : {}),
         }),
@@ -162,15 +168,20 @@ export default function AddTaskDialog({
         <Stack spacing={2} sx={{ mt: 1 }}>
           {error && <Alert severity="error">{error}</Alert>}
           <TextField label="Task" value={title} onChange={(e) => setTitle(e.target.value)} fullWidth autoFocus />
-          <TextField label="Details" value={details} onChange={(e) => setDetails(e.target.value)} fullWidth multiline minRows={2}
-            disabled={!!dealId} helperText={dealId ? 'Write the details on the task after it is created' : ' '} />
+          <TextField select label="Type of task" value={tag} onChange={(e) => setTag(e.target.value)} fullWidth
+            helperText="What kind of work it is - the task list and reports can be filtered by it">
+            <MenuItem value="">Not set</MenuItem>
+            {TASK_TYPES.map((t) => <MenuItem key={t.key} value={t.key}>{t.label}</MenuItem>)}
+          </TextField>
+          <TextField label="Comment / details" value={details} onChange={(e) => setDetails(e.target.value)} fullWidth multiline minRows={3}
+            placeholder="What needs doing, anything the people on it should know" inputProps={{ maxLength: 4000 }} />
           {askAgency && (
             <Autocomplete options={agencies ?? []} loading={agencies === null} value={agency} onChange={(_, v) => setAgency(v)}
               getOptionLabel={(o) => `${o.name ?? o.code ?? ''}${o.code && o.name ? ` (${o.code})` : ''}`}
               isOptionEqualToValue={(a, b) => a.id === b.id}
               renderInput={(params) => <TextField {...params} label="Agency (optional)" helperText="Leave empty for a general task. With an agency, it shows on the Agency Matrix" />} />
           )}
-          <Autocomplete multiple options={employees} value={people} onChange={(_, v) => setPeople(v)}
+          <Autocomplete multiple limitTags={8} options={employees} value={people} onChange={(_, v) => setPeople(v)}
             getOptionLabel={(o) => `${o.name} (${o.code})`} isOptionEqualToValue={(a, b) => a.id === b.id}
             renderOption={(props, o) => (
               <li {...props} key={o.id}>
@@ -185,8 +196,10 @@ export default function AddTaskDialog({
             ))}
             renderInput={(params) => (
               <TextField {...params} label="Assign to"
-                helperText={people.length ? (people.length > 1 ? 'The first is responsible; everybody sees it in their calendar' : ' ') : 'Leave empty to keep it yourself. Add several people to share it'} />
+                helperText={people.length ? (people.length > 1 ? `${people.length} people. The first is responsible; everybody sees it in their calendar` : ' ') : 'Leave empty to keep it yourself. Add several people to share it'} />
             )} />
+          <StaffGroupPicker knownIds={employees.map((e) => e.id)} chosenIds={people.map((p) => p.id)}
+            onAdd={(ids) => setPeople(ids.map((id) => employees.find((e) => e.id === id)).filter((e): e is EmpOption => !!e))} />
           <Stack direction="row" spacing={2}>
             <TextField type="date" label={repeat ? 'First day' : 'Due date'} value={dueDate} onChange={(e) => setDueDate(e.target.value)}
               fullWidth InputLabelProps={{ shrink: true }}

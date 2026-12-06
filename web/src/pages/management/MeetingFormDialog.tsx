@@ -5,6 +5,7 @@ import {
 import { api, errMsg } from '../../api/client';
 import { toast } from '../../components/toast';
 import PendingAttachments from '../../components/PendingAttachments';
+import StaffGroupPicker from '../../components/StaffGroupPicker';
 import { BIG, MEETING_TYPES, bangkokToday } from './mgmt';
 
 /** An employee as the pickers need one. These are EMPLOYEE ids - what a task is assigned to. */
@@ -105,6 +106,7 @@ export default function MeetingFormDialog({ initial, employees, onClose, onSave 
           <TextField label="Title" value={v.title} onChange={(e) => set({ title: e.target.value })} required inputProps={{ maxLength: 200 }} />
           <Autocomplete
             multiple
+            limitTags={12}
             options={employees}
             value={chosen}
             onChange={(_, list) => set({ attendeeIds: list.map((e) => e.id) })}
@@ -113,9 +115,12 @@ export default function MeetingFormDialog({ initial, employees, onClose, onSave 
             filterSelectedOptions
             renderInput={(params) => (
               <TextField {...params} label="People (tag them)" placeholder="Add a person"
-                helperText="For a meeting still to come, each person added is rung and gets a task for it" />
+                helperText={`${v.attendeeIds.length ? `${v.attendeeIds.length} chosen. ` : ''}For a meeting still to come, each person added is rung and gets a task for it`} />
             )}
           />
+          {/* The whole sales team, management or a department in one pick (owner, 2026-12-06). */}
+          <StaffGroupPicker knownIds={employees.map((e) => e.id)} chosenIds={v.attendeeIds}
+            onAdd={(ids, group) => { set({ attendeeIds: ids }); toast.success(`${group}: ${ids.length - v.attendeeIds.length} added`); }} />
           <TextField label="Agenda" value={v.agenda} onChange={(e) => set({ agenda: e.target.value })} multiline minRows={3} />
           <TextField label="Minutes" value={v.minutes} onChange={(e) => set({ minutes: e.target.value })} multiline minRows={4}
             helperText={editing ? undefined : 'You can also write the minutes after the meeting.'} />

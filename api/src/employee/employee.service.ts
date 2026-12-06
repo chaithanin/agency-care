@@ -6,6 +6,7 @@ import { AuditService } from '../audit/audit.service';
 import { CreateEmployeeDto, UpdateEmployeeDto } from './dto/employee.dto';
 import { businessInstants, dayRangeFilter } from '../common/day-range';
 import { isTaskOverdue } from '../task/task-overdue.rules';
+import { buildStaffGroups } from './staff-groups.rules';
 
 /**
  * A `position` query turned into a where-clause, or nothing at all.
@@ -92,6 +93,25 @@ export class EmployeeService {
       orderBy: { code: 'asc' },
       select: { id: true, name: true, code: true },
     });
+  }
+
+  /**
+   * Whole groups of active staff - departments, teams, positions, management, the sales team - as
+   * lists of employee ids, for the "add a whole group" pickers on meetings and tasks (2026-12-06).
+   * Internal staff only (the controller refuses external logins): unlike `options`, it says who is in
+   * which department.
+   */
+  async groups() {
+    const members = await this.prisma.employee.findMany({
+      where: { isActive: true },
+      select: {
+        id: true, position: true,
+        department: { select: { id: true, name: true, isActive: true } },
+        team: { select: { id: true, name: true, isActive: true } },
+        user: { select: { role: true } },
+      },
+    });
+    return buildStaffGroups(members);
   }
 
   async get(id: string) {

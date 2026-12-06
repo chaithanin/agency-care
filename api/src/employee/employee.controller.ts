@@ -1,9 +1,10 @@
-import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { EmployeeService } from './employee.service';
 import { CreateEmployeeDto, UpdateEmployeeDto } from './dto/employee.dto';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { LOGIN_EDITORS, isLoginEditor } from '../people/login-editors';
+import { InternalOnlyGuard, InternalSection } from '../common/internal-only.guard';
 
 @Roles('admin', 'closer')
 @Controller('employees')
@@ -26,6 +27,19 @@ export class EmployeeController {
   @Roles()
   options(@Query('position') position?: string) {
     return this.service.options(position);
+  }
+
+  /**
+   * Whole groups of staff (department, team, position, management, the sales team) as employee ids,
+   * for "add a whole group" on meetings and tasks. Any signed-in STAFF account - `@Roles()` lifts the
+   * class's admin/closer rule - but never an external agency login: it says who is in which group.
+   */
+  @Get('groups')
+  @Roles()
+  @UseGuards(InternalOnlyGuard)
+  @InternalSection('Staff groups')
+  groups() {
+    return this.service.groups();
   }
 
   @Get(':id')
