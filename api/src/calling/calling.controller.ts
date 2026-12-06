@@ -47,12 +47,8 @@ export class CallingController {
     return this.svc.updateCampaign(user, id, body ?? {});
   }
 
-  /** Who called whom for this campaign, and what they said. Sales see their own calls; managers everyone. */
-  @Get('campaigns/:id/report')
-  campaignReport(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query() query: Record<string, string>) {
-    const { employeeId, from, to } = query ?? {};
-    return this.svc.campaignReport(user, id, { employeeId, from, to });
-  }
+  // The campaign's report, customer list, attempts and Excel file: SpecialTaskController
+  // (calls/campaigns/:id/...), with the special-task access levels.
 
   /** Put a call in a campaign (or take it out, campaignId null), with the answer. Its maker or a manager. */
   @Patch(':id/campaign')

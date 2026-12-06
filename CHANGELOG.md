@@ -5,6 +5,28 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Special Task: Grand Opening LOVE IT SHOWROOM call list
+
+- **Call Log > Special tasks** (was Invite campaigns): an event is a Special Task / Event Campaign.
+  A manager lists the **customers to call** - from the CRM, pasted from Excel (name, phone,
+  salesperson code), or every customer of the chosen salespeople - each assigned to a salesperson,
+  and can reassign or take one off the list.
+- **Every call attempt is kept**: the salesperson presses **Record call** on their customer and says
+  how it went (Called / No Answer / Busy / Invalid Number / Call Back), the invitation result
+  (Confirmed / Interested / Declined / Pending), a remark and the time. Attempts are calls on the
+  Call Log too, and a call from the phone can still be tagged afterwards. The maker or a manager can
+  correct an attempt; nothing is deleted.
+- **Dashboard**: customers assigned, contacted, call attempts, successful contacts, confirmed,
+  interested, declined, pending follow-ups and contact completion % - each customer counted once,
+  by the newest result. **Sales performance** per salesperson with the same figures; clicking one
+  opens their customers and every attempt.
+- **Filters**: event, sales employee, call dates, call status, invitation result. **Excel**: summary,
+  sales performance, customers, and the full call history per customer.
+- **Who sees what**: admins and managers everything; Agency Support Managers and Businessmen read
+  every report; a closer their team; a salesperson their own customers; other roles nothing.
+- Answers saved before (Will come / Maybe / Won't come / Call back later) read as Confirmed /
+  Interested / Declined / Pending; nothing stored is rewritten.
+
 ## Unreleased — Whole groups in one pick; Add task asks for a type and a comment
 
 - **New meeting > Add a whole group**: Everyone, Management, All sales team, each department, each

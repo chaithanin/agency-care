@@ -11,21 +11,32 @@
  * This module imports nothing, so a test can load it.
  */
 
+/**
+ * The invitation result (owner's spec, 2026-12-06): Confirmed, Interested, Declined, Pending.
+ *
+ * The first version (earlier the same day) stored yes / maybe / no / call_back. Those rows are not
+ * rewritten; they are READ as the result they meant (LEGACY_RESPONSE), and "call back" - which is
+ * how the call went, not an answer - became a call status (special-task.rules.ts).
+ */
 export const CAMPAIGN_RESPONSES = [
-  { key: 'yes', label: 'Will come' },
-  { key: 'maybe', label: 'Maybe' },
-  { key: 'no', label: "Won't come" },
-  { key: 'call_back', label: 'Call back later' },
+  { key: 'confirmed', label: 'Confirmed' },
+  { key: 'interested', label: 'Interested' },
+  { key: 'declined', label: 'Declined' },
+  { key: 'pending', label: 'Pending' },
 ] as const;
 
 export type CampaignResponse = (typeof CAMPAIGN_RESPONSES)[number]['key'];
 
 const RESPONSE_KEYS: readonly string[] = CAMPAIGN_RESPONSES.map((r) => r.key);
 
-/** A response the caller sent, or null - an unknown word is not stored as if it meant something. */
+/** The first version's words, and the result each one meant. */
+export const LEGACY_RESPONSE: Record<string, CampaignResponse> = { yes: 'confirmed', maybe: 'interested', no: 'declined', call_back: 'pending' };
+
+/** A result the caller sent (or an older row holds), or null - an unknown word is not stored as if it meant something. */
 export function readResponse(v: unknown): CampaignResponse | null {
   const s = typeof v === 'string' ? v.trim() : '';
-  return RESPONSE_KEYS.includes(s) ? (s as CampaignResponse) : null;
+  if (RESPONSE_KEYS.includes(s)) return s as CampaignResponse;
+  return LEGACY_RESPONSE[s] ?? null;
 }
 
 export const CAMPAIGN_NAME_MAX = 120;
@@ -56,81 +67,4 @@ export function mayTagCall(
   if (me.isManager) return true;
   if (call.createdById && call.createdById === me.userId) return true;
   return !!me.employeeId && call.employeeId === me.employeeId;
-}
-
-/** A call as the report needs it: already decorated with who handled it and who it reached. */
-export interface CampaignCall {
-  id: string;
-  employeeId: string | null;
-  employeeName: string | null;
-  campaignResponse: string | null;
-  status: string;
-  matchedAgencyId?: string | null;
-  matchedLeadId?: string | null;
-  fromNumber?: string | null;
-  toNumber?: string | null;
-  direction: string;
-  contactName?: string | null;
-}
-
-/**
- * Who a call reached, as one key: the agency, else the lead, else the number, else the contact's
- * name. Two calls to the same agency are one agency invited, called twice.
- */
-export function reachedKey(c: CampaignCall): string {
-  if (c.matchedAgencyId) return `agency:${c.matchedAgencyId}`;
-  if (c.matchedLeadId) return `lead:${c.matchedLeadId}`;
-  const other = c.direction === 'inbound' ? c.fromNumber : c.toNumber;
-  const digits = (other ?? '').replace(/\D/g, '');
-  if (digits.length >= 8) return `number:${digits.slice(-9)}`;
-  const name = (c.contactName ?? '').trim().toLowerCase();
-  return name ? `name:${name}` : `call:${c.id}`;
-}
-
-export type ResponseCounts = Record<CampaignResponse | 'none', number>;
-
-const emptyCounts = (): ResponseCounts => ({ yes: 0, maybe: 0, no: 0, call_back: 0, none: 0 });
-
-export interface CampaignPerson {
-  employeeId: string | null;
-  name: string;
-  calls: number;
-  reached: number;
-  responses: ResponseCounts;
-}
-
-/**
- * The report's figures: per salesperson, and in total. `reached` counts distinct people/agencies
- * (reachedKey), so calling the same agency three times is one invitation. A response counts once
- * per reached party - their LATEST answer - in the totals, so "will come" is a head count of
- * agencies, not of calls. Per person it is the latest answer that person got.
- *
- * `calls` must be newest first (the service orders them so).
- */
-export function foldCampaign(calls: CampaignCall[]): { totals: { calls: number; reached: number; responses: ResponseCounts }; people: CampaignPerson[] } {
-  const latest = new Map<string, string | null>();
-  const people = new Map<string, { p: CampaignPerson; latest: Map<string, string | null> }>();
-  for (const c of calls) {
-    const who = reachedKey(c);
-    if (!latest.has(who)) latest.set(who, c.campaignResponse);
-    const pk = c.employeeId ?? '';
-    let entry = people.get(pk);
-    if (!entry) {
-      entry = { p: { employeeId: c.employeeId, name: c.employeeName ?? 'Unknown', calls: 0, reached: 0, responses: emptyCounts() }, latest: new Map() };
-      people.set(pk, entry);
-    }
-    entry.p.calls += 1;
-    if (!entry.latest.has(who)) entry.latest.set(who, c.campaignResponse);
-  }
-  const count = (m: Map<string, string | null>): ResponseCounts => {
-    const out = emptyCounts();
-    for (const r of m.values()) {
-      const k = readResponse(r);
-      out[k ?? 'none'] += 1;
-    }
-    return out;
-  };
-  const list = [...people.values()].map(({ p, latest: l }) => ({ ...p, reached: l.size, responses: count(l) }));
-  list.sort((a, b) => b.reached - a.reached || b.calls - a.calls || a.name.localeCompare(b.name));
-  return { totals: { calls: calls.length, reached: latest.size, responses: count(latest) }, people: list };
 }

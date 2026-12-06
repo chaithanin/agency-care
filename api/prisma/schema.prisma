@@ -3239,7 +3239,12 @@ model CallHistory {
   externalCallId String?   @map("external_call_id")
   // what the call was for, when it was part of a campaign (an invitation round) - see CallCampaign
   campaignId       String? @map("campaign_id")
-  campaignResponse String? @map("campaign_response") // yes | maybe | no | call_back
+  // the invitation result: confirmed | interested | declined | pending (older rows: yes | maybe | no | call_back)
+  campaignResponse String? @map("campaign_response")
+  // special tasks: which listed customer the attempt was for, and how the call went
+  // (called | no_answer | busy | invalid_number | call_back) - see special-task.rules.ts
+  campaignTargetId   String? @map("campaign_target_id")
+  campaignCallStatus String? @map("campaign_call_status")
   createdById    String?   @map("created_by_id")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
@@ -3248,7 +3253,31 @@ model CallHistory {
   @@index([agencyId])
   @@index([employeeId, createdAt])
   @@index([campaignId])
+  @@index([campaignTargetId])
   @@map("call_history")
+}
+
+/// A customer to call in a special task / campaign, and the salesperson it is assigned to
+/// (owner's spec, 2026-12-06). Each call attempt is a call_history row pointing here, so every
+/// attempt is kept. Removing a customer from the list sets removedAt; the calls stay.
+/// Partial unique indexes (one live row per customer, agency or number) are created in prisma.service.ts.
+model CallCampaignTarget {
+  id                 String    @id @default(cuid())
+  campaignId         String    @map("campaign_id")
+  customerLeadId     String?   @map("customer_lead_id")
+  agencyId           String?   @map("agency_id")
+  name               String
+  phone              String?
+  phoneKey           String?   @map("phone_key") // last 9 digits, for matching calls and duplicates
+  assignedEmployeeId String?   @map("assigned_employee_id")
+  note               String?
+  removedAt          DateTime? @map("removed_at")
+  createdById        String?   @map("created_by_id")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  @@index([campaignId, assignedEmployeeId])
+  @@map("call_campaign_targets")
 }
 
 /// A round of calls with one purpose, e.g. inviting agencies to a showroom's grand opening

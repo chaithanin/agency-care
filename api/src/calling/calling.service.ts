@@ -10,7 +10,8 @@ import { matchCallToAgency, otherPartyNumber, ourSideNumber } from './agency-pho
 import { foldCallGroups } from './call-stats.rules';
 import { AuditService } from '../audit/audit.service';
 import { recordAudit } from '../audit/audit-record';
-import { foldCampaign, mayTagCall, readCampaignName, readDay, readResponse } from './call-campaign.rules';
+import { mayTagCall, readCampaignName, readDay, readResponse } from './call-campaign.rules';
+import { readCallStatus } from './special-task.rules';
 
 /**
  * Audit entity for the History drawer on /calls (owner, 2026-12-01). A row says a call was logged
@@ -192,6 +193,9 @@ export class CallingService {
     // does not exist, or is closed, is refused rather than dropped: the caller meant something.
     const campaignId = dto.campaignId ? await this.openCampaignId(dto.campaignId) : null;
     const campaignResponse = campaignId ? readResponse(dto.campaignResponse) : null;
+    // How the invitation call went (Called / No Answer / Busy / Invalid Number / Call Back) - the
+    // special task's own status; the phone status above stays what the phone or the form says.
+    const campaignCallStatus = campaignId ? readCallStatus(dto.campaignCallStatus) : null;
     const call = await this.prisma.callHistory.create({
       data: {
         leadId: dto.leadId || null, agencyId: agencyId || null, employeeId,
@@ -204,7 +208,7 @@ export class CallingService {
         recordingUrl: dto.recordingUrl || null,
         provider, externalCallId: dto.externalCallId || null,
         ...(note ? { summary: note } : {}),
-        campaignId, campaignResponse,
+        campaignId, campaignResponse, campaignCallStatus,
         createdById: user.id,
       },
     });
@@ -212,7 +216,7 @@ export class CallingService {
       after: {
         direction: call.direction, status: call.status, durationSec: call.durationSec ?? null,
         leadId: call.leadId ?? null, agencyId: call.agencyId ?? null, provider: call.provider,
-        ...(campaignId ? { campaignId, campaignResponse } : {}),
+        ...(campaignId ? { campaignId, campaignResponse, campaignCallStatus } : {}),
       },
     });
     return call;
@@ -321,7 +325,7 @@ export class CallingService {
     return where;
   }
 
-  private async decorate(rows: Awaited<ReturnType<PrismaService['callHistory']['findMany']>>) {
+  async decorate(rows: Awaited<ReturnType<PrismaService['callHistory']['findMany']>>) {
     const empIds = [...new Set(rows.map((r) => r.employeeId).filter(Boolean) as string[])];
     const emps = empIds.length
       ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }).catch(() => [])
@@ -467,7 +471,11 @@ export class CallingService {
    */
   async tagCall(user: RequestUser, id: string, dto: any) {
     const call = await this.prisma.callHistory.findUnique({
-      where: { id }, select: { id: true, employeeId: true, createdById: true, campaignId: true, campaignResponse: true },
+      where: { id },
+      select: {
+        id: true, employeeId: true, createdById: true, campaignId: true, campaignResponse: true,
+        campaignCallStatus: true, campaignTargetId: true,
+      },
     });
     if (!call) throw new NotFoundException('Call not found');
     const me = { userId: user.id, employeeId: await this.myEmployeeId(user.id), isManager: this.isManager(user) };
@@ -478,48 +486,22 @@ export class CallingService {
       : dto?.campaignId === call.campaignId && call.campaignId ? call.campaignId
         : await this.openCampaignId(dto?.campaignId);
     const campaignResponse = campaignId ? readResponse(dto?.campaignResponse) : null;
-    const saved = await this.prisma.callHistory.update({ where: { id }, data: { campaignId, campaignResponse } });
+    const sameCampaign = !!campaignId && campaignId === call.campaignId;
+    // The call status: as sent; not sent keeps it while the campaign stays the same.
+    const campaignCallStatus = !campaignId ? null
+      : dto && 'campaignCallStatus' in dto ? readCallStatus(dto.campaignCallStatus)
+        : sameCampaign ? call.campaignCallStatus : null;
+    // A link to a listed customer belongs to that campaign's list: moving the call drops it.
+    const campaignTargetId = sameCampaign ? call.campaignTargetId : null;
+    const saved = await this.prisma.callHistory.update({
+      where: { id }, data: { campaignId, campaignResponse, campaignCallStatus, campaignTargetId },
+    });
     recordAudit(this.audit, user.id, 'update', CALL_HISTORY_ENTITY, id, {
-      before: { campaignId: call.campaignId, campaignResponse: call.campaignResponse },
-      after: { campaignId, campaignResponse },
+      before: { campaignId: call.campaignId, campaignResponse: call.campaignResponse, campaignCallStatus: call.campaignCallStatus },
+      after: { campaignId, campaignResponse, campaignCallStatus },
     });
     return saved;
   }
 
-  /**
-   * The campaign report: every call in it (that the caller may see - sales their own, managers
-   * everyone, the same scoping as the call list), counted per salesperson, with who each one
-   * reached and what they said. Optional from / to / employeeId narrow it like the call list.
-   */
-  async campaignReport(user: RequestUser, id: string, q: CallQuery) {
-    const campaign = await this.prisma.callCampaign.findUnique({ where: { id } });
-    if (!campaign) throw new NotFoundException('Campaign not found');
-    const where = await this.callWhere(user, { ...q, campaignId: id });
-    const rows = await this.prisma.callHistory.findMany({
-      where, orderBy: [{ startedAt: 'desc' }, { createdAt: 'desc' }], take: 5000,
-    });
-    const calls = await this.decorate(rows);
-    const empIds = [...new Set(calls.map((c) => c.employeeId).filter(Boolean) as string[])];
-    const emps = empIds.length
-      ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, userId: true, photoUrl: true } }).catch(() => [])
-      : [];
-    const face = new Map(emps.map((e) => [e.id, { userId: e.userId ?? null, photoUrl: e.photoUrl ?? null }]));
-    const folded = foldCampaign(calls);
-    const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
-    return {
-      campaign: { id: campaign.id, name: campaign.name, active: campaign.active, startsOn: day(campaign.startsOn), endsOn: day(campaign.endsOn) },
-      totals: folded.totals,
-      people: folded.people.map((p) => ({ ...p, ...(p.employeeId ? face.get(p.employeeId) ?? {} : {}) })),
-      calls: calls.map((c) => ({
-        id: c.id, startedAt: c.startedAt, createdAt: c.createdAt, direction: c.direction, status: c.status,
-        durationSec: c.durationSec, fromNumber: c.fromNumber, toNumber: c.toNumber, contactName: c.contactName,
-        employeeId: c.employeeId, employeeName: c.employeeName,
-        employeeUserId: c.employeeId ? face.get(c.employeeId)?.userId ?? null : null,
-        employeePhotoUrl: c.employeeId ? face.get(c.employeeId)?.photoUrl ?? null : null,
-        matchedType: c.matchedType, matchedName: c.matchedName, matchedAgencyId: c.matchedAgencyId, matchedLeadId: c.matchedLeadId,
-        campaignResponse: c.campaignResponse, summary: c.summary,
-      })),
-      capped: rows.length >= 5000,
-    };
-  }
+  // The campaign report moved to SpecialTaskService.report (its customer list, statuses and levels).
 }
