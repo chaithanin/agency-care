@@ -18,27 +18,13 @@ import { AGENCY_REQUEST_TASK_TAG } from '../agency-request-task/agency-request-t
 import { EXPENSE_TASK_TAG } from '../expenses/expense-task-link.rules';
 import { LEAVE_TASK_TAG } from '../leave/leave-task-link.rules';
 import { carryAfterRedate, isTaskOverdue, overdueTaskWhere, taskDaysOverdue } from '../task/task-overdue.rules';
+import { allowedStatuses, canChangeTask } from '../task/task-edit.rules';
+import { describeTaskEvent, followUpCount, waitingForReply } from './task-conversation.rules';
+import { TASK_CATEGORIES } from './task-categories';
 
-/** ประเภทงาน + หัวข้อ/checklist อัตโนมัติ (สเปกขั้นตอนที่ 1) */
-export const TASK_CATEGORIES = [
-  { key: 'follow_up_customer', label: 'Follow up customer', title: 'Follow up customer',
-    checklist: ['Call the customer', 'Record the result', 'Set the next follow-up date'] },
-  { key: 'schedule_visit', label: 'Schedule a project visit', title: 'Schedule a project visit',
-    checklist: ['Contact the customer', 'Agree on date and time', 'Confirm the appointment'] },
-  { key: 'verify_payment', label: 'Verify payment', title: 'Verify payment',
-    checklist: ['Check the sender name', 'Check the amount', 'Confirm with Accounting', 'Update the payment status'] },
-  { key: 'prepare_quotation', label: 'Prepare a quotation', title: 'Prepare a quotation',
-    checklist: ['Check the unit and price', 'Apply the discount', 'Send the quotation to the customer'] },
-  { key: 'check_documents', label: 'Check documents', title: 'Check documents',
-    checklist: ['Check the ID / passport', 'Check the address proof', 'Request any missing documents'] },
-  { key: 'prepare_contract', label: 'Prepare a contract', title: 'Prepare a contract',
-    checklist: ['Fill in the customer details', 'Check the contract terms', 'Send it for signature'] },
-  { key: 'approve_discount', label: 'Approve a discount', title: 'Approve a discount',
-    checklist: ['Check the requested discount', 'Compare with the price list', 'Record the decision'] },
-  { key: 'follow_up_agency', label: 'Follow up an agency', title: 'Follow up an agency',
-    checklist: ['Contact the agency', 'Record the conversation', 'Set the next step'] },
-  { key: 'general', label: 'General task', title: 'General task', checklist: [] },
-];
+// The categories live in their own file so the task rules can read them without importing this
+// service (and this service can use the task rules): see task-categories.ts.
+export { TASK_CATEGORIES } from './task-categories';
 
 // `overdue` is a status too (an older one, which the nightly roll-over turns back into `pending`):
 // a task in it is open work, so it is counted in hand like the others (owner, 2026-12-01).
@@ -74,6 +60,12 @@ const MGMT_TAG_FILTER = { tag: { in: MGMT_TAGS } } as const;
 export function peopleOn(t: { assignedToId?: string | null; assigneeIds?: string[] | null }): string[] {
   return [...new Set([t.assignedToId, ...(t.assigneeIds ?? [])].filter(Boolean) as string[])];
 }
+
+/**
+ * A read that may not take the action down with it: a rejected query, or (in a test, or a client
+ * built without that table) a missing delegate, which throws before a `.catch` could see it.
+ */
+const soft = <T>(run: () => Promise<T>, fallback: T): Promise<T> => Promise.resolve().then(run).catch(() => fallback);
 
 /** A task is someone's when they are the lead OR one of the people on it. */
 const onTask = (empId: string) => ({ OR: [{ assignedToId: empId }, { assigneeIds: { has: empId } }] });
@@ -341,7 +333,7 @@ export class ManagementService {
     const t = await this.prisma.task.findUnique({
       where: { id },
       include: {
-        assignedTo: { select: { id: true, name: true, position: true, jobPosition: { select: { name: true } } } },
+        assignedTo: { select: { id: true, name: true, position: true, teamId: true, jobPosition: { select: { name: true } } } },
         agency: { select: { name: true } },
       },
     });
@@ -350,11 +342,24 @@ export class ManagementService {
     const today = this.today();
     const creators = await this.loadCreators([t.createdById]);
     const ids = peopleOn(t);
-    const people = await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
-    const assignees = ids.map((id) => ({ id, name: people.find((p) => p.id === id)?.name ?? null }));
+    const people = await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, userId: true } });
+    const assignees = ids.map((id) => {
+      const p = people.find((x) => x.id === id);
+      return { id, name: p?.name ?? null, userId: p?.userId ?? null };
+    });
+    const talk = await this.talkAbout(t, assignees.map((a) => a.userId).filter(Boolean) as string[]);
     return {
       ...this.shape(t, today, creators),
       assignees,
+      ...talk,
+      createdById: t.createdById,
+      dueDateRaw: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : null,
+      customerLeadId: t.customerLeadId, agencyId: t.agencyId, dealId: t.dealId,
+      customer: await this.customerOf(t),
+      // what this person may do from the task page: edit its details, and move it to which status
+      // (the Tasks module's own rules - task-edit.rules.ts - so both pages refuse the same things)
+      canEdit: canChangeTask(user, await this.actorOf(user), t as never),
+      nextStatuses: allowedStatuses(t as never),
       description: t.description, checklist: (t.checklist as any) ?? [], report: (t.report as any) ?? null, agencyName: t.agency?.name ?? null,
       assigneeId: t.assignedTo?.id,
       assigneePosition: t.assignedTo?.jobPosition?.name ?? this.posLabel(t.assignedTo?.position),
@@ -457,14 +462,18 @@ export class ManagementService {
     const rows = await this.prisma.taskComment.findMany({
       where: { taskId }, orderBy: { createdAt: 'asc' }, take: 500,
     });
+    const ids = new Set<string>();
+    for (const r of rows) { ids.add(r.authorId); for (const m of r.mentionIds ?? []) ids.add(m); }
     const authors = await this.prisma.user.findMany({
-      where: { id: { in: [...new Set(rows.map((r) => r.authorId))] } }, select: { id: true, name: true },
+      where: { id: { in: [...ids] } }, select: { id: true, name: true },
     });
     const byId = new Map(authors.map((a) => [a.id, a.name]));
     return rows.map((r) => ({
       id: r.id, body: r.body, reminder: r.reminder, createdAt: r.createdAt,
       authorId: r.authorId, authorName: byId.get(r.authorId) ?? null,
       mine: r.authorId === user.id,
+      // the people named with @, so the page can show who a line was for
+      mentions: (r.mentionIds ?? []).map((id) => ({ id, name: byId.get(id) ?? null })),
     }));
   }
 
@@ -475,10 +484,18 @@ export class ManagementService {
    * yesterday wants the answer, and would otherwise have to keep reopening the page to find it.
    * The author is never notified about their own words.
    */
-  async addComment(user: RequestUser, taskId: string, body: string, opts: { reminder?: boolean } = {}) {
+  async addComment(user: RequestUser, taskId: string, body: string, opts: { reminder?: boolean; mentions?: unknown } = {}) {
     const text = (body ?? '').trim();
     if (!text) throw new BadRequestException('Write something first');
     if (text.length > 4000) throw new BadRequestException('That is too long for one comment');
+    // People named with @ (owner, 2026-12-05). Only real, active logins are kept: an id the page
+    // made up, or somebody who has left, is dropped rather than notified or stored.
+    const asked = Array.isArray(opts.mentions) ? [...new Set(opts.mentions.map(String).filter(Boolean))] : [];
+    if (asked.length > 20) throw new BadRequestException('You can name at most 20 people in one comment');
+    const mentionIds = asked.length
+      ? (await soft(() => this.prisma.user.findMany({ where: { id: { in: asked }, isActive: true }, select: { id: true } }), [] as Array<{ id: string }>))
+        .map((u) => u.id).filter((id) => id !== user.id)
+      : [];
     const t = await this.prisma.task.findUnique({
       where: { id: taskId },
       include: { assignedTo: { select: { userId: true, name: true } } },
@@ -487,7 +504,7 @@ export class ManagementService {
     await this.assertTaskAccess(user, t, 'view');
 
     const created = await this.prisma.taskComment.create({
-      data: { taskId, authorId: user.id, body: text, reminder: !!opts.reminder },
+      data: { taskId, authorId: user.id, body: text, reminder: !!opts.reminder, mentionIds },
     });
     // That a comment was written, not what it says - the thread is where the words live.
     this.audited(user, 'update', t, { note: opts.reminder ? 'sent a reminder' : 'commented' });
@@ -504,12 +521,21 @@ export class ManagementService {
 
     const title = opts.reminder ? '⏰ Reminder on a task' : '💬 Comment on a task';
     const preview = text.length > 140 ? `${text.slice(0, 140)}…` : text;
-    for (const userId of audience) {
+    const link = `/management/tasks/${taskId}`;
+    // Somebody named with @ is told once, as being asked, whether or not they were in the thread.
+    for (const userId of mentionIds) {
+      audience.delete(userId);
       await this.notify
-        .createInAppFor('task_nudge', userId, title, `${t.title} — ${preview}`, 'task_comment', `/management/tasks/${taskId}`)
+        .createInAppFor('task_mention', userId, `📣 ${user.name ?? 'Somebody'} needs your answer on a task`, `${t.title} — ${preview}`, 'task_mention', link)
         .catch(() => {});
     }
-    return { ...created, authorName: user.name ?? null, mine: true, notified: audience.size };
+    // `task_remind` rings on the receiving screen like a phone; an ordinary comment only beeps.
+    for (const userId of audience) {
+      await this.notify
+        .createInAppFor('task_nudge', userId, title, `${t.title} — ${preview}`, opts.reminder ? 'task_remind' : 'task_comment', link)
+        .catch(() => {});
+    }
+    return { ...created, authorName: user.name ?? null, mine: true, notified: audience.size + mentionIds.length };
   }
 
   /**
@@ -532,9 +558,93 @@ export class ManagementService {
     return this.addComment(user, taskId, text || 'Please update this task.', { reminder: true });
   }
 
+  /**
+   * The conversation in numbers, for the task's header: how many times it was chased, how many
+   * messages, and who still owes an answer (task-conversation.rules.ts).
+   */
+  private async talkAbout(t: { id: string; status: string; createdById?: string | null }, onTaskUsers: string[]) {
+    const lines = await soft(() => this.prisma.taskComment
+      .findMany({ where: { taskId: t.id }, select: { authorId: true, createdAt: true, reminder: true, mentionIds: true }, take: 500 }),
+    [] as Array<{ authorId: string; createdAt: Date; reminder: boolean; mentionIds: string[] }>);
+    const owed = waitingForReply(lines, onTaskUsers, t.createdById ?? null, t.status === 'done' || t.status === 'cancelled');
+    const names = owed.length
+      ? await soft(() => this.prisma.user.findMany({ where: { id: { in: owed.map((o) => o.userId) } }, select: { id: true, name: true } }), [] as Array<{ id: string; name: string }>)
+      : [];
+    return {
+      followUps: followUpCount(lines),
+      commentCount: lines.length,
+      lastReminderAt: lines.filter((l) => l.reminder).reduce<Date | null>((a, l) => (!a || l.createdAt > a ? l.createdAt : a), null),
+      waitingFor: owed.map((o) => ({ ...o, name: names.find((n) => n.id === o.userId)?.name ?? null })),
+    };
+  }
+
+  /** The customer or agency the task is about, with what is needed to call them. Best-effort. */
+  private async customerOf(t: { customerLeadId?: string | null; agencyId?: string | null; customerName?: string | null }) {
+    if (t.customerLeadId) {
+      const leadId = t.customerLeadId;
+      const c = await soft(() => this.prisma.customerLead
+        .findUnique({ where: { id: leadId }, select: { id: true, name: true, phone: true, email: true, status: true, reportStatus: true, source: true, nationality: true } }), null);
+      if (c) return { kind: 'customer' as const, ...c, path: `/customers/${c.id}` };
+    }
+    if (t.agencyId) {
+      const agencyId = t.agencyId;
+      const a = await soft(() => this.prisma.agency
+        .findUnique({ where: { id: agencyId }, select: { id: true, name: true, code: true, phone: true, email: true, contactName: true, lineId: true } }), null);
+      if (a) return { kind: 'agency' as const, ...a, path: `/agencies/${a.id}` };
+    }
+    return t.customerName ? { kind: 'name' as const, name: t.customerName } : null;
+  }
+
+  private async actorOf(user: RequestUser) {
+    const emp = await soft(() => this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true, teamId: true } }), null);
+    return { userId: user.id, employeeId: emp?.id ?? null, teamId: emp?.teamId ?? null };
+  }
+
+  /**
+   * Everything that happened to a task, oldest first, with who and when (owner, 2026-12-05: "the
+   * history with date and time"). Read from the audit log both task pages write to, under the same
+   * read rule as the task. A task created by a path that never logged its creation still opens with
+   * when it was made.
+   */
+  async history(user: RequestUser, taskId: string) {
+    const t = await this.prisma.task.findUnique({ where: { id: taskId } });
+    if (!t) throw new NotFoundException('Task not found');
+    await this.assertTaskAccess(user, t, 'view');
+    const logs = await soft(() => this.prisma.auditLog
+      .findMany({ where: { entity: 'task', entityId: taskId }, orderBy: { createdAt: 'asc' }, take: 300, select: { id: true, userId: true, action: true, metadata: true, createdAt: true } }),
+    [] as Array<{ id: string; userId: string | null; action: string; metadata: unknown; createdAt: Date }>);
+    const userIds = [...new Set([t.createdById, ...logs.map((l) => l.userId)].filter(Boolean) as string[])];
+    const users = userIds.length
+      ? await soft(() => this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }), [] as Array<{ id: string; name: string }>)
+      : [];
+    const who = new Map(users.map((u) => [u.id, u.name]));
+    // employee ids the edits mention (who it was given to), as names
+    const empIds = new Set<string>();
+    for (const l of logs) {
+      const after = ((l.metadata ?? {}) as { after?: Record<string, unknown> }).after ?? {};
+      if (typeof after.assignedToId === 'string') empIds.add(after.assignedToId);
+      if (Array.isArray(after.assigneeIds)) for (const id of after.assigneeIds) empIds.add(String(id));
+    }
+    const emps = empIds.size
+      ? await soft(() => this.prisma.employee.findMany({ where: { id: { in: [...empIds] } }, select: { id: true, name: true } }), [] as Array<{ id: string; name: string }>)
+      : [];
+    const empNames = new Map(emps.map((e) => [e.id, e.name]));
+    const rows = logs.map((l) => ({
+      id: l.id, at: l.createdAt, userId: l.userId, who: l.userId ? who.get(l.userId) ?? null : null,
+      what: describeTaskEvent(String(l.action), l.metadata as Record<string, unknown> | null, empNames),
+    }));
+    if (!logs.some((l) => l.action === 'create')) {
+      rows.unshift({
+        id: 'created', at: t.createdAt, userId: t.createdById,
+        who: t.createdById ? who.get(t.createdById) ?? null : null, what: 'Created the task',
+      });
+    }
+    return rows;
+  }
+
   private async assertTaskAccess(
     user: RequestUser,
-    task: { assignedToId?: string | null; assigneeIds?: string[] | null; createdById?: string | null },
+    task: { id?: string; assignedToId?: string | null; assigneeIds?: string[] | null; createdById?: string | null },
     action: 'view' | 'act',
   ) {
     if (this.isManager(user)) return;
@@ -543,6 +653,13 @@ export class ManagementService {
       .filter(Boolean) as string[];
     if (empId && assignees.includes(empId)) return;
     if (action === 'view' && task.createdById && task.createdById === user.id) return;
+    // Named with @ in the conversation: asked a question, so they may read the task and answer it
+    // (comments are written under 'view'). Not 'act' - being asked is not being given the work.
+    if (action === 'view' && task.id) {
+      const taskId = task.id;
+      const asked = await soft(() => this.prisma.taskComment.count({ where: { taskId, mentionIds: { has: user.id } } }), 0);
+      if (asked > 0) return;
+    }
     throw new ForbiddenException(
       action === 'view' ? 'You do not have access to this task' : 'You can only act on tasks assigned to you',
     );

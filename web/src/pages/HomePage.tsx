@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Grid, Paper, Stack, Typography, Avatar, Chip, Button, Divider, Tabs, Tab,
   Select, MenuItem, FormControl, Badge,
-  ToggleButton, ToggleButtonGroup, TextField, Autocomplete,
+  ToggleButton, ToggleButtonGroup, TextField, Autocomplete, Tooltip,
 } from '@mui/material';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
@@ -196,6 +196,19 @@ export default function HomePage() {
       })
     : feed;
 
+  // A pending reply opens what it is about, and stops being pending (owner, 2026-12-05).
+  const openPending = (p: { id: string; link?: string | null }) => {
+    api.patch(`/notifications/my/${p.id}/read`).catch(() => {});
+    setPending((list) => list.filter((x) => x.id !== p.id));
+    if (p.link) navigate(p.link);
+  };
+  // A leaderboard name shows that person's activity in the feed.
+  const feedRef = useRef<HTMLDivElement | null>(null);
+  const showPerson = (r: { id: string; name: string }) => {
+    setFeedPerson({ id: r.id, name: r.name });
+    feedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const perfRows = perf ? [
     { icon: ChatIcon, l: 'General Note', v: perf.conversation }, { icon: EventIcon, l: 'Activity', v: perf.activity },
     { icon: PersonIcon, l: 'New Customer', v: perf.newCustomer }, { icon: HandshakeIcon, l: 'Deal', v: perf.deal }, { icon: TaskAltIcon, l: 'Task', v: perf.task },
@@ -234,7 +247,10 @@ export default function HomePage() {
             <Stack spacing={1}>
               {overdue.length === 0 && <Typography variant="caption" color="text.secondary">No overdue tasks</Typography>}
               {overdue.slice(0, 6).map((t) => (
-                <Box key={t.id}>
+                // opens the task: its details, conversation and history (owner, 2026-12-05)
+                <Box key={t.id} role="button" tabIndex={0} onClick={() => navigate(`/management/tasks/${t.id}`)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/management/tasks/${t.id}`); }}
+                  sx={{ cursor: 'pointer', borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
                     <Box sx={{ minWidth: 0 }}>
                       <Typography variant="body2" fontWeight={600} noWrap>{t.title}</Typography>
@@ -305,7 +321,7 @@ export default function HomePage() {
           </Paper>
 
           {/* Activity feed */}
-          <Paper sx={{ p: 1.5 }}>
+          <Paper sx={{ p: 1.5 }} ref={feedRef}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1} flexWrap="wrap" gap={1}>
               <Typography variant="subtitle2" fontWeight={700}>Activity Feed</Typography>
               <Stack direction="row" spacing={1} alignItems="center">
@@ -448,7 +464,11 @@ export default function HomePage() {
             </Stack>
             {pending.length === 0 ? <Typography variant="caption" color="text.secondary">None</Typography>
               : pending.slice(0, 5).map((p) => (
-                <Typography key={p.id} variant="body2" noWrap sx={{ py: 0.3 }}>📩 {p.title}</Typography>
+                <Tooltip key={p.id} title={p.body || ''} placement="left">
+                  <Typography variant="body2" noWrap role="button" tabIndex={0}
+                    onClick={() => openPending(p)} onKeyDown={(e) => { if (e.key === 'Enter') openPending(p); }}
+                    sx={{ py: 0.3, cursor: 'pointer', borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>📩 {p.title}</Typography>
+                </Tooltip>
               ))}
           </Paper>
 
@@ -474,7 +494,10 @@ export default function HomePage() {
             </Tabs>
             <Stack spacing={0.5}>
               {leaderboard.slice(0, 8).map((r) => (
-                <Stack key={r.id} direction="row" alignItems="center" spacing={1} sx={{ p: 0.5, borderRadius: 1, bgcolor: r.isMe ? 'primary.main' : 'transparent', color: r.isMe ? '#fff' : 'inherit' }}>
+                <Stack key={r.id} direction="row" alignItems="center" spacing={1} role="button" tabIndex={0}
+                  title={`Show ${r.name}'s activity`} onClick={() => showPerson(r)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') showPerson(r); }}
+                  sx={{ p: 0.5, borderRadius: 1, cursor: 'pointer', bgcolor: r.isMe ? 'primary.main' : 'transparent', color: r.isMe ? '#fff' : 'inherit', '&:hover': { opacity: 0.85, bgcolor: r.isMe ? 'primary.dark' : 'action.hover' } }}>
                   <Typography variant="caption" fontWeight={700} sx={{ width: 20 }}>{r.rank}</Typography>
                   <Avatar src={r.photoUrl || undefined} sx={{ width: 24, height: 24, fontSize: 10 }}>{r.name?.slice(0, 2).toUpperCase()}</Avatar>
                   <Typography variant="body2" sx={{ flex: 1 }} noWrap>{r.name}</Typography>

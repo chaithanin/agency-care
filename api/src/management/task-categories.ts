@@ -1,0 +1,20 @@
+/** ประเภทงาน + หัวข้อ/checklist อัตโนมัติ (สเปกขั้นตอนที่ 1) */
+export const TASK_CATEGORIES = [
+  { key: 'follow_up_customer', label: 'Follow up customer', title: 'Follow up customer',
+    checklist: ['Call the customer', 'Record the result', 'Set the next follow-up date'] },
+  { key: 'schedule_visit', label: 'Schedule a project visit', title: 'Schedule a project visit',
+    checklist: ['Contact the customer', 'Agree on date and time', 'Confirm the appointment'] },
+  { key: 'verify_payment', label: 'Verify payment', title: 'Verify payment',
+    checklist: ['Check the sender name', 'Check the amount', 'Confirm with Accounting', 'Update the payment status'] },
+  { key: 'prepare_quotation', label: 'Prepare a quotation', title: 'Prepare a quotation',
+    checklist: ['Check the unit and price', 'Apply the discount', 'Send the quotation to the customer'] },
+  { key: 'check_documents', label: 'Check documents', title: 'Check documents',
+    checklist: ['Check the ID / passport', 'Check the address proof', 'Request any missing documents'] },
+  { key: 'prepare_contract', label: 'Prepare a contract', title: 'Prepare a contract',
+    checklist: ['Fill in the customer details', 'Check the contract terms', 'Send it for signature'] },
+  { key: 'approve_discount', label: 'Approve a discount', title: 'Approve a discount',
+    checklist: ['Check the requested discount', 'Compare with the price list', 'Record the decision'] },
+  { key: 'follow_up_agency', label: 'Follow up an agency', title: 'Follow up an agency',
+    checklist: ['Contact the agency', 'Record the conversation', 'Set the next step'] },
+  { key: 'general', label: 'General task', title: 'General task', checklist: [] },
+];

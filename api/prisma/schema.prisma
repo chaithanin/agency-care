@@ -3164,6 +3164,8 @@ model TaskComment {
   authorId  String   @map("author_id") // User id
   body      String
   reminder  Boolean  @default(false) // written by the Remind button rather than typed
+  // User ids named with @ in it (owner, 2026-12-05): asked for an answer, told, and may read the task
+  mentionIds String[] @default([]) @map("mention_ids")
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([taskId, createdAt])

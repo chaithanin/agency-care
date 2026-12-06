@@ -35,10 +35,15 @@ export class ManagementController {
   @Get('tasks/:id/comments')
   comments(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.comments(user, id); }
 
+  /** `mentions`: the user ids named with @ - each is asked for an answer (owner, 2026-12-05). */
   @Post('tasks/:id/comments')
-  addComment(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { body?: string }) {
-    return this.svc.addComment(user, id, body?.body ?? '');
+  addComment(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { body?: string; mentions?: string[] }) {
+    return this.svc.addComment(user, id, body?.body ?? '', { mentions: body?.mentions });
   }
+
+  /** Everything that happened to the task, with who and when. Same read rule as the task. */
+  @Get('tasks/:id/history')
+  history(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.history(user, id); }
 
   /** Nudge the assignee. The nudge is written into the thread, not only sent. */
   @Post('tasks/:id/remind')

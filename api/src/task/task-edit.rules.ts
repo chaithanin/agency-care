@@ -64,7 +64,7 @@
  *     finishing it again would spawn that next step twice.
  */
 import { ADMIN_ROLES, can, RoleHolder } from '../common/role-access';
-import { TASK_CATEGORIES } from '../management/management.service';
+import { TASK_CATEGORIES } from '../management/task-categories';
 import { HELP_TASK_TAG } from '../help-request/help-task-link.rules';
 import { APPROVAL_TASK_SOURCE, APPROVAL_TASK_TAG } from '../approvals/approval-task-link.rules';
 import { PR_TASK_SOURCE, PR_TASK_TAG } from '../pr/pr-task-link.rules';

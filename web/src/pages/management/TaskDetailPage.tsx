@@ -12,6 +12,7 @@ import { formatDate, formatDateTime } from '../../utils/format';
 import LoadError from '../../components/LoadError';
 import PageBreadcrumbs from '../../components/PageBreadcrumbs';
 import TaskComments from '../../components/TaskComments';
+import { TaskCustomerPanel, TaskHistory, TaskPeopleBanner, TaskQuickControls, type HubTask } from '../../components/task/TaskHubPanels';
 import Attachments, { type AttachEntity } from '../../components/Attachments';
 import { ADMIN_ROLES, can } from '../../auth/roleAccess';
 
@@ -23,7 +24,12 @@ interface Detail {
   createdAt?: string | null; submittedAt?: string | null; assigneePosition?: string | null;
   assignedBy?: string | null; assignedByPosition?: string | null;
   /** Everyone on the task, lead first (owner, 2026-11-30: several people on one task). */
-  assignees?: { id: string; name: string | null }[];
+  assignees?: { id: string; name: string | null; userId?: string | null }[];
+  /** The task hub (owner, 2026-12-05): see components/task/TaskHubPanels.tsx. */
+  createdById?: string | null; dueDateRaw?: string | null;
+  followUps?: number; commentCount?: number; lastReminderAt?: string | null;
+  waitingFor?: HubTask['waitingFor']; customer?: HubTask['customer'];
+  canEdit?: boolean; nextStatuses?: string[];
   report?: Rpt | null;
   /** FR10 - the record this task was raised from, decided on the server. */
   origin?: { kind: string; id: string; path: string; label: string } | null;
@@ -96,6 +102,7 @@ export default function TaskDetailPage() {
   };
 
   const [loadError, setLoadError] = useState('');
+  const [historyKey, setHistoryKey] = useState(0);
   const load = useCallback(() => {
     setLoadError('');
     api.get<Detail>(`/management/tasks/${id}`).then((r) => setT(r.data)).catch((e) => setLoadError(errMsg(e)));
@@ -222,6 +229,11 @@ export default function TaskDetailPage() {
           </Stack>
         )}
       </Paper>
+
+      {/* The people, big; where the conversation stands; the customer; edit and status (owner, 2026-12-05) */}
+      <TaskPeopleBanner t={t} />
+      <TaskCustomerPanel c={t.customer} />
+      <TaskQuickControls t={t} onChanged={() => { load(); setHistoryKey((k) => k + 1); }} />
 
       {/* What the task is about, and its files (owner, 2026-11-30) */}
       <Paper sx={{ p: 3, borderRadius: 2, mb: 3 }}>
@@ -482,8 +494,12 @@ export default function TaskDetailPage() {
         taskId={t.id}
         canRemind={t.status !== 'done' && t.status !== 'cancelled'}
         assigneeName={t.assignee ?? null}
-        onChanged={load}
+        people={(t.assignees ?? []).filter((a) => a.userId).map((a) => ({ id: a.userId as string, name: a.name }))}
+        onChanged={() => { load(); setHistoryKey((k) => k + 1); }}
       />}
+
+      {/* Everything that happened to the task, with date and time (owner, 2026-12-05) */}
+      {t && <TaskHistory taskId={t.id} reloadKey={historyKey} />}
 
       {/* Approve / reject the request - a reason is needed to reject, as in the Approval Center */}
       <Dialog open={!!deciding} onClose={() => setDeciding(null)} maxWidth="sm" fullWidth>
