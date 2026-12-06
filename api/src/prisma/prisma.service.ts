@@ -5801,5 +5801,53 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     `).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_sale_customers_customer_lead_id_idx" ON "agency_sale_customers"("customer_lead_id")`).catch(() => {});
     this.logger.log('Agency sales tables ready');
+
+    /**
+     * Mango commission imports (owner, 2026-12-05). Two new tables, nothing existing touched. Rows
+     * hang off their import (ON DELETE CASCADE); a row replaced by a later import of the same days
+     * carries that import's id and stops counting.
+     */
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "mango_commission_imports" (
+        "id"               TEXT PRIMARY KEY,
+        "file_name"        TEXT NOT NULL,
+        "from_date"        DATE NOT NULL,
+        "to_date"          DATE NOT NULL,
+        "row_count"        INTEGER NOT NULL,
+        "total"            DECIMAL(16,2) NOT NULL,
+        "skipped_count"    INTEGER NOT NULL DEFAULT 0,
+        "skipped_total"    DECIMAL(16,2) NOT NULL DEFAULT 0,
+        "replaced_count"   INTEGER NOT NULL DEFAULT 0,
+        "replaced_total"   DECIMAL(16,2) NOT NULL DEFAULT 0,
+        "mapping"          JSONB NOT NULL,
+        "uploaded_by_id"   TEXT,
+        "uploaded_by_name" TEXT,
+        "created_at"       TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "mango_commission_imports_created_at_idx" ON "mango_commission_imports"("created_at")`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "mango_commissions" (
+        "id"                    TEXT PRIMARY KEY,
+        "import_id"             TEXT NOT NULL REFERENCES "mango_commission_imports"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        "row_no"                INTEGER NOT NULL,
+        "date"                  DATE NOT NULL,
+        "agent_code"            TEXT,
+        "agent_name"            TEXT,
+        "project"               TEXT,
+        "unit"                  TEXT,
+        "customer_name"         TEXT,
+        "ref"                   TEXT,
+        "note"                  TEXT,
+        "amount"                DECIMAL(16,2) NOT NULL,
+        "replaced_by_import_id" TEXT
+      )
+    `).catch(() => {});
+    for (const [name, col] of [['date', '"date"'], ['agent_code', '"agent_code"'], ['replaced_by_import_id', '"replaced_by_import_id"']]) {
+      await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "mango_commissions_${name}_idx" ON "mango_commissions"(${col})`).catch(() => {});
+    }
+    this.logger.log('Mango commission tables ready');
   }
 }

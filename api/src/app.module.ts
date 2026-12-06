@@ -61,6 +61,7 @@ import { OnboardingModule } from './onboarding/onboarding.module';
 import { AgencyOnboardingModule } from './agency-onboarding/agency-onboarding.module';
 import { HoldingModule } from './holding/holding.module';
 import { AgencySalesModule } from './agency-sales/agency-sales.module';
+import { MangoCommissionModule } from './mango-commission/mango-commission.module';
 import { OmnichannelModule } from './omnichannel/omnichannel.module';
 import { NotificationOutboxModule } from './notification-outbox/outbox.module';
 import { LineRichMenuModule } from './line-rich-menu/line-rich-menu.module';
@@ -214,6 +215,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     AgencyOnboardingModule,
     HoldingModule,
     AgencySalesModule,
+    MangoCommissionModule,
     OmnichannelModule,
     NotificationOutboxModule,
     LineRichMenuModule,

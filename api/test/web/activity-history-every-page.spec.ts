@@ -160,7 +160,7 @@ describe('3. a record page opens on that record, through the same guarded route'
     expect(historyParams({ scope: 'record', page, limit: 30, offset: 0 }))
       .toEqual({ limit: 30, offset: 0, entity: 'agency,agency_onboarding,agency_matrix', entityId: 'ag1' });
     expect(historyParams({ scope: 'page', page, limit: 30, offset: 30, userId: 'u1', search: ' Kate ' }))
-      .toEqual({ limit: 30, offset: 30, entity: 'agency,agency_location,agency_onboarding,agency_matrix,agency_transfer,agency_promotion,agency_lead,agency_score,agency_sale_import', userId: 'u1', search: 'Kate' });
+      .toEqual({ limit: 30, offset: 30, entity: 'agency,agency_location,agency_onboarding,agency_matrix,agency_transfer,agency_promotion,agency_lead,agency_score,agency_sale_import,mango_commission_import', userId: 'u1', search: 'Kate' });
     const all = historyParams({ scope: 'all', page, limit: 30, offset: 60 });
     expect(all).toEqual({ limit: 30, offset: 60 });
     expect(all).not.toHaveProperty('entityId');

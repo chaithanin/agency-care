@@ -5,6 +5,24 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Mango commission: export from Mango, import here, every agency day by day
+
+- **Agencies > Mango Commission** (managers and admins): export the commission report from Mango and
+  import it — each day, or a week or month at a time. The file is read and shown first: which column
+  was read as the date, the amount, the agent and the rest (change any of them; the choice is
+  remembered), what it adds up to and whether that agrees with the file's own total, which Mango
+  agents are which agencies, and what it replaces. Lines with an amount that cannot be read are listed
+  with their amount and left out, never dropped silently.
+- **Importing days already imported replaces them**, so a day imported twice is counted once. The
+  newest import can be undone; what it replaced counts again.
+- **Day by day**: commission per day across every agency (open a day for its agencies), totals per
+  agency for the period, and the Mango agents not yet linked to an agency — linked on Agency Sales,
+  after which their commission counts for the agency, the lines already imported included.
+- **Every agency**: its **Commission** tab shows its Mango commission month by month and day by day,
+  with every line; the **agency list** has a Mango commission column (and a line on the phone card).
+- Reads Mango's own ".xls" (an HTML table), a real .xlsx, or a CSV; English or Thai headings; Thai
+  Buddhist years; minus amounts in brackets.
+
 ## Unreleased — Agencies: General Request Support, and task / visit / call on every agency
 
 - **Agency Requests** has a fourth tab, **General Request Support**: anything asked for on an agency's

@@ -5,6 +5,7 @@ import AgencyScorePage from './AgencyScorePage';
 import AgencyPerformancePage from './AgencyPerformancePage';
 import FocusListPage from './FocusListPage';
 import AgencySalesPage from './AgencySalesPage';
+import MangoCommissionPage from './MangoCommissionPage';
 import { useAuth } from '../auth/AuthContext';
 import { can } from '../auth/roleAccess';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
@@ -25,6 +26,8 @@ export default function AgencyHub() {
         { key: 'scores', label: 'Scores', render: () => <AgencyScorePage /> },
         { key: 'performance', label: 'Performance', render: () => <AgencyPerformancePage /> },
         ...(can(user, AGENCY_SALES_ROLES) ? [{ key: 'sales', label: 'Agency Sales', render: () => <AgencySalesPage /> }] : []),
+        // the commission report exported from Mango, imported day by day (owner, 2026-12-05)
+        ...(can(user, AGENCY_SALES_ROLES) ? [{ key: 'commission', label: 'Mango Commission', render: () => <MangoCommissionPage /> }] : []),
       ]}
     />
   );

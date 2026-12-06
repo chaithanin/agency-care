@@ -67,6 +67,8 @@ import { formatDate, formatDateTime, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
 import DownloadIcon from '@mui/icons-material/Download';
 import AgencyQuickActions from '../components/agency/AgencyQuickActions';
+import { useAuth } from '../auth/AuthContext';
+import { can } from '../auth/roleAccess';
 
 /** ค่าพิเศษของฟิลเตอร์ Seller = agency ที่ยังไม่ได้ assign ใครเลย */
 const SELLER_NONE = '__none__';
@@ -544,6 +546,18 @@ export default function AgenciesPage() {
     <Avatar src={staffPhotoFor(photos, { employeeId: e.id, name: e.name })} alt="">{initialsOf(e.name)}</Avatar>;
   const isMobile = useMediaQuery('(max-width:600px)');
   const navigate = useNavigate();
+  const { user } = useAuth();
+  // Commission from the Mango reports imported on Mango Commission (owner, 2026-12-05: "in all
+  // agency need to show the commission amount, connected to the Mango report"). Managers and
+  // admins only, like the server.
+  const seesMango = can(user, ['manager', 'super_admin', 'admin']);
+  const [mango, setMango] = useState<Record<string, { total: number; month: number; lastDate: string | null }> | null>(null);
+  useEffect(() => {
+    if (!seesMango) return;
+    api.get<{ agencies: Record<string, { total: number; month: number; lastDate: string | null }> }>('/mango-commission/by-agency')
+      .then((r) => setMango(r.data?.agencies ?? {})).catch(() => setMango(null));
+  }, [seesMango]);
+  const mangoOf = (id: string) => mango?.[id];
   const [rows, setRows] = useState<Agency[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -1052,6 +1066,11 @@ export default function AgenciesPage() {
                     <Typography variant="caption">
                       <b>Commission:</b> {formatMoney(a.totalCommission ?? 0)}{(a.totalBonus ?? 0) > 0 ? ` · Bonus: +${formatMoney(a.totalBonus ?? 0)}` : ''}
                     </Typography>
+                    {seesMango && mangoOf(a.id) && (
+                      <Typography variant="caption" sx={{ cursor: 'pointer', color: 'success.main' }} onClick={() => navigate(`/agencies/${a.id}?tab=Commission`)}>
+                        <b>Mango commission:</b> {formatMoney(mangoOf(a.id)?.total ?? 0)} · this month {formatMoney(mangoOf(a.id)?.month ?? 0)}
+                      </Typography>
+                    )}
                     <Typography variant="caption"><b>Contact:</b> {a.ownerName || '—'}{a.province ? ` · ${a.province}` : ''}</Typography>
                   </Stack>
 
@@ -1125,12 +1144,13 @@ export default function AgenciesPage() {
               <TableCell>Contact Person</TableCell>
               <TableCell>Office</TableCell>
               <SortHead k="seller" label={t('ag.assignedSeller')} minWidth={150} {...sortProps} />
+              {seesMango && mango && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>Mango commission</TableCell>}
               <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }} />
 
             </TableRow>
           </TableHead>
           <TableBody>
-            {loading && <TableSkeleton cols={13} />}
+            {loading && <TableSkeleton cols={seesMango && mango ? 14 : 13} />}
             {!loading && paged.map((a) => {
               const isSelected = selectedIds.has(a.id);
               return (
@@ -1206,6 +1226,22 @@ export default function AgenciesPage() {
                       <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>
                     )}
                   </TableCell>
+                  {seesMango && mango && (
+                    <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                      {mangoOf(a.id)
+                        ? (
+                          <Tooltip title={`This month ${formatMoney(mangoOf(a.id)?.month ?? 0)} · last ${mangoOf(a.id)?.lastDate ?? '—'} · opens the agency's commission`}>
+                            <Typography variant="body2" fontWeight={700} color="success.main" role="link" tabIndex={0}
+                              sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                              onClick={() => navigate(`/agencies/${a.id}?tab=Commission`)}
+                              onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/agencies/${a.id}?tab=Commission`); }}>
+                              {formatMoney(mangoOf(a.id)?.total ?? 0)}
+                            </Typography>
+                          </Tooltip>
+                        )
+                        : <Typography variant="caption" color="text.disabled">—</Typography>}
+                    </TableCell>
+                  )}
                   <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }}>
                     <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
                       {/* task / visit / call on this agency (owner, 2026-12-05) */}

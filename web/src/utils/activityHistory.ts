@@ -28,6 +28,8 @@ const AGENCY_FAMILY = [
   'agency', 'agency_location', 'agency_onboarding', 'agency_matrix', 'agency_transfer', 'agency_promotion',
   // the Agencies hub's other sections: New Acquisition, Scores, Agency Sales (owner, 2026-12-01)
   'agency_lead', 'agency_score', 'agency_sale_import',
+  // Mango Commission imports (2026-12-05)
+  'mango_commission_import',
 ];
 /** Rows keyed by the agency's own id, so an agency's page can ask for exactly its history. */
 const AGENCY_RECORD = ['agency', 'agency_onboarding', 'agency_matrix'];
@@ -225,6 +227,7 @@ export function linkOf(entity: string, id: string | null | undefined): string | 
     case 'agency_lead': return '/agencies?section=acquisition';
     case 'agency_score': return '/agencies?section=scores';
     case 'agency_sale_import': return '/agencies?section=sales';
+    case 'mango_commission_import': return '/agencies?section=commission';
     case 'agency_transfer': return '/agency-transfers';
     case 'agency_location': return '/agency-location-verification';
     case 'assignment_plan': return '/assignments';
