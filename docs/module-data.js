@@ -116,7 +116,7 @@ const GROUPS = [
     ['Conversations', '/conversations', 'Customer conversations synced from respond.io, read-only.', ''],
     ['Notification Center', '/notification-center', 'What was sent, and what will be. The log covers In-App, Push, LINE, Email and SMS and can be filtered by type, status or date; alongside it are the <b>Notification Templates</b> and the <b>Escalation Notification Schedule</b> (Time, Notify To, Condition).', ''],
     ['LINE Broadcast', '/broadcast', 'Announcements sent over LINE, each listed with its delivery and read figures. Messages can be saved as templates and reused, and a broadcast can be approved before it is sent.', ''],
-    ['Call Log', '/calls', 'Call history synced from the device fleet, with recordings and AI results where they exist. A banner on the page says so when the sync has stopped.', ''],
+    ['Call Log', '/calls', 'Call history synced from the device fleet, with recordings and AI results where they exist. A banner on the page says so when the sync has stopped. A call can be put in an invite campaign (for example a grand opening) with the answer - when it is logged, or afterwards by opening it; Invite campaigns shows which salesperson called whom and who is coming.', ''],
     ['LINE Checker', '/line-checker', 'Every condition a LINE report must pass before it can be delivered. Anything marked ⚠️ or ❌ has to be fixed first.', ''],
     ['LINE Rich Menu', '/line-rich-menu', 'The menu under the chat in the LINE Official Account. Each group sees its own menu, and people switch automatically.', 'Admin only'],
   ]],

@@ -565,7 +565,8 @@ describe('The pages open on what is now written', () => {
     expect(on('/auto-assign')).toEqual(['agency', 'assignment_plan']);
     expect(on('/promotion-messages')).toEqual(['promotion_message']);
     expect(on('/agency-care/promotion-templates')).toContain('promotion_template');
-    expect(on('/calls')).toEqual(['call_history']);
+    expect(on('/calls')).toEqual(['call_history', 'call_campaign']); // + invite campaigns (2026-12-06)
+    expect(linkOf('call_campaign', 'k1')).toBe('/calls/invites');
     expect(on('/venio')).toEqual(['venio_import']);
     expect(on('/booking-events')).toEqual(['booking_event']);
     expect(on('/ctn-delivery')).toEqual(['ctn_outbox']);

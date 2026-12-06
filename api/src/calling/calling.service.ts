@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { SureMdmClient } from './suremdm.client';
@@ -10,6 +10,7 @@ import { matchCallToAgency, otherPartyNumber, ourSideNumber } from './agency-pho
 import { foldCallGroups } from './call-stats.rules';
 import { AuditService } from '../audit/audit.service';
 import { recordAudit } from '../audit/audit-record';
+import { foldCampaign, mayTagCall, readCampaignName, readDay, readResponse } from './call-campaign.rules';
 
 /**
  * Audit entity for the History drawer on /calls (owner, 2026-12-01). A row says a call was logged
@@ -18,11 +19,14 @@ import { recordAudit } from '../audit/audit-record';
  * writes nothing; the "Sync now" button records one summary row for the person who pressed it.
  */
 export const CALL_HISTORY_ENTITY = 'call_history';
+/** Audit entity for a call campaign being created, renamed or closed. */
+export const CALL_CAMPAIGN_ENTITY = 'call_campaign';
 
 /** The list and statistics filters (all optional). */
 export interface CallQuery {
   leadId?: string; agencyId?: string; direction?: string; status?: string;
   employeeId?: string; deviceName?: string; from?: string; to?: string; search?: string;
+  campaignId?: string;
 }
 
 /**
@@ -184,6 +188,10 @@ export class CallingService {
     // summary field - a hand-logged call has no recording for anything else to summarise.
     const provider = dto.provider || 'manual';
     const note = provider === 'manual' && typeof dto.note === 'string' ? dto.note.trim().slice(0, 2000) : '';
+    // What the call was for, when it was part of a campaign (an invitation round). A campaign that
+    // does not exist, or is closed, is refused rather than dropped: the caller meant something.
+    const campaignId = dto.campaignId ? await this.openCampaignId(dto.campaignId) : null;
+    const campaignResponse = campaignId ? readResponse(dto.campaignResponse) : null;
     const call = await this.prisma.callHistory.create({
       data: {
         leadId: dto.leadId || null, agencyId: agencyId || null, employeeId,
@@ -196,6 +204,7 @@ export class CallingService {
         recordingUrl: dto.recordingUrl || null,
         provider, externalCallId: dto.externalCallId || null,
         ...(note ? { summary: note } : {}),
+        campaignId, campaignResponse,
         createdById: user.id,
       },
     });
@@ -203,6 +212,7 @@ export class CallingService {
       after: {
         direction: call.direction, status: call.status, durationSec: call.durationSec ?? null,
         leadId: call.leadId ?? null, agencyId: call.agencyId ?? null, provider: call.provider,
+        ...(campaignId ? { campaignId, campaignResponse } : {}),
       },
     });
     return call;
@@ -272,9 +282,14 @@ export class CallingService {
   }
 
   /** The filter both the list and the statistics use - one scoping rule, so they cannot disagree. */
+  private isManager(user: RequestUser) {
+    return ['manager', 'super_admin', 'admin'].includes(user.role ?? user.activeRole ?? '');
+  }
+
   private async callWhere(user: RequestUser, q: CallQuery) {
-    const isMgr = ['manager', 'super_admin', 'admin'].includes(user.role ?? user.activeRole ?? '');
+    const isMgr = this.isManager(user);
     const where: any = {};
+    if (q.campaignId) where.campaignId = q.campaignId;
     if (q.leadId) where.leadId = q.leadId;
     if (q.agencyId) where.agencyId = q.agencyId;
     if (q.direction) where.direction = q.direction;
@@ -327,6 +342,11 @@ export class CallingService {
       loadAgencyPhoneIndex(this.prisma, rows.map(ourSideNumber)).catch(() => null),
     ]);
     const agencyById = new Map(agencies.map((a) => [a.id, { id: a.id, name: a.name, code: a.code ?? null }]));
+    const campaignIds = [...new Set(rows.map((r) => r.campaignId).filter(Boolean) as string[])];
+    const campaigns = campaignIds.length
+      ? await this.prisma.callCampaign.findMany({ where: { id: { in: campaignIds } }, select: { id: true, name: true } }).catch(() => [])
+      : [];
+    const campaignName = new Map(campaigns.map((c) => [c.id, c.name]));
     const leadByPhone = new Map<string, { id: string; name: string }>();
     for (const l of leads) for (const p of [l.phone, l.mobile]) { const k = last8(p); if (k && !leadByPhone.has(k)) leadByPhone.set(k, { id: l.id, name: l.name }); }
 
@@ -343,6 +363,7 @@ export class CallingService {
         matchedName: ag ? (ag.code ? `${ag.name} (${ag.code})` : ag.name) : ld?.name ?? null,
         matchedAgencyId: ag?.id ?? null,
         matchedLeadId: ld?.id ?? null,
+        campaignName: r.campaignId ? campaignName.get(r.campaignId) ?? null : null,
       };
     });
   }
@@ -364,5 +385,141 @@ export class CallingService {
     const changes = ['transcript', 'summary', 'keyPoints', 'followUp', 'actionItems', 'recordingUrl'].filter((k) => dto?.[k] != null);
     if (userId && changes.length) recordAudit(this.audit, userId, 'update', CALL_HISTORY_ENTITY, id, { changes });
     return saved;
+  }
+
+  // ── Call campaigns (owner, 2026-12-06) ─────────────────────────────────────
+  // A round of calls with one purpose - "invite to the Grand Opening of LOVE IT SHOWROOM". The
+  // rules (responses, names, who may tag a call, the report's counting) are in call-campaign.rules.ts.
+
+  /** The id of a campaign that exists and is open, or a 400 saying which it is not. */
+  private async openCampaignId(id: unknown): Promise<string> {
+    const c = await this.prisma.callCampaign.findUnique({ where: { id: String(id) }, select: { id: true, active: true } });
+    if (!c) throw new BadRequestException('That campaign no longer exists');
+    if (!c.active) throw new BadRequestException('That campaign is closed');
+    return c.id;
+  }
+
+  /** Every campaign, newest first, with how many calls each has. Everybody may read the list. */
+  async listCampaigns(activeOnly: boolean) {
+    const rows = await this.prisma.callCampaign.findMany({
+      where: activeOnly ? { active: true } : {},
+      orderBy: [{ active: 'desc' }, { createdAt: 'desc' }],
+    });
+    const counts = rows.length
+      ? await this.prisma.callHistory.groupBy({ by: ['campaignId'], where: { campaignId: { in: rows.map((r) => r.id) } }, _count: { _all: true } })
+      : [];
+    const callsOf = new Map(counts.map((g) => [g.campaignId, g._count._all]));
+    const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+    return rows.map((r) => ({
+      id: r.id, name: r.name, active: r.active, startsOn: day(r.startsOn), endsOn: day(r.endsOn),
+      calls: callsOf.get(r.id) ?? 0, createdAt: r.createdAt,
+    }));
+  }
+
+  private readCampaignDates(dto: any) {
+    const starts = readDay(dto.startsOn);
+    const ends = readDay(dto.endsOn);
+    if ('error' in starts) throw new BadRequestException(starts.error);
+    if ('error' in ends) throw new BadRequestException(ends.error);
+    if (starts.day && ends.day && ends.day < starts.day) throw new BadRequestException('The campaign ends before it starts');
+    const asDate = (d: string | null) => (d ? new Date(`${d}T00:00:00Z`) : null);
+    return { startsOn: asDate(starts.day), endsOn: asDate(ends.day) };
+  }
+
+  /** Managers only (controller). */
+  async createCampaign(user: RequestUser, dto: any) {
+    const name = readCampaignName(dto?.name);
+    if ('error' in name) throw new BadRequestException(name.error);
+    const created = await this.prisma.callCampaign.create({
+      data: { name: name.name, ...this.readCampaignDates(dto ?? {}), active: true, createdById: user.id },
+    });
+    recordAudit(this.audit, user.id, 'create', CALL_CAMPAIGN_ENTITY, created.id, { after: { name: created.name } });
+    return created;
+  }
+
+  /** Rename, re-date, close or reopen. Managers only (controller). */
+  async updateCampaign(user: RequestUser, id: string, dto: any) {
+    const before = await this.prisma.callCampaign.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Campaign not found');
+    const data: any = {};
+    if (dto?.name !== undefined) {
+      const name = readCampaignName(dto.name);
+      if ('error' in name) throw new BadRequestException(name.error);
+      data.name = name.name;
+    }
+    if (dto?.startsOn !== undefined || dto?.endsOn !== undefined) {
+      const dates = this.readCampaignDates({
+        startsOn: dto.startsOn !== undefined ? dto.startsOn : before.startsOn?.toISOString().slice(0, 10),
+        endsOn: dto.endsOn !== undefined ? dto.endsOn : before.endsOn?.toISOString().slice(0, 10),
+      });
+      Object.assign(data, dates);
+    }
+    if (typeof dto?.active === 'boolean') data.active = dto.active;
+    const saved = await this.prisma.callCampaign.update({ where: { id }, data });
+    recordAudit(this.audit, user.id, 'update', CALL_CAMPAIGN_ENTITY, id, { changes: Object.keys(data) });
+    return saved;
+  }
+
+  /**
+   * Put a call in a campaign, change the answer, or take it out (campaignId null). Whoever made the
+   * call, or a manager - most invitations are made on the phone and arrive through SureMDM, so this
+   * is how they are counted.
+   */
+  async tagCall(user: RequestUser, id: string, dto: any) {
+    const call = await this.prisma.callHistory.findUnique({
+      where: { id }, select: { id: true, employeeId: true, createdById: true, campaignId: true, campaignResponse: true },
+    });
+    if (!call) throw new NotFoundException('Call not found');
+    const me = { userId: user.id, employeeId: await this.myEmployeeId(user.id), isManager: this.isManager(user) };
+    if (!mayTagCall(call, me)) throw new ForbiddenException('Only the person who made this call, or a manager, can say what it was for');
+    const removing = dto?.campaignId === null || dto?.campaignId === '';
+    // Keeping the same campaign (only the answer changes) is allowed even once it is closed.
+    const campaignId = removing ? null
+      : dto?.campaignId === call.campaignId && call.campaignId ? call.campaignId
+        : await this.openCampaignId(dto?.campaignId);
+    const campaignResponse = campaignId ? readResponse(dto?.campaignResponse) : null;
+    const saved = await this.prisma.callHistory.update({ where: { id }, data: { campaignId, campaignResponse } });
+    recordAudit(this.audit, user.id, 'update', CALL_HISTORY_ENTITY, id, {
+      before: { campaignId: call.campaignId, campaignResponse: call.campaignResponse },
+      after: { campaignId, campaignResponse },
+    });
+    return saved;
+  }
+
+  /**
+   * The campaign report: every call in it (that the caller may see - sales their own, managers
+   * everyone, the same scoping as the call list), counted per salesperson, with who each one
+   * reached and what they said. Optional from / to / employeeId narrow it like the call list.
+   */
+  async campaignReport(user: RequestUser, id: string, q: CallQuery) {
+    const campaign = await this.prisma.callCampaign.findUnique({ where: { id } });
+    if (!campaign) throw new NotFoundException('Campaign not found');
+    const where = await this.callWhere(user, { ...q, campaignId: id });
+    const rows = await this.prisma.callHistory.findMany({
+      where, orderBy: [{ startedAt: 'desc' }, { createdAt: 'desc' }], take: 5000,
+    });
+    const calls = await this.decorate(rows);
+    const empIds = [...new Set(calls.map((c) => c.employeeId).filter(Boolean) as string[])];
+    const emps = empIds.length
+      ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, userId: true, photoUrl: true } }).catch(() => [])
+      : [];
+    const face = new Map(emps.map((e) => [e.id, { userId: e.userId ?? null, photoUrl: e.photoUrl ?? null }]));
+    const folded = foldCampaign(calls);
+    const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+    return {
+      campaign: { id: campaign.id, name: campaign.name, active: campaign.active, startsOn: day(campaign.startsOn), endsOn: day(campaign.endsOn) },
+      totals: folded.totals,
+      people: folded.people.map((p) => ({ ...p, ...(p.employeeId ? face.get(p.employeeId) ?? {} : {}) })),
+      calls: calls.map((c) => ({
+        id: c.id, startedAt: c.startedAt, createdAt: c.createdAt, direction: c.direction, status: c.status,
+        durationSec: c.durationSec, fromNumber: c.fromNumber, toNumber: c.toNumber, contactName: c.contactName,
+        employeeId: c.employeeId, employeeName: c.employeeName,
+        employeeUserId: c.employeeId ? face.get(c.employeeId)?.userId ?? null : null,
+        employeePhotoUrl: c.employeeId ? face.get(c.employeeId)?.photoUrl ?? null : null,
+        matchedType: c.matchedType, matchedName: c.matchedName, matchedAgencyId: c.matchedAgencyId, matchedLeadId: c.matchedLeadId,
+        campaignResponse: c.campaignResponse, summary: c.summary,
+      })),
+      capped: rows.length >= 5000,
+    };
   }
 }

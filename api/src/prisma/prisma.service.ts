@@ -5849,5 +5849,27 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "mango_commissions_${name}_idx" ON "mango_commissions"(${col})`).catch(() => {});
     }
     this.logger.log('Mango commission tables ready');
+
+    /**
+     * Call campaigns (owner, 2026-12-06: calls inviting people to the Grand Opening of LOVE IT
+     * SHOWROOM, and a report of which sales called whom). One new table; two nullable columns on
+     * call_history, so every existing call is simply "no campaign".
+     */
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "call_campaigns" (
+        "id"            TEXT PRIMARY KEY,
+        "name"          TEXT NOT NULL,
+        "starts_on"     DATE,
+        "ends_on"       DATE,
+        "active"        BOOLEAN NOT NULL DEFAULT TRUE,
+        "created_by_id" TEXT,
+        "created_at"    TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+        "updated_at"    TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_response" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_history_campaign_id_idx" ON "call_history"("campaign_id")`).catch(() => {});
+    this.logger.log('Call campaign tables ready');
   }
 }

@@ -10,6 +10,7 @@ import { api, errMsg } from '../../api/client';
 import AddTaskDialog from '../AddTaskDialog';
 import AddVisitDialog from '../AddVisitDialog';
 import { toast } from '../toast';
+import CallCampaignFields, { NO_CAMPAIGN, campaignPayload, type CampaignValue } from '../CallCampaignFields';
 
 /**
  * Task, visit and call, on every agency in the list (owner, 2026-12-05: "add button on each agency
@@ -77,6 +78,7 @@ export function AgencyCallDialog({ agency, onClose, onSaved }: { agency: QuickAg
   const [status, setStatus] = useState('completed');
   const [minutes, setMinutes] = useState('');
   const [note, setNote] = useState('');
+  const [campaign, setCampaign] = useState<CampaignValue>(NO_CAMPAIGN);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const mins = minutes.trim() === '' ? null : Number(minutes);
@@ -88,7 +90,7 @@ export function AgencyCallDialog({ agency, onClose, onSaved }: { agency: QuickAg
       await api.post('/calls', {
         direction: 'outbound', toNumber: number.trim() || undefined, agencyId: agency.id, status,
         durationSec: mins !== null && status === 'completed' ? Math.round(mins * 60) : undefined,
-        note: note.trim() || undefined, provider: 'manual',
+        note: note.trim() || undefined, provider: 'manual', ...campaignPayload(campaign),
       });
       toast.success(`Call with ${agency.name} recorded`);
       onSaved();
@@ -120,6 +122,7 @@ export function AgencyCallDialog({ agency, onClose, onSaved }: { agency: QuickAg
               disabled={status !== 'completed'} value={minutes} onChange={(e) => setMinutes(e.target.value)}
               error={badMinutes} helperText={badMinutes ? '0 to 600' : ' '} />
           </Stack>
+          <CallCampaignFields value={campaign} onChange={setCampaign} />
           <TextField size="small" label="What was said" multiline minRows={3} value={note} onChange={(e) => setNote(e.target.value)}
             inputProps={{ maxLength: 2000 }} />
         </Stack>

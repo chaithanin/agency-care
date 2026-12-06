@@ -5,6 +5,19 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Invite campaigns: calls inviting people to an event, and who called whom
+
+- **Call Log > Invite campaigns** (new): a manager starts a campaign - for example "Grand Opening -
+  LOVE IT SHOWROOM" - with its days, and closes it when it is over.
+- **Sales say what a call was for**: *Log a call* and an agency's **Call** button ask "What was this
+  call for?" (an ordinary call, or an open campaign) and "What did they say?" (Will come / Maybe /
+  Won't come / Call back later). Calls that came from the phones can be put in a campaign afterwards:
+  open the call on the Call Log. Only the person who made the call, or a manager, can.
+- **The report**: calls, agencies or people reached, and how many will come, per salesperson and in
+  total - each agency counted once, by its latest answer. Every figure and every salesperson lists the
+  calls behind it, each with the agency or customer (one click to open), the number, the answer and
+  the note. Sales see their own calls; managers see everyone's. Export to CSV.
+
 ## Unreleased — Good morning popup: everything opens, and Back comes back
 
 - **Every row of the Good morning popup opens something.** A row used to be clickable only when it

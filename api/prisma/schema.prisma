@@ -3237,6 +3237,9 @@ model CallHistory {
   // ── telephony provider (twilio / browser WebRTC / manual …) ──
   provider       String? // twilio | browser | manual
   externalCallId String?   @map("external_call_id")
+  // what the call was for, when it was part of a campaign (an invitation round) - see CallCampaign
+  campaignId       String? @map("campaign_id")
+  campaignResponse String? @map("campaign_response") // yes | maybe | no | call_back
   createdById    String?   @map("created_by_id")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
@@ -3244,7 +3247,23 @@ model CallHistory {
   @@index([leadId])
   @@index([agencyId])
   @@index([employeeId, createdAt])
+  @@index([campaignId])
   @@map("call_history")
+}
+
+/// A round of calls with one purpose, e.g. inviting agencies to a showroom's grand opening
+/// (owner, 2026-12-06). Managers create it; sales tag their calls with it and say how it went.
+model CallCampaign {
+  id          String    @id @default(cuid())
+  name        String
+  startsOn    DateTime? @map("starts_on") @db.Date
+  endsOn      DateTime? @map("ends_on") @db.Date
+  active      Boolean   @default(true)
+  createdById String?   @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@map("call_campaigns")
 }
 
 // ประวัติราคา — บันทึกทุกครั้งที่ราคายูนิตเปลี่ยน (docx: keep price history)
