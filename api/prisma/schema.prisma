@@ -1129,6 +1129,7 @@ model KpiTarget {
   newAgencyTarget Int?      @map("new_agency_target") // เป้า agency ใหม่/เดือน
   salesTarget     Float?    @map("sales_target") // เป้ายอดขาย (บาท)
   followupTarget  Int?      @map("followup_target") // เป้า follow-up tasks
+  callTarget      Int?      @map("call_target") // monthly call target (owner, 2026-12-05) - Call plans done
   // Actuals (computed/cached)
   visitActual     Int?      @default(0) @map("visit_actual")
   newAgencyActual Int?      @default(0) @map("new_agency_actual")

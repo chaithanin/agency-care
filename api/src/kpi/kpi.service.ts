@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service'
 import { physicalVisitWhere, callTextWhere, completedActivityWhere } from '../common/reporting-metrics'
 import { businessInstantRange, monthRangeUTC } from '../common/day-range';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
+import { TARGET_KEYS, cleanTarget } from '../manager-report/manager-report.rules';
 
 @Injectable()
 export class KpiService {
@@ -117,16 +118,22 @@ export class KpiService {
     }
   }
 
-  /** ตั้งเป้า KPI ให้ seller — period = "YYYY-MM". actual คำนวณเองตอนอ่าน จึงตั้งแค่ target */
-  async setTarget(employeeId: string, period: string, dto: {
-    visitTarget?: number; newAgencyTarget?: number; salesTarget?: number; followupTarget?: number;
-  }) {
-    if (!/^\d{4}-\d{2}$/.test(period)) throw new BadRequestException('period must be in YYYY-MM format');
+  /**
+   * ตั้งเป้า KPI ให้ seller — period = "YYYY-MM". actual คำนวณเองตอนอ่าน จึงตั้งแค่ target
+   *
+   * The call target joined the visit and sales targets on 2026-12-05 (Manager Report). Each value is
+   * read by `cleanTarget`: a whole non-negative number (sales keeps two decimals), null or '' clears
+   * it, and anything else - a negative, a word - is ignored rather than saved as NaN, which Prisma
+   * refused with a 500.
+   */
+  async setTarget(employeeId: string, period: string, dto: Partial<Record<(typeof TARGET_KEYS)[number], unknown>>) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new BadRequestException('period must be in YYYY-MM format');
     const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true } });
     if (!emp) throw new NotFoundException('Employee not found');
-    const data: any = {};
-    for (const k of ['visitTarget', 'newAgencyTarget', 'salesTarget', 'followupTarget'] as const) {
-      if (dto[k] !== undefined) data[k] = dto[k] === null ? null : Number(dto[k]);
+    const data: Record<string, number | null> = {};
+    for (const k of TARGET_KEYS) {
+      const v = cleanTarget(k, dto?.[k]);
+      if (v !== undefined) data[k] = v;
     }
     return this.prisma.kpiTarget.upsert({
       where: { employeeId_period: { employeeId, period } },

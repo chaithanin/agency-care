@@ -6,6 +6,7 @@ import OmnichannelOverviewPage from './OmnichannelOverviewPage';
 import SaleStatusPage from './SaleStatusPage';
 import MarketingReportPage from './MarketingReportPage';
 import IncompleteDealsPage from './IncompleteDealsPage';
+import ManagerReportPage from './ManagerReportPage';
 import { featureOn, useAuth } from '../auth/AuthContext';
 
 // Combines Reports + KPI + CRM 360° into one page
@@ -27,6 +28,13 @@ export default function ReportsHub() {
     // which blank and whose, so the work can be divided before the reminders start.
     { key: 'incomplete-deals', label: 'Incomplete Deals', render: () => <IncompleteDealsPage /> },
   ];
+  // Manager Report (owner, 2026-12-05): the whole day for management on one page - visitors, agency
+  // visits, calls, online leads, ads, deals, tasks, meetings, photos and each seller against the
+  // month's targets - every figure opening its records. First for the roles its API allows
+  // (manager-report.controller.ts); everyone else would only meet a refusal there.
+  if (user && ['super_admin', 'admin', 'manager', 'closer'].includes(user.role)) {
+    tabs.unshift({ key: 'manager', label: 'Manager Report', render: () => <ManagerReportPage role={user.role} /> });
+  }
   // Omnichannel Overview goes dark with respond.io (owner, 2026-10-26): its message volumes come
   // from respond.io's mirror tables. It also carries our OWN LINE and broadcast figures, which are
   // hidden along with it — the deliberate cost of the quick hide, written down in the server's
