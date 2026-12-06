@@ -356,7 +356,8 @@ export default function CallCampaignsPage() {
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ mb: 1 }}>
                   <TextField size="small" placeholder="Search name, phone or salesperson" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 280 }} />
                   {view === 'customers' && (
-                    <TextField select size="small" value={onlyPending} onChange={(e) => setOnlyPending(e.target.value as typeof onlyPending)} sx={{ minWidth: 200 }}>
+                    <TextField select size="small" value={onlyPending} onChange={(e) => setOnlyPending(e.target.value as typeof onlyPending)} sx={{ minWidth: 200 }}
+                      SelectProps={{ displayEmpty: true }} inputProps={{ 'aria-label': 'Which customers' }}>
                       <MenuItem value="">Every customer</MenuItem>
                       <MenuItem value="pending">Pending follow-ups</MenuItem>
                       <MenuItem value="not_called">Not called yet</MenuItem>
