@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { CurrentUser, Roles } from '../../auth/guards';
 import type { RequestUser } from '../../common/current-user.decorator';
+import { CreateTaskDto } from '../../task/dto/task.dto';
 import { MetaConnectionService } from './meta-connection.service';
 import { MetaLeadsService } from './meta-leads.service';
 import { MetaWhatsAppService } from './meta-whatsapp.service';
@@ -77,8 +78,15 @@ export class MetaController {
 
   @Roles('admin', 'super_admin', 'manager', 'marketing')
   @Get('whatsapp/:waId')
-  waThread(@Param('waId') waId: string) {
-    return this.whatsapp.thread(waId);
+  waThread(@CurrentUser() user: RequestUser, @Param('waId') waId: string) {
+    return this.whatsapp.thread(waId, user);
+  }
+
+  /** Make a customer's message into a task (owner, 2026-12-07). Writes nothing to Meta. */
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  @Post('whatsapp/messages/:id/task')
+  waTask(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: CreateTaskDto) {
+    return this.whatsapp.makeTask(user, id, dto);
   }
 
   /** A reply inside 24 hours. Refused unless META_WA_REPLIES_ENABLED=true on the server. */

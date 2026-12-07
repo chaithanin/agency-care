@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { closeTaskData, isClosing, orderedEmployeeIds, sourceOf } from './task-link.rules';
+import { PLAIN_SOURCES, closeTaskData, isClosing, orderedEmployeeIds, sourceOf } from './task-link.rules';
 
 /** Whoever is acting. A login. */
 export interface LinkedTaskActor { id: string; name?: string | null; role?: string | null; activeRole?: string | null; additionalRoles?: string[] }
@@ -91,11 +91,12 @@ export class LinkedTaskService {
   /**
    * Before a status write. Null = go ahead and write it. Fails CLOSED: a task that belongs to a kind
    * of record nobody registered cannot be closed from the task side, because closing it is that
-   * record's decision and nothing here knows who may make it.
+   * record's decision and nothing here knows who may make it. A PLAIN source (a message, a meeting
+   * reminder) has no decision behind it, so its task closes like any other.
    */
   async beforeTaskStatus(task: LinkedTaskRow, next: string, actor: LinkedTaskActor, opts: { note?: string | null } = {}): Promise<LinkedTaskRow | null> {
     const src = sourceOf(task);
-    if (!src) return null;
+    if (!src || PLAIN_SOURCES.includes(src.type)) return null;
     const h = this.handlers.get(src.type);
     if (!h) {
       if (isClosing(next)) throw new ForbiddenException('This task can only be closed from the record it was opened for');

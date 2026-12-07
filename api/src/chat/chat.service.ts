@@ -1,5 +1,5 @@
 import {
-  BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit,
+  BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -12,6 +12,11 @@ import {
   withinDeleteWindow, withinEditWindow,
 } from './chat.rules';
 
+import type { RequestUser } from '../common/current-user.decorator';
+import type { CreateTaskDto } from '../task/dto/task.dto';
+import { TaskService } from '../task/task.service';
+import { CHAT_MESSAGE_SOURCE, chatSourceId } from '../task-link/task-link.rules';
+
 const userSummary = { id: true, name: true, email: true, photoUrl: true } as const;
 
 @Injectable()
@@ -23,6 +28,8 @@ export class ChatService implements OnModuleInit {
     private readonly storage: StorageService,
     private readonly realtime: RealtimeGateway,
     private readonly notifications: NotificationService,
+    // last and optional: older tests build this service without it
+    @Optional() private readonly tasks?: TaskService,
   ) {}
 
   // This repository uses idempotent inline SQL migrations at startup instead of relying on
@@ -244,7 +251,9 @@ export class ChatService implements OnModuleInit {
     });
     const hasMore = rows.length > take;
     const page = rows.slice(0, take).reverse();
-    return { messages: page, nextCursor: hasMore ? page[0]?.id ?? null : null, hasMore };
+    const made = await this.tasks?.tasksOfMessages({ id: userId }, CHAT_MESSAGE_SOURCE, page.map((m) => chatSourceId(conversationId, m.id)));
+    const messages = page.map((m) => ({ ...m, task: made?.get(chatSourceId(conversationId, m.id)) ?? null }));
+    return { messages, nextCursor: hasMore ? page[0]?.id ?? null : null, hasMore };
   }
 
   /**
@@ -540,6 +549,24 @@ export class ChatService implements OnModuleInit {
     await this.prisma.chatMember.update({ where: { id: target.id }, data: { leftAt: new Date() } });
     this.realtime.emitToUser(memberId, 'data:changed', { resource: 'chat', meta: { conversationId } });
     return { success: true };
+  }
+
+  /**
+   * Make a message into a task (owner, 2026-12-07). Being in the conversation is what allows it, the
+   * same rule as reading it. The task carries the conversation, so its page links back here, and the
+   * others are told to refresh: the message then shows its task to all of them.
+   */
+  async makeTask(user: RequestUser, messageId: string, dto: CreateTaskDto) {
+    if (!this.tasks) throw new BadRequestException('Tasks are not available');
+    const message = await this.prisma.chatMessage.findUnique({ where: { id: messageId } });
+    if (!message || message.deletedAt) throw new NotFoundException('Message not found');
+    await this.requireMember(user.id, message.conversationId);
+    const task = await this.tasks.createFromMessage(user, dto, {
+      sourceType: CHAT_MESSAGE_SOURCE, sourceId: chatSourceId(message.conversationId, message.id),
+    });
+    await this.fanOut(message.conversationId, { messageId, taskChanged: true })
+      .catch((e) => this.logger.warn(`Chat refresh after a task: ${(e as Error).message}`));
+    return task;
   }
 
   async deleteMessage(userId: string, messageId: string) {

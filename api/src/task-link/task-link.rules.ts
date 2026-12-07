@@ -22,6 +22,31 @@ export const CLOSING: readonly string[] = ['done', 'cancelled'];
 
 export const isClosing = (status: string | null | undefined): boolean => CLOSING.includes(status ?? '');
 
+/** A task made from a message: an employee-chat message, or a customer's WhatsApp message. */
+export const CHAT_MESSAGE_SOURCE = 'chat_message';
+export const WA_MESSAGE_SOURCE = 'wa_message';
+
+/**
+ * Sources that only say where a task came from (owner, 2026-12-07: "make a message into a task").
+ * Nothing is decided by closing such a task, so it closes like any other: there is no record whose
+ * approver has to be asked. The three meeting reminders belong here too. They carry the pair only so
+ * each person gets one, and until now nobody could finish one by hand: an unknown source is refused
+ * (see LinkedTaskService.beforeTaskStatus), which left a missed reminder overdue for good.
+ */
+export const PLAIN_SOURCES: readonly string[] = [
+  CHAT_MESSAGE_SOURCE, WA_MESSAGE_SOURCE, 'meeting_agenda', 'meeting_attend', 'week_plan',
+];
+
+/** A chat task names its conversation as well, so the way back needs no lookup of the message. */
+export const chatSourceId = (conversationId: string, messageId: string) => `${conversationId}:${messageId}`;
+
+/** The conversation and message a task was made from, or null when it was not made from a chat. */
+export function chatMessageOf(task: TaskSourceFields): { conversationId: string; messageId: string } | null {
+  if (task.sourceType !== CHAT_MESSAGE_SOURCE || !task.sourceId) return null;
+  const [conversationId, messageId] = task.sourceId.split(':');
+  return conversationId && messageId ? { conversationId, messageId } : null;
+}
+
 export interface TaskSourceFields {
   sourceType?: string | null;
   sourceId?: string | null;

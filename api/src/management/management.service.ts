@@ -7,7 +7,8 @@ import { NotificationService } from '../notification/notification.service';
 import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
-import { originOf } from '../task/task-origin.rules';
+import { ChatOrigin, originOf } from '../task/task-origin.rules';
+import { chatMessageOf } from '../task-link/task-link.rules';
 import { TaskStatus } from '@prisma/client';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 import { HELP_TASK_TAG } from '../help-request/help-task-link.rules';
@@ -18,7 +19,7 @@ import { AGENCY_REQUEST_TASK_TAG } from '../agency-request-task/agency-request-t
 import { EXPENSE_TASK_TAG } from '../expenses/expense-task-link.rules';
 import { LEAVE_TASK_TAG } from '../leave/leave-task-link.rules';
 import { carryAfterRedate, isTaskOverdue, overdueTaskWhere, taskDaysOverdue } from '../task/task-overdue.rules';
-import { allowedStatuses, canChangeTask } from '../task/task-edit.rules';
+import { allowedStatuses, canChangeTask, mayOpenTask } from '../task/task-edit.rules';
 import { describeTaskEvent, followUpCount, waitingForReply } from './task-conversation.rules';
 import { TASK_CATEGORIES } from './task-categories';
 import { describeRepeat, normaliseTime, repeatDates, type RepeatRule } from '../task/task-repeat.rules';
@@ -371,13 +372,27 @@ export class ManagementService {
       // FR10: "the task links back to the originating customer/record". Computed on the server
       // from the one ranking in task-origin.rules, so the page does not re-decide which of the
       // links a task carries is the one it came from.
-      origin: originOf(t),
+      origin: (await this.chatOrigin(user, t)) ?? originOf(t),
       // the help request this task was opened for, if any: "From help request HR-00069"
       helpRequest: (await this.helpLink?.requestOf(t)) ?? null,
       // the record this task was opened for (an approval request, ...), and whether the person
       // looking may decide it from here
       source: (await this.linked?.describe(t, user)) ?? null,
     };
+  }
+
+  /**
+   * The chat message a task was made from, as a link - for the people in that conversation only.
+   * Somebody given the task from outside it gets the text in the task's details, not a link that
+   * would be refused.
+   */
+  private async chatOrigin(user: RequestUser, t: { sourceType?: string | null; sourceId?: string | null }): Promise<ChatOrigin | null> {
+    const from = chatMessageOf(t);
+    if (!from) return null;
+    const inIt = await soft(() => this.prisma.chatMember.count({
+      where: { conversationId: from.conversationId, userId: user.id, leftAt: null, conversation: { archivedAt: null } },
+    }), 0);
+    return inIt ? { kind: 'message', id: from.messageId, path: `/chat/${from.conversationId}`, label: 'Chat message' } : null;
   }
 
   // ── 4. Assign ────────────────────────────────────────────────────────────
@@ -677,7 +692,8 @@ export class ManagementService {
     const assignees = ((task.assigneeIds && task.assigneeIds.length ? task.assigneeIds : [task.assignedToId]) ?? [])
       .filter(Boolean) as string[];
     if (empId && assignees.includes(empId)) return;
-    if (action === 'view' && task.createdById && task.createdById === user.id) return;
+    // whoever made it, by either id: the Tasks page and the Add task dialog write an employee id
+    if (action === 'view' && mayOpenTask(user, empId, task)) return;
     // Named with @ in the conversation: asked a question, so they may read the task and answer it
     // (comments are written under 'view'). Not 'act' - being asked is not being given the work.
     if (action === 'view' && task.id) {

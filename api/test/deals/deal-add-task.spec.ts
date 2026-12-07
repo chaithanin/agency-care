@@ -161,7 +161,8 @@ describe('the dialog sends it to the right address', () => {
   const DEALS = WEB('pages', 'DealsPage.tsx');
 
   it('a deal goes to the deal route and everything else to /tasks', () => {
-    expect(DIALOG).toContain("api.post(dealId ? `/deals/${dealId}/tasks` : '/tasks'");
+    // 2026-12-07: a message's own route first (chat, WhatsApp); it links the task to the message.
+    expect(DIALOG).toContain("api.post(postTo ?? (dealId ? `/deals/${dealId}/tasks` : '/tasks'), {");
     // Paired with the positive: the old unconditional call must be gone, or a deal task would
     // still be posted to /tasks and arrive with no deal link.
     expect(DIALOG).not.toContain("await api.post('/tasks', {");
@@ -172,10 +173,11 @@ describe('the dialog sends it to the right address', () => {
     // 2026-11-26: the non-deal branch also carries agencyId / customerName (CRM 360 tasks on an
     // agency or a customer with no lead); the deal branch still sends nothing of its own.
     // 2026-12-05: the non-deal branch also carries details, people, repeats and a time.
-    const nonDeal = DIALOG.slice(DIALOG.indexOf('...(dealId ? {} : {'), DIALOG.indexOf('}),', DIALOG.indexOf('...(dealId ? {} : {')));
-    expect(nonDeal).toContain('customerLeadId, depositId, onboardingId, customerName,');
+    const nonDeal = DIALOG.slice(DIALOG.indexOf('...(dealId ? {} : {'), DIALOG.indexOf('onCreated?.();'));
+    // nor the ones a message's route takes from the message
+    expect(nonDeal).toContain('...(postTo ? {} : { customerLeadId, depositId, onboardingId, customerName }),');
     expect(nonDeal).toContain('agencyId: agencyId ?? agency?.id ?? undefined,');
-    expect(DIALOG.slice(DIALOG.indexOf("await api.post(dealId ?"), DIALOG.indexOf('...(dealId ? {} : {')))
+    expect(DIALOG.slice(DIALOG.indexOf("await api.post(postTo ?? (dealId ?"), DIALOG.indexOf('...(dealId ? {} : {')))
       .not.toMatch(/customerLeadId|agencyId|customerName/);
   });
 

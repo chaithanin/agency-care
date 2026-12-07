@@ -1,8 +1,12 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { markFirstContact } from '../../online-sale/first-contact';
 import { AuditService } from '../../audit/audit.service';
 import { buildIndex, phoneKeysOf } from '../zoho/zoho-import.rules';
+import type { RequestUser } from '../../common/current-user.decorator';
+import type { CreateTaskDto } from '../../task/dto/task.dto';
+import { TaskService } from '../../task/task.service';
+import { WA_MESSAGE_SOURCE } from '../../task-link/task-link.rules';
 import { MetaConnectionService } from './meta-connection.service';
 import { appSecretProof } from './meta.rules';
 import { WaInbound, canReply, customerFromWa, externalIdOfWa, nextStatus, parseWaWebhook } from './meta-whatsapp.rules';
@@ -27,6 +31,7 @@ export class MetaWhatsAppService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly conn: MetaConnectionService,
+    @Optional() private readonly tasks?: TaskService,
   ) {}
 
   get repliesEnabled() { return process.env.META_WA_REPLIES_ENABLED === 'true'; }
@@ -116,13 +121,22 @@ export class MetaWhatsAppService {
     };
   }
 
-  async thread(waId: string) {
+  /** Make a customer's message into a task; it is about the customer the message belongs to. */
+  async makeTask(user: RequestUser, messageId: string, dto: CreateTaskDto) {
+    if (!this.tasks) throw new BadRequestException('Tasks are not available');
+    const m = await this.prisma.waMessage.findUnique({ where: { id: messageId }, select: { id: true, customerLeadId: true } });
+    if (!m) throw new NotFoundException('Message not found');
+    return this.tasks.createFromMessage(user, dto, { sourceType: WA_MESSAGE_SOURCE, sourceId: m.id, customerLeadId: m.customerLeadId });
+  }
+
+  async thread(waId: string, viewer?: { id: string }) {
     if (!/^\d+$/.test(waId)) throw new BadRequestException('Not a WhatsApp id');
     const msgs = await this.prisma.waMessage.findMany({ where: { waId }, orderBy: { sentAt: 'asc' }, take: 500 });
     const lastIn = [...msgs].reverse().find((x) => x.direction === 'in');
+    const made = viewer ? await this.tasks?.tasksOfMessages(viewer, WA_MESSAGE_SOURCE, msgs.map((x) => x.id)) : undefined;
     return {
       waId, repliesEnabled: this.repliesEnabled, canReply: canReply(lastIn?.sentAt ?? null),
-      messages: msgs.map((x) => ({ id: x.id, direction: x.direction, type: x.type, text: x.text, sentAt: x.sentAt, status: x.status })),
+      messages: msgs.map((x) => ({ id: x.id, direction: x.direction, type: x.type, text: x.text, sentAt: x.sentAt, status: x.status, task: made?.get(x.id) ?? null })),
     };
   }
 

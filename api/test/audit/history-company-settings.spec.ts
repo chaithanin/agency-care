@@ -356,8 +356,10 @@ describe('Broadcast', () => {
 
   it('every action is one row by the person who did it', async () => {
     const { calls, audit } = recorder();
-    const ctl = new BroadcastController(db() as never, sender as never, {} as never, audit as never);
+    const rows = db();
+    const ctl = new BroadcastController(rows as never, sender as never, {} as never, audit as never);
     await ctl.create({ title: 'Year-end promo' } as never, 'u-ann');
+    rows.broadcast.findUniqueOrThrow.mockResolvedValueOnce({ ...bc, status: 'pending_approval' }); // only a waiting one can be approved
     await ctl.update('b1', { title: 'Year-end promo', content: 'Hello again, call 081-000-0000' } as never, 'u-ann');
     await ctl.approve('b1', 'u-boss');
     await ctl.reject('b1', 'wrong price', 'u-boss');

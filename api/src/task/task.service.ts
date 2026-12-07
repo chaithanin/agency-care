@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { TASK_TEXT } from './task-texts';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
@@ -24,9 +24,10 @@ import { bangkokTime } from './task-repeat.rules';
 import { bangkokToday } from '../common/day-range';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 import { LinkedTaskService } from '../task-link/linked-task.service';
+import type { CHAT_MESSAGE_SOURCE, WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
 import { isAboveSales } from '../common/role-access';
 import {
-  TaskActor, allowedStatuses, canChangeTask, fieldRefusal, managedIn, statusChangeRefusal,
+  TaskActor, allowedStatuses, canChangeTask, fieldRefusal, managedIn, mayOpenTask, statusChangeRefusal,
 } from './task-edit.rules';
 
 /**
@@ -42,6 +43,20 @@ export function canSeeTask(
   if (role === 'closer' && me.teamId) return involved || task.assignedTo?.teamId === me.teamId;
   return involved;
 }
+
+/** The origin ids only server code may put on a task - see `TaskService.create`. */
+export interface OwnedOrigin { dealId?: string; sourceType?: string; sourceId?: string; customerLeadId?: string }
+
+/** The message a task is made from. Whoever calls has checked that the person may read it. */
+export interface MessageOrigin {
+  sourceType: typeof CHAT_MESSAGE_SOURCE | typeof WA_MESSAGE_SOURCE;
+  sourceId: string;
+  /** The customer who wrote it, for a WhatsApp message. */
+  customerLeadId?: string | null;
+}
+
+/** What a message shows about the task made from it. */
+export interface MessageTask { id: string; status: string; canOpen: boolean }
 
 @Injectable()
 export class TaskService {
@@ -136,7 +151,7 @@ export class TaskService {
    * caller may see that deal. This parameter is reachable only from server code; nothing maps a
    * request body onto it.
    */
-  async create(user: RequestUser, dto: CreateTaskDto, owned: { dealId?: string } = {}) {
+  async create(user: RequestUser, dto: CreateTaskDto, owned: OwnedOrigin = {}) {
     const callerEmp = await this.callerEmployee(user.id);
     const assignedToId = dto.assignedToId ?? callerEmp.id;
 
@@ -225,6 +240,87 @@ export class TaskService {
       recurringCount: dates.length,
     });
     return { created: dates.length };
+  }
+
+  /**
+   * Make a message into a task (owner, 2026-12-07). One task per message: two people pressing the
+   * button on the same line of a group chat would otherwise both be given the work. The second is
+   * told, and their page then shows the first one's task on the message.
+   *
+   * Who may assign it to whom is `create`'s own rule, the same as for any other task. `customerLeadId`
+   * comes from the message, never from the request.
+   */
+  async createFromMessage(user: RequestUser, dto: CreateTaskDto, from: MessageOrigin) {
+    if (dto.isRecurring) throw new BadRequestException('A task made from a message cannot repeat');
+    const key = { sourceType: from.sourceType, sourceId: from.sourceId };
+    const taken = () => new ConflictException('This message already has a task');
+    if (await this.prisma.task.findUnique({ where: { sourceType_sourceId: key }, select: { id: true } })) throw taken();
+    const customer = from.customerLeadId
+      ? await this.prisma.customerLead.findUnique({ where: { id: from.customerLeadId }, select: { id: true, name: true } })
+      : null;
+    try {
+      return await this.create(
+        user,
+        { ...dto, type: 'manual' as CreateTaskDto['type'], customerName: customer?.name ?? dto.customerName },
+        { ...key, ...(customer ? { customerLeadId: customer.id } : {}) },
+      );
+    } catch (e) {
+      // two presses at once: the unique index on source_type + source_id settles it
+      if ((e as { code?: string })?.code === 'P2002') throw taken();
+      throw e;
+    }
+  }
+
+  /**
+   * The tasks made from these messages, by source id, for a chat to show on each message. Never
+   * fails the conversation it is drawn on. `canOpen` says whether this person may open the task's
+   * page: everybody in a chat sees that a line became a task, but only the people on it open it.
+   */
+  async tasksOfMessages(user: { id: string }, sourceType: string, sourceIds: string[]): Promise<Map<string, MessageTask>> {
+    const out = new Map<string, MessageTask>();
+    if (!sourceIds.length) return out;
+    try {
+      const rows = await this.prisma.task.findMany({
+        where: { sourceType, sourceId: { in: sourceIds } },
+        select: { id: true, status: true, sourceId: true, assignedToId: true, assigneeIds: true, createdById: true },
+      });
+      if (!rows.length) return out;
+      const me = await this.prisma.user.findUnique({ where: { id: user.id }, select: { id: true, role: true, employee: { select: { id: true } } } });
+      for (const t of rows) {
+        if (t.sourceId) out.set(t.sourceId, { id: t.id, status: t.status, canOpen: !!me && mayOpenTask(me, me.employee?.id ?? null, t) });
+      }
+    } catch (e) {
+      this.logger.warn(`Tasks of messages: ${(e as Error).message}`);
+    }
+    return out;
+  }
+
+  /** The tasks about one customer, open ones first. The caller has checked access to the customer. */
+  async ofCustomer(user: { id: string }, customerLeadId: string) {
+    const rows = await this.prisma.task.findMany({
+      where: { customerLeadId },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
+      take: 200,
+      select: {
+        id: true, title: true, status: true, dueDate: true, dueTime: true, priority: true, createdAt: true,
+        assignedToId: true, assigneeIds: true, createdById: true,
+      },
+    });
+    if (!rows.length) return [];
+    const ids = [...new Set(rows.flatMap((t) => [t.assignedToId, ...t.assigneeIds]))];
+    const [people, me] = await Promise.all([
+      this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+      this.prisma.user.findUnique({ where: { id: user.id }, select: { id: true, role: true, employee: { select: { id: true } } } }),
+    ]);
+    const name = new Map(people.map((p) => [p.id, p.name]));
+    const closed = (s: string) => (s === 'done' || s === 'cancelled' ? 1 : 0);
+    return rows
+      .sort((a, b) => closed(a.status) - closed(b.status)) // stable: the due-date order stays within each half
+      .map(({ assignedToId, assigneeIds, createdById, ...t }) => ({
+        ...t,
+        people: [...new Set([assignedToId, ...assigneeIds])].map((id) => name.get(id)).filter(Boolean) as string[],
+        canOpen: !!me && mayOpenTask(me, me.employee?.id ?? null, { assignedToId, assigneeIds, createdById }),
+      }));
   }
 
   async list(user: RequestUser, params: {

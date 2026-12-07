@@ -11,6 +11,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { can, ADMIN_OR_CLOSER_ROLES } from '../common/role-access';
 import { TagService } from '../tag/tag.service';
+import type { RequestUser } from '../common/current-user.decorator';
+import { CreateTaskDto } from '../task/dto/task.dto';
 
 interface ReqUser { user: { id: string; role?: string; activeRole?: string } }
 
@@ -164,6 +166,18 @@ export class CustomerLeadController {
   @Get(':id/whatsapp')
   whatsapp(@Req() req: ReqUser, @Param('id') id: string) {
     return this.svc.whatsappMessages(id, req.user);
+  }
+
+  /** Make one of those messages into a task about this customer (owner, 2026-12-07). */
+  @Post(':id/whatsapp/:messageId/task')
+  whatsappTask(@Req() req: ReqUser, @Param('id') id: string, @Param('messageId') messageId: string, @Body() dto: CreateTaskDto) {
+    return this.svc.whatsappTask(id, messageId, dto, req.user as RequestUser);
+  }
+
+  /** The tasks about this customer: the same ones their people have on My Day & Tasks. */
+  @Get(':id/tasks')
+  tasks(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.customerTasks(id, req.user);
   }
 
   /** Zoho stage 3: the customer's Zoho calls, meetings, tasks, notes and deals, read-only. */

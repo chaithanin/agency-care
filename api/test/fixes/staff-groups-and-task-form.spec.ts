@@ -118,7 +118,7 @@ describe('the forms', () => {
     expect(task).toContain('label="Comment / details"');
     expect(task).not.toContain('disabled={!!dealId} helperText');
     // sent before the deal/non-deal split, so both routes get it
-    const shared = task.slice(task.indexOf("await api.post(dealId ?"), task.indexOf('...(dealId ? {} : {'));
+    const shared = task.slice(task.indexOf("await api.post(postTo ?? (dealId ?"), task.indexOf('...(dealId ? {} : {'));
     expect(shared).toContain('description: details.trim() || undefined,');
     expect(shared).toContain('...(others.length ? { assigneeIds: people.map((p) => p.id) } : {}),');
   });

@@ -37,17 +37,17 @@ interface Broadcast {
   id: string; title: string; type: string; priority: string; content: string;
   imageUrl?: string; buttons?: { label: string; url: string }[];
   recipientType: string; recipientIds: string[];
-  audienceType?: string; includeUnclassified?: boolean;
+  audienceType?: string; audienceFilter?: Record<string, unknown> | null; includeUnclassified?: boolean;
   scheduleType: string; scheduledAt?: string;
   recurringFreq?: string; recurringTime?: string; recurringDay?: number; recurringUntil?: string;
   status: string;
-  sentCount: number; deliveredCount: number; readCount: number; clickCount: number; failedCount: number;
+  sentCount: number; failedCount: number;
   approvalRequired: boolean; approvedBy?: { name: string }; rejectedReason?: string;
   createdBy: { id?: string; name: string }; sentAt?: string; createdAt: string;
   _count?: { recipients: number };
 }
 
-interface Stats { total: number; draft: number; scheduled: number; sent: number; failed: number; avgReadRate: number; }
+interface Stats { total: number; draft: number; scheduled: number; sent: number; failed: number; }
 interface Template { id: string; name: string; type: string; content: string; buttons?: any; }
 interface Employee { id: string; name: string; code: string; }
 
@@ -60,12 +60,31 @@ const TYPE_LABEL: Record<string, string> = {
   news: 'News', announcement: 'Announcement', promotion: 'Promotion',
   hr: 'HR', it: 'IT', training: 'Training', emergency: 'Emergency',
 };
+/** A draft that asks for approval goes to an approver first; the server refuses to send it too. */
+const canSendNow = (b: { status: string; approvalRequired: boolean }) =>
+  b.status === 'approved' || (b.status === 'draft' && !b.approvalRequired);
 const STATUSES = ['draft', 'pending_approval', 'approved', 'scheduled', 'sending', 'sent', 'failed', 'cancelled'];
 const PRIORITY_EMOJI: Record<string, string> = { low: '🔵', normal: '📢', high: '🔴', critical: '🚨' };
 /** ชื่อกลุ่มผู้รับที่คนอ่านเข้าใจ — ใช้ในประวัติการส่ง */
 const AUDIENCE_LABEL: Record<string, string> = {
   sales: 'Sales', customer: 'Customers', agency: 'Agencies',
   all: 'All Contacts', custom: 'Custom Selection',
+};
+/** Groups of staff, and agencies linked by code - the values of `recipientType` other than 'audience'. */
+const RECIPIENT_GROUPS: [string, string][] = [
+  ['audience', '🎯 LINE audience (customers, agencies, staff)'],
+  ['all', '👥 All staff'], ['sale', '🏃 Sale'], ['closer', '💼 Closer'], ['admin', '⚙️ Admin'],
+  ['executive', '👑 Executive (managers and admins)'], ['agency', '🏢 Agencies (LINE-linked)'], ['individual', '👤 Select Individuals'],
+];
+/** Saved before the audience decided who it goes to: "all staff" and an audience at once. The server refuses to guess. */
+const unclearAudience = (b: Pick<Broadcast, 'recipientType' | 'audienceType'>) =>
+  b.recipientType === 'all' && !!b.audienceType && b.audienceType !== 'all';
+/** Who an announcement goes to, in words - by the one field the sender goes by. */
+const goesTo = (b: Pick<Broadcast, 'recipientType' | 'recipientIds' | 'audienceType'>) => {
+  if (unclearAudience(b)) return 'Not clear - open Edit and check';
+  if (b.recipientType === 'audience') return AUDIENCE_LABEL[b.audienceType ?? 'all'] ?? b.audienceType;
+  if (b.recipientType === 'individual') return `${b.recipientIds?.length ?? 0} chosen staff`;
+  return (RECIPIENT_GROUPS.find(([v]) => v === b.recipientType)?.[1] ?? b.recipientType).replace(/^\S+ /, '');
 };
 const PRIORITY_LABEL_TH: Record<string, string> = { low: 'Low', normal: 'Normal', high: 'High', critical: 'Urgent' };
 
@@ -139,7 +158,7 @@ export default function BroadcastPage() {
   // search would be furniture, and Contacts is its own component with its own filters.
   const { query, setQuery, filter: byText, active: searching } = useTextFilter<Broadcast>(
     (b) => [b.title, b.content, b.type, b.priority, b.status, b.createdBy?.name,
-      b.approvedBy?.name, b.recipientType, b.audienceType],
+      b.approvedBy?.name, goesTo(b)],
   );
   const shownBroadcasts = byText(broadcasts);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -162,7 +181,7 @@ export default function BroadcastPage() {
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [formInitial, setFormInitial] = useState({ ...EMPTY_FORM });
-  // LINE audience (additive — the existing recipientType flow is untouched)
+  // The LINE audience, used when the recipient group is 'audience'
   const [contactTypeFilter, setContactTypeFilter] = useState('');
   const [audience, setAudience] = useState<AudienceQuery>({ audienceType: 'all' });
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -218,6 +237,7 @@ export default function BroadcastPage() {
   // ─── Form ──────────────────────────────────────────────────────
   const openCreate = () => {
     setEditId(null);
+    setAudience({ audienceType: 'all' });
     setForm({ ...EMPTY_FORM });
     setFormInitial({ ...EMPTY_FORM });
     setFormErr(''); setFormTouched(false);
@@ -226,10 +246,12 @@ export default function BroadcastPage() {
 
   const openEdit = (b: Broadcast) => {
     setEditId(b.id);
+    // its own audience: editing the wording used to reset who it was for to everybody
+    setAudience({ audienceType: b.audienceType ?? 'all', audienceFilter: b.audienceFilter ?? undefined, includeUnclassified: !!b.includeUnclassified });
     const next = {
       title: b.title, type: b.type, priority: b.priority, content: b.content,
       imageUrl: b.imageUrl ?? '', buttons: b.buttons ?? [],
-      recipientType: b.recipientType, recipientIds: b.recipientIds ?? [],
+      recipientType: unclearAudience(b) ? 'audience' : b.recipientType, recipientIds: b.recipientIds ?? [],
       scheduleType: b.scheduleType,
       scheduledAt: b.scheduledAt ? b.scheduledAt.slice(0, 16) : '',
       recurringFreq: b.recurringFreq ?? 'weekly', recurringTime: b.recurringTime ?? '08:30',
@@ -246,9 +268,11 @@ export default function BroadcastPage() {
     setFormTouched(true);
     if (!form.title.trim()) { setFormErr('Enter a title for the announcement.'); return null; }
     if (!form.content.trim()) { setFormErr('Enter the message content.'); return null; }
+    if (form.recipientType === 'individual' && !form.recipientIds.length) { setFormErr('Choose at least one person to send this to.'); return null; }
     setFormErr('');
     setSaving(true);
     try {
+      const toAudience = form.recipientType === 'audience';
       const rec = form.scheduleType === 'recurring';
       const payload = {
         ...form,
@@ -258,10 +282,10 @@ export default function BroadcastPage() {
         recurringTime: rec ? form.recurringTime : undefined,
         recurringDay: rec && form.recurringFreq !== 'daily' ? Number(form.recurringDay) : undefined,
         recurringUntil: rec && form.recurringUntil ? new Date(form.recurringUntil).toISOString() : undefined,
-        // LINE audience (additive; recipientType above keeps working exactly as before)
-        audienceType: audience.audienceType,
-        audienceFilter: audience.audienceFilter ?? undefined,
-        includeUnclassified: !!audience.includeUnclassified,
+        // Who it goes to is one answer: the audience when that is the group chosen, else nothing of it
+        audienceType: toAudience ? audience.audienceType : 'all',
+        audienceFilter: toAudience ? audience.audienceFilter ?? {} : {},
+        includeUnclassified: toAudience && !!audience.includeUnclassified,
       };
       let savedId: string;
       if (editId) {
@@ -277,6 +301,17 @@ export default function BroadcastPage() {
     } catch (e) { setFormErr(errMsg(e)); return null; } finally { setSaving(false); }
   };
 
+  /** Hand it to an approver, or to the schedule. The server decides which from what was saved. */
+  const submitSaved = async () => {
+    const id = await save();
+    if (!id) return;
+    try {
+      const r = await api.post<{ status: string }>(`/broadcasts/${id}/submit`);
+      flash(r.data.status === 'scheduled' ? 'Scheduled. It goes out by itself at the time you chose.' : 'Sent for approval. An administrator or manager can approve it from this list.');
+    } catch (e) { flash(errMsg(e), true); }
+    loadAll();
+  };
+
   const applyTemplate = (t: Template) => {
     setForm(f => ({ ...f, type: t.type, content: t.content, buttons: t.buttons ?? [] }));
     setTemplatePickOpen(false);
@@ -290,6 +325,8 @@ export default function BroadcastPage() {
       const d = r.data;
       if (d.sentCount > 0) {
         flash(`Sent successfully to ${d.sentCount} recipient(s)${d.failedCount > 0 ? ` (${d.failedCount} failed)` : ''}`);
+      } else if (broadcasts.find((b) => b.id === id)?.recipientType === 'audience' && !d.withLine) {
+        flash('0 sent — nobody is in this LINE audience right now. Check the Contacts tab, or choose another audience.', true);
       } else if ((d.totalLinked ?? 0) === 0) {
         flash('0 sent — no one has linked their LINE yet. Ask staff to link LINE (LIFF app), or add their LINE User ID under Employees.', true);
       } else if ((d.matchedTotal ?? 0) === 0) {
@@ -367,7 +404,7 @@ export default function BroadcastPage() {
       const r = await api.post<{ content: string }>('/broadcasts/ai-draft', {
         title: form.title,
         type: TYPE_LABEL[form.type] ?? form.type,
-        audience: AUDIENCE_LABEL[audience.audienceType ?? ''] ?? audience.audienceType,
+        audience: goesTo({ ...form, audienceType: form.recipientType === 'audience' ? audience.audienceType : 'all' }),
         notes: form.content?.trim() || undefined,  // whatever they started typing is the brief
       });
       const draft = r.data?.content?.trim();
@@ -376,10 +413,6 @@ export default function BroadcastPage() {
       setForm(f => ({ ...f, content: draft }));
     } catch (e) { setFormErr(errMsg(e)); }
   };
-
-  // ─── Read rate bar ────────────────────────────────────────────
-  const readRate = (b: Broadcast) =>
-    b.sentCount > 0 ? Math.round((b.readCount / b.sentCount) * 100) : 0;
 
   // ─── Render ───────────────────────────────────────────────────
   return (
@@ -391,7 +424,7 @@ export default function BroadcastPage() {
             <Campaign sx={{ color: '#06C755', fontSize: 28 }} />
             <Typography variant="h5" fontWeight={700}>LINE Broadcast Center</Typography>
           </Stack>
-          <Typography variant="body2" color="text.secondary">Send messages via LINE OA to employees</Typography>
+          <Typography variant="body2" color="text.secondary">Send messages via LINE OA to staff, agencies and customers</Typography>
         </Box>
         <Stack direction="row" spacing={1}>
           <Tooltip title="Refresh"><IconButton aria-label="Refresh" onClick={loadAll}><Refresh /></IconButton></Tooltip>
@@ -428,9 +461,8 @@ export default function BroadcastPage() {
               { label: 'Scheduled', value: stats?.scheduled ?? '—', color: '#2563EB' },
               { label: 'Sent', value: stats?.sent ?? '—', color: '#16A34A' },
               { label: 'Failed', value: stats?.failed ?? '—', color: '#DC2626' },
-              { label: 'Avg. Read Rate', value: stats ? `${stats.avgReadRate}%` : '—', color: '#D97706' },
             ].map((c) => (
-              <Grid item xs={6} sm={4} md={2} key={c.label}>
+              <Grid item xs={6} sm={4} md={2.4} key={c.label}>
                 <Card variant="outlined" sx={{ borderTop: `3px solid ${c.color}`, textAlign: 'center' }}>
                   <CardContent sx={{ py: 1.5, px: 2, '&:last-child': { pb: 1.5 } }}>
                     <Typography variant="h5" fontWeight={700} sx={{ color: c.color }}>{c.value}</Typography>
@@ -465,32 +497,15 @@ export default function BroadcastPage() {
                         <Chip label={TYPE_LABEL[b.type] ?? b.type} size="small" variant="outlined" />
                       </Stack>
                       <Typography variant="caption" color="text.secondary" display="block">
-                        Audience: {AUDIENCE_LABEL[b.audienceType ?? 'all'] ?? b.audienceType}
-                        {b.sentAt ? ` · Recipients ${b.sentCount}` : ''}
+                        Goes to: {goesTo(b)}
+                        {b.sentAt ? ` · Sent ${b.sentCount} · Failed ${b.failedCount}` : ''}
                       </Typography>
-                      {b.sentAt && (
-                        <Typography variant="caption" color="text.secondary" display="block">
-                          Delivered {b.deliveredCount} · Failed {b.failedCount} · Read {readRate(b)}%
-                        </Typography>
-                      )}
                       <Typography variant="caption" color="text.secondary" display="block">
                         By <StaffName name={b.createdBy?.name} userId={b.createdBy?.id} inline variant="caption" size={18} /> · {formatDate(b.createdAt)}
                       </Typography>
-                      {b.sentCount > 0 && (
-                        <Box mt={0.5}>
-                          <Stack direction="row" spacing={1} alignItems="center">
-                            <Typography variant="caption" color="text.secondary" sx={{ minWidth: 60 }}>
-                              Read {readRate(b)}%
-                            </Typography>
-                            <LinearProgress variant="determinate" value={readRate(b)}
-                              sx={{ flex: 1, height: 4, borderRadius: 2, bgcolor: '#E2E8F0',
-                                '& .MuiLinearProgress-bar': { bgcolor: '#06C755' } }} />
-                          </Stack>
-                        </Box>
-                      )}
                     </Box>
                     <Stack direction="row" spacing={0.5}>
-                      {['draft', 'approved'].includes(b.status) && isManager && (
+                      {canSendNow(b) && isManager && (
                         <Tooltip title="Send Now">
                           <IconButton size="small" color="success" aria-label="Send now" onClick={(e) => { e.stopPropagation(); sendNow(b.id); }}>
                             <Send fontSize="small" />
@@ -563,7 +578,7 @@ export default function BroadcastPage() {
             <Table size="small">
               <TableHead>
                 <TableRow sx={{ bgcolor: 'action.hover' }}>
-                  {['Date', 'Title', 'Type', 'Sender', 'Recipients', 'Sent', 'Read', 'Status', ''].map(h => (
+                  {['Date', 'Title', 'Type', 'Sender', 'Goes to', 'Sent', 'Failed', 'Status', ''].map(h => (
                     <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>
                   ))}
                 </TableRow>
@@ -575,7 +590,7 @@ export default function BroadcastPage() {
                   <TableRow><TableCell colSpan={9} sx={{ p: 0 }}>
                     {filterStatus
                       ? <EmptyState title="No matching announcements" message="Nothing has this status. Clear the Status filter to see all announcements." />
-                      : <EmptyState icon={<History />} title="No announcements sent yet" message="Announcements you create and send will be listed here with their delivery and read stats." />}
+                      : <EmptyState icon={<History />} title="No announcements sent yet" message="Announcements you create and send will be listed here with how many were sent and failed." />}
                   </TableCell></TableRow>
                 ) : shownBroadcasts.length === 0 ? (
                   <NoMatchRow query={query} cols={9} what="announcement" onClear={() => setQuery('')} />
@@ -589,24 +604,15 @@ export default function BroadcastPage() {
                     </TableCell>
                     <TableCell><Chip label={TYPE_LABEL[b.type] ?? b.type} size="small" variant="outlined" /></TableCell>
                     <TableCell><StaffName name={b.createdBy?.name} userId={b.createdBy?.id} /></TableCell>
-                    <TableCell>{b._count?.recipients ?? b.sentCount}</TableCell>
+                    <TableCell>{goesTo(b)}</TableCell>
                     <TableCell>{b.sentCount}</TableCell>
-                    <TableCell>
-                      {b.sentCount > 0 ? (
-                        <Stack direction="row" spacing={0.5} alignItems="center">
-                          <Typography variant="caption">{readRate(b)}%</Typography>
-                          <LinearProgress variant="determinate" value={readRate(b)}
-                            sx={{ width: 50, height: 4, borderRadius: 2,
-                              '& .MuiLinearProgress-bar': { bgcolor: '#06C755' } }} />
-                        </Stack>
-                      ) : '—'}
-                    </TableCell>
+                    <TableCell>{b.failedCount || '—'}</TableCell>
                     <TableCell>
                       <Chip label={statusLabel(b.status)} size="small" color={statusColor(b.status)} />
                     </TableCell>
                     <TableCell onClick={e => e.stopPropagation()}>
                       <Stack direction="row" spacing={0.5}>
-                        {['draft', 'approved'].includes(b.status) && isManager && (
+                        {canSendNow(b) && isManager && (
                           <Tooltip title="Send">
                             <IconButton size="small" color="success" aria-label="Send" onClick={() => sendNow(b.id)}>
                               <Send fontSize="small" />
@@ -690,11 +696,10 @@ export default function BroadcastPage() {
               <Grid container spacing={2} mb={3}>
                 {[
                   { label: 'Total Sent', value: analytics.totalSent, color: '#4F46E5' },
-                  { label: 'Total Read', value: analytics.totalRead, color: '#16A34A' },
-                  { label: 'Open Rate', value: `${analytics.openRate}%`, color: '#2563EB' },
-                  { label: 'Click Rate', value: `${analytics.clickRate}%`, color: '#D97706' },
+                  { label: 'Total Failed', value: analytics.totalFailed, color: '#DC2626' },
+                  { label: 'Announcements', value: (analytics.series ?? []).length, color: '#2563EB' },
                 ].map(c => (
-                  <Grid item xs={6} sm={3} key={c.label}>
+                  <Grid item xs={6} sm={4} key={c.label}>
                     <Card variant="outlined" sx={{ borderTop: `3px solid ${c.color}`, textAlign: 'center' }}>
                       <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
                         <Typography variant="h5" fontWeight={700} sx={{ color: c.color }}>{c.value}</Typography>
@@ -706,19 +711,22 @@ export default function BroadcastPage() {
               </Grid>
 
               <Paper sx={{ p: 2 }}>
-                <Typography variant="subtitle2" fontWeight={700} mb={2}>Read Rate — Last 30 Days</Typography>
+                <Typography variant="subtitle2" fontWeight={700}>Sent — Last 30 Days</Typography>
+                <Typography variant="caption" color="text.secondary" display="block" mb={2}>
+                  LINE does not tell us who received, opened or clicked these messages, so there are no read figures.
+                </Typography>
                 <Stack spacing={1}>
-                  {(analytics.series ?? []).slice(-14).map((s: any) => (
-                    <Stack key={s.date} direction="row" alignItems="center" spacing={1}>
+                  {(analytics.series ?? []).slice(-14).map((s: any, i: number) => (
+                    <Stack key={i} direction="row" alignItems="center" spacing={1}>
                       <Typography variant="caption" sx={{ minWidth: 80 }}>{s.date}</Typography>
                       <LinearProgress
                         variant="determinate"
-                        value={s.sent > 0 ? Math.round((s.read / s.sent) * 100) : 0}
+                        value={Math.round((s.sent / Math.max(1, ...(analytics.series ?? []).map((x: any) => x.sent))) * 100)}
                         sx={{ flex: 1, height: 10, borderRadius: 4,
                           '& .MuiLinearProgress-bar': { bgcolor: '#06C755' } }}
                       />
                       <Typography variant="caption" sx={{ minWidth: 40 }}>
-                        {s.sent > 0 ? `${Math.round((s.read / s.sent) * 100)}%` : '—'}
+                        {s.sent}
                       </Typography>
                     </Stack>
                   ))}
@@ -810,26 +818,21 @@ export default function BroadcastPage() {
                 onChange={e => setForm(f => ({ ...f, imageUrl: e.target.value }))} />
             </Grid>
 
-            <Grid item xs={12}><Divider><Typography variant="caption">LINE Audience</Typography></Divider></Grid>
-            <Grid item xs={12}>
-              <AudienceSelector value={audience} onChange={setAudience} broadcastType={form.type} />
-            </Grid>
             <Grid item xs={12}><Divider><Typography variant="caption">Recipients</Typography></Divider></Grid>
-
             <Grid item xs={12} sm={6}>
               <FormControl fullWidth size="small">
-                <InputLabel>Recipient Group</InputLabel>
-                <Select value={form.recipientType} label="Recipient Group"
+                <InputLabel>Goes to</InputLabel>
+                <Select value={form.recipientType} label="Goes to"
                   onChange={e => setForm(f => ({ ...f, recipientType: e.target.value }))}>
-                  {[
-                    { v: 'all', l: '👥 Everyone' }, { v: 'sale', l: '🏃 Sale' },
-                    { v: 'closer', l: '💼 Closer' }, { v: 'admin', l: '⚙️ Admin' },
-                    { v: 'executive', l: '👑 Executive' }, { v: 'agency', l: '🏢 Agencies (LINE-linked)' },
-                    { v: 'individual', l: '👤 Select Individuals' },
-                  ].map(o => <MenuItem key={o.v} value={o.v}>{o.l}</MenuItem>)}
+                  {RECIPIENT_GROUPS.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
                 </Select>
               </FormControl>
             </Grid>
+            {form.recipientType === 'audience' && (
+              <Grid item xs={12}>
+                <AudienceSelector value={audience} onChange={setAudience} broadcastType={form.type} />
+              </Grid>
+            )}
 
             {form.recipientType === 'individual' && (
               <Grid item xs={12} sm={6}>
@@ -932,9 +935,14 @@ export default function BroadcastPage() {
           </Button>
           {form.approvalRequired ? (
             <Button variant="contained" color="warning"
-              onClick={() => save()}
+              onClick={() => void submitSaved()}
               disabled={!form.title || !form.content || saving}>
               Submit for Approval
+            </Button>
+          ) : form.scheduleType !== 'immediate' ? (
+            <Button variant="contained" onClick={() => void submitSaved()}
+              disabled={!form.title || !form.content || saving || (form.scheduleType === 'scheduled' && !form.scheduledAt)}>
+              Save & Schedule
             </Button>
           ) : (
             <Button variant="contained"
@@ -1007,6 +1015,10 @@ export default function BroadcastPage() {
                 <Typography variant="caption" color="text.secondary">Sent At</Typography>
                 <Typography>{formatDateTime(detail.sentAt)}</Typography>
               </Grid>
+              <Grid item xs={12}>
+                <Typography variant="caption" color="text.secondary">Goes To</Typography>
+                <Typography>{goesTo(detail)}</Typography>
+              </Grid>
 
               <Grid item xs={12}>
                 <Typography variant="caption" color="text.secondary">Content</Typography>
@@ -1020,7 +1032,6 @@ export default function BroadcastPage() {
                 <Stack direction="row" spacing={2} flexWrap="wrap">
                   {[
                     { l: 'Sent', v: detail.sentCount, c: '#4F46E5' },
-                    { l: 'Read', v: detail.readCount, c: '#06C755' },
                     { l: 'Failed', v: detail.failedCount, c: '#DC2626' },
                   ].map(s => (
                     <Box key={s.l} sx={{ textAlign: 'center', minWidth: 80 }}>
@@ -1053,7 +1064,7 @@ export default function BroadcastPage() {
           )}
         </DialogContent>
         <DialogActions>
-          {detail && ['draft', 'approved'].includes(detail.status) && isManager && (
+          {detail && canSendNow(detail) && isManager && (
             <Button variant="contained" startIcon={<Send />}
               sx={{ bgcolor: '#06C755', '&:hover': { bgcolor: '#00A846' } }}
               onClick={() => { sendNow(detail.id); setDetailId(null); }}>

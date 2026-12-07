@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { BroadcastService } from './broadcast.service';
@@ -46,8 +46,7 @@ export class BroadcastScheduler {
     }).catch(() => []);
     for (const b of dueOnce) {
       this.logger.log(`Auto-sending scheduled broadcast "${b.title}" (${b.id})`);
-      await this.sender.sendBroadcast(b.id, b.createdById, { keepActive: false }).catch((e) =>
-        this.logger.error(`scheduled send failed ${b.id}: ${String(e)}`));
+      await this.sender.sendBroadcast(b.id, b.createdById, { keepActive: false }).catch((e) => this.stopped(b.id, e));
     }
 
     // 2) recurring — ถึงรอบตามความถี่/วัน/เวลา (เทียบเวลาไทย) และยังไม่เกิน recurringUntil
@@ -59,7 +58,7 @@ export class BroadcastScheduler {
       },
       select: {
         id: true, title: true, createdById: true, recurringFreq: true,
-        recurringDay: true, recurringTime: true, lastRunAt: true,
+        recurringDay: true, recurringTime: true, lastRunAt: true, updatedAt: true,
       },
       take: 50,
     }).catch(() => []);
@@ -68,14 +67,26 @@ export class BroadcastScheduler {
     for (const b of recurring) {
       if (!this.recurringDue(b, np)) continue;
       this.logger.log(`Auto-sending recurring broadcast "${b.title}" (${b.id}, ${b.recurringFreq})`);
-      await this.sender.sendBroadcast(b.id, b.createdById, { keepActive: true }).catch((e) =>
-        this.logger.error(`recurring send failed ${b.id}: ${String(e)}`));
+      await this.sender.sendBroadcast(b.id, b.createdById, { keepActive: true, dueSince: b.lastRunAt }).catch((e) => this.stopped(b.id, e));
     }
+  }
+
+  /**
+   * A send the rules refused is marked Failed with the reason, where somebody can see it and fix it;
+   * left as Scheduled it would be refused again every minute and look as if it were still waiting.
+   * Anything else (the database, the network) is tried again next minute, as before.
+   */
+  private async stopped(id: string, e: unknown) {
+    this.logger.error(`automatic send failed ${id}: ${String(e)}`);
+    if (!(e instanceof HttpException)) return;
+    // only while it still waits: another server may be sending it at this moment
+    const { count } = await this.db.broadcast.updateMany({ where: { id, status: { in: ['approved', 'scheduled'] }, OR: [{ lastRunAt: null }, { lastRunAt: { lt: new Date(Date.now() - 60_000) } }] }, data: { status: 'failed' } });
+    if (count) await this.db.broadcastLog.create({ data: { broadcastId: id, action: 'not_sent', detail: e.message.slice(0, 500) } });
   }
 
   // due เมื่อ: ถึงวัน+เวลาที่กำหนด (เวลาไทย) และยังไม่เคยยิงในรอบนี้ (lastRunAt คนละวัน)
   private recurringDue(
-    b: { recurringFreq: string | null; recurringDay: number | null; recurringTime: string | null; lastRunAt: Date | null },
+    b: { recurringFreq: string | null; recurringDay: number | null; recurringTime: string | null; lastRunAt: Date | null; updatedAt?: Date },
     np: ReturnType<typeof thaiParts>,
   ): boolean {
     const time = b.recurringTime || '08:00';
@@ -85,6 +96,13 @@ export class BroadcastScheduler {
     if (b.lastRunAt) {
       const lp = thaiParts(b.lastRunAt);
       if (lp.ymd === np.ymd) return false;
+    }
+
+    // Scheduled (or approved) after today's time: the first one is the next round. Nothing else touches
+    // the row while it waits, so `updatedAt` is when that happened.
+    if (b.updatedAt) {
+      const since = thaiParts(b.updatedAt);
+      if (since.ymd === np.ymd && since.hhmm > time) return false;
     }
 
     switch (b.recurringFreq) {

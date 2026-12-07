@@ -7,6 +7,7 @@ import { Request, Response } from 'express';
 import { memoryStorage } from 'multer';
 import { ChatService } from './chat.service';
 import { CurrentUser } from '../auth/guards';
+import { CreateTaskDto } from '../task/dto/task.dto';
 
 const uploadInterceptor = FileInterceptor('file', {
   storage: memoryStorage(),
@@ -135,6 +136,12 @@ export class ChatController {
   @Delete('conversations/:id/members/:memberId')
   removeMember(@CurrentUser() user: any, @Param('id') id: string, @Param('memberId') memberId: string) {
     return this.chat.removeMember(user.id, id, memberId);
+  }
+
+  /** Make this message into a task (owner, 2026-12-07). Members of the conversation only. */
+  @Post('messages/:id/task')
+  makeTask(@CurrentUser() user: any, @Param('id') id: string, @Body() dto: CreateTaskDto) {
+    return this.chat.makeTask(user, id, dto);
   }
 
   @Delete('messages/:id')

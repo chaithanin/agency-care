@@ -117,6 +117,22 @@ export function canChangeTask(user: RoleHolder, me: TaskActor, task: EditableTas
   return false;
 }
 
+/**
+ * May this person open the task's page? Management, anybody on it, and whoever made it - by either
+ * id, for the reason above (`createdById` is an employee id or a user id, depending on the screen).
+ * ManagementService.assertTaskAccess asks this; it also lets in people named with @ on the task.
+ */
+export function mayOpenTask(
+  user: { id: string; role?: string | null; activeRole?: string | null },
+  employeeId: string | null,
+  task: Pick<EditableTask, 'assignedToId' | 'assigneeIds' | 'createdById'>,
+): boolean {
+  if ((ADMIN_ROLES as readonly string[]).includes(user.role ?? user.activeRole ?? '')) return true;
+  const people = (task.assigneeIds?.length ? task.assigneeIds : [task.assignedToId]).filter(Boolean) as string[];
+  if (employeeId && people.includes(employeeId)) return true;
+  return !!task.createdById && (task.createdById === user.id || task.createdById === employeeId);
+}
+
 const BASE: Record<string, TaskStatusName[]> = {
   pending: ['in_progress', 'done', 'cancelled'],
   overdue: ['in_progress', 'done', 'cancelled'],

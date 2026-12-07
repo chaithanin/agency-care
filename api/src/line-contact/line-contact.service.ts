@@ -4,6 +4,7 @@ import { auditQuietly } from '../audit/audit-changes';
 import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from '../notification/line.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { isLineUserId } from '../line-rich-menu/rich-menu.definitions';
 
 /** Broadcast types that are internal-only (rule 4) — may only go to the `sales` audience. */
 export const INTERNAL_TYPES = ['hr', 'it', 'training'];
@@ -12,6 +13,21 @@ export const ROLE_TYPES = ['sales', 'customer', 'agency', 'partner', 'other'];
 const ALL_ROLE_TYPES = ['sales', 'customer', 'agency'];
 
 const MANAGER_ROLES = ['admin', 'manager', 'super_admin'];
+
+export interface AudienceFilter {
+  contactTypes?: string[]; agencyId?: string; assignedSellerId?: string; language?: string; projectInterest?: string;
+}
+export interface AudienceOptions {
+  audienceType: string; // sales | customer | agency | all | custom
+  audienceFilter?: Record<string, unknown> | null;
+  includeUnclassified?: boolean;
+  broadcastType?: string;
+}
+/** One LINE account in an audience. `id` is for the screen; the two record ids say who they are. */
+export interface AudiencePerson {
+  id: string; lineContactId: string | null; employeeId: string | null;
+  lineUserId: string; displayName: string | null; pictureUrl: string | null; matchedRoles: string[];
+}
 
 @Injectable()
 export class LineContactService {
@@ -25,7 +41,7 @@ export class LineContactService {
   ) {}
 
   // ── Permissions (server-side; decided on user.role, matching this repo's convention) ──
-  private isManager(user: RequestUser) {
+  private isManager(user: Pick<RequestUser, 'role'>) {
     return MANAGER_ROLES.includes(user.role ?? '');
   }
   private async isAgencySupport(user: RequestUser) {
@@ -39,7 +55,7 @@ export class LineContactService {
     throw new ForbiddenException('Only Admin, Manager or Agency Support can classify contacts');
   }
   /** Manager/Admin only: the `sales` role, Include Unclassified, and sending to customers/agencies. */
-  private assertManager(user: RequestUser, what: string) {
+  private assertManager(user: Pick<RequestUser, 'role'>, what: string) {
     if (!this.isManager(user)) throw new ForbiddenException(`Only Admin or Manager can ${what}`);
   }
 
@@ -261,14 +277,8 @@ export class LineContactService {
   }
 
   // ── Audience resolution (rules 3, 4, 7, 8) ────────────────────────────────
-  /**
-   * Resolves an audience to DISTINCT contacts. Always queried at line_contacts level with a
-   * `roles: { some }` EXISTS filter — never by iterating roles, which would duplicate sends (rule 7).
-   */
-  async resolveAudience(
-    user: RequestUser,
-    opts: { audienceType: string; audienceFilter?: any; includeUnclassified?: boolean; broadcastType?: string },
-  ) {
+  /** Rules 3 and 4, and "customers and agencies are written to by Manager/Admin only". Throws when refused. */
+  assertMayTarget(user: Pick<RequestUser, 'role'>, opts: AudienceOptions) {
     const { audienceType } = opts;
     // Rule 4 — internal message types may only target sales.
     if (opts.broadcastType && INTERNAL_TYPES.includes(opts.broadcastType) && audienceType !== 'sales') {
@@ -278,8 +288,28 @@ export class LineContactService {
     if (opts.includeUnclassified) this.assertManager(user, 'include Unclassified contacts');
     // Sending to customers/agencies is Manager/Admin only.
     if (['customer', 'agency', 'all', 'custom'].includes(audienceType)) this.assertManager(user, 'send to customers or agencies');
+  }
 
-    const f = opts.audienceFilter ?? {};
+  /** The audience, for a person allowed to write to it. The count, the preview and the send all end here. */
+  async resolveAudience(user: Pick<RequestUser, 'role'>, opts: AudienceOptions) {
+    this.assertMayTarget(user, opts);
+    return this.findAudience(opts);
+  }
+
+  /**
+   * Resolves an audience to DISTINCT people. It checks nothing: callers go through `resolveAudience`,
+   * or have called `assertMayTarget` for the person behind the send. Contacts are queried at line_contacts level with a
+   * `roles: { some }` EXISTS filter — never by iterating roles, which would duplicate sends (rule 7).
+   *
+   * Staff and agencies who linked LINE themselves are added (2026-12-07): `onFollow` is the only
+   * thing that gives a contact the Sales or Agency role, and it runs when somebody ADDS the bot —
+   * usually before they link, and never for anyone linked before this table existed. So "Sales"
+   * resolved to one person while the old staff send reached everybody linked. The link itself is
+   * the evidence rule 1 asks for. One entry per LINE account, whichever way it was found.
+   */
+  async findAudience(opts: AudienceOptions) {
+    const { audienceType } = opts;
+    const f = (opts.audienceFilter ?? {}) as AudienceFilter;
     const roleWhere: any = {};
     if (audienceType === 'custom') {
       if (f.contactTypes?.length) roleWhere.contactType = { in: f.contactTypes };
@@ -298,35 +328,89 @@ export class LineContactService {
     const clauses: any[] = [{ ...base, roles: { some: roleWhere } }];
     if (opts.includeUnclassified) clauses.push({ ...base, roles: { none: {} } });
 
-    const contacts = await this.prisma.lineContact.findMany({
-      where: { OR: clauses },
-      include: { roles: { select: { contactType: true } } },
-      take: 5000,
-    });
+    const [contacts, linked] = await Promise.all([
+      this.prisma.lineContact.findMany({
+        where: { OR: clauses },
+        include: { roles: { select: { contactType: true } } },
+        take: 5000,
+      }),
+      this.linkedPeople(audienceType, f),
+    ]);
+
+    const people = new Map<string, AudiencePerson>();
+    for (const c of contacts) {
+      people.set(c.lineUserId, {
+        id: c.id, lineContactId: c.id, employeeId: null, lineUserId: c.lineUserId, displayName: c.displayName, pictureUrl: c.pictureUrl,
+        matchedRoles: [...new Set(c.roles.map((r) => r.contactType))],
+      });
+    }
+    if (linked.length) {
+      // A linked person who blocked or left the bot is still blocked (rule 8), so their contact decides.
+      const known = await this.prisma.lineContact.findMany({
+        where: { lineUserId: { in: linked.map((p) => p.lineUserId) } },
+        select: { id: true, lineUserId: true, status: true, displayName: true, pictureUrl: true },
+      });
+      const byLine = new Map(known.map((k) => [k.lineUserId, k]));
+      for (const p of linked) {
+        const contact = byLine.get(p.lineUserId);
+        if (contact && contact.status !== 'active') continue;
+        const had = people.get(p.lineUserId);
+        people.set(p.lineUserId, {
+          id: had?.id ?? contact?.id ?? `${p.role}:${p.recordId}`,
+          lineContactId: had?.lineContactId ?? contact?.id ?? null,
+          employeeId: p.role === 'sales' ? p.recordId : had?.employeeId ?? null,
+          lineUserId: p.lineUserId,
+          displayName: had?.displayName ?? contact?.displayName ?? p.name,
+          pictureUrl: had?.pictureUrl ?? contact?.pictureUrl ?? null,
+          matchedRoles: [...new Set([...(had?.matchedRoles ?? []), p.role])],
+        });
+      }
+    }
+    const list = [...people.values()];
 
     // Excluded counts for the Preview step (rule 8) — so the sender sees where people went.
     const [blocked, inactive, unclassifiedExcluded] = await Promise.all([
       this.prisma.lineContact.count({ where: { status: 'blocked' } }),
       this.prisma.lineContact.count({ where: { status: 'inactive' } }),
-      opts.includeUnclassified ? Promise.resolve(0) : this.prisma.lineContact.count({ where: { status: 'active', roles: { none: {} } } }),
+      opts.includeUnclassified ? Promise.resolve(0) : this.prisma.lineContact.count({
+        // somebody reached through their own link is not left out, whatever their contact says
+        where: { status: 'active', roles: { none: {} }, lineUserId: { notIn: linked.map((p) => p.lineUserId) } },
+      }),
     ]);
 
     const byType: Record<string, number> = {};
-    for (const c of contacts) for (const t of [...new Set(c.roles.map((r) => r.contactType))]) byType[t] = (byType[t] ?? 0) + 1;
+    for (const c of list) for (const t of c.matchedRoles) byType[t] = (byType[t] ?? 0) + 1;
 
-    return {
-      contacts: contacts.map((c) => ({
-        id: c.id, lineUserId: c.lineUserId, displayName: c.displayName, pictureUrl: c.pictureUrl,
-        matchedRoles: [...new Set(c.roles.map((r) => r.contactType))],
-      })),
-      total: contacts.length,
-      byType,
-      excluded: { blocked, inactive, unclassified: unclassifiedExcluded },
-    };
+    return { contacts: list, total: list.length, byType, excluded: { blocked, inactive, unclassified: unclassifiedExcluded } };
+  }
+
+  /**
+   * Active staff and agencies with their own LINE link, when the audience asks for that group. The
+   * language, project and seller filters describe a contact, so a filter like that leaves these
+   * people to the contact query alone.
+   */
+  private async linkedPeople(audienceType: string, f: AudienceFilter) {
+    const wants = (t: string) => audienceType === t || audienceType === 'all'
+      || (audienceType === 'custom' && (!f.contactTypes?.length || f.contactTypes.includes(t)));
+    if (f.language || f.projectInterest || (audienceType === 'custom' && f.assignedSellerId)) return [];
+    const agencyId = audienceType === 'custom' ? f.agencyId : undefined;
+    const [staff, agencies] = await Promise.all([
+      wants('sales') && !agencyId
+        ? this.prisma.employee.findMany({ where: { lineUserId: { not: null }, isActive: true }, select: { id: true, name: true, lineUserId: true } })
+        : [],
+      wants('agency')
+        ? this.prisma.agency.findMany({ where: { lineUserId: { not: null }, ...(agencyId ? { id: agencyId } : {}) }, select: { id: true, name: true, lineUserId: true } })
+        : [],
+    ]);
+    return [
+      ...staff.map((e) => ({ role: 'sales', recordId: e.id, name: e.name, lineUserId: (e.lineUserId ?? '').trim() })),
+      ...agencies.map((a) => ({ role: 'agency', recordId: a.id, name: a.name ?? null, lineUserId: (a.lineUserId ?? '').trim() })),
+      // an employee record can hold a blank or hand-typed value, which LINE refuses
+    ].filter((p) => isLineUserId(p.lineUserId));
   }
 
   /** Recipient count only — used for the live counter in step 1 / Custom Selection. */
-  async audienceCount(user: RequestUser, opts: { audienceType: string; audienceFilter?: any; includeUnclassified?: boolean; broadcastType?: string }) {
+  async audienceCount(user: RequestUser, opts: AudienceOptions) {
     const r = await this.resolveAudience(user, opts);
     return { total: r.total, byType: r.byType, excluded: r.excluded };
   }
