@@ -29,7 +29,7 @@ type TargetRow = {
 };
 type Field = 'salesTarget' | 'visitTarget' | 'callTarget';
 const FIELDS: { key: Field; label: string; hint: string }[] = [
-  { key: 'salesTarget', label: 'Sales (฿)', hint: 'Closed deals this month, sales value. Leases are not counted.' },
+  { key: 'salesTarget', label: 'Sales (฿)', hint: 'Rooms booked in Mango this month at the net price, as Deals Closed on CRM 360.' },
   { key: 'visitTarget', label: 'Agency visits', hint: 'Visits done this month that are not calls or texts, as the KPI page counts them.' },
   { key: 'callTarget', label: 'Calls', hint: 'Call plans done with a report this month.' },
 ];
@@ -123,7 +123,7 @@ export default function SellerTargetsDialog({ open, period: initialPeriod, onClo
       <DialogContent dividers>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} sx={{ mb: 2 }}>
           <TextField label="Month" type="month" size="small" value={period} onChange={(e) => setPeriod(e.target.value)}
-            InputLabelProps={{ shrink: true }} sx={{ width: 180 }} disabled={saving} />
+            InputLabelProps={{ shrink: true }} sx={{ width: 200, flexShrink: 0 }} disabled={saving} />
           <Typography variant="body2" color="text.secondary">
             {FIELDS.map((f) => `${f.label}: ${f.hint}`).join(' · ')}
           </Typography>

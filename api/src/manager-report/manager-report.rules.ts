@@ -6,12 +6,14 @@
  *
  * The report counts nothing on its own if another page already counts it: visitors come from the
  * CRM 360 service, agency visits / calls / texts from the Seller Performance split
- * (dashboard/seller-activity-split.ts), the deals on hold from deals/holding-bucket.rules.ts, overdue
- * tasks from task/task-overdue.rules.ts. What is left here is what only this report needs: which
+ * (dashboard/seller-activity-split.ts), rooms sold and cancelled from Mango by the rules of the Mango
+ * sales report (integrations/mango-re/mango-sales.rules.ts), the deals on hold from
+ * deals/holding-bucket.rules.ts, overdue tasks from task/task-overdue.rules.ts. What is left here is what only this report needs: which
  * month a target belongs to, what a deal's stage change means for "booked / holding / closed /
  * cancelled", and how far a seller is against a target. Pure functions, so a test can load them.
  */
 import { holdingSideOf } from '../deals/holding-bucket.rules';
+import { MangoSaleRow, bySeller, sellerKeyOf } from '../integrations/mango-re/mango-sales.rules';
 
 /** 'YYYY-MM' of a 'YYYY-MM-DD' day. Targets are monthly, so a range reads the month it ends in. */
 export function monthOf(day: string): string {
@@ -109,6 +111,64 @@ export function latestMovePerDeal<T extends { bookingId: string; move: DealMove;
   }
   return [...best.values()].sort((a, b) => b.changedAt.getTime() - a.changedAt.getTime());
 }
+
+/**
+ * Whether a close or a cancellation is still true. A deal closed at 17:42 and cancelled at 17:44 is
+ * not a closed deal, and one cancelled by mistake and reopened is not a cancelled one, so both count
+ * only while the deal is still at such a stage. Moves into Reservation and Holding are events of the
+ * period and stay counted after the deal has gone on.
+ */
+export function moveStands(
+  move: DealMove,
+  stageNow: string | null | undefined,
+  wonKeys: ReadonlySet<string>,
+  lostKeys: ReadonlySet<string>,
+): boolean {
+  if (move === 'closed') return !!stageNow && wonKeys.has(stageNow);
+  if (move === 'cancelled') return !!stageNow && lostKeys.has(stageNow);
+  return true;
+}
+
+/**
+ * Which of our accounts each Mango seller is, by `sellerKeyOf`. Grouped by `bySeller`, as the Mango
+ * sales report does, because only the longest spelling of a name carries the nickname our people are
+ * recorded under. Built from every Mango row, so a person is the same person in every period.
+ */
+export function mangoSellerUsers(
+  rows: readonly MangoSaleRow[],
+  resolve: (name: string | null) => { userId: string | null; userName: string | null },
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const g of bySeller([...rows], resolve)) {
+    if (g.userId) out.set(sellerKeyOf({ saleName: g.saleName, saleCode: g.saleCode } as MangoSaleRow), g.userId);
+  }
+  return out;
+}
+
+/** One sale as the targets read it: whose it is (our user id, or nobody we know), and what it is worth. */
+export interface SaleForTarget { userId: string | null; seller: string; units: number; value: number }
+
+/**
+ * The month's sales per seller on the report, and what is left over: rooms sold by somebody who is
+ * not in the seller list, or under a name nobody has mapped. The rest is returned, not dropped, so
+ * the sellers and the rest always add up to the month's total.
+ */
+export function splitSales(sales: readonly SaleForTarget[], employeeOfUser: ReadonlyMap<string, string>) {
+  const by = new Map<string, { value: number; units: number }>();
+  const other = { value: 0, units: 0, names: [] as string[] };
+  for (const s of sales) {
+    const empId = s.userId ? employeeOfUser.get(s.userId) : undefined;
+    const bucket = empId ? (by.get(empId) ?? { value: 0, units: 0 }) : other;
+    bucket.value = Math.round((bucket.value + s.value) * 100) / 100;
+    bucket.units += s.units;
+    if (empId) by.set(empId, bucket);
+    else if (!other.names.includes(s.seller)) other.names.push(s.seller);
+  }
+  return { by, other };
+}
+
+/** A call nobody answered, as the Calls page counts it (web/src/utils/callStats.ts MISSED_STATUSES). */
+export const MISSED_CALL_STATUSES: readonly string[] = ['missed', 'rejected', 'failed'];
 
 /** The keys a target may be saved with: the three the owner named, and the two KPI already had. */
 export const TARGET_KEYS = ['salesTarget', 'visitTarget', 'callTarget', 'newAgencyTarget', 'followupTarget'] as const;

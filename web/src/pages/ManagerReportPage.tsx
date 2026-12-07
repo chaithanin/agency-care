@@ -53,6 +53,11 @@ type DealRow = {
   units: number; value: number; rental: boolean; seller: string; agencyId: string | null; agency: string | null; leadId: string | null;
 };
 type MoveTotal = { deals: number; units: number; value: number };
+type SaleState = 'sold' | 'cancelled';
+type SaleRow = {
+  id: string; state: SaleState; date: string | null; bookingId: string | null; project: string; room: string; customer: string;
+  seller: string; number: string | null; units: number; value: number;
+};
 type Report = {
   range: { from: string; to: string; today: string; period: string; monthStart: string; asOf: string };
   person: { employeeId: string; name: string; photoUrl: string | null } | null;
@@ -60,7 +65,8 @@ type Report = {
   counting: Record<string, string>;
   headline: {
     visitors: number; agencyVisits: number; calls: number; callLog: number; onlineLeads: number;
-    booked: number; bookedUnits: number; holdingNow: number; cancelled: number; adSpend: number;
+    sold: number; soldValue: number; cancelled: number; cancelledValue: number;
+    reserved: number; putOnHold: number; holdingNow: number; adSpend: number;
   };
   visitors: null | {
     total: number; withAgency: number; direct: number; walkIn: number; online: number; call: number;
@@ -88,6 +94,8 @@ type Report = {
     ads: { adId: string; ad: string; campaign: string; account: string; spend: number; impressions: number; clicks: number; leads: number; days: number; thumbnailUrl: string | null; title: string | null; status: string | null }[];
     freya: { label: string; url: string }[]; companyWide: boolean;
   };
+  /** Rooms sold and cancelled: Mango's, as CRM 360's Deals Closed; the deal board only when Mango is not connected. */
+  sales: { source: 'mango' | 'agency_care'; sold: { units: number; value: number }; cancelled: { units: number; value: number }; rows: SaleRow[] };
   deals: { reservation: MoveTotal; holding: MoveTotal; closed: MoveTotal; cancelled: MoveTotal; rows: DealRow[]; now: { holding: number; reservation: number; total: number; value: number } | null };
   tasks: { open: number; overdue: number; waiting: number; awaiting: number; team: { employeeId: string; name: string; position: string; photoUrl: string | null; active: number; today: number; overdue: number; waiting: number; workload: string }[] };
   meetings: { id: string; type: string; title: string; date: string; time: string | null; attendees: number; agendaItems: number; actionItems: number }[];
@@ -98,9 +106,13 @@ type Report = {
   sellers: {
     employeeId: string; name: string; code: string | null; position: string | null; photoUrl: string | null;
     split: Split; callLog: number; onlineLeads: number; tasks: { open: number; overdue: number };
-    month: { visits: TargetFig; calls: TargetFig; sales: TargetFig & { deals: number } };
+    month: { visits: TargetFig; calls: TargetFig; sales: TargetFig & { units: number } };
   }[];
-  targets: { period: string; visits: TargetFig; calls: TargetFig; sales: TargetFig; sellersWithTargets: number };
+  targets: {
+    period: string; visits: TargetFig; calls: TargetFig; sales: TargetFig; sellersWithTargets: number;
+    /** Sold by somebody who is not a seller in the table, or under a Mango name nobody has mapped. */
+    salesOther: { units: number; value: number; names: string[] } | null;
+  };
 };
 
 const PRESET_KEYS: { key: string; label: string }[] = [
@@ -113,9 +125,13 @@ const PRESET_KEYS: { key: string; label: string }[] = [
 const TARGET_ROLES = ['super_admin', 'admin', 'manager', 'closer'];
 const num = (n: number | null | undefined) => (n ?? 0).toLocaleString('en-US');
 const MOVE_META: Record<DealMove, { label: string; color: 'primary' | 'warning' | 'success' | 'error' }> = {
-  reservation: { label: 'Booked', color: 'primary' },
+  reservation: { label: 'Reservation', color: 'primary' },
   holding: { label: 'Holding', color: 'warning' },
   closed: { label: 'Closed', color: 'success' },
+  cancelled: { label: 'Cancelled', color: 'error' },
+};
+const SALE_META: Record<SaleState, { label: string; color: 'success' | 'error' }> = {
+  sold: { label: 'Booked / closed', color: 'success' },
   cancelled: { label: 'Cancelled', color: 'error' },
 };
 const PACE_META: Record<Pace, { label: string; color: 'success' | 'info' | 'error' | 'default' }> = {
@@ -139,7 +155,7 @@ function Section({ id, title, hint, right, children }: { id: string; title: stri
           <Typography component="h2" sx={{ fontSize: { xs: 20, md: 24 }, fontWeight: 800, lineHeight: 1.2 }}>{title}</Typography>
           {hint && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{hint}</Typography>}
         </Box>
-        {right}
+        {right && <Box sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}>{right}</Box>}
       </Stack>
       {children}
     </Paper>
@@ -202,9 +218,11 @@ function TargetCell({ t, money }: { t: TargetFig; money?: boolean }) {
 }
 
 /** A table that opens a record from each row. */
-function RowsTable<T>({ rows, cols, onRow, empty, max = 50 }: {
+function RowsTable<T>({ rows, cols, onRow, empty, max = 50, total }: {
   rows: T[]; cols: { label: string; render: (r: T) => ReactNode; align?: 'left' | 'right' | 'center'; w?: number }[];
   onRow?: (r: T) => void; empty: string; max?: number;
+  /** How many there are in all, when the list carries only the newest of them. */
+  total?: number;
 }) {
   const [all, setAll] = useState(false);
   if (!rows.length) return <Empty>{empty}</Empty>;
@@ -226,7 +244,10 @@ function RowsTable<T>({ rows, cols, onRow, empty, max = 50 }: {
         </Table>
       </TableContainer>
       {rows.length > max && (
-        <Button size="small" onClick={() => setAll((a) => !a)} sx={{ mt: 0.5 }}>{all ? 'Show fewer' : `Show all ${rows.length}`}</Button>
+        <Button size="small" onClick={() => setAll((a) => !a)} sx={{ mt: 0.5 }}>{all ? 'Show fewer' : `Show ${total && total > rows.length ? 'the newest' : 'all'} ${num(rows.length)}`}</Button>
+      )}
+      {!!total && total > rows.length && (
+        <Typography variant="body2" color="text.secondary">This list carries the newest {num(rows.length)} of {num(total)}. The figures above count all of them.</Typography>
       )}
     </>
   );
@@ -250,6 +271,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const [people, setPeople] = useState<{ employeeId: string; name: string }[]>([]);
   const [targetsOpen, setTargetsOpen] = useState(false);
   const [dealFilter, setDealFilter] = useState<DealMove | null>(null);
+  const [saleFilter, setSaleFilter] = useState<SaleState | null>(null);
   const [visitModal, setVisitModal] = useState<{ pic: string; purpose: string; visits: PicVisitRef[] } | null>(null);
   const canSetTargets = !!role && TARGET_ROLES.includes(role);
 
@@ -303,6 +325,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const v = data?.visitors;
   const h = data?.headline;
   const dealRows = (data?.deals.rows ?? []).filter((r) => !dealFilter || r.move === dealFilter);
+  const saleRows = (data?.sales.rows ?? []).filter((r) => !saleFilter || r.state === saleFilter);
+  const saleSource = data?.sales.source === 'mango' ? ' · Mango' : ' · deal board';
   const maxSpend = Math.max(1, ...(data?.marketing.days ?? []).map((d) => d.spend));
 
   return (
@@ -376,14 +400,14 @@ export default function ManagerReportPage({ role }: { role?: string }) {
               sub={data.onlineLeads.byChannel.slice(0, 2).map((c) => `${c.key} ${c.count}`).join(' · ') || undefined} />
             <BigTile label="Ad spend" value={formatMoneyShort(h.adSpend)} color="#ea580c" onClick={() => scrollTo('marketing')}
               sub={data.marketing.hasData ? `${num(data.marketing.impressions)} impressions` : 'No ad figures for these days'} />
-            <BigTile label="Units booked" value={num(h.bookedUnits)} color="#16a34a" onClick={() => { setDealFilter('reservation'); scrollTo('deals'); }}
-              sub={`${num(h.booked)} deal${h.booked === 1 ? '' : 's'} booked`} />
+            <BigTile label="Units booked / closed" value={num(h.sold)} color="#16a34a" onClick={() => { setSaleFilter('sold'); scrollTo('sales'); }}
+              sub={`${formatMoneyShort(h.soldValue)}${saleSource}`} />
+            <BigTile label="New reservations" value={num(h.reserved)} color="#059669" onClick={() => { setDealFilter('reservation'); scrollTo('deals'); }}
+              sub={`${num(h.putOnHold)} put on hold · deal board`} />
             <BigTile label="Holding now" value={num(h.holdingNow)} color="#ca8a04" to="/bookings/holding"
               sub={data.deals.now ? `${num(data.deals.now.reservation)} reserved · on the board today` : 'On the board today'} />
-            <BigTile label="Closed" value={num(data.deals.closed.deals)} color="#059669" onClick={() => { setDealFilter('closed'); scrollTo('deals'); }}
-              sub={formatMoneyShort(data.deals.closed.value)} />
-            <BigTile label="Cancelled" value={num(h.cancelled)} color="#dc2626" onClick={() => { setDealFilter('cancelled'); scrollTo('deals'); }}
-              sub={`${num(data.deals.cancelled.units)} units`} />
+            <BigTile label="Units cancelled" value={num(h.cancelled)} color="#dc2626" onClick={() => { setSaleFilter('cancelled'); scrollTo('sales'); }}
+              sub={`${formatMoneyShort(h.cancelledValue)}${saleSource}`} />
             <BigTile label="Overdue tasks" value={num(data.tasks.overdue)} color="#b91c1c" onClick={() => scrollTo('tasks')}
               sub={`${num(data.tasks.open)} open · ${num(data.tasks.awaiting)} awaiting approval`} />
           </Box>
@@ -505,7 +529,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
               {/* the log below is this figure's list: the Calls page takes no range from a link */}
               <Fig label="Calls in the phone log" value={data.calls.log.total} onClick={() => document.getElementById('mr-call-log')?.scrollIntoView({ behavior: 'smooth' })} />
               <Fig label="Outgoing" value={data.calls.log.outbound} />
-              <Fig label="Missed" value={data.calls.log.missed} tone="#dc2626" />
+              <Fig label="Missed / rejected" value={data.calls.log.missed} tone="#dc2626" />
             </Grid>
             <Box sx={{ display: 'grid', gap: 2, mt: 2, gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' } }}>
               <Box>
@@ -520,7 +544,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
               </Box>
               <Box id="mr-call-log">
                 <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>Phone log</Typography>
-                <RowsTable rows={data.calls.log.rows} empty="No call in the phone log for this period." max={25}
+                <RowsTable rows={data.calls.log.rows} total={data.calls.log.total} empty="No call in the phone log for this period." max={25}
                   onRow={(c) => nav(c.leadId ? `/customers/${c.leadId}` : c.agencyId ? `/agencies/${c.agencyId}` : '/calls')}
                   cols={[
                     { label: 'Time', render: (c) => formatDateTime(c.at), w: 150 },
@@ -539,7 +563,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
               <Chip color="secondary" label={`${num(data.onlineLeads.total)} leads`} sx={{ fontWeight: 800, fontSize: 16, height: 36 }} />
               {data.onlineLeads.byChannel.map((c) => <Chip key={c.key} variant="outlined" label={`${c.key}: ${num(c.count)}`} sx={{ fontSize: 15, height: 36 }} />)}
             </Stack>
-            <RowsTable rows={data.onlineLeads.rows} empty="No online lead registered in this period." onRow={(l) => nav(`/customers/${l.id}`)}
+            <RowsTable rows={data.onlineLeads.rows} total={data.onlineLeads.total} empty="No online lead registered in this period." onRow={(l) => nav(`/customers/${l.id}`)}
               cols={[
                 { label: 'Registered', render: (l) => formatDateTime(l.at), w: 160 },
                 { label: 'Customer', render: (l) => l.name },
@@ -607,8 +631,39 @@ export default function ManagerReportPage({ role }: { role?: string }) {
             </Stack>
           </Section>
 
+          {/* ── sold and cancelled ── */}
+          <Section id="sales" title="Units booked / closed, and cancelled" hint={data.sales.source === 'mango' ? data.counting.sales : data.counting.salesFallback}
+            right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/bookings/sold')}>Sold Deals</Button>}>
+            <Grid min={200}>
+              {(Object.keys(SALE_META) as SaleState[]).map((k) => (
+                <DrillDown key={k} onClick={() => setSaleFilter(saleFilter === k ? null : k)} active={saleFilter === k} label={`Show ${SALE_META[k].label} units`}>
+                  <Box sx={{ p: 1.5, borderRadius: 1.5, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider' }}>
+                    <Typography sx={{ fontSize: 30, fontWeight: 800, lineHeight: 1.1 }}>{num(data.sales[k].units)}</Typography>
+                    <Typography sx={{ fontSize: 15, fontWeight: 700 }}>{SALE_META[k].label}</Typography>
+                    <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>{formatMoney(data.sales[k].value)}</Typography>
+                  </Box>
+                </DrillDown>
+              ))}
+            </Grid>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 2, mb: 1 }}>
+              <Typography sx={{ fontWeight: 800, fontSize: 17 }}>{saleFilter ? SALE_META[saleFilter].label : 'Which rooms'}</Typography>
+              {saleFilter && <Chip size="small" label="Show all" onDelete={() => setSaleFilter(null)} onClick={() => setSaleFilter(null)} />}
+            </Stack>
+            <RowsTable rows={saleRows} empty={saleFilter === 'cancelled' ? 'No unit was cancelled in this period.' : 'No unit was booked or cancelled in this period.'}
+              onRow={(r) => nav(r.bookingId ? `/deals?open=${r.bookingId}` : '/bookings/sold')}
+              cols={[
+                { label: 'Date', render: (r) => (r.date ? formatDate(r.date) : '—'), w: 120 },
+                { label: 'State', render: (r) => <Chip size="small" color={SALE_META[r.state].color} label={SALE_META[r.state].label} /> },
+                { label: 'Project · room', render: (r) => `${r.project} · ${r.room}` },
+                { label: 'Customer', render: (r) => r.customer },
+                { label: 'Seller', render: (r) => r.seller },
+                { label: 'Number', render: (r) => r.number || '—' },
+                { label: 'Value', align: 'right', render: (r) => formatMoney(r.value) },
+              ]} />
+          </Section>
+
           {/* ── deals ── */}
-          <Section id="deals" title="Units booked, holding, closed, cancelled" hint={data.counting.deals}
+          <Section id="deals" title="Deals that moved on the board" hint={data.counting.deals}
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/bookings/holding')}>Holding board</Button>}>
             <Grid min={200}>
               {(Object.keys(MOVE_META) as DealMove[]).map((m) => {
@@ -771,6 +826,12 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                 </TableBody>
               </Table>
             </TableContainer>
+            {data.targets.salesOther && (
+              <Typography sx={{ fontSize: 15, mt: 1.5 }}>
+                Sold in {data.targets.period} by people not in this table: <b>{num(data.targets.salesOther.units)}</b> unit{data.targets.salesOther.units === 1 ? '' : 's'},{' '}
+                <b>{formatMoney(data.targets.salesOther.value)}</b> ({data.targets.salesOther.names.join(', ')}). It is in the Sales figure under Targets.
+              </Typography>
+            )}
           </Section>
         </>
       )}
