@@ -94,6 +94,7 @@ import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
 import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
 import { seesOnlineSale } from '../auth/onlineSaleAccess';
+import { seesSpecialTasks } from '../auth/specialTaskAccess';
 import DirectionsWalkRoundedIcon from '@mui/icons-material/DirectionsWalkRounded';
 import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
 import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
@@ -364,6 +365,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/assignments', label: 'Assignments', icon: <EventNoteRoundedIcon /> },
       // My Day and Tasks & Reminders are one page since 2026-12-04: Today, Tasks and Follow-ups tabs
       { to: '/tasks', label: 'My Day & Tasks', icon: <TodayRoundedIcon /> },
+      // Event call lists (owner, 2026-12-07). Here and not under Communication, which a closer does not
+      // see; the Call Log keeps its button to the same page.
+      { to: '/calls/invites', label: 'Special tasks', icon: <CampaignRoundedIcon /> },
       { to: '/approvals', label: 'Approvals', icon: <HowToVoteRoundedIcon /> },
     ] },
     { key: 'work', label: 'Requests & Documents', items: [
@@ -463,6 +467,9 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     // My Day and Task are one page since 2026-12-04 (it opens on Today)
     { to: '/tasks', label: 'My Day & Tasks', icon: <TodayRoundedIcon /> },
+    // The customers they have to call for an event (owner, 2026-12-07). Staff, read-only and agency
+    // logins share this menu and the server does not let them in, so they are not offered it.
+    { to: '/calls/invites', label: 'Special tasks', icon: <CampaignRoundedIcon />, hidden: !seesSpecialTasks(user) },
     { to: '/help-requests', label: 'Request Help', icon: <HelpOutlineRoundedIcon /> },
     // Every signed-in staff member reads these (owner, 2026-11-30).
     { to: '/management/documents', label: 'Company Documents', icon: <FolderSpecialRoundedIcon /> },
@@ -563,11 +570,13 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   const renderNavItem = (n: { to: string; label: string; icon: ReactNode }) => {
     // UX-008: match by path (ignoring query) + detail-route prefix, and by full path+query for ?tab= items,
-    // so query-string routes and detail pages highlight their nav entry.
+    // so query-string routes and detail pages highlight their nav entry. A page with an entry of its
+    // own lights only that one: /calls/invites is Special tasks, not Call Log as well.
     const path = n.to.split('?')[0];
     const active = n.to.includes('?')
       ? (loc.pathname + loc.search) === n.to
-      : (loc.pathname === path || loc.pathname.startsWith(path + '/'));
+      : (loc.pathname === path
+        || (loc.pathname.startsWith(path + '/') && !visibleNavItems.some((o) => o.to === loc.pathname)));
     return (
       <ListItemButton
         key={n.to}
