@@ -22,11 +22,23 @@ export class KpiService {
 
   constructor(private prisma: PrismaService) {}
 
+  /**
+   * The visit and new-agency targets of the month's plan (Scheduling, Monthly Targets), or null when
+   * nobody made one. They are only the STARTING values of a KPI row: once the row exists, its targets
+   * change when somebody saves one, never because somebody looked.
+   */
+  private async planTargets(employeeId: string, period: string) {
+    const [year, month] = period.split('-').map(Number)
+    return this.prisma.monthlyPlan.findUnique({
+      where: { employeeId_year_month: { employeeId, year, month } },
+      select: { visitTarget: true, newAgencyTarget: true },
+    })
+  }
+
   // Get or compute KPI for a single employee in a period
   async getEmployeeKpi(employeeId: string, period: string) {
     // Half-open and UTC, from the shared helper: `lte` on the old midnight end date dropped every
     // task and agency recorded after midnight on the last day of the month out of that month.
-    const [year, month] = period.split('-').map(Number)
     const { start: startDate, endExclusive } = this.monthRange(period);
     // `planDate` is `@db.Date` and keeps the keys above; `doneAt` and an agency's `createdAt` are
     // timestamps and take the Bangkok instants of the same month (owner, 2026-11-19).
@@ -76,18 +88,19 @@ export class KpiService {
         createdAt: monthAt },
     })
 
-    // Get monthly plan targets
-    const monthlyPlan = await this.prisma.monthlyPlan.findUnique({
-      where: { employeeId_year_month: { employeeId, year, month } },
-    })
+    // The plan only fills a row that does not exist yet.
+    const plan = kpi ? null : await this.planTargets(employeeId, period)
 
-    // Upsert KpiTarget with actuals
+    // Upsert KpiTarget with actuals. `update` writes no target: it used to copy the Monthly Plan's
+    // over the row on every read, so a visit target set in the Manager Report or on the KPI page
+    // itself was gone the next time anyone opened the KPI page (2026-12-07). A plan saved later
+    // reaches the row from SchedulingService.upsertTarget.
     kpi = await this.prisma.kpiTarget.upsert({
       where: { employeeId_period: { employeeId, period } },
       create: {
         employeeId, period,
-        visitTarget: monthlyPlan?.visitTarget ?? 24,
-        newAgencyTarget: monthlyPlan?.newAgencyTarget ?? 2,
+        visitTarget: plan?.visitTarget ?? 24,
+        newAgencyTarget: plan?.newAgencyTarget ?? 2,
         visitActual, newAgencyActual,
         salesActual, followupActual,
         lastCalcAt: new Date(),
@@ -95,10 +108,6 @@ export class KpiService {
       update: {
         visitActual, newAgencyActual,
         salesActual, followupActual,
-        ...(monthlyPlan && {
-          visitTarget: monthlyPlan.visitTarget,
-          newAgencyTarget: monthlyPlan.newAgencyTarget,
-        }),
         lastCalcAt: new Date(),
       },
       include: { employee: { select: { name: true, code: true, position: true } } },
@@ -125,6 +134,9 @@ export class KpiService {
    * read by `cleanTarget`: a whole non-negative number (sales keeps two decimals), null or '' clears
    * it, and anything else - a negative, a word - is ignored rather than saved as NaN, which Prisma
    * refused with a 500.
+   *
+   * A row created here starts from the month's plan, as one created by a read does. Without that, a
+   * seller given only a call target would have no visit target, although their plan has one.
    */
   async setTarget(employeeId: string, period: string, dto: Partial<Record<(typeof TARGET_KEYS)[number], unknown>>) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new BadRequestException('period must be in YYYY-MM format');
@@ -135,9 +147,10 @@ export class KpiService {
       const v = cleanTarget(k, dto?.[k]);
       if (v !== undefined) data[k] = v;
     }
+    const plan = await this.planTargets(employeeId, period);
     return this.prisma.kpiTarget.upsert({
       where: { employeeId_period: { employeeId, period } },
-      create: { employeeId, period, ...data },
+      create: { employeeId, period, ...(plan ?? {}), ...data },
       update: data,
     });
   }
