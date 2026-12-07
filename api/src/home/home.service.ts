@@ -445,21 +445,6 @@ export class HomeService {
     });
   }
 
-  /** "Your Performance This Week" — user's counts this week. */
-  async performanceWeek(userId: string) {
-    const emp = await this.resolveEmployee(userId);
-    const now = Date.now();
-    const weekAgo = new Date(now - 7 * DAY);
-    const [conversation, deal, task, activity, newCustomer] = await Promise.all([
-      this.prisma.customerRecord.count({ where: { kind: 'conversation', createdAt: { gte: weekAgo } } }),
-      this.prisma.customerRecord.count({ where: { kind: 'deal', createdAt: { gte: weekAgo } } }),
-      emp ? this.prisma.task.count({ where: { ...onTaskWhere(emp.id), updatedAt: { gte: weekAgo } } }) : 0,
-      emp ? this.prisma.visitReport.count({ where: { createdAt: { gte: weekAgo }, visitPlan: { employeeId: emp.id } } }) : 0,
-      this.prisma.customerLead.count({ where: { createdAt: { gte: weekAgo } } }),
-    ]);
-    return { conversation, activity, newCustomer, deal, task };
-  }
-
   /** Summary stat cards. */
   async summary(userId: string) {
     const emp = await this.resolveEmployee(userId);
