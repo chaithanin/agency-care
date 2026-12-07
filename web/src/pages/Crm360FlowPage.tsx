@@ -34,7 +34,7 @@ import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
 
 // ── PIC·Purpose drill-down: report(s) behind one dashboard row (read-only slim summary, no photos) ──
 // The extra fields come with the tagged drill-down (2026-11-26); the PIC·Purpose rows send only the first four.
-type PicVisitRef = {
+export type PicVisitRef = {
   id: string; date: string; customer: string | null; status: string;
   agency?: string | null; agencyId?: string | null; leadId?: string | null; pic?: string; purpose?: string;
 };
@@ -59,7 +59,8 @@ function SummaryRow({ label, value }: { label: string; value?: React.ReactNode }
   );
 }
 
-function PicVisitModal({ pic, purpose, period, visits, onClose }: {
+/** Exported for the Manager Report (2026-12-06), which opens the same office visits from its figures. */
+export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
   pic: string; purpose: string; period: string; visits: PicVisitRef[]; onClose: () => void;
 }) {
   const [selId, setSelId] = useState<string | null>(visits.length === 1 ? visits[0].id : null);

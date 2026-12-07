@@ -9,5 +9,7 @@ import { TaskLinkModule } from '../task-link/task-link.module';
   imports: [NotificationModule, HelpTaskLinkModule, TaskLinkModule],
   controllers: [ManagementController],
   providers: [ManagementService],
+  // the Manager Report shows the same team workload as the Management board
+  exports: [ManagementService],
 })
 export class ManagementModule {}

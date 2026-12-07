@@ -7,5 +7,7 @@ import { PrismaModule } from '../prisma/prisma.module';
   imports: [PrismaModule],
   controllers: [Crm360Controller],
   providers: [Crm360Service],
+  // the Manager Report reads the visitor flow from here rather than counting it again
+  exports: [Crm360Service],
 })
 export class Crm360Module {}

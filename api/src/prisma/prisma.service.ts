@@ -5803,6 +5803,14 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('Agency sales tables ready');
 
     /**
+     * A monthly call target per seller (owner, 2026-12-05: "option to add target for sales target,
+     * agency visit target, call target"). kpi_targets already held the visit and sales targets; one
+     * nullable column, so every existing row simply has no call target yet.
+     */
+    await this.$executeRawUnsafe(`ALTER TABLE "kpi_targets" ADD COLUMN IF NOT EXISTS "call_target" INTEGER`).catch(() => {});
+    this.logger.log('Call target column ready');
+
+    /**
      * Mango commission imports (owner, 2026-12-05). Two new tables, nothing existing touched. Rows
      * hang off their import (ON DELETE CASCADE); a row replaced by a later import of the same days
      * carries that import's id and stops counting.
