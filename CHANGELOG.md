@@ -5,7 +5,15 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
-## Unreleased — Special Task: Grand Opening LOVE IT SHOWROOM call list
+## Unreleased — Special tasks in the menu
+
+- **Special tasks** is a menu entry: in the sales menu after My Day & Tasks, and under **Activity** for
+  closers, managers and admins. Before, the only way in was the button on the Call Log, which sales
+  and closers do not have. Staff, read-only and agency logins, who cannot open the page, do not see it.
+- A page with a menu entry of its own lights only that entry. Online Pipeline, for example, no longer
+  lights Online Leads as well.
+
+## 2026-12-07 — Special Task: Grand Opening LOVE IT SHOWROOM call list
 
 - **Call Log > Special tasks** (was Invite campaigns): an event is a Special Task / Event Campaign.
   A manager lists the **customers to call** - from the CRM, pasted from Excel (name, phone,
