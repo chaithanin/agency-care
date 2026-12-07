@@ -2,9 +2,12 @@ import 'reflect-metadata';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  TARGET_KEYS, achievement, cleanTarget, daysInMonth, dealMoveOf, eachDay, latestMovePerDeal, monthElapsedShare,
-  monthEndOf, monthOf, monthStartOf, targetAsOf, targetPace,
+  MISSED_CALL_STATUSES, TARGET_KEYS, achievement, cleanTarget, daysInMonth, dealMoveOf, eachDay, latestMovePerDeal, mangoSellerUsers,
+  monthElapsedShare, monthEndOf, monthOf, monthStartOf, moveStands, splitSales, targetAsOf, targetPace,
 } from '../../src/manager-report/manager-report.rules';
+import { ManagerReportService } from '../../src/manager-report/manager-report.service';
+import { MangoSaleRow } from '../../src/integrations/mango-re/mango-sales.rules';
+import { buildCandidateIndex, resolveSeller } from '../../src/deals/seller-link.rules';
 
 /**
  * Owner, 2026-12-05, with screenshots of CRM 360°, Reports and Daily Planning Compliance:
@@ -92,6 +95,160 @@ describe('what a deal stage change means on the report', () => {
   });
 });
 
+describe('a close or a cancellation that was undone', () => {
+  const won = new Set(['completed']);
+  const lost = new Set(['cancelled']);
+
+  it('closed and cancelled two minutes later is not a closed deal', () => {
+    expect(moveStands('closed', 'cancelled', won, lost)).toBe(false);
+    expect(moveStands('cancelled', 'cancelled', won, lost)).toBe(true);
+    expect(moveStands('closed', 'completed', won, lost)).toBe(true);
+    expect(moveStands('cancelled', 'open', won, lost)).toBe(false); // reopened
+  });
+
+  it('a move into Reservation or Holding happened, wherever the deal is now', () => {
+    expect(moveStands('reservation', 'completed', won, lost)).toBe(true);
+    expect(moveStands('holding', 'cancelled', won, lost)).toBe(true);
+  });
+});
+
+const mangoSale = (over: Partial<MangoSaleRow>): MangoSaleRow => ({
+  maincode: 'MG1', docno: 'D1', bookNumber: 'B1', contractNumber: null, projectCode: 'P', projectName: 'Love It', unitCode: 'U1',
+  room: '818', building: 'D', roomType: null, customerCode: null, customerName: 'Buyer', saleCode: 'S1', saleName: null,
+  bookDate: null, contractDate: null, transferDate: null, cancelDate: null, cancelled: false, amount: 0, discount: 0, netAmount: 0, ...over,
+});
+
+describe('whose sale a Mango room is', () => {
+  const index = buildCandidateIndex([{ id: 'u-thomas', name: 'Thomas' }, { id: 'u-anna', name: 'Anna' }]);
+  const resolve = (name: string | null) => ({ userId: resolveSeller(name, index).userId, userName: null });
+
+  it('every spelling of one seller is one person, found by the nickname only the longest carries', () => {
+    const rows = [mangoSale({ saleName: 'MR  ROTHERHAM T' }), mangoSale({ saleName: 'MR  ROTHERHAM T (THOMAS)' })];
+    const users = mangoSellerUsers(rows, resolve);
+    expect([...users.values()]).toEqual(['u-thomas']);
+    expect(users.get('rotherham t')).toBe('u-thomas');
+  });
+
+  it('a sale by nobody in the seller table is returned as the rest, so the two add up', () => {
+    const { by, other } = splitSales([
+      { userId: 'u-thomas', seller: 'Thomas', units: 1, value: 3_400_000.1 },
+      { userId: 'u-thomas', seller: 'Thomas', units: 1, value: 1_000_000.2 },
+      { userId: 'u-boss', seller: 'Lennie', units: 1, value: 2_000_000 },
+      { userId: null, seller: 'WALK IN', units: 1, value: 500_000 },
+    ], new Map([['u-thomas', 'e-thomas']]));
+    expect(by.get('e-thomas')).toEqual({ units: 2, value: 4_400_000.3 });
+    expect(other).toEqual({ units: 2, value: 2_500_000, names: ['Lennie', 'WALK IN'] });
+  });
+});
+
+/**
+ * Found on the canary against real data, 2026-12-07: the report showed 6 closed deals at 0 baht while
+ * CRM 360 showed 1 at 3.40M (Mango), and November's phone log read 1,000 of 3,005 calls because a
+ * total was the length of a capped list.
+ */
+describe('the figures, from the service', () => {
+  const env = { ...process.env };
+  afterEach(() => { process.env = { ...env }; });
+
+  /** A database that answers every read with nothing, except the ones a test gives. */
+  const db = (answers: Record<string, unknown>) => new Proxy({}, {
+    get: (_t, model: string) => new Proxy({}, {
+      get: (_m, op: string) => async () => answers[`${model}.${op}`] ?? (op === 'findFirst' || op === 'findUnique' ? null : op === 'count' ? 0 : []),
+    }),
+  });
+  const seller = { id: 'e-thomas', name: 'Thomas', code: 'S1', position: 'sales', userId: 'u-thomas', photoUrl: null, user: null };
+  const bangkok = (day: string) => new Date(`${day}T00:00:00+07:00`);
+  const moved = (bookingId: string, newStage: string, at: string) => ({ bookingId, newStage, newSubStatus: null, changedAt: new Date(at), reason: null });
+  const deal = (id: string, status: string, over = {}) => ({ id, status, customerName: id, interestedProjects: [], unitCount: 1, sellingPrice: 0, discount: 0, saleId: 'u-thomas', ...over });
+  const build = (answers: Record<string, unknown>) => {
+    const index = buildCandidateIndex([{ id: 'u-thomas', name: 'Thomas' }]);
+    const links = { resolver: async () => ({ index, links: new Map() }), resolve: (n: string, r: { index: typeof index }) => resolveSeller(n, r.index) };
+    return new ManagerReportService(
+      db({ 'employee.findMany': [seller], 'dealStage.findMany': [{ key: 'completed', isWon: true, isLost: false }, { key: 'cancelled', isWon: false, isLost: true }], ...answers }) as never,
+      { daily: async () => null } as never, { team: async () => [] } as never, links as never,
+    );
+  };
+  const board = {
+    'leadStatusHistory.findMany': [moved('kept', 'completed', '2026-11-10T03:00:00Z'), moved('undone', 'completed', '2026-11-11T03:00:00Z'), moved('undone', 'cancelled', '2026-11-11T03:02:00Z')],
+    'booking.findMany': [deal('kept', 'completed', { sellingPrice: 900_000 }), deal('undone', 'cancelled', { sellingPrice: 700_000 })],
+  };
+  const november = { from: '2026-11-01', to: '2026-11-30' };
+
+  it('sold, cancelled and the sales target come from Mango by book date, not from the board', async () => {
+    process.env.MANGO_USER = 'x'; process.env.MANGO_PASS = 'x';
+    const report = await build({
+      ...board,
+      'kpiTarget.findMany': [{ employeeId: 'e-thomas', salesTarget: 6_800_000, visitTarget: null, callTarget: null }],
+      'mangoSale.findMany': [
+        mangoSale({ docno: 'A', saleName: 'MR ROTHERHAM T (THOMAS)', bookDate: bangkok('2026-11-01'), netAmount: 3_400_000 }),
+        mangoSale({ docno: 'B', saleName: 'MS SOMEBODY ELSE', bookDate: bangkok('2026-11-30'), netAmount: 1_000_000 }),
+        mangoSale({ docno: 'C', saleName: 'MR ROTHERHAM T', bookDate: bangkok('2026-10-31'), netAmount: 9 }), // October
+        mangoSale({ docno: 'D', saleName: 'MR ROTHERHAM T', bookDate: bangkok('2026-12-01'), netAmount: 9 }), // December
+        mangoSale({ docno: 'E', saleName: 'MR ROTHERHAM T', bookDate: bangkok('2026-11-05'), cancelDate: bangkok('2026-11-20'), cancelled: true, netAmount: 2_000_000 }),
+      ],
+    }).report({ id: 'boss' } as never, november);
+
+    expect(report.incomplete).toBe(false);
+    expect(report.sales.source).toBe('mango');
+    expect(report.sales.sold).toEqual({ units: 2, value: 4_400_000 });
+    expect(report.sales.cancelled).toEqual({ units: 1, value: 2_000_000 });
+    expect(report.sales.rows.map((r) => `${r.date} ${r.state} ${r.seller}`)).toEqual([
+      '2026-11-30 sold MS SOMEBODY ELSE', '2026-11-20 cancelled Thomas', '2026-11-01 sold Thomas',
+    ]);
+    expect(report.sellers[0].month.sales).toMatchObject({ actual: 3_400_000, target: 6_800_000, pct: 50, units: 1 });
+    expect(report.targets.sales.actual).toBe(4_400_000); // the team: the seller and the rest
+    expect(report.targets.salesOther).toEqual({ units: 1, value: 1_000_000, names: ['MS SOMEBODY ELSE'] });
+    // the board keeps its own section, and a close that was undone is not a closed deal there either
+    expect(report.deals.closed).toEqual({ deals: 1, units: 1, value: 900_000 });
+    expect(report.deals.cancelled.deals).toBe(1);
+  });
+
+  it("one person's report holds that person's rooms only", async () => {
+    process.env.MANGO_USER = 'x'; process.env.MANGO_PASS = 'x';
+    const report = await build({
+      'mangoSale.findMany': [
+        mangoSale({ docno: 'A', saleName: 'MR ROTHERHAM T (THOMAS)', bookDate: bangkok('2026-11-02'), netAmount: 3_400_000 }),
+        mangoSale({ docno: 'B', saleName: 'MS SOMEBODY ELSE', bookDate: bangkok('2026-11-03'), netAmount: 1_000_000 }),
+      ],
+    }).report({ id: 'boss' } as never, { ...november, employeeId: 'e-thomas' });
+    expect(report.sales.sold).toEqual({ units: 1, value: 3_400_000 });
+    expect(report.targets.sales.actual).toBe(3_400_000);
+    expect(report.targets.salesOther).toBeNull();
+  });
+
+  it('without Mango, the deals closed on the board and still closed are the sales', async () => {
+    delete process.env.MANGO_USER; delete process.env.MANGO_PASS;
+    const report = await build(board).report({ id: 'boss' } as never, november);
+    expect(report.sales.source).toBe('agency_care');
+    expect(report.sales.sold).toEqual({ units: 1, value: 900_000 });
+    expect(report.sellers[0].month.sales.actual).toBe(900_000);
+  });
+
+  it('a total is counted by the database, not by the length of the list under it', async () => {
+    const report = await build({
+      'callHistory.groupBy': [
+        { employeeId: 'e-thomas', direction: 'outbound', status: 'completed', _count: { _all: 1900 } },
+        { employeeId: null, direction: 'outbound', status: 'rejected', _count: { _all: 111 } },
+        { employeeId: null, direction: 'inbound', status: 'missed', _count: { _all: 994 } },
+      ],
+      'callHistory.findMany': [{ id: 'c1', startedAt: new Date(), createdAt: new Date(), employeeId: null, direction: 'inbound', status: 'missed' }],
+      'customerLead.groupBy': [{ onlineChannel: 'facebook', _count: { _all: 1200 } }, { onlineChannel: null, _count: { _all: 34 } }],
+      'customerRecord.groupBy': [{ customerLeadId: 'l1', _count: { _all: 600 } }, { customerLeadId: 'l2', _count: { _all: 5 } }],
+    }).report({ id: 'boss' } as never, november);
+    expect(report.calls.log).toMatchObject({ total: 3005, outbound: 2011, missed: 1105 });
+    expect(report.calls.log.rows).toHaveLength(1);
+    expect(report.sellers[0].callLog).toBe(1900);
+    expect(report.onlineLeads.total).toBe(1234);
+    expect(report.onlineLeads.byChannel).toEqual([{ key: 'facebook', count: 1200 }, { key: 'unspecified', count: 34 }]);
+    expect(report.photos.customerReports).toMatchObject({ total: 605, customers: 2 });
+  });
+
+  it('missed means what the Calls page means by it', () => {
+    const web = WEB('utils', 'callStats.ts').match(/MISSED_STATUSES = \[([^\]]+)\]/)![1];
+    expect(web.split(',').map((x) => x.trim().replace(/'/g, ''))).toEqual([...MISSED_CALL_STATUSES]);
+  });
+});
+
 describe('a target typed into the form', () => {
   it('the three the owner named are saved beside the two KPI already had', () => {
     expect([...TARGET_KEYS]).toEqual(['salesTarget', 'visitTarget', 'callTarget', 'newAgencyTarget', 'followupTarget']);
@@ -155,7 +312,7 @@ describe('the Manager Report route', () => {
     expect(svc).toContain("tagged('purpose:Project Orientation')");
     expect(svc).toContain('const asOf = targetAsOf(to, today)');
     // the phone log by start time on Bangkok days, as the Calls page counts it
-    expect(svc).toContain('where: { startedAt: instants');
+    expect(svc).toContain('callWhere = { startedAt: instants');
     expect(svc).not.toMatch(/callHistory\.findMany\(\{\s*where: \{ createdAt/);
   });
 
