@@ -353,8 +353,8 @@ describe('every page in this area opens History on its own records', () => {
   const PAGES: Array<[string, string[]]> = [
     ['/contacts', ['customer_record', 'customer_lead']],
     ['/customers', ['customer_lead', 'customer_record', 'customer_duplicate_override', 'customer_import']],
-    // and the invite campaigns started, renamed or closed there (2026-12-06)
-    ['/calls', ['call_history', 'call_campaign']],
+    // and the invite campaigns started, renamed or closed there, and their customer lists (2026-12-06)
+    ['/calls', ['call_history', 'call_campaign', 'call_campaign_target']],
     ['/deposits', ['agency_deposit', 'deposit_transaction']],
     ['/projects', ['project']],
     ['/construction', ['construction_schedule', 'construction_round']],

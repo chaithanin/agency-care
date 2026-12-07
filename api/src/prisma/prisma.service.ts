@@ -5870,6 +5870,40 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_id" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_response" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_history_campaign_id_idx" ON "call_history"("campaign_id")`).catch(() => {});
+
+    /**
+     * Special tasks (owner's spec, 2026-12-06: "Special Task - Grand Opening LOVE IT SHOWROOM"). A
+     * campaign gets a list of the customers to call, each assigned to a salesperson; a call attempt
+     * says which of them it was for, how the call went and what they answered. Only additions: one
+     * new table and two nullable columns, so every existing call and campaign reads as before.
+     * To undo: DROP TABLE "call_campaign_targets"; ALTER TABLE "call_history" DROP COLUMN
+     * "campaign_target_id", DROP COLUMN "campaign_call_status".
+     */
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "call_campaign_targets" (
+        "id"                   TEXT PRIMARY KEY,
+        "campaign_id"          TEXT NOT NULL REFERENCES "call_campaigns"("id") ON DELETE CASCADE,
+        "customer_lead_id"     TEXT,
+        "agency_id"            TEXT,
+        "name"                 TEXT NOT NULL,
+        "phone"                TEXT,
+        "phone_key"            TEXT,
+        "assigned_employee_id" TEXT,
+        "note"                 TEXT,
+        "removed_at"           TIMESTAMP(3),
+        "created_by_id"        TEXT,
+        "created_at"           TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+        "updated_at"           TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_campaign_targets_campaign_id_assigned_employee_id_idx" ON "call_campaign_targets"("campaign_id", "assigned_employee_id")`).catch(() => {});
+    // One live row per customer per campaign: the same CRM customer, agency or number is not listed twice.
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "call_campaign_targets_live_lead_key" ON "call_campaign_targets"("campaign_id", "customer_lead_id") WHERE "customer_lead_id" IS NOT NULL AND "removed_at" IS NULL`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "call_campaign_targets_live_agency_key" ON "call_campaign_targets"("campaign_id", "agency_id") WHERE "agency_id" IS NOT NULL AND "customer_lead_id" IS NULL AND "removed_at" IS NULL`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "call_campaign_targets_live_phone_key" ON "call_campaign_targets"("campaign_id", "phone_key") WHERE "phone_key" IS NOT NULL AND "removed_at" IS NULL`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_target_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_call_status" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_history_campaign_target_id_idx" ON "call_history"("campaign_target_id")`).catch(() => {});
     this.logger.log('Call campaign tables ready');
   }
 }

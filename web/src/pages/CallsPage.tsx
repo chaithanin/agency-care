@@ -26,7 +26,7 @@ import CallStatsPanel from '../components/CallStatsPanel';
 import SharedNumbersDialog, { type SharedNumberRow } from '../components/SharedNumbersDialog';
 import CallCampaignFields, { NO_CAMPAIGN, campaignPayload, type CampaignValue } from '../components/CallCampaignFields';
 import CallCampaignTag from '../components/CallCampaignTag';
-import { CAMPAIGN_REPORT_PATH, RESPONSE_COLOR, responseLabel, type CallCampaign, type CampaignResponse } from '../utils/callCampaigns';
+import { CAMPAIGN_REPORT_PATH, responseColor, responseLabel, statusLabel, type CallCampaign } from '../utils/callCampaigns';
 import { useNavigate } from 'react-router-dom';
 import {
   ANY_MISSED, MISSED_STATUSES, fmtTalk, groupsFor, hasNextPeriod, periodRange, shiftPeriod, statusMatches, totalsOf,
@@ -44,7 +44,7 @@ interface Call {
   keyPoints?: string[] | null; followUp?: string | null; actionItems?: { text: string; done?: boolean }[] | null;
   provider?: string | null; createdAt: string;
   employeeId?: string | null; createdById?: string | null;
-  campaignId?: string | null; campaignName?: string | null; campaignResponse?: string | null;
+  campaignId?: string | null; campaignName?: string | null; campaignResponse?: string | null; campaignCallStatus?: string | null;
 }
 
 const fmtDur = (s?: number | null) => (s == null ? '—' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
@@ -270,7 +270,7 @@ export default function CallsPage() {
           </Button>
         )}
         <Button variant="outlined" startIcon={<CampaignRoundedIcon />} onClick={() => navigate(CAMPAIGN_REPORT_PATH)} sx={{ mr: 1 }}>
-          Invite campaigns
+          Special tasks
         </Button>
         <Button variant="outlined" startIcon={<FileDownloadRoundedIcon />} onClick={exportCsv} disabled={!filtered.length} sx={{ mr: 1 }}>
           Export ({filtered.length.toLocaleString()})
@@ -426,8 +426,8 @@ export default function CallsPage() {
                             label={`${c.matchedType === 'agency' ? '🏢' : '👤'} ${c.matchedName}`} />
                         ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                         {c.campaignName && (
-                          <Chip size="small" sx={{ ml: 0.5 }} color={RESPONSE_COLOR[(c.campaignResponse as CampaignResponse) || 'none']}
-                            label={`${c.campaignName} · ${responseLabel(c.campaignResponse)}`} />
+                          <Chip size="small" sx={{ ml: 0.5 }} color={responseColor(c.campaignResponse)}
+                            label={`${c.campaignName} · ${c.campaignCallStatus ? `${statusLabel(c.campaignCallStatus)} · ` : ''}${responseLabel(c.campaignResponse)}`} />
                         )}
                       </TableCell>
                       <TableCell>{fmtDur(c.durationSec)}</TableCell>

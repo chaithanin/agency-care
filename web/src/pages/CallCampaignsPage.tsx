@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, Link, Paper, Stack, Table,
-  TableBody, TableCell, TableHead, TableRow, TextField, Typography,
+  Alert, Box, Button, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, Link, Menu, MenuItem,
+  Paper, Stack, Tab, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
 import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
+import PersonAddAltRoundedIcon from '@mui/icons-material/PersonAddAltRounded';
+import PhoneForwardedRoundedIcon from '@mui/icons-material/PhoneForwardedRounded';
+import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded';
+import EditRoundedIcon from '@mui/icons-material/EditRounded';
+import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
+import KeyboardArrowUpRoundedIcon from '@mui/icons-material/KeyboardArrowUpRounded';
+import { isAxiosError } from 'axios';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
@@ -15,62 +22,71 @@ import LoadError from '../components/LoadError';
 import StaffName from '../components/StaffName';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import { toast } from '../components/toast';
+import { confirmAction } from '../components/confirm';
 import { formatDate, formatDateTime } from '../utils/format';
-import { businessToday } from '../utils/today';
 import {
-  CAMPAIGN_RESPONSES, RESPONSE_COLOR, campaignDays, responseLabel, type CallCampaign, type CampaignResponse,
+  CALL_STATUSES, CAMPAIGN_RESPONSES, campaignDays, responseColor, responseLabel, statusColor, statusLabel, type CallCampaign,
 } from '../utils/callCampaigns';
+import { AddCustomersDialog, AttemptDialog, ReassignDialog } from '../components/specialTask/SpecialTaskDialogs';
+import { empLabel, type EmpOption, type TaskCall, type TaskCustomer, type TaskPerson, type TaskReport } from '../components/specialTask/types';
 
 /**
- * Invite campaigns: who called whom, and what they said (owner, 2026-12-06: "add that we can
- * report activities as call to invite for Grand Opening of LOVE IT SHOWROOM so we can see report
- * which sales call them to invite them").
+ * Special tasks: calling customers to invite them to an event (owner's spec, 2026-12-06: "Special
+ * Task - Grand Opening LOVE IT SHOWROOM"). Built on the invite campaigns of 2026-12-06: a campaign
+ * is the event; this page adds its customer list, five call statuses, four invitation results, the
+ * per-salesperson report, the filters and the Excel file.
  *
- * A manager starts a campaign. Sales put their calls in it - when they log a call (Log a call, an
- * agency's Call button) or afterwards on the Call Log, for the calls that came from their phones -
- * and record the answer. This page counts them per salesperson; every figure and every person
- * filters the calls listed under them. Sales see their own calls; managers see everyone's.
+ * - A manager starts the event and lists the customers to call, each assigned to a salesperson.
+ * - The salesperson records every attempt (or tags a call from their phone on the Call Log).
+ * - Figures count each customer once: by their newest result, with every attempt kept in the history.
+ *
+ * Who sees what is decided by the server (special-task.rules.ts specialTaskLevel): admins and
+ * managers everything, management positions read everything, a team lead their team, a salesperson
+ * their own customers; nobody else.
  */
 
-type Responses = Record<CampaignResponse | 'none', number>;
-interface Person { employeeId: string | null; name: string; userId?: string | null; photoUrl?: string | null; calls: number; reached: number; responses: Responses }
-interface ReportCall {
-  id: string; startedAt: string | null; createdAt: string; direction: string; status: string; durationSec: number | null;
-  fromNumber: string | null; toNumber: string | null; contactName: string | null;
-  employeeId: string | null; employeeName: string | null; employeeUserId: string | null; employeePhotoUrl: string | null;
-  matchedType: 'agency' | 'lead' | null; matchedName: string | null; matchedAgencyId: string | null; matchedLeadId: string | null;
-  campaignResponse: string | null; summary: string | null;
-}
-interface Report {
-  campaign: Omit<CallCampaign, 'calls'>;
-  totals: { calls: number; reached: number; responses: Responses };
-  people: Person[];
-  calls: ReportCall[];
-  capped: boolean;
-}
+type View = 'people' | 'customers' | 'calls';
+const PAGE = 50;
 
-const otherNumber = (c: ReportCall) => (c.direction === 'inbound' ? c.fromNumber : c.toNumber) ?? '';
-
-function Figure({ label, value, color, onClick, active }: { label: string; value: number; color: string; onClick: () => void; active: boolean }) {
+function Figure({ label, value, color, hint, onClick, active }: {
+  label: string; value: string; color: string; hint?: string; onClick?: () => void; active?: boolean;
+}) {
+  const clickable = !!onClick;
   return (
-    <Grid item xs={6} sm={4} md>
-      <Paper variant="outlined" role="button" tabIndex={0} onClick={onClick}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
-        sx={{ p: 1.5, cursor: 'pointer', borderColor: active ? color : undefined, borderWidth: active ? 2 : 1, '&:hover': { bgcolor: 'action.hover' } }}>
-        <Typography variant="h5" fontWeight={800} sx={{ color }}>{value.toLocaleString()}</Typography>
-        <Typography variant="caption" color="text.secondary">{label}</Typography>
-      </Paper>
+    <Grid item xs={6} sm={4} md={3} lg>
+      <Tooltip title={hint ?? ''} disableHoverListener={!hint}>
+        <Paper variant="outlined" role={clickable ? 'button' : undefined} tabIndex={clickable ? 0 : undefined} onClick={onClick}
+          onKeyDown={(e) => { if (clickable && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onClick?.(); } }}
+          sx={{
+            p: 1.5, height: '100%', cursor: clickable ? 'pointer' : 'default',
+            borderColor: active ? color : undefined, borderWidth: active ? 2 : 1,
+            '&:hover': clickable ? { bgcolor: 'action.hover' } : undefined,
+          }}>
+          <Typography variant="h5" fontWeight={800} sx={{ color }}>{value}</Typography>
+          <Typography variant="caption" color="text.secondary">{label}</Typography>
+        </Paper>
+      </Tooltip>
     </Grid>
   );
+}
+
+const pct = (n: number) => `${n.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
+
+function CustomerLink({ name, customerLeadId, agencyId }: { name: string; customerLeadId: string | null; agencyId: string | null }) {
+  if (customerLeadId) return <Link component={RouterLink} to={`/customers/${customerLeadId}`}>👤 {name}</Link>;
+  if (agencyId) return <Link component={RouterLink} to={`/agencies/${agencyId}`}>🏢 {name}</Link>;
+  return <>{name}</>;
 }
 
 export default function CallCampaignsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const isMgr = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
+  // Starting an event: the same roles as POST /calls/campaigns (and the special task's admin level).
+  const mayCreate = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
   const [sp, setSp] = useSearchParams();
   const pickedId = sp.get('c') ?? '';
 
+  // ── the events ──
   const [campaigns, setCampaigns] = useState<CallCampaign[] | null>(null);
   const [listErr, setListErr] = useState('');
   const loadCampaigns = useCallback(() => {
@@ -78,78 +94,170 @@ export default function CallCampaignsPage() {
     api.get<CallCampaign[]>('/calls/campaigns').then((r) => setCampaigns(r.data ?? [])).catch((e) => setListErr(errMsg(e)));
   }, []);
   useEffect(() => { loadCampaigns(); }, [loadCampaigns]);
-
-  // The open campaign newest first, when none is picked yet. Picking one adds a history entry, so
-  // Back returns to the campaign you were reading.
+  // The newest event when none is picked. Picking one adds a history entry, so Back returns to it.
   const current = campaigns?.find((c) => c.id === pickedId) ?? campaigns?.[0] ?? null;
   const pick = (id: string) => { const n = new URLSearchParams(sp); n.set('c', id); setSp(n); };
 
+  // ── filters (sent to the server) ──
+  const [employeeId, setEmployeeId] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [report, setReport] = useState<Report | null>(null);
+  const [callStatus, setCallStatus] = useState('');
+  const [result, setResult] = useState('');
+  const filtered = !!(employeeId || from || to || callStatus || result);
+  const clearFilters = () => { setEmployeeId(''); setFrom(''); setTo(''); setCallStatus(''); setResult(''); };
+  useEffect(() => { clearFilters(); }, [current?.id]);
+  const params = useMemo(() => ({
+    ...(employeeId ? { employeeId } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}),
+    ...(callStatus ? { callStatus } : {}), ...(result ? { result } : {}),
+  }), [employeeId, from, to, callStatus, result]);
+
+  // ── the report ──
+  const [report, setReport] = useState<TaskReport | null>(null);
   const [reportErr, setReportErr] = useState('');
+  const [refused, setRefused] = useState('');
   const loadReport = useCallback(() => {
     if (!current) return;
-    setReportErr('');
-    api.get<Report>(`/calls/campaigns/${current.id}/report`, { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } })
+    setReportErr(''); setRefused('');
+    api.get<TaskReport>(`/calls/campaigns/${current.id}/report`, { params })
       .then((r) => setReport(r.data))
-      .catch((e) => setReportErr(errMsg(e)));
-  }, [current?.id, from, to]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setReport(null); loadReport(); }, [loadReport]);
+      .catch((e) => {
+        if (isAxiosError(e) && e.response?.status === 403) setRefused(errMsg(e));
+        else setReportErr(errMsg(e));
+      });
+  }, [current?.id, params]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { loadReport(); }, [loadReport]);
+  useEffect(() => { setReport(null); }, [current?.id]);
 
-  // What the list under the figures shows: one answer, one person, or everything.
-  const [answer, setAnswer] = useState<CampaignResponse | 'none' | ''>('');
-  const [person, setPerson] = useState<string | null>(null);
-  useEffect(() => { setAnswer(''); setPerson(null); }, [current?.id]);
-  const shown = useMemo(() => (report?.calls ?? []).filter((c) =>
-    (!answer || (answer === 'none' ? !CAMPAIGN_RESPONSES.some((r) => r.key === c.campaignResponse) : c.campaignResponse === answer))
-    && (person === null || (c.employeeId ?? '') === person)), [report, answer, person]);
+  const access = report?.access;
+  const isAdmin = access?.level === 'admin';
 
+  // Everybody the reader has seen in this event, so the salesperson filter keeps its choices
+  // while it narrows the report to one of them.
+  const [known, setKnown] = useState<Map<string, TaskPerson>>(new Map());
+  useEffect(() => { setKnown(new Map()); }, [current?.id]);
+  useEffect(() => {
+    if (!report) return;
+    setKnown((prev) => {
+      const next = new Map(prev);
+      for (const p of report.people) if (p.employeeId) next.set(p.employeeId, p);
+      return next;
+    });
+  }, [report]);
+
+  // Every active employee, for admins assigning customers.
+  const [employees, setEmployees] = useState<EmpOption[]>([]);
+  useEffect(() => {
+    if (!isAdmin) return;
+    api.get<EmpOption[]>('/employees/options').then((r) => setEmployees(r.data ?? [])).catch(() => setEmployees([]));
+  }, [isAdmin]);
+  const filterPeople = useMemo(() => {
+    const m = new Map<string, { id: string; name: string; code: string | null }>();
+    for (const p of known.values()) if (p.employeeId) m.set(p.employeeId, { id: p.employeeId, name: p.name, code: p.code });
+    for (const e of employees) if (!m.has(e.id)) m.set(e.id, e);
+    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [known, employees]);
+
+  // ── what is shown ──
+  const [view, setView] = useState<View>('people');
+  const [search, setSearch] = useState('');
+  const [onlyPending, setOnlyPending] = useState<'' | 'pending' | 'not_called'>('');
+  const [page, setPage] = useState(0);
+  useEffect(() => { setPage(0); }, [view, search, onlyPending, report]);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+
+  const needle = search.trim().toLowerCase();
+  const customers = useMemo(() => (report?.customers ?? []).filter((c) =>
+    (!needle || c.name.toLowerCase().includes(needle) || (c.phone ?? '').includes(needle) || (c.assignedName ?? '').toLowerCase().includes(needle))
+    && (onlyPending !== 'pending' || c.pendingFollowUp)
+    && (onlyPending !== 'not_called' || (c.listed && c.attempts === 0))), [report, needle, onlyPending]);
+  const calls = useMemo(() => (report?.calls ?? []).filter((c) =>
+    !needle || c.customerName.toLowerCase().includes(needle) || (c.phone ?? '').includes(needle) || (c.employeeName ?? '').toLowerCase().includes(needle)),
+  [report, needle]);
+  const callsOf = useMemo(() => {
+    const m = new Map<string, TaskCall[]>();
+    for (const c of report?.calls ?? []) { const l = m.get(c.customerKey); if (l) l.push(c); else m.set(c.customerKey, [c]); }
+    return m;
+  }, [report]);
+
+  // ── actions ──
   const [editing, setEditing] = useState<null | 'new' | CallCampaign>(null);
+  const [adding, setAdding] = useState(false);
+  const [recording, setRecording] = useState<TaskCustomer | null>(null);
+  const [correcting, setCorrecting] = useState<TaskCall | null>(null);
+  const [reassigning, setReassigning] = useState<TaskCustomer | null>(null);
+  const [menu, setMenu] = useState<{ el: HTMLElement; c: TaskCustomer } | null>(null);
+  const [exporting, setExporting] = useState(false);
+
   const setActive = async (c: CallCampaign, active: boolean) => {
     try {
       await api.patch(`/calls/campaigns/${c.id}`, { active });
-      toast.success(active ? 'Campaign reopened' : 'Campaign closed - it is no longer offered when logging a call');
+      toast.success(active ? 'Reopened' : 'Closed - no more calls can be recorded');
       loadCampaigns(); loadReport();
     } catch (e) { toast.error(errMsg(e)); }
   };
 
-  const exportCsv = () => {
-    if (!report) return;
-    const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const head = ['When', 'Salesperson', 'Called', 'Number', 'Contact (phone)', 'Call status', 'Answer', 'Note'];
-    const lines = shown.map((c) => [
-      formatDateTime(c.startedAt || c.createdAt), c.employeeName ?? '', c.matchedName ?? '', otherNumber(c), c.contactName ?? '',
-      c.status, responseLabel(c.campaignResponse), c.summary ?? '',
-    ].map(esc).join(','));
-    const csv = '﻿' + [head.join(','), ...lines].join('\n');
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-    a.download = `invite-campaign-${businessToday()}.csv`;
-    a.click(); URL.revokeObjectURL(a.href);
+  const removeCustomer = async (c: TaskCustomer) => {
+    const ok = await confirmAction({
+      title: `Take ${c.name} off the list?`,
+      message: 'Their calls stay in the history; they are no longer counted as assigned. You can add them again later.',
+      confirmLabel: 'Take off', destructive: true,
+    });
+    if (!ok || !current) return;
+    try {
+      await api.patch(`/calls/campaigns/${current.id}/targets/${c.targetId}`, { removed: true });
+      toast.success('Taken off the list');
+      loadReport();
+    } catch (e) { toast.error(errMsg(e)); }
+  };
+
+  const exportExcel = async () => {
+    if (!current) return;
+    setExporting(true);
+    try {
+      const r = await api.get(`/calls/campaigns/${current.id}/export`, { params, responseType: 'blob' });
+      const cd = String(r.headers['content-disposition'] ?? '');
+      const name = /filename="([^"]+)"/.exec(cd)?.[1] ?? 'special-task.xlsx';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(r.data as Blob);
+      a.download = name;
+      a.click(); URL.revokeObjectURL(a.href);
+    } catch (e) { toast.error(errMsg(e)); } finally { setExporting(false); }
+  };
+
+  const openPerson = (p: TaskPerson) => {
+    // "Clicking an employee opens their detailed customer call list."
+    setEmployeeId(p.employeeId ?? '');
+    setView('customers');
   };
 
   const t = report?.totals;
-  const toggleAnswer = (k: CampaignResponse | 'none') => setAnswer(answer === k ? '' : k);
+  const personName = employeeId ? filterPeople.find((p) => p.id === employeeId)?.name ?? 'Unknown' : '';
 
   return (
     <Box sx={{ p: { xs: 1.5, md: 3 }, width: '100%', maxWidth: '100%' }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }} flexWrap="wrap" useFlexGap>
         <Button startIcon={<ArrowBackRoundedIcon />} onClick={() => navigate('/calls')}>Call Log</Button>
-        <Typography variant="h5" fontWeight={800}>📣 Invite campaigns</Typography>
+        <Typography variant="h5" fontWeight={800}>📣 Special tasks</Typography>
         <Box flexGrow={1} />
-        {report && <Button variant="outlined" startIcon={<FileDownloadRoundedIcon />} onClick={exportCsv} disabled={!shown.length}>Export ({shown.length})</Button>}
-        {isMgr && <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => setEditing('new')}>New campaign</Button>}
+        {report && (
+          <Button variant="outlined" startIcon={<FileDownloadRoundedIcon />} onClick={exportExcel} disabled={exporting}>
+            {exporting ? 'Preparing…' : 'Excel'}
+          </Button>
+        )}
+        {isAdmin && current && (
+          <Button variant="outlined" startIcon={<PersonAddAltRoundedIcon />} onClick={() => setAdding(true)}>Add customers</Button>
+        )}
+        {mayCreate && (
+          <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => setEditing('new')}>New event</Button>
+        )}
       </Stack>
 
-      {listErr && <LoadError what="campaigns" error={listErr} onRetry={loadCampaigns} />}
+      {listErr && <LoadError what="special tasks" error={listErr} onRetry={loadCampaigns} />}
       {!listErr && !campaigns && <TableSkeletonBlock rows={4} />}
       {campaigns && !campaigns.length && (
-        <EmptyState icon={<CampaignRoundedIcon />} title="No campaigns yet"
-          message={isMgr
-            ? 'Start one - for example "Grand Opening - LOVE IT SHOWROOM". Sales then pick it when they log a call, and this page shows who called whom.'
-            : 'A manager starts a campaign - for example a grand opening invitation. Then you pick it when you log a call.'}
-          {...(isMgr ? { onCreate: () => setEditing('new'), createLabel: 'New campaign' } : {})} />
+        <EmptyState icon={<CampaignRoundedIcon />} title="No special tasks yet"
+          message='A manager starts one - for example "Grand Opening - LOVE IT SHOWROOM" - and lists the customers to call. Sales then record each call here.' />
       )}
 
       {campaigns && campaigns.length > 0 && current && (
@@ -158,7 +266,7 @@ export default function CallCampaignsPage() {
             {campaigns.map((c) => (
               <Chip key={c.id} clickable onClick={() => pick(c.id)} color={c.id === current.id ? 'primary' : 'default'}
                 variant={c.id === current.id ? 'filled' : 'outlined'}
-                label={`${c.name}${c.active ? '' : ' (closed)'} · ${c.calls} ${c.calls === 1 ? 'call' : 'calls'}`} />
+                label={`${c.name}${c.active ? '' : ' (closed)'}`} />
             ))}
           </Stack>
 
@@ -167,14 +275,12 @@ export default function CallCampaignsPage() {
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography variant="subtitle1" fontWeight={800}>{current.name}</Typography>
                 <Typography variant="caption" color="text.secondary">
-                  {[campaignDays(current, (d) => formatDate(d)), current.active ? 'Open - offered when logging a call' : 'Closed'].filter(Boolean).join(' · ')}
-                  {!isMgr && ' · Your own calls'}
+                  {['Special Task / Event Campaign', campaignDays(current, (d) => formatDate(d)), current.active ? 'Open' : 'Closed - calls can no longer be recorded']
+                    .filter(Boolean).join(' · ')}
+                  {access && access.level !== 'admin' && (access.level === 'all' ? ' · Read only' : access.level === 'team' ? ' · Your team' : ' · Your customers')}
                 </Typography>
               </Box>
-              <TextField size="small" type="date" label="Calls from" InputLabelProps={{ shrink: true }} value={from} onChange={(e) => setFrom(e.target.value)} />
-              <TextField size="small" type="date" label="to" InputLabelProps={{ shrink: true }} value={to} onChange={(e) => setTo(e.target.value)} />
-              {(from || to) && <Button size="small" onClick={() => { setFrom(''); setTo(''); }}>All days</Button>}
-              {isMgr && (
+              {isAdmin && (
                 <Stack direction="row" spacing={1}>
                   <Button size="small" variant="outlined" onClick={() => setEditing(current)}>Edit</Button>
                   <Button size="small" variant="outlined" color={current.active ? 'warning' : 'success'} onClick={() => setActive(current, !current.active)}>
@@ -185,101 +291,287 @@ export default function CallCampaignsPage() {
             </Stack>
           </Paper>
 
-          {reportErr && <LoadError what="the campaign report" error={reportErr} onRetry={loadReport} />}
-          {!reportErr && !report && <TableSkeletonBlock rows={5} />}
+          {refused && <Alert severity="info" sx={{ mb: 2 }}>{refused}</Alert>}
+          {reportErr && <LoadError what="the special task report" error={reportErr} onRetry={loadReport} />}
+          {!reportErr && !refused && !report && <TableSkeletonBlock rows={5} />}
+          {access?.note && <Alert severity="warning" sx={{ mb: 2 }}>{access.note}</Alert>}
+
           {report && t && (
             <>
-              <Grid container spacing={1.5} sx={{ mb: 2 }}>
-                <Figure label="Calls" value={t.calls} color="#2563EB" active={!answer && person === null} onClick={() => { setAnswer(''); setPerson(null); }} />
-                <Figure label="Agencies / people reached" value={t.reached} color="#0F766E" active={false} onClick={() => { setAnswer(''); setPerson(null); }} />
-                <Figure label="Will come" value={t.responses.yes} color="#16A34A" active={answer === 'yes'} onClick={() => toggleAnswer('yes')} />
-                <Figure label="Maybe" value={t.responses.maybe} color="#0284C7" active={answer === 'maybe'} onClick={() => toggleAnswer('maybe')} />
-                <Figure label="Won't come" value={t.responses.no} color="#DC2626" active={answer === 'no'} onClick={() => toggleAnswer('no')} />
-                <Figure label="Call back later" value={t.responses.call_back} color="#D97706" active={answer === 'call_back'} onClick={() => toggleAnswer('call_back')} />
-                <Figure label="No answer recorded" value={t.responses.none} color="#6B7280" active={answer === 'none'} onClick={() => toggleAnswer('none')} />
+              {/* Filters: event (the chips above), salesperson, call dates, call status, result. */}
+              <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }} flexWrap="wrap" useFlexGap>
+                  {access?.level !== 'own' && (
+                    <TextField select size="small" label="Sales employee" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} sx={{ minWidth: 200 }}>
+                      <MenuItem value="">Everyone</MenuItem>
+                      {filterPeople.map((p) => <MenuItem key={p.id} value={p.id}>{empLabel(p)}</MenuItem>)}
+                    </TextField>
+                  )}
+                  <TextField size="small" type="date" label="Calls from" InputLabelProps={{ shrink: true }} value={from} onChange={(e) => setFrom(e.target.value)} />
+                  <TextField size="small" type="date" label="to" InputLabelProps={{ shrink: true }} value={to} onChange={(e) => setTo(e.target.value)} />
+                  <TextField select size="small" label="Call status" value={callStatus} onChange={(e) => setCallStatus(e.target.value)} sx={{ minWidth: 150 }}>
+                    <MenuItem value="">Any</MenuItem>
+                    {CALL_STATUSES.map((s) => <MenuItem key={s.key} value={s.key}>{s.label}</MenuItem>)}
+                  </TextField>
+                  <TextField select size="small" label="Invitation result" value={result} onChange={(e) => setResult(e.target.value)} sx={{ minWidth: 160 }}>
+                    <MenuItem value="">Any</MenuItem>
+                    {CAMPAIGN_RESPONSES.map((r) => <MenuItem key={r.key} value={r.key}>{r.label}</MenuItem>)}
+                    <MenuItem value="none">No result yet</MenuItem>
+                  </TextField>
+                  {filtered && <Button size="small" onClick={clearFilters}>Clear filters</Button>}
+                </Stack>
+              </Paper>
+
+              <Grid container spacing={1.5} sx={{ mb: 1 }}>
+                <Figure label="Customers assigned" value={t.assigned.toLocaleString()} color="#2563EB"
+                  onClick={() => { setView('customers'); setOnlyPending(''); }} />
+                <Figure label="Customers contacted" value={t.contacted.toLocaleString()} color="#0F766E"
+                  hint={t.unlisted ? `${t.unlisted} of them are not on the list (calls tagged from the phone)` : 'Called at least once'} />
+                <Figure label="Call attempts" value={t.attempts.toLocaleString()} color="#4F46E5" onClick={() => setView('calls')} />
+                <Figure label="Successful contacts" value={t.successful.toLocaleString()} color="#16A34A" hint="Customers with a call marked Called or Call Back" />
+                <Figure label="Confirmed" value={t.confirmed.toLocaleString()} color="#15803D" active={result === 'confirmed'}
+                  onClick={() => setResult(result === 'confirmed' ? '' : 'confirmed')} />
+                <Figure label="Interested" value={t.interested.toLocaleString()} color="#0284C7" active={result === 'interested'}
+                  onClick={() => setResult(result === 'interested' ? '' : 'interested')} />
+                <Figure label="Declined" value={t.declined.toLocaleString()} color="#DC2626" active={result === 'declined'}
+                  onClick={() => setResult(result === 'declined' ? '' : 'declined')} />
+                <Figure label="Pending follow-ups" value={t.pending.toLocaleString()} color="#D97706" active={onlyPending === 'pending' && view === 'customers'}
+                  hint="Contacted, no final result yet (none or Pending), and the number is not invalid"
+                  onClick={() => { setView('customers'); setOnlyPending(onlyPending === 'pending' ? '' : 'pending'); }} />
+                <Figure label="Contact completion" value={pct(t.completionPct)} color="#7C3AED"
+                  hint="Listed customers successfully contacted ÷ listed customers" />
               </Grid>
-              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: -1, mb: 2 }}>
-                Answers count each agency or person once, by the latest answer - calling the same agency three times is one invitation.
-                Click a figure or a salesperson to list those calls.
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
+                Each customer counts once, by their newest result - three calls to the same customer are three attempts but one customer.
+                {t.notContacted > 0 && ` ${t.notContacted.toLocaleString()} listed ${t.notContacted === 1 ? 'customer has' : 'customers have'} not been called yet.`}
+                {(callStatus || result) && ' The call status and result filters narrow the lists below, not these figures.'}
               </Typography>
 
-              <Typography variant="subtitle2" fontWeight={800} sx={{ mb: 0.5 }}>Who called</Typography>
-              <Paper variant="outlined" sx={{ overflowX: 'auto', mb: 2 }}>
-                <Table size="small" sx={{ minWidth: 720 }}>
-                  <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
-                    <TableCell>Salesperson</TableCell><TableCell align="right">Calls</TableCell><TableCell align="right">Reached</TableCell>
-                    {CAMPAIGN_RESPONSES.map((r) => <TableCell key={r.key} align="right">{r.label}</TableCell>)}
-                    <TableCell align="right">Not recorded</TableCell>
-                  </TableRow></TableHead>
-                  <TableBody>
-                    {report.people.map((p) => {
-                      const key = p.employeeId ?? '';
-                      return (
-                        <TableRow key={key || 'unknown'} hover selected={person === key} sx={{ cursor: 'pointer' }}
-                          onClick={() => setPerson(person === key ? null : key)}>
-                          <TableCell><StaffName name={p.name} employeeId={p.employeeId} photoUrl={p.photoUrl} /></TableCell>
-                          <TableCell align="right">{p.calls}</TableCell>
-                          <TableCell align="right">{p.reached}</TableCell>
-                          {CAMPAIGN_RESPONSES.map((r) => <TableCell key={r.key} align="right">{p.responses[r.key] || ''}</TableCell>)}
-                          <TableCell align="right">{p.responses.none || ''}</TableCell>
-                        </TableRow>
-                      );
-                    })}
-                    {!report.people.length && (
-                      <TableRow><TableCell colSpan={7}><Typography variant="body2" color="text.secondary">
-                        No calls in this campaign yet. Pick it under “What was this call for?” when logging a call, or open a call on the Call Log and choose it there.
-                      </Typography></TableCell></TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </Paper>
+              <Tabs value={view} onChange={(_, v) => setView(v)} sx={{ mb: 1 }} variant="scrollable">
+                <Tab value="people" label={`Sales performance (${report.people.length})`} />
+                <Tab value="customers" label={`Customers (${report.customers.length})`} />
+                <Tab value="calls" label={`Call history (${report.calls.length}${report.capped ? '+' : ''})`} />
+              </Tabs>
+              {view !== 'people' && (
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ mb: 1 }}>
+                  <TextField size="small" placeholder="Search name, phone or salesperson" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 280 }} />
+                  {view === 'customers' && (
+                    <TextField select size="small" value={onlyPending} onChange={(e) => setOnlyPending(e.target.value as typeof onlyPending)} sx={{ minWidth: 200 }}
+                      SelectProps={{ displayEmpty: true }} inputProps={{ 'aria-label': 'Which customers' }}>
+                      <MenuItem value="">Every customer</MenuItem>
+                      <MenuItem value="pending">Pending follow-ups</MenuItem>
+                      <MenuItem value="not_called">Not called yet</MenuItem>
+                    </TextField>
+                  )}
+                  {employeeId && (
+                    <Chip label={`Salesperson: ${personName}`} onDelete={() => setEmployeeId('')} />
+                  )}
+                </Stack>
+              )}
 
-              <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
-                <Typography variant="subtitle2" fontWeight={800}>
-                  {answer ? `${responseLabel(answer === 'none' ? null : answer)} — ` : ''}{person !== null ? `${report.people.find((p) => (p.employeeId ?? '') === person)?.name ?? 'Unknown'} — ` : ''}
-                  {shown.length} {shown.length === 1 ? 'call' : 'calls'}{report.capped ? ' (the newest 5,000)' : ''}
-                </Typography>
-                {(answer || person !== null) && <Button size="small" onClick={() => { setAnswer(''); setPerson(null); }}>Show every call</Button>}
-              </Stack>
-              <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-                <Table size="small" sx={{ minWidth: 900, '& td': { verticalAlign: 'top' } }}>
-                  <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
-                    <TableCell>When</TableCell><TableCell>Salesperson</TableCell><TableCell>Called</TableCell>
-                    <TableCell>Call</TableCell><TableCell>Answer</TableCell><TableCell>Note</TableCell>
-                  </TableRow></TableHead>
-                  <TableBody>
-                    {shown.map((c) => (
-                      <TableRow key={c.id} hover>
-                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDateTime(c.startedAt || c.createdAt)}</TableCell>
-                        <TableCell>{c.employeeName ? <StaffName name={c.employeeName} employeeId={c.employeeId} userId={c.employeeUserId} photoUrl={c.employeePhotoUrl} /> : '—'}</TableCell>
-                        <TableCell>
-                          {c.matchedType === 'agency' && c.matchedAgencyId ? (
-                            <Link component={RouterLink} to={`/agencies/${c.matchedAgencyId}`}>🏢 {c.matchedName}</Link>
-                          ) : c.matchedType === 'lead' && c.matchedLeadId ? (
-                            <Link component={RouterLink} to={`/customers/${c.matchedLeadId}`}>👤 {c.matchedName}</Link>
-                          ) : (c.contactName || '—')}
-                          <Typography variant="caption" color="text.secondary" display="block">{otherNumber(c)}</Typography>
-                        </TableCell>
-                        <TableCell sx={{ whiteSpace: 'nowrap', textTransform: 'capitalize' }}>{c.status}</TableCell>
-                        <TableCell>
-                          <Chip size="small" color={RESPONSE_COLOR[(c.campaignResponse as CampaignResponse) || 'none'] ?? 'default'} label={responseLabel(c.campaignResponse)} />
-                        </TableCell>
-                        <TableCell sx={{ maxWidth: 320, whiteSpace: 'pre-wrap' }}>{c.summary ?? ''}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </Paper>
+              {view === 'people' && (
+                <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
+                  <Table size="small" sx={{ minWidth: 980 }}>
+                    <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                      <TableCell>Sales employee</TableCell>
+                      <TableCell align="right">Assigned customers</TableCell>
+                      <TableCell align="right">Unique contacted</TableCell>
+                      <TableCell align="right">Attempts</TableCell>
+                      <TableCell align="right">Successful</TableCell>
+                      <TableCell align="right">Confirmed</TableCell>
+                      <TableCell align="right">Interested</TableCell>
+                      <TableCell align="right">Declined</TableCell>
+                      <TableCell align="right">Pending</TableCell>
+                      <TableCell align="right">Completion rate</TableCell>
+                    </TableRow></TableHead>
+                    <TableBody>
+                      {report.people.map((p) => (
+                        <TableRow key={p.employeeId ?? 'none'} hover sx={{ cursor: 'pointer' }} onClick={() => openPerson(p)}>
+                          <TableCell>
+                            {p.employeeId
+                              ? <StaffName name={p.code ? `${p.name} (${p.code})` : p.name} employeeId={p.employeeId} userId={p.userId} photoUrl={p.photoUrl} />
+                              : <Typography variant="body2" color="text.secondary">Not assigned</Typography>}
+                          </TableCell>
+                          <TableCell align="right">{p.assigned}</TableCell>
+                          <TableCell align="right">{p.contacted}</TableCell>
+                          <TableCell align="right">{p.attempts}</TableCell>
+                          <TableCell align="right">{p.successful}</TableCell>
+                          <TableCell align="right">{p.confirmed || ''}</TableCell>
+                          <TableCell align="right">{p.interested || ''}</TableCell>
+                          <TableCell align="right">{p.declined || ''}</TableCell>
+                          <TableCell align="right">{p.pending || ''}</TableCell>
+                          <TableCell align="right">{p.assigned ? pct(p.completionPct) : '—'}</TableCell>
+                        </TableRow>
+                      ))}
+                      {!report.people.length && (
+                        <TableRow><TableCell colSpan={10}><Typography variant="body2" color="text.secondary">
+                          {isAdmin ? 'No customers on the list yet. Use “Add customers” to list who should be called, and by whom.' : 'Nothing assigned to you in this event yet.'}
+                        </Typography></TableCell></TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </Paper>
+              )}
+
+              {view === 'customers' && (
+                <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
+                  <Table size="small" sx={{ minWidth: 1000, '& td': { verticalAlign: 'top' } }}>
+                    <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                      <TableCell padding="checkbox" />
+                      <TableCell>Customer</TableCell><TableCell>Assigned to</TableCell>
+                      <TableCell align="right">Attempts</TableCell><TableCell>Last call</TableCell>
+                      <TableCell>Call status</TableCell><TableCell>Invitation result</TableCell><TableCell>Remark</TableCell>
+                      <TableCell align="right" />
+                    </TableRow></TableHead>
+                    <TableBody>
+                      {customers.slice(page * PAGE, page * PAGE + PAGE).map((c) => {
+                        const open = openKey === c.key;
+                        const history = callsOf.get(c.key) ?? [];
+                        return (
+                          <Fragment key={c.key}>
+                            <TableRow hover>
+                              <TableCell padding="checkbox">
+                                <IconButton size="small" disabled={!history.length} onClick={() => setOpenKey(open ? null : c.key)} aria-label="Call history">
+                                  {open ? <KeyboardArrowUpRoundedIcon /> : <KeyboardArrowDownRoundedIcon />}
+                                </IconButton>
+                              </TableCell>
+                              <TableCell>
+                                <CustomerLink name={c.name} customerLeadId={c.customerLeadId} agencyId={c.agencyId} />
+                                <Typography variant="caption" color="text.secondary" display="block">
+                                  {c.phone ?? '—'}{!c.listed && ' · not on the list'}
+                                </Typography>
+                              </TableCell>
+                              <TableCell sx={{ whiteSpace: 'nowrap' }}>{c.assignedName ?? (c.listed ? <Typography variant="caption" color="text.disabled">Not assigned</Typography> : '—')}</TableCell>
+                              <TableCell align="right">{c.attempts}</TableCell>
+                              <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                {c.lastAt ? formatDateTime(c.lastAt) : <Typography variant="caption" color="text.disabled">Not called yet</Typography>}
+                                {c.lastEmployeeName && <Typography variant="caption" color="text.secondary" display="block">{c.lastEmployeeName}</Typography>}
+                              </TableCell>
+                              <TableCell>{c.lastStatus ? <Chip size="small" variant="outlined" color={statusColor(c.lastStatus)} label={statusLabel(c.lastStatus)} /> : '—'}</TableCell>
+                              <TableCell>
+                                <Chip size="small" color={responseColor(c.result)} label={responseLabel(c.result)} />
+                                {c.pendingFollowUp && <Typography variant="caption" color="warning.main" display="block">Follow up</Typography>}
+                              </TableCell>
+                              <TableCell sx={{ maxWidth: 260, whiteSpace: 'pre-wrap' }}>{c.lastRemark ?? ''}</TableCell>
+                              <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                                {c.mayRecord && (
+                                  <Button size="small" variant="contained" startIcon={<PhoneForwardedRoundedIcon />} onClick={() => setRecording(c)}>Record call</Button>
+                                )}
+                                {isAdmin && c.targetId && (
+                                  <IconButton size="small" onClick={(e) => setMenu({ el: e.currentTarget, c })} aria-label="More"><MoreVertRoundedIcon /></IconButton>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                            {open && (
+                              <TableRow>
+                                <TableCell colSpan={9} sx={{ py: 0, bgcolor: 'action.hover' }}>
+                                  <Collapse in={open}>
+                                    <Box sx={{ py: 1 }}>
+                                      <Typography variant="caption" color="text.secondary">Every attempt, newest first</Typography>
+                                      <AttemptsTable calls={history} compact onEdit={setCorrecting} />
+                                    </Box>
+                                  </Collapse>
+                                </TableCell>
+                              </TableRow>
+                            )}
+                          </Fragment>
+                        );
+                      })}
+                      {!customers.length && (
+                        <TableRow><TableCell colSpan={9}><Typography variant="body2" color="text.secondary">No customers match.</Typography></TableCell></TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                  {customers.length > PAGE && (
+                    <TablePagination component="div" count={customers.length} page={page} rowsPerPage={PAGE} rowsPerPageOptions={[PAGE]}
+                      onPageChange={(_, p) => setPage(p)} />
+                  )}
+                </Paper>
+              )}
+
+              {view === 'calls' && (
+                <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
+                  <AttemptsTable calls={calls.slice(page * PAGE, page * PAGE + PAGE)} onEdit={setCorrecting} />
+                  {calls.length > PAGE && (
+                    <TablePagination component="div" count={calls.length} page={page} rowsPerPage={PAGE} rowsPerPageOptions={[PAGE]}
+                      onPageChange={(_, p) => setPage(p)} />
+                  )}
+                  {report.capped && <Alert severity="info" sx={{ m: 1 }}>Only the newest 10,000 attempts are shown. Narrow the dates to see older ones.</Alert>}
+                </Paper>
+              )}
             </>
           )}
         </>
       )}
 
+      <Menu anchorEl={menu?.el} open={!!menu} onClose={() => setMenu(null)}>
+        <MenuItem onClick={() => { if (menu) setReassigning(menu.c); setMenu(null); }}>Reassign</MenuItem>
+        <MenuItem onClick={() => { if (menu) void removeCustomer(menu.c); setMenu(null); }} sx={{ color: 'error.main' }}>Take off the list</MenuItem>
+      </Menu>
+
       {editing && (
         <CampaignDialog campaign={editing === 'new' ? null : editing} onClose={() => setEditing(null)}
           onSaved={(id) => { setEditing(null); loadCampaigns(); loadReport(); if (id) pick(id); }} />
       )}
+      {adding && current && (
+        <AddCustomersDialog campaignId={current.id} employees={employees} onClose={() => setAdding(false)} onSaved={loadReport} />
+      )}
+      {recording && current && (
+        <AttemptDialog campaignId={current.id} customer={recording} employees={employees} mayPickEmployee={isAdmin}
+          onClose={() => setRecording(null)} onSaved={() => { setRecording(null); loadReport(); }} />
+      )}
+      {correcting && current && (
+        <AttemptDialog campaignId={current.id} call={correcting} employees={employees} mayPickEmployee={false}
+          onClose={() => setCorrecting(null)} onSaved={() => { setCorrecting(null); loadReport(); }} />
+      )}
+      {reassigning && current && (
+        <ReassignDialog campaignId={current.id} customer={reassigning} employees={employees}
+          onClose={() => setReassigning(null)} onSaved={() => { setReassigning(null); loadReport(); }} />
+      )}
     </Box>
+  );
+}
+
+/** Call attempts: the whole history, or one customer's (compact, inside their row). */
+function AttemptsTable({ calls, compact, onEdit }: { calls: TaskCall[]; compact?: boolean; onEdit: (c: TaskCall) => void }) {
+  return (
+    <Table size="small" sx={{ minWidth: compact ? 760 : 1100, '& td': { verticalAlign: 'top' } }}>
+      <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+        <TableCell>Call date and time</TableCell>
+        {!compact && <TableCell>Customer</TableCell>}
+        <TableCell>Sales employee</TableCell><TableCell>Call status</TableCell><TableCell>Invitation result</TableCell>
+        <TableCell>Remark</TableCell><TableCell>Recorded</TableCell><TableCell />
+      </TableRow></TableHead>
+      <TableBody>
+        {calls.map((c) => (
+          <TableRow key={c.id} hover>
+            <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDateTime(c.at)}</TableCell>
+            {!compact && (
+              <TableCell>
+                <CustomerLink name={c.customerName} customerLeadId={c.customerLeadId} agencyId={c.agencyId} />
+                <Typography variant="caption" color="text.secondary" display="block">{c.phone ?? ''}{!c.targetId && ' · not on the list'}</Typography>
+              </TableCell>
+            )}
+            <TableCell>{c.employeeName ? <StaffName name={c.employeeName} employeeId={c.employeeId} userId={c.employeeUserId} photoUrl={c.employeePhotoUrl} /> : '—'}</TableCell>
+            <TableCell>{c.callStatus ? <Chip size="small" variant="outlined" color={statusColor(c.callStatus)} label={statusLabel(c.callStatus)} /> : '—'}</TableCell>
+            <TableCell><Chip size="small" color={responseColor(c.result)} label={responseLabel(c.result)} /></TableCell>
+            <TableCell sx={{ maxWidth: 300, whiteSpace: 'pre-wrap' }}>{c.remark ?? ''}</TableCell>
+            <TableCell sx={{ whiteSpace: 'nowrap' }}>
+              <Typography variant="caption" display="block">{c.source === 'phone' ? 'From the phone' : `By ${c.createdByName ?? '—'}`}</Typography>
+              <Typography variant="caption" color="text.secondary" display="block">
+                {formatDateTime(c.createdAt)}{c.updatedAt && Math.abs(new Date(c.updatedAt).getTime() - new Date(c.createdAt).getTime()) > 60_000 ? ` · edited ${formatDateTime(c.updatedAt)}` : ''}
+              </Typography>
+            </TableCell>
+            <TableCell align="right">
+              {c.mayEdit && <IconButton size="small" onClick={() => onEdit(c)} aria-label="Correct"><EditRoundedIcon fontSize="small" /></IconButton>}
+            </TableCell>
+          </TableRow>
+        ))}
+        {!calls.length && (
+          <TableRow><TableCell colSpan={compact ? 7 : 8}><Typography variant="body2" color="text.secondary">No call attempts.</Typography></TableCell></TableRow>
+        )}
+      </TableBody>
+    </Table>
   );
 }
 
@@ -294,27 +586,27 @@ function CampaignDialog({ campaign, onClose, onSaved }: { campaign: CallCampaign
     try {
       const body = { name, startsOn: startsOn || null, endsOn: endsOn || null };
       if (campaign) { await api.patch(`/calls/campaigns/${campaign.id}`, body); onSaved(); }
-      else { const r = await api.post<{ id: string }>('/calls/campaigns', body); toast.success('Campaign started'); onSaved(r.data.id); }
+      else { const r = await api.post<{ id: string }>('/calls/campaigns', body); toast.success('Event started'); onSaved(r.data.id); }
     } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
   };
   return (
     <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>{campaign ? 'Edit the campaign' : 'New campaign'}</DialogTitle>
+      <DialogTitle>{campaign ? 'Edit the event' : 'New special task'}</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
         <Stack spacing={2} sx={{ mt: 0.5 }}>
-          <TextField size="small" label="Name" autoFocus value={name} onChange={(e) => setName(e.target.value)}
+          <TextField size="small" label="Event name" autoFocus value={name} onChange={(e) => setName(e.target.value)}
             placeholder="Grand Opening - LOVE IT SHOWROOM" inputProps={{ maxLength: 120 }}
-            helperText="What sales pick when they log a call" />
+            helperText="What sales see on their list and when they log a call" />
           <Stack direction="row" spacing={1.5}>
-            <TextField size="small" fullWidth type="date" label="Starts" InputLabelProps={{ shrink: true }} value={startsOn} onChange={(e) => setStartsOn(e.target.value)} />
-            <TextField size="small" fullWidth type="date" label="Ends" InputLabelProps={{ shrink: true }} value={endsOn} onChange={(e) => setEndsOn(e.target.value)} />
+            <TextField size="small" fullWidth type="date" label="Calls from" InputLabelProps={{ shrink: true }} value={startsOn} onChange={(e) => setStartsOn(e.target.value)} />
+            <TextField size="small" fullWidth type="date" label="until" InputLabelProps={{ shrink: true }} value={endsOn} onChange={(e) => setEndsOn(e.target.value)} />
           </Stack>
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={saving}>Cancel</Button>
-        <Button variant="contained" onClick={save} disabled={saving || name.trim().length < 2}>{saving ? 'Saving…' : campaign ? 'Save' : 'Start the campaign'}</Button>
+        <Button variant="contained" onClick={save} disabled={saving || name.trim().length < 2}>{saving ? 'Saving…' : campaign ? 'Save' : 'Start'}</Button>
       </DialogActions>
     </Dialog>
   );
