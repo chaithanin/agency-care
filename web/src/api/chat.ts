@@ -1,5 +1,7 @@
 import { api } from './client';
 import { createReadMarker } from '../utils/chatDock';
+import type { MessageTask, TaskMessage } from '../utils/messageTask';
+import { formatDateTime } from '../utils/format';
 
 /**
  * Employee chat calls shared by the /chat page and the floating chat dock.
@@ -14,6 +16,8 @@ export type ChatAttachment = { id: string; originalName: string; mimeType: strin
 export type ChatMessage = {
   id: string; body?: string | null; senderId: string; sender: ChatPerson;
   createdAt: string; updatedAt?: string | null; deletedAt?: string | null; attachments?: ChatAttachment[];
+  /** The task made from this message, if there is one. */
+  task?: MessageTask | null;
 };
 export type ChatConversation = {
   id: string; type: string; title?: string | null; members: ChatPerson[];
@@ -60,6 +64,14 @@ export async function sendTextMessage(conversationId: string, body: string): Pro
   form.append('body', text);
   form.append('clientRequestId', crypto.randomUUID());
   await api.post(`/chat/conversations/${conversationId}/messages`, form, { headers: { 'Content-Type': 'multipart/form-data' } });
+}
+
+/** What "Make a task" needs to know about a chat message - the same from the page and the dock. */
+export function taskMessageOf(m: Pick<ChatMessage, 'id' | 'body' | 'sender' | 'createdAt' | 'attachments'>): TaskMessage {
+  return {
+    postTo: `/chat/messages/${m.id}/task`, text: m.body, from: m.sender?.name ?? 'a colleague',
+    at: formatDateTime(m.createdAt), files: m.attachments?.map((a) => a.originalName),
+  };
 }
 
 /** "I am typing" - a signal for the others, never stored. Failures do not matter. */

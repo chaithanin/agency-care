@@ -22,7 +22,9 @@ import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsAct
 import NotificationsOffRoundedIcon from '@mui/icons-material/NotificationsOffRounded';
 import PictureInPictureAltRoundedIcon from '@mui/icons-material/PictureInPictureAltRounded';
 import { api, errMsg } from '../api/client';
-import { fetchConversations, fetchMessages, markConversationRead } from '../api/chat';
+import { fetchConversations, fetchMessages, markConversationRead, taskMessageOf } from '../api/chat';
+import { MakeTaskButton, MessageTaskChip, MessageTaskDialog } from '../components/MessageTask';
+import type { MessageTask, TaskMessage } from '../utils/messageTask';
 import { chatDock, useChatDockAvailable } from '../components/chatDockStore';
 import AssistantPanel from '../components/AssistantPanel';
 import { confirmAction } from '../components/confirm';
@@ -39,6 +41,7 @@ type Message = {
   id: string; body?: string | null; senderId: string; sender: Person;
   createdAt: string; updatedAt?: string | null; deletedAt?: string | null; attachments?: Attachment[];
   replyTo?: { id: string; body?: string | null; sender: Person } | null;
+  task?: MessageTask | null;
 };
 type Conversation = {
   id: string; type: string; title?: string | null; members: Person[];
@@ -71,6 +74,8 @@ export default function ChatPage() {
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  /** The message being made into a task (owner, 2026-12-07). */
+  const [taskFrom, setTaskFrom] = useState<TaskMessage | null>(null);
   /** userId → when their typing signal expires. A signal, never a stored fact. */
   const [typing, setTyping] = useState<Record<string, { name: string; until: number }>>({});
   const [online, setOnline] = useState<string[]>([]);
@@ -682,8 +687,12 @@ export default function ChatPage() {
                         </IconButton>
                       </Tooltip>
                     )}
+                    {!m.deletedAt && !m.task && editingId !== m.id && (
+                      <MakeTaskButton from={mine ? 'you' : m.sender.name} onClick={() => setTaskFrom(taskMessageOf(m))} />
+                    )}
                   </Stack>
                 </Paper>
+                {m.task && <Box sx={{ mt: .5, textAlign: mine ? 'right' : 'left' }}><MessageTaskChip task={m.task} /></Box>}
                 </Box>
               </Stack>;
             })}
@@ -718,6 +727,7 @@ export default function ChatPage() {
         )}
         </>)}
       </Paper>
+      <MessageTaskDialog message={taskFrom} onClose={() => { setTaskFrom(null); void loadMessages(); }} onSaved={() => toast.success('Task added')} />
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ position: 'fixed', bottom: 24, right: 24, zIndex: 1500 }}>{error}</Alert>}
 
       {/*

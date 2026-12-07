@@ -5,7 +5,9 @@ import {
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
+import { MakeTaskButton, MessageTaskChip, MessageTaskDialog } from '../components/MessageTask';
 import { toast } from '../components/toast';
+import type { MessageTask, TaskMessage } from '../utils/messageTask';
 import { formatDateTime } from '../utils/format';
 
 /**
@@ -21,7 +23,7 @@ interface Conversation {
 }
 interface Thread {
   waId: string; repliesEnabled: boolean; canReply: boolean;
-  messages: { id: string; direction: string; type: string; text: string | null; sentAt: string; status: string | null }[];
+  messages: { id: string; direction: string; type: string; text: string | null; sentAt: string; status: string | null; task?: MessageTask | null }[];
 }
 
 export default function WhatsAppInboxPage() {
@@ -31,6 +33,7 @@ export default function WhatsAppInboxPage() {
   const [thread, setThread] = useState<Thread | null>(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [taskFrom, setTaskFrom] = useState<TaskMessage | null>(null);
 
   const load = useCallback(() => {
     setError('');
@@ -56,6 +59,7 @@ export default function WhatsAppInboxPage() {
   };
 
   const current = list?.conversations.find((c) => c.waId === open) ?? null;
+  const who = current?.customer?.name ?? `+${open}`;
   const replyBlock = !thread ? null
     : !thread.repliesEnabled ? 'Replies are switched off until the WhatsApp number is chosen.'
       : !thread.canReply ? 'More than 24 hours since their last message. WhatsApp allows only an approved template now.'
@@ -106,7 +110,15 @@ export default function WhatsAppInboxPage() {
                       <Box sx={{ px: 1.5, py: 1, borderRadius: 2, bgcolor: m.direction === 'out' ? 'primary.main' : 'action.hover', color: m.direction === 'out' ? 'primary.contrastText' : 'text.primary', wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}>
                         {m.text ?? `[${m.type}]`}
                       </Box>
-                      <Typography variant="caption" color="text.secondary">{formatDateTime(m.sentAt)}{m.direction === 'out' && m.status ? ` · ${m.status}` : ''}</Typography>
+                      <Stack direction="row" spacing={0.5} alignItems="center" sx={{ color: 'text.secondary' }}>
+                        <Typography variant="caption">{formatDateTime(m.sentAt)}{m.direction === 'out' && m.status ? ` · ${m.status}` : ''}</Typography>
+                        {m.task ? <MessageTaskChip task={m.task} /> : (
+                          <MakeTaskButton from={m.direction === 'out' ? 'us' : who} onClick={() => setTaskFrom({
+                            postTo: `/integrations/meta/whatsapp/messages/${m.id}/task`, text: m.text ?? `[${m.type}]`,
+                            from: m.direction === 'out' ? `us to ${who}` : `${who} (WhatsApp)`, at: formatDateTime(m.sentAt), customerLeadId: current?.customer?.id,
+                          })} />
+                        )}
+                      </Stack>
                     </Box>
                   ))}
                 </Stack>
@@ -121,6 +133,7 @@ export default function WhatsAppInboxPage() {
           </Grid>
         </Grid>
       )}
+      <MessageTaskDialog message={taskFrom} onClose={() => { setTaskFrom(null); if (open) loadThread(open); }} onSaved={() => toast.success('Task added')} />
     </Box>
   );
 }

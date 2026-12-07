@@ -117,8 +117,8 @@ describe('assign a task to contact the agency', () => {
     expect(dialog).toContain('const pre = defaultAssignedToId ? list.find((e) => e.id === defaultAssignedToId) : undefined;');
     expect(dialog).toContain('if (pre) setPeople([pre]);');
     // it posts the agency to the same route the profile's button uses
-    expect(dialog).toMatch(/api\.post\(dealId \? `\/deals\/\$\{dealId\}\/tasks` : '\/tasks'/);
-    expect(dialog).toContain('customerLeadId, depositId, onboardingId, customerName,');
+    expect(dialog).toMatch(/api\.post\(postTo \?\? \(dealId \? `\/deals\/\$\{dealId\}\/tasks` : '\/tasks'/);
+    expect(dialog).toContain('{ customerLeadId, depositId, onboardingId, customerName }');
     expect(dialog).toContain('agencyId: agencyId ?? agency?.id ?? undefined,');
   });
 

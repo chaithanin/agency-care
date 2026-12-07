@@ -13,8 +13,11 @@ import { useNavigate } from 'react-router-dom';
 import { errMsg } from '../api/client';
 import {
   CONVERSATION_PAGE, fetchConversations, fetchMessages, fetchPresence, markConversationRead,
-  sendTextMessage, sendTypingPing, type ChatConversation, type ChatMessage,
+  sendTextMessage, sendTypingPing, taskMessageOf, type ChatConversation, type ChatMessage,
 } from '../api/chat';
+import { MakeTaskButton, MessageTaskChip, MessageTaskDialog } from './MessageTask';
+import { toast } from './toast';
+import type { TaskMessage } from '../utils/messageTask';
 import { useAuth } from '../auth/AuthContext';
 import StaffName from './StaffName';
 import { useRealtime } from '../realtime/realtime';
@@ -196,6 +199,7 @@ function DockWindow({ id, conv, myId, online }: { id: string; conv: ChatConversa
   const [error, setError] = useState('');
   const [compose, setCompose] = useState('');
   const [busy, setBusy] = useState(false);
+  const [taskFrom, setTaskFrom] = useState<TaskMessage | null>(null);
   const [typing, setTyping] = useState<Record<string, { name: string; until: number }>>({});
   const listRef = useRef<HTMLDivElement | null>(null);
   const lastTypingSent = useRef(0);
@@ -269,6 +273,7 @@ function DockWindow({ id, conv, myId, online }: { id: string; conv: ChatConversa
   const openFull = () => navigate(`/chat/${id}`);
 
   return (
+    <>
     <Paper
       elevation={10}
       role="region"
@@ -341,8 +346,12 @@ function DockWindow({ id, conv, myId, online }: { id: string; conv: ChatConversa
                     <Typography variant="caption" noWrap>{a.originalName}</Typography>
                   </ButtonBase>
                 ))}
-                <Typography variant="caption" sx={{ display: 'block', textAlign: 'right', opacity: 0.7, fontSize: 10 }}>{shortTime(m.createdAt)}</Typography>
+                <Stack direction="row" spacing={0.25} alignItems="center" justifyContent="flex-end">
+                  <Typography variant="caption" sx={{ opacity: 0.7, fontSize: 10 }}>{shortTime(m.createdAt)}</Typography>
+                  {!m.deletedAt && !m.task && <MakeTaskButton from={mine ? 'you' : m.sender?.name ?? 'a colleague'} onClick={() => setTaskFrom(taskMessageOf(m))} />}
+                </Stack>
               </Paper>
+              {m.task && <Box sx={{ mt: 0.5, textAlign: mine ? 'right' : 'left' }}><MessageTaskChip task={m.task} /></Box>}
             </Box>
           );
         })}
@@ -373,5 +382,8 @@ function DockWindow({ id, conv, myId, online }: { id: string; conv: ChatConversa
         </IconButton>
       </Stack>
     </Paper>
+    {/* beside the window, not in it: Escape in the dialog must not close the chat as well */}
+    <MessageTaskDialog message={taskFrom} onClose={() => { setTaskFrom(null); void load(); }} onSaved={() => toast.success('Task added')} />
+    </>
   );
 }

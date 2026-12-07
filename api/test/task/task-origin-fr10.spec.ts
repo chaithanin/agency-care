@@ -134,7 +134,7 @@ describe('FR10 · the wiring', () => {
   });
 
   it('the task detail returns the origin, decided on the server', () => {
-    expect(SRC('management', 'management.service.ts')).toContain('origin: originOf(t)');
+    expect(SRC('management', 'management.service.ts')).toMatch(/origin: .*originOf\(t\),/);
   });
 
   it('all three screens can raise one', () => {

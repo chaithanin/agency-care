@@ -152,7 +152,8 @@ interface Rec {
   createdByName?: string | null; editedByName?: string | null; editedAt?: string | null;
 }
 
-export default function CustomerRecords({ customerId, kind }: { customerId: string; kind: string }) {
+/** `canAdd={false}`: records that are kept but no longer added to (the customer's old task list). */
+export default function CustomerRecords({ customerId, kind, canAdd = true }: { customerId: string; kind: string; canAdd?: boolean }) {
   const schema = SCHEMAS[kind];
   const isNote = kind === 'conversation'; // General Note → simple free-text thread (plain team notes)
   const [rows, setRows] = useState<Rec[]>([]);
@@ -280,11 +281,11 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
         <Typography variant="subtitle2" fontWeight={700}>{schema.title} ({rows.length})</Typography>
-        <Button size="small" startIcon={<AddIcon />} variant="contained" onClick={openNew}>Add</Button>
+        {canAdd && <Button size="small" startIcon={<AddIcon />} variant="contained" onClick={openNew}>Add</Button>}
       </Stack>
       {loading ? <ListSkeleton rows={3} />
         : loadErr ? <LoadError compact what={`${schema.title.toLowerCase()} records`} error={loadErr} onRetry={load} />
-        : rows.length === 0 ? <EmptyState title={`No ${schema.title.toLowerCase()} records yet`} message={`Add a ${schema.title.toLowerCase()} to keep it on this customer's record.`} onCreate={openNew} createLabel="Add" />
+        : rows.length === 0 ? <EmptyState title={`No ${schema.title.toLowerCase()} records yet`} message={`Add a ${schema.title.toLowerCase()} to keep it on this customer's record.`} onCreate={canAdd ? openNew : undefined} createLabel="Add" />
         : (
           <Stack spacing={1}>
             {rows.map((r) => (

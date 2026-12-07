@@ -52,6 +52,14 @@ interface Props extends TaskOriginProps {
   onCreated?: () => void;
   /** Pre-filled title, e.g. "Follow up: Khun Somchai". */
   defaultTitle?: string;
+  /** Pre-filled details, e.g. the message the task is made from. */
+  defaultDetails?: string;
+  /**
+   * The route that makes the task, when it is not `POST /tasks` - a message's own route
+   * (2026-12-07). It checks that the person may read the message and links the two, so the lead is
+   * not sent: the server takes it from the message. One task per message, so it cannot repeat.
+   */
+  postTo?: string;
   /**
    * The EMPLOYEE to pre-select as the assignee, e.g. the seller who looks after the agency
    * (owner, 2026-11-30: "assign a task to the seller or manager to contact this agency").
@@ -80,12 +88,12 @@ const initials = (name?: string | null) =>
  *     falls on, each on the calendar of everybody on it
  */
 export default function AddTaskDialog({
-  open, onClose, onCreated, defaultTitle, defaultAssignedToId, originLabel,
+  open, onClose, onCreated, defaultTitle, defaultDetails, defaultAssignedToId, originLabel, postTo,
   customerLeadId, depositId, onboardingId, dealId, agencyId, customerName,
 }: Props) {
   const photos = useStaffPhotos();
   const [title, setTitle] = useState(defaultTitle ?? '');
-  const [details, setDetails] = useState('');
+  const [details, setDetails] = useState(defaultDetails ?? '');
   const [tag, setTag] = useState('');
   const [people, setPeople] = useState<EmpOption[]>([]);
   const [dueDate, setDueDate] = useState('');
@@ -99,12 +107,13 @@ export default function AddTaskDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   // the agency is asked for only when the task is not already attached to a record
+  const canRepeat = !dealId && !postTo;
   const askAgency = !agencyId && !dealId && !customerLeadId && !depositId && !onboardingId;
 
   useEffect(() => {
     if (!open) return;
     setTitle(defaultTitle ?? '');
-    setDetails(''); setTag(''); setRepeat(''); setUntil(''); setAgency(null); setDueTime('');
+    setDetails(defaultDetails ?? ''); setTag(''); setRepeat(''); setUntil(''); setAgency(null); setDueTime('');
     setError('');
     // a caller with no preset keeps the people picked last time (the profile's own dialog)
     if (defaultAssignedToId) setPeople([]);
@@ -117,7 +126,7 @@ export default function AddTaskDialog({
         if (pre) setPeople([pre]);
       })
       .catch((e) => setError(errMsg(e)));
-  }, [open, defaultTitle, defaultAssignedToId]);
+  }, [open, defaultTitle, defaultDetails, defaultAssignedToId]);
 
   useEffect(() => {
     if (open && askAgency && agencies === null) {
@@ -135,7 +144,7 @@ export default function AddTaskDialog({
       const [lead, ...others] = people;
       // The deal route fills in the lead, the agency and the customer name from the deal itself,
       // so they are not sent twice and cannot disagree with it.
-      await api.post(dealId ? `/deals/${dealId}/tasks` : '/tasks', {
+      await api.post(postTo ?? (dealId ? `/deals/${dealId}/tasks` : '/tasks'), {
         title: title.trim(),
         dueDate: dueDate || undefined,
         priority,
@@ -146,7 +155,7 @@ export default function AddTaskDialog({
         tag: tag || undefined,
         ...(others.length ? { assigneeIds: people.map((p) => p.id) } : {}),
         ...(dealId ? {} : {
-          customerLeadId, depositId, onboardingId, customerName,
+          ...(postTo ? {} : { customerLeadId, depositId, onboardingId, customerName }),
           agencyId: agencyId ?? agency?.id ?? undefined,
           ...(repeat ? { isRecurring: true, recurringFreq: repeat, recurringUntil: until } : {}),
           ...(dueTime ? { dueTime } : {}),
@@ -212,7 +221,7 @@ export default function AddTaskDialog({
               {PRIORITIES.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
             </TextField>
           </Stack>
-          {!dealId && (
+          {canRepeat && (
             <Stack direction="row" spacing={2} alignItems="flex-start">
               <ToggleButtonGroup size="small" exclusive value={repeat} onChange={(_, v) => setRepeat((v ?? '') as '' | 'daily' | 'weekly')}>
                 <ToggleButton value="">Once</ToggleButton>

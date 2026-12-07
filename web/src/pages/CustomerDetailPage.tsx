@@ -22,6 +22,7 @@ import CustomerFormDialog from '../components/CustomerFormDialog';
 import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
 import AddTaskDialog from '../components/AddTaskDialog';
 import CustomerRecords from '../components/CustomerRecords';
+import CustomerTasksTab from '../components/CustomerTasksTab';
 import MarketingConsentRow from '../components/MarketingConsentRow';
 import QuotationTab from '../components/QuotationTab';
 import DealTimeline from '../components/DealTimeline';
@@ -63,13 +64,14 @@ interface ProjectShown {
 const TABS = ['Home', 'General Note', 'Office Visit Reports', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'Photo report', 'Activity', 'Quotation', 'Sales Order', 'Contract'];
 const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo report', 'Activity', 'Office Visit Reports', 'Conversations', 'Quotation', 'Sales Order', 'Contract', 'Zoho', 'WhatsApp']);
 // map tab name → generic record kind (Quotation/Sales Order use the custom QuotationTab)
-const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', Task: 'task', 'General Note': 'conversation', Contract: 'contract' };
+const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', 'General Note': 'conversation', Contract: 'contract' };
 const QUOTE_KIND: Record<string, string> = { Quotation: 'quotation', 'Sales Order': 'sales_order' };
 
 export default function CustomerDetailPage() {
   const [taskOpen, setTaskOpen] = useState(false);
   const { id } = useParams();
   const [followUpOpen, setFollowUpOpen] = useState(false);
+  const [tasksSaved, setTasksSaved] = useState(0);
   const navigate = useNavigate();
   const [c, setC] = useState<any>(null);
   // Tag colours, so the chips here read the same as the ones in the list
@@ -179,6 +181,7 @@ export default function CustomerDetailPage() {
       <AddTaskDialog
         open={followUpOpen}
         onClose={() => setFollowUpOpen(false)}
+        onCreated={() => setTasksSaved((n) => n + 1)}
         customerLeadId={id}
         originLabel={c.name}
         defaultTitle={`Follow up: ${c.name}`}
@@ -286,11 +289,12 @@ export default function CustomerDetailPage() {
                 <CustomerRecords customerId={c.id} kind={TAB_KIND[tab]} />
               </Box>
             )}
+            {tab === 'Task' && <CustomerTasksTab customerId={c.id} olderCount={counts.task ?? 0} reloadKey={tasksSaved} onAdd={() => setFollowUpOpen(true)} />}
             {tab === 'Photo report' && <LeadPhotosTab leadId={c.id} />}
             {tab === 'Office Visit Reports' && <OfficeVisitReportsTab leadId={c.id} />}
             {tab === 'Conversations' && <LeadConversationsTab leadId={c.id} />}
             {tab === 'Zoho' && <ZohoHistoryTab customerId={c.id} />}
-            {tab === 'WhatsApp' && <CustomerWhatsAppTab customerId={c.id} />}
+            {tab === 'WhatsApp' && <CustomerWhatsAppTab customerId={c.id} customerName={c.name} />}
             {QUOTE_KIND[tab] && <QuotationTab customerId={c.id} kind={QUOTE_KIND[tab]} />}
             {tab === 'Activity' && (
               <Box>

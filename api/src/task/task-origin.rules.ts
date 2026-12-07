@@ -43,6 +43,12 @@ export interface TaskOrigin {
   label: string;
 }
 
+/**
+ * A task made from an employee-chat message. Not one of the columns above: the conversation is in
+ * the task's source pair, and only its members get the link (ManagementService.chatOrigin).
+ */
+export type ChatOrigin = Omit<TaskOrigin, 'kind'> & { kind: 'message' };
+
 /** Most specific first. The first origin a task carries is the one it is "from". */
 export const ORIGIN_ORDER: OriginKind[] = [
   'lead', 'deposit', 'onboarding', 'deal', 'visit', 'workflow', 'agency',

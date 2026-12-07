@@ -1,22 +1,35 @@
 import {
   BadRequestException,
-  Body, Controller, Delete, Get, Optional, Param, Patch, Post, Query, ServiceUnavailableException, UseGuards,
+  Body, ConflictException, Controller, Delete, Get, Optional, Param, Patch, Post, Query, ServiceUnavailableException, UseGuards,
 } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { auditChanges, auditQuietly, readBefore } from '../audit/audit-changes';
 import { JwtAuthGuard, Roles } from '../auth/guards';
-import { CurrentUser } from '../common/current-user.decorator';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { PrismaService } from '../prisma/prisma.service';
-import { BroadcastService } from './broadcast.service';
+import { BroadcastService, SENDABLE } from './broadcast.service';
+import { nextRound } from './broadcast-schedule.rules';
 import { BroadcastAiService } from './broadcast-ai.service';
 import { BroadcastBodyDto, BroadcastTemplateDto } from './broadcast.dto';
 
-/** The form's fields as database columns: a cleared date ('') becomes null rather than an invalid date. */
+/** The form's fields as database columns: a cleared date or picture ('') becomes null. */
 function broadcastData(body: BroadcastBodyDto) {
   const d: Record<string, unknown> = { ...body };
-  for (const k of ['scheduledAt', 'recurringUntil'] as const) if (d[k] === '') d[k] = null;
+  for (const k of ['scheduledAt', 'recurringUntil', 'imageUrl'] as const) if (d[k] === '') d[k] = null;
   return d;
 }
+
+/**
+ * Waiting for somebody or for its time, or it could not be sent. Saving an edit takes it back to
+ * draft: what was approved or scheduled is no longer what it says, and a failed one starts again.
+ */
+const BACK_TO_DRAFT = ['pending_approval', 'approved', 'scheduled', 'failed'];
+/** On its way or gone: an edit would change what the record says people received. */
+const GONE = ['sending', 'sent'];
+const NOT_SENT = ['draft', ...BACK_TO_DRAFT];
+
+const definedOnly = (o: object) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
 /**
  * The fields an edit's History line compares (owner, 2026-12-01). The message body is recorded by
@@ -50,42 +63,33 @@ export class BroadcastController {
   // ─── Stats / Dashboard ────────────────────────────────────────
   @Get('stats')
   async stats() {
-    const [total, draft, scheduled, sent, failed, all] = await Promise.all([
+    const [total, draft, scheduled, sent, failed] = await Promise.all([
       this.db.broadcast.count(),
       this.db.broadcast.count({ where: { status: 'draft' } }),
       this.db.broadcast.count({ where: { status: { in: ['scheduled', 'approved'] } } }),
       this.db.broadcast.count({ where: { status: 'sent' } }),
       this.db.broadcast.count({ where: { status: 'failed' } }),
-      this.db.broadcast.findMany({ select: { sentCount: true, readCount: true } }),
     ]);
-    const totalSent = all.reduce((s, b) => s + b.sentCount, 0);
-    const totalRead = all.reduce((s, b) => s + b.readCount, 0);
-    const avgReadRate = totalSent > 0 ? Math.round((totalRead / totalSent) * 100) : 0;
-    return { total, draft, scheduled, sent, failed, avgReadRate };
+    return { total, draft, scheduled, sent, failed };
   }
 
+  /**
+   * What was sent. No read, open or click rates (2026-12-07): LINE does not report them for a
+   * multicast and nothing ever wrote them, so the page told managers that 0% of people read anything.
+   */
   @Get('analytics')
   async analytics(@Query('days') days = '30') {
     const since = new Date();
     since.setDate(since.getDate() - Number(days));
     const broadcasts = await this.db.broadcast.findMany({
       where: { status: 'sent', sentAt: { gte: since } },
-      select: { sentCount: true, deliveredCount: true, readCount: true, clickCount: true, failedCount: true, sentAt: true },
+      select: { sentCount: true, failedCount: true, sentAt: true },
       orderBy: { sentAt: 'asc' },
     });
-    const totalSent = broadcasts.reduce((s, b) => s + b.sentCount, 0);
-    const totalRead = broadcasts.reduce((s, b) => s + b.readCount, 0);
-    const totalClick = broadcasts.reduce((s, b) => s + b.clickCount, 0);
     return {
-      totalSent,
-      totalRead,
-      totalClick,
-      openRate: totalSent > 0 ? Math.round((totalRead / totalSent) * 100) : 0,
-      clickRate: totalSent > 0 ? Math.round((totalClick / totalSent) * 100) : 0,
-      series: broadcasts.map((b) => ({
-        date: b.sentAt?.toISOString().slice(0, 10),
-        sent: b.sentCount, read: b.readCount,
-      })),
+      totalSent: broadcasts.reduce((s, b) => s + b.sentCount, 0),
+      totalFailed: broadcasts.reduce((s, b) => s + b.failedCount, 0),
+      series: broadcasts.map((b) => ({ date: b.sentAt?.toISOString().slice(0, 10), sent: b.sentCount })),
     };
   }
 
@@ -197,7 +201,8 @@ export class BroadcastController {
   }
 
   @Post()
-  async create(@Body() body: BroadcastBodyDto, @CurrentUser('id') userId: string) {
+  async create(@Body() body: BroadcastBodyDto, @CurrentUser('id') userId: string, @CurrentUser() user?: RequestUser) {
+    if (user) this.broadcast.assertAudience(user, body);
     const broadcast = await this.db.broadcast.create({
       data: { ...(broadcastData(body) as any), createdById: userId, status: 'draft' },
     });
@@ -209,10 +214,16 @@ export class BroadcastController {
   }
 
   @Patch(':id')
-  async update(@Param('id') id: string, @Body() body: BroadcastBodyDto, @CurrentUser('id') userId: string) {
+  async update(@Param('id') id: string, @Body() body: BroadcastBodyDto, @CurrentUser('id') userId: string, @CurrentUser() user?: RequestUser) {
     const before = await readBefore(() => this.db.broadcast.findUnique({ where: { id } }));
+    if (before && GONE.includes(before.status)) throw new BadRequestException(`This announcement is "${before.status}" and can no longer be changed. Make a new one.`);
+    // what it will be after this edit: a body that changes only the audience is judged with the rest
+    if (user) this.broadcast.assertAudience(user, { ...(before as object | null), ...definedOnly(body) });
     const data = broadcastData(body);
-    const broadcast = await this.db.broadcast.update({ where: { id }, data: data as any });
+    if (before && BACK_TO_DRAFT.includes(before.status)) Object.assign(data, { status: 'draft', approvedById: null, approvedAt: null });
+    // only as it was read: the scheduler may have sent it since, and a draft again would go out twice
+    const broadcast = await this.db.broadcast.update({ where: { id, ...(before ? { status: before.status } : {}) }, data: data as any })
+      .catch((e) => { throw before && e?.code === 'P2025' ? new ConflictException('This announcement changed a moment ago. Reload the page and try again.') : e; });
     await this.db.broadcastLog.create({
       data: { broadcastId: id, action: 'edited', userId },
     });
@@ -231,14 +242,53 @@ export class BroadcastController {
   }
 
   // ─── Actions ──────────────────────────────────────────────────
+  /**
+   * Move an announcement on, only from a status that allows it, with its log line. The page may be
+   * old: rejecting or approving one that has been sent meanwhile would let it be sent again.
+   */
+  private move(id: string, what: string, from: string[], data: Prisma.BroadcastUncheckedUpdateManyInput, log: { action: string; userId: string; detail?: string }) {
+    return this.db.$transaction(async (tx) => {
+      const { count } = await tx.broadcast.updateMany({ where: { id, status: { in: from } }, data });
+      const b = await tx.broadcast.findUniqueOrThrow({ where: { id } });
+      if (!count) throw new BadRequestException(`${what}: this announcement is "${b.status}"`);
+      await tx.broadcastLog.create({ data: { broadcastId: id, ...log } });
+      return b;
+    });
+  }
+
+  /**
+   * Hand a saved announcement on: to an approver when it asks for one, else to the scheduler
+   * (2026-12-07). Nothing did this before: "Submit for Approval" only saved a draft, so there was
+   * never anything to approve, and a scheduled or recurring announcement stayed a draft past its time.
+   *
+   * It goes out later in the name of whoever submits it, so they must be allowed to send it themselves.
+   */
+  @Post(':id/submit')
+  async submit(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    const b = await this.db.broadcast.findUniqueOrThrow({ where: { id } });
+    this.broadcast.assertReady(user, b);
+    if (b.scheduleType === 'scheduled' && (!b.scheduledAt || b.scheduledAt <= new Date())) {
+      throw new BadRequestException('Choose a date and time that is still to come.');
+    }
+    if (b.scheduleType === 'recurring') {
+      if (!b.recurringFreq || !b.recurringTime) throw new BadRequestException('Choose how often it repeats, and at what time.');
+      if (!nextRound(b, new Date())) throw new BadRequestException('It would never go out: no round is left before its end date. Choose a later "Until".');
+    }
+    if (!b.approvalRequired && b.scheduleType !== 'scheduled' && b.scheduleType !== 'recurring') {
+      throw new BadRequestException('This announcement needs no approval and has no schedule. Send it from the list.');
+    }
+    const status = b.approvalRequired ? 'pending_approval' : 'scheduled';
+    const updated = await this.move(id, 'Only a draft can be submitted', ['draft'], { status, rejectedReason: null },
+      { action: status === 'scheduled' ? 'scheduled' : 'submitted', userId: user.id });
+    this.audited(user.id, 'update', id, { title: b.title, changes: ['status'], before: { status: b.status }, after: { status } });
+    return updated;
+  }
+
   @Post(':id/approve')
   @Roles('admin', 'super_admin', 'closer')
   async approve(@Param('id') id: string, @CurrentUser('id') userId: string) {
-    const b = await this.db.broadcast.update({
-      where: { id },
-      data: { status: 'approved', approvedById: userId, approvedAt: new Date() },
-    });
-    await this.db.broadcastLog.create({ data: { broadcastId: id, action: 'approved', userId } });
+    const b = await this.move(id, 'Nothing to approve', ['pending_approval'],
+      { status: 'approved', approvedById: userId, approvedAt: new Date() }, { action: 'approved', userId });
     this.audited(userId, 'approve', id, { title: b.title });
     return b;
   }
@@ -253,19 +303,15 @@ export class BroadcastController {
     if (!reason || !reason.trim()) {
       throw new BadRequestException('A reason is required so the author knows what to change.');
     }
-    const b = await this.db.broadcast.update({
-      where: { id },
-      data: { status: 'draft', rejectedReason: reason },
-    });
-    await this.db.broadcastLog.create({ data: { broadcastId: id, action: 'rejected', userId, detail: reason } });
+    const b = await this.move(id, 'Nothing to reject', ['pending_approval'],
+      { status: 'draft', rejectedReason: reason }, { action: 'rejected', userId, detail: reason });
     this.audited(userId, 'update', id, { title: b.title, changes: ['status'], after: { status: 'draft' }, note: 'rejected', reason });
     return b;
   }
 
   @Post(':id/cancel')
   async cancel(@Param('id') id: string, @CurrentUser('id') userId: string) {
-    const b = await this.db.broadcast.update({ where: { id }, data: { status: 'cancelled' } });
-    await this.db.broadcastLog.create({ data: { broadcastId: id, action: 'cancelled', userId } });
+    const b = await this.move(id, 'Too late to cancel', NOT_SENT, { status: 'cancelled' }, { action: 'cancelled', userId });
     this.audited(userId, 'update', id, { title: b.title, changes: ['status'], after: { status: 'cancelled' } });
     return b;
   }
@@ -273,8 +319,11 @@ export class BroadcastController {
   @Post(':id/send')
   async send(@Param('id') id: string, @CurrentUser('id') userId: string) {
     const broadcast = await this.db.broadcast.findUniqueOrThrow({ where: { id } });
-    if (!['draft', 'approved', 'scheduled', 'failed'].includes(broadcast.status)) {
+    if (!SENDABLE.includes(broadcast.status)) {
       throw new BadRequestException(`Cannot send: current status is "${broadcast.status}"`);
+    }
+    if (broadcast.approvalRequired && broadcast.status === 'draft') {
+      throw new BadRequestException('This announcement asks for approval first. Open it and press Submit for Approval.');
     }
     // manual send → one-time semantics (ปิดเป็น sent) แม้ต้นฉบับจะเป็น recurring
     const result = await this.broadcast.sendBroadcast(id, userId, { keepActive: false });

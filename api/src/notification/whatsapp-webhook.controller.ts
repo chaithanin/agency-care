@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Req, Res, HttpCode, Logger, Query } from '@nestjs/common';
+import { Controller, Get, Headers, Post, Req, Res, HttpCode, Logger, Query } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from './whatsapp.service';
 import { Public } from '../auth/guards';
 import { businessDay } from '../common/day-range';
+import { signatureValid } from '../integrations/meta/meta-leads.rules';
 
 @Controller('whatsapp')
 export class WhatsAppWebhookController {
@@ -33,11 +34,25 @@ export class WhatsAppWebhookController {
     return res.status(403).send('Forbidden');
   }
 
-  /** Incoming messages (POST) */
+  /**
+   * Incoming messages (POST). Public, because Meta calls it, so it must carry Meta's signature over
+   * the exact bytes received - the same check as /meta/webhook. Without it anybody could post a
+   * message "from" any number: the bot would write to that number, and a link could be made to it.
+   * The bot's Meta app may be another one than the Meta Center's: WHATSAPP_APP_SECRET wins when set.
+   */
   @Public()
   @Post('webhook')
   @HttpCode(200)
-  async incoming(@Req() req: Request, @Res() res: Response) {
+  async incoming(
+    @Req() req: Request & { rawBody?: Buffer },
+    @Res() res: Response,
+    @Headers('x-hub-signature-256') signature?: string,
+  ) {
+    const secret = this.config.get<string>('WHATSAPP_APP_SECRET') || this.config.get<string>('META_APP_SECRET');
+    if (!signatureValid(req.rawBody, signature, secret)) {
+      this.logger.warn('WhatsApp bot webhook refused: signature missing or wrong (or no app secret is set)');
+      return res.status(403).send('Forbidden');
+    }
     const body = req.body as {
       entry?: Array<{ changes?: Array<{ value?: { messages?: Array<{ from: string; text?: { body?: string } }> } }> }>;
     };

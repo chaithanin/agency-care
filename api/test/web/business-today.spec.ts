@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'fs';
 import { join, relative } from 'path';
 import {
   BUSINESS_TIME_ZONE, businessDateAnchor, businessDaysAgo, businessMonth, businessNowInput,
-  businessToday, businessYmd, monthRange, shiftYmd, ymdOf,
+  businessToday, businessYmd, fromBusinessInput, monthRange, shiftYmd, ymdOf,
 } from '../../../web/src/utils/today';
 import { presetRange } from '../../../web/src/components/dateRangePresets';
 import { bangkokToday } from '../../src/common/day-range';
@@ -275,6 +275,16 @@ describe('the helpers the sweep points people at', () => {
     expect(businessNowInput(new Date('2026-11-05T03:15:00.000Z'))).toBe('2026-11-05T10:15');
     // midnight is 00:00, never 24:00, which the input would refuse
     expect(businessNowInput(new Date('2026-11-04T17:00:00.000Z'))).toBe('2026-11-05T00:00');
+  });
+
+  it('a time opened in a form and saved again is the same moment, however often', () => {
+    const iso = '2026-12-10T07:00:00.000Z'; // 14:00 in Thailand
+    expect(businessNowInput(new Date(iso))).toBe('2026-12-10T14:00');
+    let saved = iso;
+    for (let i = 0; i < 3; i++) saved = fromBusinessInput(businessNowInput(new Date(saved)));
+    expect(saved).toBe(iso);
+    const page = readFileSync(join(__dirname, '../../../web/src/pages/BroadcastPage.tsx'), 'utf8');
+    expect(page).not.toMatch(/scheduledAt\.slice/);
   });
 
   it('businessNowInput produces the same string the hand-rolled +7 did', () => {

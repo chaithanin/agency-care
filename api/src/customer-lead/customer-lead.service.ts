@@ -20,6 +20,10 @@ import { cleanContact } from '../online-sale/online-sale.rules';
 import { markFirstContact } from '../online-sale/first-contact';
 import { CLOSED_LEAD_STATES } from './lead-status';
 import { UnitHoldService } from '../deals/unit-hold.service';
+import type { RequestUser } from '../common/current-user.decorator';
+import type { CreateTaskDto } from '../task/dto/task.dto';
+import { TaskService } from '../task/task.service';
+import { WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
 
 const DAY = 86400000;
 
@@ -106,6 +110,8 @@ export class CustomerLeadService {
     // Changing a lead's Follow-up / Report Status moves its deals to the matching stage (see
     // `update`). Optional for the same reason as `tags`.
     @Optional() private readonly unitHold?: UnitHoldService,
+    // Tasks about the customer, and a WhatsApp message made into one. Optional for the same reason.
+    @Optional() private readonly taskSvc?: TaskService,
   ) {}
 
   // Auto-sync from Venio daily at 03:00 Bangkok (deals → CustomerLead, idempotent upsert)
@@ -1258,7 +1264,27 @@ export class CustomerLeadService {
       take: 300,
       select: { id: true, direction: true, type: true, text: true, sentAt: true, status: true },
     }).catch(() => []);
-    return rows.reverse();
+    const made = user ? await this.taskSvc?.tasksOfMessages(user, WA_MESSAGE_SOURCE, rows.map((r) => r.id)) : undefined;
+    return rows.reverse().map((r) => ({ ...r, task: made?.get(r.id) ?? null }));
+  }
+
+  /** Make one of this customer's WhatsApp messages into a task. Same people as reading them. */
+  async whatsappTask(customerLeadId: string, messageId: string, dto: CreateTaskDto, user: RequestUser) {
+    if (!this.taskSvc) throw new BadRequestException('Tasks are not available');
+    await this.assertCustomerRecordAccess(customerLeadId, user);
+    const m = await this.prisma.waMessage.findFirst({ where: { id: messageId, customerLeadId }, select: { id: true } });
+    if (!m) throw new NotFoundException('Message not found');
+    return this.taskSvc.createFromMessage(user, dto, { sourceType: WA_MESSAGE_SOURCE, sourceId: m.id, customerLeadId });
+  }
+
+  /**
+   * The tasks about this customer. The Task tab used to keep a list of its own (customer_records,
+   * kind 'task') that never reached anybody's task list or calendar; those older entries stay
+   * readable under it.
+   */
+  async customerTasks(customerLeadId: string, user?: EditUser) {
+    await this.assertCustomerRecordAccess(customerLeadId, user);
+    return this.taskSvc && user ? this.taskSvc.ofCustomer(user, customerLeadId) : [];
   }
 
   async recordCounts(customerLeadId: string, user?: EditUser) {

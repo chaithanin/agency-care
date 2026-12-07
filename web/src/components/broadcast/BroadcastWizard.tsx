@@ -6,9 +6,11 @@ import {
 } from '@mui/material';
 import GroupsIcon from '@mui/icons-material/Groups';
 import { api, errMsg } from '../../api/client';
+import { toast } from '../toast';
 import { lineContacts, AudienceQuery, AudienceResult } from '../../api/lineContacts';
 import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
 import { useDraft } from '../../hooks/useDraft';
+import { fromBusinessInput } from '../../utils/today';
 
 /**
  * New Announcement — 4 ขั้น
@@ -25,7 +27,7 @@ import { useDraft } from '../../hooks/useDraft';
 const STEPS = ['Audience', 'Message', 'Preview', 'Send'];
 
 const PRESETS = [
-  { key: 'sales', label: 'Sales', hint: 'Internal team only' },
+  { key: 'sales', label: 'Sales', hint: 'Staff who linked LINE' },
   { key: 'customer', label: 'Customers', hint: 'Manager / Admin only' },
   { key: 'agency', label: 'Agencies', hint: 'Manager / Admin only' },
   { key: 'all', label: 'All Contacts', hint: 'Sales + Customers + Agencies' },
@@ -125,20 +127,25 @@ export default function BroadcastWizard({
     if (!asDraft && form.scheduleType === 'scheduled' && !form.scheduledAt) { setErr('Pick the date and time to send this announcement.'); return; }
     setSaving(true); setErr('');
     try {
-      await api.post('/broadcasts', {
+      const { data: saved } = await api.post<{ id: string }>('/broadcasts', {
         ...form,
         imageUrl: form.imageUrl || undefined,
         // draft = เก็บไว้ก่อน ยังไม่เข้าคิวส่ง
         scheduleType: asDraft ? 'immediate' : form.scheduleType,
         scheduledAt: !asDraft && form.scheduleType === 'scheduled' && form.scheduledAt
-          ? new Date(form.scheduledAt).toISOString() : undefined,
-        recipientType: 'all',
+          ? fromBusinessInput(form.scheduledAt) : undefined,
+        // "the audience below decides" - the sender resolves it with the same code that counted it here
+        recipientType: 'audience',
         recipientIds: [],
         audienceType: audience.audienceType,
         audienceFilter: audience.audienceFilter ?? undefined,
         includeUnclassified: !!audience.includeUnclassified,
       });
       draft.clear();
+      // to the approver, or to the schedule; without either it waits in the list for Send
+      if (!asDraft && (form.approvalRequired || form.scheduleType === 'scheduled')) {
+        await api.post(`/broadcasts/${saved.id}/submit`).catch((e) => toast.error(`Saved as a draft. ${errMsg(e)}`));
+      }
       onSaved();
       onClose();
     } catch (e) {
@@ -327,7 +334,7 @@ export default function BroadcastWizard({
           <Stack spacing={2}>
             <TextField select size="small" label="When" value={form.scheduleType} sx={{ maxWidth: 260 }}
               onChange={(e) => setForm((f) => ({ ...f, scheduleType: e.target.value }))}>
-              <MenuItem value="immediate">Send as soon as it is approved</MenuItem>
+              <MenuItem value="immediate">Send it from the list when ready</MenuItem>
               <MenuItem value="scheduled">Schedule for a date and time</MenuItem>
             </TextField>
             {form.scheduleType === 'scheduled' && (
@@ -340,8 +347,9 @@ export default function BroadcastWizard({
                 onChange={(e) => setForm((f) => ({ ...f, approvalRequired: e.target.checked }))} />}
               label={<Typography variant="body2">Require approval before it goes out</Typography>} />
             <Alert severity="warning">
-              This will reach <b>{count?.total ?? 0}</b> people on LINE. Saving as a draft lets you check it first —
-              nothing is sent until it is approved or sent from the list.
+              This will reach <b>{count?.total ?? 0}</b> people on LINE. {form.scheduleType === 'scheduled'
+                ? `It goes out by itself at that time${form.approvalRequired ? ', once it is approved' : ''}.`
+                : `Nothing is sent until ${form.approvalRequired ? 'it is approved and ' : ''}somebody presses Send in the list.`}
             </Alert>
           </Stack>
         )}
