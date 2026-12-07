@@ -55,6 +55,13 @@ export class BroadcastService {
     this.contacts.assertMayTarget(user as never, audienceOf(b));
   }
 
+  /** What the send would refuse about its recipients, asked while the person who submits it is still there to fix it. */
+  assertReady(user: { role: string }, b: Broadcast) {
+    this.assertAudience(user, b);
+    if (unclearAudience(b)) throw new BadRequestException(UNCLEAR_AUDIENCE);
+    if (b.recipientType !== AUDIENCE_RECIPIENTS && b.recipientType !== 'agency') this.buildEmployeeWhere(b.recipientType, b.recipientIds);
+  }
+
   // ส่ง broadcast จริงผ่าน LINE multicast.
   // keepActive=true → recurring: ไม่ปิดเป็น 'sent' ถาวร แต่คง 'scheduled' ให้ยิงรอบถัดไปได้
   // dueSince = lastRunAt ที่ scheduler เห็นตอนตัดสินว่าถึงรอบ — กันสองเครื่องยิงรอบเดียวกัน

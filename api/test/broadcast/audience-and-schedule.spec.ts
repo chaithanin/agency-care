@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { BroadcastController } from '../../src/broadcast/broadcast.controller';
 import { BroadcastScheduler } from '../../src/broadcast/broadcast.scheduler';
 import { BroadcastService, SENDABLE } from '../../src/broadcast/broadcast.service';
+import { nextRound } from '../../src/broadcast/broadcast-schedule.rules';
 import { LineContactService } from '../../src/line-contact/line-contact.service';
 
 /**
@@ -32,7 +33,10 @@ function world(row: Record<string, unknown>, opts: { role?: string; audience?: a
     broadcast: {
       findUniqueOrThrow: jest.fn(async () => ({ ...b })),
       findUnique: jest.fn(async () => ({ ...b })),
-      update: jest.fn(async ({ data }: any) => Object.assign(b, data) && { ...b }),
+      update: jest.fn(async ({ where, data }: any) => {
+        if (where.status && where.status !== b.status) throw Object.assign(new Error('no row'), { code: 'P2025' });
+        return { ...Object.assign(b, data) };
+      }),
       updateMany: jest.fn(async ({ where, data }: any) => {
         const ok = where.status.in.includes(b.status) && (!('lastRunAt' in where) || where.lastRunAt === b.lastRunAt);
         if (ok) Object.assign(b, data);
@@ -40,9 +44,17 @@ function world(row: Record<string, unknown>, opts: { role?: string; audience?: a
       }),
       findMany: jest.fn(async () => []),
     },
-    broadcastLog: { create: jest.fn(async ({ data }: any) => { logs.push(data); return data; }) },
+    broadcastLog: {
+      create: jest.fn(async ({ data }: any) => { logs.push(data); return data; }),
+      findFirst: jest.fn(async ({ where }: any) => [...logs].reverse().find((l) => where.action.in.includes(l.action)) ?? null),
+    },
+    $transaction: jest.fn(async (work: any) => work(db)),
     broadcastRecipient: { createMany: jest.fn(async ({ data }: any) => { rows.push(...data); return { count: data.length }; }) },
-    user: { findMany: jest.fn(async ({ where }: any) => (where.id.in.includes('author') ? [{ role: opts.role ?? 'admin' }] : [])) },
+    user: {
+      findMany: jest.fn(async ({ where }: any) => [
+        ...(where.id.in.includes('author') ? [{ role: opts.role ?? 'admin' }] : []), ...(where.id.in.includes('manager') ? [{ role: 'manager' }] : []),
+      ]),
+    },
     employee: {
       findMany: jest.fn(async () => STAFF), count: jest.fn(async () => STAFF.length),
     },
@@ -58,6 +70,9 @@ function world(row: Record<string, unknown>, opts: { role?: string; audience?: a
   return { b, db, svc, ctl, sent, logs, rows, contacts };
 }
 
+const author = { id: 'author', role: 'admin' } as never;
+const manager = { id: 'manager', role: 'manager' } as never;
+const leader = { id: 'leader', role: 'closer' } as never;
 const everybody = (w: ReturnType<typeof world>) => w.sent.flatMap((s) => s.to);
 
 describe('an announcement goes to the audience it was written for', () => {
@@ -129,7 +144,7 @@ describe('approval and schedule move an announcement on', () => {
   it('asks for approval: waits for an approver, and cannot be sent before', async () => {
     const w = world({ approvalRequired: true });
     await expect(w.ctl.send('b1', 'author')).rejects.toThrow(/approval first/);
-    await w.ctl.submit('b1', 'author');
+    await w.ctl.submit('b1', author);
     expect(w.b.status).toBe('pending_approval');
     expect(SENDABLE).not.toContain('pending_approval');
     await expect(w.ctl.send('b1', 'author')).rejects.toBeInstanceOf(BadRequestException);
@@ -141,14 +156,14 @@ describe('approval and schedule move an announcement on', () => {
 
   it('a date to come, no approval: scheduled, and nothing is sent now', async () => {
     const w = world({ scheduleType: 'scheduled', scheduledAt: tomorrow() });
-    await w.ctl.submit('b1', 'author');
+    await w.ctl.submit('b1', author);
     expect(w.b.status).toBe('scheduled');
     expect(w.sent).toHaveLength(0);
   });
 
   it('a time already past is refused: it would go out at once', async () => {
     const w = world({ scheduleType: 'scheduled', scheduledAt: new Date(Date.now() - 60_000) });
-    await expect(w.ctl.submit('b1', 'author')).rejects.toThrow(/still to come/);
+    await expect(w.ctl.submit('b1', author)).rejects.toThrow(/still to come/);
     expect(w.b.status).toBe('draft');
   });
 
@@ -164,6 +179,91 @@ describe('approval and schedule move an announcement on', () => {
     expect(w.b.status).toBe('sent');
   });
 
+  it.each([['reject', 'sent'], ['cancel', 'sent'], ['cancel', 'sending']])('an old page cannot %s one that is %s', async (what, status) => {
+    const w = world({ status });
+    const act = what === 'reject' ? w.ctl.reject('b1', 'wrong price', 'boss') : w.ctl.cancel('b1', 'boss');
+    await expect(act).rejects.toBeInstanceOf(BadRequestException);
+    expect(w.b.status).toBe(status);
+    expect(w.logs).toHaveLength(0);
+  });
+
+  it('one that was sent while its form was open is not made a draft again', async () => {
+    const w = world({ status: 'scheduled' });
+    w.db.broadcast.findUnique.mockImplementationOnce(async () => { const seen = { ...w.b }; w.b.status = 'sent'; return seen; });
+    await expect(w.ctl.update('b1', { content: 'Late' } as never, 'author', author)).rejects.toThrow(/changed a moment ago/);
+    expect(w.b).toMatchObject({ status: 'sent', content: 'Hello' });
+    await expect(w.ctl.update('b1', { content: 'Later' } as never, 'author', author)).rejects.toThrow(/no longer be changed/);
+  });
+
+  it('a failed one can be corrected and scheduled again', async () => {
+    const w = world({ status: 'failed', scheduleType: 'scheduled', scheduledAt: tomorrow() });
+    await w.ctl.update('b1', { content: 'Better' } as never, 'author', author);
+    await w.ctl.submit('b1', author);
+    expect(w.b).toMatchObject({ status: 'scheduled', content: 'Better' });
+  });
+
+  it('a picture or an end date that was cleared is gone', async () => {
+    const w = world({ imageUrl: 'https://x/y.jpg', recurringUntil: new Date() });
+    await w.ctl.update('b1', { imageUrl: '', recurringUntil: '' } as never, 'author', author);
+    expect(w.b).toMatchObject({ imageUrl: null, recurringUntil: null });
+  });
+
+  it('whoever submits it must be allowed to send it', async () => {
+    const w = world({ scheduleType: 'scheduled', scheduledAt: tomorrow() });
+    await expect(w.ctl.submit('b1', leader)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(w.b.status).toBe('draft');
+  });
+
+  it("a manager schedules a team leader's draft for customers: it goes out", async () => {
+    const w = world({ scheduleType: 'scheduled', scheduledAt: tomorrow() }, { role: 'closer' }); // the author is the team leader
+    await w.ctl.submit('b1', manager);
+    w.b.scheduledAt = new Date(Date.now() - 1000);
+    w.db.broadcast.findMany.mockImplementation(async ({ where }: any) => (where.scheduleType === 'scheduled' ? [{ ...w.b }] : []));
+    await new BroadcastScheduler(w.db, w.svc).tick();
+    expect(w.b.status).toBe('sent');
+    expect(everybody(w)).toEqual([uid(9)]);
+  });
+
+  it('one the server left as Sending becomes Failed, with the reason', async () => {
+    const w = world({ status: 'sending' });
+    w.db.broadcast.updateMany.mockImplementation(async ({ where, data }: any) => { if (where.status !== w.b.status) return { count: 0 }; Object.assign(w.b, data); return { count: 1 }; });
+    w.db.broadcast.findMany.mockImplementation(async ({ where }: any) => (where.status === 'sending' ? [{ id: 'b1' }] : []));
+    await new BroadcastScheduler(w.db, w.svc).tick();
+    expect(w.b.status).toBe('failed');
+    expect(w.logs[0]).toMatchObject({ action: 'not_sent' });
+    const { where } = w.db.broadcast.findMany.mock.calls[0][0];
+    expect(Date.now() - where.updatedAt.lt.getTime()).toBeGreaterThanOrEqual(30 * 60_000); // not one still on its way
+  });
+
+  describe('the last day', () => {
+    const daily = { recurringFreq: 'daily', recurringDay: null, recurringTime: '08:30', recurringUntil: new Date('2026-12-31T00:00:00.000Z') };
+    const th = (s: string) => new Date(`${s}:00+07:00`);
+
+    it('counts: the round of the 31st goes out, and none after it', () => {
+      expect(nextRound(daily, th('2026-12-30T09:00'))).toEqual(th('2026-12-31T08:30'));
+      expect(nextRound(daily, th('2026-12-31T09:00'))).toBeNull();
+    });
+    it('the scheduler still finds it that morning, and not the next', async () => {
+      for (const [now, found] of [['2026-12-31T08:30', true], ['2026-12-31T23:59', true], ['2027-01-01T00:00', false]] as const) {
+        const w = world({});
+        jest.useFakeTimers({ now: th(now) });
+        try { await new BroadcastScheduler(w.db, w.svc).tick(); } finally { jest.useRealTimers(); }
+        const { where } = w.db.broadcast.findMany.mock.calls.map((c: any) => c[0]).find((c: any) => c.where.scheduleType === 'recurring');
+        expect(daily.recurringUntil >= where.OR[1].recurringUntil.gte).toBe(found);
+      }
+    });
+    it('weekly and monthly find their day', () => {
+      const now = th('2026-12-07T09:00'); // a Monday
+      expect(nextRound({ ...daily, recurringFreq: 'weekly', recurringDay: 1 }, now)).toEqual(th('2026-12-14T08:30'));
+      expect(nextRound({ ...daily, recurringFreq: 'monthly', recurringDay: 5, recurringUntil: null }, now)).toEqual(th('2027-01-05T08:30'));
+    });
+    it('an end date with no round before it is refused', async () => {
+      const w = world({ ...daily, scheduleType: 'recurring', recurringUntil: new Date(Date.now() - 2 * 86_400_000) });
+      await expect(w.ctl.submit('b1', author)).rejects.toThrow(/never go out/);
+      expect(w.b.status).toBe('draft');
+    });
+  });
+
   describe('every day at 08:30', () => {
     const at = (hhmm: string, day = '2026-12-07') => new Date(`${day}T${hhmm}:00+07:00`);
     const run = async (now: Date, updatedAt: Date, lastRunAt: Date | null = null) => {
@@ -173,6 +273,7 @@ describe('approval and schedule move an announcement on', () => {
           findMany: jest.fn(async ({ where }: any) => (where.scheduleType === 'recurring'
             ? [{ id: 'b1', title: 'Daily', createdById: 'author', recurringFreq: 'daily', recurringDay: null, recurringTime: '08:30', lastRunAt, updatedAt }] : [])),
         },
+        broadcastLog: { findFirst: jest.fn(async () => null) },
       };
       jest.useFakeTimers({ now });
       try { await new BroadcastScheduler(db, { lineOn: async () => true, sendBroadcast: send } as never).tick(); } finally { jest.useRealTimers(); }
@@ -202,7 +303,7 @@ describe('people who linked LINE themselves are part of their group', () => {
         findMany: jest.fn(async ({ where }: any) => (where.OR ? opts.classified ?? [] : opts.known ?? [])),
         count: jest.fn(async () => 0),
       },
-      employee: { findMany: jest.fn(async () => [{ id: 'e1', name: 'Ann', lineUserId: uid(1) }, { id: 'e2', name: 'Bee', lineUserId: uid(2) }, { id: 'e3', name: 'Cat', lineUserId: 'typed by hand' }]) },
+      employee: { findMany: jest.fn(async ({ where }: any) => (where.isActive === false ? [{ id: 'gone' }] : [{ id: 'e1', name: 'Ann', lineUserId: uid(1) }, { id: 'e2', name: 'Bee', lineUserId: uid(2) }, { id: 'e3', name: 'Cat', lineUserId: 'typed by hand' }])) },
       agency: { findMany: jest.fn(async () => [{ id: 'a1', name: 'Siam', lineUserId: uid(5) }]) },
     };
     return { db, svc: new LineContactService(db, {} as never) };
@@ -212,7 +313,9 @@ describe('people who linked LINE themselves are part of their group', () => {
     const { svc, db } = audience({});
     const r = await svc.findAudience({ audienceType: 'sales' });
     expect(r.contacts.map((c) => c.employeeId)).toEqual(['e1', 'e2']);
-    expect(db.employee.findMany.mock.calls[0][0].where.isActive).toBe(true);
+    expect(db.employee.findMany.mock.calls.map((c: any) => c[0].where.isActive)).toEqual([false, true]);
+    // a contact whose Sales role belongs to somebody who left does not match
+    expect(db.lineContact.findMany.mock.calls[0][0].where.OR[0].roles.some.OR).toContainEqual({ employeeId: { notIn: ['gone'] } });
     expect(db.agency.findMany).not.toHaveBeenCalled();
   });
 
@@ -243,6 +346,6 @@ describe('people who linked LINE themselves are part of their group', () => {
     const r = await svc.findAudience({ audienceType: 'custom', audienceFilter: { agencyId: 'a1' } });
     expect(r.contacts.map((c) => c.lineUserId)).toEqual([uid(5)]);
     expect(db.agency.findMany.mock.calls[0][0].where).toMatchObject({ id: 'a1' });
-    expect(db.employee.findMany).not.toHaveBeenCalled();
+    expect(db.employee.findMany.mock.calls.some((c: any) => c[0].where.isActive)).toBe(false);
   });
 });

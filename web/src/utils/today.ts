@@ -126,3 +126,10 @@ export function businessNowInput(now: Date = new Date()): string {
     .split(' ');
   return `${date}T${time.slice(0, 5)}`;
 }
+
+/**
+ * What somebody typed in a `datetime-local` box as a moment in time, read as Thai time whatever the
+ * device is set to. The other way round is `businessNowInput(new Date(iso))`: never `iso.slice(0, 16)`,
+ * which shows UTC and moves the time seven hours earlier each time the form is saved.
+ */
+export const fromBusinessInput = (value: string): string => new Date(`${value.slice(0, 16)}:00+07:00`).toISOString();

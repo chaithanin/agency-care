@@ -344,14 +344,18 @@ describe('Workflows', () => {
 // ─── Broadcast and LINE contacts ───────────────────────────────────────────────
 describe('Broadcast', () => {
   const bc = { id: 'b1', title: 'Year-end promo', type: 'promotion', audienceType: 'agency', status: 'draft', content: 'Hello', recipientIds: ['e1'], sentCount: 0 };
-  const db = () => ({
-    broadcast: {
-      create: jest.fn(async () => bc), findUnique: jest.fn(async () => bc), findUniqueOrThrow: jest.fn(async () => bc),
-      update: jest.fn(async ({ data }: { data: object }) => ({ ...bc, ...data })), delete: jest.fn(async () => bc),
-    },
-    broadcastLog: { create: jest.fn(async () => ({})) },
-    broadcastTemplate: { create: jest.fn(async () => ({ id: 'bt1', name: 'Promo', type: 'promotion' })) },
-  });
+  const db = () => {
+    const rows = {
+      broadcast: {
+        create: jest.fn(async () => bc), findUnique: jest.fn(async () => bc), findUniqueOrThrow: jest.fn(async () => bc),
+        update: jest.fn(async ({ data }: { data: object }) => ({ ...bc, ...data })), delete: jest.fn(async () => bc),
+        updateMany: jest.fn(async () => ({ count: 1 })), // the status allowed it
+      },
+      broadcastLog: { create: jest.fn(async () => ({})) },
+      broadcastTemplate: { create: jest.fn(async () => ({ id: 'bt1', name: 'Promo', type: 'promotion' })) },
+    };
+    return { ...rows, $transaction: async (work: (tx: typeof rows) => unknown) => work(rows) };
+  };
   const sender = { sendBroadcast: jest.fn(async () => ({ ok: true, sentCount: 40, failedCount: 2, status: 'sent' })) };
 
   it('every action is one row by the person who did it', async () => {
@@ -359,7 +363,6 @@ describe('Broadcast', () => {
     const rows = db();
     const ctl = new BroadcastController(rows as never, sender as never, {} as never, audit as never);
     await ctl.create({ title: 'Year-end promo' } as never, 'u-ann');
-    rows.broadcast.findUniqueOrThrow.mockResolvedValueOnce({ ...bc, status: 'pending_approval' }); // only a waiting one can be approved
     await ctl.update('b1', { title: 'Year-end promo', content: 'Hello again, call 081-000-0000' } as never, 'u-ann');
     await ctl.approve('b1', 'u-boss');
     await ctl.reject('b1', 'wrong price', 'u-boss');

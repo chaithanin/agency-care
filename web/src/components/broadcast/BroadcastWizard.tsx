@@ -10,6 +10,7 @@ import { toast } from '../toast';
 import { lineContacts, AudienceQuery, AudienceResult } from '../../api/lineContacts';
 import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
 import { useDraft } from '../../hooks/useDraft';
+import { fromBusinessInput } from '../../utils/today';
 
 /**
  * New Announcement — 4 ขั้น
@@ -132,7 +133,7 @@ export default function BroadcastWizard({
         // draft = เก็บไว้ก่อน ยังไม่เข้าคิวส่ง
         scheduleType: asDraft ? 'immediate' : form.scheduleType,
         scheduledAt: !asDraft && form.scheduleType === 'scheduled' && form.scheduledAt
-          ? new Date(form.scheduledAt).toISOString() : undefined,
+          ? fromBusinessInput(form.scheduledAt) : undefined,
         // "the audience below decides" - the sender resolves it with the same code that counted it here
         recipientType: 'audience',
         recipientIds: [],

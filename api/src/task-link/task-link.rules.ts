@@ -30,8 +30,9 @@ export const WA_MESSAGE_SOURCE = 'wa_message';
  * Sources that only say where a task came from (owner, 2026-12-07: "make a message into a task").
  * Nothing is decided by closing such a task, so it closes like any other: there is no record whose
  * approver has to be asked. The three meeting reminders belong here too. They carry the pair only so
- * each person gets one, and until now nobody could finish one by hand: an unknown source is refused
- * (see LinkedTaskService.beforeTaskStatus), which left a missed reminder overdue for good.
+ * each person gets one. They close by themselves when the thing is done; a missed one goes through its
+ * Management page like any Management task, and until now that ended in a refusal even for the manager
+ * approving it: an unknown source is refused (see LinkedTaskService.beforeTaskStatus).
  */
 export const PLAIN_SOURCES: readonly string[] = [
   CHAT_MESSAGE_SOURCE, WA_MESSAGE_SOURCE, 'meeting_agenda', 'meeting_attend', 'week_plan',

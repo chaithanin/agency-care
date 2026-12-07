@@ -23,6 +23,9 @@ export interface AudienceOptions {
   includeUnclassified?: boolean;
   broadcastType?: string;
 }
+/** Does this audience include that kind of contact? */
+const asksFor = (type: string, audienceType: string, f: AudienceFilter) => audienceType === type || audienceType === 'all'
+  || (audienceType === 'custom' && (!f.contactTypes?.length || f.contactTypes.includes(type)));
 /** One LINE account in an audience. `id` is for the screen; the two record ids say who they are. */
 export interface AudiencePerson {
   id: string; lineContactId: string | null; employeeId: string | null;
@@ -320,6 +323,12 @@ export class LineContactService {
     } else {
       roleWhere.contactType = audienceType;
     }
+    if (asksFor('sales', audienceType, f)) {
+      // Somebody who left the company keeps their contact, and its Sales role: internal messages go to
+      // Sales only. They stay in the audience if they are also a customer or an agency.
+      const former = await this.prisma.employee.findMany({ where: { isActive: false }, select: { id: true } });
+      if (former.length) roleWhere.OR = [{ contactType: { not: 'sales' } }, { employeeId: null }, { employeeId: { notIn: former.map((e) => e.id) } }];
+    }
 
     const base: any = { status: 'active' }; // rule 8
     if (f.language) base.language = f.language;
@@ -390,15 +399,13 @@ export class LineContactService {
    * people to the contact query alone.
    */
   private async linkedPeople(audienceType: string, f: AudienceFilter) {
-    const wants = (t: string) => audienceType === t || audienceType === 'all'
-      || (audienceType === 'custom' && (!f.contactTypes?.length || f.contactTypes.includes(t)));
     if (f.language || f.projectInterest || (audienceType === 'custom' && f.assignedSellerId)) return [];
     const agencyId = audienceType === 'custom' ? f.agencyId : undefined;
     const [staff, agencies] = await Promise.all([
-      wants('sales') && !agencyId
+      asksFor('sales', audienceType, f) && !agencyId
         ? this.prisma.employee.findMany({ where: { lineUserId: { not: null }, isActive: true }, select: { id: true, name: true, lineUserId: true } })
         : [],
-      wants('agency')
+      asksFor('agency', audienceType, f)
         ? this.prisma.agency.findMany({ where: { lineUserId: { not: null }, ...(agencyId ? { id: agencyId } : {}) }, select: { id: true, name: true, lineUserId: true } })
         : [],
     ]);

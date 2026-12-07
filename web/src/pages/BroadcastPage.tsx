@@ -22,6 +22,7 @@ import BroadcastWizard from '../components/broadcast/BroadcastWizard';
 import type { AudienceQuery } from '../api/lineContacts';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatDateTime } from '../utils/format';
+import { businessNowInput, fromBusinessInput } from '../utils/today';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
@@ -60,9 +61,11 @@ const TYPE_LABEL: Record<string, string> = {
   news: 'News', announcement: 'Announcement', promotion: 'Promotion',
   hr: 'HR', it: 'IT', training: 'Training', emergency: 'Emergency',
 };
-/** A draft that asks for approval goes to an approver first; the server refuses to send it too. */
+/** A draft that asks for approval goes to an approver first; the server refuses to send it too. A failed one may be tried again. */
 const canSendNow = (b: { status: string; approvalRequired: boolean }) =>
-  b.status === 'approved' || (b.status === 'draft' && !b.approvalRequired);
+  ['approved', 'failed'].includes(b.status) || (b.status === 'draft' && !b.approvalRequired);
+/** Saving an edit makes it a draft again, so a failed one can be corrected and scheduled again. */
+const CAN_EDIT = ['draft', 'pending_approval', 'failed'];
 const STATUSES = ['draft', 'pending_approval', 'approved', 'scheduled', 'sending', 'sent', 'failed', 'cancelled'];
 const PRIORITY_EMOJI: Record<string, string> = { low: '🔵', normal: '📢', high: '🔴', critical: '🚨' };
 /** ชื่อกลุ่มผู้รับที่คนอ่านเข้าใจ — ใช้ในประวัติการส่ง */
@@ -253,7 +256,7 @@ export default function BroadcastPage() {
       imageUrl: b.imageUrl ?? '', buttons: b.buttons ?? [],
       recipientType: unclearAudience(b) ? 'audience' : b.recipientType, recipientIds: b.recipientIds ?? [],
       scheduleType: b.scheduleType,
-      scheduledAt: b.scheduledAt ? b.scheduledAt.slice(0, 16) : '',
+      scheduledAt: b.scheduledAt ? businessNowInput(new Date(b.scheduledAt)) : '',
       recurringFreq: b.recurringFreq ?? 'weekly', recurringTime: b.recurringTime ?? '08:30',
       recurringDay: b.recurringDay ?? 1, recurringUntil: b.recurringUntil ? b.recurringUntil.slice(0, 10) : '',
       approvalRequired: b.approvalRequired,
@@ -276,12 +279,12 @@ export default function BroadcastPage() {
       const rec = form.scheduleType === 'recurring';
       const payload = {
         ...form,
-        imageUrl: form.imageUrl || undefined,
-        scheduledAt: form.scheduleType === 'scheduled' && form.scheduledAt ? new Date(form.scheduledAt).toISOString() : undefined,
+        scheduledAt: form.scheduleType === 'scheduled' && form.scheduledAt ? fromBusinessInput(form.scheduledAt) : undefined,
         recurringFreq: rec ? form.recurringFreq : undefined,
         recurringTime: rec ? form.recurringTime : undefined,
         recurringDay: rec && form.recurringFreq !== 'daily' ? Number(form.recurringDay) : undefined,
-        recurringUntil: rec && form.recurringUntil ? new Date(form.recurringUntil).toISOString() : undefined,
+        // '' clears it: left out, a removed end date (or picture) stayed as it was
+        recurringUntil: rec && form.recurringUntil ? new Date(form.recurringUntil).toISOString() : '',
         // Who it goes to is one answer: the audience when that is the group chosen, else nothing of it
         audienceType: toAudience ? audience.audienceType : 'all',
         audienceFilter: toAudience ? audience.audienceFilter ?? {} : {},
@@ -533,7 +536,7 @@ export default function BroadcastPage() {
                           </IconButton>
                         </Tooltip>
                       )}
-                      {['draft', 'pending_approval'].includes(b.status) && isManager && (
+                      {CAN_EDIT.includes(b.status) && isManager && (
                         <Tooltip title="Edit">
                           <IconButton size="small" aria-label="Edit" onClick={(e) => { e.stopPropagation(); openEdit(b); }}>
                             <Edit fontSize="small" />
@@ -640,7 +643,7 @@ export default function BroadcastPage() {
                             </IconButton>
                           </Tooltip>
                         )}
-                        {['draft', 'pending_approval'].includes(b.status) && isManager && (
+                        {CAN_EDIT.includes(b.status) && isManager && (
                           <Tooltip title="Edit"><IconButton size="small" aria-label="Edit" onClick={() => openEdit(b)}><Edit fontSize="small" /></IconButton></Tooltip>
                         )}
                         {!['sent', 'sending'].includes(b.status) && isAdmin && (
