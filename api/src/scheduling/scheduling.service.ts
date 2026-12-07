@@ -1238,13 +1238,34 @@ export class SchedulingService {
     return { year: y, month: m, rows };
   }
 
-  // ===== Monthly Targets — upsert one employee =====
+  /**
+   * ===== Monthly Targets — upsert one employee =====
+   *
+   * The KPI page and the Manager Report keep the same two targets in `kpi_targets`. Reading the KPI
+   * page used to copy the plan over them every time, which undid a target set there; now a plan
+   * reaches that row here, when it is saved, so the last target somebody saved is the one that stands.
+   *
+   * The page sends both figures although one cell was edited, so only a figure that differs from what
+   * the page showed is carried over. Otherwise changing the new-agency target would also put the
+   * plan's old visit target back. `updateMany` does nothing when the month has no KPI row yet; that
+   * row starts from the plan when it is made.
+   */
   async upsertTarget(employeeId: string, year: number, month: number, visitTarget: number, newAgencyTarget: number) {
-    const plan = await this.prisma.monthlyPlan.upsert({
-      where: { employeeId_year_month: { employeeId, year, month } },
-      update: { visitTarget, newAgencyTarget },
-      create: { employeeId, year, month, visitTarget, newAgencyTarget },
-    });
+    const where = { employeeId_year_month: { employeeId, year, month } };
+    const before = await this.prisma.monthlyPlan.findUnique({ where, select: { visitTarget: true, newAgencyTarget: true } });
+    const edited = {
+      ...(visitTarget !== (before?.visitTarget ?? 0) && { visitTarget }),
+      ...(newAgencyTarget !== (before?.newAgencyTarget ?? RULES.NEW_AGENCY_TARGET) && { newAgencyTarget }),
+    };
+    const period = `${year}-${String(month).padStart(2, '0')}`;
+    const [plan] = await this.prisma.$transaction([
+      this.prisma.monthlyPlan.upsert({
+        where,
+        update: { visitTarget, newAgencyTarget },
+        create: { employeeId, year, month, visitTarget, newAgencyTarget },
+      }),
+      ...(Object.keys(edited).length ? [this.prisma.kpiTarget.updateMany({ where: { employeeId, period }, data: edited })] : []),
+    ]);
     return plan;
   }
 
