@@ -1,4 +1,4 @@
-import { HttpException, Injectable, Logger } from '@nestjs/common';
+import { ConflictException, HttpException, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { BroadcastService } from './broadcast.service';
@@ -91,7 +91,8 @@ export class BroadcastScheduler {
    */
   private async stopped(id: string, e: unknown) {
     this.logger.error(`automatic send failed ${id}: ${String(e)}`);
-    if (!(e instanceof HttpException)) return;
+    // a conflict: another server is sending it, or somebody just changed it
+    if (!(e instanceof HttpException) || e instanceof ConflictException) return;
     // only while it still waits: another server may be sending it at this moment
     const { count } = await this.db.broadcast.updateMany({ where: { id, status: { in: ['approved', 'scheduled'] }, OR: [{ lastRunAt: null }, { lastRunAt: { lt: new Date(Date.now() - 60_000) } }] }, data: { status: 'failed' } });
     if (count) await this.db.broadcastLog.create({ data: { broadcastId: id, action: 'not_sent', detail: e.message.slice(0, 500) } });

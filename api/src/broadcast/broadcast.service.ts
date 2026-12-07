@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Broadcast } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -73,12 +73,13 @@ export class BroadcastService {
     // Who it goes to is settled, and may be refused, before anything is marked as sending.
     const { recipients, matchedTotal, totalLinked } = await this.recipientsOf(broadcast, userId);
 
-    // One sender per run: two servers (or two clicks) that both found it due cannot both send it.
+    // One sender per run: two servers (or two clicks) that both found it due cannot both send it. And
+    // only as it was read above: an edit saved since then would leave the record saying other words.
     const claimed = await this.db.broadcast.updateMany({
-      where: { id, status: { in: SENDABLE }, ...(opts.dueSince !== undefined ? { lastRunAt: opts.dueSince } : {}) },
+      where: { id, status: { in: SENDABLE }, updatedAt: broadcast.updatedAt, ...(opts.dueSince !== undefined ? { lastRunAt: opts.dueSince } : {}) },
       data: { status: 'sending' },
     });
-    if (!claimed.count) throw new BadRequestException('This announcement is already being sent, or was sent a moment ago.');
+    if (!claimed.count) throw new ConflictException('This announcement is already being sent, or changed a moment ago. Reload the page to see it.');
 
     const token = this.config.get<string>('LINE_CHANNEL_ACCESS_TOKEN', '');
     const messages = this.buildLineMessages(broadcast);
@@ -209,13 +210,21 @@ export class BroadcastService {
   private async record(broadcastId: string, people: Recipient[], error: string | null) {
     const rows = people.filter((p) => p.employeeId || p.lineContactId);
     if (!rows.length) return;
-    await this.db.broadcastRecipient.createMany({
-      data: rows.map((p) => ({
-        broadcastId, employeeId: p.employeeId, lineContactId: p.lineContactId, lineUserId: p.lineUserId, matchedRoles: p.matchedRoles,
-        status: error ? 'failed' : 'sent', sentAt: error ? null : new Date(), error,
-      })),
-      skipDuplicates: true,
-    }).catch((e) => this.logger.error(`Recipient rows not saved: ${String(e)}`)); // it was sent; the counts still say so
+    try {
+      // a second try that worked: the row of the first one says failed, and one row per person is kept
+      if (!error) {
+        await this.db.broadcastRecipient.updateMany({
+          where: { broadcastId, status: 'failed', lineUserId: { in: rows.map((p) => p.lineUserId) } }, data: { status: 'sent', sentAt: new Date(), error: null },
+        });
+      }
+      await this.db.broadcastRecipient.createMany({
+        data: rows.map((p) => ({
+          broadcastId, employeeId: p.employeeId, lineContactId: p.lineContactId, lineUserId: p.lineUserId, matchedRoles: p.matchedRoles,
+          status: error ? 'failed' : 'sent', sentAt: error ? null : new Date(), error,
+        })),
+        skipDuplicates: true,
+      });
+    } catch (e) { this.logger.error(`Recipient rows not saved: ${String(e)}`); } // it was sent; the counts still say so
   }
 
   /**

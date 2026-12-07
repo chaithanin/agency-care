@@ -326,8 +326,9 @@ export class LineContactService {
     if (asksFor('sales', audienceType, f)) {
       // Somebody who left the company keeps their contact, and its Sales role: internal messages go to
       // Sales only. They stay in the audience if they are also a customer or an agency.
-      const former = await this.prisma.employee.findMany({ where: { isActive: false }, select: { id: true } });
-      if (former.length) roleWhere.OR = [{ contactType: { not: 'sales' } }, { employeeId: null }, { employeeId: { notIn: former.map((e) => e.id) } }];
+      // Asked as "works here now", so a deleted staff record counts as gone too.
+      const staff = await this.prisma.employee.findMany({ where: { isActive: true }, select: { id: true } });
+      roleWhere.OR = [{ contactType: { not: 'sales' } }, { employeeId: null }, { employeeId: { in: staff.map((e) => e.id) } }];
     }
 
     const base: any = { status: 'active' }; // rule 8

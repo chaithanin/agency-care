@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { BroadcastController } from '../../src/broadcast/broadcast.controller';
 import { BroadcastScheduler } from '../../src/broadcast/broadcast.scheduler';
 import { BroadcastService, SENDABLE } from '../../src/broadcast/broadcast.service';
@@ -24,7 +24,7 @@ function world(row: Record<string, unknown>, opts: { role?: string; audience?: a
     id: 'b1', title: 'New phase', type: 'news', priority: 'normal', content: 'Hello', imageUrl: null, buttons: null,
     status: 'draft', recipientType: 'audience', recipientIds: [], recipientFilter: null, audienceType: 'customer',
     audienceFilter: {}, includeUnclassified: false, scheduleType: 'immediate', scheduledAt: null, approvalRequired: false,
-    approvedById: null, createdById: 'author', lastRunAt: null, sentCount: 0, failedCount: 0, ...row,
+    approvedById: null, createdById: 'author', lastRunAt: null, updatedAt: 1, sentCount: 0, failedCount: 0, ...row,
   };
   const sent: { to: string[]; messages: any[] }[] = [];
   const logs: any[] = [];
@@ -35,11 +35,11 @@ function world(row: Record<string, unknown>, opts: { role?: string; audience?: a
       findUnique: jest.fn(async () => ({ ...b })),
       update: jest.fn(async ({ where, data }: any) => {
         if (where.status && where.status !== b.status) throw Object.assign(new Error('no row'), { code: 'P2025' });
-        return { ...Object.assign(b, data) };
+        return { ...Object.assign(b, data, { updatedAt: b.updatedAt + 1 }) };
       }),
       updateMany: jest.fn(async ({ where, data }: any) => {
-        const ok = where.status.in.includes(b.status) && (!('lastRunAt' in where) || where.lastRunAt === b.lastRunAt);
-        if (ok) Object.assign(b, data);
+        const ok = where.status.in.includes(b.status) && (!('lastRunAt' in where) || where.lastRunAt === b.lastRunAt) && (!('updatedAt' in where) || where.updatedAt === b.updatedAt);
+        if (ok) Object.assign(b, data, { updatedAt: b.updatedAt + 1 });
         return { count: ok ? 1 : 0 };
       }),
       findMany: jest.fn(async () => []),
@@ -49,7 +49,10 @@ function world(row: Record<string, unknown>, opts: { role?: string; audience?: a
       findFirst: jest.fn(async ({ where }: any) => [...logs].reverse().find((l) => where.action.in.includes(l.action)) ?? null),
     },
     $transaction: jest.fn(async (work: any) => work(db)),
-    broadcastRecipient: { createMany: jest.fn(async ({ data }: any) => { rows.push(...data); return { count: data.length }; }) },
+    broadcastRecipient: { // one row per person, as the table's unique keys have it
+      createMany: jest.fn(async ({ data }: any) => { rows.push(...data.filter((d: any) => !rows.some((r) => r.lineUserId === d.lineUserId))); return { count: data.length }; }),
+      updateMany: jest.fn(async ({ where, data }: any) => { rows.filter((r) => r.status === where.status && where.lineUserId.in.includes(r.lineUserId)).forEach((r) => Object.assign(r, data)); return {}; }),
+    },
     user: {
       findMany: jest.fn(async ({ where }: any) => [
         ...(where.id.in.includes('author') ? [{ role: opts.role ?? 'admin' }] : []), ...(where.id.in.includes('manager') ? [{ role: 'manager' }] : []),
@@ -120,6 +123,25 @@ describe('an announcement goes to the audience it was written for', () => {
     const r = await Promise.allSettled([w.svc.sendBroadcast('b1', 'author'), w.svc.sendBroadcast('b1', 'author')]);
     expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
     expect(everybody(w)).toEqual([uid(9)]);
+  });
+
+  it('edited while its recipients were looked up: not sent with the old words', async () => {
+    const w = world({ status: 'scheduled' });
+    w.db.user.findMany.mockImplementationOnce(async () => { await w.ctl.update('b1', { content: 'New words' } as never, 'author', author); return [{ role: 'admin' }]; });
+    await expect(w.svc.sendBroadcast('b1', 'author')).rejects.toBeInstanceOf(ConflictException);
+    expect(w.sent).toHaveLength(0);
+    expect(w.b).toMatchObject({ status: 'draft', content: 'New words' });
+  });
+
+  it('LINE refuses it, the second try works: nobody is still listed as failed', async () => {
+    const w = world({});
+    const works = global.fetch;
+    global.fetch = jest.fn(async () => ({ ok: false, status: 500, text: async () => 'busy' })) as never;
+    await w.svc.sendBroadcast('b1', 'author');
+    expect([w.b.status, w.rows.map((r) => r.status)]).toEqual(['failed', ['failed']]);
+    global.fetch = works;
+    await w.svc.sendBroadcast('b1', 'author');
+    expect([w.b.status, w.rows.map((r) => [r.status, r.error])]).toEqual(['sent', [['sent', null]]]);
   });
 
   it('the text goes with the picture', async () => {
@@ -303,7 +325,7 @@ describe('people who linked LINE themselves are part of their group', () => {
         findMany: jest.fn(async ({ where }: any) => (where.OR ? opts.classified ?? [] : opts.known ?? [])),
         count: jest.fn(async () => 0),
       },
-      employee: { findMany: jest.fn(async ({ where }: any) => (where.isActive === false ? [{ id: 'gone' }] : [{ id: 'e1', name: 'Ann', lineUserId: uid(1) }, { id: 'e2', name: 'Bee', lineUserId: uid(2) }, { id: 'e3', name: 'Cat', lineUserId: 'typed by hand' }])) },
+      employee: { findMany: jest.fn(async () => [{ id: 'e1', name: 'Ann', lineUserId: uid(1) }, { id: 'e2', name: 'Bee', lineUserId: uid(2) }, { id: 'e3', name: 'Cat', lineUserId: 'typed by hand' }]) },
       agency: { findMany: jest.fn(async () => [{ id: 'a1', name: 'Siam', lineUserId: uid(5) }]) },
     };
     return { db, svc: new LineContactService(db, {} as never) };
@@ -313,9 +335,9 @@ describe('people who linked LINE themselves are part of their group', () => {
     const { svc, db } = audience({});
     const r = await svc.findAudience({ audienceType: 'sales' });
     expect(r.contacts.map((c) => c.employeeId)).toEqual(['e1', 'e2']);
-    expect(db.employee.findMany.mock.calls.map((c: any) => c[0].where.isActive)).toEqual([false, true]);
-    // a contact whose Sales role belongs to somebody who left does not match
-    expect(db.lineContact.findMany.mock.calls[0][0].where.OR[0].roles.some.OR).toContainEqual({ employeeId: { notIn: ['gone'] } });
+    expect(db.employee.findMany.mock.calls.every((c: any) => c[0].where.isActive)).toBe(true);
+    // a contact's Sales role counts only while that person works here: not one who left, nor a deleted record
+    expect(db.lineContact.findMany.mock.calls[0][0].where.OR[0].roles.some.OR).toContainEqual({ employeeId: { in: ['e1', 'e2', 'e3'] } });
     expect(db.agency.findMany).not.toHaveBeenCalled();
   });
 
@@ -346,6 +368,6 @@ describe('people who linked LINE themselves are part of their group', () => {
     const r = await svc.findAudience({ audienceType: 'custom', audienceFilter: { agencyId: 'a1' } });
     expect(r.contacts.map((c) => c.lineUserId)).toEqual([uid(5)]);
     expect(db.agency.findMany.mock.calls[0][0].where).toMatchObject({ id: 'a1' });
-    expect(db.employee.findMany.mock.calls.some((c: any) => c[0].where.isActive)).toBe(false);
+    expect(r.contacts.every((c) => !c.employeeId)).toBe(true);
   });
 });
