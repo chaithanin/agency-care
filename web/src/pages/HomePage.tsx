@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import OverdueTasksWidget from '../components/home/OverdueTasksWidget';
+import WeekFigureDialog from '../components/home/WeekFigureDialog';
+import DrillDown from '../components/DrillDown';
+import { WEEK_FIGURES, weekFigureOf, type WeekFigure } from '../utils/weekFigures';
 import {
   Box, Grid, Paper, Stack, Typography, Avatar, Chip, Button, Tabs, Tab,
   Select, MenuItem, FormControl, Badge,
@@ -17,6 +20,7 @@ import ReportProblemIcon from '@mui/icons-material/ReportProblem';
 import PaymentsIcon from '@mui/icons-material/Payments';
 import GavelIcon from '@mui/icons-material/Gavel';
 import PersonIcon from '@mui/icons-material/PersonOutline';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import EmailIcon from '@mui/icons-material/EmailOutlined';
 import TodayIcon from '@mui/icons-material/Today';
@@ -170,6 +174,17 @@ export default function HomePage() {
     setFeedDetailId(null);
     if (feedParam) { const next = new URLSearchParams(params); next.delete('feed'); setParams(next, { replace: true }); }
   };
+  // The week's figure that is open lives in the address: Back from a record returns to its list, and
+  // Back on the list closes it. Closing steps back over the entry opening it added, when there is one.
+  const location = useLocation();
+  const weekFigure = weekFigureOf(params.get('week'));
+  const openWeek = (f: WeekFigure) => {
+    const next = new URLSearchParams(params); next.set('week', f); setParams(next, { state: { weekOpened: true } });
+  };
+  const closeWeek = () => {
+    if ((location.state as { weekOpened?: boolean } | null)?.weekOpened) { navigate(-1); return; }
+    const next = new URLSearchParams(params); next.delete('week'); setParams(next, { replace: true });
+  };
 
   const loadOverdue = () => { api.get('/home/overdue').then((r) => setOverdue(r.data ?? [])).catch(() => {}); };
   useEffect(() => {
@@ -219,9 +234,9 @@ export default function HomePage() {
     feedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const perfRows = perf ? [
-    { icon: ChatIcon, l: 'General Note', v: perf.conversation }, { icon: EventIcon, l: 'Activity', v: perf.activity },
-    { icon: PersonIcon, l: 'New Customer', v: perf.newCustomer }, { icon: HandshakeIcon, l: 'Deal', v: perf.deal }, { icon: TaskAltIcon, l: 'Task', v: perf.task },
+  const perfRows: { key: WeekFigure; icon: typeof ChatIcon }[] = perf ? [
+    { key: 'conversation', icon: ChatIcon }, { key: 'activity', icon: EventIcon }, { key: 'newCustomer', icon: PersonIcon },
+    { key: 'deal', icon: HandshakeIcon }, { key: 'task', icon: TaskAltIcon },
   ] : [];
 
   return (
@@ -464,16 +479,18 @@ export default function HomePage() {
 
           <Paper sx={{ p: 1.5, mb: 2 }}>
             <Typography variant="subtitle2" fontWeight={700} mb={1}>Your Performance This Week</Typography>
-            <Stack spacing={1}>
-              {perfRows.map((r) => {
-                const Icon = r.icon;
-                return (
-                  <Stack key={r.l} direction="row" justifyContent="space-between" alignItems="center">
-                    <Stack direction="row" spacing={1} alignItems="center"><Icon fontSize="small" color="action" /><Typography variant="body2">{r.l}</Typography></Stack>
-                    <Typography variant="body2" fontWeight={800}>{r.v ?? 0}</Typography>
+            <Stack>
+              {perfRows.map(({ key, icon: Icon }) => (
+                <DrillDown key={key} onClick={() => openWeek(key)} label={`${WEEK_FIGURES[key].label}: ${perf[key] ?? 0}. Show the list`}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ py: { xs: 1, md: 0.5 } }}>
+                    <Stack direction="row" spacing={1} alignItems="center"><Icon fontSize="small" color="action" /><Typography variant="body2">{WEEK_FIGURES[key].label}</Typography></Stack>
+                    <Stack direction="row" alignItems="center">
+                      <Typography variant="body2" fontWeight={800}>{perf[key] ?? 0}</Typography>
+                      <ChevronRightIcon fontSize="small" color="disabled" />
+                    </Stack>
                   </Stack>
-                );
-              })}
+                </DrillDown>
+              ))}
             </Stack>
           </Paper>
 
@@ -501,6 +518,7 @@ export default function HomePage() {
         </Grid>
       </Grid>
       <FeedDetailDialog feedId={feedDetailId} onClose={closeFeedDetail} />
+      <WeekFigureDialog figure={weekFigure} onClose={closeWeek} />
 
     </Box>
   );

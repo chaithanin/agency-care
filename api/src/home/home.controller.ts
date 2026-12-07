@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { HomeService } from './home.service';
+import { PerformanceWeekService } from './performance-week.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 interface ReqUser { user: { id: string } }
@@ -8,7 +9,7 @@ interface ReqUser { user: { id: string } }
 @Controller('home')
 @UseGuards(JwtAuthGuard)
 export class HomeController {
-  constructor(private readonly svc: HomeService) {}
+  constructor(private readonly svc: HomeService, private readonly week: PerformanceWeekService) {}
 
   @Get('feed')
   feed(@Req() req: ReqUser, @Query() q: any) {
@@ -44,8 +45,14 @@ export class HomeController {
   }
 
   @Get('performance-week')
-  performance(@Req() req: ReqUser) {
-    return this.svc.performanceWeek(req.user.id);
+  performance(@CurrentUser() user: RequestUser) {
+    return this.week.counts(user);
+  }
+
+  /** The records behind one of those figures: conversation | activity | newCustomer | deal | task. */
+  @Get('performance-week/:figure')
+  performanceRows(@CurrentUser() user: RequestUser, @Param('figure') figure: string) {
+    return this.week.rows(user, figure);
   }
 
   @Get('summary')

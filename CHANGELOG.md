@@ -5,6 +5,14 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Your Performance This Week opens
+
+- **Home > Your Performance This Week**: every figure opens the list it counts (last 7 days), and every
+  row opens its record. Back returns to the list.
+- **Deal** counts the deals on the board. It counted the old Deal tab of a customer, so it showed 0.
+- **General Note, New Customer and Deal** were the whole company's for everybody. Managers and admins
+  still see everyone's; anybody else now sees their own, as on the Customers and Leads pages.
+
 ## Unreleased — Special tasks in the menu
 
 - **Special tasks** is a menu entry: in the sales menu after My Day & Tasks, and under **Activity** for

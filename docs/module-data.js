@@ -13,7 +13,7 @@
  */
 const GROUPS = [
   ['Overview', 'overview', 'Everyone sees this group.', [
-    ['Home', '/home', 'Your team\'s activity feed - notes, tasks, deals and visits - filtered by type, by search words or by date, over Today, 7 days or This month.', ''],
+    ['Home', '/home', 'Your team\'s activity feed - notes, tasks, deals and visits - filtered by type, by search words or by date, over Today, 7 days or This month. <b>Your Performance This Week</b> counts the last 7 days; click a figure for the list behind it, and a row to open the record. General Note, New Customer and Deal are everyone&apos;s for managers and admins and your own for anybody else; Activity and Task are always your own.', ''],
     ['Employee Chat', '/chat', 'Internal staff messaging — direct and group conversations, search across both people and messages, and an in-app notification for each new message. The people list shows every active internal account; agency accounts are excluded.', ''],
     ['Dashboard', '/dashboard', 'Four sections: Daily Activity Compliance, Plan vs Actual, Seller Performance and Who&apos;s Working Today. <b>Live now</b> is a current snapshot and is deliberately not affected by the date range above it.', ''],
     ['Management', '/management', 'The management queue in four tabs: Due today, Due soon (within 2 days), Overdue, and Waiting for approval.', 'Managers only'],
