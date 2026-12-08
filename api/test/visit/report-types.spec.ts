@@ -17,17 +17,19 @@ import {
 /**
  * Owner, 2026-12-08, on the Template dropdown of a completed Call / Text and on Add Visit's Visit Type:
  * "need to fix type of report ... to be or call or text or new customer by agency, we visit the agency
- * office, or old customer, agency visit, orientation, new agency".
+ * office, or old customer, agency visit, orientation, new agency". Then, the same day: "don't put
+ * together call / text, split it ... or we call or call us, text them, text us".
  */
 
 type Row = Record<string, any>;
 
-describe('the eight types', () => {
+describe('the ten types', () => {
   it('are the ones asked for, in that order', () => {
     expect(REPORT_TYPES.map((t) => t.label)).toEqual([
-      'Call', 'Text', 'New Customer by Agency', 'We Visit the Agency Office', 'Old Customer', 'Agency Visit', 'Orientation', 'New Agency',
+      'Call Agency', 'Text Agency', 'Agency Called Us', 'Agency Texted Us', 'New Customer by Agency',
+      'We Visit the Agency Office', 'Old Customer', 'Agency Visits Us', 'Orientation', 'New Agency',
     ]);
-    expect(new Set(REPORT_TYPES.map((t) => t.key)).size).toBe(8);
+    expect(new Set(REPORT_TYPES.map((t) => t.key)).size).toBe(10);
   });
 
   it('every one is a template the server accepts, and the two sides use the same words', () => {
@@ -43,12 +45,12 @@ describe('the eight types', () => {
 
   it('what was recorded beats what was planned, and neither is guessed', () => {
     const both = { workflowTemplate: 'call_appointment', communicationType: 'text', plannedCommunicationType: 'call' };
-    expect(planTypeLabel(both)).toBe('Text');
-    expect(webPlanTypeLabel(both)).toBe('Text');
+    expect(planTypeLabel(both)).toBe('Text Agency');
+    expect(webPlanTypeLabel(both)).toBe('Text Agency');
     expect(webPlanTypeLabel({ workflowTemplate: 'call_appointment' })).toBe('Call / Text');
     expect(planTypeLabel({ workflowTemplate: 'call_appointment' })).toBe('Call / Text');
     expect(planReportType({ workflowTemplate: 'call_appointment' })).toBeNull();
-    // an earlier template, or no template at all, is not one of the eight
+    // an earlier template, or no template at all, is not one of the ten
     expect(planTypeLabel({ workflowTemplate: 'onboarding' })).toBeNull();
     expect(webPlanTypeLabel({ workflowTemplate: 'onboarding' })).toBe('');
     expect(webPlanTypeLabel({})).toBe('');
@@ -290,13 +292,13 @@ describe('saving the report of a report-only type', () => {
 });
 
 describe('Add Visit: who came to us, in the words of the Office Visit form', () => {
-  it('a type where we made contact is never an office visit', () => {
-    for (const t of REPORT_TYPES) expect(officeVisitAnswers(t.key, 'with') === null).toBe(!!t.weWent);
-    expect(REPORT_TYPES.filter((t) => t.weWent).map((t) => t.key)).toEqual(['call', 'text', 'we_visit']);
+  it('a call, a message or our own visit is never an office visit', () => {
+    for (const t of REPORT_TYPES) expect(officeVisitAnswers(t.key, 'with') === null).toBe(!!t.asActivity);
+    expect(REPORT_TYPES.filter((t) => t.asActivity).map((t) => t.key)).toEqual(['call', 'text', 'agency_called_us', 'agency_texted_us', 'we_visit']);
   });
 
   it('with or without an appointment is asked exactly where it changes the answer', () => {
-    for (const t of REPORT_TYPES.filter((x) => !x.weWent)) {
+    for (const t of REPORT_TYPES.filter((x) => !x.asActivity)) {
       const differs = officeVisitAnswers(t.key, 'with')!.purpose !== officeVisitAnswers(t.key, 'without')!.purpose;
       expect(differs).toBe(ASKS_APPOINTMENT.includes(t.key));
     }

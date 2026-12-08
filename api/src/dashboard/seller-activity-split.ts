@@ -12,7 +12,9 @@
  * still "done / planned", over the same plans, with the same two rules as before:
  *
  *   planned = a VisitPlan in the range whose status is not cancelled / rescheduled / postponed
- *   done    = one of those with status 'done' AND a report filled in
+ *   done    = one of those with a report filled in. Until 2026-12-08 it also had to be status 'done',
+ *             which waits for the Next Action step, so a call with its report saved was not counted
+ *             (common/activity-progress.ts)
  *
  * Which column a plan goes in is the shared vocabulary, `activityKindOf` (common/activity-label.ts):
  *
@@ -38,6 +40,7 @@
  * This module imports only the shared vocabulary, so a test can load it.
  */
 import { activityKindOf } from '../common/activity-label';
+import { OFF_PLAN_STATUSES } from '../common/activity-progress';
 
 /** The five columns, in the order the owner chose. */
 export const SELLER_ACTIVITY_COLUMNS = ['weVisit', 'visitUs', 'call', 'text', 'bringCustomer'] as const;
@@ -64,10 +67,10 @@ export type SplitPlan = {
 };
 
 /** Statuses that take a plan out of "planned" altogether - unchanged from the old table. */
-export const NOT_PLANNED_STATUSES = ['cancelled', 'rescheduled', 'postponed'];
+export const NOT_PLANNED_STATUSES = OFF_PLAN_STATUSES;
 
 export const isPlannedPlan = (p: SplitPlan) => !NOT_PLANNED_STATUSES.includes(p.status);
-export const isDonePlan = (p: SplitPlan) => p.status === 'done' && !!p.report;
+export const isDonePlan = (p: SplitPlan) => isPlannedPlan(p) && !!p.report;
 
 const typeOf = (v?: string | null): 'call' | 'text' | null => {
   const t = String(v ?? '').trim().toLowerCase();

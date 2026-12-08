@@ -8,10 +8,10 @@ import {
 } from '../../src/office-visit/visit-fields.rules';
 import { REPORT_TYPES, officeVisitAnswers } from '../../../web/src/utils/reportTypes';
 
-/** Add Visit, 2026-12-08: the Visit Type is one of the eight types of report. */
+/** Add Visit, 2026-12-08: the Visit Type is one of the ten types of report. */
 
 type Row = Record<string, any>;
-const CAME_TO_US = REPORT_TYPES.filter((t) => !t.weWent);
+const CAME_TO_US = REPORT_TYPES.filter((t) => !t.asActivity);
 
 /** The part of Prisma's `where` the type filter uses, with SQL's rule for NULL: it equals nothing. */
 function matches(row: Row, where: Row): boolean {
@@ -109,7 +109,7 @@ describe('the combined list', () => {
     ]);
     const out = await new VisitRecordsService(d as never).list(MGR, {});
     expect(out.rows.map((r) => `${r.visitTypeLabel} · ${r.status}`)).toEqual([
-      'Call · Completed', 'Old Customer · Cancelled', 'We Visit the Agency Office · Planned', 'Planned visit · Moved',
+      'Call Agency · Completed', 'Old Customer · Cancelled', 'We Visit the Agency Office · Planned', 'Planned visit · Moved',
     ]);
   });
 

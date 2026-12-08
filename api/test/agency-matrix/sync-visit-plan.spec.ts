@@ -323,7 +323,7 @@ describe('AgencyMatrixService.syncVisitPlan — dedup fix', () => {
 });
 
 describe('a report-only plan is finished by its report, never by the Matrix (2026-12-08)', () => {
-  const REPORT_ONLY = { OR: [{ workflowTemplate: { notIn: ['new_customer_by_agency', 'old_customer', 'agency_visits_us', 'orientation', 'new_agency'] } }, { workflowTemplate: null }] };
+  const REPORT_ONLY = { OR: [{ workflowTemplate: { notIn: ['new_customer_by_agency', 'old_customer', 'agency_visits_us', 'orientation', 'new_agency', 'agency_called_us', 'agency_texted_us'] } }, { workflowTemplate: null }] };
 
   it('a U mark on a day with an Agency Visit report joins that report and does not touch its status', async () => {
     const prisma = prismaWith(null);

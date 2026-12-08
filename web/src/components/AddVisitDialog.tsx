@@ -42,12 +42,12 @@ const TOPICS = ['Price', 'Promotion', 'Payment plan', 'Unit selection', 'Investm
 export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: AddVisitDialogProps) {
   const { user } = useAuth();
   const navigate = useNavigate();
-  // Nothing is pre-selected: "Agency Visit" means the agency came to us, and a default would file
+  // Nothing is pre-selected: "Agency Visits Us" means the agency came to us, and a default would file
   // our own trips to the agency under it.
   const [type, setType] = useState('');
   const chosen = reportTypeByKey(type);
-  const weWent = !!chosen?.weWent;
-  const visitType = (chosen && !weWent ? chosen.key : 'agency_visit') as VisitType;
+  const asActivity = !!chosen?.asActivity;
+  const visitType = (chosen && !asActivity ? chosen.key : 'agency_visit') as VisitType;
   const [appointment, setAppointment] = useState<'with' | 'without' | ''>('');
   const [employeeId, setEmployeeId] = useState('');
   const [newAgencyName, setNewAgencyName] = useState('');
@@ -129,7 +129,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
     else if (agencyId && agency) setNewAgencyName(agency.name);
     // a new agency is not in the list yet; opened from an agency's page it stays that agency
     if (key === 'new_agency' && !agencyId) setAgency(null);
-    if (reportTypeByKey(key)?.weWent) {
+    if (reportTypeByKey(key)?.asActivity) {
       // only the agency, the time and a note: the rest is written on the activity itself
       setAgent(null); setCustomerName(''); setCustomerPhone(''); setProject(null); setUnitNo('');
       setTopics([]); setFeedback(''); setNextAction(''); setNextVisitDate(''); setPhotos([]);
@@ -148,12 +148,12 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
   };
 
   const show = (field: VisitField) => {
-    if (weWent) return field === 'agencyId';
+    if (asActivity) return field === 'agencyId';
     if (type === 'new_agency' && !agencyId && (field === 'agencyId' || field === 'agencyStaffId')) return false;
     if (field === 'newAgencyName') return type === 'new_agency';
     return !isHidden(visitType, field);
   };
-  const req = (field: VisitField) => (weWent ? field === 'agencyId' : isRequired(visitType, field));
+  const req = (field: VisitField) => (asActivity ? field === 'agencyId' : isRequired(visitType, field));
   const asksAppointment = ASKS_APPOINTMENT.includes(type);
 
   /** Everything still needed before it can be saved, in words. */
@@ -163,16 +163,16 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
       agencyId: agency?.id, agencyStaffId: agent?.id, customerName, projectId: project?.id,
       unitNo, discussionTopics: topics, newAgencyName,
     };
-    const fields: VisitField[] = weWent ? ['agencyId'] : TYPE_RULES[visitType].required;
+    const fields: VisitField[] = asActivity ? ['agencyId'] : TYPE_RULES[visitType].required;
     const names = fields.filter((f) => {
       const v = value[f];
       return Array.isArray(v) ? v.length === 0 : !String(v ?? '').trim();
     }).map((f) => FIELD_LABEL[f]);
     if (asksAppointment && !appointment) names.push('With or without appointment');
     // "Me" is an employee record; an account without one has to say whose activity it is
-    if (weWent && !employeeId && !user?.employee?.id) names.push('Sales person');
+    if (asActivity && !employeeId && !user?.employee?.id) names.push('Sales person');
     return names;
-  }, [chosen, weWent, visitType, agency, agent, customerName, project, unitNo, topics, newAgencyName, asksAppointment, appointment, employeeId, user]);
+  }, [chosen, asActivity, visitType, agency, agent, customerName, project, unitNo, topics, newAgencyName, asksAppointment, appointment, employeeId, user]);
 
   const upload = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -191,7 +191,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
     }
   };
 
-  /** We called, texted or went there: an activity, opened so its report can be written. */
+  /** A call or text, either way round, or our trip there: an activity, opened so its report can be written. */
   const saveActivity = async () => {
     const { data } = await api.post<{ id: string; pendingWarning?: string | null }>('/visits/plans', {
       agencyId: agency!.id,
@@ -200,7 +200,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
       planTime: visitAt.slice(11, 16),
       note: note.trim() || undefined,
       workflowTemplate: chosen!.template,
-      actionType: chosen!.callOrText ? 'call' : 'visit',
+      actionType: chosen!.callOrText ? 'call' : chosen!.template === 'routine_visit' ? 'visit' : 'other',
       ...(chosen!.callOrText ? { plannedCommunicationType: chosen!.callOrText } : {}),
     });
     toast.success(`${chosen!.label} saved. Write its report here.`);
@@ -212,7 +212,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
     if (!chosen) return;
     setSaving(true);
     try {
-      if (weWent) { await saveActivity(); return; }
+      if (asActivity) { await saveActivity(); return; }
       await api.post('/office-visits', {
         visitType,
         ...officeVisitAnswers(chosen.key, appointment),
@@ -289,7 +289,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
             />
           </Grid>
           <Grid item xs={12} sm={6}>
-            {weWent ? (
+            {asActivity ? (
               // an activity belongs to an employee record, an office visit to a login
               <TextField select fullWidth size="small" label="Sales person" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}
                 SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}>
@@ -368,7 +368,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
             </Grid>
           )}
 
-          {weWent ? (
+          {asActivity ? (
             <Grid item xs={12}>
               <TextField fullWidth size="small" multiline minRows={2} label="Notes" value={note} onChange={(e) => setNote(e.target.value)} />
             </Grid>
@@ -432,7 +432,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
         )}
         <Box sx={{ mt: 1 }}>
           <Typography variant="caption" color="text.secondary">
-            {weWent
+            {asActivity
               ? 'Saved in Activity Plan. It opens next, so you can write the report.'
               : 'Fields this type does not use are cleared, not just hidden — so nothing is filed against an agency nobody met.'}
           </Typography>
@@ -443,7 +443,7 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
       <DialogActions sx={{ px: 3, py: 2 }}>
         <Button onClick={onCancel} disabled={saving}>Cancel</Button>
         <Button variant="contained" onClick={save} disabled={saving || uploading || !chosen || !!missing.length || !visitAt}>
-          {saving ? 'Saving…' : weWent ? 'Save & Write Report' : 'Save Visit'}
+          {saving ? 'Saving…' : asActivity ? 'Save & Write Report' : 'Save Visit'}
         </Button>
       </DialogActions>
     </Dialog>

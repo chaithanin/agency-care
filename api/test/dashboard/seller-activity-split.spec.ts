@@ -125,7 +125,11 @@ describe('Seller Performance split by kind of activity (owner, 2026-11-30)', () 
       for (const status of statuses) for (const report of [null, R]) plans.push({ workflowTemplate, actionType, communicationType, status, report });
     const old = oldVisitCalls(plans);
     expect(old.visitY + old.callY).toBeGreaterThan(0);
-    expect(total(splitSellerActivity(plans))).toEqual({ done: old.visitX + old.callX, planned: old.visitY + old.callY });
+    const sum = total(splitSellerActivity(plans));
+    expect(sum.planned).toBe(old.visitY + old.callY);
+    // done: a report is written, whatever the plan's last step says (2026-12-08); never a cancelled plan
+    expect(sum.done).toBe(plans.filter((p) => p.report && !['cancelled', 'rescheduled', 'postponed'].includes(p.status)).length);
+    expect(sum.done).toBeGreaterThan(old.visitX + old.callX);
     // and each plan is in exactly one bucket
     for (const p of plans) expect(SELLER_ACTIVITY_BUCKETS).toContain(sellerActivityBucket(p));
   });

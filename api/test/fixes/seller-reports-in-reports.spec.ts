@@ -109,7 +109,7 @@ describe('the Dashboard lists carry the text', () => {
       [plan({ outcome: 'success', report: { id: 'r1', summary: 'Asked for the price list' } }), plan({ id: 'p2', status: 'pending', workflowTemplate: 'routine_visit', communicationType: null })],
       [{ visitPlanId: 'p1', topic: 'Commission', details: null, customerNeeds: null, result: null, nextAction: null }],
     ).planList('planned', '2026-12-08', '2026-12-08');
-    expect(rows[0]).toMatchObject({ type: 'Call', outcome: 'success', reportComplete: true, written: 'Asked for the price list\nConversation: Commission' });
+    expect(rows[0]).toMatchObject({ type: 'Call Agency', outcome: 'success', reportComplete: true, written: 'Asked for the price list\nConversation: Commission' });
     expect(rows[1]).toMatchObject({ reportComplete: false, written: null });
   });
 
