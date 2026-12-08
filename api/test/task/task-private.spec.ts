@@ -288,6 +288,7 @@ describe('every reader of tasks', () => {
     'pr/pr-task-link.service.ts': 'the task of its own request',
     'pr/pr.service.ts': 'the task of its own request',
     'report/report.service.ts': 'counts only',
+    'seller-follow-up/seller-follow-up.service.ts': 'the task of its own follow-up, named after the agency the report is on',
     'task/task-private.rules.ts': 'the rule itself',
     'task-link/linked-task.service.ts': 'the task of a record, which is never private',
     'workflow/workflow.service.ts': 'workflow steps, which are never private',

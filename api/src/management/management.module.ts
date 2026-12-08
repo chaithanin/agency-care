@@ -6,9 +6,10 @@ import { StaffTasksService } from './staff-tasks.service';
 import { NotificationModule } from '../notification/notification.module';
 import { HelpTaskLinkModule } from '../help-request/help-task-link.module';
 import { TaskLinkModule } from '../task-link/task-link.module';
+import { SellerFollowUpModule } from '../seller-follow-up/seller-follow-up.module';
 
 @Module({
-  imports: [NotificationModule, HelpTaskLinkModule, TaskLinkModule],
+  imports: [NotificationModule, HelpTaskLinkModule, TaskLinkModule, SellerFollowUpModule],
   controllers: [ManagementController, StaffTasksController],
   providers: [ManagementService, StaffTasksService],
   // the Manager Report shows the same team workload as the Management board

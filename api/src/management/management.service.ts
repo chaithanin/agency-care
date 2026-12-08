@@ -25,6 +25,8 @@ import { NOT_PRIVATE, maySeeTask, maySetVisibility, cannotBePrivate, privateOwne
 import { describeTaskEvent, followUpCount, waitingForReply } from './task-conversation.rules';
 import { TASK_CATEGORIES } from './task-categories';
 import { describeRepeat, normaliseTime, repeatDates, type RepeatRule } from '../task/task-repeat.rules';
+import { FOLLOW_UP_SOURCE } from '../seller-follow-up/seller-follow-up.rules';
+import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
 
 // The categories live in their own file so the task rules can read them without importing this
 // service (and this service can use the task rules): see task-categories.ts.
@@ -97,6 +99,8 @@ export class ManagementService {
     // entity the Tasks module already writes - one History for a task, whichever page changed it
     // (owner, 2026-11-30: "who edited information or added new information").
     @Optional() private audit?: AuditService,
+    // the follow-up of a report: its task and its activity share one day and time (seller-follow-up/)
+    private followUps?: SellerFollowUpService,
   ) {}
 
   /** Fire-and-forget into the shared audit log; never fails the action it describes. */
@@ -753,6 +757,20 @@ export class ManagementService {
     return rows;
   }
 
+  /** May this person open this task? The detail page's own rule, for the chat of the task (record-chat/). */
+  async mayOpen(
+    user: RequestUser,
+    task: { id?: string; assignedToId?: string | null; assigneeIds?: string[] | null; createdById?: string | null; privateOwnerId?: string | null },
+  ): Promise<boolean> {
+    try {
+      await this.assertTaskAccess(user, task, 'view');
+      return true;
+    } catch (e) {
+      if (e instanceof ForbiddenException) return false;
+      throw e;
+    }
+  }
+
   private async assertTaskAccess(
     user: RequestUser,
     task: { id?: string; assignedToId?: string | null; assigneeIds?: string[] | null; createdById?: string | null; privateOwnerId?: string | null },
@@ -995,6 +1013,7 @@ export class ManagementService {
       Object.assign(data, carryAfterRedate(t.dueDate, data.dueDate));
     }
     const updated = await this.prisma.task.update({ where: { id }, data });
+    if (t.sourceType === FOLLOW_UP_SOURCE && data.dueDate && new Date(t.dueDate ?? 0).getTime() !== data.dueDate.getTime()) await this.followUps?.moveFromTask(updated);
     // Who now holds it and when it is due, before and after - not just the names of the fields.
     const day = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : null);
     const diff = auditChanges(

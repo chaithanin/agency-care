@@ -46,7 +46,7 @@ const VISIT: Row = {
  * the filter rather than on call order, so a test still reads correctly if the two queries are ever
  * reordered — and `nextPlanWhere` is captured so a test can assert WHICH bounds were used.
  */
-function make(opts: { visits?: Row[]; plans?: Row[]; agencies?: Row[]; users?: Row[] } = {}) {
+function make(opts: { visits?: Row[]; plans?: Row[]; agencies?: Row[]; users?: Row[]; followUps?: Row[] } = {}) {
   const captured: { nextPlanWhere?: any; visitWhere?: any } = {};
   const db: any = {
     appointment: { findMany: jest.fn().mockResolvedValue([]) },
@@ -64,6 +64,7 @@ function make(opts: { visits?: Row[]; plans?: Row[]; agencies?: Row[]; users?: R
     },
     agency: { findMany: jest.fn().mockResolvedValue(opts.agencies ?? []) },
     user: { findMany: jest.fn().mockResolvedValue(opts.users ?? []) },
+    sellerFollowUp: { findMany: jest.fn().mockResolvedValue(opts.followUps ?? []) },
   };
   const ctrl = new AppointmentController(
     db,
@@ -76,6 +77,17 @@ function make(opts: { visits?: Row[]; plans?: Row[]; agencies?: Row[]; users?: R
 }
 
 const NOV = ['2026-11-01', '2026-11-30'] as const;
+
+describe('a next plan that became a follow-up activity (2026-12-08)', () => {
+  it('is on the calendar once: as the activity, not as the plan as well', async () => {
+    const { ctrl, db } = make({ visits: [VISIT], plans: [VISIT], followUps: [{ originId: VISIT.id }] });
+    const events: any[] = await ctrl.calendar(...NOV);
+    expect(events.some((e) => e.sourceType === 'next_plan')).toBe(false);
+    expect(events.some((e) => e.sourceType === 'office_visit')).toBe(true);
+    // only a follow-up that HAS an activity or a task takes its place
+    expect(db.sellerFollowUp.findMany.mock.calls[0][0].where.OR).toEqual([{ planId: { not: null } }, { taskId: { not: null } }]);
+  });
+});
 
 describe('a next plan reaches the calendar at all', () => {
   it('comes back on the day it is DUE, not the day the visit happened', async () => {

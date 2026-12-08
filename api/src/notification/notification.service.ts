@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../prisma/prisma.service';
-import { PushService } from '../push/push.service';
+import { PushExtra, PushService } from '../push/push.service';
 import { notifEnabled } from './notif-enabled.util';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
@@ -88,9 +88,9 @@ export class NotificationService {
    * that notification is switched on for everyone (and the In-app channel is on). Every sender that
    * is not a scheduled job or a person's own send uses this — never createInApp directly.
    */
-  async createInAppFor(key: string, userId: string, title: string, body: string, type: string, link?: string) {
+  async createInAppFor(key: string, userId: string, title: string, body: string, type: string, link?: string, push?: PushExtra) {
     if (!(await this.switchOn(key))) return null;
-    return this.createInApp(userId, title, body, type, link);
+    return push ? this.createInApp(userId, title, body, type, link, push) : this.createInApp(userId, title, body, type, link);
   }
 
   /** An email that belongs to a notification — sent only while it is on (and the Email channel is on). */
@@ -99,14 +99,15 @@ export class NotificationService {
     return this.sendEmail(to, subject, html);
   }
 
-  async createInApp(userId: string, title: string, body: string, type: string, link?: string) {
+  /** `push` changes only how the phone shows it: its own tag, or a long ring (see PushPayload). */
+  async createInApp(userId: string, title: string, body: string, type: string, link?: string, push?: PushExtra) {
     // the In-app master switch stops the bell entry, the live toast and the phone push together
     if (this.gate && !(await this.gate.channelOn('in_app'))) return null;
     const n = await this.prisma.inAppNotification.create({ data: { userId, title, body, type, link } });
     // live balloon toast → เฉพาะเจ้าตัว (ทุกหน้า) ผ่าน per-user socket room
     this.realtime.emitToUser(userId, 'notify:new', { id: n.id, title, body, type, link: link ?? null });
     // also deliver as a real device push (fire-and-forget)
-    this.push.sendToUser(userId, { title, body, link, tag: type, requireInteraction: true }).catch(() => {});
+    this.push.sendToUser(userId, { title, body, link, tag: type, requireInteraction: true, ...push }).catch(() => {});
     return n;
   }
 

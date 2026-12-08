@@ -5923,5 +5923,59 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "private_owner_id" TEXT`)
       .then(() => this.logger.log('Task visibility column ready'))
       .catch((e) => this.logger.error(`Task visibility column: ${(e as Error).message}`));
+
+    /**
+     * A chat on every activity (owner, 2026-12-08: "a communication channel chat on the activities, and it
+     * will show to the staff on his task also"). The task conversation table also takes comments written
+     * on an activity or an office visit: those have no task id and carry the record instead. No row changes.
+     * To undo: DELETE FROM "task_comments" WHERE "task_id" IS NULL; then DROP COLUMN "record_type", "record_id".
+     */
+    await this.$executeRawUnsafe(`ALTER TABLE "task_comments" ALTER COLUMN "task_id" DROP NOT NULL`)
+      .then(() => this.$executeRawUnsafe(`ALTER TABLE "task_comments" ADD COLUMN IF NOT EXISTS "record_type" TEXT`))
+      .then(() => this.$executeRawUnsafe(`ALTER TABLE "task_comments" ADD COLUMN IF NOT EXISTS "record_id" TEXT`))
+      .then(() => this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "task_comments_record_type_record_id_created_at_idx" ON "task_comments"("record_type", "record_id", "created_at")`))
+      .then(() => this.logger.log('Record chat columns ready'))
+      .catch((e) => this.logger.error(`Record chat columns: ${(e as Error).message}`));
+
+    /**
+     * The follow-up a seller must set to finish a report, and its ring (owner, 2026-12-08). A new table and
+     * one nullable column: no follow-up from before this has a row, so nothing old can ring.
+     * To undo: DROP TABLE "seller_follow_ups"; ALTER TABLE "office_visits" DROP COLUMN "next_visit_time".
+     */
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "seller_follow_ups" (
+        "id"                TEXT PRIMARY KEY,
+        "origin_type"       TEXT NOT NULL,
+        "origin_id"         TEXT NOT NULL,
+        "root_type"         TEXT NOT NULL,
+        "root_id"           TEXT NOT NULL,
+        "plan_id"           TEXT,
+        "task_id"           TEXT,
+        "follow_up_task_id" TEXT,
+        "employee_id"       TEXT,
+        "user_id"           TEXT,
+        "action"            TEXT,
+        "due_at"            TIMESTAMP(3) NOT NULL,
+        "next_ring_at"      TIMESTAMP(3),
+        "ring_count"        INTEGER NOT NULL DEFAULT 0,
+        "last_rung_at"      TIMESTAMP(3),
+        "answered_at"       TIMESTAMP(3),
+        "closed_at"         TIMESTAMP(3),
+        "created_by_id"     TEXT,
+        "created_at"        TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+        "updated_at"        TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `)
+      .then(() => this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "seller_follow_ups_origin_type_origin_id_key" ON "seller_follow_ups"("origin_type", "origin_id")`))
+      .then(() => this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "seller_follow_ups_next_ring_at_idx" ON "seller_follow_ups"("next_ring_at")`))
+      .then(() => this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "seller_follow_ups_user_id_closed_at_idx" ON "seller_follow_ups"("user_id", "closed_at")`))
+      .then(() => this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "seller_follow_ups_plan_id_idx" ON "seller_follow_ups"("plan_id")`))
+      .then(() => this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "seller_follow_ups_task_id_idx" ON "seller_follow_ups"("task_id")`))
+      .then(() => this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "seller_follow_ups_root_type_root_id_idx" ON "seller_follow_ups"("root_type", "root_id")`))
+      .then(() => this.logger.log('Seller follow-up table ready'))
+      .catch((e) => this.logger.error(`Seller follow-up table: ${(e as Error).message}`));
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "next_visit_time" TEXT`)
+      .then(() => this.logger.log('Office visit follow-up time column ready'))
+      .catch((e) => this.logger.error(`Office visit follow-up time column: ${(e as Error).message}`));
   }
 }

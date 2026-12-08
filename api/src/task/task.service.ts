@@ -27,7 +27,9 @@ import { bangkokTime } from './task-repeat.rules';
 import { bangkokToday } from '../common/day-range';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 import { LinkedTaskService } from '../task-link/linked-task.service';
-import type { CHAT_MESSAGE_SOURCE, WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
+import type { CHAT_MESSAGE_SOURCE, RECORD_MESSAGE_SOURCE, WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
+import { FOLLOW_UP_SOURCE } from '../seller-follow-up/seller-follow-up.rules';
+import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
 import { isAboveSales } from '../common/role-access';
 import {
   TaskActor, allowedStatuses, canChangeTask, fieldRefusal, managedIn, mayOpenTask, statusChangeRefusal,
@@ -55,7 +57,7 @@ export interface OwnedOrigin { dealId?: string; sourceType?: string; sourceId?: 
 
 /** The message a task is made from. Whoever calls has checked that the person may read it. */
 export interface MessageOrigin {
-  sourceType: typeof CHAT_MESSAGE_SOURCE | typeof WA_MESSAGE_SOURCE;
+  sourceType: typeof CHAT_MESSAGE_SOURCE | typeof WA_MESSAGE_SOURCE | typeof RECORD_MESSAGE_SOURCE;
   sourceId: string;
   /** The customer who wrote it, for a WhatsApp message. */
   customerLeadId?: string | null;
@@ -79,6 +81,8 @@ export class TaskService {
     private readonly helpLink?: HelpTaskLinkService,
     // a task opened FOR a record (an approval request, ...) - task-link/linked-task.service.ts
     private readonly linked?: LinkedTaskService,
+    // the follow-up of a report: its task and its activity share one day and time (seller-follow-up/)
+    private readonly followUps?: SellerFollowUpService,
   ) {}
 
   /**
@@ -608,9 +612,12 @@ export class TaskService {
     if (dto.customerName !== undefined) data.customerName = dto.customerName;
     if (privateOwnerId !== undefined) data.privateOwnerId = privateOwnerId;
     if (dto.dueTime !== undefined) data.dueTime = dto.dueTime || null;
-    // a new time or a new day is a new moment to be rung at
-    if ((dto.dueTime !== undefined && (dto.dueTime || null) !== (task.dueTime ?? null)) || data.dueDate) data.timeRemindedAt = null;
+    // a new time or a new day is a new moment to be rung at - a follow-up has its own ring and is moved below
+    const isFollowUp = task.sourceType === FOLLOW_UP_SOURCE;
+    const newTime = dto.dueTime !== undefined && (dto.dueTime || null) !== (task.dueTime ?? null);
+    if ((newTime || data.dueDate) && !isFollowUp) data.timeRemindedAt = null;
     const updated = await this.prisma.task.update({ where: { id }, data });
+    if (isFollowUp && (newTime || (dto.dueDate !== undefined && dueDateChanged(task.dueDate, dto.dueDate)))) await this.followUps?.moveFromTask(updated);
     // A task opened for a help request moves its request (help-request/help-task-link.rules.ts).
     if (nextStatus) {
       await this.helpLink?.onTaskStatus(updated, user).catch((e) => this.logger.warn(`help request sync: ${(e as Error).message}`));

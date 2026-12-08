@@ -23,7 +23,7 @@ function svc(employeeForUser: Record<string, unknown> | null = { id: 'e-anna', t
       findUnique: jest.fn().mockResolvedValue(employeeForUser),
     },
   };
-  return { svc: new VisitService(db as never, {} as never, {} as never, {} as never, {} as never), visitPlan };
+  return { svc: new VisitService(db as never, {} as never, {} as never, {} as never), visitPlan };
 }
 const whereOf = (visitPlan: any) => visitPlan.findMany.mock.calls[0][0].where;
 

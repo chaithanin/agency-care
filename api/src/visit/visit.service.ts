@@ -17,8 +17,11 @@ import { REPORT_ONLY_KEYS, isReportOnlyType, reportVisitType } from '../common/r
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
-import { templateFor, NEXT_ACTIONS, platformsFor, settleTerminalStatus, isReportGatedTemplate, requiresOutcome, hasShortReport } from './visit-workflow.service';
-import { dayKey, dayOffError, dayOffIndex, isOffOn } from '../staff-schedule/day-off.rules';
+import { templateFor, isLiveStatus, platformsFor, settleTerminalStatus, isReportGatedTemplate, requiresOutcome, hasShortReport, type TemplateLike } from './visit-workflow.service';
+import { isNextAction } from '../common/next-actions';
+import { CheckedFollowUp, FollowUpOf, SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
+import { assertNotOnDayOff } from '../staff-schedule/day-off.guard';
+import { dayKey } from '../staff-schedule/day-off.rules';
 import { normalisePlanItems, spreadPlan, validDay } from './plan-spread.rules';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager } from './visit-access';
@@ -45,6 +48,8 @@ export class VisitService {
     private config: ConfigService,
     private storage: StorageService,
     private realtime: RealtimeGateway,
+    // last, so the specs that build this by hand keep working; Nest itself refuses to start without it
+    private followUps?: SellerFollowUpService,
   ) {}
 
   // รัศมี 3 ระดับ: ≤pass ผ่าน, ≤warn แจ้งเตือน, >warn ไม่อนุญาต
@@ -120,6 +125,7 @@ export class VisitService {
     await this.auditPlan(user.id, 'delete', id, {
       before: { agency: plan.agency?.name, employee: plan.employee?.name, actionType: plan.actionType, planDate: plan.planDate?.toISOString().slice(0, 10), status: plan.status },
     });
+    await this.followUps?.syncPlan(id);
     this.realtime.emitChange('plans', { agencyId: plan.agencyId });
     return { ok: true };
   }
@@ -133,30 +139,7 @@ export class VisitService {
    * 12 plans would look like success and leave a gap nobody is told about.
    */
   private async assertNotOnDayOff(employeeId: string, dates: Date[], employeeName?: string) {
-    const keys = [...new Set(dates.map((d) => dayKey(d)).filter(Boolean))];
-    if (!keys.length) return;
-    /**
-     * The whole lookup is guarded, not just the promise: a query that rejects and a schedule table
-     * that cannot be reached at all are the same thing to a caller, and the rule is the same for
-     * both - do not block real work because the schedule could not be read. Failing closed here
-     * would stop every plan in the product the moment one table hiccuped.
-     *
-     * The refusal below is deliberately OUTSIDE this guard, so a genuine day off still throws.
-     */
-    let rows: { employeeId: string; date: Date; type: string }[] = [];
-    try {
-      rows = await this.prisma.staffSchedule.findMany({
-        where: { employeeId, type: 'day_off', date: { in: keys.map((k) => new Date(`${k}T00:00:00.000Z`)) } },
-        select: { employeeId: true, date: true, type: true },
-      });
-    } catch {
-      return;
-    }
-    if (!rows.length) return;
-    const index = dayOffIndex(rows);
-    const hit = keys.filter((k) => isOffOn(index, employeeId, k));
-    if (!hit.length) return;
-    throw new BadRequestException(dayOffError(employeeName ?? '', hit));
+    return assertNotOnDayOff(this.prisma, employeeId, dates, employeeName);
   }
 
   async createPlan(dto: CreatePlanDto, user: RequestUser) {
@@ -556,6 +539,7 @@ export class VisitService {
         });
       }
     }
+    if (dto.planTime !== undefined) await this.followUps?.syncPlan(plan.id);
     this.realtime.emitChange('visits', { planId: plan.id });
 
     // #routine-visit-redesign / #call-text-redesign — both guided-Plan-stage templates mark the
@@ -590,6 +574,7 @@ export class VisitService {
     });
     await this.auditPlan(user.id, 'update', plan.id, { changes: ['status'], before: { status: plan.status }, after: { status: 'cancelled' }, reason: reason.trim(), via: 'cancel_plan' });
     await this.setMatrixMark(user, plan, 'plan', 'cancelled', reason.trim());
+    await this.followUps?.syncPlan(plan.id);
     this.realtime.emitChange('visits', { planId: plan.id, status: 'cancelled' });
     return updated;
   }
@@ -647,14 +632,31 @@ export class VisitService {
     return updated;
   }
 
-  /** The single Call / Text Next Action mechanism (task + mandatory due date). Saving it finalizes
-   *  the workflow: normal path → status=done (Matrix C ✓ via the synthetic cell); unable path
-   *  (a reason was recorded) → status=cancelled + Matrix C ✕ with the reason. */
-  async callTextNextAction(user: RequestUser, id: string, type: string, at: string) {
-    if (!NEXT_ACTIONS.includes(type as never)) throw new BadRequestException('Invalid next action');
-    const when = at ? new Date(at) : null;
-    if (!when || isNaN(when.getTime())) throw new BadRequestException('A due date is required for Next Action');
+  /** Who and what the follow-up of this plan's report is about. */
+  private followUpFrom(plan: { id: string; agencyId: string; employeeId: string; purpose?: string[]; agency?: { name?: string } | null; employee?: { name?: string } | null }, nextPlan?: string | null): FollowUpOf {
+    return {
+      type: 'visit_plan', id: plan.id, who: plan.agency?.name ?? '', agencyId: plan.agencyId,
+      employeeId: plan.employeeId, employeeName: plan.employee?.name, purpose: plan.purpose, nextPlan,
+    };
+  }
+
+  async followUpOf(user: RequestUser, id: string) {
+    await this.getPlan(user, id);
+    return this.followUps!.forRecord('visit_plan', id);
+  }
+
+  async hasFollowUp(id: string): Promise<boolean> {
+    return (await this.followUps?.has('visit_plan', id)) ?? false;
+  }
+
+  /** The Call / Text next action saved on its own: after "Unable to Call / Text", or for a report saved
+   *  before the report form asked for the follow-up itself. Saving it finalizes the workflow: normal path
+   *  → status=done (Matrix C ✓ via the synthetic cell); unable path (a reason was recorded)
+   *  → status=cancelled + Matrix C ✕ with the reason. */
+  async callTextNextAction(user: RequestUser, id: string, type: string, at: string, time?: string) {
+    if (!isNextAction(type)) throw new BadRequestException('Invalid next action');
     const plan = await this.getPlan(user, id);
+    await this.assertReportIsTheirs(user, plan);
     if (templateFor(plan) !== 'call_appointment') throw new BadRequestException('Not a Call / Text plan');
     if (plan.status === 'cancelled' || plan.status === 'done') throw new BadRequestException('This plan is already finalized');
     const unable = !!plan.checkinSkippedReason;
@@ -685,14 +687,13 @@ export class VisitService {
       }
     }
 
+    const next = await this.followUps?.check(this.followUpFrom(plan, plan.report?.actionPlan), { type, date: at, time }, true);
+    if (next) await this.followUps!.place(next, user.id);
     const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
-      data: { nextActionType: type, nextActionAt: when, status: (unable ? 'cancelled' : 'done') as never },
+      data: { nextActionType: type, nextActionAt: next?.dueAt ?? null, status: (unable ? 'cancelled' : 'done') as never },
     });
-    // one canonical follow-up task (same mechanism as the shared workflow — no second task system)
-    await this.prisma.followUpTask.create({
-      data: { agencyId: plan.agencyId, visitPlanId: plan.id, assigneeId: plan.employeeId, createdById: user.id, title: `${type.replace(/_/g, ' ')} — ${plan.agency?.name ?? ''}`.trim(), dueDate: when, status: 'open' },
-    }).catch(() => null);
+    await this.followUps?.syncPlan(plan.id);
 
     // Matrix: unable → explicit C ✕ mark with the reason (the cancelled plan is excluded from the
     // synthetic cells). Normal completion → C ✓ is driven by the synthetic cell (actionType='call',
@@ -737,6 +738,7 @@ export class VisitService {
       data: { status: dto.status, note: dto.note ?? plan.note },
     });
     await this.auditPlan(user.id, 'update', plan.id, { changes: ['status'], before: { status: plan.status }, after: { status: dto.status } });
+    await this.followUps?.syncPlan(plan.id);
     this.realtime.emitChange('visits', { planId: plan.id, status: dto.status });
     return updated;
   }
@@ -756,6 +758,7 @@ export class VisitService {
       },
     });
     await this.auditPlan(user.id, 'update', plan.id, { changes: ['reschedule'], reason: dto.reason, newDate: dto.newDate ?? null });
+    await this.followUps?.syncPlan(plan.id);
     return updated;
   }
 
@@ -1485,6 +1488,7 @@ export class VisitService {
       void this.auditPlan(user.id, 'create', rescheduledPlanId, { after: { planDate: dto.rescheduledTo, status: 'pending' }, via: 'call_confirm_reschedule' });
     }
 
+    await this.followUps?.syncPlan(planId, { replacedBy: rescheduledPlanId });
     return { updated, rescheduledPlanId };
   }
 
@@ -1580,23 +1584,27 @@ export class VisitService {
   }
 
   // ---- Report ----
-  async submitReport(user: RequestUser, planId: string, dto: ReportDto) {
-    const plan = await this.getPlan(user, planId);
-    /**
-     * Attending a visit lets you read it, not write its report (owner, 2026-10-05). getPlan now
-     * admits attendees so the visit opens from their own report; the write stays with the
-     * salesperson whose visit it is, and with management.
-     *
-     * Decided on the PERMANENT role: a manager or closer who had switched their view to "sales"
-     * used to be refused the report of a visit that was not theirs, which is the opposite of what
-     * the owner asked for — they may bring in somebody from another team to do the report.
-     */
+  /**
+   * Attending a visit lets you read it, not write its report (owner, 2026-10-05). getPlan now
+   * admits attendees so the visit opens from their own report; the write stays with the
+   * salesperson whose visit it is, and with management.
+   *
+   * Decided on the PERMANENT role: a manager or closer who had switched their view to "sales"
+   * used to be refused the report of a visit that was not theirs, which is the opposite of what
+   * the owner asked for — they may bring in somebody from another team to do the report.
+   */
+  private async assertReportIsTheirs(user: RequestUser, plan: { employeeId: string }) {
     if (isSelfScoped({ role: user.role, employeeId: user.employeeId })) {
       const emp = await this.requireEmployee(user.id);
       if (plan.employeeId !== emp.id) {
         throw new ForbiddenException('You attended this visit, but its report belongs to the salesperson who made it');
       }
     }
+  }
+
+  async submitReport(user: RequestUser, planId: string, dto: ReportDto) {
+    const plan = await this.getPlan(user, planId);
+    await this.assertReportIsTheirs(user, plan);
     // #routine-visit-redesign — Report completeness is evaluated here, at save time, instead of
     // at checkout. Discussion/Summary and "Result / Next Action" (stored in the existing
     // `conversation` column, relabeled on the frontend) are the two mandatory fields. Other
@@ -1621,6 +1629,13 @@ export class VisitService {
         throw new BadRequestException({ code: 'REPORT_INCOMPLETE', message: `Please complete the report first — missing: ${missing.join(', ')}`, missing });
       }
     }
+    /**
+     * The follow-up that ends the report (owner, 2026-12-08: "must choose a follow-up date ... otherwise it
+     * will not let them complete the report"). Checked before anything is written. Only an open plan has to
+     * have one: a report finished before this rule stays valid and can still be corrected.
+     */
+    const live = isLiveStatus(plan.status);
+    const next = (await this.followUps?.check(this.followUpFrom(plan, dto.actionPlan), dto.followUp, live)) ?? null;
     const data = {
       purposes: dto.purposes,
       visitType: isReportOnlyType(templateFor(plan)) ? reportVisitType(templateFor(plan), plan.report?.visitType) : dto.visitType,
@@ -1630,7 +1645,8 @@ export class VisitService {
       actionPlan: dto.actionPlan,
       interestLevel: dto.interestLevel,
       newLeads: dto.newLeads,
-      nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : undefined,
+      // the follow-up date IS the next date of this report, wherever a report shows one
+      nextVisitDate: next ? new Date(next.choice.date) : dto.nextVisitDate ? new Date(dto.nextVisitDate) : undefined,
       recipientName: dto.recipientName, // #call-text-redesign
     };
     const saved = await this.prisma.visitReport.upsert({
@@ -1662,10 +1678,41 @@ export class VisitService {
       changes: ['report', ...Object.keys(data).filter((k) => (data as Record<string, unknown>)[k] !== undefined && (data as Record<string, unknown>)[k] !== null && (data as Record<string, unknown>)[k] !== '')],
       note: 'report saved', ...(dto.attendees !== undefined ? { attendees: Array.isArray(dto.attendees) ? dto.attendees.length : 0 } : {}),
     });
+    if (next) await this.finishWithFollowUp(user, plan, next, live);
     // The Report step is the other one that can be last — a plan checked out and given a Next
     // Action is finished the moment its summary and result are saved.
     await settleTerminalStatus(this.prisma, plan.id, this.logger);
+    // this plan may itself be the follow-up of an earlier report: its report is what ends that one
+    await this.followUps?.syncPlan(plan.id);
     return saved;
+  }
+
+  /**
+   * Place the follow-up and write it on the plan as its Next Action, so one save finishes the report. The
+   * activity and the task are placed FIRST: if that fails the seller is told, the plan is still open, and
+   * saving again carries on from there instead of making a second follow-up.
+   */
+  private async finishWithFollowUp(
+    user: RequestUser,
+    plan: TemplateLike & { id: string; status: string; communicationType?: string | null; nextActionType?: string | null; nextActionAt?: Date | null },
+    next: CheckedFollowUp, live: boolean,
+  ) {
+    await this.followUps!.place(next, user.id);
+    // Call / Text is finished by its next action (see callTextNextAction); the others by settleTerminalStatus
+    const done = live && templateFor(plan) === 'call_appointment' && !!plan.communicationType;
+    if (!done && plan.nextActionType === next.choice.type && plan.nextActionAt?.getTime() === next.dueAt.getTime()) return;
+    await this.prisma.visitPlan.update({
+      where: { id: plan.id },
+      data: {
+        nextActionType: next.choice.type, nextActionAt: next.dueAt, stepUpdatedAt: new Date(), stuckRemindedAt: null,
+        ...(done ? { status: 'done' as never } : {}),
+      },
+    });
+    void this.auditPlan(user.id, 'update', plan.id, {
+      changes: ['nextActionType', ...(done ? ['status'] : [])], nextActionType: next.choice.type, nextActionAt: next.dueAt,
+      ...(done ? { before: { status: plan.status }, after: { status: 'done' } } : {}), via: 'report',
+    });
+    this.realtime.emitChange('visits', { planId: plan.id });
   }
 
   // ---- Site Visit Report Dashboard ----
