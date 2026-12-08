@@ -4,7 +4,7 @@ import { LIFECYCLE_MAP, MESSAGE_ONLY_STAGES, isCustomerStage, isUnknownStage, li
 import { INTERESTED_PROJECTS, channelOfSource, projectOfChannel, sourceText } from '../../src/respondio/respondio-channel.rules';
 import { ContactRow, contactName, messageSentAt, readContact, readMessage } from '../../src/respondio/respondio-record.rules';
 import {
-  REFUSED, ReadState, afterPage, createsLeads, cursorOf, customerFromContact, matchContact, messagesRead, syncOff, whyNotALead,
+  REFUSED, ReadState, afterPage, createsLeads, cursorOf, customerFromContact, isUnsortedMail, matchContact, messagesRead, syncOff, whyNotALead,
 } from '../../src/respondio/respondio-sync.rules';
 import { readEvent, signingKeys, webhookSigned } from '../../src/respondio/respondio-webhook.rules';
 import { buildIndex } from '../../src/integrations/zoho/zoho-import.rules';
@@ -163,6 +163,17 @@ describe('which contact may become a new lead', () => {
   it('not an agency or a colleague', () => {
     expect(whyNotALead(contact(), { phones: new Set(buildIndex([{ id: 'x', phone: '0812345678' }] as never).byPhone.keys()), emails: new Set() })).toBe('an agency or a colleague');
     expect(whyNotALead(contact({ phone: null, email: 'us@co.com' }), { phones: new Set(), emails: new Set(['us@co.com']) })).toBe('an agency or a colleague');
+  });
+  it('not mail that nobody has sorted: every sender starts in New Lead', () => {
+    const mail = { phone: null, email: 'sales@supplier.com' };
+    const on = (channelSource: string | null, channelName: string | null = null) => ({ channelSource, channelName });
+    expect(isUnsortedMail(contact(mail), on('outlook'))).toBe(true);
+    expect(isUnsortedMail(contact(mail), on('other_email'))).toBe(true);
+    expect(isUnsortedMail(contact(mail), on(null, 'Gmail (info)'))).toBe(true);
+    expect(isUnsortedMail(contact(mail), undefined)).toBe(true); // an address, and no message that says more
+    expect(isUnsortedMail(contact(mail), on('website_chat'))).toBe(false);
+    expect(isUnsortedMail(contact({ ...mail, lifecycle: 'Following Up' }), on('outlook'))).toBe(false);
+    expect(isUnsortedMail(contact({ email: 'a@x.com' }), on('outlook'))).toBe(false); // has a phone
   });
 });
 

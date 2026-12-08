@@ -195,7 +195,8 @@ $ENV_VARS = "GCS_BUCKET=$BUCKET,GCS_PRIVATE_BUCKET=$PRIVATE_BUCKET,ANALYTICS_PRO
 #
 # RESPONDIO_CREATE_LEADS=true: every 15 minutes a respond.io contact that no customer matches becomes
 # a new online lead, if it has a phone or an e-mail, is in a customer stage there (New Lead, Following
-# Up, Qualified, Appointment, Booking / Deposit, Sold) and its messages have been read. Nobody is
+# Up, Qualified, Appointment, Booking / Deposit, Sold) and its messages have been read. Mail without a
+# phone number that is still in New Lead, where every sender starts, is not taken. Nobody is
 # notified about conversations that began before the first such run. To turn it off, delete the line
 # and deploy: messages are still read and joined to the customers who exist, and the leads already made
 # stay (customer_leads with data_source = 'respondio'). RESPONDIO_SYNC_DISABLED=true stops all reading.

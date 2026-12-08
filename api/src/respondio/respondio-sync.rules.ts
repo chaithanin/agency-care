@@ -4,8 +4,8 @@ import { RESPONDIO_SOURCE } from '../online-sale/online-queue.rules';
 import { CustomerIndex, emailKey, phoneKeysOf } from '../integrations/zoho/zoho-import.rules';
 import { respondIoHidden } from '../common/feature-flags';
 import { ContactRow, contactName } from './respondio-record.rules';
-import { channelOfSource, projectOfChannel, sourceText } from './respondio-channel.rules';
-import { isCustomerStage, lifecycleToPrimaryType } from './respondio.constants';
+import { channelOfSource, kindOfChannel, projectOfChannel, sourceText } from './respondio-channel.rules';
+import { FIRST_STAGE, isCustomerStage, lifecycleToPrimaryType, stageKey } from './respondio.constants';
 
 /**
  * respond.io, kept up to date (2026-12-08: "add a connector for respond.io to get all our messages,
@@ -114,6 +114,17 @@ export function whyNotALead(c: ContactRow, others: NotCustomers): string | null 
 
 /** What the stored messages say about a contact. */
 export interface ConversationFacts { firstInAt: Date | null; lastInAt: Date | null; firstAnswerAt: Date | null; channelName: string | null; channelSource: string | null }
+
+/** In respond.io's first stage, with an e-mail address and no phone: the channel decides (isUnsortedMail). */
+export const mayBeMail = (c: Pick<ContactRow, 'lifecycle' | 'phone'>): boolean => stageKey(c.lifecycle) === FIRST_STAGE && !phoneKeysOf([c.phone]).length;
+
+/**
+ * Mail nobody has sorted: every sender to the mailboxes starts in "New Lead", so suppliers and
+ * newsletters would become customers. It stays messages until somebody moves the stage on in
+ * respond.io, or a phone number is known. A chat with an address (the website's) is a person asking.
+ */
+export const isUnsortedMail = (c: Pick<ContactRow, 'lifecycle' | 'phone'>, f: Pick<ConversationFacts, 'channelName' | 'channelSource'> | undefined): boolean =>
+  mayBeMail(c) && ['email', null].includes(kindOfChannel(f?.channelSource, f?.channelName));
 
 const YEAR_MS = 365 * 86_400_000;
 

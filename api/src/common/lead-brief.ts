@@ -4,8 +4,10 @@ import { isClosedLeadStatus } from '../customer-lead/lead-status';
 import { noteText } from '../deals/seller-report';
 import { OWNER_MAP } from '../integrations/zoho/zoho-import.rules';
 import { nextPlanOnCalendar } from '../office-visit/next-plan.rules';
+import { RESPONDIO_SOURCE } from '../online-sale/online-queue.rules';
 import { CONTACT_LABEL, type ContactMethod } from '../online-sale/online-sale.rules';
 import { bangkokToday, BUSINESS_TIME_ZONE } from './day-range';
+import { respondIoHidden } from './feature-flags';
 import { isAssignerPosition } from './positions';
 import { MERGED_STAGE } from './report-status-stage';
 import { officeVisitWritten, OFFICE_VISIT_WRITTEN_SELECT, withoutSystemTags } from './written-report';
@@ -163,6 +165,8 @@ export function assignedOf(x: {
     const code = OWNER_MAP[clean(x.zohoOwner)];
     return code && x.owners.some((o) => o.code === code) ? { how: 'automatic', by: 'Zoho', at: null } : unknown;
   }
+  // the sync gives it to the person respond.io had assigned
+  if (x.dataSource === RESPONDIO_SOURCE) return { how: 'automatic', by: respondIoHidden() ? null : 'respond.io', at: null };
   const made = x.log.find((l) => l.action === 'create' && l.by);
   return made ? { how: 'registration', by: made.by, at: iso(made.at) } : unknown;
 }

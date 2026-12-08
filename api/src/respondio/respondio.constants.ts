@@ -6,7 +6,7 @@
 
 /**
  * The stages that are a customer, and how far along that is in Agency Care. "New Lead" is also where
- * every unsorted contact starts, so a stage alone makes nobody a lead (whyNotALead).
+ * every unsorted contact starts, so a stage alone makes nobody a lead (whyNotALead, isUnsortedMail).
  */
 export const LIFECYCLE_MAP: Record<string, 'lead' | 'prospect' | 'customer'> = {
   'New Lead': 'lead',
@@ -26,6 +26,9 @@ export const MESSAGE_ONLY_STAGES = [
 /** A stage's name without case, emoji, spaces and signs: people add and drop those without meaning another stage. */
 export const stageKey = (name: string | null | undefined): string =>
   (name ?? '').replace(/[0-9#*]\uFE0F?\u20E3/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** Where respond.io puts a contact nobody has looked at. */
+export const FIRST_STAGE = stageKey('New Lead');
 
 const CUSTOMER_STAGES = new Map(Object.entries(LIFECYCLE_MAP).map(([name, type]) => [stageKey(name), type]));
 const KNOWN_STAGES = new Set([...CUSTOMER_STAGES.keys(), ...MESSAGE_ONLY_STAGES.map(stageKey)]);

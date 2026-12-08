@@ -30,6 +30,9 @@ export function kindOfSource(source: string | null | undefined): Kind | null {
 /** By the kind; a custom channel has none, so then by what people called it. */
 const kindOf = (source: string | null | undefined, name: string | null | undefined) => kindOfSource(source) ?? kindOfSource(name);
 
+/** `email`, `facebook`, …; null when neither the kind nor the name says. */
+export const kindOfChannel = (source: string | null | undefined, name?: string | null): string | null => kindOf(source, name)?.key ?? null;
+
 /** One of Agency Care's online channels. Website chat and e-mail have no key of their own and are kept as text, like a typed "Other". */
 export const channelOfSource = (source: string | null | undefined, name?: string | null): string => kindOf(source, name)?.onlineChannel ?? 'other';
 

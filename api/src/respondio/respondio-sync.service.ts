@@ -14,7 +14,7 @@ import { isUnknownStage } from './respondio.constants';
 import { RESPONDIO_SOURCE } from '../online-sale/online-queue.rules';
 import {
   ConversationFacts, EXTERNAL_ID_PREFIX, MANUAL_RUN_MS, NotCustomers, REFUSED, RUN_DEAD_MS, RUN_MS, ReadState, RunDetail, afterPage, createsLeads, customerFromContact,
-  emptyDetail, externalIdOfContact, matchContact, messagesRead, syncOff, whyNotALead,
+  emptyDetail, externalIdOfContact, isUnsortedMail, matchContact, mayBeMail, messagesRead, syncOff, whyNotALead,
 } from './respondio-sync.rules';
 
 /** Contacts joined or made into customers in one go: the only database connection is held that long. */
@@ -281,7 +281,10 @@ export class RespondIoSyncService {
     if (!contacts.length) return out;
     const others = creating ? await this.notCustomers() : { phones: new Set<string>(), emails: new Set<string>() };
     // its messages must have been read to the end, or "when the customer first wrote" is not known yet
-    const mayCreate = (c: ContactRow & { read: boolean }) => creating && c.read && !whyNotALead(c, others);
+    const asLead = (c: ContactRow & { read: boolean }) => creating && c.read && !whyNotALead(c, others);
+    // decided here and not in the batches: this mail stays unjoined, and would be taken up again every run
+    const wroteOn = await this.facts(contacts.filter((c) => asLead(c) && mayBeMail(c)).map((c) => c.id));
+    const mayCreate = (c: ContactRow & { read: boolean }) => asLead(c) && !isUnsortedMail(c, wroteOn.get(c.id));
 
     const first = await this.customerIndex(this.prisma);
     const todo = contacts.filter((c) => {

@@ -138,6 +138,20 @@ describe('the respond.io sync', () => {
     expect(db.messages.size).toBe(1); // Rent's message is kept all the same
   });
 
+  it('mail in New Lead stays messages until somebody moves it on; a customer who has the address is joined', async () => {
+    const db = fakeDb([{ id: 'z', email: 'ann@x.com' }]);
+    const mail = (id: number, email: string) => person(id, { phone: null, email });
+    for (const id of [1, 2, 3]) db.channelOf.set(id, 'outlook');
+    const { s, client } = respondIo([mail(1, 'news@shop.com'), mail(2, 'ann@x.com'), mail(3, 'bob@x.com'), mail(4, 'cho@x.com')], Object.fromEntries([1, 2, 3, 4].map((id) => [id, [msg(ago(DAY), id)]])));
+    const sync = new RespondIoSyncService(db.prisma, client);
+    expect((await sync.run('cron', MIN))!.detail).toMatchObject({ joined: 1, created: 1, messages: 4 });
+    expect(db.links.get(2)).toMatchObject({ customerLeadId: 'z', matchedBy: 'email' });
+    expect(db.leads.slice(1).map((l) => l.externalRecordId)).toEqual(['respondio:contact:4']); // wrote on LINE
+    s.contacts = s.contacts.map((c) => (c.id === 3 ? { ...c, lifecycle: 'Qualified' } : c));
+    expect((await sync.run('cron', MIN))!.detail).toMatchObject({ joined: 0, created: 1 });
+    expect(db.links.has(1)).toBe(false);
+  });
+
   it('the seller respond.io assigned comes with a customer it makes, never with one that exists', async () => {
     const existing = { id: 'z', phone: '0810001001', ownerIds: [] };
     const db = fakeDb([existing]);

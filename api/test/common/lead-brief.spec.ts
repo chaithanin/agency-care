@@ -70,6 +70,13 @@ describe('assigned automatically or by a person', () => {
   const log = (action: string, by: string | null, sales?: string) => ({ action, at: at('2026-12-07T05:00:00Z'), by, sales });
 
   it('nobody yet', () => expect(assignedOf({ owners: [], log: [] }).how).toBe('nobody'));
+  it('respond.io: automatic, until somebody here gives the customer to another seller; not named while it is hidden', () => {
+    const at = { owners: [osman], dataSource: 'respondio' };
+    expect(assignedOf({ ...at, log: [] })).toEqual({ how: 'automatic', by: 'respond.io', at: null });
+    expect(assignedOf({ ...at, log: [log('assign', 'Nina', 'Nicky → Osman')] })).toMatchObject({ how: 'by_person', by: 'Nina' });
+    process.env.RESPONDIO_HIDDEN = 'true';
+    try { expect(assignedOf({ ...at, log: [] })).toEqual({ how: 'automatic', by: null, at: null }); } finally { delete process.env.RESPONDIO_HIDDEN; }
+  });
   it('automatic: the seller came from Zoho with the lead', () => {
     expect(assignedOf({ owners: [osman], dataSource: 'zoho_import', zohoOwner: 'Moonoy Admin', log: [] })).toMatchObject({ how: 'automatic', by: 'Zoho' });
   });

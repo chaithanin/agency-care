@@ -8,11 +8,11 @@ import {
  */
 type Row = Record<string, any>;
 export interface FakeDb {
-  prisma: any; contacts: Map<number, Row>; messages: Map<string, Row>; links: Map<number, Row>; leads: Row[]; runs: Row[]; sellerOf: Map<number, string>; writes: string[];
+  prisma: any; contacts: Map<number, Row>; messages: Map<string, Row>; links: Map<number, Row>; leads: Row[]; runs: Row[]; sellerOf: Map<number, string>; channelOf: Map<number, string>; writes: string[];
 }
 
 export function fakeDb(leads: Row[] = []): FakeDb {
-  const d: FakeDb = { prisma: null, contacts: new Map(), messages: new Map(), links: new Map(), leads, runs: [], sellerOf: new Map(), writes: [] };
+  const d: FakeDb = { prisma: null, contacts: new Map(), messages: new Map(), links: new Map(), leads, runs: [], sellerOf: new Map(), channelOf: new Map(), writes: [] };
   const incoming = (id: number) => [...d.messages.values()].filter((m) => m.contact_id === id && m.traffic === 'incoming' && m.sent_at).map((m) => new Date(m.sent_at)).sort((a, b) => +a - +b);
   const save = (into: Map<any, Row>, rows: Row[], keep: string[]) => rows.filter((r) => {
     const was = into.get(r.id);
@@ -29,7 +29,7 @@ export function fakeDb(leads: Row[] = []): FakeDb {
         return [...d.contacts.values()].sort((a, b) => +(a.checked ?? 0) - +(b.checked ?? 0) || b.id - a.id).slice(0, p[1])
           .map((c) => ({ id: c.id, through: c.through == null ? null : String(c.through), cursor: c.cursor ?? null, newest: c.newest == null ? null : String(c.newest) }));
       case FACTS_SQL:
-        return p[0].filter((id: number) => incoming(id).length).map((id: number) => ({ id, first_in_at: incoming(id)[0], last_in_at: incoming(id).pop(), first_answer_at: null, channel_name: 'LINE OA', channel_source: 'line' }));
+        return p[0].filter((id: number) => incoming(id).length).map((id: number) => ({ id, first_in_at: incoming(id)[0], last_in_at: incoming(id).pop(), first_answer_at: null, channel_name: 'LINE OA', channel_source: d.channelOf.get(id) ?? 'line' }));
       case SELLER_OF_CONTACT_SQL: return p[0].filter((id: number) => d.sellerOf.has(id)).map((id: number) => ({ id, employee_id: d.sellerOf.get(id) }));
       case CREATING_SINCE_SQL: return [{ at: d.runs.filter((r) => r.detail?.creates === true).map((r) => r.startedAt).sort((a, b) => +a - +b)[0] ?? null }];
       case FIRST_ANSWERS_SQL: case GIVE_SELLERS_SQL: case CONTACT_SOURCES_SQL: return [];
