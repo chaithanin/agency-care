@@ -4505,6 +4505,14 @@ model RespondIoContact {
   customFields  Json?     @map("custom_fields")
   remoteCreated DateTime? @map("remote_created_at")
   syncedAt      DateTime  @default(now()) @map("synced_at")
+  blocked       Boolean   @default(false)
+
+  // How far this contact's messages have been read (respondio-sync.rules.ts, afterPage).
+  // Every message up to `messagesThrough` is stored; null = never read to the end.
+  messagesThrough   BigInt?   @map("messages_through")
+  messagesCursor    String?   @map("messages_cursor") // a read cut short goes on from here
+  messagesNewest    BigInt?   @map("messages_newest") // the newest id that read has seen
+  messagesCheckedAt DateTime? @map("messages_checked_at")
 
   channels RespondIoContactChannel[]
   messages RespondIoMessage[]
@@ -4586,7 +4594,7 @@ model RespondIoContactLink {
   respondIoContactId Int      @id @map("respondio_contact_id")
   customerLeadId     String?  @map("customer_lead_id")
   agencyId           String?  @map("agency_id")
-  matchedBy          String   @map("matched_by") // phone / email / manual / created
+  matchedBy          String   @map("matched_by") // phone / email / manual / created / unlinked
   linkedAt           DateTime @default(now()) @map("linked_at")
 
   contact RespondIoContact @relation(fields: [respondIoContactId], references: [id], onDelete: Cascade)
@@ -4605,6 +4613,7 @@ model RespondIoSyncRun {
   ok         Boolean   @default(false)
   fetched    Int       @default(0)
   error      String?
+  detail     Json? // RunDetail: what the run read, joined and created
 
   @@index([resource, startedAt])
   @@map("respondio_sync_runs")
