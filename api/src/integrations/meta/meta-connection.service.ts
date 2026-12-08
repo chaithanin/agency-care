@@ -59,10 +59,10 @@ export class MetaConnectionService {
   }
 
   /** Every page of a list edge. Capped, so a misbehaving cursor cannot loop forever; `more` says the cap cut it. */
-  private async getAll(path: string, token: string, params: Record<string, string>) {
+  private async getAll(path: string, token: string, params: Record<string, string>, maxPages = 20) {
     const rows: Record<string, unknown>[] = [];
     let after: string | undefined;
-    for (let page = 0; page < 20; page += 1) {
+    for (let page = 0; page < maxPages; page += 1) {
       const r = await this.get(path, token, { ...params, ...(after ? { after } : {}) });
       if (!r.ok) return { ok: false as const, rows, more: true, error: { ...graphError(r.status, r.body), waitMinutes: r.waitMinutes } };
       // an answer cut off on the way is not an empty list: what it left out would look as if it were gone
@@ -338,8 +338,8 @@ export class MetaConnectionService {
   }
 
   /** Every page of a list edge, with whichever token the caller holds. */
-  async readAll(token: string, path: string, params: Record<string, string>) {
-    return this.getAll(path, token, params);
+  async readAll(token: string, path: string, params: Record<string, string>, maxPages?: number) {
+    return this.getAll(path, token, params, maxPages);
   }
 
   /**

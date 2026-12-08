@@ -515,7 +515,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       'meta_lead_forms table',
     );
     await run('CREATE INDEX IF NOT EXISTS "meta_lead_forms_page_id_idx" ON "meta_lead_forms"("page_id")', 'meta_lead_forms index');
-    await run(
+    const seeded = await run(
       `INSERT INTO "meta_lead_pages" ("page_id", "read_from")
        SELECT "meta_id", TIMESTAMPTZ '2026-11-27 18:00:00+00' FROM "meta_assets"
         WHERE "kind" = 'page' AND "enabled" AND "created_at" < TIMESTAMPTZ '2026-11-28 00:00:00+00'
@@ -523,7 +523,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
        ON CONFLICT ("page_id") DO NOTHING`,
       'meta_lead_pages first rows',
     );
-    this.logger.log('Meta lead reads tables ready');
+    this.logger.log(`Meta lead reads tables ready${seeded ? `; ${seeded} Page(s) will be read back from 27 Nov 2026` : ''}`);
   }
 
   /**

@@ -348,6 +348,48 @@ describe('the read itself', () => {
     expect(w.db.forms.filter((f) => f.pageId === '101' && f.readAt)).toHaveLength(2);
   });
 
+  it('forms that always time out do not use up the runs of the others', async () => {
+    const w = world({ 101: 30 });
+    const readAll = (w.svc as any).conn.readAll;
+    (w.svc as any).conn.readAll = async (...a: any[]) => { if (/^\/101000\d\/leads$/.test(a[1])) throw new Error('timeout'); return readAll(...a); }; // ten of the thirty
+    await w.run(6 * HOUR);
+    expect(w.db.forms.filter((f) => f.readAt)).toHaveLength(20);
+    w.db.forms.forEach((f) => { if (f.readAt) f.readAt = f.readThrough = new Date(Date.now() - 7 * HOUR); }); // all due again
+    await w.svc.poll(null);
+    expect(w.db.forms.filter((f) => f.readAt && f.readAt.getTime() > Date.now() - HOUR)).toHaveLength(20);
+  });
+
+  it('a list too slow with the counts is read without them', async () => {
+    const w = world({ 101: 3 });
+    const readAll = (w.svc as any).conn.readAll;
+    (w.svc as any).conn.readAll = async (...a: any[]) => { if (a[2].fields.includes('leads_count')) throw new Error('timeout'); return readAll(...a); };
+    expect(await w.svc.poll(null)).toMatchObject({ forms: 3, warnings: [] });
+  });
+
+  it('a form with more leads than one read takes is tried hourly, keeps its mark and is shown as not read', async () => {
+    const w = world({ 101: 2 });
+    await w.run(HOUR);
+    const mark = new Date(w.db.forms[0].readThrough);
+    const readAll = (w.svc as any).conn.readAll;
+    const asked: any[] = [];
+    (w.svc as any).conn.readAll = async (...a: any[]) => { const r = await readAll(...a); if (a[1] !== '/1010000/leads') return r; asked.push(a[3]); return { ...r, more: true }; };
+    w.db.forms[0].lastLeadAt = new Date(); // in use, so it would be due in every run
+    await w.run(5 * HOUR);
+    expect(asked).toEqual([200, 200, 200, 200, 200]);
+    expect(w.db.forms[0].readThrough).toEqual(mark);
+    expect((await w.svc.list({})).pages[0]).toMatchObject({ state: 'late', lateForms: 1, error: expect.stringContaining('more leads than one read takes') });
+  });
+
+  it('the schedule waits for the start-up tables, or the refused time would never be read back', async () => {
+    const w = world({ 101: 2 });
+    w.prisma.migrationsDone = false;
+    await w.svc.scheduled();
+    expect(w.db.pages).toHaveLength(0);
+    w.prisma.migrationsDone = true;
+    await w.svc.scheduled();
+    expect(w.db.pages).toHaveLength(1);
+  });
+
   it('the page’s list says which Page is behind, since when, and when the next try is', async () => {
     const w = world({ 101: 4, 102: 4 });
     await w.run(HOUR);

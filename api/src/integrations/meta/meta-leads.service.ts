@@ -11,7 +11,7 @@ import {
   decide, externalIdOfLead,
 } from './meta-leads.rules';
 import {
-  FIRST_READ_MS, FORMS_PER_RUN, formsToRead, isCallLimit, listIsDue, pageHealth, readSince, waitAfterRefusal,
+  FIRST_READ_MS, FORMS_PER_RUN, MAX_LEAD_PAGES, formsToRead, isCallLimit, listIsDue, pageHealth, readSince, waitAfterRefusal,
 } from './meta-lead-reads.rules';
 
 type Ctx = { pageId: string | null; formName: string | null };
@@ -105,6 +105,7 @@ export class MetaLeadsService {
   @CatchCron()
   async scheduled() {
     if (this.disabled) return;
+    if (!this.prisma.migrationsDone) return; // the first rows of meta_lead_pages say where reading starts
     if (!(await this.conn.systemToken())) return; // not connected: nothing to read, every 15 minutes
     if (!(await this.enabledPages()).length) return;
     const r = await this.poll(null);
@@ -207,9 +208,10 @@ export class MetaLeadsService {
   /** The Page's forms into `meta_lead_forms`. Returns Meta's error, or null when they were listed. */
   private async listForms(token: string, pageId: string, listedBefore: boolean, now: Date): Promise<ReadError | null> {
     const path = `/${pageId}/leadgen_forms`;
-    let r = await this.conn.readAll(token, path, { fields: LIST_FIELDS, limit: '100' });
-    // the age and the lead count only help to choose; without them the rotation still reads every form
-    if (!r.ok && !isCallLimit(r.error.code)) r = await this.conn.readAll(token, path, { fields: 'id,name,status', limit: '100' });
+    let r = await this.conn.readAll(token, path, { fields: LIST_FIELDS, limit: '100' }).catch(() => null);
+    // the age and the lead count only help to choose; refused or too slow with them, the list is read
+    // without, and the rotation still reads every form
+    if (!r || (!r.ok && !isCallLimit(r.error.code))) r = await this.conn.readAll(token, path, { fields: 'id,name,status', limit: '100' });
     if (!r.ok) return r.error;
 
     const known = new Map((await this.prisma.metaLeadForm.findMany({ where: { pageId } })).map((f) => [f.formId, f]));
@@ -253,7 +255,7 @@ export class MetaLeadsService {
     const leads = await this.conn.readAll(token, `/${formId}/leads`, {
       fields: LEAD_FIELDS.join(','), limit: '100',
       filtering: JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: Math.floor(since.getTime() / 1000) }]),
-    }).catch(async (e) => { await failed((e as Error).message); throw e; }); // marked, so the next run starts with another form
+    }, MAX_LEAD_PAGES).catch(async (e) => { await failed((e as Error).message); throw e; }); // marked, so the next run starts with another form
 
     const mark = form.readThrough ?? page.readFrom;
     let lastLeadAt = form.lastLeadAt;
@@ -277,11 +279,12 @@ export class MetaLeadsService {
       if (!isCallLimit(leads.error.code)) await failed(leads.error.message);
       return leads.error;
     }
-    totals.forms += 1;
-    if (leads.more) {
-      totals.warnings.push(`${form.name ?? formId}: more leads than one read takes (${leads.rows.length}); the rest are not here yet`);
-      through = mark;
+    if (leads.more) { // the mark stays, and the form counts as not read, so the Meta Leads page says so
+      const message = `more leads than one read takes (${leads.rows.length})`;
+      await failed(message);
+      return { code: null, message };
     }
+    totals.forms += 1;
     // only if the mark is still the one this read started from: an administrator may have moved it back
     await this.prisma.metaLeadForm.updateMany({
       where: { formId, readThrough: form.readThrough },

@@ -34,6 +34,8 @@ export const RETRY_FAILED_MS = HOUR;
 export const IN_USE_FOR_MS = 30 * DAY;
 /** Forms out of the rotation read per Page and run, so that a backlog is not one burst of calls. */
 export const FORMS_PER_RUN = 40;
+/** 100 leads each. A form with more than 20,000 waiting is reported as not read, not half read. */
+export const MAX_LEAD_PAGES = 200;
 /** Meta may hand a lead over some minutes after it was made; the unique lead id makes overlap free. */
 export const OVERLAP_MS = HOUR;
 /** A Page's first read goes back this far; nothing is ever read further back than MAX_BACK_MS. */
@@ -98,14 +100,15 @@ export const listIsDue = (p: Pick<PageState, 'listedAt'>, now: Date) => !within(
 /**
  * The forms to read now, the most overdue for its own interval first. A run that Meta cuts short
  * therefore continues where it stopped; before, the same first forms were read each time and the
- * last ones hardly ever. Forms in use are never held back by `limit`.
+ * last ones hardly ever. Forms in use are never held back by `limit`. One that failed by itself goes
+ * last, because a timeout ends the Page's run and must not do so before the others were read.
  */
 export function formsToRead<F extends FormState>(forms: F[], now: Date, { limit, byHand = false }: { limit: number | null; byHand?: boolean }): { pick: F[]; left: number } {
   const urgency = (f: F) => (!f.readAt || owes(f) ? Number.MAX_VALUE : (now.getTime() - f.readAt.getTime()) / readEvery(f, now));
   const due = forms
     .filter((f) => isDue(f, now, byHand))
     .map((f) => ({ f, used: inUse(f, now), u: urgency(f) }))
-    .sort((a, b) => b.u - a.u || Number(b.used) - Number(a.used) || (a.f.readAt?.getTime() ?? 0) - (b.f.readAt?.getTime() ?? 0));
+    .sort((a, b) => Number(!!a.f.failedAt) - Number(!!b.f.failedAt) || b.u - a.u || Number(b.used) - Number(a.used) || (a.f.readAt?.getTime() ?? 0) - (b.f.readAt?.getTime() ?? 0));
   let others = 0;
   const pick = due.filter((d) => {
     if (d.used || limit == null) return true;
