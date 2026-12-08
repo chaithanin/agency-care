@@ -492,7 +492,7 @@ export default function VisitDetailPage() {
 
       <Box sx={{ gridColumn: { xs: 1, lg: 2 }, gridRow: { lg: '1 / span 3' }, order: { xs: reported ? 2 : 3 }, mb: 2 }}>
         <Box sx={{ position: { lg: 'sticky' }, top: { lg: 80 } }}>
-          <RecordChat type="visit_plan" id={plan.id} to={plan.employee.name} showFollowUp={false} />
+          <RecordChat type="visit_plan" id={plan.id} to={plan.employee.id === user?.employee?.id ? null : plan.employee.name} showFollowUp={false} />
         </Box>
       </Box>
 
