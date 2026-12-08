@@ -29,7 +29,7 @@ const ASSETS = [
 type Call = { method: string; path: string; token: string; params: URLSearchParams; url: string };
 
 /** Meta, as far as this feature goes. `subs` holds each account's apps; a Page's saved list replaces the old one, or joins it with `adds`. */
-function world(over: { subs?: Record<string, any[]>; fail?: Record<string, { status?: number; body?: unknown; drop?: boolean }>; hooks?: any[]; deaf?: boolean; adds?: boolean } = {}) {
+function world(over: { subs?: Record<string, any[]>; fail?: Record<string, { status?: number; body?: unknown; drop?: boolean; hang?: boolean }>; hooks?: any[]; deaf?: boolean; adds?: boolean } = {}) {
   process.env.INTEGRATION_TOKEN_KEY = KEY;
   process.env.META_APP_SECRET = SECRET;
   delete process.env.APP_URL;
@@ -49,6 +49,7 @@ function world(over: { subs?: Record<string, any[]>; fail?: Record<string, { sta
     const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
     const f = over.fail?.[`${method} ${path}`];
     if (f?.drop) throw new Error('socket hang up');
+    if (f?.hang) return new Promise(() => undefined);
     if (f) return reply(f.body, f.status ?? 400);
     if (path === '/app') return reply({ id: APP, name: 'Claude API' });
     if (path === '/me/accounts') return reply({ data: [{ id: '101', access_token: 'PAGE-101' }, { id: '102', access_token: 'PAGE-102' }] });
@@ -128,6 +129,23 @@ describe('what Meta has now', () => {
     expect(refused.webhookError).toBe('1 later');
     const noApp = await world({ fail: { 'GET /app': { body: { error: { code: 190, message: 'expired' } } } } }).svc.status();
     expect(noApp).toMatchObject({ app: null, webhookError: '190 expired', accounts: [] });
+  });
+
+  it('an account Meta never answers about is given up after 12 seconds, not 30', async () => {
+    jest.useFakeTimers();
+    try {
+      const w = world({ fail: { 'GET /1016/subscribed_apps': { hang: true } } });
+      const s = w.svc.status();
+      await jest.advanceTimersByTimeAsync(11_000);
+      expect(await Promise.race([s, Promise.resolve('waiting')])).toBe('waiting');
+      await jest.advanceTimersByTimeAsync(1_100);
+      const by = Object.fromEntries((await s).accounts.map((a) => [a.id, a]));
+      expect(by.w2).toMatchObject({ state: 'unknown', error: 'No answer from Meta (nothing in 12 seconds)' });
+      expect(by.w1.state).toBe('not_linked');
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('an answer cut off on the way is "could not check", not "nothing there"', async () => {
@@ -218,6 +236,20 @@ describe('linking', () => {
     const w = world({ fail: { 'POST /9413/subscribed_apps': bad } });
     await expect(w.svc.start('u1', 'w1')).rejects.toThrow(/may have been made: check again/);
     expect(w.audit.log.mock.calls[0][4]).toMatchObject({ receiving: true, result: 'unknown' });
+  });
+
+  it('a WhatsApp account Meta gives no answer about can still be linked and unlinked; the answer says accepted, not linked (8 Dec 2026)', async () => {
+    const w = world({ fail: { 'GET /9413/subscribed_apps': { drop: true } } });
+    expect(await w.svc.start('u1', 'w1')).toMatchObject({ id: 'w1', state: 'unknown', accepted: 'linked' });
+    expect(w.subs[9413]).toHaveLength(1);
+    expect(await w.svc.stop('u1', 'w1')).toMatchObject({ state: 'unknown', accepted: 'not_linked' });
+    expect(w.subs[9413]).toHaveLength(0);
+    expect(w.writes().map((c) => [c.method, c.path])).toEqual([['POST', '/9413/subscribed_apps'], ['DELETE', '/9413/subscribed_apps']]);
+    expect(w.audit.log.mock.calls.map((c) => c[4].result)).toEqual(['accepted', 'accepted']);
+    // a refusal is still a refusal, and an account with no number enabled stays as it is
+    const no = world({ fail: { 'GET /9413/subscribed_apps': { drop: true }, 'POST /9413/subscribed_apps': { body: { error: { code: 200, message: 'no' } } }, 'GET /1016/subscribed_apps': { drop: true } } });
+    await expect(no.svc.start('u1', 'w1')).rejects.toThrow('Meta refused: 200 no');
+    await expect(no.svc.start('u1', 'w2')).rejects.toThrow(/Enable one of/);
   });
 
   it('a Page without the answers typed at Meta can be linked again to add them', async () => {

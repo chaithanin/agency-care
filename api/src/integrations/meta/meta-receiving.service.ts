@@ -12,12 +12,20 @@ type LinkKind = 'whatsapp_business' | 'page';
 interface Asset { id: string; kind: string; metaId: string; name: string; enabled: boolean; visible: boolean }
 export interface AccountState {
   id: string; state: 'linked' | 'not_linked' | 'unknown'; noEchoes: boolean; sendsTo: string | null; others: string[]; error: string | null;
+  /** right after a change Meta accepted, when Meta would not say what the account has now */
+  accepted?: 'linked' | 'not_linked';
 }
-interface Opened { asset: Asset; kind: LinkKind; appId: string; token: string; now: AccountLink }
+/** `now` is null for a WhatsApp account Meta gives no answer about. */
+interface Opened { asset: Asset; kind: LinkKind; appId: string; token: string; now: AccountLink | null }
 type Read<T> = { ok: true; value: T } | { ok: false; error: string };
 
 /** Accounts asked about at the same time. */
 const AT_ONCE = 5;
+/**
+ * Others answer within a second or two. The WhatsApp account of the test number gave no answer in 30
+ * seconds, every time (8 Dec 2026), and the whole page waited for it.
+ */
+const ANSWER_MS = 12_000;
 
 /**
  * Which WhatsApp accounts and Pages send their messages here (2026-12-08): what Meta says now, and
@@ -39,11 +47,17 @@ export class MetaReceivingService {
 
   /** A list edge, with a lost connection as an answer like any other: one account must not hide the rest. */
   private async list(token: string, path: string, params: Record<string, string> = {}): Promise<Read<Record<string, unknown>[]>> {
+    let timer: NodeJS.Timeout | undefined;
     try {
-      const r = await this.conn.readAll(token, path, params);
+      const r = await Promise.race([
+        this.conn.readAll(token, path, params),
+        new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`nothing in ${ANSWER_MS / 1000} seconds`)), ANSWER_MS); }),
+      ]);
       return r.ok ? { ok: true, value: r.rows } : { ok: false, error: r.error.message };
     } catch (e) {
       return { ok: false, error: `No answer from Meta (${(e as Error).message})` };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -146,9 +160,10 @@ export class MetaReceivingService {
     const token = this.tokenFor(asset, sys, kind === 'page' ? await this.pageTokens(sys) : { ok: true, value: new Map() });
     if (!token.ok) throw new ServiceUnavailableException(`Meta could not be asked: ${token.error}`);
     const now = await this.link(kind, asset.metaId, token.value, app.value.id);
-    // without the list a Page already sends, saving a new one could drop something from it
-    if (!now.ok) throw new ServiceUnavailableException(`Meta could not be asked: ${now.error}`);
-    return { asset, kind, appId: app.value.id, token: token.value, now: now.value };
+    // without the list a Page already sends, saving a new one could drop something from it. A WhatsApp
+    // account has no such list: linking adds this app and unlinking takes it off, whatever is there
+    if (!now.ok && kind === 'page') throw new ServiceUnavailableException(`Meta could not be asked: ${now.error}`);
+    return { asset, kind, appId: app.value.id, token: token.value, now: now.ok ? now.value : null };
   }
 
   /** Is anything of this account taken in here? Without that, its messages would be sent for nothing. */
@@ -169,14 +184,14 @@ export class MetaReceivingService {
     const channels: ReceiveChannel[] = o.kind === 'page' ? ['facebook', 'instagram'] : ['whatsapp'];
     const away = hooks.ok ? channels.map((c) => hooks.value[c]).find((h) => h.state === 'elsewhere') : undefined;
     if (away) throw new BadRequestException(`The app’s webhook points to ${away.host}, so the messages would go there. Change it in the Meta app first.`);
-    return this.change(userId, o, true, 'POST', o.token, o.kind === 'page' ? { subscribed_fields: fieldsWithMessages(o.now.fields).join(',') } : {});
+    return this.change(userId, o, true, 'POST', o.token, o.kind === 'page' ? { subscribed_fields: fieldsWithMessages(o.now!.fields).join(',') } : {});
   }
 
   async stop(userId: string, id: string): Promise<AccountState> {
     const o = await this.open(id);
     // its messages do not come here, so there is nothing to take away (and Lead Ads may come)
-    if (!o.now.linked) return this.stateOf(o.asset.id, { ok: true, value: o.now });
-    const keep = o.kind === 'page' ? fieldsWithoutMessages(o.now.fields) : [];
+    if (o.now && !o.now.linked) return this.stateOf(o.asset.id, { ok: true, value: o.now });
+    const keep = o.kind === 'page' ? fieldsWithoutMessages(o.now!.fields) : [];
     if (keep.length) return this.change(userId, o, false, 'POST', o.token, { subscribed_fields: keep.join(',') });
     // Meta wants the app itself, not the Page, to take the app off a Page
     return this.change(userId, o, false, 'DELETE', o.kind === 'page' ? this.appToken(o.appId) ?? o.token : o.token, {});
@@ -192,6 +207,10 @@ export class MetaReceivingService {
       throw new ServiceUnavailableException(`Meta’s answer did not arrive (${answer.lost}). The change may have been made: check again before trying once more.`);
     }
     const state = this.stateOf(o.asset.id, await this.link(o.kind, o.asset.metaId, o.token, o.appId));
+    if (state.state === 'unknown') {
+      note('accepted');
+      return { ...state, accepted: receiving ? 'linked' : 'not_linked' };
+    }
     note(state.state);
     return state;
   }
@@ -208,7 +227,7 @@ export class MetaReceivingService {
         method,
         headers: { Authorization: `Bearer ${token}`, ...(method === 'POST' ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
         ...(method === 'POST' ? { body: q } : {}),
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(60_000),
       });
       status = res.status;
       body = (await res.json().catch(() => null)) as Record<string, unknown> | null;

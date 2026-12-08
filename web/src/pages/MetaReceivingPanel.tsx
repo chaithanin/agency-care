@@ -14,7 +14,7 @@ import { formatDateTime } from '../utils/format';
  * now, and makes the link, so nobody handles the token by hand.
  */
 export interface ReceivingAsset { id: string; kind: string; metaId: string; name: string; parentId: string | null; enabled: boolean; visible: boolean }
-interface AccountState { id: string; state: 'linked' | 'not_linked' | 'unknown'; noEchoes: boolean; sendsTo: string | null; others: string[]; error: string | null }
+interface AccountState { id: string; state: 'linked' | 'not_linked' | 'unknown'; noEchoes: boolean; sendsTo: string | null; others: string[]; error: string | null; accepted?: 'linked' | 'not_linked' }
 interface Channel { channel: 'whatsapp' | 'facebook' | 'instagram'; state: 'ready' | 'incomplete' | 'elsewhere' | 'off' | 'unknown'; host: string | null; missing: string[]; lastMessageAt: string | null }
 interface Receiving { callbackUrl: string; paused: boolean; app: { id: string; name: string | null } | null; channels: Channel[]; webhookError: string | null; accounts: AccountState[] }
 
@@ -29,6 +29,7 @@ function WebhookChip({ c }: { c: Channel }) {
 
 function LinkChip({ s, loading }: { s: AccountState | undefined; loading: boolean }) {
   if (!s && loading) return <Chip size="small" variant="outlined" label="Checking…" />;
+  if (s?.accepted) return <Chip size="small" color="info" label={s.accepted === 'linked' ? 'Link accepted' : 'Unlink accepted'} />;
   if (s?.state === 'linked') return <Chip size="small" color="success" label="Linked" />;
   if (s?.state === 'not_linked') return <Chip size="small" variant="outlined" label="Not linked" />;
   return <Chip size="small" color="warning" variant="outlined" label="Could not check" />;
@@ -70,7 +71,11 @@ export default function MetaReceivingPanel({ assets, isAdmin }: { assets: Receiv
   // where the app's webhook sends this kind of account's messages, when that is not here
   const away = (kind: string) => data?.channels.find((c) => c.state === 'elsewhere' && (c.channel === 'whatsapp') === (kind !== 'page'));
 
-  const change = async (a: (typeof rows)[number], link: boolean, sendsTo: string | null = null) => {
+  // a WhatsApp account can be linked and unlinked without Meta's word on what it has now; a Page cannot
+  const blind = (a: { kind: string }, s: AccountState) => a.kind !== 'page' && s.state === 'unknown';
+
+  const change = async (a: (typeof rows)[number], link: boolean, s: AccountState) => {
+    const { sendsTo } = s;
     if (!link && !(await confirmAction({
       title: `Unlink ${a.name}?`,
       message: 'Meta stops sending this account’s messages to Agency Care. Chats already in the Unified Inbox stay. Other apps are not affected.',
@@ -81,6 +86,11 @@ export default function MetaReceivingPanel({ assets, isAdmin }: { assets: Receiv
       message: `Its messages now go to ${sendsTo}. They will come to Agency Care instead, and ${sendsTo} gets no more of them.`,
       confirmLabel: 'Link',
     }))) return;
+    if (link && s.state === 'unknown' && !(await confirmAction({
+      title: `Link ${a.name}?`,
+      message: 'Meta gives no answer about what this account is linked to now. Linking brings its messages to Agency Care, in place of any other address set for this app. Other linked apps keep getting them.',
+      confirmLabel: 'Link',
+    }))) return;
     const before = newest.current;
     setBusyId(a.id);
     try {
@@ -89,6 +99,7 @@ export default function MetaReceivingPanel({ assets, isAdmin }: { assets: Receiv
       setData((d) => d && { ...d, accounts: [...d.accounts.filter((x) => x.id !== a.id), r.data] });
       // the answer is what Meta shows after the change, not what was asked for
       if (r.data.state === (link ? 'linked' : 'not_linked')) toast.success(link ? `${a.name} is linked` : `${a.name} is unlinked`);
+      else if (r.data.accepted) toast.success(link ? `Meta accepted the link. Send ${a.name} a message to check it.` : 'Meta accepted it');
       else toast.error('Meta accepted the change but does not show it yet. Check again in a minute.');
     } catch (e) { toast.error(errMsg(e)); } finally {
       setBusyId(null);
@@ -162,7 +173,8 @@ export default function MetaReceivingPanel({ assets, isAdmin }: { assets: Receiv
                       </TableCell>
                       <TableCell>
                         <LinkChip s={s} loading={loading} />
-                        {s?.error && <Typography variant="caption" color="text.secondary" display="block">{s.error}</Typography>}
+                        {s?.accepted === 'linked' && <Typography variant="caption" color="text.secondary" display="block">Send it a message to check: it should reach the Unified Inbox</Typography>}
+                        {s?.error && !s.accepted && <Typography variant="caption" color="text.secondary" display="block">{s.error}</Typography>}
                         {s?.sendsTo && <Typography variant="caption" color="text.secondary" display="block">Its messages go to {s.sendsTo}</Typography>}
                         {s?.noEchoes && <Typography variant="caption" color="text.secondary" display="block">Answers typed in Meta’s own inbox do not come. Link again to add them.</Typography>}
                         {!!s?.others.length && <Typography variant="caption" color="text.secondary" display="block">Other apps linked: {s.others.join(', ')}</Typography>}
@@ -170,12 +182,12 @@ export default function MetaReceivingPanel({ assets, isAdmin }: { assets: Receiv
                       </TableCell>
                       {isAdmin && (
                         <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                          {s?.state === 'linked' && <Button size="small" color="error" disabled={loading || !!busyId} onClick={() => change(a, false)}>Unlink</Button>}
-                          {(s?.state === 'not_linked' || s?.noEchoes) && a.on && !away(a.kind) && (
-                            <Button size="small" variant="contained" disabled={loading || !!busyId} onClick={() => change(a, true, s.sendsTo)}>{busyId === a.id ? 'Working…' : s.noEchoes ? 'Link again' : 'Link'}</Button>
+                          {s && (s.state === 'linked' || (blind(a, s) && s.accepted !== 'not_linked')) && <Button size="small" color="error" disabled={loading || !!busyId} onClick={() => change(a, false, s)}>Unlink</Button>}
+                          {s && (s.state === 'not_linked' || s.noEchoes || (blind(a, s) && s.accepted !== 'linked')) && a.on && !away(a.kind) && (
+                            <Button size="small" variant="contained" disabled={loading || !!busyId} onClick={() => change(a, true, s)}>{busyId === a.id ? 'Working…' : s.noEchoes ? 'Link again' : 'Link'}</Button>
                           )}
-                          {s?.state === 'not_linked' && a.on && away(a.kind) && <Typography variant="caption" color="text.secondary">Change the webhook first</Typography>}
-                          {s?.state === 'not_linked' && !a.on && <Typography variant="caption" color="text.secondary">Enable it below first</Typography>}
+                          {s && (s.state === 'not_linked' || blind(a, s)) && a.on && away(a.kind) && <Typography variant="caption" color="text.secondary">Change the webhook first</Typography>}
+                          {s && (s.state === 'not_linked' || blind(a, s)) && !a.on && <Typography variant="caption" color="text.secondary">Enable it below first</Typography>}
                         </TableCell>
                       )}
                     </TableRow>

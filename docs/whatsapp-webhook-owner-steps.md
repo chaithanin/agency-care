@@ -70,6 +70,10 @@ A number of that account must be enabled first (Settings → Meta → WhatsApp n
 +1 555-849-2514 is. "Other apps linked" names any other chat system that also gets the account's messages: look at it
 before enabling a number customers write to, so the same customer is not answered twice.
 
+Meta gives no status for the test number's account (8 December 2026: every try timed out), so its row says **Could not
+check**. Link works all the same. The row then says **Link accepted**; a message to the number that reaches the Unified
+Inbox is the proof.
+
 ## 7. Facebook and Instagram messages
 
 Same callback URL and verify word as step 4:

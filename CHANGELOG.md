@@ -5,6 +5,13 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Link a WhatsApp account Meta gives no status for
+
+- **Settings → Meta → Receive messages**: a WhatsApp account that shows **Could not check** can be linked and
+  unlinked. When Meta accepts the change but still gives no status, the row says **Link accepted**: send the
+  account a message to check. A Page still needs its status first, so that its Lead Ads are kept.
+- One account without an answer holds the section up for 12 seconds, not 30.
+
 ## Unreleased — City, country and first web page from Zoho
 
 - **A customer from Zoho** shows the **City**, **Country** and **First web page** Zoho has, in Customer
