@@ -3174,9 +3174,10 @@ model Booking {
 /// nobody else can see.
 model TaskComment {
   id        String   @id @default(cuid())
-  // The task it was written on. Null when it was written on another record: then the pair below says
-  // which (owner, 2026-12-08: a chat on every activity). One table, so the chat of an activity and of
-  // the task made from it can be read as one conversation. See record-chat/record-chat.rules.ts.
+  // The task it was written on. Null when it was written on an activity or an office visit (owner,
+  // 2026-12-08: a chat on every activity). The pair below is the conversation it is part of - the first
+  // activity or visit of the chain - so an activity and the tasks made from it read as one. Both null:
+  // a task that belongs to nothing else, or is private. See record-chat/record-chat.rules.ts.
   taskId    String?  @map("task_id")
   recordType String? @map("record_type") // visit_plan | office_visit
   recordId   String? @map("record_id")

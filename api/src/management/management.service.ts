@@ -25,6 +25,8 @@ import { NOT_PRIVATE, maySeeTask, maySetVisibility, cannotBePrivate, privateOwne
 import { describeTaskEvent, followUpCount, waitingForReply } from './task-conversation.rules';
 import { TASK_CATEGORIES } from './task-categories';
 import { describeRepeat, normaliseTime, repeatDates, type RepeatRule } from '../task/task-repeat.rules';
+import { conversationOfTask, type TaskForChat } from '../record-chat/conversation';
+import { keptAs, linesOf, type Conversation } from '../record-chat/record-chat.rules';
 import { FOLLOW_UP_SOURCE } from '../seller-follow-up/seller-follow-up.rules';
 import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
 
@@ -564,6 +566,11 @@ export class ManagementService {
    *   - ผู้สร้างงาน → ดูได้ (view เท่านั้น)
    *   - อื่น ๆ → Forbidden
    */
+  /** The conversation a task belongs to: its activity's, when it was made from one (record-chat/). */
+  private conversation(t: TaskForChat): Promise<Conversation> {
+    return soft(() => conversationOfTask(this.prisma, t), { type: 'task', id: t.id });
+  }
+
   /**
    * The conversation on a task.
    *
@@ -575,7 +582,7 @@ export class ManagementService {
     if (!t) throw new NotFoundException('Task not found');
     await this.assertTaskAccess(user, t, 'view');
     const rows = await this.prisma.taskComment.findMany({
-      where: { taskId }, orderBy: { createdAt: 'asc' }, take: 500,
+      where: linesOf(await this.conversation(t), taskId), orderBy: { createdAt: 'asc' }, take: 500,
     });
     const ids = new Set<string>();
     for (const r of rows) { ids.add(r.authorId); for (const m of r.mentionIds ?? []) ids.add(m); }
@@ -618,8 +625,9 @@ export class ManagementService {
     if (!t) throw new NotFoundException('Task not found');
     await this.assertTaskAccess(user, t, 'view');
 
+    const talk = await this.conversation(t);
     const created = await this.prisma.taskComment.create({
-      data: { taskId, authorId: user.id, body: text, reminder: !!opts.reminder, mentionIds },
+      data: { ...keptAs(talk, { type: 'task', id: taskId }), authorId: user.id, body: text, reminder: !!opts.reminder, mentionIds },
     });
     // That a comment was written, not what it says - the thread is where the words live.
     this.audited(user, 'update', t, { note: opts.reminder ? 'sent a reminder' : 'commented' });
@@ -677,18 +685,21 @@ export class ManagementService {
    * The conversation in numbers, for the task's header: how many times it was chased, how many
    * messages, and who still owes an answer (task-conversation.rules.ts).
    */
-  private async talkAbout(t: { id: string; status: string; createdById?: string | null }, onTaskUsers: string[]) {
+  private async talkAbout(t: TaskForChat & { status: string; createdById?: string | null }, onTaskUsers: string[]) {
+    // the whole conversation: an answer given on the activity's page answers here too
+    const where = linesOf(await this.conversation(t), t.id);
     const lines = await soft(() => this.prisma.taskComment
-      .findMany({ where: { taskId: t.id }, select: { authorId: true, createdAt: true, reminder: true, mentionIds: true }, take: 500 }),
-    [] as Array<{ authorId: string; createdAt: Date; reminder: boolean; mentionIds: string[] }>);
+      .findMany({ where, select: { taskId: true, authorId: true, createdAt: true, reminder: true, mentionIds: true }, orderBy: { createdAt: 'desc' }, take: 500 }),
+    [] as Array<{ taskId: string | null; authorId: string; createdAt: Date; reminder: boolean; mentionIds: string[] }>);
+    const reminders = lines.filter((l) => l.reminder && l.taskId === t.id); // another task's are not this one's
     const owed = waitingForReply(lines, onTaskUsers, t.createdById ?? null, t.status === 'done' || t.status === 'cancelled');
     const names = owed.length
       ? await soft(() => this.prisma.user.findMany({ where: { id: { in: owed.map((o) => o.userId) } }, select: { id: true, name: true } }), [] as Array<{ id: string; name: string }>)
       : [];
     return {
-      followUps: followUpCount(lines),
+      followUps: followUpCount(reminders),
       commentCount: lines.length,
-      lastReminderAt: lines.filter((l) => l.reminder).reduce<Date | null>((a, l) => (!a || l.createdAt > a ? l.createdAt : a), null),
+      lastReminderAt: reminders.reduce<Date | null>((a, l) => (!a || l.createdAt > a ? l.createdAt : a), null),
       waitingFor: owed.map((o) => ({ ...o, name: names.find((n) => n.id === o.userId)?.name ?? null })),
     };
   }

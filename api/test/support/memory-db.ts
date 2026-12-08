@@ -81,7 +81,10 @@ export function memoryDb(tables: Record<string, Row[]>, opts: { relations?: Reco
       return row;
     };
     const find = (a: Row = {}) => {
-      const hit = sorted(rows().map((r) => full(name, r)).filter((r) => matches(r, a.where)), a.orderBy);
+      const seen = new Set<string>();
+      const once = (r: Row) => { const k = a.distinct.map((c: string) => r[c]).join('|'); return seen.has(k) ? false : !!seen.add(k); };
+      const all = sorted(rows().map((r) => full(name, r)).filter((r) => matches(r, a.where)), a.orderBy);
+      const hit = a.distinct ? all.filter(once) : all;
       return hit.slice(a.skip ?? 0, a.take ? (a.skip ?? 0) + a.take : undefined);
     };
     const change = (where: Row, data: Row) => {

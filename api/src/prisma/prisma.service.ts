@@ -5927,7 +5927,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     /**
      * A chat on every activity (owner, 2026-12-08: "a communication channel chat on the activities, and it
      * will show to the staff on his task also"). The task conversation table also takes comments written
-     * on an activity or an office visit: those have no task id and carry the record instead. No row changes.
+     * on an activity or an office visit: those have no task id and name the record instead. No row changes.
      * To undo: DELETE FROM "task_comments" WHERE "task_id" IS NULL; then DROP COLUMN "record_type", "record_id".
      */
     await this.$executeRawUnsafe(`ALTER TABLE "task_comments" ALTER COLUMN "task_id" DROP NOT NULL`)
