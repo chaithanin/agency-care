@@ -1,9 +1,10 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Logger, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Logger, Param, Post, Query, Req, Res, UseInterceptors } from '@nestjs/common';
+import { NoFilesInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { CurrentUser, Public, Roles } from '../../auth/guards';
 import { describeError } from '../../common/swallow';
-import { parseWebhook, secretFrom, secretMatches } from './zoho-webhook.rules';
+import { parseWebhook, readWebhookBody, secretFrom, secretMatches } from './zoho-webhook.rules';
 import type { RequestUser } from '../../common/current-user.decorator';
 import { can } from '../../common/role-access';
 import { ZohoService } from './zoho.service';
@@ -70,18 +71,25 @@ export class ZohoController {
    * `X-Webhook-Secret` header or a `secret` body parameter. Unset: closed (503). The body names the
    * record (`id`, optional `module`) and nothing else is used: the record is read from Zoho again.
    * Every outcome but a failure answers 200, so Zoho's webhook log shows only what really broke.
+   *
+   * The body may be form-data, form-encoded or JSON, whatever Zoho labels it (see readWebhookBody).
    */
+  @UseInterceptors(NoFilesInterceptor({ limits: { fields: 20, parts: 20, fieldSize: 4096 } }))
   @Public()
   @Throttle({ default: { ttl: 60_000, limit: 120 } })
   @Post('webhook')
   async webhook(@Req() req: Request, @Res() res: Response) {
     const secret = process.env.ZOHO_WEBHOOK_SECRET?.trim();
     if (!secret) return res.status(503).json({ ok: false, message: 'ZOHO_WEBHOOK_SECRET is not configured' });
-    if (!secretMatches(secretFrom(req.headers as Record<string, unknown>, req.body), secret)) {
-      this.logger.warn(`Zoho webhook: wrong or missing secret from ${req.ip}`);
+    const body = readWebhookBody(req.body);
+    const given = secretFrom(req.headers as Record<string, unknown>, body);
+    if (!secretMatches(given, secret)) {
+      // which of the two, and how the body was labelled: what setting up the Zoho side needs to know
+      const type = String(req.headers['content-type'] ?? 'no content type').split(';')[0].replace(/[^\w/+.\- ]/g, '').slice(0, 60);
+      this.logger.warn(`Zoho webhook: ${given ? 'wrong' : 'missing'} secret from ${req.ip} (${type})`);
       return res.status(401).json({ ok: false, message: 'Invalid secret' });
     }
-    const target = parseWebhook(req.body);
+    const target = parseWebhook(body);
     if ('error' in target) return res.status(400).json({ ok: false, message: target.error });
     try {
       const outcome = await this.sync.fromWebhook(target);

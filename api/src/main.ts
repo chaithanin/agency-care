@@ -7,6 +7,7 @@ import { join } from 'path';
 import { AppModule } from './app.module';
 import { securityHeaders } from './common/security-headers';
 import { CSP_REPORT_PATH } from './common/csp-report';
+import { ZOHO_WEBHOOK_PATH, zohoWebhookText } from './integrations/zoho/zoho-webhook.rules';
 import { InvalidDateFilter } from './common/invalid-date.filter';
 
 async function bootstrap() {
@@ -30,6 +31,8 @@ async function bootstrap() {
   // CSP violation reports arrive as application/csp-report (or reports+json), which the JSON parser
   // below ignores. Parsed here, for that one path only, with a small cap - it is a public endpoint.
   app.use(CSP_REPORT_PATH, json({ type: ['application/csp-report', 'application/reports+json', 'application/json'], limit: '64kb' }));
+  // Zoho labels its webhook's body as something it is not; on that one path it is read as text first.
+  app.use(ZOHO_WEBHOOK_PATH, zohoWebhookText());
   app.use(json({ limit: '10mb', verify: (req: any, _res, buf) => { req.rawBody = buf; } }));
   app.use(urlencoded({ extended: true, limit: '10mb' }));
 

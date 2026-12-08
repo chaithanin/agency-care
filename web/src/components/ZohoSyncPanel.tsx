@@ -225,15 +225,19 @@ function WebhookSetup({ w }: { w: NonNullable<SyncState['webhook']> }) {
               Zoho CRM → Setup → Automation → Actions → <b>Webhooks</b> → Configure Webhook: method <b>POST</b>, the address above, module <b>Leads</b>.
             </Typography>
             <Typography component="li" variant="caption">
-              Parameters: a module parameter named <b>id</b> = Leads → <b>Lead Id</b>, and a custom parameter named <b>secret</b> = the
-              webhook secret (ask the server administrator; it is never shown in Agency Care).
+              Body → <b>Form-Data</b>: a module parameter named <b>id</b> = Leads → <b>Lead Id</b>, and a custom parameter
+              named <b>secret</b> = the webhook secret (ask the server administrator; it is never shown in Agency Care). Leave Header empty.
             </Typography>
             <Typography component="li" variant="caption">
-              Setup → Automation → <b>Workflow Rules</b> → new rule on Leads, "On a record action" → <b>Create or Edit</b>, instant action:
-              the webhook above.
+              Setup → Automation → <b>Workflow Rules</b> → Create Rule on Leads, Record action → <b>Create or Edit</b>, tick
+              <b>Repeat this workflow whenever a lead is edited</b>, All Leads, Instant Actions → Webhook: the one above.
             </Typography>
             <Typography component="li" variant="caption">
-              Contacts too (optional): the same webhook and rule on Contacts, with one more custom parameter <b>module</b> = <b>Contacts</b>.
+              Contacts too (optional): a second webhook and rule on Contacts, with <b>id</b> = Contacts → <b>Contact Id</b> and one more
+              custom parameter <b>module</b> = <b>Contacts</b>.
+            </Typography>
+            <Typography component="li" variant="caption">
+              Leads added to Zoho by import or by another program may not fire the rule; the 30-minute sync brings those.
             </Typography>
           </Box>
           <Typography variant="caption" color="text.secondary">
