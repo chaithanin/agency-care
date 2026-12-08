@@ -1,9 +1,11 @@
 import 'reflect-metadata';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import {
   REPORT_ONLY_KEYS, REPORT_ONLY_TYPES, actionForType, planTypeLabel, planTypeWhere, reportVisitType,
 } from '../../src/common/report-types';
 import { activityKindOf, activityLabel } from '../../src/common/activity-label';
-import { NOT_PHYSICAL_TEMPLATES, isCallTextDone, isCompletedActivity, isPhysicalVisitDone } from '../../src/common/reporting-metrics';
+import { NOT_PHYSICAL_TEMPLATES, isCallTextDone, isCompletedActivity, isPhysicalVisitDone, notReportOnlyWhere } from '../../src/common/reporting-metrics';
 import {
   VisitWorkflowService, WORKFLOW_TEMPLATES, communicationFor, hasShortReport, isReportGatedTemplate, requiresOutcome, shouldFinalise, stepStates,
 } from '../../src/visit/visit-workflow.service';
@@ -95,6 +97,27 @@ describe('a report-only type is counted as what it is', () => {
   });
 });
 
+describe('what counted every plan before these types still counts the same plans', () => {
+  it('leaves the report-only types out and keeps the plans with no template', () => {
+    expect(notReportOnlyWhere()).toEqual({ OR: [{ workflowTemplate: { notIn: REPORT_ONLY_KEYS } }, { workflowTemplate: null }] });
+  });
+
+  const src = (p: string) => readFileSync(join(__dirname, '../../src', p), 'utf8');
+  it.each([
+    ['notification/notification.service.ts', 6], ['agency/agency.service.ts', 3], ['agency/agency-score.service.ts', 2],
+    ['agency-scores/agency-scores.controller.ts', 2], ['home/home.service.ts', 2],
+  ])('%s asks for that in each of its %i counts', (file, n) => {
+    expect(src(file).match(/notReportOnlyWhere\(\)/g)).toHaveLength(n);
+  });
+});
+
+describe('a visit page reads its workflow once', () => {
+  it('the panel does not depend on the function the page hands it', () => {
+    const panel = readFileSync(join(__dirname, '../../../web/src/components/VisitWorkflowPanel.tsx'), 'utf8');
+    expect(panel).not.toMatch(/\[[^\]]*onChanged[^\]]*\]\)/);
+  });
+});
+
 describe('Plan, Report, Next Action', () => {
   const plan = (over: Row = {}): Row => ({ status: 'pending', workflowTemplate: 'old_customer', actionType: 'other', purpose: [], ...over });
   const report = { summary: 'Came about the transfer', conversation: 'Sends the papers on Friday' };
@@ -136,11 +159,16 @@ describe('choosing Call or Text', () => {
 
 describe('changing the type of a report', () => {
   const MGR = { id: 'u1', role: 'manager', activeRole: 'manager' } as never;
-  function make(plan: Row) {
+  function make(plan: Row, opts: { report?: Row | null; history?: Row[]; open?: boolean } = {}) {
     const audit = { log: jest.fn() };
     const prisma = {
       visitPlan: { findUnique: jest.fn().mockResolvedValue(plan), update: jest.fn().mockResolvedValue(plan) },
-      visitReport: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      visitReport: {
+        findUnique: jest.fn().mockResolvedValue(opts.report === undefined ? { visitType: 'visit_agency' } : opts.report),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      visitCheckin: { findFirst: jest.fn().mockResolvedValue(opts.open ? { id: 'c1' } : null) },
+      auditLog: { findMany: jest.fn().mockResolvedValue((opts.history ?? []).map((metadata) => ({ metadata }))) },
     };
     const svc = new VisitWorkflowService(prisma as never, audit as never, { emitChange: jest.fn() } as never, {} as never, {} as never);
     (svc as unknown as Row).settleAndProgress = jest.fn().mockResolvedValue({ ok: true });
@@ -155,13 +183,45 @@ describe('changing the type of a report', () => {
     expect(data()).toMatchObject({ workflowTemplate: 'new_customer_by_agency', actionType: 'bring_customer' });
     expect(data()).not.toHaveProperty('communicationType'); // the call that was recorded stays on the plan
     expect(prisma.visitReport.updateMany).toHaveBeenCalledWith({ where: { visitPlanId: 'vp' }, data: { visitType: 'agency_brings_client' } });
-    expect(audit.log.mock.calls[0][4]).toMatchObject({ previousTemplate: 'call_appointment', previousActionType: 'call' });
+    expect(audit.log.mock.calls[0][4]).toMatchObject({
+      previousTemplate: 'call_appointment', previousActionType: 'call', previousVisitType: 'visit_agency',
+    });
   });
 
-  it('corrected back, its report stops saying the agency brought somebody', async () => {
-    const { svc, prisma } = make({ ...called, workflowTemplate: 'new_customer_by_agency', actionType: 'bring_customer' });
+  const brought = { ...called, workflowTemplate: 'new_customer_by_agency', actionType: 'bring_customer' };
+  const flagged = { report: { visitType: 'agency_brings_client' } };
+  it('corrected back, its report says again what it said before', async () => {
+    const { svc, prisma } = make(brought, {
+      ...flagged, history: [{ note: 'report saved' }, { workflowTemplate: 'new_customer_by_agency', previousVisitType: 'visit_agency' }],
+    });
+    await svc.setTemplate(MGR, 'vp', 'call_appointment', 'call');
+    expect(prisma.visitReport.updateMany).toHaveBeenCalledWith({ where: { visitPlanId: 'vp' }, data: { visitType: 'visit_agency' } });
+  });
+
+  it('with nothing kept from before, it stops saying the agency brought somebody', async () => {
+    const { svc, prisma } = make(brought, flagged);
     await svc.setTemplate(MGR, 'vp', 'call_appointment', 'call');
     expect(prisma.visitReport.updateMany).toHaveBeenCalledWith({ where: { visitPlanId: 'vp' }, data: { visitType: null } });
+  });
+
+  it('a report that said "agency brings client" and is really an Orientation stops counting as one', async () => {
+    const { svc, prisma } = make(called, flagged);
+    await svc.setTemplate(MGR, 'vp', 'orientation');
+    expect(prisma.visitReport.updateMany).toHaveBeenCalledWith({ where: { visitPlanId: 'vp' }, data: { visitType: null } });
+  });
+
+  it('Call and We Visit leave that answer alone: it is the salesperson’s own', async () => {
+    const { svc, prisma } = make(called, flagged);
+    await svc.setTemplate(MGR, 'vp', 'routine_visit');
+    expect(prisma.visitReport.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('a visit still checked in is checked out first: the new type has no button for it', async () => {
+    const { svc, prisma } = make({ ...called, workflowTemplate: 'routine_visit' }, { open: true });
+    await expect(svc.setTemplate(MGR, 'vp', 'orientation')).rejects.toThrow(/Check out first/);
+    expect(prisma.visitPlan.update).not.toHaveBeenCalled();
+    await svc.setTemplate(MGR, 'vp', 'call_appointment', 'call');
+    expect(prisma.visitPlan.update).toHaveBeenCalledTimes(1);
   });
 
   it('every other change leaves the report alone', async () => {
@@ -193,13 +253,13 @@ describe('changing the type of a report', () => {
 });
 
 describe('saving the report of a report-only type', () => {
-  function make(template: string) {
+  function make(template: string, report: Row | null = null) {
     const upsert = jest.fn().mockResolvedValue({ id: 'r1' });
     const svc = Object.create(VisitService.prototype) as VisitService;
     Object.assign(svc, {
       prisma: { visitReport: { upsert }, visitPlan: { findUnique: jest.fn().mockResolvedValue(null) } },
       logger: { warn: jest.fn() },
-      getPlan: jest.fn().mockResolvedValue({ id: 'vp', employeeId: 'e1', workflowTemplate: template }),
+      getPlan: jest.fn().mockResolvedValue({ id: 'vp', employeeId: 'e1', workflowTemplate: template, report }),
       auditPlan: jest.fn(),
     });
     return { svc, upsert };
@@ -220,6 +280,12 @@ describe('saving the report of a report-only type', () => {
     const { svc, upsert } = make('new_customer_by_agency');
     await svc.submitReport(MGR, 'vp', { purposes: [], summary: 'a', conversation: 'b' } as never);
     expect(upsert.mock.calls[0][0].create.visitType).toBe('agency_brings_client');
+  });
+
+  it('saving an Old Customer report clears the flag an earlier type left on it', async () => {
+    const { svc, upsert } = make('old_customer', { visitType: 'agency_brings_client' });
+    await svc.submitReport(MGR, 'vp', { purposes: [], summary: 'a', conversation: 'b' } as never);
+    expect(upsert.mock.calls[0][0].update.visitType).toBeNull();
   });
 });
 

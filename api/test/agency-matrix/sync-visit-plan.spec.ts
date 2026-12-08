@@ -321,3 +321,30 @@ describe('AgencyMatrixService.syncVisitPlan — dedup fix', () => {
     expect(where.workflowTemplate).toBeUndefined(); // call_followup path unchanged
   });
 });
+
+describe('a report-only plan is finished by its report, never by the Matrix (2026-12-08)', () => {
+  const REPORT_ONLY = { OR: [{ workflowTemplate: { notIn: ['new_customer_by_agency', 'old_customer', 'agency_visits_us', 'orientation', 'new_agency'] } }, { workflowTemplate: null }] };
+
+  it('a U mark on a day with an Agency Visit report joins that report and does not touch its status', async () => {
+    const prisma = prismaWith(null);
+    prisma.visitPlan.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'vp-report' });
+    expect(await syncVisitPlan(make(prisma), AGENCY, EMP, DATE, 'visit_us', 'planned', {})).toBe('vp-report');
+    expect(prisma.visitPlan.findFirst.mock.calls[0][0].where.AND).toEqual([REPORT_ONLY]);
+    expect(prisma.visitPlan.findFirst.mock.calls[1][0].where.workflowTemplate).toEqual({ in: ['agency_visits_us'] });
+    expect(prisma.visitPlan.update).not.toHaveBeenCalled();
+    expect(prisma.visitPlan.create).not.toHaveBeenCalled();
+  });
+
+  it('clearing a cell and closing the plan of the day leave it alone', async () => {
+    const prisma = {
+      agencyActivityMark: { deleteMany: jest.fn(), updateMany: jest.fn() },
+      visitPlan: { updateMany: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
+    } as any;
+    const svc = make(prisma) as any;
+    await svc.clearMatrixCell(AGENCY, EMP, DATE, 'visit');
+    await svc.clearMatrixCell(AGENCY, EMP, DATE, 'visit_us');
+    await svc.closePlanForDay(AGENCY, EMP, DATE, 'call');
+    const wheres = [...prisma.visitPlan.updateMany.mock.calls, ...prisma.visitPlan.findFirst.mock.calls].map((c: any) => c[0].where.AND);
+    expect(wheres).toEqual([[REPORT_ONLY], [REPORT_ONLY], [REPORT_ONLY]]);
+  });
+});

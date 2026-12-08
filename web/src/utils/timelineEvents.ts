@@ -29,10 +29,10 @@ export function eventLabel(e: TimelineEvent): { title: string; detail: string; c
       return { title: 'Seller assigned', detail: e.actor && e.actor !== 'System' ? e.actor : 'Responsibility updated', color: '#7b1fa2' };
     case 'visit': {
       const bits = [VISIT_STATUS_EN[m.status] ?? m.status];
-      if (m.visitType === 'agency_brings_client') bits.push('Agency brought client'); else bits.push('Site visit');
+      bits.push(m.reportType ?? (m.visitType === 'agency_brings_client' ? 'Agency brought client' : 'Site visit'));
       if (m.newLeads) bits.push(`${m.newLeads} lead(s)`);
       if (m.duration) bits.push(`${m.duration} min on site`);
-      return { title: `Visit — ${VISIT_STATUS_EN[m.status] ?? m.status}`, detail: [m.summary, bits.filter(Boolean).join(' · ')].filter(Boolean).join(' — '), color: '#1565c0' };
+      return { title: `${m.reportType ?? 'Visit'} — ${VISIT_STATUS_EN[m.status] ?? m.status}`, detail: [m.summary, bits.filter(Boolean).join(' · ')].filter(Boolean).join(' — '), color: '#1565c0' };
     }
     case 'appointment':
       return { title: `Appointment [${m.status ?? ''}]`, detail: [m.apptType, m.purpose, m.customerName].filter(Boolean).join(' · '), color: '#3949ab' };

@@ -12,6 +12,7 @@ import { CatchCron } from '../common/catch-cron';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 import { reminders, remindable, unassigned } from './onboarding-reminder.rules';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
+import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { bangkokToday, businessDayStart } from '../common/day-range';
 import { overdueTaskWhere } from '../task/task-overdue.rules';
 
@@ -344,15 +345,15 @@ export class NotificationService {
 
     const [plannedToday, doneToday, activeNow, monthDone, noCheckin, items, doneByEmp, plannedByEmp, emps, admins] =
       await Promise.all([
-        this.prisma.visitPlan.count({ where: { planDate: { gte: day, lt: nextDay } } }),
-        this.prisma.visitPlan.count({ where: { planDate: { gte: day, lt: nextDay }, status: 'done' } }),
+        this.prisma.visitPlan.count({ where: { planDate: { gte: day, lt: nextDay }, ...notReportOnlyWhere() } }),
+        this.prisma.visitPlan.count({ where: { planDate: { gte: day, lt: nextDay }, status: 'done', ...notReportOnlyWhere() } }),
         // `checkinAt` is a timestamp: on site now = checked in since today began in Bangkok.
         this.prisma.visitCheckin.count({ where: { checkinAt: { gte: businessDayStart(day) }, checkOutAt: null } }),
-        this.prisma.visitPlan.count({ where: { status: 'done', planDate: { gte: mGte, lt: mLt } } }),
-        this.prisma.visitPlan.count({ where: { planDate: { gte: day, lt: nextDay }, status: 'pending', checkin: null } }),
+        this.prisma.visitPlan.count({ where: { status: 'done', planDate: { gte: mGte, lt: mLt }, ...notReportOnlyWhere() } }),
+        this.prisma.visitPlan.count({ where: { planDate: { gte: day, lt: nextDay }, status: 'pending', checkin: null, ...notReportOnlyWhere() } }),
         this.prisma.posmItem.findMany({ where: { isActive: true } }),
-        this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte: day, lt: nextDay }, status: 'done' }, _count: { _all: true } }),
-        this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte: day, lt: nextDay } }, _count: { _all: true } }),
+        this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte: day, lt: nextDay }, status: 'done', ...notReportOnlyWhere() }, _count: { _all: true } }),
+        this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte: day, lt: nextDay }, ...notReportOnlyWhere() }, _count: { _all: true } }),
         this.prisma.employee.findMany({ where: { position: { in: [...FIELD_VISIT_POSITIONS] as never }, isActive: true }, select: { id: true, name: true } }),
         this.prisma.user.findMany({ where: { role: { in: ['admin', 'closer'] }, isActive: true }, select: { id: true, email: true, employee: { select: { lineUserId: true } } } }),
       ]);

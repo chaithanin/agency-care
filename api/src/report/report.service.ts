@@ -580,7 +580,7 @@ export class ReportService {
         createdAt: p.createdAt.toISOString(),
         activityDate: p.planDate.toISOString(),
         employeeName: p.employee?.name ?? '',
-        keyActivity: p.actionType ?? 'visit',
+        keyActivity: reportOnlyType(p.workflowTemplate)?.label ?? p.actionType ?? 'visit',
         subject: p.requestDetails ?? '',
         customer: p.agency?.name ?? '',
         contactName: ck?.contactName || p.agency?.managerName || '',

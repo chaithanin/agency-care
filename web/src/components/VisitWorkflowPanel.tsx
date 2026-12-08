@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, Chip, LinearProgress, Checkbox, FormControlLabel,
   Alert, CircularProgress, Divider,
@@ -48,7 +48,11 @@ export default function VisitWorkflowPanel({
   const [err, setErr] = useState('');
   const [noteFor, setNoteFor] = useState<string | null>(null);
 
-  const apply = useCallback((p: WorkflowProgress) => { setWf(p); onChanged?.(p); }, [onChanged]);
+  // Held in a ref: the page passes a new function on every render, and `apply` -> `load` -> the effect
+  // below would otherwise read the workflow again after every answer, without end.
+  const changed = useRef(onChanged);
+  changed.current = onChanged;
+  const apply = useCallback((p: WorkflowProgress) => { setWf(p); changed.current?.(p); }, []);
 
   // #routine-visit-redesign — refreshKey lets a sibling/parent component (e.g. the new Routine
   // Visit Plan-stage UI, which saves Purpose/Notes/Checklist through its own API calls) force a

@@ -1619,7 +1619,7 @@ export class VisitService {
     }
     const data = {
       purposes: dto.purposes,
-      visitType: isReportOnlyType(templateFor(plan)) ? reportVisitType(templateFor(plan)) : dto.visitType,
+      visitType: isReportOnlyType(templateFor(plan)) ? reportVisitType(templateFor(plan), plan.report?.visitType) : dto.visitType,
       summary: dto.summary,
       conversation: dto.conversation,
       problems: dto.problems,

@@ -69,7 +69,7 @@ import { ADMIN_ROLES, can, isAboveSales } from '../auth/roleAccess';
 // server reads the permanent role alone. See the note in auth/visitScope.ts.
 import { seesOnlyOwnVisits } from '../auth/visitScope';
 import ScopeNotice from '../components/ScopeNotice';
-import { TEMPLATE_FILTERS, planTypeLabel } from '../utils/reportTypes';
+import { TEMPLATE_FILTERS, isReportOnly, planTypeLabel } from '../utils/reportTypes';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface DashboardSummary {
@@ -1031,7 +1031,7 @@ export default function SiteVisitReportPage() {
               )}
               {pg.pageRows.map((r) => {
                 const photoCount = (r.checkin?.photos.length ?? 0) + r.workPhotos.length;
-                const needsCheckin = expectsCheckin(r.actionType);
+                const needsCheckin = expectsCheckin(r.actionType) && !isReportOnly(r.workflowTemplate);
                 const rowNote = rowSummary(r); // อย่าตั้งชื่อ summary — ชนกับ state ของ dashboard
                 return (
                   <TableRow key={r.id} hover>

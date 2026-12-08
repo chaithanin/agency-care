@@ -11,6 +11,7 @@ import { zeroOnError , describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
 import { bangkokToday, businessInstants, dayRangeFilter } from '../common/day-range';
 import { checkCallOrText } from '../common/call-or-text';
+import { assertVisitAccess } from '../common/visit-ownership';
 import {
   REPORT_ONLY_KEYS, REPORT_ONLY_STEPS, REPORT_ONLY_TYPES, actionForType, isReportOnlyType, reportVisitType,
 } from '../common/report-types';
@@ -438,7 +439,8 @@ export class VisitWorkflowService {
         // whole point - a bad value here is a 500 at runtime, not a type error at build time.
         status: { in: [...LIVE_STATUSES] },
         nextActionType: { not: null },
-        checkin: { is: { checkOutAt: { not: null } } },
+        // a report-only type has no check-in to wait for (2026-12-08)
+        OR: [{ checkin: { is: { checkOutAt: { not: null } } } }, { workflowTemplate: { in: REPORT_ONLY_KEYS } }],
       },
       select: { id: true },
       take: 1000,
@@ -542,8 +544,13 @@ export class VisitWorkflowService {
     if (!Object.prototype.hasOwnProperty.call(WORKFLOW_TEMPLATES, String(template ?? ''))) throw new BadRequestException('Invalid template');
     const choice = checkCallOrText(callOrText, template);
     if (choice.error) throw new BadRequestException(choice.error);
-    const plan = await this.prisma.visitPlan.findUnique({ where: { id } });
-    if (!plan) throw new NotFoundException('Visit plan not found');
+    // the type decides what every report counts, so a salesperson sets it on their own plans only
+    const plan = await assertVisitAccess(this.prisma, user, id);
+    if (isReportOnlyType(template)) {
+      const open = await this.prisma.visitCheckin.findFirst({ where: { visitPlanId: id, checkOutAt: null }, select: { id: true } });
+      // such a report has no Check-out button, so the check-in would stay open for good
+      if (open) throw new BadRequestException('This visit is still checked in. Check out first, then change the type.');
+    }
     const isManager = ['manager', 'admin', 'super_admin'].includes(user.role);
     if (!isManager) {
       const progress = await this.progress(id);
@@ -563,11 +570,7 @@ export class VisitWorkflowService {
         stepUpdatedAt: new Date(), stuckRemindedAt: null,
       },
     });
-    // Only when this type is the one chosen or the one left: every other switch leaves the report alone.
-    if (template === 'new_customer_by_agency' || plan.workflowTemplate === 'new_customer_by_agency') {
-      const visitType = reportVisitType(template, 'agency_brings_client');
-      if (visitType !== undefined) await this.prisma.visitReport.updateMany({ where: { visitPlanId: id }, data: { visitType } });
-    }
+    const reported = await this.moveReportVisitType(id, plan.workflowTemplate, template);
     void this.audit.log(user.id, 'update', 'visit_plan', id, {
       changes: ['workflowTemplate', ...Object.keys(communication), ...(actionMoved ? ['actionType'] : [])],
       workflowTemplate: template,
@@ -576,10 +579,40 @@ export class VisitWorkflowService {
       // A corrected category changes what a management report says happened, so the row it used to
       // say is kept — "it has always been Visit Agency" must not be a thing the audit log implies.
       previousTemplate: plan.workflowTemplate ?? null,
+      ...reported,
       correctedByManager: isManager,
     });
     this.realtime.emitChange('visits', { id });
     return this.settleAndProgress(id);
+  }
+
+  /**
+   * The report's own "an agency brought a customer" follows the type (`reportVisitType`). What the
+   * report said before New Customer by Agency is kept in the audit entry and put back when the type is
+   * corrected again. Call, Text and We Visit leave what the salesperson answered on the report alone.
+   */
+  private async moveReportVisitType(id: string, from: string | null, to: string): Promise<{ previousVisitType?: string | null }> {
+    const report = await this.prisma.visitReport.findUnique({ where: { visitPlanId: id }, select: { visitType: true } });
+    if (!report || from === to) return {};
+    let next: string | null | undefined;
+    if (from === 'new_customer_by_agency') {
+      const before = await this.visitTypeBefore(id);
+      next = reportVisitType(to, before) === null && isReportOnlyType(to) ? null : before;
+    } else if (isReportOnlyType(to)) {
+      next = reportVisitType(to, report.visitType);
+    }
+    if (next === undefined || next === report.visitType) return {};
+    await this.prisma.visitReport.updateMany({ where: { visitPlanId: id }, data: { visitType: next } });
+    return { previousVisitType: report.visitType };
+  }
+
+  /** What the report said when the type became New Customer by Agency, or null when nothing was kept. */
+  private async visitTypeBefore(id: string): Promise<string | null> {
+    const rows = await this.prisma.auditLog.findMany({
+      where: { entity: 'visit_plan', entityId: id }, orderBy: { createdAt: 'desc' }, take: 100, select: { metadata: true },
+    });
+    const entry = rows.map((r) => r.metadata as Record<string, unknown> | null).find((m) => m?.workflowTemplate === 'new_customer_by_agency');
+    return typeof entry?.previousVisitType === 'string' ? entry.previousVisitType : null;
   }
 
   /** ติ๊ก step ที่ไม่ได้มาจากข้อมูลอัตโนมัติ (เช่น Agreement, Unit Viewing, Certificate) */

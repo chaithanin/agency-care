@@ -179,6 +179,11 @@ describe('editing a visit that has a type', () => {
   it('the rule: an answer of the Office Visit form that changes drops the stored type, an earlier type stays', () => {
     expect(answersChangedType(row, { ...row })).toBe(false);
     expect(answersChangedType(row, { ...row, broughtCustomer: 'yes' })).toBe(true);
+    // ticking a purpose says nothing about the type; arriving another way and Orientation do
+    const walkIn = { ...row, purpose: 'walk_in' };
+    expect(answersChangedType(walkIn, { ...walkIn, purpose: 'walk_in,catalogue,price_list' })).toBe(false);
+    expect(answersChangedType(walkIn, { ...walkIn, purpose: 'walk_in,orientation' })).toBe(true);
+    expect(answersChangedType(walkIn, { ...walkIn, purpose: 'online' })).toBe(true);
     expect(answersChangedType(row, { ...row, customerKind: '' })).toBe(false); // '' and null are both "not answered"
     expect(answersChangedType({ ...row, visitType: 'site_visit' }, { ...row, purpose: 'online' })).toBe(false);
     expect(answersChangedType({ ...row, visitType: null }, { ...row, purpose: 'online' })).toBe(false);

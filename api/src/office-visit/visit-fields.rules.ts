@@ -151,9 +151,17 @@ export function visitTypeOf(v: TypedVisit): VisitType | null {
  * to those questions, so they stay.
  */
 const FROM_ANSWERS: VisitType[] = ['new_customer_by_agency', 'old_customer', 'agency_visit', 'orientation', 'new_agency'];
+/**
+ * `purpose` holds the arrival first and then what was ticked ("agency_appointment,catalogue"). Only the
+ * arrival and Orientation say what type a visit is, so ticking any other purpose leaves the type alone.
+ */
+const answersOf = (v: TypedVisit) => {
+  const parts = String(v.purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  return [parts[0] ?? '', parts.slice(1).includes('orientation'), v.customerKind || '', v.broughtCustomer || ''].join('|');
+};
 export function answersChangedType(row: TypedVisit, next: TypedVisit): boolean {
   if (!isVisitType(row.visitType) || !FROM_ANSWERS.includes(row.visitType)) return false;
-  return (['purpose', 'customerKind', 'broughtCustomer'] as const).some((k) => (next[k] || null) !== (row[k] || null));
+  return answersOf(row) !== answersOf(next);
 }
 
 /**

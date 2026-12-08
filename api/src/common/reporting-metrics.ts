@@ -59,6 +59,16 @@ export const physicalVisitWhere = (): Prisma.VisitPlanWhereInput => ({
 });
 
 /**
+ * Everything except the report-only types, whatever its status, legacy null included. For the counts
+ * that were "every plan" before those types existed (2026-12-08): they stay what they were, and an
+ * orientation or an agency that came to us is not added to them as a visit we made. It brings its own
+ * `OR`, so beside another one put it inside `AND`.
+ */
+export const notReportOnlyWhere = (): Prisma.VisitPlanWhereInput => ({
+  OR: [{ workflowTemplate: { notIn: REPORT_ONLY_KEYS } }, { workflowTemplate: null }],
+});
+
+/**
  * Every finished plan that is not a Call / Text, legacy null included. For a LIST that shows the plans
  * in two halves and must lose none of them (the Meeting Log); a count of visits is `physicalVisitWhere`.
  */

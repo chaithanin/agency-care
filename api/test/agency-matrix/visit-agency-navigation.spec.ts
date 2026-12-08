@@ -86,6 +86,12 @@ describe('#visit-agency-fix — Matrix P cell → Visit Agency workflow associat
     expect((await planCell(svc)).visitPlanId).toBeNull();
   });
 
+  it('a planned visit that became an Orientation report still opens from its P cell; a real visit that day comes first', async () => {
+    const orientation = vp({ id: 'vp-o', actionType: 'other', workflowTemplate: 'orientation', status: 'done', createdAt: OLDER });
+    expect((await planCell(make(prismaFor([planMark('done')], [orientation])))).visitPlanId).toBe('vp-o');
+    expect((await planCell(make(prismaFor([planMark('done')], [orientation, vp({ status: 'done' })])))).visitPlanId).toBe('vp-1');
+  });
+
   it('TEST 6 — Visit Agency + Call/Text coexist: the plan mark resolves to the Visit Agency plan only', async () => {
     const svc = make(prismaFor([planMark('done')], [
       vp({ id: 'vp-visit', actionType: 'visit', workflowTemplate: 'routine_visit', status: 'done' }),

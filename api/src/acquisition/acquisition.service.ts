@@ -57,14 +57,15 @@ export class AcquisitionService {
         recordedBy: { select: { id: true, name: true } },
         _count: { select: { contacts: true, appointments: true, siteVisits: true } },
         // the newest of each with something written, for the card's seller report (2026-12-08)
-        contacts: { where: { notes: { not: null } }, orderBy: { contactDate: 'desc' }, take: 1, select: { contactDate: true, notes: true } },
-        siteVisits: { where: { report: { not: null } }, orderBy: { createdAt: 'desc' }, take: 1, select: { visitedAt: true, createdAt: true, report: true } },
+        // a few of each, because a call saved with an empty note must not hide the report before it
+        contacts: { where: { AND: [{ notes: { not: null } }, { notes: { not: '' } }] }, orderBy: [{ contactDate: 'desc' }, { createdAt: 'desc' }], take: 5, select: { contactDate: true, notes: true } },
+        siteVisits: { where: { AND: [{ report: { not: null } }, { report: { not: '' } }] }, orderBy: { createdAt: 'desc' }, take: 5, select: { visitedAt: true, createdAt: true, report: true } },
       },
     });
     // `contacts` and `siteVisits` stay off the list rows: the lead's own page has them all
     return rows.map(({ contacts, siteVisits, ...lead }) => {
-      const c = contacts?.[0];
-      const v = siteVisits?.[0];
+      const c = contacts?.find((x) => x.notes?.trim());
+      const v = siteVisits?.find((x) => x.report?.trim());
       const found = newestReport([
         c ? { kind: 'conversation', text: c.notes?.trim() ?? '', at: c.contactDate, byId: null } : null,
         v ? { kind: 'visit', text: v.report?.trim() ?? '', at: v.visitedAt ?? v.createdAt, byId: null } : null,

@@ -68,12 +68,13 @@ export function reportOnlyType(template?: string | null): (typeof REPORT_ONLY_TY
 
 /**
  * The action a plan of this type carries when its own action is only a letter of the Matrix (or
- * nothing). A purpose somebody wrote on the plan ("Follow-up Deposit") is theirs and is not replaced.
+ * nothing), or the two kinds Add Activity writes out in words. A purpose somebody wrote on the plan
+ * ("Follow-up Deposit") is theirs and is not replaced.
  *
  * Without this a Call corrected to Agency Visit kept `actionType: 'call'`, and the Matrix and the
  * Sale Activity report, which read the action, went on showing the call the manager had corrected.
  */
-const MATRIX_ACTIONS = ['', 'visit', 'call', 'visit_us', 'bring_customer', 'other'];
+const MATRIX_ACTIONS = ['', 'visit', 'call', 'visit_us', 'bring_customer', 'other', 'visit agency office', 'visit_agency', 'call agency'];
 export function actionForType(template: string, current?: string | null): string | null {
   const now = String(current ?? '').trim().toLowerCase();
   if (!MATRIX_ACTIONS.includes(now)) return current ?? null;
