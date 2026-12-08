@@ -1,131 +1,173 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, MenuItem, Paper, Stack,
-  Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
+  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Paper, Stack,
+  Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
-import SearchIcon from '@mui/icons-material/Search';
 import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
 import { api, errMsg } from '../../api/client';
-import { formatDateTime } from '../../utils/format';
-import { ORIGINS, ORIGIN_LABEL, OriginKey } from '../../utils/origin';
+import { featureOn, useAuth } from '../../auth/AuthContext';
 import EmptyState from '../../components/EmptyState';
 import LoadError from '../../components/LoadError';
+import SearchField from '../../components/SearchField';
 import { TableSkeleton } from '../../components/Skeletons';
-import StaffName from '../../components/StaffName';
+import TablePager from '../../components/TablePager';
 import ContactLogDialog from '../../components/ContactLogDialog';
 import { toast } from '../../components/toast';
 import { PageHistoryButton } from '../../components/ActivityHistoryDrawer';
+import { useDebounced } from '../../hooks/useDebounced';
+import { usePref } from '../../hooks/usePref';
+import { phoneCards } from '../../utils/phoneCards';
+import ArrivedFilter from './ArrivedFilter';
+import OnlineLeadRow, { ROW_CELLS, type LeadItem } from './OnlineLeadRow';
+import SourcesPanel from './SourcesPanel';
+import { FILTERS, SECTIONS, SORTS, VIEWS, anyFilter, askedOf, originButtons, withChange, type Kind, type View } from './onlineLeads';
 
 /**
- * Online Sale → Online Leads (owner, 2026-11-27). Every online lead — Zoho, Facebook / Instagram
- * Lead Ads, WhatsApp — in one queue: who still has no seller, mine, due today, overdue. Assign
- * many at once (the seller is told on LINE), record a contact, open the customer.
+ * Online Sale → Online Leads (owner, 2026-11-27; rebuilt 2026-12-08). Leads and message contacts in
+ * two sections, each with its own tabs and counts. Search by any word, by the day they arrived, by
+ * seller and by source; the counts follow. Newest first, and where somebody is waiting, the most urgent
+ * first. Every row shows its seller, the last contact and what was written.
  */
-type View = 'unassigned' | 'mine' | 'due' | 'overdue' | 'all';
-const VIEWS: { key: View; label: string }[] = [
-  { key: 'unassigned', label: 'No seller yet' }, { key: 'mine', label: 'Mine' }, { key: 'due', label: 'Due' },
-  { key: 'overdue', label: 'Overdue' }, { key: 'all', label: 'All online leads' },
-];
-interface Item {
-  id: string; name: string; phone: string | null; mobile: string | null; email: string | null; source: string | null;
-  origin: OriginKey; status: string; createdAt: string; originalCreatedAt: string | null; responseDueAt: string | null;
-  firstContactedAt: string | null; lastContactedAt: string | null; nextFollowUpAt: string | null; interestedIn: string | null;
-  owners: { id: string; name: string | null }[]; late: boolean;
+interface Queue {
+  kind: Kind; view: View; page: number; pageSize: number; total: number; byKind: Record<Kind, Record<View, number>>;
+  incomplete: boolean; missing: string[]; items: LeadItem[];
+  /** People in respond.io who are nobody's customer: in neither list. Null for those who cannot open Conversations. */
+  respondIoOnly: number | null;
 }
-interface Queue { view: View; page: number; pageSize: number; total: number; counts: Record<View, number>; items: Item[] }
 interface Seller { id: string; name: string; position: string; canBeTold: boolean }
+interface Holder { key: string; employeeId: string | null; name: string; left: boolean; records: number }
 const POSITION_LABEL: Record<string, string> = { sales: 'Sales', closer: 'Closer', online_sale: 'Online Sale' };
-
-/** The first-answer state of a lead, as a chip. */
-function AnswerChip({ it }: { it: Item }) {
-  if (it.firstContactedAt) return <Chip size="small" color="success" variant="outlined" label={`Answered ${formatDateTime(it.firstContactedAt)}`} />;
-  if (!it.responseDueAt) return <Typography variant="caption" color="text.secondary">—</Typography>;
-  return it.late
-    ? <Chip size="small" color="error" label={`Late — due ${formatDateTime(it.responseDueAt)}`} />
-    : <Chip size="small" color="warning" variant="outlined" label={`Answer by ${formatDateTime(it.responseDueAt)}`} />;
-}
+const num = (v: number | undefined) => (v === undefined ? '' : ` (${v.toLocaleString('en-US')})`);
 
 export default function OnlineLeadsPage() {
+  const { user } = useAuth();
   const [sp, setSp] = useSearchParams();
-  const view = (VIEWS.some((v) => v.key === sp.get('view')) ? sp.get('view') : 'unassigned') as View;
-  const origin = sp.get('origin') ?? '';
-  const [search, setSearch] = useState(sp.get('search') ?? '');
-  const page = Math.max(1, Number(sp.get('page')) || 1);
+  const ask = useMemo(() => askedOf(sp), [sp]);
+  const [size, setSize] = usePref<number>('online-leads.pageSize', 50);
   const [data, setData] = useState<Queue | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [sellers, setSellers] = useState<Seller[]>([]);
+  const [holders, setHolders] = useState<Holder[]>([]);
   const [assignOpen, setAssignOpen] = useState(false);
   const [sellerId, setSellerId] = useState('');
   const [busy, setBusy] = useState(false);
-  const [contactFor, setContactFor] = useState<Item | null>(null);
+  const [contactFor, setContactFor] = useState<LeadItem | null>(null);
 
-  const set = (k: string, v: string) => { const n = new URLSearchParams(sp); if (v) n.set(k, v); else n.delete(k); if (k !== 'page') n.delete('page'); setSp(n, { replace: true }); };
+  const change = useCallback((c: Record<string, string>) => setSp((now) => withChange(now, c), { replace: true }), [setSp]);
 
+  // the box follows what is typed; the address, and so the search, follows once it stops
+  const [typed, setTyped] = useState(ask.search);
+  const settled = useDebounced(typed.trim(), 400);
+  const asked = useRef(ask.search);
+  // `change` is new with every address; only new words may write the address, or a cleared search came back
+  const latest = useRef(change);
+  latest.current = change;
+  useEffect(() => { if (settled !== asked.current) { asked.current = settled; latest.current({ search: settled }); } }, [settled]);
+  useEffect(() => { if (ask.search !== asked.current) { asked.current = ask.search; setTyped(ask.search); } }, [ask.search]);
+
+  const turn = useRef(0);
   const load = useCallback(() => {
-    setError(''); setData(null);
-    const params: Record<string, string> = { view, page: String(page) };
-    if (origin) params.origin = origin;
-    if (sp.get('search')) params.search = sp.get('search')!;
-    api.get<Queue>('/online-sale/queue', { params }).then((r) => { setData(r.data); setPicked(new Set()); }).catch((e) => setError(errMsg(e)));
-  }, [view, page, origin, sp]);
+    const mine = ++turn.current; // an answer that arrives after a newer question is dropped
+    setError(''); setLoading(true); setPicked(new Set());
+    const params = Object.fromEntries(Object.entries({ ...ask, pageSize: size }).filter(([, v]) => v !== '').map(([k, v]) => [k, String(v)]));
+    api.get<Queue>('/online-sale/queue', { params })
+      .then((r) => { if (mine === turn.current) setData(r.data); })
+      .catch((e) => { if (mine === turn.current) { setData(null); setError(errMsg(e)); } })
+      .finally(() => { if (mine === turn.current) setLoading(false); });
+  }, [ask, size]);
   useEffect(load, [load]);
-  useEffect(() => { const t = setTimeout(() => { if ((sp.get('search') ?? '') !== search.trim()) set('search', search.trim()); }, 400); return () => clearTimeout(t); }, [search]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadPeople = useCallback(() => { api.get<Holder[]>('/online-sale/holders').then((r) => setHolders(r.data ?? [])).catch(() => setHolders([])); }, []);
+  useEffect(loadPeople, [loadPeople]);
   useEffect(() => { api.get<Seller[]>('/online-sale/sellers').then((r) => setSellers(r.data ?? [])).catch(() => setSellers([])); }, []);
 
-  const items = data?.items ?? [];
+  const items = !loading && data ? data.items : [];
+  // a page that no longer exists (a filter or somebody else's work made the list shorter)
+  useEffect(() => { if (!loading && data && data.total > 0 && !data.items.length && ask.page > 1) change({ page: '' }); }, [loading, data, ask.page, change]);
+  const counts = data?.byKind[ask.kind];
+  const section = SECTIONS.find((s) => s.key === ask.kind)!;
+  const noun = (n: number) => (ask.kind === 'lead' ? (n === 1 ? 'lead' : 'leads') : n === 1 ? 'message contact' : 'message contacts');
+  const other: Kind = ask.kind === 'lead' ? 'message' : 'lead';
+  const filtered = anyFilter(ask);
   const allPicked = items.length > 0 && items.every((i) => picked.has(i.id));
   const toggle = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
-  const origins = useMemo(() => new Set(origin.split(',').filter(Boolean)), [origin]);
-  const toggleOrigin = (k: string) => { const n = new Set(origins); if (n.has(k)) n.delete(k); else n.add(k); set('origin', [...n].join(',')); };
+  const origins = useMemo(() => new Set(ask.origin.split(',').filter(Boolean)), [ask.origin]);
+  const toggleOrigin = (k: string) => { const n = new Set(origins); if (n.has(k)) n.delete(k); else n.add(k); change({ origin: [...n].join(',') }); };
+  const clearFilters = () => { asked.current = ''; setTyped(''); change(Object.fromEntries(FILTERS.map((k) => [k, '']))); };
 
   const assign = async () => {
     setBusy(true);
     try {
       const r = await api.post<{ assigned: number; unchanged: number; seller: { name: string }; told: boolean }>('/online-sale/assign', { leadIds: [...picked], employeeId: sellerId });
-      toast.success(`${r.data.assigned} assigned to ${r.data.seller.name}${r.data.told ? ' — they were told' : ''}${r.data.unchanged ? ` (${r.data.unchanged} already theirs)` : ''}`);
-      setAssignOpen(false); setSellerId(''); load();
+      toast.success(`${r.data.assigned} assigned to ${r.data.seller.name}${r.data.told ? '. They were told' : ''}${r.data.unchanged ? ` (${r.data.unchanged} already theirs)` : ''}`);
+      setAssignOpen(false); setSellerId(''); load(); loadPeople();
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
     <Box>
-      <Stack direction="row" alignItems="center" gap={1} mb={0.5}>
+      <Stack direction="row" alignItems="center" gap={1} mb={1}>
         <SupportAgentRoundedIcon color="primary" />
         <Typography variant="h5" fontWeight={800}>Online Leads</Typography>
         <Box sx={{ flex: 1 }} />
         <PageHistoryButton />
       </Stack>
-      <Typography variant="body2" color="text.secondary" mb={2} maxWidth="80ch">
-        Every online lead from Zoho, Facebook and Instagram Lead Ads and WhatsApp. A new lead is answered within 1 hour
-        (09:00–18:00); its seller is reminded when the hour comes, and managers are told an hour later.
+
+      <SourcesPanel />
+
+      <ToggleButtonGroup exclusive value={ask.kind} onChange={(_, v) => v && change({ kind: v === 'message' ? 'message' : '' })} aria-label="Leads or messages"
+        sx={{ width: { xs: '100%', sm: 'auto' }, mb: 0.75 }}>
+        {SECTIONS.map((s) => (
+          <ToggleButton key={s.key} value={s.key} color="primary" sx={{ px: 3, py: 0.75, flex: { xs: 1, sm: 'none' }, fontSize: 18, fontWeight: 800, textTransform: 'none' }}>
+            {s.label}{num(data?.byKind[s.key].all)}
+          </ToggleButton>
+        ))}
+      </ToggleButtonGroup>
+      <Typography variant="body2" color="text.secondary" mb={1.5} maxWidth="90ch">
+        {section.about} A new one is answered within 1 hour (09:00–18:00); its seller is reminded when the hour comes, and managers are told an hour later.
+        {ask.kind === 'message' && !!data?.respondIoOnly && (
+          <> {data.respondIoOnly.toLocaleString('en-US')} more people wrote in respond.io and are not customers: <Link component={RouterLink} to="/conversations">read them in Conversations</Link>.</>
+        )}
       </Typography>
 
-      <Tabs value={view} onChange={(_, v) => set('view', v)} variant="scrollable" scrollButtons="auto" sx={{ mb: 1.5 }}>
-        {VIEWS.map((v) => (
-          <Tab key={v.key} value={v.key} label={`${v.label}${data ? ` (${(data.counts[v.key] ?? 0).toLocaleString('en-US')})` : ''}`} sx={{ textTransform: 'none', fontWeight: 700 }} />
-        ))}
+      <Tabs value={ask.view} onChange={(_, v) => change({ view: v })} variant="scrollable" scrollButtons="auto" sx={{ mb: 1.5 }}>
+        {VIEWS.map((v) => <Tab key={v.key} value={v.key} label={`${v.label}${num(counts?.[v.key])}`} sx={{ textTransform: 'none', fontWeight: 700 }} />)}
       </Tabs>
 
-      <Stack direction={{ xs: 'column', md: 'row' }} gap={1} mb={1.5} alignItems={{ md: 'center' }}>
-        <TextField size="small" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, phone, email or source"
-          InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }} sx={{ minWidth: 280 }} />
-        <Stack direction="row" gap={0.5} flexWrap="wrap">
-          {ORIGINS.filter((o) => !['venio', 'excel', 'mango', 'created'].includes(o.key)).map((o) => (
-            <Chip key={o.key} label={o.label} size="small" clickable color={origins.has(o.key) ? 'primary' : 'default'} onClick={() => toggleOrigin(o.key)} />
-          ))}
-        </Stack>
+      <Stack direction="row" gap={1} mb={1} flexWrap="wrap" alignItems="center">
+        <Box sx={{ flex: '1 1 280px', display: 'flex', '& > *': { flex: 1 } }}>
+          <SearchField value={typed} onChange={setTyped} placeholder="Search name, phone, seller, campaign, project, notes" width={0} />
+        </Box>
+        <ArrivedFilter value={{ from: ask.from, to: ask.to }} onChange={(r) => change({ from: r.from, to: r.to })} />
+        <TextField select size="small" label="Seller" value={ask.seller} onChange={(e) => change({ seller: e.target.value })} InputLabelProps={{ shrink: true }}
+          SelectProps={{ displayEmpty: true }} sx={{ width: { xs: '100%', sm: 190 } }}>
+          <MenuItem value="">All sellers</MenuItem>
+          {/* a saved link may name somebody who holds nothing now */}
+          {ask.seller && !holders.some((h) => h.key === ask.seller) && <MenuItem value={ask.seller}>{ask.seller.startsWith('name:') ? ask.seller.slice(5) : 'Chosen seller'}</MenuItem>}
+          {holders.map((h) => <MenuItem key={h.key} value={h.key}>{h.name}{h.left ? ' (has left)' : ''} · {h.records.toLocaleString('en-US')}</MenuItem>)}
+        </TextField>
+      </Stack>
+      <Stack direction="row" gap={0.75} mb={1.5} flexWrap="wrap" alignItems="center">
+        {originButtons(featureOn(user, 'respondIo')).map((o) => (
+          <Chip key={o.key} label={o.label} clickable color={origins.has(o.key) ? 'primary' : 'default'} onClick={() => toggleOrigin(o.key)} aria-pressed={origins.has(o.key)} />
+        ))}
+        {filtered && <Button size="small" onClick={clearFilters}>Clear filters</Button>}
         <Box sx={{ flex: 1 }} />
+        <TextField select size="small" label="Order" value={ask.sort} onChange={(e) => change({ sort: e.target.value })} sx={{ width: { xs: 180, sm: 190 } }}>
+          {SORTS.map((s) => <MenuItem key={s.key} value={s.key}>{s.label}</MenuItem>)}
+        </TextField>
         <Button variant="contained" disabled={!picked.size} onClick={() => setAssignOpen(true)}>
           Assign{picked.size ? ` ${picked.size}` : ''} to…
         </Button>
       </Stack>
 
-      <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
+      {data?.incomplete && !loading && <Alert severity="warning" sx={{ mb: 1.5 }}>Could not be read just now: {data.missing.join(', ')}. They are missing below, not empty.</Alert>}
+
+      <Paper variant="outlined" sx={{ overflowX: 'auto', mb: 2 }}>
         {error ? <Box p={2}><LoadError what="the online leads" error={error} onRetry={load} /></Box> : (
-          <Table size="small">
+          <Table size="small" sx={(t) => ({ minWidth: 940, '& td': { verticalAlign: 'top' }, '& td, & th': { px: 1.25 }, [t.breakpoints.down('sm')]: phoneCards(2, 6) })}>
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
                 <TableCell padding="checkbox">
@@ -135,68 +177,54 @@ export default function OnlineLeadsPage() {
                 <TableCell>Customer</TableCell>
                 <TableCell>Came from</TableCell>
                 <TableCell>Arrived</TableCell>
-                <TableCell>First answer</TableCell>
                 <TableCell>Seller</TableCell>
-                <TableCell>Next follow-up</TableCell>
+                <TableCell>Last contact</TableCell>
                 <TableCell align="right" />
               </TableRow>
             </TableHead>
             <TableBody>
-              {!data && <TableSkeleton cols={8} />}
+              {loading && <TableSkeleton cols={ROW_CELLS} />}
               {items.map((it) => (
-                <TableRow key={it.id} hover selected={picked.has(it.id)}>
-                  <TableCell padding="checkbox"><Checkbox size="small" checked={picked.has(it.id)} onChange={() => toggle(it.id)} inputProps={{ 'aria-label': `Select ${it.name}` }} /></TableCell>
-                  <TableCell sx={{ minWidth: 200 }}>
-                    <Typography component={RouterLink} to={`/customers/${it.id}`} variant="body2" fontWeight={700} sx={{ color: 'inherit', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}>{it.name}</Typography>
-                    <Typography variant="caption" color="text.secondary" display="block">
-                      {[it.phone || it.mobile, it.email].filter(Boolean).join(' · ') || 'No phone or email'}
-                    </Typography>
-                    {it.interestedIn && <Typography variant="caption" color="text.secondary" display="block">Interested in {it.interestedIn}</Typography>}
-                  </TableCell>
-                  <TableCell>
-                    <Chip size="small" label={ORIGIN_LABEL[it.origin]} />
-                    {it.source && <Typography variant="caption" color="text.secondary" display="block" sx={{ maxWidth: 220 }} noWrap title={it.source}>{it.source}</Typography>}
-                  </TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDateTime(it.originalCreatedAt ?? it.createdAt)}</TableCell>
-                  <TableCell><AnswerChip it={it} /></TableCell>
-                  <TableCell>
-                    {it.owners.length
-                      ? <Stack gap={0.5}>{it.owners.map((o) => <StaffName key={o.id} employeeId={o.id} name={o.name ?? "—"} size={22} />)}</Stack>
-                      : <Chip size="small" variant="outlined" color="warning" label="No seller yet" />}
-                  </TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{it.nextFollowUpAt ? formatDateTime(it.nextFollowUpAt) : '—'}</TableCell>
-                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                    <Tooltip title="Record that you contacted this customer"><Button size="small" onClick={() => setContactFor(it)}>Contacted</Button></Tooltip>
-                  </TableCell>
-                </TableRow>
+                <OnlineLeadRow key={it.id} it={it} query={ask.search} picked={picked.has(it.id)} onPick={() => toggle(it.id)} onContacted={() => setContactFor(it)} />
               ))}
-              {data && !items.length && (
-                <TableRow><TableCell colSpan={8} sx={{ p: 0 }}>
-                  <EmptyState title="Nothing here" message={view === 'unassigned' ? 'Every online lead has a seller.' : 'No online lead matches this view.'} />
+              {!loading && data && !items.length && (
+                <TableRow><TableCell colSpan={ROW_CELLS} sx={{ p: 0 }}>
+                  <EmptyState title={filtered ? `No ${noun(2)} match these filters` : 'Nothing here'}
+                    message={filtered ? 'Every word you search for must be found. Try fewer words, other dates, or another tab.'
+                      : ask.view === 'unassigned' ? `All ${noun(2)} have a seller.` : `No ${noun(2)} in this tab.`}>
+                    <Stack direction="row" gap={1} justifyContent="center" flexWrap="wrap">
+                      {filtered && data.byKind[other][ask.view] > 0 && (
+                        <Button variant="outlined" onClick={() => change({ kind: other === 'message' ? 'message' : '' })}>
+                          {data.byKind[other][ask.view].toLocaleString('en-US')} found in {other === 'message' ? 'Messages' : 'Leads'}
+                        </Button>
+                      )}
+                      {filtered && counts && counts.all > 0 && ask.view !== 'all' && <Button variant="outlined" onClick={() => change({ view: 'all' })}>{counts.all.toLocaleString('en-US')} found in All</Button>}
+                      {filtered && <Button onClick={clearFilters}>Clear filters</Button>}
+                    </Stack>
+                  </EmptyState>
                 </TableCell></TableRow>
               )}
             </TableBody>
           </Table>
         )}
+        {data && !error && (
+          <TablePager count={data.total} page={Math.min(ask.page, Math.max(1, Math.ceil(data.total / size))) - 1} rowsPerPage={size}
+            onPageChange={(_, p) => change({ page: p ? String(p + 1) : '' })}
+            onRowsPerPageChange={(e) => { setSize(parseInt(e.target.value, 10)); change({ page: '' }); }} />
+        )}
       </Paper>
-      {data && data.total > data.pageSize && (
-        <Stack direction="row" gap={1} alignItems="center" justifyContent="flex-end" mt={1}>
-          <Typography variant="caption" color="text.secondary">Page {page} of {pages} · {data.total.toLocaleString('en-US')} leads</Typography>
-          <Button size="small" disabled={page <= 1} onClick={() => set('page', String(page - 1))}>Previous</Button>
-          <Button size="small" disabled={page >= pages} onClick={() => set('page', String(page + 1))}>Next</Button>
-        </Stack>
-      )}
 
       <Dialog open={assignOpen} onClose={busy ? undefined : () => setAssignOpen(false)} fullWidth maxWidth="xs">
-        <DialogTitle>Assign {picked.size} online {picked.size === 1 ? 'lead' : 'leads'}</DialogTitle>
+        <DialogTitle>Assign {picked.size} {ask.kind === 'lead' ? 'online ' : ''}{noun(picked.size)}</DialogTitle>
         <DialogContent>
           <TextField select fullWidth size="small" label="Seller" value={sellerId} onChange={(e) => setSellerId(e.target.value)} sx={{ mt: 1 }}>
             {sellers.map((s) => (
-              <MenuItem key={s.id} value={s.id}>{s.name} · {POSITION_LABEL[s.position] ?? s.position}{s.canBeTold ? '' : ' (no login — will not be told)'}</MenuItem>
+              <MenuItem key={s.id} value={s.id}>{s.name} · {POSITION_LABEL[s.position] ?? s.position}{s.canBeTold ? '' : ' (no login, will not be told)'}</MenuItem>
             ))}
           </TextField>
           <Alert severity="info" sx={{ mt: 1.5 }}>
-            The seller gets one message listing these leads (LINE or in-app, as they chose). Each lead is answered within 1 hour.
+            The seller gets one message listing them (LINE or in-app, as they chose). Each is answered within 1 hour.
+            {ask.kind === 'message' && ' A message contact that has a seller is a lead: it moves to Leads.'}
           </Alert>
         </DialogContent>
         <DialogActions>

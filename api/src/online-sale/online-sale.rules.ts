@@ -53,6 +53,17 @@ export function intakeTarget(sourceTime: Date | null | undefined, now: Date): Da
 /** An hour past the target with nobody's answer, managers are told. */
 export const ESCALATE_AFTER_MINUTES = 60;
 
+/** Who is waiting, in the words of the list they open: "3 online leads and 1 message contact". */
+export function waitingWords(list: { id: string }[], messageIds: ReadonlySet<string>): { one: string; many: string; link: string } {
+  const chats = list.filter((l) => messageIds.has(l.id)).length;
+  const leads = list.length - chats;
+  const many = [
+    leads ? `${leads} online ${leads === 1 ? 'lead' : 'leads'}` : '',
+    chats ? `${chats} message ${chats === 1 ? 'contact' : 'contacts'}` : '',
+  ].filter(Boolean).join(' and ');
+  return { one: leads ? 'An online lead' : 'A message contact', many, link: leads ? '/online-sale?view=overdue' : '/online-sale?kind=message&view=overdue' };
+}
+
 // ─── the queue ────────────────────────────────────────────────────────────────────────────────
 
 export type QueueView = 'unassigned' | 'mine' | 'due' | 'overdue' | 'all';

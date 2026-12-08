@@ -4931,20 +4931,29 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       // (อีเมล 1,670 แถวเก็บตัวจดหมายไว้ที่ payload->>'message') หน้าเว็บจึงขึ้น "[message]" เปล่า ๆ
       // payload ที่ซิงก์มาก่อนหน้านี้ = ก้อน m.message ชั้นใน ส่วนที่ซิงก์หลังแก้ = envelope เต็ม
       // จึงอ่านเผื่อทั้งสองรูปแบบ แล้วเติมเฉพาะแถวที่ยังว่าง — รันซ้ำได้ ไม่ทับของที่ถูกอยู่แล้ว
+      // Only rows that get a value (2026-12-08): a picture has no text, and with the whole history here
+      // every start would write every such row again.
       `ALTER TABLE "respondio_messages" ADD COLUMN IF NOT EXISTS "subject" TEXT`,
       `UPDATE "respondio_messages"
           SET "type" = coalesce("payload"::jsonb->'message'->>'type', "payload"::jsonb->>'type')
-        WHERE "type" IS NULL AND "payload" IS NOT NULL`,
+        WHERE "type" IS NULL AND "payload" IS NOT NULL
+          AND coalesce("payload"::jsonb->'message'->>'type', "payload"::jsonb->>'type') IS NOT NULL`,
       `UPDATE "respondio_messages"
           SET "subject" = coalesce("payload"::jsonb->'message'->>'subject', "payload"::jsonb->>'subject')
-        WHERE "subject" IS NULL AND "payload" IS NOT NULL`,
+        WHERE "subject" IS NULL AND "payload" IS NOT NULL
+          AND coalesce("payload"::jsonb->'message'->>'subject', "payload"::jsonb->>'subject') IS NOT NULL`,
       `UPDATE "respondio_messages"
           SET "text" = coalesce(
                 "payload"::jsonb->'message'->>'text',
                 "payload"::jsonb->'message'->>'message',
                 "payload"::jsonb->>'text',
                 "payload"::jsonb->>'message')
-        WHERE "text" IS NULL AND "payload" IS NOT NULL`,
+        WHERE "text" IS NULL AND "payload" IS NOT NULL
+          AND coalesce(
+                "payload"::jsonb->'message'->>'text',
+                "payload"::jsonb->'message'->>'message',
+                "payload"::jsonb->>'text',
+                "payload"::jsonb->>'message') IS NOT NULL`,
       // status เคยถูก String() ทับจาก array → เก็บคำว่า "[object Object]" ไว้ ล้างทิ้ง
       `UPDATE "respondio_messages" SET "status" = NULL WHERE "status" LIKE '%[object Object]%'`,
       `CREATE INDEX IF NOT EXISTS "respondio_messages_sent_at_idx" ON "respondio_messages"("sent_at")`,
@@ -5133,6 +5142,13 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         "finished_at" TIMESTAMP(3), "ok" BOOLEAN NOT NULL DEFAULT false, "fetched" INTEGER NOT NULL DEFAULT 0, "error" TEXT
       )`,
       `CREATE INDEX IF NOT EXISTS "respondio_sync_runs_resource_started_at_idx" ON "respondio_sync_runs"("resource","started_at")`,
+      // The scheduled sync (2026-12-08): how far each contact's messages were read, and what a run did.
+      `ALTER TABLE "respondio_contacts" ADD COLUMN IF NOT EXISTS "blocked" BOOLEAN NOT NULL DEFAULT false`,
+      `ALTER TABLE "respondio_contacts" ADD COLUMN IF NOT EXISTS "messages_through" BIGINT`,
+      `ALTER TABLE "respondio_contacts" ADD COLUMN IF NOT EXISTS "messages_cursor" TEXT`,
+      `ALTER TABLE "respondio_contacts" ADD COLUMN IF NOT EXISTS "messages_newest" BIGINT`,
+      `ALTER TABLE "respondio_contacts" ADD COLUMN IF NOT EXISTS "messages_checked_at" TIMESTAMP(3)`,
+      `ALTER TABLE "respondio_sync_runs" ADD COLUMN IF NOT EXISTS "detail" JSONB`,
     ];
     for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
     this.logger.log('respond.io tables ready');
