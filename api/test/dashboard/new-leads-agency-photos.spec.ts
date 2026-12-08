@@ -131,6 +131,27 @@ describe('New Lead Registered list: Photo Evidence', () => {
   });
 });
 
+describe('New Lead Registered list: what is known about each customer (2026-12-08)', () => {
+  const manager = { id: 'u1', role: 'manager' } as never;
+
+  it('every row carries its brief: nationality, contact, next step, pipeline, who assigned it, purpose', async () => {
+    const { db } = spyDb({ 'customerLead.findMany': [lead({ id: 'l1', nationality: 'Russian', agencyId: 'ag1', agencyName: 'World Class' })] });
+    const [row]: any[] = await new DashboardService(db).newLeadsList('2026-12-02', '2026-12-02', undefined, undefined, manager);
+    expect(row.agencyId).toBe('ag1');
+    expect(row.brief).toMatchObject({ nationality: 'Russian', contact: { contacted: false }, next: null, deal: null, assigned: { how: 'nobody' } });
+  });
+
+  it('NEGATIVE - a failed read is null, never "not contacted", and the list itself still opens', async () => {
+    const { db } = spyDb({ 'customerLead.findMany': [lead({ id: 'l1' })] });
+    const broken: any = new Proxy({}, {
+      get: (_t, name: string) => (name === 'task' ? { findMany: () => Promise.reject(new Error('boom')) } : db[name]),
+    });
+    const rows: any[] = await new DashboardService(broken).newLeadsList('2026-12-02', '2026-12-02', undefined, undefined, manager);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].brief).toBeNull();
+  });
+});
+
 describe('the page shows both', () => {
   const strip = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(?<!:)\/\/.*$/gm, '');
   const PAGE = strip(readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', 'pages', 'DashboardPage.tsx'), 'utf8'));

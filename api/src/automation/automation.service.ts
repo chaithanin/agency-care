@@ -114,6 +114,7 @@ export class WorkflowService {
         assignedToId: ownerEmpId, assigneeIds: [ownerEmpId],
         priority: 'high' as never, status: 'pending' as never, tag: 'auto_call',
         dueDate: today, customerName: lead!.name, createdById: actorId ?? null,
+        customerLeadId: leadId, // the lead's first planned step: without it the lead's own lists cannot find it
       },
     }).catch(() => null);
     if (task) {

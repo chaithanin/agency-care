@@ -109,3 +109,24 @@ describe('plans list - several sellers', () => {
     expect(whereOf(visitPlan).OR?.[0]).toEqual({ employeeId: 'e1' });
   });
 });
+
+describe('plans list - the report mark (2026-12-08)', () => {
+  const plan = (over: Record<string, unknown>) => ({
+    id: 'p', planDate: new Date('2026-11-02'), status: 'planned', workflowTemplate: 'routine_visit', communicationType: null,
+    checkin: null, report: null, ...over,
+  });
+
+  it('every row says whether the report is written, missing or not due, by the one rule every report uses', async () => {
+    const { svc: s, visitPlan } = svc();
+    visitPlan.findMany.mockResolvedValue([
+      plan({ id: 'written', status: 'done', report: { id: 'r1', summary: 'Met the owner' } }),
+      plan({ id: 'missed' }),
+      plan({ id: 'later', planDate: new Date('2999-01-01') }),
+      plan({ id: 'moved', status: 'cancelled' }),
+    ]);
+    const rows: any[] = await s.listPlans(MGR, {});
+    expect(rows.map((r) => [r.id, r.reportState])).toEqual([
+      ['written', 'written'], ['missed', 'missing'], ['later', 'waiting'], ['moved', 'cancelled'],
+    ]);
+  });
+});

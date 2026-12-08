@@ -10,6 +10,7 @@ import {
   DirectLane, KindTally, MEETING_MODES, ModeTally, countKind, directLaneOf, emptyKind, emptyModes,
   kindKeyOf, meetingModeOf, withAppointment,
 } from './crm360.lanes';
+import { officeVisitProgress } from '../common/office-visit-progress';
 import { OFFICE_VISIT_WRITTEN_SELECT, officeVisitWritten, shortWritten } from '../common/written-report';
 import { DRILL_WRITTEN_MAX, DrillTags, DrillVisit, TAG } from './drill.rules';
 import {
@@ -58,6 +59,10 @@ export function purposeTokens(purpose: string | null | undefined): string[] {
     .map((s) => s.trim())
     .filter((t) => t in PURPOSE_LABELS);
 }
+
+/** Why they came, in words, each once: what every list of visits prints. */
+export const purposeLabels = (purpose: string | null | undefined): string[] =>
+  [...new Set(purposeTokens(purpose).map(purposeLabel))].sort();
 
 export type Crm360Filters = {
   /** Gallery Appointments: marina_office | online_meeting | project_visit — blank counts all three */
@@ -191,7 +196,7 @@ export class Crm360Service {
       if (!r) {
         const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
         const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
-        const labels = [...new Set(purposeTokens(v.purpose).map(purposeLabel))].sort();
+        const labels = purposeLabels(v.purpose);
         r = {
           id: v.id, date: v.visitAt, customer: v.customerName, status: v.status,
           agencyId: v.agencyId ?? null,
@@ -200,6 +205,7 @@ export class Crm360Service {
           pic: names.length ? names.join(', ') : '—',
           purpose: labels.length ? labels.join(', ') : '—',
           written: shortWritten(officeVisitWritten(v), DRILL_WRITTEN_MAX),
+          ...officeVisitProgress(v),
         };
         refs.set(v.id, r);
       }
@@ -494,7 +500,7 @@ export class Crm360Service {
     const activityRow = (v: (typeof visits)[number]): ActivityRow => {
       const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
       const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
-      const labels = purposeTokens(v.purpose).map(purposeLabel);
+      const labels = purposeLabels(v.purpose);
       return {
         id: v.id,
         pic: names.length ? names.join(', ') : '—',
@@ -505,9 +511,9 @@ export class Crm360Service {
         at: v.visitAt,
         status: v.status,
         // the whole purpose-SET (sorted), as before
-        purpose: labels.length ? [...new Set(labels)].sort().join(', ') : '—',
+        purpose: labels.length ? labels.join(', ') : '—',
         count: 1,
-        visits: [{ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status, written: ref(v).written }],
+        visits: [ref(v)],
       };
     };
     type ABRow = ActivityRow & { customer: 'yes' | 'no' | null };

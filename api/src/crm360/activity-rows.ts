@@ -1,4 +1,5 @@
 import { BUSINESS_TIME_ZONE } from '../common/day-range';
+import type { DrillVisit } from './drill.rules';
 
 /**
  * The PIC · PURPOSE tables on CRM 360°: one row per visit (owner, 2026-11-30).
@@ -13,8 +14,8 @@ import { BUSINESS_TIME_ZONE } from '../common/day-range';
  * counts the card figures, so the rows and the counters cover the same visits.
  */
 
-/** The slim visit the drill-down modal opens (unchanged shape). */
-export type PicVisit = { id: string; date: Date; customer: string | null; status: string; written?: string | null };
+/** The visit the drill-down modal opens: the same one every figure's list holds. */
+export type PicVisit = Pick<DrillVisit, 'id' | 'date' | 'customer' | 'status'> & Partial<DrillVisit>;
 
 export type ActivityRow = {
   id: string;

@@ -22,7 +22,8 @@ import { dayKey, dayOffError, dayOffIndex, isOffOn } from '../staff-schedule/day
 import { normalisePlanItems, spreadPlan, validDay } from './plan-spread.rules';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager } from './visit-access';
-import { businessDay, dayRangeFilter } from '../common/day-range';
+import { progressOf } from '../common/activity-progress';
+import { bangkokToday, businessDay, dayRangeFilter } from '../common/day-range';
 import { NOT_PRIVATE } from '../task/task-private.rules';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
@@ -469,7 +470,9 @@ export class VisitService {
     // above them cannot drift apart. 0 = not late, or settled.
     const now = new Date();
     // `written`: what the seller wrote, in one text, for the list and its search box (2026-12-08)
-    return rows.map((r) => ({ ...r, overdueDays: overdueDays(r, now), written: planWritten(r, talks.get(r.id)) }));
+    // `progressOf`: the report mark, the same one every report shows
+    const today = bangkokToday(now);
+    return rows.map((r) => ({ ...r, overdueDays: overdueDays(r, now), written: planWritten(r, talks.get(r.id)), ...progressOf(r, today) }));
   }
 
   async getPlan(user: RequestUser, id: string) {

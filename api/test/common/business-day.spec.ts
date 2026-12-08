@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { activityTodayWhere } from '../../src/dashboard/activity-today.rules';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { businessDay, zoneOffsetMs } from '../../src/common/day-range';
@@ -128,9 +129,16 @@ describe('the dashboard uses the right one for each column', () => {
   });
 
   it('timestamp columns use the instant window, exclusively', () => {
-    for (const col of ['checkinAt', 'createdAt', 'visitAt']) {
-      expect(src).toContain(`${col}: { gte: dayStart, lt: dayEndExcl }`);
-    }
+    // the conditions are in activity-today.rules.ts since 2026-12-08; the service hands it the instants
+    expect(src).toContain('activityTodayWhere({ start: dayStart, endExclusive: dayEndExcl }');
+    const day = businessDay(new Date('2026-10-07T05:00:00.000Z'));
+    const w = activityTodayWhere(day, null);
+    const at = { gte: new Date('2026-10-06T17:00:00.000Z'), lt: new Date('2026-10-07T17:00:00.000Z') };
+    expect(w.visit.checkinAt).toEqual(at);
+    expect(w.text.communicationAt).toEqual(at);
+    expect(w.office.visitAt).toEqual(at);
+    expect(w.call.OR).toEqual([{ startedAt: at }, { startedAt: null, createdAt: at }]);
+    expect(src).toContain('const created = { gte: askedAt?.gte ?? dayStart, lt: askedAt?.lt ?? dayEndExcl };');
   });
 
   it('date-only columns use the date key', () => {

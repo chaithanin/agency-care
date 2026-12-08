@@ -254,8 +254,11 @@ export default function AppointmentPage() {
     setView(v);
     setSearchParams((p) => { p.set('view', v); return p; });
   };
-  const [calMode, setCalMode] = useState<'month' | 'week' | 'day'>('month');
-  const [curDate, setCurDate] = useState(new Date());
+  // ?date=YYYY-MM-DD opens the calendar on that day: a planned step on a lead links to its own day
+  const linkedDay = /^\d{4}-\d{2}-\d{2}$/.test(searchParams.get('date') ?? '') ? new Date(`${searchParams.get('date')}T12:00:00`) : null;
+  const openDay = linkedDay && !Number.isNaN(linkedDay.getTime()) ? linkedDay : null;
+  const [calMode, setCalMode] = useState<'month' | 'week' | 'day'>(openDay ? 'day' : 'month');
+  const [curDate, setCurDate] = useState(openDay ?? new Date());
 
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   // Which overview figure is filtering the list under it - 'all' is none (see overviewBuckets.ts).
