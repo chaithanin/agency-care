@@ -104,9 +104,12 @@ export function excerpt(text: string | null, words: string[], max = MAX_TEXT): s
   return shortWritten(`…${clean.slice(Math.max(0, at - 200)).trimStart()}`, max);
 }
 
+/** When the record itself says it was contacted. */
+export interface LeadTimes { id: string; lastContactedAt: Date | null; firstContactedAt?: Date | null }
+
 /** One answer per customer asked for, from the rows of `lastContactSql`. */
 export function shapeLastContacts(
-  rows: Row[], leads: { id: string; lastContactedAt: Date | null }[], words: string[],
+  rows: Row[], leads: LeadTimes[], words: string[],
 ): Map<string, LastContact> {
   const of = (r: Row): ContactEntry => ({
     at: new Date(r.at), how: howLabel(r.src, r.how), by: r.by_name,
@@ -120,9 +123,11 @@ export function shapeLastContacts(
     const f = mine.find((r) => r.is_found);
     const contact = c ? { at: new Date(c.at), how: howLabel(c.src, c.how), by: c.by_name } : null;
     // the record itself says it was contacted later than any entry does (arrived at the gallery, "log contact")
-    const newer = l.lastContactedAt && (!contact || l.lastContactedAt.getTime() - contact.at.getTime() > 120_000);
+    // some ways of answering write only the first-answer time: "Answered" beside "Not contacted yet" would contradict itself
+    const said = Math.max(l.lastContactedAt?.getTime() ?? 0, l.firstContactedAt?.getTime() ?? 0);
+    const newer = said > 0 && (!contact || said - contact.at.getTime() > 120_000);
     out.set(l.id, {
-      contact: newer ? { at: l.lastContactedAt!, how: 'Contact', by: null } : contact,
+      contact: newer ? { at: new Date(said), how: 'Contact', by: null } : contact,
       words: w ? of(w) : null,
       found: f && f !== w ? of(f) : null,
     });
@@ -131,7 +136,7 @@ export function shapeLastContacts(
 }
 
 export async function readLastContacts(
-  db: LastContactDb, leads: { id: string; lastContactedAt: Date | null }[], words: string[], now: Date, showRespondIo: boolean,
+  db: LastContactDb, leads: LeadTimes[], words: string[], now: Date, showRespondIo: boolean,
 ): Promise<Map<string, LastContact>> {
   if (!leads.length) return new Map();
   const { sql, params } = lastContactSql(leads.map((l) => l.id), words, now, showRespondIo);

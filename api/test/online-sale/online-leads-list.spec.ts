@@ -171,6 +171,8 @@ describe('the last contact', () => {
     const m = shapeLastContacts([row({ is_contact: true })] as never, [{ id: 'a', lastContactedAt: at(9) }, { id: 'b', lastContactedAt: null }], []);
     expect(m.get('a')!.contact).toEqual({ at: at(9), how: 'Contact', by: null });
     expect(m.get('b')).toEqual({ contact: null, words: null, found: null });
+    // "Answered" and "Not contacted yet" never stand in one row
+    expect(shapeLastContacts([], [{ id: 'c', lastContactedAt: null, firstContactedAt: at(4) }], []).get('c')!.contact).toEqual({ at: at(4), how: 'Contact', by: null });
   });
   it('labels, and a long text cut around the word', () => {
     expect([howLabel('zoho', 'call'), howLabel('respondio', 'respondio'), howLabel('office_visit', 'visit')]).toEqual(['Phone call (Zoho)', 'respond.io', 'Visit']);

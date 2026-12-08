@@ -167,7 +167,7 @@ export default function OnlineLeadsPage() {
 
       <Paper variant="outlined" sx={{ overflowX: 'auto', mb: 2 }}>
         {error ? <Box p={2}><LoadError what="the online leads" error={error} onRetry={load} /></Box> : (
-          <Table size="small" sx={(t) => ({ minWidth: 940, '& td': { verticalAlign: 'top' }, [t.breakpoints.down('sm')]: phoneCards(2, 6) })}>
+          <Table size="small" sx={(t) => ({ minWidth: 940, '& td': { verticalAlign: 'top' }, '& td, & th': { px: 1.25 }, [t.breakpoints.down('sm')]: phoneCards(2, 6) })}>
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
                 <TableCell padding="checkbox">

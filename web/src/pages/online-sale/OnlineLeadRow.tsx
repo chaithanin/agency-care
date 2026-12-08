@@ -19,13 +19,16 @@ export interface LeadItem {
 /** Cells of a row; the empty and loading rows span the same number. */
 export const ROW_CELLS = 7;
 
+/** On two lines when it must: a chip that cannot break made the table wider than a laptop's screen. */
+const WRAPS = { height: 'auto', mt: 0.25, '& .MuiChip-label': { whiteSpace: 'normal', py: 0.25 } } as const;
+
 /** The first-answer state of a record, as a chip. One without a target (history) has none. */
 function AnswerChip({ it }: { it: LeadItem }) {
-  if (it.firstContactedAt) return <Chip size="small" color="success" variant="outlined" label={`Answered ${formatDateTime(it.firstContactedAt)}`} />;
+  if (it.firstContactedAt) return <Chip size="small" color="success" variant="outlined" sx={WRAPS} label={`Answered ${formatDateTime(it.firstContactedAt)}`} />;
   if (!it.responseDueAt) return null;
   return it.late
-    ? <Chip size="small" color="error" label={`Late, due ${formatDateTime(it.responseDueAt)}`} />
-    : <Chip size="small" color="warning" variant="outlined" label={`Answer by ${formatDateTime(it.responseDueAt)}`} />;
+    ? <Chip size="small" color="error" sx={WRAPS} label={`Late, due ${formatDateTime(it.responseDueAt)}`} />
+    : <Chip size="small" color="warning" variant="outlined" sx={WRAPS} label={`Answer by ${formatDateTime(it.responseDueAt)}`} />;
 }
 
 function Sellers({ it }: { it: LeadItem }) {
