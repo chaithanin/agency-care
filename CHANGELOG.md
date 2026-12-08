@@ -5,6 +5,12 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — A refused staff save writes nothing
+
+- **Team → Employees → Edit**: when the login or role change is refused (**You cannot change an account above
+  your own role**), nothing from that save is kept. Before, the phone, department or position sent with it was
+  already saved. Who may change what is the same as before.
+
 ## Unreleased — respond.io's chats in the Unified Inbox
 
 - **Online Sale → Unified Inbox** shows the chats customers have with us in respond.io: Facebook, Instagram,
