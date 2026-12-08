@@ -7,10 +7,14 @@ import { markFirstContact } from '../online-sale/first-contact';
 import { CustomerIndex, buildIndex, emailKey, phoneKeysOf } from '../integrations/zoho/zoho-import.rules';
 import { RespondIoAuthError, RespondIoClient, RespondIoRefusedError } from './respondio.client';
 import { ContactRow, MessageRow, epoch, readContact, readMessage } from './respondio-record.rules';
-import { CONTACT_SOURCES_SQL, FACTS_SQL, FIRST_ANSWERS_SQL, NEXT_CONTACTS_SQL, saveContacts, saveMessages } from './respondio-store';
 import {
-  ConversationFacts, MANUAL_RUN_MS, NotCustomers, RUN_DEAD_MS, RUN_MS, ReadState, RunDetail, afterPage, createsLeads, customerFromContact,
-  emptyDetail, externalIdOfContact, matchContact, syncOff, whyNotALead,
+  CONTACT_SOURCES_SQL, CREATING_SINCE_SQL, FACTS_SQL, FIRST_ANSWERS_SQL, GIVE_SELLERS_SQL, NEXT_CONTACTS_SQL, SELLER_OF_CONTACT_SQL, saveContacts, saveMessages,
+} from './respondio-store';
+import { isUnknownStage } from './respondio.constants';
+import { RESPONDIO_SOURCE } from '../online-sale/online-queue.rules';
+import {
+  ConversationFacts, EXTERNAL_ID_PREFIX, MANUAL_RUN_MS, NotCustomers, REFUSED, RUN_DEAD_MS, RUN_MS, ReadState, RunDetail, afterPage, createsLeads, customerFromContact,
+  emptyDetail, externalIdOfContact, matchContact, messagesRead, syncOff, whyNotALead,
 } from './respondio-sync.rules';
 
 /** Contacts joined or made into customers in one go: the only database connection is held that long. */
@@ -65,12 +69,12 @@ export class RespondIoSyncService {
   async run(trigger: RunDetail['trigger'], budgetMs: number): Promise<{ ok: boolean; error?: string; detail: RunDetail } | null> {
     if (this.running) return null;
     this.running = true;
-    const detail = emptyDetail(trigger);
+    const detail = emptyDetail(trigger, createsLeads());
     let runId: string | null = null;
     try {
       const alive = await this.prisma.respondIoSyncRun.findFirst({ where: { finishedAt: null, startedAt: { gt: new Date(Date.now() - RUN_DEAD_MS) } }, select: { id: true } });
       if (alive) return null;
-      runId = (await this.prisma.respondIoSyncRun.create({ data: { resource: 'all' }, select: { id: true } })).id;
+      runId = (await this.prisma.respondIoSyncRun.create({ data: { resource: 'all', detail: detail as never }, select: { id: true } })).id;
       const until = Date.now() + budgetMs;
       let error: string | undefined;
       const step = async (work: () => Promise<void>) => {
@@ -88,6 +92,8 @@ export class RespondIoSyncService {
       await step(async () => {
         Object.assign(detail, await this.settleAll());
         detail.answered = await this.markAnswers(null);
+        if (detail.creates) detail.given = (await this.prisma.$queryRawUnsafe<unknown[]>(GIVE_SELLERS_SQL, RESPONDIO_SOURCE, EXTERNAL_ID_PREFIX)).length;
+        detail.unknownStages = await this.unknownStages();
       });
       detail.unread = await this.prisma.respondIoContact.count({ where: { messagesThrough: null } }).catch(() => 0);
       await this.prisma.respondIoSyncRun.update({
@@ -155,7 +161,7 @@ export class RespondIoSyncService {
           // deleted or merged in respond.io: what we hold stays, and it goes to the back of the line
           detail.failed++;
           this.logger.warn(`respond.io: the messages of contact ${c.id} were refused: ${describeError(e)}`);
-          await this.prisma.respondIoContact.update({ where: { id: c.id }, data: { messagesThrough: big(c.through) ?? BigInt(0), messagesCheckedAt: new Date(), messagesCursor: null, messagesNewest: null } });
+          await this.prisma.respondIoContact.update({ where: { id: c.id }, data: { messagesThrough: big(c.through) ?? REFUSED, messagesCheckedAt: new Date(), messagesCursor: null, messagesNewest: null } });
           continue;
         }
         throw e;
@@ -205,6 +211,12 @@ export class RespondIoSyncService {
       };
       await this.prisma.respondIoContactChannel.upsert({ where: { id }, create: { id, ...data }, update: data });
     }
+  }
+
+  /** Stages somebody added or renamed in respond.io. Their contacts stay messages only until the name is known here. */
+  private async unknownStages(): Promise<RunDetail['unknownStages']> {
+    const all = await this.prisma.respondIoContact.groupBy({ by: ['lifecycle'], _count: { _all: true } });
+    return all.filter((s) => isUnknownStage(s.lifecycle)).map((s) => ({ name: s.lifecycle!, contacts: s._count._all })).sort((a, b) => b.contacts - a.contacts).slice(0, 20);
   }
 
   // ─── one event from the webhook ──────────────────────────────────────────────────────────────
@@ -265,10 +277,10 @@ export class RespondIoSyncService {
     const out: Settled = { joined: 0, created: 0, several: 0 };
     if (!ids.length) return out;
     const creating = createsLeads();
-    const contacts = (await this.prisma.respondIoContact.findMany({ where: { id: { in: ids }, link: null } })).map((c) => ({ ...storedRow(c), read: c.messagesThrough !== null }));
+    const contacts = (await this.prisma.respondIoContact.findMany({ where: { id: { in: ids }, link: null } })).map((c) => ({ ...storedRow(c), read: messagesRead(c.messagesThrough) }));
     if (!contacts.length) return out;
     const others = creating ? await this.notCustomers() : { phones: new Set<string>(), emails: new Set<string>() };
-    // its messages must have been read once, or "when the customer first wrote" is not known yet
+    // its messages must have been read to the end, or "when the customer first wrote" is not known yet
     const mayCreate = (c: ContactRow & { read: boolean }) => creating && c.read && !whyNotALead(c, others);
 
     const first = await this.customerIndex(this.prisma);
@@ -278,9 +290,12 @@ export class RespondIoSyncService {
       if (m.none === 'several') out.several++;
       return m.none === 'nobody' && mayCreate(c);
     });
+    const since = todo.some(mayCreate) ? (await this.prisma.$queryRawUnsafe<{ at: Date | null }[]>(CREATING_SINCE_SQL))[0]?.at ?? null : null;
     for (let i = 0; i < todo.length; i += SETTLE_BATCH) {
       const batch = todo.slice(i, i + SETTLE_BATCH);
-      const facts = await this.facts(batch.filter(mayCreate).map((c) => c.id));
+      const mayBe = batch.filter(mayCreate).map((c) => c.id);
+      const facts = await this.facts(mayBe);
+      const sellers = new Map(mayBe.length ? (await this.prisma.$queryRawUnsafe<{ id: number; employee_id: string }[]>(SELLER_OF_CONTACT_SQL, mayBe)).map((r) => [r.id, r.employee_id]) : []);
       const did = await this.prisma.$transaction(async (tx) => {
         const n = { joined: 0, created: 0 };
         await tx.$executeRawUnsafe(SETTLE_LOCK);
@@ -293,9 +308,9 @@ export class RespondIoSyncService {
           let by: string = 'by' in m ? m.by : '';
           if (!customerId) {
             if (!('none' in m) || m.none !== 'nobody' || !mayCreate(c)) continue;
-            const now = new Date();
+            const now = new Date(); // when it is written, not when the run began
             const f = facts.get(c.id) ?? { firstInAt: null, lastInAt: null, firstAnswerAt: null, channelName: null, channelSource: null };
-            customerId = (await tx.customerLead.create({ data: customerFromContact(c, f, now) as never, select: { id: true } })).id;
+            customerId = (await tx.customerLead.create({ data: customerFromContact(c, f, { now, since, sellerId: sellers.get(c.id) ?? null }) as never, select: { id: true } })).id;
             by = 'created';
             remember(idx, customerId, c);
             n.created++;

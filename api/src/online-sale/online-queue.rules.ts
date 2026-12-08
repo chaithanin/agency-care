@@ -3,6 +3,7 @@ import { businessInstants, dayRangeFilter } from '../common/day-range';
 import { searchWords } from '../common/written-report';
 import { ORIGINS, originOf, originWhere } from '../customer-lead/origin.rules';
 import { CLOSED_LEAD_STATES } from '../customer-lead/lead-status';
+import { customerInRespondIoSql } from '../respondio/respondio-store';
 import { QUEUE_VIEWS, type QueueView } from './online-sale.rules';
 import { leadSql, type ContactKind } from './lead-or-message.rules';
 
@@ -29,7 +30,7 @@ export interface QueueQuery {
 export interface QueueFilters {
   kind: ContactKind; view: QueueView; sort: QueueSort; page: number; pageSize: number;
   origins: string[]; words: string[]; arrived?: { gte?: Date; lt?: Date };
-  /** An employee id, or a name typed on the record when no employee holds it. */
+  /** An employee id (a record without a seller counts for the person respond.io has assigned), or a name typed on the record when no employee holds it. */
   seller: { employeeId: string } | { name: string } | null;
 }
 
@@ -157,6 +158,10 @@ export function wordSql(word: string, p: Params, showRespondIo: boolean): string
     `l."id" IN (SELECT z."customer_lead_id" FROM "zoho_activities" z WHERE z."customer_lead_id" IS NOT NULL AND concat_ws(' ', z."title", z."body") ILIKE ${like})`,
     `l."id" IN (SELECT w."customer_lead_id" FROM "wa_messages" w WHERE w."customer_lead_id" IS NOT NULL AND w."direction" = 'out' AND w."text" ILIKE ${like})`,
   ];
+  // the stage in respond.io and the person it is assigned to there, as the row shows them
+  if (showRespondIo) {
+    or.push(`l."id" IN (SELECT x.lead_id FROM (${customerInRespondIoSql()}) x LEFT JOIN "employees" e ON e."id" = x.employee_id WHERE concat_ws(E'\n', x.stage, e."name", e."nickname") ILIKE ${like})`);
+  }
   const num = phoneDigits(word);
   if (num) {
     const d = p.add(`%${num}%`);
@@ -172,6 +177,8 @@ export function wordSql(word: string, p: Params, showRespondIo: boolean): string
 
 /** Every online record the list shows, the same set as ONLINE_BASE (legacy records stay on the import page). */
 export const ONLINE_SQL = `l."lead_type" = 'online' AND l."data_scope" <> 'legacy'`;
+/** Nobody has it here. The same rule as the customer list's "unassigned". */
+export const NO_SELLER_SQL = `(cardinality(l."owner_ids") = 0 AND COALESCE(l."owner_name", '') = '')`;
 /** When the customer reached out: the source's own time, else when the record was made. */
 export const ARRIVED_SQL = `COALESCE(l."original_created_at", l."created_at")`;
 
@@ -197,9 +204,12 @@ export function sharedConditions(f: Pick<QueueFilters, 'origins' | 'words' | 'ar
   if (f.arrived?.gte) and.push(`${ARRIVED_SQL} >= ${p.time(f.arrived.gte)}`);
   if (f.arrived?.lt) and.push(`${ARRIVED_SQL} < ${p.time(f.arrived.lt)}`);
   if (f.seller) {
-    and.push('employeeId' in f.seller
-      ? `${p.add(f.seller.employeeId)} = ANY (l."owner_ids")`
-      : `(cardinality(l."owner_ids") = 0 AND lower(btrim(l."owner_name")) = lower(${p.add(f.seller.name)}::text))`);
+    if ('name' in f.seller) and.push(`(cardinality(l."owner_ids") = 0 AND lower(btrim(l."owner_name")) = lower(${p.add(f.seller.name)}::text))`);
+    else {
+      const id = p.add(f.seller.employeeId);
+      const owns = `${id} = ANY (l."owner_ids")`;
+      and.push(showRespondIo ? `(${owns} OR (${NO_SELLER_SQL} AND l."id" IN (SELECT x.lead_id FROM (${customerInRespondIoSql()}) x WHERE x.employee_id = ${id})))` : owns);
+    }
   }
   for (const w of f.words) and.push(wordSql(w, p, showRespondIo));
   return and;
@@ -236,7 +246,7 @@ export function queueSql(f: QueueFilters, ctx: QueueContext): { sql: string; par
   const sql = `WITH q AS MATERIALIZED (
   SELECT l."id" AS id, l."name" AS name, ${ARRIVED_SQL} AS arrived,
     ${leadSql(p.add(ctx.pileIds))} AS is_lead,
-    (cardinality(l."owner_ids") = 0 AND COALESCE(l."owner_name", '') = '') AS unassigned,
+    ${NO_SELLER_SQL} AS unassigned,
     (${p.add(ctx.employeeId ?? '')} = ANY (l."owner_ids")) AS mine,
     (${open} AND (${waiting} OR COALESCE(l."next_follow_up_at" <= ${today}, false))) AS due,
     (${open} AND ((${waiting} AND ${answerBy} < ${now}) OR COALESCE(l."next_follow_up_at" < ${now}, false))) AS overdue,

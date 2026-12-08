@@ -1,3 +1,4 @@
+import { SELLING_POSITIONS } from '../common/positions';
 import type { ContactRow, MessageRow } from './respondio-record.rules';
 import { RESPONDIO_ANSWER_SQL } from './respondio-record.rules';
 
@@ -101,3 +102,42 @@ export const CONTACT_SOURCES_SQL = `SELECT DISTINCT m."contact_id" AS id, COALES
   LEFT JOIN "respondio_channels" ch ON ch."id" = m."channel_id"
   LEFT JOIN "respondio_contact_channels" cc ON cc."id" = m."channel_id"
  WHERE m."contact_id" = ANY ($1::int[]) AND COALESCE(ch."source", cc."source") IS NOT NULL`;
+
+// ─── people: a respond.io user is an employee when the e-mail says so ──────────────────────────────
+
+/** The active employee with a login address; an address two of them share names nobody. */
+const STAFF_BY_EMAIL = `(SELECT lower(btrim(su."email")) AS email, min(se."id") AS employee_id, min(se."position"::text) AS position
+    FROM "employees" se JOIN "users" su ON su."id" = se."user_id" WHERE se."is_active" AND COALESCE(su."email", '') ~ '@' GROUP BY 1 HAVING count(*) = 1)`;
+/** `c` is respondio_contacts; gives `s`. */
+const ASSIGNEE_JOIN = `"respondio_users" ru ON ru."id" = c."assignee_id" LEFT JOIN ${STAFF_BY_EMAIL} s ON s.email = lower(btrim(ru."email"))`;
+
+/**
+ * What respond.io says about each customer joined to it: the stage, and which of our people the
+ * conversation is assigned to there. One row per customer: of several contacts, the one with the
+ * newest message. A couple of thousand rows in all, so lists read it whole and once.
+ */
+export const customerInRespondIoSql = (and = ''): string => `SELECT DISTINCT ON (k."customer_lead_id") k."customer_lead_id" AS lead_id, c."lifecycle" AS stage, s.employee_id
+    FROM "respondio_contact_links" k JOIN "respondio_contacts" c ON c."id" = k."respondio_contact_id" LEFT JOIN ${ASSIGNEE_JOIN}
+   WHERE k."customer_lead_id" IS NOT NULL${and}
+   ORDER BY k."customer_lead_id", c."messages_through" DESC NULLS LAST, c."id" DESC`;
+
+/** Only somebody who sells can be given a customer, as everywhere (OnlineSaleService.assign). respond.io also has marketing people. */
+const SELLS = `s.position IN (${SELLING_POSITIONS.map((p) => `'${p}'`).join(', ')})`;
+
+/** The seller of each of these contacts, for the customer made from it. */
+export const SELLER_OF_CONTACT_SQL = `SELECT c."id", s.employee_id FROM "respondio_contacts" c LEFT JOIN ${ASSIGNEE_JOIN} WHERE c."id" = ANY ($1::int[]) AND ${SELLS}`;
+
+/**
+ * A customer this sync made, still without a seller, gets the one respond.io has assigned since. Never
+ * a customer from anywhere else, and never one that somebody gave to a seller or took from one in
+ * Agency Care (`assign` in its history): that decision stands. Nobody is notified; respond.io told them.
+ */
+export const GIVE_SELLERS_SQL = `UPDATE "customer_leads" l SET "owner_ids" = ARRAY[s.employee_id], "updated_at" = (now() AT TIME ZONE 'UTC')
+  FROM "respondio_contacts" c JOIN ${ASSIGNEE_JOIN}
+ WHERE l."data_source" = $1::text AND l."external_record_id" = $2::text || c."id"::text AND ${SELLS}
+   AND cardinality(l."owner_ids") = 0 AND COALESCE(l."owner_name", '') = ''
+   AND NOT EXISTS (SELECT 1 FROM "audit_logs" a WHERE a."entity" = 'customer_lead' AND a."entity_id" = l."id" AND a."action" = 'assign')
+RETURNING l."id"`;
+
+/** When new leads were first made from respond.io. A conversation that began before it is history, however recent. */
+export const CREATING_SINCE_SQL = `SELECT min(r."started_at") AS at FROM "respondio_sync_runs" r WHERE r."detail"->>'creates' = 'true'`;

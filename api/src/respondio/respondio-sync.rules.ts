@@ -4,6 +4,8 @@ import { RESPONDIO_SOURCE } from '../online-sale/online-queue.rules';
 import { CustomerIndex, emailKey, phoneKeysOf } from '../integrations/zoho/zoho-import.rules';
 import { respondIoHidden } from '../common/feature-flags';
 import { ContactRow, contactName } from './respondio-record.rules';
+import { channelOfSource, projectOfChannel, sourceText } from './respondio-channel.rules';
+import { isCustomerStage, lifecycleToPrimaryType } from './respondio.constants';
 
 /**
  * respond.io, kept up to date (2026-12-08: "add a connector for respond.io to get all our messages,
@@ -12,7 +14,7 @@ import { ContactRow, contactName } from './respondio-record.rules';
  *
  * The messages are kept as messages (`respondio_messages`). A contact is joined to the customer who
  * has its phone or e-mail. It becomes a NEW customer only when the owner has switched that on, and
- * then only when it is a lead by our rule and by respond.io's own lifecycle.
+ * then only when it is a lead by our rule and has one of the customer stages in respond.io.
  */
 
 type Env = Record<string, string | undefined>;
@@ -68,7 +70,8 @@ export function cursorOf(next: unknown): string | null {
 
 // ─── who is it ────────────────────────────────────────────────────────────────────────────────
 
-export const externalIdOfContact = (id: number) => `respondio:contact:${id}`;
+export const EXTERNAL_ID_PREFIX = 'respondio:contact:';
+export const externalIdOfContact = (id: number) => `${EXTERNAL_ID_PREFIX}${id}`;
 
 export type Match = { customerId: string; by: 'phone' | 'email' | 'created' } | { none: 'nobody' | 'several' };
 
@@ -92,17 +95,6 @@ export function matchContact(c: Pick<ContactRow, 'id' | 'phone' | 'email'>, idx:
   return { none: 'nobody' };
 }
 
-/**
- * Does respond.io's lifecycle call this contact a lead? The stage names are the workspace's own (New
- * Lead, Hot Lead, ...), so the word is looked for. "Cold Lead" is respond.io's lost stage. The
- * workspace's Email, Agent and "Automated email (report)" stages are not leads (LIFECYCLE_MAP, which is
- * for display, files them there).
- */
-export function lifecycleIsLead(lifecycle: string | null | undefined): boolean {
-  const s = (lifecycle ?? '').toLowerCase();
-  return /\bleads?\b/.test(s) && !/\b(cold|lost|dead|not|no|non|bad|fake|spam|un\w+|dis\w+)\b/.test(s);
-}
-
 /** An address that no person reads: a report or a notification, whatever its lifecycle says. */
 const AUTOMATIC = /^(no-?_?reply|do-?_?not-?_?reply|mailer-daemon|postmaster|notifications?|bounces?)\b/i;
 
@@ -111,22 +103,13 @@ export interface NotCustomers { phones: Set<string>; emails: Set<string> }
 /** Why a contact nobody matches does not become a new customer; null when it does. */
 export function whyNotALead(c: ContactRow, others: NotCustomers): string | null {
   if (c.blocked) return 'blocked in respond.io';
-  if (!lifecycleIsLead(c.lifecycle)) return 'not a lead in respond.io';
+  if (!isCustomerStage(c.lifecycle)) return 'not a customer stage in respond.io';
   if (!reachable(c)) return 'no phone or e-mail';
   // reachable, but not by a number that can be told apart from another person's
   if (!phoneKeysOf([c.phone]).length && !emailKey(c.email)) return 'no usable phone or e-mail';
   if (c.email && AUTOMATIC.test(c.email.trim()) && !phoneKeysOf([c.phone]).length) return 'an automatic address';
   if (phoneKeysOf([c.phone]).some((k) => others.phones.has(k)) || others.emails.has(emailKey(c.email) ?? '')) return 'an agency or a colleague';
   return null;
-}
-
-/** respond.io's channel type as one of Agency Care's online channels. */
-export function channelOfSource(source: string | null | undefined): string {
-  const s = (source ?? '').toLowerCase();
-  for (const [word, channel] of [['whatsapp', 'whatsapp'], ['instagram', 'instagram'], ['facebook', 'facebook'], ['messenger', 'facebook'], ['line', 'line_official'], ['tiktok', 'tiktok'], ['telegram', 'telegram']]) {
-    if (s.includes(word)) return channel;
-  }
-  return 'other';
 }
 
 /** What the stored messages say about a contact. */
@@ -136,27 +119,33 @@ const YEAR_MS = 365 * 86_400_000;
 
 /**
  * The customer a respond.io lead becomes. It arrived when the customer first WROTE, not when it was
- * read, and the 1-hour target counts from there: a conversation older than a day gets none, or it
- * would be late the moment it appears. Somebody silent for over a year is kept as history, the rule
- * the Zoho import follows. No seller: it waits in "No seller yet".
+ * read. Its seller is the person respond.io has assigned, when that is one of our sellers.
  *
- * `source` is the channel's name and never "respond.io": that text is shown on pages which do not know
- * the RESPONDIO_HIDDEN switch. Where it came from is `dataSource`.
+ * The 1-hour target (and with it every reminder) is only for a conversation that began after leads
+ * were first made from respond.io (`since`): the first runs bring years of people, and nobody may be
+ * rung about them. Later the usual rule holds too (intakeTarget: not older than a day). Somebody
+ * silent for over a year is kept as history, the rule the Zoho import follows.
+ *
+ * `source` is the channel and never "respond.io": that text is shown on pages which do not know the
+ * RESPONDIO_HIDDEN switch. Where it came from is `dataSource`.
  */
-export function customerFromContact(c: ContactRow, f: ConversationFacts, now: Date) {
+export function customerFromContact(c: ContactRow, f: ConversationFacts, o: { now: Date; since: Date | null; sellerId: string | null }) {
   const wrote = f.firstInAt ?? (c.remote_created_at ? new Date(c.remote_created_at) : null);
   const last = f.lastInAt ?? wrote;
-  const history = !!last && now.getTime() - last.getTime() > YEAR_MS;
+  const history = !!last && o.now.getTime() - last.getTime() > YEAR_MS;
+  // nobody who has not written is waiting for an answer
+  const rings = !history && !!f.firstInAt && !!o.since && f.firstInAt.getTime() >= o.since.getTime();
+  const project = projectOfChannel(f.channelName);
   return {
     name: contactName(c, c.id),
     firstName: c.first_name, lastName: c.last_name,
     phone: c.phone, email: emailKey(c.email),
-    leadType: 'online', onlineChannel: channelOfSource(f.channelSource), source: f.channelName ?? f.channelSource,
-    status: 'active', primaryType: 'lead', ownerIds: [] as string[], ownerName: null,
-    dataSource: RESPONDIO_SOURCE, externalRecordId: externalIdOfContact(c.id), importedAt: now,
+    leadType: 'online', onlineChannel: channelOfSource(f.channelSource, f.channelName), source: sourceText(f.channelSource, f.channelName),
+    interestedProjects: project ? [project] : [],
+    status: 'active', primaryType: lifecycleToPrimaryType(c.lifecycle) ?? 'lead', ownerIds: o.sellerId ? [o.sellerId] : [], ownerName: null,
+    dataSource: RESPONDIO_SOURCE, externalRecordId: externalIdOfContact(c.id), importedAt: o.now,
     originalCreatedAt: wrote,
-    // nobody who has not written is waiting for an answer
-    responseDueAt: history || !f.firstInAt ? null : intakeTarget(f.firstInAt, now),
+    responseDueAt: rings ? intakeTarget(f.firstInAt, o.now) : null,
     firstContactedAt: f.firstAnswerAt,
     dataScope: history ? 'legacy' : 'operational', reportEligible: !history,
   };
@@ -171,12 +160,26 @@ export const MANUAL_RUN_MS = 45_000;
 /** A run that never said it finished (the server was replaced) stops blocking the next after this. */
 export const RUN_DEAD_MS = 12 * 60_000;
 
+/** The messages of this contact were refused before any was read: deleted or merged in respond.io. It is asked again, last in line. */
+export const REFUSED = BigInt(-1);
+/** A contact may become a customer only once its messages are here: before that, when they wrote is not known. */
+export const messagesRead = (through: bigint | null) => through !== null && through !== REFUSED;
+
 /** What a run did, kept on its row. */
 export interface RunDetail {
-  trigger: 'cron' | 'manual'; contacts: number; changed: number; read: number; messages: number; joined: number; created: number; several: number; answered: number;
+  trigger: 'cron' | 'manual';
+  /** Whether this run made new leads. Written when it starts: the first such run is when the 1-hour targets begin (CREATING_SINCE_SQL). */
+  creates: boolean;
+  contacts: number; changed: number; read: number; messages: number; joined: number; created: number; several: number; answered: number;
+  /** Customers made here earlier that got the seller respond.io assigned since. */
+  given: number;
   /** Contacts whose messages have never been read to the end. */
   unread: number;
   /** Contacts whose messages respond.io refused (deleted or merged there). */
   failed: number;
+  /** Stages in respond.io that Agency Care does not know, with how many contacts each has: those stay messages only. */
+  unknownStages: { name: string; contacts: number }[];
 }
-export const emptyDetail = (trigger: RunDetail['trigger']): RunDetail => ({ trigger, contacts: 0, changed: 0, read: 0, messages: 0, joined: 0, created: 0, several: 0, answered: 0, unread: 0, failed: 0 });
+export const emptyDetail = (trigger: RunDetail['trigger'], creates = false): RunDetail => ({
+  trigger, creates, contacts: 0, changed: 0, read: 0, messages: 0, joined: 0, created: 0, several: 0, answered: 0, given: 0, unread: 0, failed: 0, unknownStages: [],
+});

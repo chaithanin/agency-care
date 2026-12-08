@@ -5,7 +5,9 @@ import type { RequestUser } from '../common/current-user.decorator';
 import { OnlineSaleService } from './online-sale.service';
 import { queueContext } from './contact-kind';
 import { readLastContacts, type LastContact } from './last-contact';
-import { ONLINE_SQL, QueueQuery, SELLER_NAME_PREFIX, onlineOriginOf, queueFilters, queueSql, readCounts } from './online-queue.rules';
+import { respondIoHidden } from '../common/feature-flags';
+import { customerInRespondIoSql } from '../respondio/respondio-store';
+import { NO_SELLER_SQL, ONLINE_SQL, QueueQuery, SELLER_NAME_PREFIX, onlineOriginOf, queueFilters, queueSql, readCounts } from './online-queue.rules';
 
 /** Copied in more than a day after the customer wrote: the list says when it was added. */
 const ADDED_LATER_MS = 24 * 3600_000;
@@ -13,8 +15,8 @@ const ADDED_LATER_MS = 24 * 3600_000;
 /**
  * Online Leads, the list (2026-12-08): leads and message contacts in two sections, searched by any
  * word, by the day they arrived and by seller, with the last contact and its words in every row.
- * Five reads for a page whatever its size: the list itself, the rows, their sellers, where they came
- * from, and the last contacts. Who may read it: OnlineSaleService.viewer, the same as every route here.
+ * Six reads for a page whatever its size: the list itself, the rows, respond.io's stages, the sellers,
+ * where they came from, and the last contacts. Who may read it: OnlineSaleService.viewer, the same as every route here.
  */
 @Injectable()
 export class OnlineQueueService {
@@ -43,9 +45,12 @@ export class OnlineQueueService {
     const place = new Map(ids.map((id, i) => [id, i]));
     rows.sort((a, b) => place.get(a.id)! - place.get(b.id)!);
 
-    // the list stands without these three; what could not be read is named, never shown as "nothing"
+    // the list stands without these; what could not be read is named, never shown as "nothing"
     const reads = new ReadTally(this.logger, 'Online Leads');
-    const ownerIds = [...new Set(rows.flatMap((r) => r.ownerIds ?? []))];
+    const there = ctx.showRespondIo && ids.length ? await reads.of('the respond.io stages', this.prisma.$queryRawUnsafe<{ lead_id: string; stage: string | null; employee_id: string | null }[]>(
+      customerInRespondIoSql(' AND k."customer_lead_id" = ANY ($1::text[])'), ids), []) : [];
+    const inRespondIo = new Map(there.map((t) => [t.lead_id, t]));
+    const ownerIds = [...new Set([...rows.flatMap((r) => r.ownerIds ?? []), ...there.flatMap((t) => (t.employee_id ? [t.employee_id] : []))])];
     const owners = ownerIds.length
       ? await reads.of('the sellers', this.prisma.employee.findMany({ where: { id: { in: ownerIds } }, select: { id: true, name: true, isActive: true } }), []) : [];
     const campaigns = ids.length ? await reads.of('the campaigns', this.prisma.customerRecord.findMany({
@@ -66,12 +71,16 @@ export class OnlineQueueService {
         const from = recordOf(r.id, 'attribution');
         const arrivedAt = r.originalCreatedAt ?? r.createdAt;
         const { dataSource, ...row } = r;
+        const rio = inRespondIo.get(r.id);
+        // named only beside another seller or none: the same person twice says nothing
+        const assigned = rio?.employee_id && !r.ownerIds.includes(rio.employee_id) ? owner.get(rio.employee_id) : null;
         return {
           ...row,
           origin: onlineOriginOf(dataSource, r.onlineChannel, ctx.showRespondIo),
           campaign: text(from.campaign) ?? text(from.ad), leadForm: text(from.leadForm),
           project: [...(r.interestedProjects ?? [])].join(', ') || r.interestedIn || r.qualProject || text(recordOf(r.id, 'zoho_interest').project),
           owners: (r.ownerIds ?? []).map((id) => ({ id, name: owner.get(id)?.name ?? null, left: owner.get(id)?.isActive === false })),
+          respondIo: rio ? { stage: rio.stage, seller: assigned ? { id: assigned.id, name: assigned.name } : null } : null,
           arrivedAt,
           addedAt: r.createdAt.getTime() - arrivedAt.getTime() > ADDED_LATER_MS ? r.createdAt : null,
           late: !r.firstContactedAt && !!r.responseDueAt && r.responseDueAt.getTime() < now.getTime(),
@@ -84,10 +93,13 @@ export class OnlineQueueService {
   /** Everybody who holds an online record now, for the seller filter: people who left too, and names without an account. */
   async holders(user: RequestUser) {
     await this.online.viewer(user);
+    const owned = `SELECT o.id FROM "customer_leads" l CROSS JOIN LATERAL unnest(l."owner_ids") AS o(id) WHERE ${ONLINE_SQL}`;
+    // the same people as the filter finds (sharedConditions): nobody here, somebody in respond.io
+    const there = `SELECT x.employee_id FROM "customer_leads" l JOIN (${customerInRespondIoSql()}) x ON x.lead_id = l."id" WHERE ${ONLINE_SQL} AND ${NO_SELLER_SQL} AND x.employee_id IS NOT NULL`;
     const people = await this.prisma.$queryRawUnsafe<{ id: string; name: string | null; active: boolean | null; n: number }[]>(
-      `SELECT o.id, e."name" AS name, e."is_active" AS active, count(*)::int AS n
-         FROM "customer_leads" l CROSS JOIN LATERAL unnest(l."owner_ids") AS o(id) LEFT JOIN "employees" e ON e."id" = o.id
-        WHERE ${ONLINE_SQL} GROUP BY o.id, e."name", e."is_active"`,
+      `SELECT h.id, e."name" AS name, e."is_active" AS active, count(*)::int AS n
+         FROM (${respondIoHidden() ? owned : `${owned} UNION ALL ${there}`}) h(id) LEFT JOIN "employees" e ON e."id" = h.id
+        GROUP BY h.id, e."name", e."is_active"`,
     );
     const names = await this.prisma.$queryRawUnsafe<{ name: string; n: number }[]>(
       `SELECT min(btrim(l."owner_name")) AS name, count(*)::int AS n FROM "customer_leads" l
