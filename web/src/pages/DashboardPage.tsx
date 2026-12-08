@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Box, Chip, LinearProgress, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography, Grid, Card, CardContent,
-  Dialog, DialogTitle, DialogContent, IconButton, InputAdornment, Divider, MenuItem, Button,
+  Dialog, DialogTitle, DialogContent, IconButton, InputAdornment, Divider, Link, MenuItem, Button,
 } from '@mui/material';
 import {
   Search, Groups, PeopleAlt, Close,
   CheckCircle, DoNotDisturbOn, FiberManualRecord,
 } from '@mui/icons-material';
-import { Link } from 'react-router-dom';
+import { Link as RouterLink } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -368,52 +368,58 @@ export default function DashboardPage() {
           */}
           <Grid container spacing={2} mb={1}>
             <Grid item xs={12} sm={6} md={4}>
-              <Card variant="outlined" onClick={() => setNlOpen(true)} sx={{ borderTop: '3px solid #4F46E5', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
-                <CardContent sx={{ py: 1.75 }}>
-                  <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>New Customer Registered</Typography>
-                  <Typography variant="h4" fontWeight={800} sx={{ color: '#4F46E5', lineHeight: 1.1 }}>
-                    <CountUp value={nl?.total ?? 0} format={int} index={0} />
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ fontSize: 13 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography>
-                  <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center' }}>
-                    {breakdown.map(([lab, n], i) => (
-                      <Typography key={lab} variant="body2" sx={{ fontSize: 14 }}>
-                        {i > 0 && <Box component="span" sx={{ color: 'text.disabled', mx: 0.4 }}>·</Box>}
-                        <b>{lab}</b> {n}
-                      </Typography>
-                    ))}
-                  </Box>
-                  {nl && nl.byType.online > 0 && nl.platforms.length > 0 && (
-                    <Typography variant="body2" color="text.secondary" sx={{ display: 'block', mt: 0.5, fontSize: 13 }}>
-                      Online: {nl.platforms.map((p) => `${p.label} ${p.count}`).join(' · ')}
+              <DrillDown label="Show the new customers" onClick={() => setNlOpen(true)}>
+                <Card variant="outlined" sx={{ borderTop: '3px solid #4F46E5', height: '100%' }}>
+                  <CardContent sx={{ py: 1.75 }}>
+                    <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>New Customer Registered</Typography>
+                    <Typography variant="h4" fontWeight={800} sx={{ color: '#4F46E5', lineHeight: 1.1 }}>
+                      <CountUp value={nl?.total ?? 0} format={int} index={0} />
                     </Typography>
-                  )}
-                </CardContent>
-              </Card>
+                    <Typography variant="body2" color="text.secondary" sx={{ fontSize: 13 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography>
+                    <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center' }}>
+                      {breakdown.map(([lab, n], i) => (
+                        <Typography key={lab} variant="body2" sx={{ fontSize: 14 }}>
+                          {i > 0 && <Box component="span" sx={{ color: 'text.disabled', mx: 0.4 }}>·</Box>}
+                          <b>{lab}</b> {n}
+                        </Typography>
+                      ))}
+                    </Box>
+                    {nl && nl.byType.online > 0 && nl.platforms.length > 0 && (
+                      <Typography variant="body2" color="text.secondary" sx={{ display: 'block', mt: 0.5, fontSize: 13 }}>
+                        Online: {nl.platforms.map((p) => `${p.label} ${p.count}`).join(' · ')}
+                      </Typography>
+                    )}
+                  </CardContent>
+                </Card>
+              </DrillDown>
             </Grid>
             <Grid item xs={6} sm={3} md={4}>
-              <Card variant="outlined" onClick={openHolding} sx={{ borderTop: '3px solid #f59e0b', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
-                <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
-                  <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
-                  <Typography variant="h4" fontWeight={800} sx={{ color: '#f59e0b', lineHeight: 1.1 }}>
-                    <CountUp value={ov.holdings} format={int} index={1} />
-                  </Typography>
-                  <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>Holding</Typography>
-                  <Typography variant="body2" color="text.secondary" display="block" sx={{ fontSize: 13 }}>deals in the Holding stage now</Typography>
-                </CardContent>
-              </Card>
+              <DrillDown label="Show the holding deals" onClick={openHolding}>
+                <Card variant="outlined" sx={{ borderTop: '3px solid #f59e0b', height: '100%' }}>
+                  <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
+                    <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
+                    <Typography variant="h4" fontWeight={800} sx={{ color: '#f59e0b', lineHeight: 1.1 }}>
+                      <CountUp value={ov.holdings} format={int} index={1} />
+                    </Typography>
+                    <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>Holding</Typography>
+                    <Typography variant="body2" color="text.secondary" display="block" sx={{ fontSize: 13 }}>deals in the Holding stage now</Typography>
+                  </CardContent>
+                </Card>
+              </DrillDown>
             </Grid>
             <Grid item xs={6} sm={3} md={4}>
-              <Card variant="outlined" onClick={() => setActDrill(true)} sx={{ borderTop: '3px solid #16a34a', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
-                <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
-                  <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
-                  <Typography variant="h4" fontWeight={800} sx={{ color: '#16a34a', lineHeight: 1.1 }}>
-                    <CountUp value={ov.activity.total} format={int} index={2} />
-                  </Typography>
-                  <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>Total Salespeople Activity Today</Typography>
-                  <Typography variant="body2" color="text.secondary" display="block">{ACTIVITY_LINES.map((l) => `${l.label} ${l.of(ov.activity)}`).join(' · ')}</Typography>
-                </CardContent>
-              </Card>
+              <DrillDown label="Show the activities of today" onClick={() => setActDrill(true)}>
+                <Card variant="outlined" sx={{ borderTop: '3px solid #16a34a', height: '100%' }}>
+                  <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
+                    <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
+                    <Typography variant="h4" fontWeight={800} sx={{ color: '#16a34a', lineHeight: 1.1 }}>
+                      <CountUp value={ov.activity.total} format={int} index={2} />
+                    </Typography>
+                    <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>Total Salespeople Activity Today</Typography>
+                    <Typography variant="body2" color="text.secondary" display="block">{ACTIVITY_LINES.map((l) => `${l.label} ${l.of(ov.activity)}`).join(' · ')}</Typography>
+                  </CardContent>
+                </Card>
+              </DrillDown>
             </Grid>
           </Grid>
 
@@ -692,7 +698,7 @@ export default function DashboardPage() {
           <Stack spacing={1.5}>
             <Box>
               <Typography variant="h6" component="p">
-                {report.agency?.id ? <Link to={`/agencies/${report.agency.id}`}>{report.agency.code} {report.agency.name}</Link> : `${report.agency?.code ?? ''} ${report.agency?.name ?? ''}`}
+                {report.agency?.id ? <Link component={RouterLink} to={`/agencies/${report.agency.id}`} underline="hover">{report.agency.code} {report.agency.name}</Link> : `${report.agency?.code ?? ''} ${report.agency?.name ?? ''}`}
               </Typography>
               <Stack direction="row" gap={0.75} mt={0.5} flexWrap="wrap" useFlexGap>
                 <Chip size="small" label={statusLabel(report.status)} color={statusColor(report.status, 'plan')} />
@@ -704,7 +710,7 @@ export default function DashboardPage() {
               <Box key={lab}><Typography variant="body2" color="text.secondary" fontWeight={700}>{lab}</Typography><Typography variant="body1" sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{v}</Typography></Box>
             ))}
             {report.report?.newLeads ? <Box><Typography variant="body2" color="text.secondary" fontWeight={700}>New Leads</Typography><Typography variant="body1">{report.report.newLeads}</Typography></Box> : null}
-            <Button component={Link} to={`/visits/${report.id}`} variant="contained" sx={{ alignSelf: 'flex-start' }}>Open the activity</Button>
+            <Button component={RouterLink} to={`/visits/${report.id}`} variant="contained" sx={{ alignSelf: 'flex-start' }}>Open the activity</Button>
           </Stack>
         )}
       </ListDialog>
@@ -737,7 +743,7 @@ export default function DashboardPage() {
             {holdShown.map((r) => (
               <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setHoldInfo(r)}>
                 <TableCell sx={{ fontWeight: 600 }}>{r.customer}</TableCell>
-                <TableCell>{r.agencyId && r.agency ? <Link to={`/agencies/${r.agencyId}`} onClick={(e) => e.stopPropagation()}>{r.agency}</Link> : (r.agency || '—')}</TableCell>
+                <TableCell>{r.agencyId && r.agency ? <Link component={RouterLink} to={`/agencies/${r.agencyId}`} underline="hover" onClick={(e) => e.stopPropagation()}>{r.agency}</Link> : (r.agency || '—')}</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
                   <Typography variant="body2">{fmtDate(r.holdFrom)}</Typography>
                   <Typography variant="caption" color="text.secondary">{r.daysHeld === 0 ? 'since today' : `${r.daysHeld} day${r.daysHeld === 1 ? '' : 's'} on hold`}</Typography>
@@ -745,7 +751,7 @@ export default function DashboardPage() {
                 <TableCell>{r.project || '—'}</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
                   {r.holdTo
-                    ? <Typography variant="body2">{fmtDate(r.holdTo)}</Typography>
+                    ? <Typography variant="body2"><Box component="span" sx={{ display: { sm: 'none' }, color: 'text.secondary' }}>Finish </Box>{fmtDate(r.holdTo)}</Typography>
                     : <Button size="small" sx={{ ml: -0.75 }} onClick={(e) => { e.stopPropagation(); openFollowUp(r); }}>Set finish date</Button>}
                 </TableCell>
                 <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatMoney(r.value)}</TableCell>
@@ -787,7 +793,7 @@ export default function DashboardPage() {
               ))}
               <Stack direction="row" gap={1} flexWrap="wrap" mt={0.5}>
                 <Button variant="contained" size="small" onClick={() => { const r = holdInfo; setHoldInfo(null); openFollowUp(r); }}>{holdInfo.holdTo ? 'Follow up' : 'Set finish date'}</Button>
-                <Button component={Link} to={`/deals?q=${encodeURIComponent(holdInfo.bookingNo)}`} variant="outlined" size="small">→ Open the deal</Button>
+                <Button component={RouterLink} to={`/deals?q=${encodeURIComponent(holdInfo.bookingNo)}`} variant="outlined" size="small">→ Open the deal</Button>
               </Stack>
             </Stack>
           )}

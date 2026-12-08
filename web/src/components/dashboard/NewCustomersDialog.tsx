@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link as RouterLink } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, Stack, Table, TableBody, TableCell, TableHead,
+  Alert, Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, Link, Stack, Table, TableBody, TableCell, TableHead,
   TableRow, Tooltip, Typography,
 } from '@mui/material';
 import Close from '@mui/icons-material/Close';
@@ -11,6 +11,7 @@ import { formatDate } from '../../utils/format';
 import { NOT_RECORDED, assignedText, leadBriefText, type LeadBrief } from '../../utils/leadBrief';
 import { phoneCards } from '../../utils/phoneCards';
 import { statusLabel } from '../../utils/status';
+import { stickyTools } from '../../utils/stickyTools';
 import LeadBriefView, { LeadContacted, LeadDiscussed, LeadNext, LeadPipeline } from '../LeadBriefView';
 import { AuthPhoto } from '../LeadPhotosTab';
 import SearchField, { NoMatchRow, useTextFilter } from '../SearchField';
@@ -75,7 +76,7 @@ const PhoneLabel = ({ children }: { children: string }) => (
 
 function AgencyName({ r }: { r: NewLeadRow }) {
   if (!r.agency) return <>—</>;
-  return r.agencyId ? <Link to={`/agencies/${r.agencyId}`} onClick={(e) => e.stopPropagation()}>{r.agency}</Link> : <>{r.agency}</>;
+  return r.agencyId ? <Link component={RouterLink} to={`/agencies/${r.agencyId}`} underline="hover" onClick={(e) => e.stopPropagation()}>{r.agency}</Link> : <>{r.agency}</>;
 }
 
 /**
@@ -125,7 +126,7 @@ export default function NewCustomersDialog({ open, query: scope, range, onClose 
         loading={!rows && !error} error={error} onRetry={retry}>
         {rows && (
           <>
-            <Stack direction="row" gap={1} pb={1.5} flexWrap="wrap" alignItems="center" sx={{ position: { sm: 'sticky' }, top: 0, zIndex: 3, bgcolor: 'background.paper' }}>
+            <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" sx={stickyTools}>
               <SearchField value={query} onChange={setQuery} width="min(380px, 100%)" placeholder="Search name, nationality, seller, agency or report" />
               <Chip label={`Not contacted yet (${waiting})`} color={waiting ? 'warning' : 'default'} variant={onlyOpen ? 'filled' : 'outlined'}
                 aria-pressed={onlyOpen} onClick={() => setOnlyOpen((v) => !v)} sx={{ fontWeight: 700 }} />
@@ -137,10 +138,10 @@ export default function NewCustomersDialog({ open, query: scope, range, onClose 
               </Alert>
             )}
             <Box sx={{ overflowX: 'auto' }}>
-              <Table size="small" sx={(t) => ({ minWidth: 1240, '& td': { verticalAlign: 'top' }, [t.breakpoints.down('sm')]: CARDS })}>
+              <Table size="small" sx={(t) => ({ minWidth: 1280, '& td': { verticalAlign: 'top' }, [t.breakpoints.down('sm')]: CARDS })}>
                 <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
-                  <TableCell>Customer</TableCell><TableCell>Type</TableCell><TableCell>Agency</TableCell><TableCell>Sales</TableCell>
-                  <TableCell>Contacted</TableCell><TableCell sx={{ width: '26%' }}>What was discussed</TableCell><TableCell>Next plan</TableCell>
+                  <TableCell sx={{ minWidth: 180 }}>Customer</TableCell><TableCell>Type</TableCell><TableCell>Agency</TableCell><TableCell>Sales</TableCell>
+                  <TableCell>Contacted</TableCell><TableCell sx={{ width: '26%' }}>What was discussed</TableCell><TableCell sx={{ minWidth: 150 }}>Next plan</TableCell>
                   <TableCell>Pipeline</TableCell><TableCell>Photo</TableCell>
                 </TableRow></TableHead>
                 <TableBody>
@@ -169,7 +170,7 @@ export default function NewCustomersDialog({ open, query: scope, range, onClose 
                       <TableCell>
                         {r.photoIds?.length
                           ? <LeadThumb recordId={r.photoIds[0]} more={r.photoIds.length - 1} onOpen={() => setPhotos({ name: r.name, ids: r.photoIds ?? [], i: 0 })} />
-                          : '—'}
+                          : <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>—</Box>}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -213,7 +214,7 @@ export default function NewCustomersDialog({ open, query: scope, range, onClose 
                 </Stack>
               </Box>
             )}
-            <Button component={Link} to={`/customers/${info.id}`} variant="contained" sx={{ alignSelf: 'flex-start' }}>Open the customer page</Button>
+            <Button component={RouterLink} to={`/customers/${info.id}`} variant="contained" sx={{ alignSelf: 'flex-start' }}>Open the customer page</Button>
           </Stack>
         )}
       </ListDialog>

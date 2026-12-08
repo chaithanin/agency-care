@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
-  Box, Button, ButtonBase, Chip, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow,
+  Box, Button, ButtonBase, Chip, LinearProgress, Link, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow,
   TextField, Tooltip, Typography,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
@@ -149,8 +149,8 @@ export default function DashboardTodayVisits({ search: pageSearch = '' }: { sear
             <Box sx={{ maxHeight: 520, overflow: 'auto' }}>
               <Table size="small" stickyHeader sx={(t) => ({ minWidth: 820, '& td': { verticalAlign: 'top' }, [t.breakpoints.down('sm')]: phoneCards(2, 6) })}>
                 <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper' } }}>
-                  <TableCell>Time</TableCell><TableCell>Agency</TableCell><TableCell>Category</TableCell>
-                  <TableCell>Salesperson</TableCell><TableCell>Status</TableCell><TableCell>Report</TableCell>
+                  <TableCell>Time</TableCell><TableCell sx={{ width: '24%' }}>Agency</TableCell><TableCell>Category</TableCell>
+                  <TableCell>Salesperson</TableCell><TableCell>Status</TableCell><TableCell sx={{ width: '34%' }}>Report</TableCell>
                 </TableRow></TableHead>
                 <TableBody>
                   {items.length === 0 ? (
@@ -168,7 +168,7 @@ export default function DashboardTodayVisits({ search: pageSearch = '' }: { sear
                     >
                       <TableCell sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{visitClock(r) || '—'}</TableCell>
                       <TableCell>
-                        <RouterLink to={`/agencies/${r.agency.id}`} onClick={(e) => e.stopPropagation()}>{r.agency.name}</RouterLink>
+                        <Link component={RouterLink} to={`/agencies/${r.agency.id}`} underline="hover" onClick={(e) => e.stopPropagation()}>{r.agency.name}</Link>
                         {detailsOf(r) && <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 400, overflowWrap: 'anywhere' }}>{detailsOf(r)}</Typography>}
                       </TableCell>
                       <TableCell>
@@ -179,7 +179,7 @@ export default function DashboardTodayVisits({ search: pageSearch = '' }: { sear
                       </TableCell>
                       <TableCell><StaffName name={r.employee.name} employeeId={r.employee.id} /></TableCell>
                       <TableCell><Chip size="small" label={statusLabel(r.status)} color={statusColor(r.status, 'plan')} sx={{ fontWeight: 600 }} /></TableCell>
-                      <TableCell sx={{ width: '38%' }}>
+                      <TableCell>
                         <Stack gap={0.5} alignItems="flex-start">
                           <ReportMark reportState={r.reportState} followUpMissing={r.followUpMissing} />
                           {r.written && <WrittenReport text={r.written} query={search} />}

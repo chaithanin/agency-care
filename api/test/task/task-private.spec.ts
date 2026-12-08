@@ -277,6 +277,7 @@ describe('every reader of tasks', () => {
     'approvals/approval-request.service.ts': 'the task of its own request',
     'automation/automation.scheduler.ts': 'reminders to the people on the task',
     'automation/automation.service.ts': 'looks for a duplicate',
+    'common/lead-brief.ts': 'its caller has to give `seenTasks`, which the test below follows to `seenBy`',
     'expenses/expense-task-link.service.ts': 'the task of its own claim',
     'expenses/expenses.service.ts': 'the task of its own claim',
     'help-request/help-task-link.service.ts': 'the task of its own request',
@@ -302,5 +303,16 @@ describe('every reader of tasks', () => {
     expect(readers.length).toBeGreaterThan(25);
     const without = readers.filter((f) => !f.code.includes("task-private.rules'")).map((f) => f.name);
     expect(without.filter((n) => !WITHOUT[n])).toEqual([]);
+  });
+
+  it('whoever reads lead briefs gives what `seenBy` answered for the person who asks', () => {
+    const callers = files(SRC).map((f) => readFileSync(f, 'utf8'))
+      .filter((code) => /\breadLeadBriefs\(/.test(code) && !code.includes('export async function readLeadBriefs('));
+    expect(callers.length).toBeGreaterThan(0);
+    for (const code of callers) {
+      expect(code).toContain("task-private.rules'");
+      expect(code).toMatch(/\bseenBy\(/);
+      expect(code).not.toMatch(/seenTasks:\s*\{/); // no filter made up on the spot
+    }
   });
 });

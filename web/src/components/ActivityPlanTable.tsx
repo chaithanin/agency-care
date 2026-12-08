@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { Box, Chip, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Box, Chip, Link, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import ChooseCallOrText from './ChooseCallOrText';
 import ReportMark, { reportMarkText, type ReportState } from './ReportMark';
 import SearchField, { NoMatchRow, useTextFilter } from './SearchField';
@@ -8,6 +8,7 @@ import WrittenReport from './WrittenReport';
 import { formatDate } from '../utils/format';
 import { phoneCards } from '../utils/phoneCards';
 import { statusColor, statusLabel } from '../utils/status';
+import { stickyTools } from '../utils/stickyTools';
 
 /** One visit, call or text plan as a report lists it. */
 export interface ActivityPlanRow {
@@ -107,9 +108,7 @@ export default function ActivityPlanTable({ rows: given, onOpen, opens = () => t
 
   return (
     <>
-      {/* stays in sight while the list scrolls under it */}
-      <Stack direction="row" gap={1} pb={1.5} flexWrap="wrap" alignItems="center"
-        sx={{ position: { sm: 'sticky' }, top: 0, zIndex: 3, bgcolor: 'background.paper' }}>
+      <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" sx={stickyTools}>
         <SearchField value={query} onChange={setQuery} width="min(340px, 100%)"
           placeholder={showSeller ? 'Search agency, seller, category or report' : 'Search agency, category or report'} />
         {categories.length > 1 && (
@@ -134,11 +133,11 @@ export default function ActivityPlanTable({ rows: given, onOpen, opens = () => t
           <TableHead>
             <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
               <TableCell>Date</TableCell>
-              <TableCell>Activity</TableCell>
+              <TableCell sx={{ width: '25%' }}>Activity</TableCell>
               <TableCell>Category</TableCell>
               {showSeller && <TableCell>Seller</TableCell>}
               <TableCell>Status</TableCell>
-              <TableCell sx={{ width: '42%' }}>What the seller wrote</TableCell>
+              <TableCell sx={{ width: '36%' }}>What the seller wrote</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -149,7 +148,7 @@ export default function ActivityPlanTable({ rows: given, onOpen, opens = () => t
                 </TableCell>
                 <TableCell>
                   {r.agencyId
-                    ? <RouterLink to={`/agencies/${r.agencyId}`} onClick={(e) => e.stopPropagation()}>{r.agency || '—'}</RouterLink>
+                    ? <Link component={RouterLink} to={`/agencies/${r.agencyId}`} fontWeight={700} underline="hover" onClick={(e) => e.stopPropagation()}>{r.agency || '—'}</Link>
                     : (r.agency || '—')}
                   {[r.recipient, r.purpose, r.details].filter(Boolean).map((line, i) => (
                     <Typography key={i} variant="body2" color="text.secondary" sx={{ fontWeight: 400, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{line}</Typography>

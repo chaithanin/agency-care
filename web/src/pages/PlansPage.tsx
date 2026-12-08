@@ -669,7 +669,7 @@ export default function PlansPage() {
           activeCount={countActive(searchText, filterEmployees, filterAction, filterStatus, filterCategory, filterProgress)}
           onClear={() => { setSearchText(''); setFilterEmployees([]); setFilterAction(''); setFilterStatus(''); setFilterCategory(''); setFilterProgress(''); }}
         >
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap" useFlexGap>
           <TextField size="small" placeholder="Search (multiple words) — agency/seller/category/report/status" value={searchText}
             onChange={(e) => setSearchText(e.target.value)} sx={{ minWidth: 280, flexGrow: 1 }} />
           <TextField size="small" type="date" label={t('pl.dateFrom')} value={dateFrom}
@@ -678,9 +678,10 @@ export default function PlansPage() {
             onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} />
           {isManager && (
             <FormControl size="small" sx={{ minWidth: 160 }}>
-              <InputLabel>{t('c.seller')}</InputLabel>
+              <InputLabel shrink>{t('c.seller')}</InputLabel>
               <Select
                 multiple
+                notched
                 value={filterEmployees}
                 label={t('c.seller')}
                 onChange={(e) => {
@@ -906,7 +907,7 @@ export default function PlansPage() {
                     </Tooltip>
                   )}
                 </TableCell>
-                <TableCell>
+                <TableCell sx={{ minWidth: 190 }}>
                   <Typography component={Link} to={`/visits/${p.id}`} variant="body2"
                     sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline' } }}>
                     {p.agency.code} — {p.agency.name}

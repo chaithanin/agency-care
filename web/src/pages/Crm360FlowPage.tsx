@@ -35,6 +35,7 @@ import RecordActions from '../components/RecordActions';
 import BookingQuotationsPanel from '../components/BookingQuotationsPanel';
 import { CardSkeleton } from '../components/Skeletons';
 import { statusLabel } from '../utils/status';
+import { stickyTools } from '../utils/stickyTools';
 import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
 
 // ── PIC·Purpose drill-down: report(s) behind one dashboard row (read-only slim summary, no photos) ──
@@ -212,8 +213,7 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
               spread out or bunched into a few days. Clicking a day opens that report, exactly as
               clicking the row below does.
             */}
-            <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" pb={1.5}
-              sx={{ position: { sm: 'sticky' }, top: 0, zIndex: 3, bgcolor: 'background.paper' }}>
+            <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={stickyTools}>
               <SearchField value={query} onChange={setQuery} placeholder="Search customer, agency, seller or report" width="min(360px, 100%)" />
               <ToggleButtonGroup size="small" exclusive value={visitView} onChange={(_, v) => { if (v) setVisitView(v); }}>
                 <ToggleButton value="list" aria-label="List view"><ViewListIcon fontSize="small" /></ToggleButton>
@@ -587,12 +587,12 @@ function DetailTable({ head, rows: all, names, cols, minWidth = 460 }: {
       <Box sx={{ overflowX: 'auto' }}>
         <Box sx={{ display: 'grid', gridTemplateColumns: cols.map((c) => c.w).join(' '), minWidth }}>
           {cols.map((c) => (
-            <Box key={c.label} sx={{ bgcolor: 'primary.main', color: '#fff', fontSize: 10.5, fontWeight: 700, lineHeight: 1.3, px: 1.25, py: 1.1, textAlign: c.align ?? 'left' }}>{c.label}</Box>
+            <Box key={c.label} sx={{ bgcolor: 'primary.main', color: '#fff', fontSize: 12, fontWeight: 700, lineHeight: 1.3, px: 1.25, py: 1.1, textAlign: c.align ?? 'left' }}>{c.label}</Box>
           ))}
           {rows.map((r, ri) => r.map((cell, ci) => {
             const mono = cols[ci].align && cols[ci].align !== 'left';
             return (
-              <Box key={`${ri}-${ci}`} sx={{ fontSize: 11.5, px: 1.25, py: 1.25, borderBottom: ri < rows.length - 1 ? '1px solid' : 0, borderColor: 'divider', textAlign: cols[ci].align ?? 'left', bgcolor: ri % 2 ? alpha(t.palette.text.primary, 0.02) : undefined, fontFamily: mono ? 'ui-monospace,Menlo,monospace' : undefined, fontWeight: mono ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{cell}</Box>
+              <Box key={`${ri}-${ci}`} sx={{ fontSize: 13, px: 1.25, py: 1.25, borderBottom: ri < rows.length - 1 ? '1px solid' : 0, borderColor: 'divider', textAlign: cols[ci].align ?? 'left', bgcolor: ri % 2 ? alpha(t.palette.text.primary, 0.02) : undefined, fontFamily: mono ? 'ui-monospace,Menlo,monospace' : undefined, fontWeight: mono ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{cell}</Box>
             );
           }))}
         </Box>
@@ -645,7 +645,7 @@ function HoldingTable({ rows, total, filter, onClear }: { rows: HoldingRowT[]; t
       <Box sx={{ px: 2.25, pt: 1.75, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
         <Box sx={{ flex: 1, minWidth: 200 }}>
           <Typography sx={{ fontSize: 13, fontWeight: 700 }}>Holding / Reservation — detail</Typography>
-          <Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.4 }}>Deals in the bucket now, largest value first · click a row to open the deal or add a task</Typography>
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.4 }}>Deals in the bucket now, largest value first · click a row to open the deal or add a task</Typography>
         </Box>
         {rows.length > 1 && <SearchField value={query} onChange={setQuery} placeholder="Search customer, agency, room or seller" width="min(300px, 100%)" />}
         {query.trim() && <Typography variant="body2" color="text.secondary" role="status">{shown.length} of {picked.length}</Typography>}
@@ -658,16 +658,16 @@ function HoldingTable({ rows, total, filter, onClear }: { rows: HoldingRowT[]; t
         <CountPill>{total} total</CountPill>
       </Box>
       {shown.length === 0 ? (
-        <Typography sx={{ fontSize: 12, color: 'text.secondary', p: 2.25 }}>{query.trim() && picked.length ? `No deal matches “${query}”.` : `No deal is on hold${filter ? ' under this filter' : ''}.`}</Typography>
+        <Typography sx={{ fontSize: 14, color: 'text.secondary', p: 2.25 }}>{query.trim() && picked.length ? `No deal matches “${query}”.` : `No deal is on hold${filter ? ' under this filter' : ''}.`}</Typography>
       ) : (
         <Box sx={{ overflowX: 'auto' }}>
           <Box sx={{ display: 'grid', gridTemplateColumns: tpl, minWidth: 1180 }}>
             {cols.map((c, i) => (
-              <Box key={c} sx={{ bgcolor: 'primary.main', color: '#fff', fontSize: 10.5, fontWeight: 700, px: 1.25, py: 1.1, textAlign: i === cols.length - 1 ? 'right' : 'left' }}>{c}</Box>
+              <Box key={c} sx={{ bgcolor: 'primary.main', color: '#fff', fontSize: 12, fontWeight: 700, px: 1.25, py: 1.1, textAlign: i === cols.length - 1 ? 'right' : 'left' }}>{c}</Box>
             ))}
             {shown.map((r, ri) => {
               const bg = ri % 2 ? alpha(t.palette.text.primary, 0.02) : undefined;
-              const cell = { fontSize: 11.5, px: 1.25, py: 1.1, borderBottom: '1px solid', borderColor: 'divider', bgcolor: bg, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', cursor: 'pointer' } as const;
+              const cell = { fontSize: 13, px: 1.25, py: 1.1, borderBottom: '1px solid', borderColor: 'divider', bgcolor: bg, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', cursor: 'pointer' } as const;
               const open = () => setSel(r);
               return [
                 <Box key={`${r.id}-s`} sx={cell} onClick={open}>

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { Box, Chip, Stack, Typography } from '@mui/material';
+import { Box, Chip, Link, Stack, Typography } from '@mui/material';
 import WrittenReport from './WrittenReport';
 import { formatDate } from '../utils/format';
 import { KEPT_BACK, NOT_RECORDED, assignedText, calendarDay, contactLines, talksText, type LeadBrief } from '../utils/leadBrief';
@@ -34,7 +34,7 @@ export function LeadNext({ brief: b }: { brief: LeadBrief }) {
   if (!n) return <Quiet>Nothing planned</Quiet>;
   return (
     <Box>
-      <RouterLink to={calendarDay(n.date)} {...stay} title="Open this day on the calendar">{formatDate(n.date)}{n.time ? `, ${n.time}` : ''}</RouterLink>
+      <Link component={RouterLink} to={calendarDay(n.date)} {...stay} title="Open this day on the calendar">{formatDate(n.date)}{n.time ? `, ${n.time}` : ''}</Link>
       {n.overdue && <Chip size="small" color="error" label="Overdue" sx={{ ml: 0.75, fontWeight: 700 }} />}
       <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{n.what}{n.who ? ` · ${n.who}` : ''}</Typography>
       {n.others > 0 && <Quiet>+ {n.others} more planned</Quiet>}
@@ -47,7 +47,7 @@ export function LeadPipeline({ brief: b }: { brief: LeadBrief }) {
   if (!b.deal) return <Quiet>No deal yet</Quiet>;
   return (
     <Box>
-      <RouterLink to={`/deals?open=${b.deal.id}`} {...stay} title="Open the deal">{b.deal.stage}</RouterLink>
+      <Link component={RouterLink} to={`/deals?open=${b.deal.id}`} {...stay} title="Open the deal">{b.deal.stage}</Link>
       <Quiet>{b.deal.bookingNo}{b.deal.others > 0 ? ` · + ${b.deal.others} more` : ''}</Quiet>
     </Box>
   );
