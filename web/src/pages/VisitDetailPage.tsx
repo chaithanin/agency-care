@@ -424,7 +424,7 @@ export default function VisitDetailPage() {
                 {/* the owner's wording (2026-11-18): from a visit this asks the team for a task, not for "help" */}
                 Request Task Plan
               </Button>
-              <Button variant="outlined" size="small" startIcon={<EditIcon />} onClick={() => setEditOpen(true)}>Edit</Button>
+              <Button variant="outlined" size="small" startIcon={<EditIcon />} onClick={() => setEditOpen(true)}>Edit agency</Button>
               {/* #routine-visit-redesign — this shortcut bypasses the staged workflow (Plan/Check-in/
                   Activity/Check-out/Report/Next Action); hidden for Routine Visit (backend also blocks
                   it — see VisitService.updateStatus()). Unaffected for every other template. */}
@@ -450,12 +450,12 @@ export default function VisitDetailPage() {
           phone, which is where this work is actually done. */}
       {isSales && plan.status !== 'done' && !isRoutineVisit && !isCallText && !reportOnly && reportBlocked && (
         <Alert severity="warning" icon={false} sx={{ mb: 2 }}>
-          <Typography fontWeight={700} fontSize={14} sx={{ mb: 0.5 }}>Report required before Complete</Typography>
+          <Typography variant="body1" fontWeight={700} sx={{ mb: 0.5 }}>Report required before Complete</Typography>
           <Stack spacing={0.25}>
             {(planRpt?.items ?? []).map((i) => (
               <Stack key={i.key} direction="row" alignItems="center" spacing={1}>
                 {i.ok ? <CheckCircleIcon sx={{ fontSize: 16, color: 'success.main' }} /> : <RadioButtonUncheckedIcon sx={{ fontSize: 16, color: 'text.disabled' }} />}
-                <Typography fontSize={13} color={i.ok ? 'text.secondary' : 'text.primary'}>{i.label}{i.ok ? '' : ' *'}</Typography>
+                <Typography variant="body2" color={i.ok ? 'text.secondary' : 'text.primary'}>{i.label}{i.ok ? '' : ' *'}</Typography>
               </Stack>
             ))}
           </Stack>
