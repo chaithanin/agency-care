@@ -53,6 +53,7 @@ const ALLOWED: Record<string, { why: string; mustCheck: string[] }> = {
   // sent because a person pressed a button — channel masters only
   'announcement/announcement.service.ts': { why: 'a person publishes an announcement', mustCheck: [] },
   'promotion-message/message.service.ts': { why: 'a person sends a promotion message', mustCheck: [] },
+  'inbox/inbox.service.ts': { why: 'a person answers a LINE chat in the Unified Inbox', mustCheck: [] },
   'push/push.controller.ts': { why: "a person's own test push", mustCheck: [] },
   // `notification/notification.controller.ts` was here for the bell entry that `bind-line` wrote
   // ("confirmation of the person's own LINE link"). That route is gone — linking is

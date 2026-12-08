@@ -27,7 +27,7 @@ import { bangkokTime } from './task-repeat.rules';
 import { bangkokToday } from '../common/day-range';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 import { LinkedTaskService } from '../task-link/linked-task.service';
-import type { CHAT_MESSAGE_SOURCE, WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
+import type { CHAT_MESSAGE_SOURCE, INBOX_CHAT_SOURCE, INBOX_MESSAGE_SOURCE, INBOX_REMINDER_SOURCE, WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
 import { isAboveSales } from '../common/role-access';
 import {
   TaskActor, allowedStatuses, canChangeTask, fieldRefusal, managedIn, mayOpenTask, statusChangeRefusal,
@@ -52,7 +52,7 @@ export interface OwnedOrigin { dealId?: string; sourceType?: string; sourceId?: 
 
 /** The message a task is made from. Whoever calls has checked that the person may read it. */
 export interface MessageOrigin {
-  sourceType: typeof CHAT_MESSAGE_SOURCE | typeof WA_MESSAGE_SOURCE;
+  sourceType: typeof CHAT_MESSAGE_SOURCE | typeof WA_MESSAGE_SOURCE | typeof INBOX_MESSAGE_SOURCE | typeof INBOX_CHAT_SOURCE | typeof INBOX_REMINDER_SOURCE;
   sourceId: string;
   /** The customer who wrote it, for a WhatsApp message. */
   customerLeadId?: string | null;
@@ -396,10 +396,19 @@ export class TaskService {
 
   /** The tasks about one customer, open ones first. The caller has checked access to the customer. */
   async ofCustomer(user: { id: string }, customerLeadId: string) {
+    return this.shortList(user, { customerLeadId }, 200);
+  }
+
+  /** These tasks, for a page that shows them beside something else. The caller has checked access to that. */
+  async byIds(user: { id: string }, ids: string[]) {
+    return ids.length ? this.shortList(user, { id: { in: ids } }, 1000) : [];
+  }
+
+  private async shortList(user: { id: string }, where: Prisma.TaskWhereInput, take: number) {
     const rows = await this.prisma.task.findMany({
-      where: { customerLeadId },
+      where,
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
-      take: 200,
+      take,
       select: {
         id: true, title: true, status: true, dueDate: true, dueTime: true, priority: true, createdAt: true,
         assignedToId: true, assigneeIds: true, createdById: true,
