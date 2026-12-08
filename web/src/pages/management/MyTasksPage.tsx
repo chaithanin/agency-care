@@ -10,6 +10,7 @@ import { ListSkeleton } from '../../components/Skeletons';
 interface Task {
   id: string; title: string; status: string; dueDate?: string | null; overdueDays: number;
   projectName?: string | null; unitNo?: string | null; customerName?: string | null;
+  agencyName?: string | null; teamRequest?: boolean;
 }
 
 /** ปุ่มดำเนินการหลัก "ปุ่มเดียว" ตามสถานะ */
@@ -53,7 +54,7 @@ export default function MyTasksPage() {
               <Paper key={t.id} sx={{ p: 3, borderLeft: `10px solid ${st.bg}`, borderRadius: 2 }}>
                 <Typography sx={{ fontSize: 21, fontWeight: 800 }}>{t.title}</Typography>
                 <Typography sx={{ fontSize: 17, mt: 0.5 }} color="text.secondary">
-                  {[t.projectName, t.unitNo, t.customerName].filter(Boolean).join(' · ') || '—'}
+                  {[t.teamRequest ? 'Agency request' : '', t.agencyName, t.projectName, t.unitNo, t.customerName].filter(Boolean).join(' · ') || '—'}
                 </Typography>
                 <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
                   <Box sx={{ px: 1.5, py: 0.6, borderRadius: 1.5, bgcolor: st.bg, color: st.color }}>

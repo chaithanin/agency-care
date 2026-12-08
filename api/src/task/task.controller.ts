@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { TaskService } from './task.service';
-import { BulkTaskStatusDto, CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import { BulkTaskStatusDto, CreateTaskDto, CreateTeamRequestDto, UpdateTaskDto } from './dto/task.dto';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
 
@@ -30,6 +30,22 @@ export class TaskController {
   @Get('summary')
   summary(@CurrentUser() user: RequestUser) {
     return this.service.summary(user);
+  }
+
+  /**
+   * Requests about an agency sent to staff (owner, 2026-12-08): every one this person may see, with
+   * who has done theirs. No role list: the service shows each person their own. Declared before the
+   * `:id` route, which would swallow it.
+   */
+  @Get('team-requests')
+  teamRequests(@CurrentUser() user: RequestUser) {
+    return this.service.teamRequests(user);
+  }
+
+  /** Send one. Who may be given a task by whom is the rule of `POST /tasks`. */
+  @Post('team-requests')
+  createTeamRequest(@CurrentUser() user: RequestUser, @Body() dto: CreateTeamRequestDto) {
+    return this.service.createTeamRequest(user, dto);
   }
 
   /**

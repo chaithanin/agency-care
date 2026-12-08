@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
 import { HelpRequestService } from '../../src/help-request/help-request.service';
 import { HelpTaskLinkService } from '../../src/help-request/help-task-link.service';
-import { ManagementService } from '../../src/management/management.service';
+import { MGMT_TASKS, ManagementService } from '../../src/management/management.service';
 import { TaskService } from '../../src/task/task.service';
 import {
   HELP_TASK_TAG, requestStatusForTask, taskPriorityFor, taskStatusForRequest, taskTitleFor,
@@ -242,7 +242,8 @@ describe('a new help request opens one linked task', () => {
     const w = world();
     await w.mgmt.list(MAX);
     const where = w.prisma.task.findMany.mock.calls[0][0].where;
-    expect(where.tag.in).toContain(HELP_TASK_TAG);
+    expect(where.AND).toContainEqual(MGMT_TASKS);
+    expect(MGMT_TASKS.OR[0]).toEqual({ tag: { in: expect.arrayContaining([HELP_TASK_TAG]) } });
   });
 });
 

@@ -5,7 +5,7 @@ import { SchedulingService } from '../../src/scheduling/scheduling.service';
 import {
   managementTasksWhere, meetingsWhere, orderTasks, showsManagementWork, viewerMayReadTasks,
 } from '../../src/scheduling/my-day-management.rules';
-import { MGMT_TAGS } from '../../src/management/management.service';
+import { MGMT_TAGS, MGMT_TASKS } from '../../src/management/management.service';
 
 /**
  * My Day for management (owner, 2026-12-04). Lennie (role admin, position Businessman) has no visit
@@ -44,13 +44,13 @@ describe('which tasks and meetings', () => {
   const doneIn = { gte: new Date('2026-12-03T17:00:00Z'), lt: new Date('2026-12-04T17:00:00Z') };
 
   it('Management-board tasks the person is on: open and due by the last day (or undated), or done in the range', () => {
-    const w: any = managementTasksWhere('emp-l', MGMT_TAGS, lastDay, doneIn);
-    expect(w.tag.in).toEqual(MGMT_TAGS);
+    const w: any = managementTasksWhere('emp-l', MGMT_TASKS, lastDay, doneIn);
+    expect(w.AND[0]).toEqual(MGMT_TASKS);
     // not the system's automatic reminders, which have their own sections and pages
-    expect(w.tag.in).not.toContain('auto_call');
-    expect(w.tag.in).not.toContain('office_visit');
-    expect(w.AND[0]).toEqual({ OR: [{ assignedToId: 'emp-l' }, { assigneeIds: { has: 'emp-l' } }] });
-    const [open, done] = w.AND[1].OR;
+    expect(MGMT_TAGS).not.toContain('auto_call');
+    expect(MGMT_TAGS).not.toContain('office_visit');
+    expect(w.AND[1]).toEqual({ OR: [{ assignedToId: 'emp-l' }, { assigneeIds: { has: 'emp-l' } }] });
+    const [open, done] = w.AND[2].OR;
     expect(open.status.in).toEqual(expect.arrayContaining(['pending', 'in_progress', 'waiting', 'submitted', 'overdue']));
     expect(open.status.in).not.toContain('done');
     expect(open.status.in).not.toContain('cancelled');
@@ -120,7 +120,7 @@ describe('SchedulingService.myDay', () => {
     expect(res.management.tasks[0]).toMatchObject({ dueDate: '2026-12-04', priority: 'urgent', projectName: 'Harmonia' });
     expect(res.management.meetings).toEqual([{ id: 'm1', type: 'weekly', title: 'Sales weekly', meetingDate: '2026-12-04', startTime: '09:30' }]);
     // the queries are the rules' own
-    expect(prisma.task.findMany.mock.calls[0][0].where.tag.in).toEqual(MGMT_TAGS);
+    expect(prisma.task.findMany.mock.calls[0][0].where.AND[0]).toEqual(MGMT_TASKS);
     expect(prisma.meeting.findMany.mock.calls[0][0].where.OR).toEqual([{ attendeeIds: { has: 'emp-l' } }, { createdById: 'user-l' }]);
     // the visits, office visits and month numbers are still there, unchanged
     expect(res.visits).toEqual([]);

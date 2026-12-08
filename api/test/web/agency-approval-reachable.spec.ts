@@ -39,7 +39,8 @@ describe('every endpoint of the workflow now has a caller', () => {
 
   it('the queue can be read', () => {
     expect(CLIENT).toMatch(/'\/agencies\/approval-queue'/);
-    expect(PAGE).toMatch(/agencyApproval\.queue\(tab\)/);
+    // all three lists, for the numbers on the tabs (2026-12-08)
+    expect(PAGE).toMatch(/for \(const \{ value \} of TABS\) \{\s*agencyApproval\.queue\(value\)/);
   });
 
   it('and a decision can be made either way', () => {

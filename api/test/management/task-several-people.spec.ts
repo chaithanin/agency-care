@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { ManagementService, peopleOn } from '../../src/management/management.service';
+import { MGMT_TASKS, ManagementService, peopleOn } from '../../src/management/management.service';
 
 /**
  * One task, several people (owner, 2026-11-30: "add another person - a few people on the same task
@@ -93,7 +93,7 @@ describe('a shared task is everybody\'s', () => {
     const { svc, queries } = make();
     (svc as any).myEmployeeId = async () => 'e-two';
     await svc.list(SALES, 'all', 'hall');
-    expect(queries[0].where.AND).toEqual([{ OR: [{ assignedToId: 'e-two' }, { assigneeIds: { has: 'e-two' } }] }]);
+    expect(queries[0].where.AND).toEqual([MGMT_TASKS, { OR: [{ assignedToId: 'e-two' }, { assigneeIds: { has: 'e-two' } }] }]);
     expect(queries[0].where.OR).toBeDefined(); // the search
   });
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, Box, Button, Chip, Paper, Stack, Tab, Table, TableBody, TableCell,
   TableHead, TableRow, Tabs, Tooltip, Typography,
@@ -7,6 +7,8 @@ import HowToRegRoundedIcon from '@mui/icons-material/HowToRegRounded';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
 import AgencyRequestDialog from '../components/agency/AgencyRequestDialog';
+import TeamRequestsList, { useTeamRequests } from '../components/agency/TeamRequestsList';
+import { openTeamRequests } from '../utils/teamRequests';
 import { errMsg } from '../api/client';
 import { agencyApproval, type ApprovalRow, type ApprovalStatus } from '../api/agencyApproval';
 import { useAuth } from '../auth/AuthContext';
@@ -33,6 +35,10 @@ import { formatDate } from '../utils/format';
  * manager, which is a policy change and the owner's call, not a side effect of building the screen.
  * Until they decide, this is opt-in: somebody submits an agency that needs sign-off, and it appears
  * here.
+ *
+ * "New request" sends staff a request about an agency. It is not an agency waiting for sign-off, so
+ * none of the three lists could show it, and it vanished on Send (owner, 2026-12-08). The first tab
+ * lists every request with whether it is done. The numbers on the tabs say what waits behind each.
  */
 
 const TABS: { value: ApprovalStatus; label: string; help: string }[] = [
@@ -41,28 +47,49 @@ const TABS: { value: ApprovalStatus; label: string; help: string }[] = [
   { value: 'approved', label: 'Approved', help: 'Approved here; onboarding has started' },
 ];
 
+type PageTab = 'requests' | ApprovalStatus;
+
 export default function AgencyApprovalsPage() {
   const { user } = useAuth();
   // Manager, admin and super admin decide (a manager since 2026-12-03). The same three roles as
   // AGENCY_APPROVER_ROLES in api/src/agency/agency-approval.rules.ts, which the routes read.
   const canDecide = can(user, ADMIN_ROLES);
-  const [tab, setTab] = useState<ApprovalStatus>('pending_approval');
-  const [rows, setRows] = useState<ApprovalRow[] | null>(null);
-  const [loadError, setLoadError] = useState('');
+  const [tab, setTab] = useState<PageTab>('requests');
+  const requests = useTeamRequests();
+  // a new key after each send: the list opens unfiltered, with the new request on top
+  const [sends, setSends] = useState(0);
+  const [queues, setQueues] = useState<Partial<Record<ApprovalStatus, ApprovalRow[]>>>({});
+  const [errors, setErrors] = useState<Partial<Record<ApprovalStatus, string>>>({});
   const [busy, setBusy] = useState(false);
   const [rejecting, setRejecting] = useState<ApprovalRow | null>(null);
   // New request (owner, 2026-11-26): `undefined` closed, `null` open with no agency chosen, a row = preset
   const [requestFor, setRequestFor] = useState<{ id: string; name: string } | null | undefined>(undefined);
 
+  // All three lists at once, for the numbers on the tabs. Only the latest load is shown: Refresh
+  // pressed twice must not end on the older answer.
+  const latest = useRef(0);
   const load = useCallback(() => {
-    setRows(null);
-    setLoadError('');
-    agencyApproval.queue(tab)
-      .then(setRows)
-      .catch((e) => { setRows([]); setLoadError(errMsg(e)); });
-  }, [tab]);
+    const run = ++latest.current;
+    setQueues({});
+    setErrors({});
+    for (const { value } of TABS) {
+      agencyApproval.queue(value)
+        .then((list) => { if (run === latest.current) setQueues((q) => ({ ...q, [value]: list })); })
+        .catch((e) => {
+          if (run !== latest.current) return;
+          setQueues((q) => ({ ...q, [value]: [] }));
+          setErrors((x) => ({ ...x, [value]: errMsg(e) }));
+        });
+    }
+  }, []);
 
   useEffect(load, [load]);
+
+  const rows = (tab === 'requests' ? undefined : queues[tab]) ?? null;
+  const loadError = (tab === 'requests' ? undefined : errors[tab]) ?? '';
+  const refresh = () => { load(); requests.reload(); };
+  const openRequests = openTeamRequests(requests.rows ?? []);
+  const withCount = (label: string, n: number | undefined) => (n ? `${label} (${n})` : label);
 
   const approve = async (row: ApprovalRow) => {
     const ok = await confirmAction({
@@ -102,7 +129,7 @@ export default function AgencyApprovalsPage() {
     }
   };
 
-  const active = TABS.find((t) => t.value === tab)!;
+  const active = TABS.find((t) => t.value === tab);
 
   return (
     <Box>
@@ -112,31 +139,38 @@ export default function AgencyApprovalsPage() {
         <Typography variant="h5" fontWeight={800}>Agency Approvals</Typography>
         <Stack direction="row" gap={1}>
           <Button size="small" variant="contained" startIcon={<AddTaskRoundedIcon />} onClick={() => setRequestFor(null)}>New request</Button>
-          <Button size="small" startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
+          <Button size="small" startIcon={<RefreshIcon />} onClick={refresh}>Refresh</Button>
         </Stack>
       </Stack>
 
       <Typography variant="body2" color="text.secondary" mb={2} maxWidth="70ch">
-        An agency a seller has put forward for management sign-off. Approving it starts onboarding:
-        the stage moves on, four onboarding tasks are created, the agency is emailed and the seller
-        is told on LINE.
+        {tab === 'requests'
+          ? 'Requests about an agency sent to your team. Each person gets a task; a request is done when everybody on it has finished theirs.'
+          : 'An agency a seller has put forward for management sign-off. Approving it starts onboarding: the stage moves on, four onboarding tasks are created, the agency is emailed and the seller is told on LINE.'}
       </Typography>
 
-      {!canDecide && (
+      {!canDecide && tab !== 'requests' && (
         <Alert severity="info" sx={{ mb: 2 }}>
           You can see this queue, but approving and sending back are for a manager or an administrator.
         </Alert>
       )}
 
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 1 }}>
+      <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" allowScrollButtonsMobile sx={{ mb: 1.5 }}>
+        <Tab value="requests" label={(
+          <Tooltip title="Requests sent to your team; the number is how many are not done yet">
+            <span>{withCount('Requests', openRequests)}</span>
+          </Tooltip>
+        )} />
         {TABS.map((t) => (
-          <Tab key={t.value} value={t.value} label={<Tooltip title={t.help}><span>{t.label}</span></Tooltip>} />
+          <Tab key={t.value} value={t.value} label={<Tooltip title={t.help}><span>{withCount(t.label, queues[t.value]?.length)}</span></Tooltip>} />
         ))}
       </Tabs>
 
       {loadError && <LoadError what="the approval queue" error={loadError} onRetry={load} />}
 
-      {rows === null ? (
+      {tab === 'requests' ? (
+        <TeamRequestsList key={sends} rows={requests.rows} error={requests.error} onRetry={requests.reload} onNew={() => setRequestFor(null)} />
+      ) : rows === null ? (
         <Paper variant="outlined"><Table size="small"><TableBody>
           <TableSkeleton rows={4} cols={5} />
         </TableBody></Table></Paper>
@@ -147,11 +181,11 @@ export default function AgencyApprovalsPage() {
           message={
             tab === 'pending_approval'
               ? 'An agency appears here when somebody submits it for sign-off from the agency’s own page.'
-              : active.help
+              : active?.help
           }
         />
       ) : (
-        <Paper variant="outlined">
+        <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -200,7 +234,8 @@ export default function AgencyApprovalsPage() {
         </Paper>
       )}
 
-      <AgencyRequestDialog open={requestFor !== undefined} agency={requestFor ?? null} onClose={() => setRequestFor(undefined)} />
+      <AgencyRequestDialog open={requestFor !== undefined} agency={requestFor ?? null} onClose={() => setRequestFor(undefined)}
+        onCreated={() => { setTab('requests'); setSends((n) => n + 1); requests.reload(); }} />
 
       <ReasonDialog
         open={!!rejecting}

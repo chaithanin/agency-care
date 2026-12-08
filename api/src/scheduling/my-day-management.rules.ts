@@ -37,18 +37,18 @@ export const OPEN_TASK_STATUSES = ['pending', 'in_progress', 'waiting', 'submitt
  *   - OPEN work due on or before the last day of the range, or with no due date - late work always
  *     shows, and the nightly roll-over moves a late task's due date onto today anyway;
  *   - DONE work finished inside the range, as the record of the day.
- * `tags` are the Management module's own (MGMT_TAGS): work a person was given, not the system's
+ * `board` is the Management board's own filter (MGMT_TASKS): work a person was given, not the system's
  * automatic call and report reminders, which have their own sections and pages.
  */
 export function managementTasksWhere(
   employeeId: string,
-  tags: readonly string[],
+  board: Prisma.TaskWhereInput,
   lastDay: Date,
   doneIn: { gte: Date; lt: Date },
 ): Prisma.TaskWhereInput {
   return {
-    tag: { in: [...tags] },
     AND: [
+      board,
       { OR: [{ assignedToId: employeeId }, { assigneeIds: { has: employeeId } }] },
       {
         OR: [

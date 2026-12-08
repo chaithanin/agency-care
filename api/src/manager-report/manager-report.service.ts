@@ -7,7 +7,7 @@ import { bangkokToday, businessInstants, dayRangeFilter, isDayString } from '../
 import { SELLING_POSITIONS } from '../common/positions';
 import { sumMoney } from '../common/money';
 import { Crm360Service } from '../crm360/crm360.service';
-import { ManagementService, MGMT_TAGS, peopleOn } from '../management/management.service';
+import { ManagementService, MGMT_TASKS, peopleOn } from '../management/management.service';
 import { CLOSED_TASK_STATUSES, isTaskOverdue, overdueTaskWhere } from '../task/task-overdue.rules';
 import {
   SELLER_ACTIVITY_BUCKETS, SellerActivityBucket, SellerActivitySplit, addToSplit, emptySplit, isDonePlan, isPlannedPlan,
@@ -244,7 +244,7 @@ export class ManagerReportService {
       this.mgmtCounts(one?.id, today).catch(reads.nullOn('management tasks')),
       one ? Promise.resolve([]) : this.management.team().catch(reads.emptyOn('the management team')),
       this.prisma.task.findMany({
-        where: { tag: { in: MGMT_TAGS }, status: { notIn: [...CLOSED_TASK_STATUSES] as never }, OR: [{ assignedToId: { in: personIds } }, { assigneeIds: { hasSome: personIds } }] },
+        where: { AND: [MGMT_TASKS], status: { notIn: [...CLOSED_TASK_STATUSES] as never }, OR: [{ assignedToId: { in: personIds } }, { assigneeIds: { hasSome: personIds } }] },
         select: { assignedToId: true, assigneeIds: true, status: true, dueDate: true, carryCount: true },
         take: READ_GUARD,
       }).catch(reads.emptyOn("the sellers' tasks")),
@@ -646,7 +646,7 @@ export class ManagerReportService {
 
   /** The Management board's own four numbers: open, overdue, waiting, awaiting approval. */
   private async mgmtCounts(employeeId: string | undefined, today: string) {
-    const base = { tag: { in: MGMT_TAGS }, ...(employeeId ? { OR: [{ assignedToId: employeeId }, { assigneeIds: { has: employeeId } }] } : {}) };
+    const base = { AND: [MGMT_TASKS], ...(employeeId ? { OR: [{ assignedToId: employeeId }, { assigneeIds: { has: employeeId } }] } : {}) };
     const open = { status: { notIn: [...CLOSED_TASK_STATUSES] as never } };
     const [openN, overdue, waiting, awaiting] = await Promise.all([
       this.prisma.task.count({ where: { ...base, ...open } }),

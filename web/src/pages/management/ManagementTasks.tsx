@@ -21,12 +21,16 @@ interface Task {
   assigneePosition?: string | null; assignedBy?: string | null; assignedByPosition?: string | null;
   dueDate?: string | null; overdueDays: number; unitNo?: string | null;
   projectName?: string | null; customerName?: string | null;
+  agencyName?: string | null;
+  /** Part of a request about an agency sent to staff. */
+  teamRequest?: boolean;
 }
 
 const FILTERS = [
   { k: 'all', l: 'All tasks' }, { k: 'today', l: 'Today' }, { k: 'overdue', l: 'Overdue' },
   { k: 'waiting', l: 'Waiting for information' }, { k: 'open', l: 'Still open' },
   { k: 'awaiting', l: 'Waiting for approval' }, { k: 'done', l: 'Completed' },
+  { k: 'requests', l: 'Agency requests' },
 ];
 
 export default function ManagementTasks() {
@@ -79,7 +83,7 @@ export default function ManagementTasks() {
 
       <TextField
         fullWidth value={search} onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by customer, unit, project or person"
+        placeholder="Search by agency, customer, unit, project or person"
         InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }}
         sx={{ mb: 3, '& input': { fontSize: BIG.body, py: 2 } }}
       />
@@ -103,7 +107,7 @@ export default function ManagementTasks() {
                   <Grid item xs={12} md={5}>
                     <Typography sx={{ fontSize: BIG.body, fontWeight: 800 }}>{t.title}</Typography>
                     <Typography sx={{ fontSize: 16 }} color="text.secondary">
-                      {[t.projectName, t.unitNo, t.customerName].filter(Boolean).join(' · ') || '—'}
+                      {[t.teamRequest ? 'Agency request' : '', t.agencyName, t.projectName, t.unitNo, t.customerName].filter(Boolean).join(' · ') || '—'}
                     </Typography>
                   </Grid>
                   <Grid item xs={6} md={2}>

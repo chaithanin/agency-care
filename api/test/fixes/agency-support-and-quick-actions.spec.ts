@@ -70,7 +70,7 @@ describe('General Request Support on Agency Requests', () => {
   it('the page has the tab, loads support requests into All, and the panel can ask for one', () => {
     const page = WEB('pages', 'AgencyRequestsPage.tsx');
     expect(page).toContain("{tab === 'support' && <GeneralSupportPanel />}");
-    expect(page).toContain('mergeRequests(ads, materials, support)');
+    expect(page).toContain('mergeRequests(ads, materials, support, team)');
     const panel = WEB('pages', 'GeneralSupportPanel.tsx');
     expect(panel).toContain("api.get<SupportListRow[]>('/help-requests', { params: { category: SUPPORT_CATEGORY, limit: SUPPORT_CAP } })");
     expect(panel).toMatch(/<RequestHelpDialog[\s\S]{0,200}defaultCategory=\{SUPPORT_CATEGORY\} pickAgency/);
