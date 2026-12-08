@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { progressOf } from '../common/activity-progress';
+import { type LeadBrief, leadReader, readLeadBriefs } from '../common/lead-brief';
 import { ReadTally } from '../common/partial-read';
 import { planTypeLabel } from '../common/report-types';
 import { PLAN_WRITTEN_SELECT, planWritten, readPlanConversations } from '../common/written-report';
@@ -67,8 +68,6 @@ const planRowOf = (p: PlanPayload, talks: Map<string, string>, names: Map<string
   recipient: p.report?.recipientName ?? null,
 });
 
-/** Rows a list on the page carries. The figure above a list is counted by the database, never from it. */
-const LIST_ROWS = 300;
 /** A guard on the reads that are summed in memory, not a working limit: a busy year is far below it. */
 const READ_GUARD = 50_000;
 
@@ -103,6 +102,7 @@ const CALL_KIND_WHERE: Record<CallLogKind, Prisma.CallHistoryWhereInput> = {
 };
 /** Rows one page of the phone log carries. */
 const CALL_LOG_PAGE = 100;
+/** Online leads one page carries. The figure above the list is counted by the database, never from it. */
 const LEAD_PAGE = 100;
 
 /** An online lead as the report counts and lists it; the total, a channel and a seller use the one rule. */
@@ -111,9 +111,11 @@ const onlineLeadWhere = (instants: { gte: Date; lt: Date }, employeeId?: string)
 });
 /** A channel as the report names it; a lead saved without one is "unspecified". */
 const channelName = (v: string | null | undefined) => (v ?? '').trim() || 'unspecified';
-const LEAD_SELECT = { id: true, name: true, onlineChannel: true, createdAt: true, ownerIds: true } as const;
-const leadRow = (l: { id: string; name: string; onlineChannel: string | null; createdAt: Date; ownerIds: string[] }, empName: Map<string, string>) => ({
-  id: l.id, name: l.name, channel: l.onlineChannel ?? null, at: l.createdAt.toISOString(),
+const LEAD_SELECT = { id: true, name: true, phone: true, mobile: true, onlineChannel: true, createdAt: true, ownerIds: true } as const;
+type OnlineLead = Prisma.CustomerLeadGetPayload<{ select: typeof LEAD_SELECT }>;
+/** `briefs` is null when the details could not be read: the page says so instead of "Not contacted". */
+const leadRow = (l: OnlineLead, empName: Map<string, string>, briefs: Map<string, LeadBrief> | null) => ({
+  id: l.id, name: l.name, phone: l.phone || l.mobile || null, brief: briefs?.get(l.id) ?? null, channel: l.onlineChannel ?? null, at: l.createdAt.toISOString(),
   owners: l.ownerIds.map((id) => empName.get(id)).filter(Boolean) as string[],
 });
 
@@ -189,7 +191,7 @@ export class ManagerReportService {
    * (2026-12-08: "if we click the number it need to open up"). Counted with the report's own rule; the
    * report carries only the newest leads of all channels together.
    */
-  async onlineLeads(q: ManagerReportQuery & { channel?: string; skip?: string }) {
+  async onlineLeads(user: RequestUser, q: ManagerReportQuery & { channel?: string; skip?: string }) {
     const skip = Math.max(0, Math.floor(Number(q.skip ?? 0)) || 0);
     const channel = q.channel?.trim();
     const base = onlineLeadWhere(this.rangeOf(q).instants, q.employeeId);
@@ -207,7 +209,19 @@ export class ManagerReportService {
     const ownerIds = [...new Set(leads.flatMap((l) => l.ownerIds))];
     const owners = ownerIds.length ? await this.prisma.employee.findMany({ where: { id: { in: ownerIds } }, select: { id: true, name: true } }) : [];
     const name = new Map(owners.map((e) => [e.id, e.name]));
-    return { total, skip, rows: leads.map((l) => leadRow(l, name)) };
+    const reads = new ReadTally(this.logger, 'Manager Report');
+    const briefs = await this.leadBriefs(user, leads, reads);
+    return { total, skip, rows: leads.map((l) => leadRow(l, name, briefs)) };
+  }
+
+  /** Contacted or not, what was discussed, the next plan, the deal: what this person may read of each lead. */
+  private leadBriefs(user: RequestUser, leads: OnlineLead[], reads: ReadTally): Promise<Map<string, LeadBrief> | null> {
+    if (!leads.length) return Promise.resolve(new Map());
+    const read = async () => {
+      const [seenTasks, reader] = await Promise.all([seenBy(this.prisma, user.id), leadReader(this.prisma, user)]);
+      return readLeadBriefs(this.prisma, leads.map((l) => l.id), { seenTasks, reader });
+    };
+    return reads.of<Map<string, LeadBrief> | null>('the details of the online leads', read(), null);
   }
 
   /** The calls as the page shows them: who called, whom, and how it ended. */
@@ -286,7 +300,7 @@ export class ManagerReportService {
       this.prisma.customerLead.findMany({
         where: leadWhere,
         select: LEAD_SELECT,
-        orderBy: { createdAt: 'desc' }, take: LIST_ROWS,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: LEAD_PAGE, // the rest: onlineLeads()
       }).catch(reads.emptyOn('online leads')),
       this.prisma.metaAdInsight.findMany({
         where: { level: 'ad', date: { gte: from, lte: to } },
@@ -422,10 +436,11 @@ export class ManagerReportService {
       const k = channelName(g.onlineChannel);
       channelCount.set(k, (channelCount.get(k) ?? 0) + g._count._all);
     }
+    const leadDetails = await this.leadBriefs(user, leads, reads);
     const onlineLeads = {
       total: leadGroups.reduce((n, g) => n + g._count._all, 0),
       byChannel: [...channelCount.entries()].sort((a, b) => b[1] - a[1]).map(([key, count]) => ({ key, count })),
-      rows: leads.map((l) => leadRow(l, empName)),
+      rows: leads.map((l) => leadRow(l, empName, leadDetails)),
     };
 
     // ── marketing: totals and days from campaign rows (as the Marketing Report), ads from ad rows ──

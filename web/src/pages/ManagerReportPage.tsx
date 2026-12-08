@@ -16,6 +16,7 @@ import LoadError from '../components/LoadError';
 import IncompleteNotice from '../components/IncompleteNotice';
 import PersonChip from '../components/PersonChip';
 import SellerTargetsDialog from '../components/SellerTargetsDialog';
+import OnlineLeads, { type LeadRow } from '../components/manager/OnlineLeads';
 import RoomSales, { bookingRead, type RoomList, type RoomSalesData } from '../components/manager/RoomSales';
 import { SellersTable, TeamTargets, type SellerRow, type TeamTargetsData } from '../components/manager/SellerTargets';
 import { WorkListDialog, type WorkListOpen } from '../components/WorkList';
@@ -60,7 +61,6 @@ type CallRow = {
   id: string; at: string; employeeId: string | null; seller: string; contact: string; direction: string | null; status: string | null;
   durationSec: number | null; leadId: string | null; agencyId: string | null; campaign: boolean; written?: string | null;
 };
-type LeadRow = { id: string; name: string; channel: string | null; at: string; owners: string[] };
 /** The list a figure of "We visited agencies" or "Calls" opens, below the figures. */
 type VisitList = 'done' | 'reported' | 'missing' | 'planned' | 'agencies';
 type CallList = 'done' | 'missing' | 'planned' | 'texts' | 'textsMissing';
@@ -173,27 +173,6 @@ function CallLog({ kind, total, first, from, to, personId, onRow }: {
                 {c.written && <WrittenReport text={c.written} query={query} lines={2} />}
               </>
             ) },
-          ]} />
-      )}
-    </Paged>
-  );
-}
-
-/** The online leads: all of them, one channel's, or one seller's. */
-function OnlineLeads({ channel, total, first, from, to, personId, onRow }: {
-  channel: string | null; total: number; first: LeadRow[] | null; from: string; to: string; personId: string; onRow: (l: LeadRow) => void;
-}) {
-  const page = usePaged<LeadRow>('/manager-report/online-leads', { from, to, ...(channel ? { channel } : {}), ...(personId ? { employeeId: personId } : {}) }, channel ? null : first, total);
-  return (
-    <Paged page={page} what="the online leads">
-      {(rows) => (
-        <RowsTable rows={rows} empty="No online lead registered in this period." onRow={onRow}
-          search={{ placeholder: rows.length < page.count ? 'Search the leads loaded' : 'Search customer, channel or owner', fields: (l) => [l.name, l.channel, ...l.owners, formatDateTime(l.at)] }}
-          cols={[
-            { label: 'Registered', render: (l) => formatDateTime(l.at), w: 160 },
-            { label: 'Customer', render: (l) => l.name },
-            { label: 'Channel', render: (l) => l.channel || '—' },
-            { label: 'Owner', render: (l) => l.owners.join(', ') || '—' },
           ]} />
       )}
     </Paged>

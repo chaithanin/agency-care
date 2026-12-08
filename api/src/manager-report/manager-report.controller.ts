@@ -49,13 +49,14 @@ export class ManagerReportController {
   /** The online leads of one channel or one seller, a page at a time with `?skip=`. */
   @Get('online-leads')
   onlineLeads(
+    @CurrentUser() user: RequestUser,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('employeeId') employeeId?: string,
     @Query('channel') channel?: string,
     @Query('skip') skip?: string,
   ) {
-    return this.service.onlineLeads({ from, to, employeeId: employeeId?.trim() || undefined, channel, skip });
+    return this.service.onlineLeads(user, { from, to, employeeId: employeeId?.trim() || undefined, channel, skip });
   }
 
   /**

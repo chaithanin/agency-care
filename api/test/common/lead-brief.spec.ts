@@ -169,6 +169,13 @@ describe('readLeadBriefs', () => {
     expect(asked.find((a) => a.table === 'task')!.args.where.AND).toContain(seenTasks);
   });
 
+  it('a visit booked for later is a plan, not a contact', async () => {
+    const visit = (visitAt: Date) => ({ id: 'v1', leadId: 'l1', visitAt, purpose: null, saleId: null, createdById: null, nextVisitDate: null, nextPlanStatus: null });
+    const contacted = async (visitAt: Date) => (await run(fakeDb({ customerLead: [lead('l1')], officeVisit: [visit(visitAt)] }).db, ['l1'])).get('l1')!.contact!.contacted;
+    expect(await contacted(new Date(Date.now() - 3600_000))).toBe(true);
+    expect(await contacted(new Date(Date.now() + 86_400_000))).toBe(false);
+  });
+
   it('keeps the newest entries and says how many there are', async () => {
     const { db } = fakeDb({
       customerLead: [lead('l1')],

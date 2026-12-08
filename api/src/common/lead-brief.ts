@@ -397,7 +397,7 @@ async function readChunk(
     brief.contact = contactOf([
       l.firstContactedAt, l.lastContactedAt,
       ...contactLog.filter((c) => c.d.method !== 'note').map((c) => c.r.createdAt),
-      ...of('logs').map((c) => c.createdAt), ...of('visits').map((v) => v.visitAt),
+      ...of('logs').map((c) => c.createdAt), ...of('visits').map((v) => v.visitAt).filter((at) => at.getTime() <= Date.now()), // one booked for later reached nobody yet
       ...reached.map((c) => c.startedAt ?? c.createdAt), ...of('replies').map((w) => w.sentAt), ...of('appts').map((a) => a.checkInAt),
     ]);
     const talks = talksOf([

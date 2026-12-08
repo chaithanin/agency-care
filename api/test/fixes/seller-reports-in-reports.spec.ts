@@ -204,6 +204,7 @@ describe('Manager Report: the numbers that opened nothing', () => {
   const service = (prisma: Row) => new ManagerReportService(prisma as never, {} as never, {} as never, {} as never);
 
   describe('online leads of one channel or one seller', () => {
+    const MANAGER = { id: 'u1', role: 'manager' } as never;
     const make = (groups: Row[] = [], total = 0) => {
       const findMany = jest.fn().mockResolvedValue([{ id: 'l1', name: 'Anna', onlineChannel: ' facebook', createdAt: day('2026-12-07'), ownerIds: ['e1'] }]);
       const count = jest.fn().mockResolvedValue(total);
@@ -215,18 +216,35 @@ describe('Manager Report: the numbers that opened nothing', () => {
 
     it('the list and its total read one condition: online leads, never the imported legacy ones', async () => {
       const { svc, findMany, count } = make([], 130);
-      const out = await svc.onlineLeads({ ...DAYS, employeeId: 'e1', skip: '100' });
+      const out = await svc.onlineLeads(MANAGER, { ...DAYS, employeeId: 'e1', skip: '100' });
       const where = count.mock.calls[0][0].where;
       expect(findMany.mock.calls[0][0]).toMatchObject({ where, skip: 100, take: 100 });
       expect(where).toEqual({ createdAt: expect.anything(), dataScope: { not: 'legacy' }, leadType: 'online', ownerIds: { has: 'e1' } });
       expect(out).toMatchObject({ total: 130, skip: 100, rows: [{ id: 'l1', name: 'Anna', owners: ['Phak'] }] });
     });
 
+    it('a lead whose details could not be read has none, which is not "not contacted"', async () => {
+      const { svc } = make([], 1); // this database knows no contacts, visits or deals: every such read fails
+      expect((await svc.onlineLeads(MANAGER, DAYS)).rows[0]).toMatchObject({ name: 'Anna', brief: null });
+    });
+
+    it('each lead carries its contacts, plans and deal, as on the Dashboard', async () => {
+      const lead = { id: 'l1', name: 'Anna', phone: null, mobile: '081', onlineChannel: 'facebook', createdAt: day('2026-12-07'), ownerIds: ['e1'], nationality: 'India', closerIds: [], status: 'active' };
+      const none = { findMany: async () => [], findFirst: async () => null };
+      const svc = service(new Proxy({
+        customerLead: { count: async () => 1, findMany: async () => [lead], groupBy: async () => [] },
+        customerRecord: { findMany: async () => [{ customerLeadId: 'l1', kind: 'contact_log', data: { method: 'whatsapp', note: 'Wants a sea view' }, createdById: null, createdAt: day('2026-12-07') }] },
+      } as Row, { get: (t, k: string) => t[k] ?? none }));
+      expect((await svc.onlineLeads(MANAGER, DAYS)).rows[0]).toMatchObject({
+        phone: '081', brief: { nationality: 'India', contact: { contacted: true }, discussed: [{ text: 'Wants a sea view' }], next: null, deal: null },
+      });
+    });
+
     it('a channel is every stored spelling the report counts under that name', async () => {
       const { svc, count } = make([{ onlineChannel: 'facebook' }, { onlineChannel: ' facebook' }, { onlineChannel: 'line' }, { onlineChannel: null }, { onlineChannel: '' }]);
-      await svc.onlineLeads({ ...DAYS, channel: 'facebook' });
-      await svc.onlineLeads({ ...DAYS, channel: 'unspecified' });
-      await svc.onlineLeads({ ...DAYS, channel: 'tiktok' });
+      await svc.onlineLeads(MANAGER, { ...DAYS, channel: 'facebook' });
+      await svc.onlineLeads(MANAGER, { ...DAYS, channel: 'unspecified' });
+      await svc.onlineLeads(MANAGER, { ...DAYS, channel: 'tiktok' });
       expect(count.mock.calls.map((c) => c[0].where.OR)).toEqual([
         [{ onlineChannel: { in: ['facebook', ' facebook'] } }],
         [{ onlineChannel: { in: [''] } }, { onlineChannel: null }],
