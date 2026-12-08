@@ -8,6 +8,21 @@ export function mentionQuery(text: string, caret: number): { start: number; q: s
 }
 
 /**
+ * The names offered while somebody is being tagged: the people on the record first, then the staff. Names
+ * with a word that starts with what was typed come before names that only contain it, because Enter takes
+ * the first one: "@An" is Ann, not Pim Manager. Nobody is offered himself; he would not be rung.
+ */
+export function tagChoices<P extends { id: string; name: string | null }>(
+  q: string, onRecord: P[], staff: P[], leaveOut: string[],
+): P[] {
+  const typed = q.toLowerCase();
+  const all = [...onRecord, ...staff.filter((s) => !onRecord.some((p) => p.id === s.id))]
+    .filter((p) => p.name && !leaveOut.includes(p.id) && p.name.toLowerCase().includes(typed));
+  const starts = (p: P) => (p.name ?? '').toLowerCase().split(/\s+/).some((w) => w.startsWith(typed));
+  return [...all.filter(starts), ...all.filter((p) => !starts(p))].slice(0, 30);
+}
+
+/**
  * The people still tagged in the text: a name deleted from it is not rung. `picked` is user id to name.
  * Longest name first, each taken out of the text as it is found: "@Anna" is not also "@Ann". A space after
  * the name is not asked for, because Thai is written without one.

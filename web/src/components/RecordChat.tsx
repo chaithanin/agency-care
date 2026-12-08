@@ -9,11 +9,12 @@ import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import { api, errMsg } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { subscribeRealtime } from '../realtime/realtime';
 import { followUpWhen, type FollowUpView } from '../utils/followUp';
 import { formatDateTime } from '../utils/format';
-import { isThisChat, mentionQuery, mentionsIn, splitMentions } from '../utils/recordChat';
+import { isThisChat, mentionQuery, mentionsIn, splitMentions, tagChoices } from '../utils/recordChat';
 import type { MessageTask, TaskMessage } from '../utils/messageTask';
 import FollowUpChip from './FollowUpChip';
 import LoadError from './LoadError';
@@ -81,6 +82,7 @@ export default function RecordChat(props: Props) {
 
 function Chat({ type, id, people = [], to, remind, showFollowUp = true, maxHeight = 440, onChanged, onLoaded }: Props) {
   const photos = useStaffPhotos();
+  const { user } = useAuth();
   const { hash, key: visit } = useLocation();
   const [data, setData] = useState<RecordChatData | null>(null);
   const [error, setError] = useState('');
@@ -101,11 +103,7 @@ function Chat({ type, id, people = [], to, remind, showFollowUp = true, maxHeigh
     }
   }, [query, staff]);
   const tagged = mentionsIn(text, picked);
-  const suggestions: Person[] = query
-    ? [...people, ...(staff ?? []).filter((s) => !people.some((p) => p.id === s.id))]
-      .filter((p) => p.name && !tagged.includes(p.id) && p.name.toLowerCase().includes(query.q.toLowerCase()))
-      .slice(0, 30)
-    : [];
+  const suggestions: Person[] = query ? tagChoices(query.q, people, staff ?? [], [...tagged, ...(user ? [user.id] : [])]) : [];
   const choose = (p: Person) => {
     if (!query || !p.name) return;
     const before = text.slice(0, query.start);
@@ -246,9 +244,9 @@ function Chat({ type, id, people = [], to, remind, showFollowUp = true, maxHeigh
       {query && suggestions.length > 0 && (
         <Paper variant="outlined" sx={{ mt: 1.5, maxHeight: 264, overflowY: 'auto' }}>
           <List dense disablePadding aria-label="People to tag">
-            {suggestions.map((p) => (
-              // the box keeps its focus, so the next @ can be typed straight away
-              <ListItemButton key={p.id} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(p)}>
+            {suggestions.map((p, i) => (
+              // the box keeps its focus, so the next @ can be typed straight away; the first is the one Enter takes
+              <ListItemButton key={p.id} selected={i === 0} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(p)}>
                 <ListItemAvatar sx={{ minWidth: 44 }}>
                   <Avatar src={staffPhotoFor(photos, { userId: p.id, name: p.name })} sx={{ width: 30, height: 30, fontSize: 12 }}>{initials(p.name)}</Avatar>
                 </ListItemAvatar>
