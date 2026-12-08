@@ -75,6 +75,7 @@ function calendarWith(rows: { appts?: Row[]; plans?: Row[]; visits?: Row[]; task
     },
     agency: { findMany: jest.fn().mockResolvedValue([]) },
     user: { findMany: jest.fn().mockResolvedValue([]) },
+    sellerFollowUp: { findMany: jest.fn().mockResolvedValue([]) },
   };
   return new AppointmentController(db, {} as never, {} as never, {} as never, {} as never);
 }

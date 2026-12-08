@@ -28,8 +28,12 @@ import { ListSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import StaffName from '../components/StaffName';
+import { phoneCards } from '../utils/phoneCards';
 
-interface RegRow {
+/** Who uploaded it, resolved on the server (api/src/regulation/regulation-uploader.ts); "Unknown" when the account is gone. */
+interface Uploaded { uploadedById?: string | null; uploadedByName?: string; uploadedByPhoto?: string | null; uploadedAt?: string | null }
+interface RegRow extends Uploaded {
   id: string; title: string; docNumber?: string | null; category: string; description?: string | null;
   currentVersion: number | null; currentVersionId: string | null; effectiveDate: string | null;
   totalVersions: number; hasDraft: boolean; isAcknowledged: boolean; acknowledgedAt?: string | null;
@@ -43,6 +47,17 @@ const CAT_LABEL: Record<string, string> = {
 // Effective dates are calendar days stored at UTC midnight — format in UTC so they never shift a day.
 const fmt = (d?: string | null) => formatDate(d, { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const fmtDT = (d?: string | null) => formatDateTime(d);
+
+/** Owner, 2026-12-08: "here add name of the user who uploaded these rules". */
+function UploadedBy({ of, size = 28 }: { of: Uploaded; size?: number }) {
+  return (
+    <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" alignItems="center">
+      <Typography variant="body2" color="text.secondary">Uploaded by</Typography>
+      <StaffName name={of.uploadedByName ?? 'Unknown'} userId={of.uploadedById} photoUrl={of.uploadedByPhoto} inline variant="body2" bold size={size} />
+      {of.uploadedAt && <Typography variant="body2" color="text.secondary">on {bkDate(of.uploadedAt)}</Typography>}
+    </Stack>
+  );
+}
 
 export default function RegulationsPage() {
   const { user } = useAuth();
@@ -151,7 +166,7 @@ export default function RegulationsPage() {
       {/* Search & filter */}
       <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          <TextField size="small" placeholder="Search — title / number / detail" value={search}
+          <TextField size="small" placeholder="Search title, number, detail, who uploaded" value={search}
             onChange={(e) => setParam('search', e.target.value)} sx={{ minWidth: 240, flex: 1 }} />
           <TextField select size="small" label="Category" value={category}
             onChange={(e) => setParam('category', e.target.value)} sx={{ minWidth: 180 }}>
@@ -187,6 +202,7 @@ export default function RegulationsPage() {
                     {r.currentVersion ? <Chip size="small" color="primary" label={`Version ${r.currentVersion}`} /> : <Chip size="small" label="No published version" />}
                     {r.effectiveDate && <Chip size="small" variant="outlined" label={`Effective ${fmt(r.effectiveDate)}`} />}
                   </Stack>
+                  <Box sx={{ mt: 0.75 }}><UploadedBy of={r} /></Box>
                 </Box>
                 <Stack direction="row" spacing={1} alignItems="center">
                   {r.currentVersion ? (
@@ -255,7 +271,7 @@ interface StatsTotals {
  * so someone who acknowledged one of two documents is a row in each list.
  */
 interface StatsDetail extends StatsTotals {
-  documents: Array<{
+  documents: Array<Uploaded & {
     id: string; title: string; docNumber: string | null; category: string; currentVersion: number;
     publishedAt: string | null; effectiveDate: string; audience: number; acknowledged: number; pending: number; rate: number;
   }>;
@@ -329,17 +345,21 @@ function StatsDialog({ view, onView, onClose, onOpenDocument, onTotals }: {
     ? <EmptyState icon={<MenuBookIcon />} title="No published documents" message="A document is counted here once a version of it is published." />
     : (
       <Box sx={{ overflowX: 'auto' }}>
-        <Table size="small">
+        <Table size="small" sx={(t) => ({ [t.breakpoints.down('sm')]: phoneCards(1, 2) })}>
           <TableHead><TableRow>
-            <TableCell>Document</TableCell><TableCell>Category</TableCell><TableCell align="center">Version</TableCell>
+            <TableCell>Document</TableCell><TableCell>Uploaded by</TableCell><TableCell>Category</TableCell><TableCell align="center">Version</TableCell>
             <TableCell>Published</TableCell><TableCell align="right">Acknowledged</TableCell><TableCell />
           </TableRow></TableHead>
           <TableBody>
             {d.documents.map((doc) => (
               <TableRow key={doc.id} hover>
-                <TableCell>
+                <TableCell sx={{ minWidth: { sm: 200 } }}>
                   <Typography variant="body2" fontWeight={600}>{doc.title}</Typography>
                   {doc.docNumber && <Typography variant="caption" color="text.secondary">{doc.docNumber}</Typography>}
+                </TableCell>
+                <TableCell>
+                  <StaffName name={doc.uploadedByName ?? 'Unknown'} userId={doc.uploadedById} photoUrl={doc.uploadedByPhoto} size={36} bold
+                    sub={doc.uploadedAt ? `Uploaded ${bkDate(doc.uploadedAt)}` : undefined} />
                 </TableCell>
                 <TableCell>{CAT_LABEL[doc.category] ?? doc.category}</TableCell>
                 <TableCell align="center">V{doc.currentVersion}</TableCell>
@@ -464,7 +484,7 @@ function StatsDialog({ view, onView, onClose, onOpenDocument, onTotals }: {
   };
 
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth scroll="paper">
+    <Dialog open onClose={onClose} maxWidth="lg" fullWidth scroll="paper">
       <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
         <Box>
           <Typography fontWeight={700}>{heading[view]}</Typography>
@@ -535,6 +555,7 @@ function RegDetail({ id, onClose, onChanged, canAuthor }: { id: string | null; o
           {!data && !err && <LinearProgress />}
           {data && (
             <Stack spacing={2}>
+              {cur && <UploadedBy of={cur} size={36} />}
               {data.description && <Typography variant="body2" color="text.secondary">{data.description}</Typography>}
               {cur?.content && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{cur.content}</Typography>}
               {!cur && <Alert severity="info">No published version yet.</Alert>}
@@ -568,12 +589,15 @@ function RegDetail({ id, onClose, onChanged, canAuthor }: { id: string | null; o
               <Divider><Typography variant="caption" color="text.secondary"><HistoryIcon sx={{ fontSize: 13, verticalAlign: 'middle' }} /> Version History</Typography></Divider>
               <Stack spacing={0.5}>
                 {(data.versions ?? []).map((v: any) => (
-                  <Stack key={v.id} direction="row" justifyContent="space-between" alignItems="center"
-                    sx={{ px: 1, py: 0.5, borderRadius: 1, bgcolor: v.id === cur?.id ? 'action.hover' : 'transparent' }}>
-                    <Typography variant="body2">
-                      V{v.version} · {fmt(v.effectiveDate)}
-                      {v.changeNote ? ` — ${v.changeNote}` : ''}
-                    </Typography>
+                  <Stack key={v.id} direction="row" justifyContent="space-between" alignItems="center" useFlexGap flexWrap="wrap" spacing={1}
+                    sx={{ px: 1, py: 0.75, borderRadius: 1, bgcolor: v.id === cur?.id ? 'action.hover' : 'transparent' }}>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography variant="body2">
+                        V{v.version} · {fmt(v.effectiveDate)}
+                        {v.changeNote ? ` — ${v.changeNote}` : ''}
+                      </Typography>
+                      <UploadedBy of={v} size={24} />
+                    </Box>
                     <Stack direction="row" spacing={0.5} alignItems="center">
                       <Chip size="small" label={statusLabel(v.status)} color={statusColor(v.status)} />
                       {v.myAckedAt && <Chip size="small" variant="outlined" label="you acked" />}

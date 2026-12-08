@@ -18,8 +18,9 @@ import { normaliseKey, projectKey } from '../integrations/mango-re/deal-match.ru
  * rows where they disagree — that flag is the most valuable thing on the page, because today
  * nobody can see the disagreements at all.
  *
- * The summary cards count from CTN, stated on screen, because a room's status is the only one of
- * the three that describes the building rather than somebody's paperwork.
+ * "With a sale" counts an agency any of the three has a sale for (2026-12-08). It was counted from CTN
+ * alone, so an agency with a signed Mango contract was listed under "Without" whenever the room in
+ * Booking carried no agency. Rooms booked is still CTN's own figure, and says so on screen.
  */
 
 // ── counting rules, written down because they are the whole report ──────────────────────────────
@@ -223,6 +224,9 @@ export function buildRows(input: {
     a.saleName.localeCompare(b.saleName) || a.agencyName.localeCompare(b.agencyName));
 }
 
+/** Whether any of the three sources has a sale for the agency. */
+export const hasSale = (r: Pick<SaleAgencyRow, 'ctn' | 'deal' | 'mango'>) => r.ctn.booked > 0 || r.deal.won > 0 || r.mango.sales > 0;
+
 /**
  * The cards above the table.
  *
@@ -231,16 +235,21 @@ export function buildRows(input: {
  * file exists to avoid.
  */
 export function summaryOf(rows: SaleAgencyRow[]) {
-  const distinct = new Set(rows.map((r) => r.agencyId));
-  const withBooking = new Set(rows.filter((r) => r.ctn.booked > 0).map((r) => r.agencyId));
+  // one row an agency: with three sellers it has three rows, and its rooms are not three times as many
+  const agencies = [...new Map(rows.map((r) => [r.agencyId, r])).values()];
+  const withSale = agencies.filter(hasSale).length;
+  const sum = (pick: (r: SaleAgencyRow) => number) => Math.round(agencies.reduce((n, r) => n + pick(r), 0) * 100) / 100;
   return {
     sellers: new Set(rows.map((r) => r.saleId)).size,
-    agencies: distinct.size,
+    agencies: agencies.length,
     rows: rows.length,                     // > agencies when an agency has more than one seller
-    agenciesWithBooking: withBooking.size,
-    agenciesWithoutBooking: distinct.size - withBooking.size,
-    roomsBooked: rows.reduce((n, r) => n + r.ctn.booked, 0),
-    disagreements: rows.filter((r) => r.disagreement.length > 0).length,
+    agenciesWithBooking: withSale,
+    agenciesWithoutBooking: agencies.length - withSale,
+    roomsBooked: sum((r) => r.ctn.booked),
+    roomsHeld: sum((r) => r.ctn.rooms - r.ctn.booked),
+    mangoSales: sum((r) => r.mango.sales),
+    mangoValue: sum((r) => r.mango.value),
+    disagreements: agencies.filter((r) => r.disagreement.length > 0).length,
   };
 }
 
@@ -250,8 +259,9 @@ export const SALE_AGENCY_BASIS = {
     + 'than the number of agencies when an agency has more than one seller. The agency figures in '
     + 'the cards are distinct agencies, not rows.',
   sources:
-    'CTN is the room\'s own status from the Booking system; Deal is the pipeline row entered here; '
-    + 'Mango is the contract. They are expected to differ on timing — only a source having no record '
+    'CTN is the room\'s own status, read from the Booking system; Deal is the pipeline row entered here; '
+    + 'Mango is the contract, linked to an agency through our deal on that room or the agency on the room in Booking. '
+    + 'With a sale = any of the three has one. With dates: rooms booked, deals whose stage changed and contracts booked in those days. They are expected to differ on timing — only a source having no record '
     + 'at all while another has one is reported as a disagreement.',
   booked:
     'Only "Booked" means a room is taken. Reserved, Pending and Waiting Payment are recorded and '

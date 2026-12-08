@@ -184,6 +184,11 @@ export class CallTextNextActionDto {
 
   @IsRealDate()
   at!: string;
+
+  /** The time of the follow-up, "HH:MM" (owner, 2026-12-08). Required: the service says so in words. */
+  @IsOptional()
+  @IsString()
+  time?: string;
 }
 
 // #routine-visit-redesign — edit Purpose/Planning Notes on an already-created plan from within
@@ -250,6 +255,24 @@ export class AttendeeDto {
   role?: string;
 }
 
+/**
+ * The follow-up a report must end with (owner, 2026-12-08). Only the shape is checked here: what is
+ * missing or too early is answered by followUpProblem(), in one sentence the seller can act on.
+ */
+export class ReportFollowUpDto {
+  @IsOptional()
+  @IsString()
+  type?: string;
+
+  @IsOptional()
+  @IsString()
+  date?: string;
+
+  @IsOptional()
+  @IsString()
+  time?: string;
+}
+
 export class ReportDto {
   @IsArray()
   @IsString({ each: true })
@@ -298,6 +321,12 @@ export class ReportDto {
   @IsOptional()
   @IsRealDate()
   nextVisitDate?: string;
+
+  /** Required while the plan is still open; a finished report may be corrected without one. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ReportFollowUpDto)
+  followUp?: ReportFollowUpDto;
 
   // #call-text-redesign — Recipient Name (mandatory for the Call / Text report; validated in service).
   @IsOptional()

@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { DashboardService } from './dashboard.service';
 import { Roles } from '../auth/guards';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 @Roles('admin', 'closer')
 @Controller('dashboard')
@@ -32,7 +33,7 @@ export class DashboardController {
     return this.service.filters();
   }
 
-  // Plan vs Actual drill lists (this week): bucket = planned | visited | unable
+  // Plan vs Actual drill lists (this week): bucket = planned | visited | unable | made
   @Get('plan-list')
   planList(
     @Query('bucket') bucket: string,
@@ -40,6 +41,27 @@ export class DashboardController {
     @Query('seller') seller?: string,
   ) {
     return this.service.planList(bucket, team, seller);
+  }
+
+  // The two agency figures of Plan vs Actual: kind = assigned | active
+  @Get('agencies')
+  agencies(
+    @Query('kind') kind: string,
+    @Query('team') team?: string,
+    @Query('seller') seller?: string,
+  ) {
+    return this.service.agencyList(kind, team, seller);
+  }
+
+  // Total Salespeople Activity Today: kind = visit | call | text | office, or nothing for all of them
+  @Get('activity-today')
+  activityToday(
+    @CurrentUser() user: RequestUser,
+    @Query('kind') kind?: string,
+    @Query('team') team?: string,
+    @Query('seller') seller?: string,
+  ) {
+    return this.service.activityToday(user, kind, team, seller);
   }
 
   /**
@@ -70,12 +92,13 @@ export class DashboardController {
   // New Lead Registered drill — list of leads behind the box (range + scope)
   @Get('new-leads')
   newLeads(
+    @CurrentUser() user: RequestUser,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('team') team?: string,
     @Query('seller') seller?: string,
   ) {
-    return this.service.newLeadsList(from, to, team, seller);
+    return this.service.newLeadsList(from, to, team, seller, user);
   }
 
   // Holding drill — list of holding deals behind the box (live + scope)

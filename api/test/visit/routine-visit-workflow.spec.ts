@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { BadRequestException } from '@nestjs/common';
 import { VisitService } from '../../src/visit/visit.service';
 import { VisitWorkflowService, WORKFLOW_TEMPLATES } from '../../src/visit/visit-workflow.service';
+import { SellerFollowUpService } from '../../src/seller-follow-up/seller-follow-up.service';
 
 /**
  * #routine-visit-redesign — regression tests for the approved Routine Visit workflow redesign:
@@ -156,15 +157,17 @@ describe('VisitWorkflowService.setNextAction() — due date required + cancellat
     ...overrides,
   });
 
-  it('rejects a missing due date for routine_visit', async () => {
-    const svc = makeWorkflowService(prismaWith(plan()));
+  /**
+   * This used to say that only Visit Agency needs a date and other templates do not. The owner asked for
+   * the follow-up to be required for every report (2026-12-08), so it is now one rule for all of them.
+   */
+  it.each(['routine_visit', 'onboarding', 'training'])('%s: a missing due date is refused and nothing is written', async (workflowTemplate) => {
+    const prisma = prismaWith(plan({ workflowTemplate }));
+    prisma.sellerFollowUp = { findUnique: jest.fn().mockResolvedValue(null) };
+    const none = {} as any;
+    const svc = new VisitWorkflowService(prisma, none, none, none, none, new SellerFollowUpService(prisma, none, none, none, none, none));
     await expect(svc.setNextAction(MANAGER_USER, 'vp-1', 'call_again')).rejects.toBeInstanceOf(BadRequestException);
-  });
-
-  it('accepts a due date, and does NOT require one for other templates (unchanged)', async () => {
-    const prisma = prismaWith(plan({ workflowTemplate: 'onboarding' }));
-    const svc = makeWorkflowService(prisma);
-    await expect(svc.setNextAction(MANAGER_USER, 'vp-1', 'call_again')).resolves.toBeDefined();
+    expect(prisma.visitPlan.update).not.toHaveBeenCalled();
   });
 
   it('completing Next Action on an Unable-to-Check-in plan (reason set, no check-in) finalizes it as cancelled', async () => {
@@ -227,11 +230,15 @@ describe('VisitWorkflowService.setNextAction() — due date required + cancellat
     expect(statusWrites(prisma)).not.toContain('done');
   });
 
-  it('still uses the existing FollowUpTask mechanism (no duplicate task system introduced)', async () => {
+  it('makes the follow-up in one place (SellerFollowUpService), and writes no task of its own beside it', async () => {
     const prisma = prismaWith(plan({ checkin: { id: 'ci-1' } }));
-    const svc = makeWorkflowService(prisma);
-    await svc.setNextAction(MANAGER_USER, 'vp-1', 'call_again', '2026-09-01');
-    expect(prisma.followUpTask.create).toHaveBeenCalled();
+    const followUps = { check: jest.fn(async (of: unknown) => ({ of, dueAt: new Date('2026-09-01T03:00:00Z'), set: false })), place: jest.fn(), syncPlan: jest.fn() };
+    const none = { log: jest.fn(), emitChange: jest.fn() } as any;
+    const svc = new VisitWorkflowService(prisma, none, none, none, none, followUps as any);
+    await svc.setNextAction(MANAGER_USER, 'vp-1', 'call_again', '2026-09-01', '10:00');
+    expect(followUps.check).toHaveBeenCalledWith(expect.objectContaining({ type: 'visit_plan', id: 'vp-1' }), { type: 'call_again', date: '2026-09-01', time: '10:00' }, true);
+    expect(followUps.place).toHaveBeenCalledTimes(1);
+    expect(prisma.followUpTask.create).not.toHaveBeenCalled();
   });
 });
 

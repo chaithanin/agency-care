@@ -6,9 +6,10 @@ import { OfficeVisitService } from './office-visit.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { AutomationModule } from '../automation/automation.module';
 import { NotificationModule } from '../notification/notification.module';
+import { SellerFollowUpModule } from '../seller-follow-up/seller-follow-up.module';
 
 @Module({
-  imports: [PrismaModule, AutomationModule, NotificationModule],
+  imports: [PrismaModule, AutomationModule, NotificationModule, SellerFollowUpModule],
   controllers: [OfficeVisitController, VisitRecordsController],
   providers: [OfficeVisitService, VisitRecordsService],
   exports: [OfficeVisitService, VisitRecordsService],

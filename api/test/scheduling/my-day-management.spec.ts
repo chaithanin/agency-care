@@ -120,7 +120,7 @@ describe('SchedulingService.myDay', () => {
     expect(res.management.tasks[0]).toMatchObject({ dueDate: '2026-12-04', priority: 'urgent', projectName: 'Harmonia' });
     expect(res.management.meetings).toEqual([{ id: 'm1', type: 'weekly', title: 'Sales weekly', meetingDate: '2026-12-04', startTime: '09:30' }]);
     // the queries are the rules' own
-    expect(prisma.task.findMany.mock.calls[0][0].where.AND[0]).toEqual(MGMT_TASKS);
+    expect(prisma.task.findMany.mock.calls[0][0].where.AND[0].AND[0]).toEqual(MGMT_TASKS);
     expect(prisma.meeting.findMany.mock.calls[0][0].where.OR).toEqual([{ attendeeIds: { has: 'emp-l' } }, { createdById: 'user-l' }]);
     // the visits, office visits and month numbers are still there, unchanged
     expect(res.visits).toEqual([]);

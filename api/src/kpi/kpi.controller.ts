@@ -51,9 +51,9 @@ export class KpiController {
 
   // Drill-down: records เบื้องหลังตัวเลข KPI
   @Get('employee/:id/activities')
-  getActivities(@Param('id') id: string, @Query('period') period: string, @Query('type') type: string) {
+  getActivities(@Param('id') id: string, @Query('period') period: string, @Query('type') type: string, @CurrentUser('id') userId?: string) {
     const p = period ?? new Date().toISOString().slice(0, 7)
-    return this.service.getActivities(id, p, type ?? 'visit')
+    return this.service.getActivities(id, p, type ?? 'visit', userId)
   }
 
   @Get('agency/:id')

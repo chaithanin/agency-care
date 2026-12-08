@@ -316,8 +316,9 @@ describe('what it does to our own data', () => {
     expect(TAB).toContain('Mango has not been read yet');
   });
 
-  it('and the nightly read has a kill switch and runs after CollectPro’s', () => {
-    expect(SERVICE).toContain("@Cron('0 6 * * *'");
+  // Five reads a day since 2026-12-08 ("data is not sync"): one at 06:00 left a sale unseen until the next morning.
+  it('and the timed read has a kill switch and starts after CollectPro’s', () => {
+    expect(SERVICE).toContain("@Cron('0 6,10,13,16,19 * * *'");
     expect(SERVICE).toContain('MANGO_SYNC_DISABLED');
     expect(SERVICE).toContain('@CatchCron()');
   });

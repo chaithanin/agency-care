@@ -1,24 +1,25 @@
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { SELLING_POSITIONS, FIELD_VISIT_POSITIONS } from '../common/positions';
 import { PrismaService } from '../prisma/prisma.service';
+import { RoomSalesService } from '../work-ledger/room-sales.service';
 import { ReadTally } from '../common/partial-read';
 import { RequestUser } from '../common/current-user.decorator';
-import { bangkokToday, businessDayStart, endOfDayExclusive } from '../common/day-range';
+import { bangkokToday, businessDayStart, businessInstants, dayRangeFilter, endOfDayExclusive } from '../common/day-range';
 import { overdueTaskWhere } from '../task/task-overdue.rules';
 import { AGENCY_FILES_OMIT } from '../common/agency-bulk-omit';
 import {
   physicalVisitWhere, isPhysicalVisitDone, isCallTextDone, isVisitAgencyDone, CALL_TEXT_TEMPLATE,
 } from '../common/reporting-metrics';
 import { reportOnlyType } from '../common/report-types';
+import { OFFICE_VISIT_WRITTEN_SELECT, PLAN_WRITTEN_SELECT, officeVisitWritten, planWritten, withoutSystemTags } from '../common/written-report';
 import {
   SALES_LIST_BASIS, bySeller, salesListRow, salesListTotals, sortSalesList,
 } from './sales-list.rules';
 import { broughtACustomer } from '../common/agency-brought';
 import { reportsFor } from '../visit/visit-attendees.rules';
-import { indexMango, matchDeal } from '../integrations/mango-re/deal-match.rules';
 import { mangoConnected } from '../integrations/mango-re/mango-re.client';
 import {
-  SALE_AGENCY_BASIS, buildRows, roomsByAgency, summaryOf,
+  CTN_BOOKED, SALE_AGENCY_BASIS, buildRows, roomsByAgency, summaryOf,
 } from './sale-agency-status.rules';
 import { AGENCY_ACTIVITY_BASIS, agencyActivityRows } from './agency-activity.rules';
 import {
@@ -93,7 +94,7 @@ export function staffNameKey(name: string | null | undefined): string {
 @Injectable()
 export class ReportService {
   private readonly logger = new Logger(ReportService.name);
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private rooms: RoomSalesService) {}
 
   /**
    * Who has a face, keyed by staff id and by login id (owner, 2026-10-02 - stage 2).
@@ -479,7 +480,7 @@ export class ReportService {
         employee: { select: { id: true, name: true } },
         agency: { select: { name: true, managerName: true, phone: true } },
         // every block shown on the Site Visit page must reach the report
-        report: { select: { summary: true, actionPlan: true, problems: true, interestLevel: true, purposes: true, newLeads: true, visitType: true, nextVisitDate: true } },
+        report: { select: { summary: true, conversation: true, actionPlan: true, problems: true, interestLevel: true, purposes: true, newLeads: true, visitType: true, nextVisitDate: true } },
         checkin: {
           select: {
             contactName: true, contactPosition: true, contactPhone: true, checkinAt: true, checkOutAt: true,
@@ -540,8 +541,7 @@ export class ReportService {
     }
 
     // Remove internal tags so the Note column shows real content
-    const cleanNote = (n?: string | null) =>
-      (n ?? '').replace(/\[matrix\]/gi, '').replace(/\[AssignmentPlan:[^\]]*\]/gi, '').replace(/AI auto-plan/gi, '').trim();
+    const cleanNote = withoutSystemTags;
 
     const visitRows: Row[] = plans.map((p) => {
       const ck = p.checkin as any;
@@ -549,7 +549,8 @@ export class ReportService {
       const photoCount = (ck?._count?.photos ?? 0) + ((p as any)._count?.workPhotos ?? 0);
 
       // Every Site Visit block → the report: report → conversation log → check-in facts
-      const reportParts = [p.report?.summary, p.report?.actionPlan, p.report?.problems].filter(Boolean);
+      // `conversation` is the form's required "Result / Next Action"; it was missing here until 2026-12-08
+      const reportParts = [p.report?.summary, p.report?.conversation, p.report?.actionPlan, p.report?.problems].filter(Boolean);
       const convParts = conv
         ? [conv.topic && `Talk: ${conv.topic}`, conv.details, conv.customerNeeds && `Needs: ${conv.customerNeeds}`,
            conv.result && `Result: ${conv.result}`, conv.nextAction && `Next: ${conv.nextAction}`].filter(Boolean)
@@ -637,7 +638,7 @@ export class ReportService {
         contactName: o.customerName ?? '',
         phone: o.customerPhone ?? '',
         note: o.note ?? '',
-        activityReport: [o.result, o.nextAction && `Next: ${o.nextAction}`, photoCount ? `${photoCount} photo(s)` : '']
+        activityReport: [o.result, o.nextAction && `Next: ${o.nextAction}`, o.feedback && `Feedback: ${o.feedback}`, photoCount ? `${photoCount} photo(s)` : '']
           .filter(Boolean).join(' · '),
         status: o.status,
         tags: [],
@@ -981,7 +982,7 @@ export class ReportService {
       where: { employeeId, planDate: { gte: start, lte: end }, ...physicalVisitWhere() },
       include: {
         agency: { select: { id: true, name: true, code: true, zone: true } },
-        report: { select: { visitType: true, purposes: true, summary: true, interestLevel: true, newLeads: true } },
+        report: { select: { ...PLAN_WRITTEN_SELECT.report.select, visitType: true, purposes: true, interestLevel: true, newLeads: true } },
         checkin: { select: { checkinAt: true, checkOutAt: true, durationMinutes: true, distanceMeters: true } },
       },
       orderBy: { planDate: 'asc' },
@@ -1002,148 +1003,13 @@ export class ReportService {
         zone: p.agency?.zone ?? null,
         visitType: p.report?.visitType ?? null,
         purposes: p.report?.purposes ?? [],
-        summary: p.report?.summary ?? null,
+        summary: planWritten(p),
         interestLevel: p.report?.interestLevel ?? null,
         newLeads: p.report?.newLeads ?? 0,
         checkinAt: p.checkin?.checkinAt ?? null,
         durationMinutes: p.checkin?.durationMinutes ?? null,
       })),
     };
-  }
-
-  // ── Report 3: Agency Performance ───────────────────────────────────────────
-  async agencyPerformance(user: RequestUser, from: string, to: string) {
-    const dateFilter = { gte: new Date(from), lte: new Date(to) };
-
-    // 1) All visit plans in range (all statuses — to count done separately)
-    const plans = await this.prisma.visitPlan.findMany({
-      where: { planDate: dateFilter },
-      select: {
-        id: true,
-        agencyId: true,
-        planDate: true,
-        status: true,
-        agency: {
-          select: {
-            id: true,
-            code: true,
-            name: true,
-            zone: true,
-            province: true,
-            level: true,
-            tier: true,
-            gradeRelationship: true,
-          },
-        },
-        report: {
-          select: { newLeads: true, interestLevel: true },
-        },
-      },
-    });
-
-    // 2) POSM given per agency (via visitPlan → agencyId)
-    const posmTxns = await this.prisma.posmTransaction.findMany({
-      where: { visitPlan: { planDate: dateFilter } },
-      select: { quantity: true, visitPlan: { select: { agencyId: true } } },
-    });
-    const posmByAgency = new Map<string, number>();
-    for (const t of posmTxns) {
-      const aid = t.visitPlan.agencyId;
-      posmByAgency.set(aid, (posmByAgency.get(aid) ?? 0) + t.quantity);
-    }
-
-    // 3) Sales amount per agency
-    const salesTxns = await this.prisma.salesActivity.findMany({
-      where: { visitPlan: { planDate: dateFilter } },
-      select: { amount: true, visitPlan: { select: { agencyId: true } } },
-    });
-    const salesByAgency = new Map<string, number>();
-    for (const s of salesTxns) {
-      const aid = s.visitPlan.agencyId;
-      salesByAgency.set(aid, (salesByAgency.get(aid) ?? 0) + s.amount);
-    }
-
-    // 4) Aggregate per agency
-    // NOTE: field names below MUST match the frontend AgRow interface
-    // (ReportsPage AgencyPerfTab): id/code/name/zone/province/level/tier/
-    // visits/completed/withReport/leads/avgInterest/lastVisit/score.
-    type AgRow = {
-      id: string;
-      code: string;
-      name: string;
-      zone: string | null;
-      province: string | null;
-      level: string | null;
-      tier: string | null;
-      visits: number;               // all plans (planned) in range
-      completed: number;            // done plans
-      withReport: number;           // plans with VisitReport
-      posmGiven: number;
-      salesAmount: number;
-      lastVisit: string | null;     // most recent done planDate
-      interestScoreSum: number;     // accumulate numeric score for avg
-      interestCount: number;
-      leads: number;
-    };
-
-    const agMap = new Map<string, AgRow>();
-
-    for (const p of plans) {
-      const a = p.agency;
-      if (!agMap.has(a.id)) {
-        agMap.set(a.id, {
-          id: a.id,
-          code: a.code,
-          name: a.name,
-          zone: a.zone ?? null,
-          province: a.province ?? null,
-          level: a.level ?? null,
-          tier: a.tier ?? null,
-          visits: 0,
-          completed: 0,
-          withReport: 0,
-          posmGiven: posmByAgency.get(a.id) ?? 0,
-          salesAmount: salesByAgency.get(a.id) ?? 0,
-          lastVisit: null,
-          interestScoreSum: 0,
-          interestCount: 0,
-          leads: 0,
-        });
-      }
-      const row = agMap.get(a.id)!;
-      row.visits++;
-
-      if (p.status === 'done') {
-        row.completed++;
-        const ds = p.planDate.toISOString().slice(0, 10);
-        if (!row.lastVisit || ds > row.lastVisit) row.lastVisit = ds;
-      }
-
-      if (p.report) {
-        row.withReport++;
-        row.leads += p.report.newLeads ?? 0;
-        const il = p.report.interestLevel;
-        const score = il === 'high' ? 3 : il === 'medium' ? 2 : il === 'low' ? 1 : 0;
-        if (score > 0) {
-          row.interestScoreSum += score;
-          row.interestCount++;
-        }
-      }
-    }
-
-    const rows = [...agMap.values()]
-      .map(({ interestScoreSum, interestCount, ...r }) => {
-        const avgInterest = interestCount > 0 ? Math.round(interestScoreSum / interestCount) : 0;
-        // score 0-100: completion + reporting + engagement + interest
-        const score = Math.min(
-          100,
-          r.completed * 15 + r.withReport * 10 + r.leads * 5 + avgInterest * 5,
-        );
-        return { ...r, avgInterest, score };
-      })
-      .sort((a, b) => b.score - a.score);
-
-    return { from, to, rows };
   }
 
   // ── Report 6: Seller Performance Dashboard ────────────────────────────────
@@ -1186,6 +1052,7 @@ export class ReportService {
         employee: { select: { id: true } },
         agency: { select: { id: true, name: true } },
         report: { select: { visitType: true, newLeads: true } },
+        checkin: { select: { id: true } }, // a visit checked in was made (common/activity-progress.ts)
         attendees: { select: { employeeId: true } },
       },
     });
@@ -1438,6 +1305,11 @@ export class ReportService {
    *
    * Every counting rule lives in sale-agency-status.rules.ts, where it is written down. This method
    * only reads the rows and hands them over.
+   *
+   * 2026-12-08 ("not correct data, need to sync"): the CTN column read the events Booking was to push
+   * to us. None has ever arrived, so every agency showed 0 rooms and "With a booking" was 0 of 1,000.
+   * It now reads the rooms from Booking itself; the stored events are used only where Booking cannot
+   * be read. Mango's sales take their agency from our deal on the room, or from the room in Booking.
    */
   async saleAgencyStatus(user: RequestUser, q: { saleId?: string; from?: string; to?: string } = {}) {
     // Every read that can fail goes through the tally, so a short figure says it is short rather
@@ -1451,9 +1323,11 @@ export class ReportService {
     // token, never from a `saleId` the page sent — that is the whole of this endpoint's security.
     const ownScope = !isManager ? (user.employeeId ?? '__none__') : null;
 
-    // `occurredAt` and `stageChangedAt` are both timestamps, so the whole range is the Bangkok
-    // instant pair. Nothing date-only is bounded in this method.
-    const inRange = q.from && q.to ? businessRange(q.from, q.to) : undefined;
+    // Everything bounded here is a timestamp, so the whole range is the Bangkok instant pair. One end
+    // may be left open. No dates is everything up to now.
+    const asked = businessInstants(dayRangeFilter(q.from?.trim() || undefined, q.to?.trim() || undefined, 'The sale status dates'));
+    const instants = { gte: asked?.gte ?? new Date(0), lt: asked?.lt ?? new Date(Date.now() + 86_400_000) };
+    const within = (at: string | null) => !asked || (!!at && new Date(at) >= instants.gte && new Date(at) < instants.lt);
 
     const [sellers, assignments, agencies, stages] = await Promise.all([
       this.prisma.employee.findMany({
@@ -1477,51 +1351,37 @@ export class ReportService {
     const agencyIds = new Set(
       assignments.filter((a) => a.isActive && sellers.some((s) => s.id === a.employeeId)).map((a) => a.agencyId),
     );
+    const range = { from: q.from?.trim() || null, to: q.to?.trim() || null };
     if (!agencyIds.size) {
-      return { rows: [], summary: summaryOf([]), basis: SALE_AGENCY_BASIS, mangoAvailable: false, ...reads.status };
+      return {
+        rows: [], summary: summaryOf([]), basis: SALE_AGENCY_BASIS, range, mangoAvailable: false,
+        sources: { booking: { connected: false, error: null as string | null, readAt: null as string | null }, mangoSyncedAt: null as string | null }, ...reads.status,
+      };
     }
     const ids = [...agencyIds];
 
-    const [events, deals, mangoRows] = await Promise.all([
-      this.prisma.bookingEvent.findMany({
-        where: { agencyId: { in: ids }, ...(inRange ? { occurredAt: inRange } : {}) },
-        select: { agencyId: true, project: true, roomCode: true, toStatus: true, occurredAt: true },
-        take: 20000,
-      }).catch(reads.emptyOn('the CTN booking events')),
+    const [live, deals] = await Promise.all([
+      this.rooms.load(instants, reads, { moves: false }),
       this.prisma.booking.findMany({
-        where: { agencyId: { in: ids }, deletedAt: null, ...(inRange ? { stageChangedAt: inRange } : {}) },
+        where: { agencyId: { in: ids }, deletedAt: null, ...(asked ? { stageChangedAt: instants } : {}) },
         take: 10000,
       }),
-      // Mango has no agency of its own — a sale is linked through the DEAL that matches it, which
-      // is why this reads the deals' own rows rather than trying to join Mango to an agency.
-      this.prisma.mangoSale.findMany({ take: 20000 }).catch(reads.emptyOn('the Mango sales')),
     ]);
+    const bookingRead = live.booking.connected && !live.booking.error;
+    const events = bookingRead
+      ? live.taken.filter((r) => r.agencyId && within(r.since))
+        .map((r) => ({ agencyId: r.agencyId, project: r.project, roomCode: [r.building, r.room].filter(Boolean).join(' '), toStatus: r.state === 'sold' ? CTN_BOOKED : r.status ?? r.state, occurredAt: r.since ?? new Date(0).toISOString() }))
+      : await this.prisma.bookingEvent.findMany({
+        where: { agencyId: { in: ids }, occurredAt: instants },
+        select: { agencyId: true, project: true, roomCode: true, toStatus: true, occurredAt: true },
+        take: 20000,
+      }).catch(reads.emptyOn('the CTN booking events'));
 
     const names = { user: new Map<string, string>(), agency: new Map<string, string>() };
     const dealRows = deals.map((d) => salesListRow(d as never, names));
-    const index = indexMango(mangoRows as never);
-    // the linked project's name when no "Other" name was typed — the match needs a project
-    const projectIds = [...new Set(deals.map((d) => d.projectId).filter(Boolean))] as string[];
-    const projectNameOf = new Map(
-      (projectIds.length ? await this.prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true } }) : [])
-        .map((p) => [p.id, p.name]),
-    );
-    const mango = deals.map((d, i) => {
-      const m = matchDeal(
-        { id: d.id, bookingNo: d.bookingNo, projectName: d.projectName || (d.projectId ? projectNameOf.get(d.projectId) ?? null : null), unit: d.unit, value: dealRows[i].value },
-        index,
-        { connected: mangoConnected(), rows: (mangoRows as unknown[]).length },
-      );
-      return m.docno && d.agencyId
-        ? {
-            agencyId: d.agencyId,
-            units: dealRows[i].units,
-            value: m.mangoNetAmount ?? 0,
-            at: m.contractDate ? new Date(m.contractDate).toISOString() : null,
-            cancelled: m.status === 'cancelled_in_mango',
-          }
-        : null;
-    }).filter(Boolean) as Parameters<typeof buildRows>[0]['mango'];
+    const mango = live.sold.filter((r) => r.agencyId).map((r) => ({
+      agencyId: r.agencyId as string, units: r.units, value: r.value ?? 0, at: r.date, cancelled: false,
+    }));
 
     const rows = buildRows({
       sellers,
@@ -1545,9 +1405,15 @@ export class ReportService {
       rows,
       summary: summaryOf(rows),
       basis: SALE_AGENCY_BASIS,
+      range,
       // Said out loud: with no Mango rows the Mango column is empty for a reason that has nothing
       // to do with these agencies, exactly as on Closed Deals.
-      mangoAvailable: mangoConnected() && (mangoRows as unknown[]).length > 0,
+      mangoAvailable: live.mangoOn && live.mango.length > 0,
+      sources: {
+        booking: live.booking, mangoSyncedAt: live.mangoSyncedAt,
+        /** Mango sales of the period whose room is on no deal and no agency: they are in no row above. */
+        mangoWithoutAgency: live.sold.length - mango.length, mangoSold: live.sold.length,
+      },
       ...reads.status,
     };
   }
@@ -1715,6 +1581,7 @@ export class ReportService {
       select: {
         id: true, visitAt: true, leadId: true, customerName: true, customerPhone: true, customerKind: true,
         agencyId: true, broughtCustomer: true, saleId: true, purpose: true, status: true,
+        ...OFFICE_VISIT_WRITTEN_SELECT,
       },
       orderBy: { visitAt: 'desc' },
     });
@@ -1729,13 +1596,16 @@ export class ReportService {
     const people = new Map<string, Record<string, unknown>>();
     visits.forEach((v, i) => {
       const key = customerIdentity(v, i);
+      // what was written on each of the person's visits, newest first: the row is the person
+      const text = officeVisitWritten(v);
+      const report = text ? [{ id: v.id, date: v.visitAt, text }] : [];
       const seen = people.get(key);
-      if (seen) { seen.visits = (seen.visits as number) + 1; return; }
+      if (seen) { seen.visits = (seen.visits as number) + 1; (seen.reports as typeof report).push(...report); return; }
       people.set(key, {
         id: v.id, date: v.visitAt, customer: v.customerName, leadId: v.leadId,
         kind: v.customerKind ?? null, agencyId: v.agencyId, agency: v.agencyId ? aName.get(v.agencyId) ?? null : null,
         brought: v.agencyId && v.broughtCustomer === 'yes', seller: v.saleId ? uName.get(v.saleId) ?? null : null,
-        status: v.status, visits: 1, link: `/office-visits?open=${v.id}`,
+        status: v.status, visits: 1, reports: report, link: `/office-visits?open=${v.id}`,
       });
     });
     return { figure, basis: PERIOD_SNAPSHOT_BASIS.customers, customers: [...people.values()] };

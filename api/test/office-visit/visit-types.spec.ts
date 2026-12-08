@@ -8,10 +8,10 @@ import {
 } from '../../src/office-visit/visit-fields.rules';
 import { REPORT_TYPES, officeVisitAnswers } from '../../../web/src/utils/reportTypes';
 
-/** Add Visit, 2026-12-08: the Visit Type is one of the eight types of report. */
+/** Add Visit, 2026-12-08: the Visit Type is one of the ten types of report. */
 
 type Row = Record<string, any>;
-const CAME_TO_US = REPORT_TYPES.filter((t) => !t.weWent);
+const CAME_TO_US = REPORT_TYPES.filter((t) => !t.asActivity);
 
 /** The part of Prisma's `where` the type filter uses, with SQL's rule for NULL: it equals nothing. */
 function matches(row: Row, where: Row): boolean {
@@ -109,7 +109,7 @@ describe('the combined list', () => {
     ]);
     const out = await new VisitRecordsService(d as never).list(MGR, {});
     expect(out.rows.map((r) => `${r.visitTypeLabel} · ${r.status}`)).toEqual([
-      'Call · Completed', 'Old Customer · Cancelled', 'We Visit the Agency Office · Planned', 'Planned visit · Moved',
+      'Call Agency · Completed', 'Old Customer · Cancelled', 'We Visit the Agency Office · Planned', 'Planned visit · Moved',
     ]);
   });
 
@@ -117,7 +117,7 @@ describe('the combined list', () => {
     const d = db();
     await new VisitRecordsService(d as never).list(MGR, { visitType: 'call' });
     expect(d.officeVisit.findMany).not.toHaveBeenCalled();
-    expect(d.visitPlan.findMany.mock.calls[0][0].where).toMatchObject({ workflowTemplate: 'call_appointment' });
+    expect(d.visitPlan.findMany.mock.calls[0][0].where).toMatchObject({ AND: [{ workflowTemplate: 'call_appointment' }] });
   });
 
   it('Old Customer asks both, and a salesperson still sees only their own', async () => {
@@ -126,7 +126,7 @@ describe('the combined list', () => {
     const where = d.officeVisit.findMany.mock.calls[0][0].where;
     expect(where.OR).toEqual([{ saleId: 'u1' }, { saleIds: { has: 'u1' } }, { createdById: 'u1' }]);
     expect(where.AND).toEqual([visitTypeWhere('old_customer')]);
-    expect(d.visitPlan.findMany.mock.calls[0][0].where).toMatchObject({ employeeId: 'e1', workflowTemplate: 'old_customer' });
+    expect(d.visitPlan.findMany.mock.calls[0][0].where).toMatchObject({ employeeId: 'e1', AND: [{ workflowTemplate: 'old_customer' }] });
   });
 
   it('an earlier type filters the column it is stored in', async () => {

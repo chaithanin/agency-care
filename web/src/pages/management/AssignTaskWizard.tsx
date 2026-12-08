@@ -11,6 +11,7 @@ import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
 import StaffName from '../../components/StaffName';
 import PendingAttachments, { uploadPending } from '../../components/PendingAttachments';
 import { useAuth } from '../../auth/AuthContext';
+import { TaskVisibilityField, type TaskVisibility } from '../../components/task/TaskVisibility';
 
 interface Category { key: string; label: string; checklist: string[] }
 interface Member {
@@ -53,6 +54,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
   const [repeatDays, setRepeatDays] = useState<number[]>([]);
   const [repeatUntil, setRepeatUntil] = useState('');
   const [dueTime, setDueTime] = useState('');
+  const [visibility, setVisibility] = useState<TaskVisibility>('managers');
   // Guard closing mid-wizard once something has been picked or typed (not on the success screen).
   const guard = useUnsavedGuard(open && !okId && !saving && !!(category || people.length || due.kind || projectName || unitNo || customerName || description || files.length));
 
@@ -61,7 +63,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
     setStep(0); setErr(''); setOkId(null);
     setCategory(null); setTitle(''); setPeople([]); setDescription(''); setFiles([]); setDue({ kind: '', date: '' });
     setPriority('medium'); setProjectName(''); setUnitNo(''); setCustomerName('');
-    setRepeat(''); setRepeatDays([]); setRepeatUntil(''); setDueTime('');
+    setRepeat(''); setRepeatDays([]); setRepeatUntil(''); setDueTime(''); setVisibility('managers');
     // Without categories or team the wizard can't move past steps 1–2, so say so instead of showing an empty step.
     api.get<Category[]>('/management/categories').then((r) => setCats(r.data)).catch((e) => setErr(errMsg(e)));
     api.get<Member[]>('/management/team').then((r) => setTeam(r.data)).catch((e) => setErr(errMsg(e)));
@@ -109,7 +111,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
         dueDate: finalDue || undefined,
         priority, projectName: projectName || undefined, unitNo: unitNo || undefined,
         customerName: customerName || undefined,
-        dueTime: dueTime || undefined,
+        dueTime: dueTime || undefined, visibility,
         repeat: repeat ? { freq: repeat, until: repeatUntil, ...(repeat === 'days' ? { days: repeatDays } : {}) } : undefined,
       });
       // Files go up once the task exists; a failed file is reported and the task still stands.
@@ -341,6 +343,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
                 ))}
               </Grid>
             </Box>
+            <TaskVisibilityField value={visibility} onChange={setVisibility} fontSize={BIG.body} />
             <Box>
               <Typography sx={{ fontSize: BIG.body, fontWeight: 800, mb: 1.5 }}>Extra details (optional)</Typography>
               <Grid container spacing={2}>
@@ -376,6 +379,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
                 ['Due', `${finalDue ? formatDate(finalDue, { day: 'numeric', month: 'long', year: 'numeric' }) : 'No due date'}${dueTime ? ` at ${dueTime}` : ''}`],
                 ['Repeats', repeat ? `${repeat === 'daily' ? 'Every day' : repeat === 'weekly' ? 'Every week' : `Every ${repeatDays.slice().sort().map((d) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ')}`} until ${repeatUntil ? formatDate(repeatUntil, { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}` : 'No'],
                 ['Priority', PRIORITY[priority]?.label ?? '—'],
+                ['Who can see it', visibility === 'private' ? 'Only me, the manager above me and the people on it' : 'All managers'],
               ] as [string, ReactNode][]).map(([k, v]) => (
                 <Stack key={k} direction="row" spacing={2} sx={{ borderBottom: '1px solid', borderColor: 'divider', pb: 1.2 }}>
                   <Typography sx={{ fontSize: BIG.body, width: 170, color: 'text.secondary' }}>{k}</Typography>

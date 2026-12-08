@@ -1,75 +1,90 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Box, Button, Paper, Stack, Typography } from '@mui/material';
-import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
-import { BIG, dueText, shownStatus } from './mgmt';
-import { formatDate } from '../../utils/format';
+import AddTaskDialog from '../../components/AddTaskDialog';
+import EmptyState from '../../components/EmptyState';
 import LoadError from '../../components/LoadError';
 import { ListSkeleton } from '../../components/Skeletons';
-
-interface Task {
-  id: string; title: string; status: string; dueDate?: string | null; overdueDays: number;
-  projectName?: string | null; unitNo?: string | null; customerName?: string | null;
-  agencyName?: string | null; teamRequest?: boolean;
-}
+import { formatDate } from '../../utils/format';
+import { textMatches } from '../../utils/textMatch';
+import { businessToday } from '../../utils/today';
+import MgmtNav from './MgmtNav';
+import { BIG, taskTexts, type TaskRow } from './mgmt';
+import { inDates } from './mgmtSearch';
+import { useMgmtSearch } from './MgmtSearchBar';
+import TaskCard from './TaskCard';
+import { planGroups } from './taskPlan';
 
 /** ปุ่มดำเนินการหลัก "ปุ่มเดียว" ตามสถานะ */
 function mainAction(status: string) {
   if (status === 'pending') return 'Start working';
-  if (status === 'in_progress' || status === 'waiting') return 'Open and continue';
-  if (status === 'submitted') return 'See the task';
-  return 'See the task';
+  if (status === 'in_progress' || status === 'waiting') return 'Continue';
+  return 'Open';
 }
 
+/**
+ * My task plan (owner, 2026-12-08: the box before Home on the Management row): everything the person
+ * signed in still has to do, by when, and a button to add to it. Open to everybody - the server
+ * answers with their own tasks only.
+ */
 export default function MyTasksPage() {
-  const [rows, setRows] = useState<Task[] | null>(null);
-  const nav = useNavigate();
+  const [rows, setRows] = useState<TaskRow[] | null>(null);
+  const [adding, setAdding] = useState(false);
+  const { search, on, clear } = useMgmtSearch();
   const [loadError, setLoadError] = useState('');
-  const load = () => {
-    setRows(null); setLoadError('');
-    api.get<Task[]>('/management/my-tasks').then((r) => setRows(r.data)).catch((e) => { setRows([]); setLoadError(errMsg(e)); });
-  };
-  useEffect(() => { load(); }, []);
+  const load = useCallback(() => {
+    setLoadError('');
+    api.get<TaskRow[]>('/management/my-tasks').then((r) => setRows(r.data)).catch((e) => { setRows([]); setLoadError(errMsg(e)); });
+  }, []);
+  useEffect(() => { load(); }, [load]);
 
-  const bigBtn = { minHeight: 54, fontSize: 18, fontWeight: 800, textTransform: 'none' as const, borderRadius: 2 };
+  const bigBtn = { minHeight: BIG.btnHeight, fontSize: BIG.body, fontWeight: 700, textTransform: 'none' as const, borderRadius: 2 };
+  // all of the person's open tasks are here already, so the search narrows them without asking again
+  const found = (rows ?? []).filter((t) => textMatches(taskTexts(t), search.q) && inDates(t.firstDue, search));
   const today = formatDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
   return (
-    <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 900, mx: 'auto' }}>
-      <Typography sx={{ fontSize: BIG.title, fontWeight: 800 }}>My tasks</Typography>
-      <Typography sx={{ fontSize: BIG.body, mb: 3 }} color="text.secondary">{today}</Typography>
+    <Box sx={{ p: { xs: 2, md: 3 } }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} gap={2} mb={2}>
+        <Box>
+          <Typography component="h1" sx={{ fontSize: BIG.title, fontWeight: 800 }}>My task plan</Typography>
+          <Typography sx={{ fontSize: BIG.body }} color="text.secondary">{today}</Typography>
+        </Box>
+        <Button variant="contained" onClick={() => setAdding(true)} sx={{ ...bigBtn, px: 4, fontSize: 20 }}>+ Add to my plan</Button>
+      </Stack>
+
+      <MgmtNav />
 
       {loadError ? <LoadError what="your tasks" error={loadError} onRetry={load} />
-        : !rows ? <Paper><ListSkeleton rows={4} /></Paper> : (
-        <Stack spacing={2}>
-          {rows.length === 0 && (
-            <Paper sx={{ p: 4, textAlign: 'center' }}>
-              <Typography sx={{ fontSize: 44 }}>🎉</Typography>
-              <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mt: 1 }}>You have no tasks left.</Typography>
+        : !rows ? <Paper><ListSkeleton rows={4} /></Paper>
+          : rows.length === 0 ? (
+            <Paper>
+              <EmptyState title="You have no tasks left" message="Add what you plan to do, and choose who can see it."
+                createLabel="Add to my plan" onCreate={() => setAdding(true)} />
             </Paper>
+          ) : found.length === 0 ? (
+            <Paper>
+              <EmptyState title="None of your tasks match" message={`You have ${rows.length} open task${rows.length === 1 ? '' : 's'}; none has all these words in these days.`}>
+                <Button variant="outlined" onClick={clear} sx={{ textTransform: 'none', fontWeight: 700 }}>Clear the search</Button>
+              </EmptyState>
+            </Paper>
+          ) : (
+            <Stack spacing={3}>
+              {on && <Typography sx={{ fontSize: BIG.body }} aria-live="polite">{found.length} of your {rows.length} open tasks</Typography>}
+              {planGroups(found, businessToday()).map((g) => (
+                <Box key={g.key} component="section" aria-label={g.label}>
+                  <Typography component="h2" sx={{ fontSize: BIG.sub, fontWeight: 800, mb: 1, color: g.key === 'overdue' ? 'error.main' : 'text.primary' }}>
+                    {g.label} ({g.tasks.length})
+                  </Typography>
+                  <Stack spacing={1.5}>
+                    {g.tasks.map((t) => <TaskCard key={t.id} t={t} query={search.q} action={mainAction(t.status)} />)}
+                  </Stack>
+                </Box>
+              ))}
+            </Stack>
           )}
-          {rows.map((t) => {
-            const st = shownStatus(t);
-            return (
-              <Paper key={t.id} sx={{ p: 3, borderLeft: `10px solid ${st.bg}`, borderRadius: 2 }}>
-                <Typography sx={{ fontSize: 21, fontWeight: 800 }}>{t.title}</Typography>
-                <Typography sx={{ fontSize: 17, mt: 0.5 }} color="text.secondary">
-                  {[t.teamRequest ? 'Agency request' : '', t.agencyName, t.projectName, t.unitNo, t.customerName].filter(Boolean).join(' · ') || '—'}
-                </Typography>
-                <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
-                  <Box sx={{ px: 1.5, py: 0.6, borderRadius: 1.5, bgcolor: st.bg, color: st.color }}>
-                    <Typography sx={{ fontSize: 16, fontWeight: 800 }}>{st.label}</Typography>
-                  </Box>
-                  <Typography sx={{ fontSize: 17, fontWeight: 700 }}>{dueText(t.dueDate, t.overdueDays)}</Typography>
-                </Stack>
-                <Button fullWidth variant="contained" sx={{ ...bigBtn, mt: 2 }} onClick={() => nav(`/management/tasks/${t.id}`)}>
-                  {mainAction(t.status)}
-                </Button>
-              </Paper>
-            );
-          })}
-        </Stack>
-      )}
+
+      <AddTaskDialog open={adding} onClose={() => setAdding(false)} onCreated={load} originLabel="my plan" />
     </Box>
   );
 }

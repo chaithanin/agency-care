@@ -35,6 +35,7 @@ import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import MeetingFeed from '../components/news/MeetingFeed';
 
 interface Attachment { url: string; name?: string }
 interface Ann {
@@ -108,6 +109,8 @@ export default function NewsFeedPage() {
   const category = sp.get('category') ?? '';
   const search = sp.get('search') ?? '';
   const bookmarked = sp.get('bookmarked') === 'true';
+  // News, or the feed of meetings (owner, 2026-12-08)
+  const meetings = sp.get('show') === 'meetings';
 
   const load = useCallback(() => {
     setLoading(true);
@@ -153,19 +156,26 @@ export default function NewsFeedPage() {
   return (
     <Box sx={{ maxWidth: 860, mx: 'auto' }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
-        <Stack direction="row" spacing={1} alignItems="center">
+        <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
           <CampaignIcon color="primary" />
           <Typography variant="h5" fontWeight={800} sx={{ fontSize: { xs: '1.05rem', md: '1.5rem' } }}>Company News</Typography>
+          {/* each side has its own search, so a switch starts the other one clean */}
+          <ToggleButtonGroup exclusive size="small" value={meetings ? 'meetings' : 'news'} aria-label="Show news or meetings"
+            onChange={(_, v) => v && setSp(new URLSearchParams(v === 'meetings' ? { show: 'meetings' } : {}))}>
+            <ToggleButton value="news" sx={{ textTransform: 'none', fontSize: 16, fontWeight: 700, px: 2 }}>News</ToggleButton>
+            <ToggleButton value="meetings" sx={{ textTransform: 'none', fontSize: 16, fontWeight: 700, px: 2 }}>Meetings</ToggleButton>
+          </ToggleButtonGroup>
         </Stack>
         <Stack direction="row" spacing={1}>
           <PageHistoryButton />
-          <Button size="small" startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
-          {canAuthor && <Button size="small" variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>New Announcement</Button>}
+          {!meetings && <Button size="small" startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>}
+          {canAuthor && !meetings && <Button size="small" variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>New Announcement</Button>}
         </Stack>
       </Stack>
 
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
+      {meetings ? <MeetingFeed /> : (<>
       {/* Filters */}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} mb={1.5}>
         <TextField size="small" fullWidth placeholder="Search announcements…" defaultValue={search}
@@ -255,6 +265,7 @@ export default function NewsFeedPage() {
           ))}
         </Stack>
       )}
+      </>)}
 
       {/* Detail */}
       <Dialog open={!!detail} onClose={closeDetail} maxWidth="sm" fullWidth>

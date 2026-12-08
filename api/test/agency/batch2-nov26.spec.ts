@@ -52,9 +52,10 @@ describe('Sale Status — every number opens its data (#14)', () => {
 
   it('each summary card sets the filter that yields its rows', () => {
     for (const f of ["showRows('with')", "showRows('without')", "showRows('disagree')", "showRows('')"]) expect(page).toContain(f);
-    // six cards, six clicks — a card without one would be a number that opens nothing
-    expect((page.match(/<Card label=/g) ?? []).length).toBe(6);
-    expect((page.match(/onClick=\{\(\) => showRows\(/g) ?? []).length).toBe(6);
+    // a card without a click would be a number that opens nothing
+    const cards = (page.match(/<Card label=/g) ?? []).length;
+    expect(cards).toBe(8);
+    expect((page.match(/onClick=\{\(\) => showRows\(/g) ?? []).length).toBe(cards);
   });
 
   it('the agency figures open the records: deals filtered to the agency, its Booking and Mango tabs', () => {
@@ -87,9 +88,10 @@ describe('Booking → Holding reads the board (#9)', () => {
 });
 
 describe('Sold Deals — the Mango match uses the deal\'s linked project (#10)', () => {
+  // Moved 2026-12-08: Sale Status now takes its Mango sales from RoomSalesService.
   it('both readers fall back to the project picked from the master list', () => {
-    for (const f of [api('deals', 'deals.service.ts'), api('report', 'report.service.ts')]) {
-      expect(f).toMatch(/d\.projectName \|\| \(d\.projectId \? projectNameOf\.get\(d\.projectId\) \?\? null : null\)/);
+    for (const f of [api('deals', 'deals.service.ts'), api('work-ledger', 'room-sales.service.ts')]) {
+      expect(f).toMatch(/d\.projectName \|\| \(d\.projectId \? projectName(Of)?\.get\(d\.projectId\) \?\? null : null\)/);
     }
   });
 });

@@ -38,7 +38,8 @@
  * into `where.status`, where Prisma either throws on the invalid enum member or matches no row.
  */
 
-import { VISIT_STATUS_NAMES, VISIT_TILE_STATUSES, type VisitTile } from './todayVisits';
+import { PLAN_CATEGORIES } from '../utils/planCategory';
+import { VISIT_STATUS_NAMES, VISIT_TILES, type VisitTile } from './todayVisits';
 
 /** The filters `/plans` keeps in its URL. '' and [] mean "no filter", matching `countActive()`. */
 export interface PlanQuery {
@@ -47,6 +48,10 @@ export interface PlanQuery {
   status: string;
   actionType: string;
   employeeIds: string[];
+  /** A key of `PLAN_CATEGORIES`. The page applies it: the rows carry what it needs. */
+  category: string;
+  /** Made, report written, report missing ... the Dashboard's own figures, by the same rule. */
+  progress: VisitTile | '';
   search: string;
 }
 
@@ -89,6 +94,8 @@ export function planQueryFromUrl(
     status,
     actionType: (p.get('actionType') ?? '').trim(),
     employeeIds: list(p.get('employeeIds')),
+    category: PLAN_CATEGORIES.some((c) => c.key === p.get('category')) ? p.get('category')! : '',
+    progress: VISIT_TILES.find((t) => t === p.get('progress')) ?? '',
     search: p.get('search') ?? '',
   };
 }
@@ -113,39 +120,18 @@ export function planQueryToParams(q: PlanQuery, current: URLSearchParams): URLSe
   set('status', q.status);
   set('actionType', q.actionType);
   set('employeeIds', q.employeeIds.join(','));
+  set('category', q.category);
+  set('progress', q.progress);
   set('search', q.search.trim());
   return next;
 }
 
-/** Where a figure on the Dashboard's visits card opens, and whether that destination is exact. */
-export interface PlanDrillDown {
-  href: string;
-  label: string;
-  /**
-   * False when `/plans` cannot express this grouping, so the destination is wider than the figure.
-   * The caller has to say so on screen: a figure reading 3 that opens 12 rows silently is the
-   * disagreement this whole module exists to avoid.
-   */
-  exact: boolean;
-}
-
 /**
- * The drill-down for one tile of `DashboardTodayVisits`.
- *
- * Exactness is DERIVED, not listed: `/plans` sends a single `status` to the server
- * (`visit.service.ts` does `where.status = params.status`, an equality on one enum member), so a
- * tile is expressible only when its bucket is exactly one status. Today that is `done` alone;
- * `toGo` is four statuses, `off` is three, and `reported` is not a status at all but "completed AND
- * has a write-up". If someone later widens `DONE`, this turns itself inexact instead of quietly
- * linking to the wrong list.
+ * Where a figure of `DashboardTodayVisits` opens: the same day on Activity Plan with the same figure
+ * chosen. Both pages read `/visits/plans` and ask `visitTileMatches`, so the list there is as long as
+ * the figure that was clicked. The category chosen on the card goes along.
  */
-export function visitTileDrillDown(tile: VisitTile | null, dayKey: string): PlanDrillDown {
-  const base = `/plans?from=${dayKey}&to=${dayKey}`;
-  if (!tile) return { href: base, label: 'Open today in Activity Plan', exact: true };
-
-  const statuses = VISIT_TILE_STATUSES[tile];
-  if (statuses && statuses.length === 1) {
-    return { href: `${base}&status=${statuses[0]}`, label: 'Open these in Activity Plan', exact: true };
-  }
-  return { href: base, label: 'Open all of today in Activity Plan', exact: false };
+export function visitTileDrillDown(tile: VisitTile | null, dayKey: string, category = ''): { href: string; label: string } {
+  const p = new URLSearchParams({ from: dayKey, to: dayKey, ...(tile ? { progress: tile } : {}), ...(category ? { category } : {}) });
+  return { href: `/plans?${p}`, label: tile || category ? 'Open these in Activity Plan' : 'Open today in Activity Plan' };
 }

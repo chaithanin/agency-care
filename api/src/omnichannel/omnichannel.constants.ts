@@ -21,6 +21,7 @@ export const CHANNEL_CATALOGUE: { key: string; label: string }[] = [
   { key: 'instagram', label: 'Instagram' },
   { key: 'whatsapp', label: 'WhatsApp' },
   { key: 'webchat', label: 'Website Chat' },
+  { key: 'tiktok', label: 'TikTok' },
   { key: 'telegram', label: 'Telegram' },
   { key: 'outlook', label: 'Email — Outlook' },
   { key: 'other_email', label: 'Email — Other' },
@@ -40,12 +41,6 @@ export const STATUS_COLORS = {
 
 /** SLA buckets สำหรับ first response */
 export const SLA_BUCKETS = { fast: 5 * 60, ok: 15 * 60, slow: 30 * 60 } as const;
-
-/**
- * lifecycle ที่ workspace ใช้จริง — ไม่ใช่ค่าจาก mockup
- * ค่าที่ไม่ใช่ lead จริงต้องตัดออกก่อนนับ ไม่งั้นตัวเลข lead จะพองขึ้นเอง
- */
-export const NON_LEAD_LIFECYCLES = ['Spam / accidental', 'Test'];
 
 /** contact_type ที่ตารางสรุปรองรับ — null = รวมทุกประเภท */
 export const CONTACT_TYPES = ['customer', 'agency', 'sales'] as const;

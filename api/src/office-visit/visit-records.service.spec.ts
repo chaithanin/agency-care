@@ -45,7 +45,7 @@ describe('the combined visit list', () => {
     expect(out.rows.map((r) => r.source)).toEqual(['visit_plan', 'office_visit']);
     expect(out.counts).toMatchObject({ total: 2, logged: 1, planned: 1, withPhotos: 1 });
     expect(out.rows[1]).toMatchObject({
-      visitTypeLabel: 'Agency Visit', agencyName: 'ABC Property', projectName: 'Marina Golden Bay',
+      visitTypeLabel: 'Agency Visits Us', agencyName: 'ABC Property', projectName: 'Marina Golden Bay',
       by: 'John Smith', photoCount: 2,
     });
   });

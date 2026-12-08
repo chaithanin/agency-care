@@ -2,6 +2,9 @@ import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 import { CurrentUser, Roles } from '../auth/guards';
 import type { RequestUser } from '../common/current-user.decorator';
 import { OnlineSaleService } from './online-sale.service';
+import { OnlineQueueService } from './online-queue.service';
+import { OnlineSourcesService } from './online-sources.service';
+import type { QueueQuery } from './online-queue.rules';
 
 /**
  * Online Sale (owner, 2026-11-27). `sales` is admitted at the guard only because an Online Sale
@@ -11,7 +14,7 @@ import { OnlineSaleService } from './online-sale.service';
 @Roles('manager', 'admin', 'super_admin', 'sales')
 @Controller('online-sale')
 export class OnlineSaleController {
-  constructor(private readonly svc: OnlineSaleService) {}
+  constructor(private readonly svc: OnlineSaleService, private readonly list: OnlineQueueService, private readonly sourceState: OnlineSourcesService) {}
 
   /** Whether the signed-in person may use Online Sale — the menu asks this. */
   @Get('access')
@@ -20,8 +23,20 @@ export class OnlineSaleController {
   }
 
   @Get('queue')
-  queue(@CurrentUser() user: RequestUser, @Query() q: { view?: string; origin?: string; search?: string; page?: string }) {
-    return this.svc.queue(user, q);
+  queue(@CurrentUser() user: RequestUser, @Query() q: QueueQuery) {
+    return this.list.queue(user, q);
+  }
+
+  /** Whoever holds an online record now, for the list's seller filter. `sellers` is who one can be GIVEN to. */
+  @Get('holders')
+  holders(@CurrentUser() user: RequestUser) {
+    return this.list.holders(user);
+  }
+
+  /** When each source was last read and last delivered, and what is wrong. */
+  @Get('sources')
+  sources(@CurrentUser() user: RequestUser) {
+    return this.sourceState.sources(user);
   }
 
   @Get('sellers')

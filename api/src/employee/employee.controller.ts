@@ -49,8 +49,8 @@ export class EmployeeController {
 
   /** งานของ seller คนนี้ — วันนี้ เมื่อวาน แผนต่อไป และประวัติ */
   @Get(':id/activity')
-  activity(@Param('id') id: string, @Query('from') from?: string, @Query('to') to?: string) {
-    return this.service.activity(id, { from, to });
+  activity(@Param('id') id: string, @Query('from') from?: string, @Query('to') to?: string, @CurrentUser('id') userId?: string) {
+    return this.service.activity(id, { from, to }, userId);
   }
 
   @Post()

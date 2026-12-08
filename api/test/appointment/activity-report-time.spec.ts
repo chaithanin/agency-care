@@ -132,7 +132,7 @@ describe('the printed columns', () => {
   it('Category is the type of report', () => {
     expect(cell('Category', { workflowTemplate: 'routine_visit' })).toBe('We Visit the Agency Office');
     expect(cell('Category', { workflowTemplate: 'call_appointment' })).toBe('Call / Text'); // nobody said which
-    expect(cell('Category', { workflowTemplate: 'call_appointment', communicationType: 'text' })).toBe('Text');
+    expect(cell('Category', { workflowTemplate: 'call_appointment', communicationType: 'text' })).toBe('Text Agency');
     expect(cell('Category', { workflowTemplate: 'old_customer' })).toBe('Old Customer');
     expect(cell('Category', { workflowTemplate: null })).toBe('—');
   });

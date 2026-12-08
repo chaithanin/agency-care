@@ -9,10 +9,12 @@
  *   - an activity logged (call, LINE, …)   automation.service.ts onActivityLogged
  *   - the customer checked in at the gallery  gallery-appointment.service.ts
  *   - a customer brought by an agency      agency-matrix.service.ts
+ *   - an answer sent from respond.io       respondio-sync.service.ts
  * Not here: the Call Log. Calls are matched to leads only when the list is shown, and arrive hourly.
  *
- * One conditional UPDATE: only a lead still waiting, only a contact made after the lead arrived,
- * and two saves at once cannot both write (the first wins).
+ * One conditional UPDATE: only a lead still waiting, only a contact made after the lead arrived (by
+ * the customer's own date when the record was copied in later, 2026-12-08), and two saves at once
+ * cannot both write (the first wins).
  */
 export interface FirstContactDb {
   $executeRawUnsafe(sql: string, ...values: unknown[]): Promise<number>;
@@ -25,7 +27,8 @@ export async function markFirstContact(db: FirstContactDb, leadId: string | null
   const n = await Promise.resolve()
     .then(() => db.$executeRawUnsafe(
       `UPDATE "customer_leads" SET "first_contacted_at" = $2
-        WHERE "id" = $1 AND "first_contacted_at" IS NULL AND "created_at" <= $2 + interval '1 minute'`,
+        WHERE "id" = $1 AND "first_contacted_at" IS NULL
+          AND ("created_at" <= $2 + interval '1 minute' OR "original_created_at" <= $2 + interval '1 minute')`,
       leadId, at,
     ))
     .catch(() => 0);

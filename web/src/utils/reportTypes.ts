@@ -1,6 +1,7 @@
 /**
- * The eight types of report (owner, 2026-12-08: "to be or call or text or new customer by agency, we
- * visit the agency office, or old customer, agency visit, orientation, new agency").
+ * The ten types of report (owner, 2026-12-08: "to be or call or text or new customer by agency, we
+ * visit the agency office, or old customer, agency visit, orientation, new agency"; then "don't put
+ * together call / text ... we call or call us, text them, text us").
  *
  * One list for every place that asks "what kind of report is this": the selector on an activity, the
  * Category column of Activity Plan, Add Visit, the Visits filter. The browser's copy of
@@ -8,8 +9,8 @@
  * No React and no imports here, so the rules can be read and tested without a page.
  *
  * On an activity a type is stored as a workflow template, and Call / Text as one template plus which
- * of the two. In Add Visit the types where somebody CAME TO US are office visits, and the types where
- * WE made contact (Call, Text, We Visit the Agency Office) are activities.
+ * of the two. In Add Visit the types where somebody CAME TO US are office visits, and a call, a text
+ * (either way round) or our own trip to the agency is an activity.
  */
 
 export interface ReportType {
@@ -21,17 +22,19 @@ export interface ReportType {
   /** The activity's `workflowTemplate`. */
   template: string;
   callOrText?: 'call' | 'text';
-  /** Add Visit: we made contact, so it is saved as an activity and not as an office visitor. */
-  weWent?: boolean;
+  /** Add Visit: nobody came to our office, so it is saved as an activity and not as an office visitor. */
+  asActivity?: boolean;
 }
 
 export const REPORT_TYPES: readonly ReportType[] = [
-  { key: 'call', label: 'Call', hint: 'We called the agency', template: 'call_appointment', callOrText: 'call', weWent: true },
-  { key: 'text', label: 'Text', hint: 'We sent the agency a message', template: 'call_appointment', callOrText: 'text', weWent: true },
+  { key: 'call', label: 'Call Agency', hint: 'We called the agency', template: 'call_appointment', callOrText: 'call', asActivity: true },
+  { key: 'text', label: 'Text Agency', hint: 'We sent the agency a message', template: 'call_appointment', callOrText: 'text', asActivity: true },
+  { key: 'agency_called_us', label: 'Agency Called Us', hint: 'The agency phoned us', template: 'agency_called_us', asActivity: true },
+  { key: 'agency_texted_us', label: 'Agency Texted Us', hint: 'The agency sent us a message', template: 'agency_texted_us', asActivity: true },
   { key: 'new_customer_by_agency', label: 'New Customer by Agency', hint: 'The agency brought us a new customer', template: 'new_customer_by_agency' },
-  { key: 'we_visit', label: 'We Visit the Agency Office', hint: 'We went to the agency', template: 'routine_visit', weWent: true },
+  { key: 'we_visit', label: 'We Visit the Agency Office', hint: 'We went to the agency', template: 'routine_visit', asActivity: true },
   { key: 'old_customer', label: 'Old Customer', hint: 'A customer who already knows us', template: 'old_customer' },
-  { key: 'agency_visit', label: 'Agency Visit', hint: 'The agency came to us', template: 'agency_visits_us' },
+  { key: 'agency_visit', label: 'Agency Visits Us', hint: 'The agency came to us', template: 'agency_visits_us' },
   { key: 'orientation', label: 'Orientation', hint: 'We presented the projects to the agency', template: 'orientation' },
   { key: 'new_agency', label: 'New Agency', hint: 'An agency that is new to us', template: 'new_agency' },
 ];
@@ -71,16 +74,18 @@ export function planCategoryLabel(p: TypedPlan): string {
   return planTypeLabel(p) || EARLIER_TEMPLATES[p.workflowTemplate ?? ''] || '';
 }
 
+/** The two templates with steps of their own: record the call or text, or check in and out. */
+const GUIDED = ['call_appointment', 'routine_visit'];
 /** Types finished by their report alone: no check-in to make and no call to record. */
 export function isReportOnly(template?: string | null): boolean {
-  return REPORT_TYPES.some((t) => !t.weWent && t.template === template);
+  return REPORT_TYPES.some((t) => !GUIDED.includes(t.template) && t.template === template);
 }
 
 /** The values of a filter that keys on the template, where Call and Text are one. */
 export const TEMPLATE_FILTERS: readonly { value: string; label: string }[] = [
   { value: 'routine_visit', label: 'We Visit the Agency Office' },
   { value: 'call_appointment', label: 'Call / Text' },
-  ...REPORT_TYPES.filter((t) => !t.weWent).map((t) => ({ value: t.template, label: t.label })),
+  ...REPORT_TYPES.filter((t) => !GUIDED.includes(t.template)).map((t) => ({ value: t.template, label: t.label })),
 ];
 
 /**

@@ -26,8 +26,9 @@ import {
  *  - nothing disappears: for every salesperson the five columns + unmarked + other add up to exactly
  *    what VISIT + CALLS counted before, done and planned - on a hand-built fixture driven through
  *    DashboardService.overview, and on every combination of template / action / type / status;
- *  - the negative cases: a cancelled / rescheduled / postponed plan counts nowhere, and a done plan
- *    without a report is planned but not done - the same two rules the old table used.
+ *  - the negative cases: a cancelled / rescheduled / postponed plan counts nowhere;
+ *  - done = made (2026-12-08, common/activity-progress.ts): reported, checked in, recorded or finished.
+ *    The old table waited for the report AND the seller's last step, so a day's real work read as 0.
  */
 
 /** The old table, copied from dashboard.service.ts before the split: the definition being replaced. */
@@ -56,7 +57,7 @@ const FIXTURE: (SplitPlan & { id: string; employeeId: string })[] = [
   { id: 't1', employeeId: 'e1', status: 'done', workflowTemplate: 'call_appointment', communicationType: 'text', report: R },
   { id: 'x1', employeeId: 'e1', status: 'pending', workflowTemplate: 'call_appointment', communicationType: null, report: null },
   { id: 'c2', employeeId: 'e1', status: 'done', workflowTemplate: 'call_followup', report: R },
-  { id: 't2', employeeId: 'e1', status: 'done', workflowTemplate: 'line_followup', report: null }, // done, no report: planned only
+  { id: 't2', employeeId: 'e1', status: 'done', workflowTemplate: 'line_followup', report: null }, // made; the report is missing, which is its own mark
   { id: 'b1', employeeId: 'e1', status: 'done', workflowTemplate: 'bring_customer', report: R },
   { id: 'o1', employeeId: 'e1', status: 'done', workflowTemplate: 'event', report: R },
   { id: 'o2', employeeId: 'e1', status: 'pending', workflowTemplate: 'other', report: null },
@@ -94,7 +95,7 @@ describe('Seller Performance split by kind of activity (owner, 2026-11-30)', () 
       weVisit: { done: 1, planned: 2 },
       visitUs: { done: 1, planned: 1 },
       call: { done: 2, planned: 2 },
-      text: { done: 1, planned: 2 },
+      text: { done: 2, planned: 2 },
       bringCustomer: { done: 1, planned: 1 },
       callTextUnmarked: { done: 1, planned: 2 },
       other: { done: 1, planned: 2 },
@@ -111,7 +112,9 @@ describe('Seller Performance split by kind of activity (owner, 2026-11-30)', () 
     expect(old).toEqual({ visitX: 6, visitY: 9, callX: 2, callY: 3 });
     // the response still carries the old figures, unchanged
     expect({ visitX: anna.visitX, visitY: anna.visitY, callX: anna.callX, callY: anna.callY }).toEqual(old);
-    expect(total(anna.split)).toEqual({ done: old.visitX + old.callX, planned: old.visitY + old.callY });
+    expect(total(anna.split).planned).toBe(old.visitY + old.callY);
+    // done: what the old table had, and the LINE follow-up that was made without a report
+    expect(total(anna.split).done).toBe(old.visitX + old.callX + 1);
   });
 
   it('holds on every combination of template, action, recorded type, status and report', () => {
@@ -125,7 +128,12 @@ describe('Seller Performance split by kind of activity (owner, 2026-11-30)', () 
       for (const status of statuses) for (const report of [null, R]) plans.push({ workflowTemplate, actionType, communicationType, status, report });
     const old = oldVisitCalls(plans);
     expect(old.visitY + old.callY).toBeGreaterThan(0);
-    expect(total(splitSellerActivity(plans))).toEqual({ done: old.visitX + old.callX, planned: old.visitY + old.callY });
+    const sum = total(splitSellerActivity(plans));
+    expect(sum.planned).toBe(old.visitY + old.callY);
+    // done: reported, recorded or finished, whatever the plan's last step says; never a cancelled plan
+    expect(sum.done).toBe(plans.filter((p) => (p.report || p.communicationType || p.status === 'done')
+      && !['cancelled', 'rescheduled', 'postponed'].includes(p.status)).length);
+    expect(sum.done).toBeGreaterThan(old.visitX + old.callX);
     // and each plan is in exactly one bucket
     for (const p of plans) expect(SELLER_ACTIVITY_BUCKETS).toContain(sellerActivityBucket(p));
   });
@@ -159,15 +167,17 @@ describe('Seller Performance split by kind of activity (owner, 2026-11-30)', () 
     });
   });
 
-  it('the negative cases: cancelled / rescheduled / postponed count nowhere; done without a report is not done', () => {
+  it('the negative cases: cancelled / rescheduled / postponed count nowhere; done without a report is done', () => {
     const split = splitSellerActivity([
       { status: 'cancelled', workflowTemplate: 'call_appointment', communicationType: 'call', report: R },
       { status: 'rescheduled', workflowTemplate: 'routine_visit' },
       { status: 'postponed', workflowTemplate: 'bring_customer' },
       { status: 'done', workflowTemplate: 'routine_visit', report: null },
     ]);
-    expect(total(split)).toEqual({ done: 0, planned: 1 });
-    expect(split.weVisit).toEqual({ done: 0, planned: 1 });
+    expect(total(split)).toEqual({ done: 1, planned: 1 });
+    expect(split.weVisit).toEqual({ done: 1, planned: 1 });
+    expect(splitSellerActivity([{ status: 'pending', workflowTemplate: 'routine_visit', checkin: { id: 'c' } }]).weVisit).toEqual({ done: 1, planned: 1 });
+    expect(splitSellerActivity([{ status: 'pending', workflowTemplate: 'routine_visit' }]).weVisit).toEqual({ done: 0, planned: 1 });
   });
 
   describe('the page', () => {

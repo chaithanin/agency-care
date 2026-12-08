@@ -15,8 +15,10 @@ import { api } from '../api/client';
 import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, channelOptions, ONLINE_CHANNEL_KEYS, HEARD_CHANNELS } from '../api/officeVisits'
 import { NEXT_PLAN_STATUSES, PurchasedUnit, isOldCustomerVisit } from '../api/officeVisits';
 import OldCustomerVisitSection, { FollowUpAnswer } from './OldCustomerVisitSection';
+import RecordChat from './RecordChat';
 import { useAuth } from '../auth/AuthContext';
 import { formatDateTime } from '../utils/format';
+import { businessToday } from '../utils/today';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import ProjectMultiSelect from './ProjectMultiSelect';
@@ -69,6 +71,7 @@ export default function OfficeVisitDialog({
   const [problemHelp, setProblemHelp] = useState('');
   const [nextAction, setNextAction] = useState('');
   const [nextVisitDate, setNextVisitDate] = useState(''); // Next Plan Date — yyyy-mm-dd (column: next_visit_date)
+  const [nextVisitTime, setNextVisitTime] = useState(''); // and its time, HH:MM: the follow-up rings then
   const [customerKind, setCustomerKind] = useState(''); // Customer visit → new | existing
   const [broughtCustomer, setBroughtCustomer] = useState(''); // Agency visit → yes | no
   const [onlineChannel, setOnlineChannel] = useState('');       // Online visit → contact platform (canonical key or 'other')
@@ -97,7 +100,7 @@ export default function OfficeVisitDialog({
   // Unsaved-changes guard: snapshot of every input, compared with the values the form opened with.
   const formValue = {
     customerName, customerPhone, entryType, purposes, location, locationDetail, note, result,
-    problemHelp, nextAction, nextVisitDate,
+    problemHelp, nextAction, nextVisitDate, nextVisitTime,
     customerKind, broughtCustomer, onlineChannel, onlineChannelOther, newAgencyName, heardChannels,
     interestedProjects, interestedQuota, photos, agency, sales,
     closer, agencyStaff, nextPlanStatus,
@@ -120,7 +123,7 @@ export default function OfficeVisitDialog({
   const restoreDraft = (d: typeof formValue) => {
     setCustomerName(d.customerName ?? ''); setCustomerPhone(d.customerPhone ?? ''); setEntryType(d.entryType ?? '');
     setPurposes(d.purposes ?? []); setLocation(d.location ?? 'office'); setLocationDetail(d.locationDetail ?? '');
-    setNote(d.note ?? ''); setResult(d.result ?? ''); setNextVisitDate(d.nextVisitDate ?? '');
+    setNote(d.note ?? ''); setResult(d.result ?? ''); setNextVisitDate(d.nextVisitDate ?? ''); setNextVisitTime(d.nextVisitTime ?? '');
     setProblemHelp(d.problemHelp ?? ''); setNextAction(d.nextAction ?? '');
     setCustomerKind(d.customerKind ?? ''); setBroughtCustomer(d.broughtCustomer ?? '');
     setOnlineChannel(d.onlineChannel ?? ''); setOnlineChannelOther(d.onlineChannelOther ?? '');
@@ -180,6 +183,7 @@ export default function OfficeVisitDialog({
         ? { id: editFor.agencyStaffId, name: editFor.agencyStaffName ?? '', position: editFor.agencyStaffPosition ?? null }
         : null);
       setNextVisitDate(editFor.nextVisitDate ? String(editFor.nextVisitDate).slice(0, 10) : '');
+      setNextVisitTime(editFor.nextVisitTime ?? '');
       setCustomerKind(editFor.customerKind ?? ''); setBroughtCustomer(editFor.broughtCustomer ?? '');
       // Online channel: known key → dropdown; any other stored value → free-text "Other"
       setOnlineChannel(editFor.onlineChannel ? (ONLINE_CHANNEL_KEYS.has(editFor.onlineChannel) ? editFor.onlineChannel : 'other') : '');
@@ -214,7 +218,7 @@ export default function OfficeVisitDialog({
       // Convert of an ONLINE lead → prefill Visit Type = Online and carry the lead's platform (editable)
       const fromOnlineLead = prefill?.leadType === 'online';
       setEntryType(fromOnlineLead ? 'online' : ''); setPurposes([]); setLocation('office'); setLocationDetail('');
-      setNote(''); setResult(''); setNextVisitDate('');
+      setNote(''); setResult(''); setNextVisitDate(''); setNextVisitTime('');
       setCustomerKind(''); setBroughtCustomer(''); setPhotos([]);
       setOnlineChannel(fromOnlineLead && prefill?.onlineChannel ? (ONLINE_CHANNEL_KEYS.has(prefill.onlineChannel) ? prefill.onlineChannel : 'other') : '');
       setOnlineChannelOther(fromOnlineLead && prefill?.onlineChannel && !ONLINE_CHANNEL_KEYS.has(prefill.onlineChannel) ? prefill.onlineChannel : '');
@@ -282,6 +286,14 @@ export default function OfficeVisitDialog({
       !result.trim() && 'Result',
     ]).filter(Boolean) as string[];
   const reportDone = reportMissing.length === 0;
+  /**
+   * The save that finishes the report needs its follow-up, day and time (owner, 2026-12-08), as on an
+   * activity. A visit already finished can still be corrected without one, and "Follow-up Required: No"
+   * of an old customer stays an answer. The server asks the same (visit-follow-up.rules.ts).
+   */
+  const followUpNeeded = reportDone && editFor?.status !== 'completed' && !(isOld && followUp === 'no');
+  const followUpKept = !!editFor?.nextVisitTime && nextVisitTime === editFor.nextVisitTime && nextVisitDate === String(editFor.nextVisitDate ?? '').slice(0, 10);
+  const followUpSet = followUpKept || (nextVisitDate > businessToday() && !!nextVisitTime);
 
   // New / existing customer: required for a Walk-in and a Direct Call (their CRM 360 lanes split on it);
   // asked, not required, for an Online visit and for the customer an agency brings.
@@ -313,6 +325,7 @@ export default function OfficeVisitDialog({
         if (!nextVisitDate) { setError('Please choose the follow-up date'); return; }
       }
     }
+    if (followUpNeeded && !followUpSet) { setError('Choose the follow-up date (from tomorrow) and time to finish the report'); return; }
     const followUpYes = isOld && followUp === 'yes';
     setSaving(true); setError('');
     try {
@@ -333,6 +346,7 @@ export default function OfficeVisitDialog({
         agencyStaffId: agencyStaff?.id ?? null,
         nextAction: nextAction.trim() || undefined,
         nextVisitDate: nextVisitDate || undefined,
+        nextVisitTime: nextVisitTime || undefined,
         // sub-choice belongs to the chosen Visit Type: new/old for a Customer visit, bring/not-bring for an Agency visit
         // asked → sent (or left as stored when blank); not asked for this type → cleared
         customerKind: asksKind ? (customerKind || undefined) : null,
@@ -365,6 +379,7 @@ export default function OfficeVisitDialog({
         Object.assign(payload, {
           nextAction: followUpYes ? nextAction.trim() : null,
           nextVisitDate: followUpYes ? nextVisitDate : null,
+          nextVisitTime: followUpYes ? (nextVisitTime || null) : null,
           nextPlanStatus: followUpYes ? (nextPlanStatus || 'planned') : null,
         });
       }
@@ -592,6 +607,7 @@ export default function OfficeVisitDialog({
               details={nextAction} onDetails={setNextAction}
               responsible={followUpBy} onResponsible={setFollowUpBy}
               date={nextVisitDate} onDate={setNextVisitDate}
+              time={nextVisitTime} onTime={setNextVisitTime} timeRequired={followUpNeeded}
               status={nextPlanStatus} onStatus={setNextPlanStatus}
               userOpts={userOpts}
             />
@@ -648,9 +664,14 @@ export default function OfficeVisitDialog({
             value={nextAction} onChange={(e) => setNextAction(e.target.value)}
             fullWidth size="small" multiline minRows={2} />
           {/* Was labelled "Next Appointment" and shown nowhere. Same column, named for what it is. */}
+          <Stack direction="row" spacing={1.5}>
           <TextField label="Next Plan Date" type="date" value={nextVisitDate}
-            onChange={(e) => setNextVisitDate(e.target.value)}
+            onChange={(e) => setNextVisitDate(e.target.value)} required={followUpNeeded} error={followUpNeeded && !followUpSet}
             fullWidth size="small" InputLabelProps={{ shrink: true }} />
+          <TextField label="Time" type="time" value={nextVisitTime}
+            onChange={(e) => setNextVisitTime(e.target.value)} required={followUpNeeded} error={followUpNeeded && !followUpSet}
+            fullWidth size="small" InputLabelProps={{ shrink: true }} />
+          </Stack>
           <TextField label="Next Plan Status" select value={nextPlanStatus}
             onChange={(e) => setNextPlanStatus(e.target.value)} fullWidth size="small">
             <MenuItem value="">—</MenuItem>
@@ -659,11 +680,16 @@ export default function OfficeVisitDialog({
           </>)}
 
           {/* Live report-status hint — the report auto-completes once these are filled */}
-          <Alert severity={reportDone ? 'success' : 'info'} sx={{ py: 0.5 }}>
-            {reportDone
+          <Alert severity={!reportDone ? 'info' : followUpNeeded && !followUpSet ? 'error' : 'success'} sx={{ py: 0.5 }}>
+            {reportDone && followUpNeeded && !followUpSet
+              ? 'Choose the follow-up date (from tomorrow) and time to finish the report. It becomes a task, and the phone rings at that time.'
+              : reportDone
               ? 'Report complete — this will save as ✓ Completed'
               : `Report status: Pending — still needs: ${reportMissing.join(', ')}`}
           </Alert>
+
+          {/* The chat about this visit, as in CRM 360 (2026-12-08). It is sent at once, not with Save. */}
+          {editFor && <RecordChat type="office_visit" id={editFor.id} maxHeight={320} />}
 
           {/* Edit history — who created/edited this report and when (from the audit trail) */}
           {editFor && history.length > 0 && (

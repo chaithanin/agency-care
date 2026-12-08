@@ -183,10 +183,16 @@ describe('Meeting Log — sources', () => {
     expect(out).toMatchObject({ total: 5, capped: false, withNextAction: 3 });
   });
 
-  it('leaves out plans that are not done, deleted office visits, deleted appointments and appointments with no report', async () => {
+  // "Done" is made since 2026-12-08: checked in, recorded or reported, before the last step is saved.
+  it('lists a plan that was made but whose last step is still open', async () => {
+    const { service } = svc({ visitPlan: [plan('p1', { status: 'pending' })] });
+    expect((await service.list(manager, oneDay)).rows.map((r) => r.id)).toEqual(['visit_plan:p1']);
+  });
+
+  it('leaves out plans that were not made, deleted office visits, deleted appointments and appointments with no report', async () => {
     const { service } = svc({
       appointment: [appt('a1', { report: null }), appt('a2', { deletedAt: new Date() })],
-      visitPlan: [plan('p1', { status: 'pending' }), plan('p2', { status: 'cancelled' })],
+      visitPlan: [plan('p1', { status: 'pending', report: null, checkin: null, communicationType: null }), plan('p2', { status: 'cancelled' })],
       officeVisit: [office('o1', { deletedAt: new Date() })],
     });
     expect((await service.list(manager, oneDay)).rows).toEqual([]);
@@ -352,6 +358,27 @@ describe('Meeting Log — type filter and search', () => {
       agency: [{ id: 'ag1', name: 'Sunrise Realty' }],
     });
     expect(ids(await service.list(manager, { ...oneDay, search: 'sunrise' }))).toEqual(['appointment:a1', 'office_visit:o1', 'office_visit:o2', 'visit_plan:p1']);
+  });
+
+  // 2026-12-08: "we need to see the report of the seller text ... make search box of the activities"
+  it('search matches what was written on every source, and who wrote it; every word must be found', async () => {
+    const report = (o: object) => ({ purposes: [], summary: null, conversation: null, problems: null, actionPlan: null, recipientName: null, interestLevel: null, nextVisitDate: null, ...o });
+    const { service } = svc({
+      appointment: [appt('a1', { report: { ...appt('x').report, result: 'Wants a sea view' } }), appt('a2')],
+      visitPlan: [
+        plan('p1', { report: report({ problems: 'No sea view left' }) }), plan('p2'),
+        plan('p3', { report: null }), plan('p4', { report: report({ summary: 'sea only' }) }),
+      ],
+      officeVisit: [office('o1', { feedback: 'Sea VIEW please' }), office('o2')],
+      conversationLog: [{ visitPlanId: 'p3', topic: 'Sea view units', details: null, result: null, nextAction: null, createdAt: bkk('2026-11-17T15:00') }],
+      user: [{ id: 'u1', name: 'Seller One' }],
+    });
+    const found = ['appointment:a1', 'office_visit:o1', 'visit_plan:p1', 'visit_plan:p3'];
+    expect(ids(await service.list(manager, { ...oneDay, search: 'view sea' }))).toEqual(found);
+    expect(ids(await service.list(manager, { ...oneDay, search: 'seller one sea view' }))).toEqual(found);
+    // the matched words are on the row: "Problems" had no place in the log before
+    const out = await service.list(manager, { ...oneDay, search: 'no sea' });
+    expect(out.rows.map((r) => r.discussion)).toEqual(['Problems: No sea view left']);
   });
 });
 

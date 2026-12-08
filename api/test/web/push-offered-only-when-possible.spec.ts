@@ -4,10 +4,10 @@ import { join } from 'path';
 /**
  * Do not offer to enable a push the server cannot send.
  *
- * Web push needs a VAPID key pair on the server. `VAPID_PUBLIC_KEY` has never been set: it is not
- * in `deploy.ps1`'s `$ENV_VARS` — which is the whole production environment, because
- * `--set-env-vars` replaces the set — and it is not one of the secrets either. Every instance says
- * so at boot:
+ * Web push needs a VAPID key pair on the server. Until 2026-12-08 `deploy.ps1` had no place for one:
+ * not in `$ENV_VARS` — which is the whole production environment, because `--set-env-vars` replaces
+ * the set — and not among the secrets. Since then the pair is two OPTIONAL secrets, so a service may
+ * still run without it, and says so at boot:
  *
  *     WARN [PushService] Web Push disabled — VAPID keys not set
  *
@@ -84,12 +84,15 @@ describe('what the person is told if they ever do reach it', () => {
 });
 
 describe('the premise still holds', () => {
-  it('VAPID is read by the server but set nowhere in the deploy', () => {
+  it('the deploy attaches the pair only from optional secrets, so a service without it is still possible', () => {
     const deploy = readFileSync(join(__dirname, '..', '..', '..', 'deploy.ps1'), 'utf8');
     const service = readFileSync(join(__dirname, '..', '..', 'src', 'push', 'push.service.ts'), 'utf8');
     expect(service).toContain('VAPID_PUBLIC_KEY');
-    // If this ever fails, the keys have been configured — and then the gate opens on its own and
-    // this expectation is the thing to delete, not the gate.
-    expect(deploy).not.toContain('VAPID');
+    const optional = deploy.slice(deploy.indexOf('$OPTIONAL_SECRETS ='), deploy.indexOf('function Test-SecretExists'));
+    const named = (s: string) => s.match(/"VAPID_(PUBLIC|PRIVATE)_KEY"/g) ?? [];
+    expect(named(optional)).toHaveLength(2);
+    // nowhere else: not a required secret, and never a value written in the script
+    expect(named(deploy)).toHaveLength(2);
+    expect(deploy).not.toMatch(/VAPID_\w+=/);
   });
 });

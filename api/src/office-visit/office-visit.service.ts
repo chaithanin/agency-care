@@ -11,6 +11,9 @@ import { answersChangedType, applyTypeRules, isVisitType, missingFieldsError, ty
 import { normaliseNextPlanStatus } from './next-plan.rules';
 import { ambiguityMessage, dealToSync, syncAuditNote } from './deal-sync.rules';
 import { UnitHoldService } from '../deals/unit-hold.service';
+import { CheckedFollowUp, FollowUpOf, SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
+import { mayOpenOfficeVisit } from './office-visit-access';
+import { dayText, timeText, visitFollowUpStep } from './visit-follow-up.rules';
 import { activityScope, closerFor } from './activity-scope';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertCanSeeDeal, assertInternal, seesEveryDeal, visibleDealOr } from '../common/deal-visibility';
@@ -89,6 +92,8 @@ export class OfficeVisitService {
     // Recording a visit can move the customer's deal to another stage (below). Optional so the
     // bare unit tests need not supply it.
     @Optional() private readonly unitHold?: UnitHoldService,
+    // last, for the same tests; not @Optional(), so Nest refuses to start without it
+    private readonly followUps?: SellerFollowUpService,
   ) {}
 
   /**
@@ -512,6 +517,18 @@ export class OfficeVisitService {
       if (deal.leadId) dto.leadId = deal.leadId;
     }
 
+    // The follow-up that finishes the report (2026-12-08): checked before anything is written.
+    dto.nextVisitTime = timeText(dto.nextVisitTime);
+    const finishes = this.reportComplete(dto);
+    const step = this.followUps
+      ? visitFollowUpStep({ completedBefore: false, completed: finishes, followUpRequired: dto.followUpRequired, time: dto.nextVisitTime, hasFollowUp: false }) : 'none';
+    const followUp = step === 'required'
+      ? await this.followUps!.check(await this.followUpFrom({
+        id: '', agencyId: dto.agencyId, customerName: dto.customerName, nextAction: dto.nextAction, followUpResponsibleId: dto.followUpResponsibleId,
+        saleIds: Array.isArray(dto.saleIds) ? dto.saleIds.map(String).filter(Boolean) : null, saleId: dto.saleId, createdById: userId,
+      }), { date: dayText(dto.nextVisitDate), time: dto.nextVisitTime }, true)
+      : null;
+
     const visitNo = await this.genVisitNo();
     // multi-assignee: saleIds (User ids). Fall back to the single saleId, then the creator.
     const rawSales: unknown[] = Array.isArray(dto.saleIds) && dto.saleIds.length ? dto.saleIds : [dto.saleId || userId];
@@ -537,7 +554,9 @@ export class OfficeVisitService {
         nextPlanStatus: normaliseNextPlanStatus(dto.nextPlanStatus),
         closerId: dto.closerId ? String(dto.closerId) : null,
         nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : null,
-        status: this.reportComplete(dto) ? 'completed' : 'checked_in',
+        nextVisitTime: dto.nextVisitTime,
+        // with a follow-up to place it becomes Completed below, once that is there
+        status: finishes && !followUp ? 'completed' : 'checked_in',
         discussionTopics: Array.isArray(dto.discussionTopics) ? dto.discussionTopics.map(String) : [],
         customerKind: dto.customerKind ? String(dto.customerKind) : null,
         appointmentStatus: dto.appointmentStatus ? String(dto.appointmentStatus) : null,
@@ -562,6 +581,8 @@ export class OfficeVisitService {
         followUpResponsibleId: dto.followUpResponsibleId as string | null,
       },
     });
+
+    if (followUp) created.status = await this.finishWithFollowUp(created.id, followUp, userId);
 
     // Office Visit Type "Old Customer" → auto create/update a Lead in Lead Status, assigned to the Sales owner.
     const entryType = String(created.purpose ?? '').split(',')[0]?.trim();
@@ -652,6 +673,21 @@ export class OfficeVisitService {
     // `dealSyncNote` rides back on the row so the form can say the board was not moved and why,
     // rather than leaving somebody to notice on their own that the card did not change.
     return { ...(await this.decorate([created]))[0], dealSyncNote };
+  }
+
+  /**
+   * A new visit is already written when its follow-up is placed. If placing fails, saving again would record
+   * the visitor twice, so the visit stays: not finished, on My Day, and finished by its next save.
+   */
+  private async finishWithFollowUp(id: string, followUp: CheckedFollowUp, userId: string): Promise<string> {
+    try {
+      await this.followUps!.place({ ...followUp, of: { ...followUp.of, id } }, userId);
+      await this.db.officeVisit.update({ where: { id }, data: { status: 'completed' } });
+      return 'completed';
+    } catch (e) {
+      this.logger.error(`Office visit ${id}: its follow-up was not placed, so it stays open: ${(e as Error).message}`);
+      return 'checked_in';
+    }
   }
 
   async list(
@@ -748,12 +784,29 @@ export class OfficeVisitService {
    *   Agency Support Manager / Businessman (ตาม position) → ของใครก็ได้
    */
   private async assertOfficeVisitAccess(row: { createdById?: string | null; saleId?: string | null; saleIds?: string[] | null }, userId: string, role: string) {
-    if (ADMIN_ROLES.includes(role)) return;
-    // Any assigned salesperson (primary saleId OR one of the multi-assignee saleIds) or the creator.
-    if (row.createdById === userId || row.saleId === userId || (Array.isArray(row.saleIds) && row.saleIds.includes(userId))) return;
+    if (mayOpenOfficeVisit({ userId, role }, row)) return;
     const emp = await this.db.employee.findFirst({ where: { userId }, select: { position: true } }).catch(() => null);
-    const isManagerUp = emp && ['agency_support_manager', 'businessman'].includes(emp.position as string);
-    if (!isManagerUp) throw new ForbiddenException('You can only access your own office visits');
+    if (!mayOpenOfficeVisit({ userId, role, position: emp?.position }, row)) throw new ForbiddenException('You can only access your own office visits');
+  }
+
+  /**
+   * Who follows up after this visit, and about whom: the person named on the report, else the first
+   * salesperson on it, else whoever recorded it. Somebody with no employee record can hold neither an
+   * activity nor a task, so then only their phone rings.
+   */
+  private async followUpFrom(v: {
+    id: string; agencyId?: string | null; customerName?: string | null; nextAction?: unknown;
+    followUpResponsibleId?: unknown; saleIds?: string[] | null; saleId?: string | null; createdById: string;
+  }): Promise<FollowUpOf> {
+    const userId = String(v.followUpResponsibleId || v.saleIds?.[0] || v.saleId || v.createdById);
+    const [emp, agency] = await Promise.all([
+      this.db.employee.findFirst({ where: { userId, isActive: true }, select: { id: true, name: true } }),
+      v.agencyId ? this.db.agency.findUnique({ where: { id: v.agencyId }, select: { id: true, name: true } }) : null,
+    ]);
+    return {
+      type: 'office_visit', id: v.id, who: agency?.name ?? v.customerName ?? 'the visitor', agencyId: agency?.id ?? null,
+      employeeId: emp?.id ?? null, employeeName: emp?.name, userId, nextPlan: typeof v.nextAction === 'string' ? v.nextAction : null,
+    };
   }
 
   async findOne(id: string, userId?: string, role?: string) {
@@ -808,6 +861,7 @@ export class OfficeVisitService {
       const deal = await this.purchasedDealToLink(user ?? ({ id: userId, role } as RequestUser), String(data.bookingId));
       if (deal.leadId) data.leadId = deal.leadId;
     }
+    if (data.nextVisitTime !== undefined) data.nextVisitTime = timeText(data.nextVisitTime);
     const derivedStatus = this.reportComplete({
       purpose: effPurpose, customerKind: eff('customerKind') as string | null,
       customerPurposes: data.customerPurposes, note: effNote, result: effResult,
@@ -843,6 +897,24 @@ export class OfficeVisitService {
       }
     }
 
+    /**
+     * The follow-up (2026-12-08). Placed BEFORE the report is written as finished: if it cannot be placed
+     * the save fails with the visit as it was, and saving again finds the follow-up and only finishes the
+     * rest. The other way round a failure would leave a finished report with nothing to follow.
+     */
+    const hasFollowUp = (await this.followUps?.has('office_visit', id)) ?? false;
+    const step = this.followUps ? visitFollowUpStep({
+      completedBefore: row.status === 'completed', completed: derivedStatus === 'completed',
+      followUpRequired: data.followUpRequired, nextPlanStatus: eff('nextPlanStatus'), time: eff('nextVisitTime') as string | null, hasFollowUp,
+    }) : 'none';
+    if (step === 'required' || step === 'keep') {
+      const next = await this.followUps!.check(await this.followUpFrom({
+        id, agencyId: eff('agencyId') as string | null, customerName: eff('customerName') as string | null, nextAction: eff('nextAction'),
+        followUpResponsibleId: eff('followUpResponsibleId'), saleIds: saleIds ?? row.saleIds, saleId: row.saleId, createdById: row.createdById,
+      }), { date: dayText(eff('nextVisitDate')) || dayText(row.nextVisitDate), time: eff('nextVisitTime') }, step === 'required');
+      if (next) await this.followUps!.place(next, userId);
+    }
+
     const updated = await this.db.officeVisit.update({
       where: { id },
       data: {
@@ -856,6 +928,7 @@ export class OfficeVisitService {
         photos: data.photos !== undefined ? (Array.isArray(data.photos) ? data.photos : []) : undefined,
       },
     });
+    if (step === 'call_off') await this.followUps!.callOff('office_visit', id, 'The visit report says there is no follow-up.');
     if (cleared.length) {
       this.logger.log(`Visit ${updated.visitNo}: ${cleared.join(', ')} cleared by the visit type`);
     }
@@ -913,6 +986,12 @@ export class OfficeVisitService {
     if (!row) throw new NotFoundException('Office visit not found');
     if (row.deletedAt) throw new BadRequestException('This office visit was deleted');
     await this.assertOfficeVisitAccess(row, userId, role ?? '');
+    if (this.followUps && visitFollowUpStep({
+      completedBefore: row.status === 'completed', completed: true, followUpRequired: row.followUpRequired, hasFollowUp: false,
+    }) === 'required') {
+      const next = await this.followUps.check(await this.followUpFrom(row), { date: dayText(row.nextVisitDate), time: row.nextVisitTime }, true);
+      if (next) await this.followUps.place(next, userId);
+    }
     const updated = await this.db.officeVisit.update({ where: { id }, data: { status: 'completed' } });
     this.realtime.emitChange('appointments', { agencyId: updated.agencyId ?? undefined });
     void this.audit.log(userId, 'update', 'office_visit', id, { changes: ['status'], status: 'completed' });
@@ -952,6 +1031,7 @@ export class OfficeVisitService {
       }
     });
     void this.audit.log(userId, 'delete', 'office_visit', id, { reason: reason.trim() });
+    await this.followUps?.callOff('office_visit', id, 'The office visit was deleted.');
     this.realtime.emitChange('appointments', { agencyId: row.agencyId ?? undefined });
     return { ok: true };
   }

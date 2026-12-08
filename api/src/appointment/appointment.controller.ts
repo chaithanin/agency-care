@@ -13,9 +13,11 @@ import {
   activityCategoryKeys, activityCategoryOf, appointmentCategory, appointmentCategoryWhere, planCategory, planCategoryWhere,
 } from './activity-category';
 import { REPORT_ONLY_KEYS, isReportOnlyType } from '../common/report-types';
+import { planWrittenContains, searchWords } from '../common/written-report';
 import {
   appointmentStatusWhere, overdueBefore, overviewStatusOf, planIsOverdue, planStatusWhere,
 } from './overview-filters';
+import { seenBy } from '../task/task-private.rules';
 
 /** `saleIds` (and `closerIds`) as the page sends it - a comma list of user ids - cleaned, at most 20. */
 export function overviewSellerIds(raw: string | undefined | null): string[] {
@@ -249,8 +251,10 @@ export class AppointmentController {
     @Query('meetingType') meetingType?: string,
     /** Comma list of activity categories (appointment/activity-category.ts); empty = every category. */
     @Query('categories') categories?: string,
+    @CurrentUser('id') viewerId?: string,
   ) {
     try {
+      const seenTasks = await seenBy(this.db, viewerId);
       const cats = activityCategoryKeys(categories);
       // The page sends `saleIds` as a comma list and this route only ever read `saleId`, so
       // picking sellers on the Calendar tab changed nothing at all - a filter that fails
@@ -311,7 +315,7 @@ export class AppointmentController {
         }).catch(() => [] as any[]),
         // Tasks due in the range — they have to be clickable on the calendar
         this.db.task.findMany({
-          where: { dueDate: { gte: fromDate, lte: toDateEnd }, status: { notIn: ['cancelled'] as never } },
+          where: { dueDate: { gte: fromDate, lte: toDateEnd }, status: { notIn: ['cancelled'] as never }, AND: [seenTasks] },
           include: { agency: { select: { id: true, name: true } }, assignedTo: { select: { userId: true, name: true } } },
           orderBy: { dueDate: 'asc' },
         }).catch(() => [] as any[]),
@@ -376,8 +380,16 @@ export class AppointmentController {
       // plan are dropped above; `done` is kept, because the calendar shows completed work too.
       // The status is tested through the shared rule rather than compared here, so the registry in
       // next-plan.rules.ts stays the only place that knows what the four words are.
+      // A next plan that became an activity or a task (seller-follow-up/, 2026-12-08) is on the calendar
+      // as that one already; showing the plan as well would be the same follow-up twice.
+      const placed = nextPlans.length
+        ? new Set((await this.db.sellerFollowUp.findMany({
+          where: { originType: 'office_visit', originId: { in: nextPlans.map((o) => o.id) }, OR: [{ planId: { not: null } }, { taskId: { not: null } }] },
+          select: { originId: true },
+        })).map((f) => f.originId))
+        : new Set<string>();
       const filteredNextPlans = nextPlans.filter((o) => {
-        if (!nextPlanOnCalendar(o)) return false;
+        if (!nextPlanOnCalendar(o) || placed.has(o.id)) return false;
         if (sellerMismatch(o.saleId)) return false;
         if (search) {
           const hay = `${o.customerName ?? ''} ${o.agencyId ? ovAgMap.get(o.agencyId) ?? '' : ''} ${o.nextAction ?? ''}`.toLowerCase();
@@ -688,7 +700,7 @@ export class AppointmentController {
     userId: string,
     isAdmin: boolean,
     o: {
-      saleId?: string; saleIds?: string[]; employeeId?: string; employeeIds?: string[]; search?: string; status?: string; agencyId?: string;
+      saleId?: string; saleIds?: string[]; employeeId?: string; employeeIds?: string[]; search?: string; searchReports?: boolean; status?: string; agencyId?: string;
       fromBound?: Date; toBound?: Date; workflowTemplate?: string | { in: string[] };
     },
   ): { where: any; planStatusValid: boolean } {
@@ -706,7 +718,18 @@ export class AppointmentController {
     // list of ids can never widen who you may see. It exists so that an export matches the screen
     // when several sellers are picked, instead of quietly returning everyone.
     if (o.employeeIds?.length) and.push({ employeeId: { in: o.employeeIds } });
-    if (o.search) and.push({ agency: { name: { contains: o.search, mode: 'insensitive' } } });
+    if (o.search && !o.searchReports) and.push({ agency: { name: { contains: o.search, mode: 'insensitive' } } });
+    // The Activity Plan export searches what its page searches - names and what the seller wrote, every
+    // word - or the file would hold other rows than the list it was exported from (2026-12-08).
+    if (o.searchReports) {
+      for (const w of searchWords(o.search)) {
+        const has = { contains: w, mode: 'insensitive' as const };
+        and.push({ OR: [
+          { agency: { name: has } }, { agency: { code: has } }, { agency: { phone: has } },
+          { employee: { name: has } }, { employee: { code: has } }, { actionType: has }, ...planWrittenContains(w),
+        ] });
+      }
+    }
     if (o.status && planStatusValid) where.status = o.status;
     if (o.agencyId) where.agencyId = o.agencyId;
     if (o.workflowTemplate) where.workflowTemplate = o.workflowTemplate;
@@ -755,7 +778,7 @@ export class AppointmentController {
     const { where, planStatusValid } = this.buildGuidedPlanWhere(userId, isAdmin, {
       saleId, employeeId,
       employeeIds: (employeeIds ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 20),
-      search, status, agencyId, fromBound, toBound, workflowTemplate,
+      search, searchReports: true, status, agencyId, fromBound, toBound, workflowTemplate,
     });
     // An Appointment-only status (e.g. completed/no_show) can never match a guided VisitPlan → no rows.
     if (!planStatusValid) return { from, to, rows: [] as any[] };
@@ -773,6 +796,7 @@ export class AppointmentController {
     });
 
     const rows = (plans as any[]).map((p) => ({
+      id: p.id,                                           // not printed: Activity Plan exports the rows it shows
       date: p.planDate,                                   // Date — scheduled/activity date (planDate)
       // #activity-report-time (owner: "+ ADD Time") — the scheduled time, and the real one.
       // They are two columns, not one, because a plan at 10:00 that ran at 14:20 is the fact the

@@ -39,7 +39,7 @@ describe('fields follow the visit type', () => {
   it('says what is missing by name, never "Something went wrong"', () => {
     const out = applyTypeRules('site_visit', { customerName: '', projectId: null });
     expect(missingFieldsError('site_visit', out.missing)).toBe('Site Visit needs Customer and Project.');
-    expect(missingFieldsError('agency_visit', applyTypeRules('agency_visit', {}).missing)).toBe('Agency Visit needs Agency.');
+    expect(missingFieldsError('agency_visit', applyTypeRules('agency_visit', {}).missing)).toBe('Agency Visits Us needs Agency.');
     expect(missingFieldsError('other', [])).toBeNull();
   });
 

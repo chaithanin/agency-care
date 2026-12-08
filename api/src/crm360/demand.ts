@@ -66,6 +66,11 @@ export function barIndexFor(quota: string | null | undefined): number {
   return i >= 0 ? i : DEMAND_CATEGORIES.length - 1;
 }
 
+/** The projects a visit counts for, each once. The chart and the list behind each project both read it. */
+export function projectsOf(v: DemandVisit): string[] {
+  return [...new Set((v.interestedProjects ?? []).map((p) => String(p).trim()).filter(Boolean))];
+}
+
 /**
  * Interested project × quota, counted from office visits.
  *
@@ -77,9 +82,8 @@ export function buildDemand(visits: readonly DemandVisit[], limit = 6): Demand {
   const total = new Map<string, number>();
   const bars = new Map<string, number[]>();
   for (const v of visits) {
-    const projects = [...new Set((v.interestedProjects ?? []).map((p) => String(p).trim()).filter(Boolean))];
     const bar = barIndexFor(v.interestedQuota);
-    for (const p of projects) {
+    for (const p of projectsOf(v)) {
       total.set(p, (total.get(p) ?? 0) + 1);
       if (!bars.has(p)) bars.set(p, DEMAND_CATEGORIES.map(() => 0));
       bars.get(p)![bar] += 1;

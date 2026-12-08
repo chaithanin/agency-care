@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import {
-  Alert,
   Box,
   Button,
   Chip,
@@ -51,16 +50,16 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { eventLabel, type TimelineEvent } from '../utils/timelineEvents';
 import { api, errMsg } from '../api/client';
-import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { exportTableToPdf } from '../utils/exportPdf';
 import { businessDaysAgo, businessToday } from '../utils/today';
-import { openSaleActivitySummary, openMonthlyLogReport, openAgencyPerformanceReport, openAgencyActivityReport } from '../utils/saleReports';
+import { openSaleActivitySummary, openMonthlyLogReport, openAgencyActivityReport } from '../utils/saleReports';
 import { exportCsv } from '../utils/csvExport';
 import SalesDashboardTab from './SalesDashboardTab';
 import OneReportTab from './OneReportTab';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import AgencyWorkReport from '../components/AgencyWorkReport';
 import PeriodSnapshot from '../components/PeriodSnapshot';
 import IncompleteNotice from '../components/IncompleteNotice';
 import { CardSkeleton, ListSkeleton, TableSkeleton } from '../components/Skeletons';
@@ -68,7 +67,6 @@ import PersonChip from '../components/PersonChip';
 import StaffName from '../components/StaffName';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import { formatDate } from '../utils/format';
-import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 
 /**
  * A comma-joined list of staff names (the server joins an agency's assignees into one string), each
@@ -154,18 +152,9 @@ interface MonthlyEmpRow {
 }
 interface MonthlyData { year: number; month: number; rows: MonthlyEmpRow[] }
 
-interface AgRow {
-  id: string; code: string; name: string;
-  zone?: string | null; province?: string | null; level?: string | null; tier?: string | null;
-  visits: number; completed: number; withReport: number; leads: number;
-  avgInterest: number; lastVisit: string | null; score: number;
-}
-interface AgPerfData { from: string; to: string; rows: AgRow[] }
-
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 const todayStr = () => businessToday();
 const weekAgoStr = () => businessDaysAgo(6);
-const firstOfMonth = () => todayStr().slice(0, 8) + '01';
 const fmtDate = (d?: string | null) => formatDate(d);
 const monthName = (y: number, m: number) => formatDate(new Date(y, m - 1, 1), { month: 'long', year: 'numeric' });
 // Exported PDF subtitles/titles keep their original wording (export paths are out of scope for the UX pass).
@@ -629,163 +618,6 @@ function MonthlyTab() {
       {data && data.rows.length === 0 && !loading && !error && (
         <Paper sx={{ borderRadius: 3 }}>
           <EmptyState title="No submissions this month" message={`${t('rpt.noDataMonth')}. Pick another month and view the report again.`} />
-        </Paper>
-      )}
-    </Box>
-  );
-}
-
-// ─── Tab 3: Agency Performance ────────────────────────────────────────────────
-function AgencyPerfTab() {
-  const { t } = useT();
-  const { user } = useAuth();
-  const isAdmin = can(user, ADMIN_OR_CLOSER_ROLES);
-  const [from, setFrom] = useState(firstOfMonth());
-  const [to, setTo] = useState(todayStr());
-  const [data, setData] = useState<AgPerfData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  const load = useCallback(() => {
-    setLoading(true); setError('');
-    api.get('/reports/agency-performance', { params: { from, to } })
-      .then((r) => setData(r.data))
-      .catch((e) => setError(errMsg(e)))
-      .finally(() => setLoading(false));
-  }, [from, to]);
-
-  useEffect(() => { if (isAdmin) load(); }, [load, isAdmin]);
-
-  const exportAgencyCsv = () => {
-    if (!data) return;
-    const headers = ['Code', 'Name', 'Zone', 'Province', 'Level', 'Tier', 'Total Plans', 'Completed', 'Reports', 'Leads', 'Avg Interest', 'Last Visit', 'Score'];
-    const rows = data.rows.map((r) => [r.code, r.name, r.zone ?? '', r.province ?? '', r.level ?? '', r.tier ?? '', r.visits, r.completed, r.withReport, r.leads, r.avgInterest, r.lastVisit ?? '', r.score]);
-    exportCsv(headers, rows, `agency-performance-${from}-to-${to}.csv`);
-  };
-
-  if (!isAdmin) return (
-    <Alert severity="info">{t('rpt.adminOnly')}</Alert>
-  );
-
-  const top3 = data?.rows.slice(0, 3) ?? [];
-  const INTEREST_LABEL: Record<string, string> = { '3': t('rpt.interestHigh'), '2': t('rpt.interestMid'), '1': t('rpt.interestLow'), '0': '-' };
-
-  return (
-    <Box>
-      {/* Controls */}
-      <Paper sx={{ p: 2, mb: 3, borderRadius: 3 }}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center">
-          <TextField size="small" type="date" label={t('rpt.from')} value={from}
-            onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <TextField size="small" type="date" label={t('rpt.to')} value={to}
-            onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <Button variant="contained" onClick={load} startIcon={<Refresh />}>{t('rpt.viewReport')}</Button>
-        </Stack>
-      </Paper>
-
-      {loading && <ReportLoading hasData={!!data} />}
-      {error && !loading && <LoadError what="agency performance" error={error} onRetry={load} />}
-
-      {/* Top 3 Podium */}
-      {top3.length > 0 && (
-        <Stack direction="row" flexWrap="wrap" gap={2} mb={3}>
-          {top3.map((a, i) => (
-            <Paper key={a.id} sx={{ p: 2, flex: 1, minWidth: 180, borderRadius: 3, border: '2px solid', borderColor: i === 0 ? 'warning.main' : i === 1 ? 'grey.400' : 'warning.light' }}>
-              <Stack direction="row" alignItems="center" spacing={1} mb={1}>
-                <EmojiEvents sx={{ color: i === 0 ? 'warning.main' : i === 1 ? 'grey.400' : '#cd7f32' }} />
-                <Typography fontWeight={800} variant="body2">#{i + 1} {a.name}</Typography>
-              </Stack>
-              <Typography variant="caption" color="text.secondary">{a.code} · {a.zone ?? '-'}</Typography>
-              <Grid container spacing={1} mt={0.5}>
-                <Grid item xs={6}><Typography variant="caption" color="text.secondary">Visits</Typography><br /><Typography variant="body2" fontWeight={700}>{a.completed}/{a.visits}</Typography></Grid>
-                <Grid item xs={6}><Typography variant="caption" color="text.secondary">Lead</Typography><br /><Typography variant="body2" fontWeight={700}>{a.leads}</Typography></Grid>
-              </Grid>
-              <Box mt={1}>
-                <Stack direction="row" justifyContent="space-between">
-                  <Typography variant="caption">Score</Typography>
-                  <Typography variant="caption" fontWeight={700}>{a.score}</Typography>
-                </Stack>
-                <LinearProgress variant="determinate" value={Math.min(100, a.score)} color="primary" sx={{ height: 6, borderRadius: 3 }} />
-              </Box>
-            </Paper>
-          ))}
-        </Stack>
-      )}
-
-      {/* Full Table */}
-      {data && data.rows.length > 0 && (
-        <Paper sx={{ borderRadius: 3 }}>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
-            <Typography fontWeight={700}>Agency Performance — {fmtDate(data.from)} {t('rpt.toDate')} {fmtDate(data.to)}</Typography>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <Typography variant="caption" color="text.secondary">{data.rows.length} Agency</Typography>
-              <Button size="small" startIcon={<Download />} onClick={exportAgencyCsv}>Export CSV</Button>
-              <Button size="small" variant="contained" startIcon={<Download />} onClick={() => openAgencyPerformanceReport({ rows: data.rows, from: data.from, to: data.to })}>Summary PDF (Venio)</Button>
-            </Stack>
-          </Stack>
-          <Box sx={{ overflowX: 'auto' }} id="agency-perf-table">
-            <Table size="small">
-              <TableHead>
-                <TableRow sx={{ '& th': { fontWeight: 700, fontSize: 12 } }}>
-                  <TableCell>#</TableCell>
-                  <TableCell>Agency</TableCell>
-                  <TableCell>{t('c.zone')}</TableCell>
-                  <TableCell>Level</TableCell>
-                  <TableCell align="center">Visits</TableCell>
-                  <TableCell align="center">{t('rpt.done')}</TableCell>
-                  <TableCell align="center">{t('rpt.pctDone')}</TableCell>
-                  <TableCell align="center">Lead</TableCell>
-                  <TableCell align="center">{t('rpt.interest')}</TableCell>
-                  <TableCell align="center">{t('rpt.lastVisit')}</TableCell>
-                  <TableCell align="center">Score</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {data.rows.map((r, i) => {
-                  const pct = r.visits > 0 ? Math.round((r.completed / r.visits) * 100) : 0;
-                  return (
-                    <TableRow key={r.id} hover sx={i < 3 ? { bgcolor: 'action.hover' } : {}}>
-                      <TableCell>
-                        {i < 3
-                          ? <EmojiEvents fontSize="small" sx={{ color: i === 0 ? 'warning.main' : i === 1 ? 'grey.400' : '#cd7f32' }} />
-                          : <Typography variant="caption" color="text.secondary">{i + 1}</Typography>}
-                      </TableCell>
-                      <TableCell>
-                        <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 180 }}>{r.name}</Typography>
-                        <Typography variant="caption" color="text.secondary">{r.code}</Typography>
-                      </TableCell>
-                      <TableCell><Typography variant="caption">{r.zone ?? '-'}</Typography></TableCell>
-                      <TableCell>
-                        {r.level && <Chip size="small" label={`L${r.level}`} variant="outlined" />}
-                      </TableCell>
-                      <TableCell align="center">{r.visits}</TableCell>
-                      <TableCell align="center">{r.completed}</TableCell>
-                      <TableCell align="center"><RateChip value={pct} /></TableCell>
-                      <TableCell align="center">
-                        {r.leads > 0 ? <Chip size="small" label={r.leads} color="success" /> : '-'}
-                      </TableCell>
-                      <TableCell align="center">
-                        <Typography variant="caption" color="text.secondary">
-                          {INTEREST_LABEL[String(Math.round(r.avgInterest))] ?? '-'}
-                        </Typography>
-                      </TableCell>
-                      <TableCell align="center">
-                        <Typography variant="caption">{fmtDate(r.lastVisit)}</Typography>
-                      </TableCell>
-                      <TableCell align="center">
-                        <Typography fontWeight={700} color="primary.main">{r.score}</Typography>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </Box>
-        </Paper>
-      )}
-      {data && data.rows.length === 0 && !loading && !error && (
-        <Paper sx={{ borderRadius: 3 }}>
-          <EmptyState title="No agency activity in this period" message={`${t('rpt.noDataAgency')}. Pick a wider date range and view the report again.`} />
         </Paper>
       )}
     </Box>
@@ -1555,13 +1387,15 @@ function DailyComplianceTab() {
 export default function ReportsPage() {
   const { t } = useT();
   const [tab, setTab] = useState(0);
+  // it reads Booking and Mango, so it waits until somebody opens it; then it keeps its filters
+  const [agencyOpened, setAgencyOpened] = useState(false);
 
   return (
     <Box>
       <Typography variant="h5" fontWeight={800} mb={3}>Reports</Typography>
 
       <Paper sx={{ borderRadius: 3, mb: 3 }}>
-        <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto">
+        <Tabs value={tab} onChange={(_, v) => { setTab(v); if (v === 2) setAgencyOpened(true); }} variant="scrollable" scrollButtons="auto">
           <Tab icon={<BarChart fontSize="small" />} iconPosition="start" label="Weekly Activity" />
           <Tab icon={<CalendarMonth fontSize="small" />} iconPosition="start" label="Monthly Log" />
           <Tab icon={<EmojiEvents fontSize="small" />} iconPosition="start" label="Agency Performance" />
@@ -1575,7 +1409,7 @@ export default function ReportsPage() {
 
       <Box hidden={tab !== 0}><WeeklyTab /></Box>
       <Box hidden={tab !== 1}><MonthlyTab /></Box>
-      <Box hidden={tab !== 2}><AgencyPerfTab /></Box>
+      <Box hidden={tab !== 2}>{agencyOpened && <AgencyWorkReport />}</Box>
       <Box hidden={tab !== 3}><AgencyActivityTab /></Box>
       <Box hidden={tab !== 4}><DailyTrackerTab /></Box>
       <Box hidden={tab !== 5}><SalesDashboardTab /></Box>

@@ -27,7 +27,7 @@ function svc(plan: Record<string, unknown>, employeeForUser: Record<string, unkn
     visitAttendee: { deleteMany: jest.fn().mockResolvedValue({}), createMany: jest.fn().mockResolvedValue({}) },
   };
   return {
-    s: new VisitService(db as never, {} as never, {} as never, {} as never, {} as never),
+    s: new VisitService(db as never, {} as never, {} as never, {} as never),
     db,
   };
 }

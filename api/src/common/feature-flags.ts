@@ -2,8 +2,8 @@
  * Features that can be turned off without a code change (owner, 2026-10-26).
  *
  * The first one is respond.io: "I don't want respond.io data showing on the site for now — hide it
- * on every page." Hidden, not deleted. The integration keeps running and keeps mirroring, so
- * turning it back on shows a complete history rather than a gap.
+ * on every page." Hidden, not deleted. Since 2026-12-08 it is shown again, and hiding it also stops the
+ * sync; turned back on, that reads every message from where it stopped, so there is no gap.
  *
  * An env var rather than a row in the database, because that is how every other switch in this
  * codebase works — `WORKFLOW_AUTOMATION_DISABLED`, `APPOINTMENT_ALARM_DISABLED`,

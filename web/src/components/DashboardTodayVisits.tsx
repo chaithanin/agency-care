@@ -1,20 +1,36 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
-  Box, Button, ButtonBase, Chip, LinearProgress, Stack, Table, TableBody, TableCell, TableHead, TableRow, Tooltip,
-  Typography,
+  Box, Button, ButtonBase, Chip, LinearProgress, Link, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow,
+  TextField, Tooltip, Typography,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import {
-  TodayVisitRow, VISIT_TILE_LABEL, VisitTile, hasWriteUp, visitCategoryLabel, visitClock, visitFigures,
-  visitTileMatches,
+  TodayVisitRow, VISIT_TILE_LABEL, VisitTile, visitCategoryLabel, visitClock, visitFigures, visitTileMatches,
 } from '../api/todayVisits';
 import { visitTileDrillDown } from '../api/planQuery';
 import { businessToday } from '../utils/today';
+import { phoneCards } from '../utils/phoneCards';
+import { PLAN_CATEGORIES, callOrTextOpen, countByCategory, planCategoryKey } from '../utils/planCategory';
+import { statusColor, statusLabel } from '../utils/status';
+import { textMatches } from '../utils/textMatch';
 import { useRealtime } from '../realtime/realtime';
+import ChooseCallOrText from './ChooseCallOrText';
 import EmptyState from './EmptyState';
 import LoadError from './LoadError';
+import ReportMark, { reportMarkText } from './ReportMark';
+import SearchField from './SearchField';
 import StaffName from './StaffName';
+import WrittenReport from './WrittenReport';
+
+/** What the plan is about, as the seller planned it. */
+const detailsOf = (r: TodayVisitRow) => [r.about, r.requestDetails].filter(Boolean).join(' · ');
+
+/** Every text of a row, so the search finds whatever a person can read in it. */
+const textOf = (r: TodayVisitRow) => [
+  visitClock(r), r.agency.name, r.agency.code, r.employee.name, r.employee.code, visitCategoryLabel(r), detailsOf(r),
+  statusLabel(r.status), reportMarkText(r), r.written,
+];
 
 /**
  * Dashboard → Today → the visit plans half (2026-11-10).
@@ -31,31 +47,22 @@ import StaffName from './StaffName';
  * component does no filtering of its own — a second copy of a visibility rule is this codebase's
  * most frequent defect.
  *
- * ── The figures filter in place, and now also open out ─────────────────────
+ * ── The figures filter in place, and also open out ─────────────────────────
  *
- * They used not to open anywhere. The note here said why: `PlansPage` seeded its range to today
- * MINUS TWO DAYS and ignored `?from=`/`?to=`, so a link from a one-day figure opened roughly three
- * times the rows it counted. That gap is closed (owner, 2026-11-11) — `PlansPage` reads the range
- * from the URL — so the card keeps its in-place filtering AND offers a way out to the full screen.
+ * Clicking a figure filters the table here. The link under the figures opens the same day on Activity
+ * Plan with the same figure and category chosen: both pages read the same list and ask the same rule
+ * (`visitTileMatches`, `planCategoryKey`), so the two cannot show a different number of rows.
  *
- * Clicking a figure still filters here rather than navigating: that behaviour works and nobody
- * asked for it to change. The link is additive, one control under the figures.
- *
- * ── Not every tile can be linked exactly, and the card says which ──────────
- *
- * `/plans` sends ONE status to the server, so only a tile whose bucket is a single status opens on
- * exactly the rows it counted — `done` today. `toGo` is four statuses, `off` is three, and
- * `reported` is not a status at all ("completed AND written up"). For those the link opens the
- * whole day and SAYS SO, in its label and its tooltip. A figure reading 3 that silently opens 12 is
- * the failure this block refused to ship before; saying it out loud is not the same failure.
- * `visitTileDrillDown` works this out from `VISIT_TILE_STATUSES`, so widening a bucket makes the
- * link inexact by itself instead of leaving a stale claim here.
+ * Search and category (2026-12-08): the box here belongs to this list; what is typed in the search at
+ * the top of the Dashboard still narrows it too.
  */
-export default function DashboardTodayVisits({ search = '' }: { search?: string }) {
+export default function DashboardTodayVisits({ search: pageSearch = '' }: { search?: string }) {
   const navigate = useNavigate();
   const [rows, setRows] = useState<TodayVisitRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [tile, setTile] = useState<VisitTile | null>(null);
+  const [category, setCategory] = useState('');
+  const [own, setOwn] = useState('');
 
   const load = useCallback(() => {
     setErr(null);
@@ -69,26 +76,38 @@ export default function DashboardTodayVisits({ search = '' }: { search?: string 
   useRealtime(['visits'], load);
 
   const f = useMemo(() => visitFigures(rows ?? []), [rows]);
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const items = useMemo(() => (rows ?? []).filter((r) => {
-    if (tile && !visitTileMatches(tile, r)) return false;
-    if (!words.length) return true;
-    const hay = `${r.agency.name} ${r.agency.code} ${r.employee.name} ${visitCategoryLabel(r)}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
-  }), [rows, tile, search]); // eslint-disable-line react-hooks/exhaustive-deps
+  const search = `${pageSearch} ${own}`.trim();
+  const found = useMemo(
+    () => (rows ?? []).filter((r) => (!tile || visitTileMatches(tile, r)) && textMatches(textOf(r), search)),
+    [rows, tile, search],
+  );
+  /** Counted before the category is applied: each choice says how many rows it will show. */
+  const perCategory = useMemo(() => countByCategory(found), [found]);
+  const items = category ? found.filter((r) => planCategoryKey(r) === category) : found;
+  const narrowed = !!(tile || category || search);
+  const showAll = () => { setTile(null); setCategory(''); setOwn(''); };
 
   /** Clicking the active tile again clears it — the same control turns the filter off. */
   const pick = (t: VisitTile) => setTile((cur) => (cur === t ? null : t));
 
-  /** Where "open this on the full screen" goes, and whether it lands on exactly these rows. */
-  const drill = visitTileDrillDown(tile, businessToday());
+  const drill = visitTileDrillDown(tile, businessToday(), category);
 
   return (
     <Box>
-      <Stack direction="row" alignItems="center" gap={1} mb={1}>
-        <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>
+      <Stack direction="row" alignItems="center" gap={1.5} mb={1.5} flexWrap="wrap">
+        <Typography variant="subtitle2" fontWeight={700} color="text.secondary">
           VISITS, CALLS &amp; TEXTS ({f.planned})
         </Typography>
+        {!!rows && (
+          <>
+            <SearchField value={own} onChange={setOwn} width="min(340px, 100%)" placeholder="Search agency, seller, category or report" />
+            <TextField select size="small" label="Category" value={category} onChange={(e) => setCategory(e.target.value)}
+              sx={{ minWidth: 'min(240px, 100%)' }} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}>
+              <MenuItem value="">All categories ({found.length})</MenuItem>
+              {PLAN_CATEGORIES.map((c) => <MenuItem key={c.key} value={c.key}>{c.label} ({perCategory[c.key] ?? 0})</MenuItem>)}
+            </TextField>
+          </>
+        )}
       </Stack>
 
       {err ? <LoadError compact what="today's visit plans" error={err} onRetry={load} />
@@ -97,17 +116,17 @@ export default function DashboardTodayVisits({ search = '' }: { search?: string 
           <>
             <Stack direction="row" gap={1} flexWrap="wrap" mb={1.5}>
               <VisitFigure label="Planned" value={f.planned} onClick={() => setTile(null)} active={tile === null} />
-              <VisitFigure label="Completed" value={f.done} color="#16a34a" onClick={() => pick('done')} active={tile === 'done'} />
-              {/* Hinted as a SUBSET, not a fifth state: Planned = Completed + Still to go +
-                  Cancelled, and Written up sits inside Completed. Without the hint a reader adds
-                  all five and overcounts. */}
-              <VisitFigure
-                label="Written up" value={f.reported} color="#2563eb"
-                hint="Of the completed ones, how many already have a report — counted inside Completed, not in addition to it"
-                onClick={() => pick('reported')} active={tile === 'reported'}
-              />
-              <VisitFigure label="Still to go" value={f.toGo} color={f.toGo ? '#d97706' : undefined} onClick={() => pick('toGo')} active={tile === 'toGo'} />
-              <VisitFigure label="Cancelled or moved" value={f.off} hint="Cancelled, rescheduled or postponed — not work still owed today" onClick={() => pick('off')} active={tile === 'off'} />
+              <VisitFigure label={VISIT_TILE_LABEL.done} value={f.done} color="#16a34a"
+                hint="It happened: checked in, the call or text recorded, or the report written"
+                onClick={() => pick('done')} active={tile === 'done'} />
+              {/* The two report figures are hinted as counted INSIDE Made, not as further states:
+                  Planned = Made + Still to go + Cancelled. Without the hint a reader adds them all. */}
+              <VisitFigure label={VISIT_TILE_LABEL.reported} value={f.reported} color="#2563eb"
+                hint="Counted inside Made, not in addition to it" onClick={() => pick('reported')} active={tile === 'reported'} />
+              <VisitFigure label={VISIT_TILE_LABEL.missing} value={f.missing} color={f.missing ? '#dc2626' : undefined}
+                hint="Made, and the seller has not written a report: counted inside Made" onClick={() => pick('missing')} active={tile === 'missing'} />
+              <VisitFigure label={VISIT_TILE_LABEL.toGo} value={f.toGo} color={f.toGo ? '#d97706' : undefined} onClick={() => pick('toGo')} active={tile === 'toGo'} />
+              <VisitFigure label={VISIT_TILE_LABEL.off} value={f.off} hint="Cancelled, rescheduled or postponed — not work still owed today" onClick={() => pick('off')} active={tile === 'off'} />
               {/* Only ever appears if `VisitStatus` gains a value this card does not know. Shown
                   rather than absorbed, so the figures keep adding up out loud. */}
               {f.unclassified > 0 && (
@@ -116,41 +135,30 @@ export default function DashboardTodayVisits({ search = '' }: { search?: string 
             </Stack>
 
             <Stack direction="row" alignItems="center" gap={1} mb={1.5} flexWrap="wrap">
-              {tile && (
+              {narrowed && (
                 <>
-                  <Chip size="small" color="primary" label={`Showing: ${VISIT_TILE_LABEL[tile]}`} onDelete={() => setTile(null)} />
-                  <Button size="small" onClick={() => setTile(null)}>Show all of today</Button>
+                  <Typography variant="body2" color="text.secondary" role="status">{items.length} of {rows.length}{tile ? ` · ${VISIT_TILE_LABEL[tile]}` : ''}</Typography>
+                  <Button size="small" onClick={showAll}>Show all of today</Button>
                 </>
               )}
-              {/*
-                The way out to the full screen. `businessToday()` and not the browser's date, for
-                the same reason the fetch above uses it: `planDate` is compared as a Bangkok
-                calendar day, so a UTC "today" sends the link to the wrong day before 07:00 local.
-              */}
-              <Tooltip title={drill.exact
-                ? 'Opens the same rows on Activity Plan'
-                : `Activity Plan filters by one status at a time, and ${VISIT_TILE_LABEL[tile!].toLowerCase()} is not one — the list there opens on the whole day`}>
-                <Button size="small" component={RouterLink} to={drill.href} sx={{ ml: tile ? 0 : 'auto' }}>
-                  {drill.label}
-                </Button>
-              </Tooltip>
+              <Button size="small" component={RouterLink} to={drill.href} sx={{ ml: 'auto' }}>
+                {drill.label}
+              </Button>
             </Stack>
 
-            <Box sx={{ maxHeight: 360, overflow: 'auto' }}>
-              <Table size="small" stickyHeader sx={{ minWidth: 640 }}>
+            <Box sx={{ maxHeight: 520, overflow: 'auto' }}>
+              <Table size="small" stickyHeader sx={(t) => ({ minWidth: 820, '& td': { verticalAlign: 'top' }, [t.breakpoints.down('sm')]: phoneCards(2, 6) })}>
                 <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper' } }}>
-                  <TableCell>Time</TableCell><TableCell>Agency</TableCell><TableCell>Category</TableCell>
-                  <TableCell>Salesperson</TableCell><TableCell>Status</TableCell><TableCell>Report</TableCell>
+                  <TableCell>Time</TableCell><TableCell sx={{ width: '24%' }}>Agency</TableCell><TableCell>Category</TableCell>
+                  <TableCell>Salesperson</TableCell><TableCell>Status</TableCell><TableCell sx={{ width: '34%' }}>Report</TableCell>
                 </TableRow></TableHead>
                 <TableBody>
                   {items.length === 0 ? (
                     <TableRow><TableCell colSpan={6} sx={{ p: 0 }}>
                       {/* A filtered-empty table is a different fact from an empty day and must not
                           borrow its wording. */}
-                      {tile
-                        ? <EmptyState title={`Nothing under ${VISIT_TILE_LABEL[tile].toLowerCase()} today`} message="Pick another figure above, or Show all of today." />
-                        : words.length
-                        ? <EmptyState title="No matching visits" message="Try different search words, or clear the search." />
+                      {narrowed && rows.length
+                        ? <EmptyState title="Nothing of today matches" message="Try other words, another figure or another category, or Show all of today." />
                         : <EmptyState title="No visits planned for today" message="Plans made on Routine Visits, Calls & Text appear here on their day." />}
                     </TableCell></TableRow>
                   ) : items.map((r) => (
@@ -159,14 +167,23 @@ export default function DashboardTodayVisits({ search = '' }: { search?: string 
                       onClick={() => navigate(`/visits/${r.id}`)}
                     >
                       <TableCell sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{visitClock(r) || '—'}</TableCell>
-                      <TableCell>{r.agency.name}</TableCell>
-                      <TableCell>{visitCategoryLabel(r)}</TableCell>
-                      <TableCell><StaffName name={r.employee.name} employeeId={r.employee.id} /></TableCell>
-                      <TableCell><Chip size="small" label={r.status.replace(/_/g, ' ')} sx={{ fontWeight: 600 }} /></TableCell>
                       <TableCell>
-                        {hasWriteUp(r)
-                          ? <Chip size="small" label="Written up" sx={{ bgcolor: '#dcfce7', color: '#166534', fontWeight: 700 }} />
-                          : <Typography component="span" sx={{ fontSize: 12, color: 'text.secondary' }}>—</Typography>}
+                        <Link component={RouterLink} to={`/agencies/${r.agency.id}`} underline="hover" onClick={(e) => e.stopPropagation()}>{r.agency.name}</Link>
+                        {detailsOf(r) && <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 400, overflowWrap: 'anywhere' }}>{detailsOf(r)}</Typography>}
+                      </TableCell>
+                      <TableCell>
+                        {callOrTextOpen(r)
+                          ? <ChooseCallOrText planId={r.id} sellerId={r.employee.id}
+                              onChosen={(v) => setRows((all) => all && all.map((x) => (x.id === r.id ? { ...x, plannedCommunicationType: v } : x)))} />
+                          : visitCategoryLabel(r)}
+                      </TableCell>
+                      <TableCell><StaffName name={r.employee.name} employeeId={r.employee.id} /></TableCell>
+                      <TableCell><Chip size="small" label={statusLabel(r.status)} color={statusColor(r.status, 'plan')} sx={{ fontWeight: 600 }} /></TableCell>
+                      <TableCell>
+                        <Stack gap={0.5} alignItems="flex-start">
+                          <ReportMark reportState={r.reportState} followUpMissing={r.followUpMissing} />
+                          {r.written && <WrittenReport text={r.written} query={search} />}
+                        </Stack>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -192,7 +209,7 @@ function VisitFigure({ label, value, color, hint, onClick, active }: {
   const body = (
     <>
       <Typography sx={{ fontSize: 22, fontWeight: 700, lineHeight: 1.1, color: color ?? 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
-      <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>{label}</Typography>
+      <Typography variant="body2" color="text.secondary">{label}</Typography>
     </>
   );
   const box = {

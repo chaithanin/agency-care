@@ -3,6 +3,7 @@ import {
 } from 'class-validator';
 import { IsRealDate } from '../../common/is-real-date';
 import { TaskPriority, TaskType } from '@prisma/client';
+import { TASK_VISIBILITY, TaskVisibility } from '../task-private.rules';
 
 export class CreateTaskDto {
   @IsString()
@@ -80,9 +81,19 @@ export class CreateTaskDto {
   @IsOptional()
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'The time must be HH:mm' })
   dueTime?: string;
+
+  /** Who sees it: every manager, or only its maker, the manager above them and the people on it. */
+  @IsOptional()
+  @IsIn([...TASK_VISIBILITY])
+  visibility?: TaskVisibility;
 }
 
 export class UpdateTaskDto {
+  /** Changed only by whoever made the task (task-private.rules.ts). */
+  @IsOptional()
+  @IsIn([...TASK_VISIBILITY])
+  visibility?: TaskVisibility;
+
   @IsOptional()
   @IsString()
   @MaxLength(200)

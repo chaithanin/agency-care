@@ -46,6 +46,22 @@ export interface StatusCount {
   count: number;
 }
 
+/** An agency any of the three sources has a sale for: the server's `hasSale` (sale-agency-status.rules.ts). */
+export const hasSale = (r: Pick<SaleStatusRow, 'ctn' | 'deal' | 'mango'>) => r.ctn.booked > 0 || r.deal.won > 0 || r.mango.sales > 0;
+
+/**
+ * The choices of the Sale filter. Each card above the table sets the one that yields its own rows, so the
+ * card, the filter and the list cannot mean different things.
+ */
+export const SALE_FILTERS: Record<string, { label: string; test: (r: SaleStatusRow) => boolean }> = {
+  with: { label: 'With a sale', test: hasSale },
+  without: { label: 'Without a sale', test: (r) => !hasSale(r) },
+  booked: { label: 'Room booked in Booking', test: (r) => r.ctn.booked > 0 },
+  held: { label: 'Room on hold or reserved', test: (r) => r.ctn.rooms > r.ctn.booked },
+  mango: { label: 'Sold in Mango', test: (r) => r.mango.sales > 0 },
+  disagree: { label: 'Sources disagree', test: (r) => r.disagreement.length > 0 },
+};
+
 export interface SellerGroup<T extends SaleStatusRow = SaleStatusRow> {
   saleId: string;
   saleName: string;
@@ -55,6 +71,7 @@ export interface SellerGroup<T extends SaleStatusRow = SaleStatusRow> {
   statuses: StatusCount[];
   ctnRooms: number;
   ctnBooked: number;
+  /** Agencies with a sale in any of the three sources. */
   agenciesWithBooking: number;
   agenciesWithoutBooking: number;
   deals: number;
@@ -89,7 +106,7 @@ export function groupBySeller<T extends SaleStatusRow>(rows: T[]): SellerGroup<T
     const statusCounts = new Map<string, number>();
     for (const r of list) statusCounts.set(r.agencyStatus, (statusCounts.get(r.agencyStatus) ?? 0) + 1);
 
-    const withBooking = list.filter((r) => r.ctn.booked > 0).length;
+    const withBooking = list.filter(hasSale).length;
 
     groups.push({
       saleId,

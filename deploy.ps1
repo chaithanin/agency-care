@@ -118,6 +118,15 @@ $OPTIONAL_SECRETS = [ordered]@{
   # Optional: until it exists /api/integrations/zoho/webhook answers 503 (closed) and leads still
   # arrive by the 30-minute sync.
   "ZOHO_WEBHOOK_SECRET"     = @("agency-zoho-webhook-secret")
+  # Web Push (2026-12-08): what makes a phone ring for a follow-up or a chat while the app is CLOSED.
+  # Never on the service before, so push was off. Optional: without both, they ring only while the app
+  # is open. Make the pair once with `npx web-push generate-vapid-keys`; a new pair later means every
+  # phone has to allow notifications again.
+  "VAPID_PUBLIC_KEY"        = @("agency-vapid-public-key")
+  "VAPID_PRIVATE_KEY"       = @("agency-vapid-private-key")
+  # respond.io's webhook signing keys, separated by commas. Optional: without them the webhook takes
+  # nothing and messages still arrive by the 15-minute read.
+  "RESPONDIO_WEBHOOK_KEYS"  = @("agency-respondio-webhook-keys")
   "VENIO_CLIENT_ID"         = @("venio-client-id")
   "VENIO_CLIENT_SECRET"     = @("venio-client-secret")
   "VENIO_SUBSCRIPTION_KEY"  = @("venio-subscription-key")
@@ -186,12 +195,21 @@ $SECRETS = ($pairs -join ",")
 
 # ===== Environment (this flag REPLACES the whole set - see note 1 at the top) =====
 $ENV_VARS = "GCS_BUCKET=$BUCKET,GCS_PRIVATE_BUCKET=$PRIVATE_BUCKET,ANALYTICS_PROVIDER=gemini,CORS_ORIGIN=*,JWT_ACCESS_TTL=15m,JWT_REFRESH_TTL=7d,CTN_WEBHOOK_URL=https://ctn-booking-mzapico4uq-as.a.run.app/api/v1/webhooks/agency-care,CTN_SSO_ISSUER=https://agency-care.chaithanin.com,CTN_SSO_AUDIENCE=ctn-bookingnow,CTN_APP_URL=https://booking.chaithanin.com,SUREMDM_BASE_URL=https://chaithanin.in.suremdm.io"
-# respond.io is hidden on the owner's instruction (2026-10-26). It belongs in THIS list and not in
-# a one-off `gcloud run services update`, because --set-env-vars replaces the whole set: a var set
-# by hand is silently dropped by the next deploy, which is how GCS_PRIVATE_BUCKET went missing once.
-# To show respond.io again, delete this line and deploy. Nothing is deleted meanwhile - the nightly
-# mirror keeps running, so coming back shows a full history rather than a gap.
-$ENV_VARS += ",RESPONDIO_HIDDEN=true"
+# respond.io is shown again since 2026-12-08, at the user's request ("sync https://app.respond.io/").
+# It was hidden from 2026-10-26 by RESPONDIO_HIDDEN=true in this place. To hide it again, add
+# ",RESPONDIO_HIDDEN=true" to ENV_VARS here and deploy: every page, route and the sync itself stop, and
+# nothing is deleted. It belongs in THIS list and not in a one-off `gcloud run services update`,
+# because --set-env-vars replaces the whole set: a var set by hand is silently dropped by the next
+# deploy, which is how GCS_PRIVATE_BUCKET went missing once.
+#
+# RESPONDIO_CREATE_LEADS=true: every 15 minutes a respond.io contact that no customer matches becomes
+# a new online lead, if it has a phone or an e-mail, is in a customer stage there (New Lead, Following
+# Up, Qualified, Appointment, Booking / Deposit, Sold) and its messages have been read. Mail without a
+# phone number that is still in New Lead, where every sender starts, is not taken. Nobody is
+# notified about conversations that began before the first such run. To turn it off, delete the line
+# and deploy: messages are still read and joined to the customers who exist, and the leads already made
+# stay (customer_leads with data_source = 'respondio'). RESPONDIO_SYNC_DISABLED=true stops all reading.
+$ENV_VARS += ",RESPONDIO_CREATE_LEADS=true"
 
 # How long a deal may sit incomplete before its seller is reminded.
 #
@@ -202,7 +220,7 @@ $ENV_VARS += ",RESPONDIO_HIDDEN=true"
 # 541 -> 562. Nobody was being chased at all. At 3 the existing backlog is due at once, so sellers
 # are reminded with ten days left rather than on the day.
 #
-# It lives HERE for the same reason RESPONDIO_HIDDEN does: --set-env-vars replaces the whole set,
+# It lives HERE for the same reason RESPONDIO_CREATE_LEADS does: --set-env-vars replaces the whole set,
 # so a value set by hand with `gcloud run services update` takes effect at once and is then
 # silently dropped by the next deploy. Change the number here to change it durably.
 $ENV_VARS += ",DEAL_GRACE_DAYS=3"

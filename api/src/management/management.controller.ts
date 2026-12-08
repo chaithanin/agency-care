@@ -2,23 +2,27 @@ import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Query, 
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { ManagementService } from './management.service';
+import { TaskExtrasService } from './task-extras.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 @Controller('management')
 export class ManagementController {
-  constructor(private readonly svc: ManagementService) {}
+  constructor(private readonly svc: ManagementService, private readonly extras: TaskExtrasService) {}
 
   @Get('categories')
   categories() { return this.svc.categories(); }
 
   @Get('dashboard')
   @Roles('admin', 'manager', 'super_admin', 'closer')
-  dashboard() { return this.svc.dashboard(); }
+  async dashboard(@CurrentUser() user: RequestUser) {
+    const d = await this.svc.dashboard(user);
+    return { ...d, urgent: await this.extras.add(d.urgent) };
+  }
 
   @Get('team')
   @Roles('admin', 'manager', 'super_admin', 'closer')
-  team() { return this.svc.team(); }
+  team(@CurrentUser() user: RequestUser) { return this.svc.teamFor(user); }
 
   @Get('tasks')
   list(@CurrentUser() user: RequestUser, @Query('filter') filter?: string, @Query('search') search?: string, @Query('employeeId') employeeId?: string) {
@@ -26,10 +30,14 @@ export class ManagementController {
   }
 
   @Get('my-tasks')
-  myTasks(@CurrentUser() user: RequestUser) { return this.svc.myTasks(user); }
+  async myTasks(@CurrentUser() user: RequestUser) { return this.extras.add(await this.svc.myTasks(user)); }
 
   @Get('tasks/:id')
-  get(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.get(user, id); }
+  async get(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    const t = await this.svc.get(user, id);
+    const [more] = await this.extras.add([t]);
+    return { ...t, firstDue: more.firstDue, lastWritten: more.lastWritten };
+  }
 
   /** The conversation on a task. Same read rule as the task itself. */
   @Get('tasks/:id/comments')

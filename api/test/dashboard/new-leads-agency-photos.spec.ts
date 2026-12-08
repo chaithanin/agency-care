@@ -131,21 +131,53 @@ describe('New Lead Registered list: Photo Evidence', () => {
   });
 });
 
+describe('New Lead Registered list: what is known about each customer (2026-12-08)', () => {
+  const manager = { id: 'u1', role: 'manager' } as never;
+
+  it('every row carries its brief: nationality, contact, next step, pipeline, who assigned it, purpose', async () => {
+    const { db } = spyDb({ 'customerLead.findMany': [lead({ id: 'l1', nationality: 'Russian', agencyId: 'ag1', agencyName: 'World Class' })] });
+    const [row]: any[] = await new DashboardService(db).newLeadsList('2026-12-02', '2026-12-02', undefined, undefined, manager);
+    expect(row.agencyId).toBe('ag1');
+    expect(row.brief).toMatchObject({ nationality: 'Russian', contact: { contacted: false }, next: null, deal: null, assigned: { how: 'nobody' } });
+  });
+
+  it('NEGATIVE - a failed read is null, never "not contacted", and the list itself still opens', async () => {
+    const { db } = spyDb({ 'customerLead.findMany': [lead({ id: 'l1' })] });
+    const broken: any = new Proxy({}, {
+      get: (_t, name: string) => (name === 'task' ? { findMany: () => Promise.reject(new Error('boom')) } : db[name]),
+    });
+    const rows: any[] = await new DashboardService(broken).newLeadsList('2026-12-02', '2026-12-02', undefined, undefined, manager);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].brief).toBeNull();
+  });
+});
+
 describe('the page shows both', () => {
   const strip = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(?<!:)\/\/.*$/gm, '');
-  const PAGE = strip(readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', 'pages', 'DashboardPage.tsx'), 'utf8'));
+  const web = (...p: string[]) => strip(readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', ...p), 'utf8'));
+  // the dialog has a file of its own since 2026-12-08
+  const PAGE = web('components', 'dashboard', 'NewCustomersDialog.tsx');
 
   it('CONTROL - comments were stripped and real code survived', () => {
-    expect(PAGE).toContain('export default function DashboardPage');
-    expect(PAGE).not.toContain('requested 2026-12-03');
+    expect(PAGE).toContain('export default function NewCustomersDialog');
+    expect(PAGE).not.toContain('optional on purpose');
+  });
+
+  it('the Dashboard opens it with its own dates, team and seller', () => {
+    expect(web('pages', 'DashboardPage.tsx')).toMatch(/<NewCustomersDialog [^>]*query=\{/);
   });
 
   it('an Agency column and a Photo column, in the header and in each row', () => {
-    expect(PAGE).toContain('<TableCell>Sales</TableCell><TableCell>Agency</TableCell><TableCell>Phone</TableCell><TableCell>Photo</TableCell>');
-    expect(PAGE).toContain("{r.agency || '—'}");
+    const head = PAGE.slice(PAGE.indexOf('<TableHead>'), PAGE.indexOf('</TableHead>'));
+    const columns = [...head.matchAll(/<TableCell[^>]*>([^<]+)<\/TableCell>/g)].map((m) => m[1]);
+    expect(columns).toEqual(['Customer', 'Type', 'Agency', 'Sales', 'Contacted', 'What was discussed', 'Next plan', 'Pipeline', 'Photo']);
+    expect(PAGE).toContain('<AgencyName r={r} />');
+    expect(PAGE).toContain("if (!r.agency) return <>—</>;");
     expect(PAGE).toMatch(/<LeadThumb recordId=\{r\.photoIds\[0\]\} more=\{r\.photoIds\.length - 1\}/);
-    // the "nothing here" row spans all seven columns, not the old five
-    expect(PAGE).toContain('<TableCell colSpan={7} align="center"');
+    // the "nothing here" rows span every column
+    const spans = [...PAGE.matchAll(/(?:colSpan|cols)=\{(\d+)\}/g)].map((m) => Number(m[1]));
+    expect(spans).toHaveLength(3);
+    expect(new Set(spans)).toEqual(new Set([columns.length]));
   });
 
   it('the thumbnail goes through the access-checked photo component, and only once it is on screen', () => {

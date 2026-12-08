@@ -10,7 +10,19 @@ export interface PushPayload {
   link?: string;
   tag?: string;
   requireInteraction?: boolean;
+  /**
+   * How the phone rings (owner, 2026-12-08); both are sent as urgent, the patterns are in sw.js.
+   *   bell   somebody wrote in a chat: a short ring
+   *   call   a follow-up is due: the long one. The push service drops it after ten minutes - a call that
+   *          could not be delivered is not one to start ringing in the evening.
+   */
+  ring?: 'bell' | 'call';
 }
+
+/** The part of a push a sender may choose; the rest comes from the notification itself. */
+export type PushExtra = Pick<PushPayload, 'tag' | 'ring'>;
+
+const RING_OPTIONS = { bell: { urgency: 'high' }, call: { urgency: 'high', TTL: 600 } } as const;
 
 @Injectable()
 export class PushService implements OnModuleInit {
@@ -20,21 +32,29 @@ export class PushService implements OnModuleInit {
   constructor(private prisma: PrismaService, private config: ConfigService, @Optional() private gate?: NotificationGate) {}
 
   onModuleInit() {
-    const pub = this.config.get<string>('VAPID_PUBLIC_KEY');
-    const priv = this.config.get<string>('VAPID_PRIVATE_KEY');
-    const subject = this.config.get<string>('VAPID_SUBJECT') || 'mailto:admin@chaithanin.com';
-    if (pub && priv) {
-      webpush.setVapidDetails(subject, pub, priv);
-      this.enabled = true;
-      this.logger.log('Web Push enabled (VAPID configured)');
-    } else {
+    // a secret typed into a console often ends in a line break, which web-push refuses
+    const read = (name: string) => this.config.get<string>(name)?.trim() || null;
+    const pub = read('VAPID_PUBLIC_KEY');
+    const priv = read('VAPID_PRIVATE_KEY');
+    const subject = read('VAPID_SUBJECT') || 'mailto:admin@chaithanin.com';
+    if (!pub || !priv) {
       this.logger.warn('Web Push disabled — VAPID keys not set');
+      return;
     }
+    try {
+      webpush.setVapidDetails(subject, pub, priv);
+    } catch (e) {
+      // a wrong key switches push off; thrown here it would keep the whole service from starting
+      this.logger.error(`Web Push disabled — the VAPID keys are not valid: ${(e as Error).message}`);
+      return;
+    }
+    this.publicKey = pub;
+    this.enabled = true;
+    this.logger.log('Web Push enabled (VAPID configured)');
   }
 
-  get publicKey(): string | null {
-    return this.config.get<string>('VAPID_PUBLIC_KEY') ?? null;
-  }
+  /** What a browser subscribes with; null while push is off, so no device asks for something that cannot come. */
+  publicKey: string | null = null;
 
   async subscribe(userId: string, sub: { endpoint: string; keys: { p256dh: string; auth: string } }, userAgent?: string) {
     if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) {
@@ -73,6 +93,7 @@ export class PushService implements OnModuleInit {
           await webpush.sendNotification(
             { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
             body,
+            ...(payload.ring ? [RING_OPTIONS[payload.ring]] : []),
           );
           sent++;
         } catch (e: any) {

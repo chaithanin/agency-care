@@ -16,6 +16,29 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   kept, without its query string. The IP address and browser position are still not read.
 - If Zoho refuses these fields the leads arrive without them, and the sync page says so.
 
+## Unreleased — Reports that open, chat on an activity, follow-ups that ring, respond.io
+
+- **Reports**: numbers on the Dashboard and the Manager Report open the records they count, with search and
+  what the seller wrote. A finished activity without a report has a red **Report missing** mark.
+- **One count of the work** for the Manager Report, KPI, Agency Performance and the new **Seller Report**.
+  Call and Text are two categories, in both directions. Calls come from the phone log, texts from activities.
+- **Rooms**: sold from Mango, held or given up from Booking, with project, room, size, price and seller.
+- **Targets** for a team or one person, with what each target means.
+- **Chat** on every activity, office visit and task; an activity and its task share one chat. People can be
+  tagged and a message can become a task.
+- **Follow-up**: a report on an open activity needs a next step, a date from tomorrow on and a time. It becomes
+  a plan and a task, rings at that time, and is **Pending follow-up** until it is reported. Apps that send a
+  report without one are refused, the separate mobile app included, until it is updated.
+- **Management**: one search box and two dates, calendar and pipeline views, a feed of sales meetings on
+  Company News, and who uploaded each rule.
+- **My task plan**, tasks only you and the manager above you can see, and **Sellers' tasks** by name and period.
+- **Online Leads**: leads and messages are two sections, with search, dates, seller and source.
+- **respond.io** is shown again and read every 15 minutes; nothing is sent to it. A contact in a customer stage
+  whom nobody matches becomes a customer (`RESPONDIO_CREATE_LEADS`). `RESPONDIO_SYNC_DISABLED=true` stops it.
+- **Deploy**: optional secrets for Web Push (`agency-vapid-public-key`, `agency-vapid-private-key`) and for
+  respond.io's webhooks (`agency-respondio-webhook-keys`). Without the first two, nothing rings while the app
+  is closed.
+
 ## Unreleased — Zoho webhook reads what Zoho really sends
 
 - The Zoho webhook (`POST /api/integrations/zoho/webhook`) reads its fields from form-data, form-encoded

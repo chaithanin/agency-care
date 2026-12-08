@@ -74,6 +74,31 @@ export function targetPace(actual: number, target: number | null | undefined, as
   return pct >= Math.floor(monthElapsedShare(asOfDay) * 100) ? 'on_track' : 'behind';
 }
 
+/**
+ * One figure against its target, with what is expected by `asOf` ("see the target meaning here so we
+ * can clear what is our expectation", 2026-12-08): 24 visits a month is 6 by the 8th, so 5 is behind.
+ */
+export function targetFigure(actual: number, target: number | null | undefined, asOf: string) {
+  return {
+    actual, target: target ?? null, pct: achievement(actual, target), pace: targetPace(actual, target, asOf),
+    expected: target ? Math.max(1, Math.round(target * monthElapsedShare(asOf))) : null,
+  };
+}
+
+/** The whole sales team, beside the teams of the staff list, as a key of `team_targets`. */
+export const ALL_TEAMS = 'all';
+
+/**
+ * A team's target: the one set for the team, or the sum of its sellers' own when none is set. A team
+ * target is a wish of its own ("set up team target or individual target"), so setting one changes no
+ * seller's, and the page says which of the two it shows.
+ */
+export function teamTarget(set: number | null | undefined, sellers: readonly (number | null | undefined)[]): { target: number | null; from: 'team' | 'sellers' | null } {
+  if (set !== null && set !== undefined) return { target: set, from: 'team' };
+  const own = sellers.filter((v): v is number => !!v);
+  return own.length ? { target: Math.round(own.reduce((n, v) => n + v, 0) * 100) / 100, from: 'sellers' } : { target: null, from: null };
+}
+
 /** What a stage change means on this report. */
 export type DealMove = 'reservation' | 'holding' | 'closed' | 'cancelled';
 
@@ -143,28 +168,6 @@ export function mangoSellerUsers(
     if (g.userId) out.set(sellerKeyOf({ saleName: g.saleName, saleCode: g.saleCode } as MangoSaleRow), g.userId);
   }
   return out;
-}
-
-/** One sale as the targets read it: whose it is (our user id, or nobody we know), and what it is worth. */
-export interface SaleForTarget { userId: string | null; seller: string; units: number; value: number }
-
-/**
- * The month's sales per seller on the report, and what is left over: rooms sold by somebody who is
- * not in the seller list, or under a name nobody has mapped. The rest is returned, not dropped, so
- * the sellers and the rest always add up to the month's total.
- */
-export function splitSales(sales: readonly SaleForTarget[], employeeOfUser: ReadonlyMap<string, string>) {
-  const by = new Map<string, { value: number; units: number }>();
-  const other = { value: 0, units: 0, names: [] as string[] };
-  for (const s of sales) {
-    const empId = s.userId ? employeeOfUser.get(s.userId) : undefined;
-    const bucket = empId ? (by.get(empId) ?? { value: 0, units: 0 }) : other;
-    bucket.value = Math.round((bucket.value + s.value) * 100) / 100;
-    bucket.units += s.units;
-    if (empId) by.set(empId, bucket);
-    else if (!other.names.includes(s.seller)) other.names.push(s.seller);
-  }
-  return { by, other };
 }
 
 /** A call nobody answered, as the Calls page counts it (web/src/utils/callStats.ts MISSED_STATUSES). */

@@ -41,8 +41,12 @@ const OUTCOMES = [
   { key: 'need_manager', label: '🟣 Need Manager' },
 ];
 export default function VisitWorkflowPanel({
-  planId, isSales, onChanged, refreshKey,
-}: { planId: string; isSales: boolean; onChanged?: (p: WorkflowProgress) => void; refreshKey?: number }) {
+  planId, isSales, onChanged, refreshKey, askNextAction = true,
+}: {
+  planId: string; isSales: boolean; onChanged?: (p: WorkflowProgress) => void; refreshKey?: number;
+  /** False once the report form is on the page: the follow-up is asked there, with the report (2026-12-08). */
+  askNextAction?: boolean;
+}) {
   const [wf, setWf] = useState<WorkflowProgress | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -93,11 +97,11 @@ export default function VisitWorkflowPanel({
     <Paper sx={{ p: 2, mb: 2 }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1} flexWrap="wrap" gap={1}>
         <Typography variant="h6" fontWeight={700}>Workflow</Typography>
-        <Stack direction="row" spacing={1} alignItems="center">
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
           {/* #template-availability — shared selector: stays visible, active-templates-only, locks
               after meaningful progress. Replaces the old unrestricted inline dropdown. */}
           <WorkflowTemplateSelector wf={wf} isSales={isSales} onChanged={apply} />
-          <Chip size="small" color={wf.percent === 100 ? 'success' : 'primary'}
+          <Chip color={wf.percent === 100 ? 'success' : 'primary'}
             label={wf.percent === 100 ? 'Completed' : `${wf.percent}% · ${wf.currentLabel}`} />
         </Stack>
       </Stack>
@@ -115,7 +119,7 @@ export default function VisitWorkflowPanel({
               {s.done
                 ? <CheckCircleIcon fontSize="small" color="success" />
                 : <RadioButtonUncheckedIcon fontSize="small" color={s.key === wf.currentStep ? 'primary' : 'disabled'} />}
-              <Typography variant="caption" sx={{ fontSize: 10, mt: 0.3, textAlign: 'center' }}
+              <Typography variant="body2" sx={{ mt: 0.3, px: 0.5, textAlign: 'center' }}
                 color={s.done ? 'success.main' : s.key === wf.currentStep ? 'primary.main' : 'text.disabled'}
                 fontWeight={s.key === wf.currentStep ? 700 : 400}>
                 {s.label}{s.manual ? ' *' : ''}
@@ -162,9 +166,9 @@ export default function VisitWorkflowPanel({
       {/* Next Action — extracted to <NextActionSection>. #visit-agency-redesign (Option A): for
           Visit Agency (routine_visit) it is rendered at the END of the stage content (see
           RoutineVisitFlow in VisitDetailPage), NOT here in the header panel above the content. The
-          report-only types do the same, after their report. Every other template that uses this
-          shared panel keeps Next Action here, unchanged. */}
-      {wf.template !== 'routine_visit' && !isReportOnly(wf.template) && (
+          report-only types ask for it in their report form. Every other template that uses this
+          shared panel has Next Action here until its report form is on the page. */}
+      {askNextAction && wf.template !== 'routine_visit' && !isReportOnly(wf.template) && (
         <NextActionSection wf={wf} isSales={isSales} onChanged={apply} />
       )}
 

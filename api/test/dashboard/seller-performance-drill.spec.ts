@@ -59,17 +59,18 @@ const plan = (over: Record<string, unknown>) => ({
   ...over,
 });
 
-// Harry's day, as in the screenshot: Call 1/4, We Visit Them 0/1 - plus every other kind.
+// Harry's day: Call 2/4, We Visit Them 0/1 - plus every other kind. The screenshot read Call 1/4: the
+// second call was made and its report not written, which is a mark on the row now, not "not done".
 const PLANS = [
   plan({ workflowTemplate: 'call_appointment', communicationType: 'call', status: 'done', report: REPORT }),
-  plan({ workflowTemplate: 'call_appointment', communicationType: 'call' }),
+  plan({ workflowTemplate: 'call_appointment', communicationType: 'call' }), // recorded, report still to write: made (2026-12-08)
   plan({ workflowTemplate: 'call_appointment', plannedCommunicationType: 'call' }),
   plan({ workflowTemplate: 'call_followup' }),
   plan({ workflowTemplate: 'routine_visit' }),
   plan({ workflowTemplate: 'call_appointment', communicationType: 'text', status: 'done', report: REPORT }),
   plan({ workflowTemplate: 'call_appointment' }), // unmarked
   plan({ actionType: 'visit_us' }),
-  plan({ workflowTemplate: 'bring_customer', status: 'done', report: null }), // done without a report: not done
+  plan({ workflowTemplate: 'bring_customer', status: 'done', report: null }), // made, report missing
   plan({ actionType: 'event' }),
   // NEGATIVE - counted nowhere, listed nowhere
   plan({ workflowTemplate: 'call_appointment', communicationType: 'call', status: 'cancelled', report: REPORT }),
@@ -96,7 +97,8 @@ describe('a cell opens exactly what it counts', () => {
     const ov: any = await svc.overview('2026-12-03', '2026-12-03');
     const split = ov.sellers.find((s: any) => s.id === 'e1').split;
     // CONTROL - the fixture really exercises the columns of the screenshot
-    expect(split.call).toEqual({ done: 1, planned: 4 });
+    expect(split.call).toEqual({ done: 2, planned: 4 });
+    expect(split.bringCustomer).toEqual({ done: 1, planned: 1 });
     expect(split.weVisit).toEqual({ done: 0, planned: 1 });
     for (const bucket of SELLER_ACTIVITY_BUCKETS) {
       const rows = await svc.sellerPlans('e1', bucket, '2026-12-03', '2026-12-03');
@@ -210,12 +212,13 @@ describe('the routes and the page', () => {
     expect(PAGE).toContain('new URLSearchParams({ employeeId: s.id, bucket, from, to })');
     expect(PAGE).toContain('/dashboard/seller-plans?');
     expect(PAGE).toContain('/dashboard/seller-agencies?');
-    expect(PAGE).toContain('onClick={() => openReport(r.id)}');
+    const drill = PAGE.slice(PAGE.indexOf('<ListDialog open={!!sellerDrill}'), PAGE.indexOf('<ListDialog open={!!report}'));
+    expect(drill).toContain('onOpen={(r) => openReport(r.id)}');
   });
 
   it('the report modal is rendered after the drill, so it opens on top of it', () => {
-    const drill = PAGE.indexOf('<Dialog open={!!sellerDrill}');
-    const report = PAGE.indexOf('<Dialog open={!!report}');
+    const drill = PAGE.indexOf('<ListDialog open={!!sellerDrill}');
+    const report = PAGE.indexOf('<ListDialog open={!!report}');
     expect(drill).toBeGreaterThan(-1);
     expect(report).toBeGreaterThan(drill);
   });

@@ -12,6 +12,8 @@ import { RequestUser } from '../common/current-user.decorator';
 import { userGrants } from '../auth/guards';
 import { CatchCron } from '../common/catch-cron';
 import { bangkokToday } from '../common/day-range';
+import { searchWords } from '../common/written-report';
+import { readUploaders, regulationWordWhere } from './regulation-uploader';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -188,13 +190,8 @@ export class RegulationService {
     const ctx = await this.userCtx(user);
     const where: any = { isActive: true };
     if (q.category) where.category = { in: q.category.split(',') };
-    if (q.search) {
-      where.OR = [
-        { title: { contains: q.search, mode: 'insensitive' } },
-        { docNumber: { contains: q.search, mode: 'insensitive' } },
-        { description: { contains: q.search, mode: 'insensitive' } },
-      ];
-    }
+    const words = searchWords(q.search);
+    if (words.length) where.AND = await Promise.all(words.map((w) => regulationWordWhere(this.prisma, w)));
     const regs = await this.prisma.regulation.findMany({
       where, orderBy: { updatedAt: 'desc' }, take: 200,
       include: { versions: { orderBy: { version: 'desc' } } },
@@ -207,6 +204,9 @@ export class RegulationService {
       ? await this.prisma.regulationAck.findMany({ where: { versionId: { in: currentIds }, userId: user.id } })
       : [];
     const ackMap = new Map(myAcks.map((a) => [a.versionId, a]));
+    // of the version people read; of the newest draft while nothing is published
+    const shownVersion = (r: (typeof visible)[number]) => r.versions.find((v) => v.status === 'published') ?? r.versions[0] ?? null;
+    const uploader = await readUploaders(this.prisma, visible.map((r) => ({ version: shownVersion(r), regulation: r })));
 
     return visible.map((r) => {
       const current = r.versions.find((v) => v.status === 'published') ?? null;
@@ -221,6 +221,7 @@ export class RegulationService {
         hasDraft: r.versions.some((v) => v.status === 'draft'),
         isAcknowledged: !!ack?.ackedAt,
         acknowledgedAt: ack?.ackedAt ?? null,
+        ...uploader(shownVersion(r), r),
       };
     }).filter((r) => (q.status === 'pending' ? r.currentVersion && !r.isAcknowledged : q.status === 'acknowledged' ? r.isAcknowledged : true));
   }
@@ -246,10 +247,11 @@ export class RegulationService {
       where: { versionId: { in: reg.versions.map((v) => v.id) }, userId: user.id },
     });
     const ackByVersion = new Map(myAcks.map((a) => [a.versionId, a]));
+    const uploader = await readUploaders(this.prisma, reg.versions.map((v) => ({ version: v, regulation: reg })));
     return {
       ...reg,
-      current,
-      versions: reg.versions.map((v) => ({ ...v, myAckedAt: ackByVersion.get(v.id)?.ackedAt ?? null })),
+      current: current && { ...current, ...uploader(current, reg) },
+      versions: reg.versions.map((v) => ({ ...v, myAckedAt: ackByVersion.get(v.id)?.ackedAt ?? null, ...uploader(v, reg) })),
       isAcknowledged: current ? !!ackByVersion.get(current.id)?.ackedAt : false,
     };
   }
@@ -345,6 +347,8 @@ export class RegulationService {
       id: string; title: string; docNumber: string | null; category: string;
       currentVersion: number; currentVersionId: string; publishedAt: Date | null; effectiveDate: Date;
       audience: number; acknowledged: number; pending: number; rate: number;
+      /** Who made this version; dashboardDetail turns it into a name. */
+      author: { version: { authorId?: string | null; createdAt?: Date | null }; regulation: { authorId?: string | null; createdAt?: Date | null } };
     }> = [];
     const acknowledged: Array<{ userId: string; regulationId: string; versionId: string; version: number; ackedAt: Date }> = [];
     const pending: Array<{ userId: string; regulationId: string; versionId: string; version: number; publishedAt: Date | null; daysPending: number | null }> = [];
@@ -363,6 +367,7 @@ export class RegulationService {
         currentVersion: v.version, currentVersionId: v.id, publishedAt: v.publishedAt ?? null, effectiveDate: v.effectiveDate,
         audience: audience.length, acknowledged: docAcked, pending: audience.length - docAcked,
         rate: audience.length ? Math.round((docAcked / audience.length) * 100) : 0,
+        author: { version: { authorId: v.authorId, createdAt: v.createdAt }, regulation: { authorId: r.authorId, createdAt: r.createdAt } },
       });
     }
 
@@ -406,6 +411,7 @@ export class RegulationService {
     const users = userIds.length
       ? await this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } })
       : [];
+    const uploader = await readUploaders(this.prisma, b.documents.map((d) => d.author));
     const nameOf = new Map(users.map((u) => [u.id, u.name]));
     const docOf = new Map(b.documents.map((d) => [d.id, d]));
     const label = (p: { userId: string; regulationId: string }) => ({
@@ -415,7 +421,7 @@ export class RegulationService {
     });
     return {
       ...b.totals,
-      documents: b.documents,
+      documents: b.documents.map(({ author, ...d }) => ({ ...d, ...uploader(author.version, author.regulation) })),
       acknowledged: b.acknowledged
         .map((p) => ({ ...p, ...label(p) }))
         .sort((x, y) => y.ackedAt.getTime() - x.ackedAt.getTime()),

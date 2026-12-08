@@ -2,25 +2,30 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { progressOf } from '../common/activity-progress';
+import { type LeadBrief, leadReader, readLeadBriefs } from '../common/lead-brief';
 import { ReadTally } from '../common/partial-read';
+import { planTypeLabel } from '../common/report-types';
+import { PLAN_WRITTEN_SELECT, planWritten, readPlanConversations } from '../common/written-report';
 import { bangkokToday, businessInstants, dayRangeFilter, isDayString } from '../common/day-range';
 import { SELLING_POSITIONS } from '../common/positions';
 import { sumMoney } from '../common/money';
 import { Crm360Service } from '../crm360/crm360.service';
 import { ManagementService, MGMT_TASKS, peopleOn } from '../management/management.service';
 import { CLOSED_TASK_STATUSES, isTaskOverdue, overdueTaskWhere } from '../task/task-overdue.rules';
+import { seenBy } from '../task/task-private.rules';
 import {
   SELLER_ACTIVITY_BUCKETS, SellerActivityBucket, SellerActivitySplit, addToSplit, emptySplit, isDonePlan, isPlannedPlan,
   sellerActivityBucket,
 } from '../dashboard/seller-activity-split';
 import { isRental, rentalValueOf, salesValueOf } from '../deals/deal-kind';
-import { SellerLinkService } from '../deals/seller-link.service';
-import { mangoConnected } from '../integrations/mango-re/mango-re.client';
-import { MangoSaleRow, cancelledIn, sellerKeyOf, soldIn } from '../integrations/mango-re/mango-sales.rules';
-import { isPhysicalVisitDone } from '../common/reporting-metrics';
+import { reportsFor } from '../visit/visit-attendees.rules';
+import type { RoomRow } from '../work-ledger/room-sales.rules';
+import { byPerson, sumOf } from '../work-ledger/work-ledger.rules';
+import { WorkLedgerService, type ItemQuery } from '../work-ledger/work-ledger.service';
 import {
-  DealMove, MISSED_CALL_STATUSES, SaleForTarget, achievement, dealMoveOf, eachDay, latestMovePerDeal, mangoSellerUsers, monthEndOf, monthOf,
-  monthStartOf, moveStands, splitSales, targetAsOf, targetPace,
+  ALL_TEAMS, DealMove, MISSED_CALL_STATUSES, cleanTarget, dealMoveOf, eachDay, latestMovePerDeal, monthEndOf, monthOf,
+  monthStartOf, moveStands, targetAsOf, targetFigure, teamTarget,
 } from './manager-report.rules';
 
 /** The two Freya reports the Marketing Report links to (web/src/pages/MarketingReportPage.tsx). */
@@ -34,33 +39,56 @@ const PLAN_SELECT = {
   workflowTemplate: true, actionType: true, communicationType: true, plannedCommunicationType: true,
   employee: { select: { name: true } },
   agency: { select: { id: true, code: true, name: true } },
-  report: { select: { id: true, summary: true, recipientName: true } },
+  attendees: { select: { employeeId: true } },
+  ...PLAN_WRITTEN_SELECT,
+  report: { select: { ...PLAN_WRITTEN_SELECT.report.select, recipientName: true } },
   checkin: { select: { checkinAt: true, photos: { select: { url: true }, take: 8 }, _count: { select: { photos: true } } } },
 } as const;
 
-/** Rows a list on the page carries. The figure above a list is counted by the database, never from it. */
-const LIST_ROWS = 300;
+type PlanPayload = Prisma.VisitPlanGetPayload<{ select: typeof PLAN_SELECT }>;
+/** A plan as every list of the report shows it, with what the seller wrote. */
+const planRowOf = (p: PlanPayload, talks: Map<string, string>, names: Map<string, string>, today: string) => ({
+  id: p.id,
+  date: p.planDate.toISOString().slice(0, 10),
+  time: p.planTime ?? null,
+  employeeId: p.employeeId,
+  /** Everybody whose visit it is: the seller, and the colleagues who went along. */
+  people: reportsFor(p.employeeId, p.attendees ?? []),
+  seller: [p.employee?.name ?? names.get(p.employeeId) ?? '—', ...reportsFor(p.employeeId, p.attendees ?? []).filter((id) => id !== p.employeeId).map((id) => names.get(id))].filter(Boolean).join(', '),
+  agencyId: p.agency?.id ?? null,
+  agency: `${p.agency?.code ?? ''} ${p.agency?.name ?? ''}`.trim() || '—',
+  type: planTypeLabel(p),
+  status: p.status,
+  outcome: p.outcome ?? null,
+  done: isDonePlan(p),
+  reportComplete: !!p.report,
+  ...progressOf(p, today),
+  summary: p.report?.summary ?? null,
+  written: planWritten(p, talks.get(p.id)),
+  recipient: p.report?.recipientName ?? null,
+});
+
 /** A guard on the reads that are summed in memory, not a working limit: a busy year is far below it. */
 const READ_GUARD = 50_000;
 
 /** What each figure counts, in words the page shows under the figure. */
 const COUNTING = {
   visitors: 'Office visits recorded in the period, as CRM 360 counts them (new-agency visits are listed apart).',
-  agencyVisits: 'We Visit Them plans done with a report, as the Dashboard Seller Performance counts them.',
-  calls: 'Call plans done with a report (Seller Performance), and the phone call log.',
+  agencyVisits: "Visits to an agency's office from the team's plans and reports. Made = checked in, reported or finished; a visit made without a report is counted and marked in red.",
+  calls: "Calls and messages from the team's plans and reports, and below them the phone call log. Made = recorded, reported or finished; a report that is missing is marked in red.",
   onlineLeads: 'Customers registered in the period with lead type Online, as the Dashboard counts new leads.',
   marketing: 'Meta ad spend and impressions by day, from the same synced figures as the Marketing Report.',
-  sales: 'Rooms booked in Mango in the period (by book date), cancellations not counted, at the net price - the same figure as Deals Closed on CRM 360. Cancelled = rooms Mango cancelled in the period.',
+  sales: 'Sold = rooms booked in Mango in the period (by book date), cancellations not counted, at the net price - the same figure as Deals Closed on CRM 360. Cancelled = sales Mango cancelled in the period. On hold, reserved and reservations cancelled come from the Booking system; the room size too.',
   salesFallback: 'Mango is not connected, so these are the deals moved to a won or a lost stage in Agency Care in the period and still there.',
   deals: 'Deals that moved on the deal board in the period, from their stage history; each deal once per move. Closed and Cancelled only while the deal is still there. A sale itself is counted above, from Mango.',
   tasks: 'Management tasks (the Management board), open and overdue by the shared overdue rule.',
   photos: 'Check-in photos on visit plans, and photo reports added to customers (their Photo report tab), in the period.',
-  targets: 'Monthly targets per seller - the same targets the KPI page shows. Visits = visits done this month that are not calls or texts, as the KPI page counts them; calls = Call plans done; sales = rooms booked in Mango this month at the net price, as Deals Closed on CRM 360.',
+  targets: "What each target means: visits = visits made to an agency's office this month; calls = calls made to agencies this month, from the sellers' reports and the phone log; sales = rooms booked in Mango this month at the net price, as Deals Closed on CRM 360. The KPI page counts the same. A team's target is the one set for the team, or the sum of its sellers' when none is set.",
 } as const;
 
 const CALL_SELECT = {
   id: true, createdAt: true, startedAt: true, employeeId: true, contactName: true, toNumber: true, fromNumber: true,
-  direction: true, status: true, durationSec: true, leadId: true, agencyId: true, campaignId: true,
+  direction: true, status: true, durationSec: true, leadId: true, agencyId: true, campaignId: true, summary: true, followUp: true,
 } as const;
 type CallLogRow = Prisma.CallHistoryGetPayload<{ select: typeof CALL_SELECT }>;
 
@@ -74,6 +102,22 @@ const CALL_KIND_WHERE: Record<CallLogKind, Prisma.CallHistoryWhereInput> = {
 };
 /** Rows one page of the phone log carries. */
 const CALL_LOG_PAGE = 100;
+/** Online leads one page carries. The figure above the list is counted by the database, never from it. */
+const LEAD_PAGE = 100;
+
+/** An online lead as the report counts and lists it; the total, a channel and a seller use the one rule. */
+const onlineLeadWhere = (instants: { gte: Date; lt: Date }, employeeId?: string) => ({
+  createdAt: instants, dataScope: { not: 'legacy' }, leadType: 'online', ...(employeeId ? { ownerIds: { has: employeeId } } : {}),
+});
+/** A channel as the report names it; a lead saved without one is "unspecified". */
+const channelName = (v: string | null | undefined) => (v ?? '').trim() || 'unspecified';
+const LEAD_SELECT = { id: true, name: true, phone: true, mobile: true, onlineChannel: true, createdAt: true, ownerIds: true } as const;
+type OnlineLead = Prisma.CustomerLeadGetPayload<{ select: typeof LEAD_SELECT }>;
+/** `briefs` is null when the details could not be read: the page says so instead of "Not contacted". */
+const leadRow = (l: OnlineLead, empName: Map<string, string>, briefs: Map<string, LeadBrief> | null) => ({
+  id: l.id, name: l.name, phone: l.phone || l.mobile || null, brief: briefs?.get(l.id) ?? null, channel: l.onlineChannel ?? null, at: l.createdAt.toISOString(),
+  owners: l.ownerIds.map((id) => empName.get(id)).filter(Boolean) as string[],
+});
 
 export type ManagerReportQuery = { from?: string; to?: string; employeeId?: string };
 
@@ -85,20 +129,20 @@ export class ManagerReportService {
     private prisma: PrismaService,
     private crm360: Crm360Service,
     private management: ManagementService,
-    private sellerLinks: SellerLinkService,
+    private ledger: WorkLedgerService,
   ) {}
 
   /** The selling staff a report is about: everyone selling, or the one person asked for. */
   private async people(employeeId?: string) {
     const sellers = await this.prisma.employee.findMany({
       where: { isActive: true, userId: { not: null }, position: { in: [...SELLING_POSITIONS] as never } },
-      select: { id: true, name: true, code: true, position: true, userId: true, photoUrl: true, user: { select: { photoUrl: true } } },
+      select: { id: true, name: true, code: true, position: true, userId: true, teamId: true, photoUrl: true, team: { select: { name: true } }, user: { select: { photoUrl: true } } },
       orderBy: { name: 'asc' },
     });
     if (!employeeId) return { list: sellers, one: null as (typeof sellers)[number] | null };
     const one = sellers.find((e) => e.id === employeeId) ?? await this.prisma.employee.findFirst({
       where: { id: employeeId },
-      select: { id: true, name: true, code: true, position: true, userId: true, photoUrl: true, user: { select: { photoUrl: true } } },
+      select: { id: true, name: true, code: true, position: true, userId: true, teamId: true, photoUrl: true, team: { select: { name: true } }, user: { select: { photoUrl: true } } },
     });
     if (!one) throw new BadRequestException('That person is not in the staff list.');
     return { list: [one], one };
@@ -134,6 +178,52 @@ export class ManagerReportService {
     return { kind, total, skip, rows: await this.describeCalls(rows, new ReadTally(this.logger, 'Manager Report call log')) };
   }
 
+  /**
+   * The records behind a number of the sellers' table or a target: the items the work ledger counted,
+   * newest first, with search. Everyone's, because whoever may open this report sees every seller in it.
+   */
+  work(q: ItemQuery) {
+    return this.ledger.list(q, null);
+  }
+
+  /**
+   * The online leads behind one channel, or of one seller, newest first, a page at a time
+   * (2026-12-08: "if we click the number it need to open up"). Counted with the report's own rule; the
+   * report carries only the newest leads of all channels together.
+   */
+  async onlineLeads(user: RequestUser, q: ManagerReportQuery & { channel?: string; skip?: string }) {
+    const skip = Math.max(0, Math.floor(Number(q.skip ?? 0)) || 0);
+    const channel = q.channel?.trim();
+    const base = onlineLeadWhere(this.rangeOf(q).instants, q.employeeId);
+    let where: Prisma.CustomerLeadWhereInput = base;
+    if (channel) {
+      // the report names a channel after trimming it, so ask which stored values carry that name
+      const groups = await this.prisma.customerLead.groupBy({ by: ['onlineChannel'], where: base, _count: { _all: true } });
+      const stored = groups.map((g) => g.onlineChannel).filter((v) => channelName(v) === channel);
+      where = { ...base, OR: [{ onlineChannel: { in: stored.filter((v): v is string => v !== null) } }, ...(stored.includes(null) ? [{ onlineChannel: null }] : [])] };
+    }
+    const [total, leads] = await Promise.all([
+      this.prisma.customerLead.count({ where }),
+      this.prisma.customerLead.findMany({ where, select: LEAD_SELECT, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip, take: LEAD_PAGE }),
+    ]);
+    const ownerIds = [...new Set(leads.flatMap((l) => l.ownerIds))];
+    const owners = ownerIds.length ? await this.prisma.employee.findMany({ where: { id: { in: ownerIds } }, select: { id: true, name: true } }) : [];
+    const name = new Map(owners.map((e) => [e.id, e.name]));
+    const reads = new ReadTally(this.logger, 'Manager Report');
+    const briefs = await this.leadBriefs(user, leads, reads);
+    return { total, skip, rows: leads.map((l) => leadRow(l, name, briefs)) };
+  }
+
+  /** Contacted or not, what was discussed, the next plan, the deal: what this person may read of each lead. */
+  private leadBriefs(user: RequestUser, leads: OnlineLead[], reads: ReadTally): Promise<Map<string, LeadBrief> | null> {
+    if (!leads.length) return Promise.resolve(new Map());
+    const read = async () => {
+      const [seenTasks, reader] = await Promise.all([seenBy(this.prisma, user.id), leadReader(this.prisma, user)]);
+      return readLeadBriefs(this.prisma, leads.map((l) => l.id), { seenTasks, reader });
+    };
+    return reads.of<Map<string, LeadBrief> | null>('the details of the online leads', read(), null);
+  }
+
   /** The calls as the page shows them: who called, whom, and how it ended. */
   private async describeCalls(rows: CallLogRow[], reads: ReadTally) {
     const idsOf = (pick: (c: CallLogRow) => string | null) => [...new Set(rows.map(pick).filter(Boolean))] as string[];
@@ -158,6 +248,7 @@ export class ManagerReportService {
       leadId: c.leadId ?? null,
       agencyId: c.agencyId ?? null,
       campaign: !!c.campaignId,
+      written: [c.summary?.trim(), c.followUp?.trim() && `Follow-up: ${c.followUp.trim()}`].filter(Boolean).join('\n') || null,
     }));
   }
 
@@ -169,35 +260,36 @@ export class ManagerReportService {
     // the KPI page reads, so the two show the same visits against the same target. The pace is
     // judged on `targetAsOf`: the report's last day, or today when the range runs past today.
     const asOf = targetAsOf(to, today);
-    const monthKeys = dayRangeFilter(monthStartOf(to), monthEndOf(to), 'The month') as { gte: Date; lt: Date };
-    const monthInstants = businessInstants(monthKeys) as { gte: Date; lt: Date };
+    const month = { from: monthStartOf(to), to: monthEndOf(to) };
 
     const { list: sellers, one } = await this.people(q.employeeId);
     const personIds = sellers.map((e) => e.id);
     const personUserIds = sellers.map((e) => e.userId).filter(Boolean) as string[];
     const scopeEmp = one ? { in: [one.id] } : undefined;
+    const planScope = one ? { OR: [{ employeeId: one.id }, { attendees: { some: { employeeId: one.id } } }] } : {};
     const photoOf = (e: (typeof sellers)[number]) => e.photoUrl || e.user?.photoUrl || null;
 
     const stagesP = this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } }).catch(reads.emptyOn('the deal stages'));
     // Each list below is capped, so each figure is a count of its own (2026-12-07: November showed
     // 1,000 calls of 3,005 because the total was the length of the list).
     const callWhere = { startedAt: instants, ...(scopeEmp ? { employeeId: scopeEmp } : {}) };
-    const leadWhere = { createdAt: instants, dataScope: { not: 'legacy' }, leadType: 'online', ...(one ? { ownerIds: { has: one.id } } : {}) };
+    const leadWhere = onlineLeadWhere(instants, one?.id);
     const photoWhere = { kind: 'photo', createdAt: instants, ...(one ? { createdById: one.userId ?? '__none__' } : {}) };
-    const mangoOn = mangoConnected();
-    const [callGroups, leadGroups, leadOwners, photoGroups, mangoRows, sellerNames] = await Promise.all([
+    // the task figures open lists that leave out what is kept private from this person, so they do too
+    const seenTasks = await seenBy(this.prisma, user.id);
+    const wholeMonth = from === month.from && to === month.to;
+    const [callGroups, leadGroups, leadOwners, photoGroups, work] = await Promise.all([
       this.prisma.callHistory.groupBy({ by: ['employeeId', 'direction', 'status'], where: callWhere, _count: { _all: true } }).catch(reads.emptyOn('the call log')),
       this.prisma.customerLead.groupBy({ by: ['onlineChannel'], where: leadWhere, _count: { _all: true } }).catch(reads.emptyOn('online leads')),
       this.prisma.customerLead.findMany({ where: leadWhere, select: { ownerIds: true }, take: READ_GUARD }).catch(reads.emptyOn('online leads')),
       this.prisma.customerRecord.groupBy({ by: ['customerLeadId'], where: photoWhere, _count: { _all: true } }).catch(reads.emptyOn('photo reports')),
-      (mangoOn ? this.prisma.mangoSale.findMany({ take: READ_GUARD }) : Promise.resolve([])).catch(reads.emptyOn('the Mango sales')),
-      mangoOn ? reads.of('the Mango seller names', this.sellerLinks.resolver(), null) : null,
+      this.ledger.load({ from, to }),
     ]);
-    const mango = mangoRows as unknown as MangoSaleRow[];
+    const { mangoOn } = work.rooms;
 
-    const [crm, plans, callLog, leads, adRows, campaignRows, lastSync, moves, meetings, stages, targetRows, monthPlans, monthMoves, mgmtCounts, team, sellerTasks, photoRecords] = await Promise.all([
+    const [crm, plans, callLog, leads, adRows, campaignRows, lastSync, moves, meetings, stages, targetRows, teams, teamTargets, monthWork, mgmtCounts, team, sellerTasks, photoRecords] = await Promise.all([
       reads.of('visitors', this.crm360.daily(user, { dateFrom: from, dateTo: to, ownerId: one?.userId ?? undefined }), null),
-      this.prisma.visitPlan.findMany({ where: { planDate: keys, ...(scopeEmp ? { employeeId: scopeEmp } : {}) }, select: PLAN_SELECT, orderBy: [{ planDate: 'asc' }, { planTime: 'asc' }], take: READ_GUARD })
+      this.prisma.visitPlan.findMany({ where: { planDate: keys, ...planScope }, select: PLAN_SELECT, orderBy: [{ planDate: 'asc' }, { planTime: 'asc' }], take: READ_GUARD })
         .catch(reads.emptyOn('agency visits and calls')),
       // by startedAt on Bangkok days, as the Calls page counts them (calling.service.ts callWhere)
       this.prisma.callHistory.findMany({
@@ -207,8 +299,8 @@ export class ManagerReportService {
       }).catch(reads.emptyOn('the call log')),
       this.prisma.customerLead.findMany({
         where: leadWhere,
-        select: { id: true, name: true, onlineChannel: true, createdAt: true, ownerIds: true },
-        orderBy: { createdAt: 'desc' }, take: LIST_ROWS,
+        select: LEAD_SELECT,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: LEAD_PAGE, // the rest: onlineLeads()
       }).catch(reads.emptyOn('online leads')),
       this.prisma.metaAdInsight.findMany({
         where: { level: 'ad', date: { gte: from, lte: to } },
@@ -234,17 +326,13 @@ export class ManagerReportService {
       stagesP,
       this.prisma.kpiTarget.findMany({ where: { period, employeeId: { in: personIds } }, select: { employeeId: true, salesTarget: true, visitTarget: true, callTarget: true } })
         .catch(reads.emptyOn('targets')),
-      this.prisma.visitPlan.findMany({
-        where: { planDate: monthKeys, employeeId: { in: personIds } },
-        select: { employeeId: true, status: true, workflowTemplate: true, actionType: true, communicationType: true, plannedCommunicationType: true, report: { select: { id: true } } },
-        take: READ_GUARD,
-      }).catch(reads.emptyOn("the month's visits and calls")),
-      this.prisma.leadStatusHistory.findMany({ where: { changedAt: monthInstants }, select: { bookingId: true, newStage: true, newSubStatus: true, changedAt: true }, take: READ_GUARD })
-        .catch(reads.emptyOn("the month's closed deals")),
-      this.mgmtCounts(one?.id, today).catch(reads.nullOn('management tasks')),
-      one ? Promise.resolve([]) : this.management.team().catch(reads.emptyOn('the management team')),
+      this.prisma.team.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }).catch(reads.emptyOn('the teams')),
+      this.prisma.teamTarget.findMany({ where: { period } }).catch(reads.emptyOn('the team targets')),
+      wholeMonth ? work : this.ledger.load(month),
+      this.mgmtCounts(one?.id, today, seenTasks).catch(reads.nullOn('management tasks')),
+      one ? Promise.resolve([]) : this.management.team(seenTasks).catch(reads.emptyOn('the management team')),
       this.prisma.task.findMany({
-        where: { AND: [MGMT_TASKS], status: { notIn: [...CLOSED_TASK_STATUSES] as never }, OR: [{ assignedToId: { in: personIds } }, { assigneeIds: { hasSome: personIds } }] },
+        where: { AND: [MGMT_TASKS, seenTasks], status: { notIn: [...CLOSED_TASK_STATUSES] as never }, OR: [{ assignedToId: { in: personIds } }, { assigneeIds: { hasSome: personIds } }] },
         select: { assignedToId: true, assigneeIds: true, status: true, dueDate: true, carryCount: true },
         take: READ_GUARD,
       }).catch(reads.emptyOn("the sellers' tasks")),
@@ -257,46 +345,37 @@ export class ManagerReportService {
     ]);
 
     // ── names for the ids the rows carry ───────────────────────────────────────────────────────
-    const empIds = [...new Set(plans.map((p) => p.employeeId))] as string[];
-    const emps = empIds.length
-      ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('staff names'))
-      : [];
-    const empName = new Map<string, string>([...emps.map((e) => [e.id, e.name] as [string, string]), ...sellers.map((e) => [e.id, e.name] as [string, string])]);
+    const empName = new Map<string, string>([...work.people, ...sellers].map((e) => [e.id, e.name]));
 
     // ── agency visits, calls and texts: the Seller Performance split, row by row ──────────────
     type PlanRow = (typeof plans)[number];
-    const planRow = (p: PlanRow) => ({
-      id: p.id,
-      date: p.planDate.toISOString().slice(0, 10),
-      time: p.planTime ?? null,
-      employeeId: p.employeeId,
-      seller: p.employee?.name ?? empName.get(p.employeeId) ?? '—',
-      agencyId: p.agency?.id ?? null,
-      agency: `${p.agency?.code ?? ''} ${p.agency?.name ?? ''}`.trim() || '—',
-      status: p.status,
-      done: isDonePlan(p),
-      summary: p.report?.summary ?? null,
-      recipient: p.report?.recipientName ?? null,
-    });
+    const talks = await readPlanConversations(this.prisma, plans.map((p) => p.id), reads.emptyOn('the conversation logs'));
+    const planRow = (p: PlanRow) => planRowOf(p, talks, empName, today);
+    const missing = (rows: PlanRow[]) => rows.filter((p) => !p.report).length;
     const doneIn = (bucket: SellerActivityBucket) => plans.filter((p) => isPlannedPlan(p) && isDonePlan(p) && sellerActivityBucket(p) === bucket);
     const plannedIn = (bucket: SellerActivityBucket) => plans.filter((p) => isPlannedPlan(p) && sellerActivityBucket(p) === bucket);
     // "planned" counts the done ones as well, so its list is the done rows plus these
     const notDoneIn = (bucket: SellerActivityBucket) => plannedIn(bucket).filter((p) => !isDonePlan(p)).map(planRow).reverse();
     const weVisitDone = doneIn('weVisit');
-    const bySellerVisits = new Map<string, { employeeId: string; seller: string; count: number; agencies: Set<string> }>();
-    for (const p of weVisitDone) {
-      const r = bySellerVisits.get(p.employeeId) ?? { employeeId: p.employeeId, seller: p.employee?.name ?? empName.get(p.employeeId) ?? '—', count: 0, agencies: new Set<string>() };
+    const bySellerVisits = new Map<string, { employeeId: string; seller: string; count: number; missing: number; agencies: Set<string> }>();
+    for (const p of weVisitDone) for (const id of reportsFor(p.employeeId, p.attendees ?? [])) {
+      const r = bySellerVisits.get(id) ?? { employeeId: id, seller: empName.get(id) ?? '—', count: 0, missing: 0, agencies: new Set<string>() };
       r.count++;
+      if (!p.report) r.missing++;
       if (p.agency?.id) r.agencies.add(p.agency.id);
-      bySellerVisits.set(p.employeeId, r);
+      bySellerVisits.set(id, r);
     }
     const agencyVisits = {
       done: weVisitDone.length,
+      reported: weVisitDone.length - missing(weVisitDone),
+      missing: missing(weVisitDone),
       planned: plannedIn('weVisit').length,
       agencies: new Set(weVisitDone.map((p) => p.agency?.id).filter(Boolean)).size,
-      bySeller: [...bySellerVisits.values()].sort((a, b) => b.count - a.count).map((r) => ({ employeeId: r.employeeId, seller: r.seller, count: r.count, agencies: r.agencies.size })),
+      bySeller: [...bySellerVisits.values()].sort((a, b) => b.count - a.count).map((r) => ({ employeeId: r.employeeId, seller: r.seller, count: r.count, missing: r.missing, agencies: r.agencies.size })),
       rows: weVisitDone.map(planRow).reverse(),
       notDoneRows: notDoneIn('weVisit'),
+      /** The agency came to us: the "Visit us" figure of the sellers' table. */
+      visitUsRows: doneIn('visitUs').map(planRow).reverse(),
     };
 
     const callsDone = doneIn('call');
@@ -304,8 +383,11 @@ export class ManagerReportService {
     const callCount = (match: (g: (typeof callGroups)[number]) => boolean) => callGroups.reduce((n, g) => n + (match(g) ? g._count._all : 0), 0);
     const calls = {
       done: callsDone.length,
+      reported: callsDone.length - missing(callsDone),
+      missing: missing(callsDone),
       planned: plannedIn('call').length,
       textsDone: textsDone.length,
+      textsMissing: missing(textsDone),
       unmarked: doneIn('callTextUnmarked').length,
       rows: callsDone.map(planRow).reverse(),
       notDoneRows: notDoneIn('call'),
@@ -351,16 +433,14 @@ export class ManagerReportService {
     // ── online leads ──────────────────────────────────────────────────────────────────────────
     const channelCount = new Map<string, number>();
     for (const g of leadGroups) {
-      const k = (g.onlineChannel ?? '').trim() || 'unspecified';
+      const k = channelName(g.onlineChannel);
       channelCount.set(k, (channelCount.get(k) ?? 0) + g._count._all);
     }
+    const leadDetails = await this.leadBriefs(user, leads, reads);
     const onlineLeads = {
       total: leadGroups.reduce((n, g) => n + g._count._all, 0),
       byChannel: [...channelCount.entries()].sort((a, b) => b[1] - a[1]).map(([key, count]) => ({ key, count })),
-      rows: leads.map((l) => ({
-        id: l.id, name: l.name, channel: l.onlineChannel ?? null, at: l.createdAt.toISOString(),
-        owners: l.ownerIds.map((id) => empName.get(id)).filter(Boolean) as string[],
-      })),
+      rows: leads.map((l) => leadRow(l, empName, leadDetails)),
     };
 
     // ── marketing: totals and days from campaign rows (as the Marketing Report), ads from ad rows ──
@@ -414,8 +494,7 @@ export class ManagerReportService {
         .map((m) => ({ ...m, move: dealMoveOf(m.newStage, m.newSubStatus, wonKeys, lostKeys) }))
         .filter((m): m is T & { move: DealMove } => !!m.move));
     const rangeMoves = classify(moves);
-    const monthWon = mangoOn ? [] : classify(monthMoves).filter((m) => m.move === 'closed'); // Mango's own sales otherwise
-    const bookingIds = [...new Set([...rangeMoves, ...monthWon].map((m) => m.bookingId))];
+    const bookingIds = [...new Set(rangeMoves.map((m) => m.bookingId))];
     const deals = bookingIds.length
       ? await this.prisma.booking.findMany({
           where: { id: { in: bookingIds }, deletedAt: null, dataScope: { not: 'legacy' } },
@@ -466,37 +545,32 @@ export class ManagerReportService {
     // ── sold and cancelled: Mango's rooms, the rule of CRM 360's Deals Closed (owner, 2026-11-26) ──
     // The deal board is not where a sale is recorded: in the first week of December it held six
     // "closed" deals without a room or a price while Mango held the one room sold, at 3.40M.
-    const sellerUsers = sellerNames
-      ? mangoSellerUsers(mango, (name) => ({ userId: this.sellerLinks.resolve(name, sellerNames).userId, userName: null }))
-      : new Map<string, string>();
-    const mangoUserOf = (r: MangoSaleRow) => sellerUsers.get(sellerKeyOf(r)) ?? null;
-    const nameOfUser = new Map(sellers.filter((e) => e.userId).map((e) => [e.userId as string, e.name]));
-    const mangoSeller = (r: MangoSaleRow) => nameOfUser.get(mangoUserOf(r) ?? '') || r.saleName || r.saleCode || 'No seller on the record';
-    const mine = (r: MangoSaleRow) => !one || (!!one.userId && mangoUserOf(r) === one.userId);
-    const mangoRow = (r: MangoSaleRow, state: 'sold' | 'cancelled') => {
-      const at = state === 'sold' ? r.bookDate : r.cancelDate;
-      return {
-        id: `${r.maincode}:${r.docno}`, state, date: at ? bangkokToday(at) : null, bookingId: null as string | null,
-        project: r.projectName || r.projectCode || '—', room: [r.building, r.room].filter(Boolean).join(' · ') || r.unitCode || '—',
-        customer: r.customerName || '—', seller: mangoSeller(r), number: r.contractNumber || r.bookNumber || null, units: 1, value: r.netAmount,
-      };
-    };
-    const boardRow = (r: (typeof dealRows)[number], state: 'sold' | 'cancelled') => ({
-      id: `${state}:${r.bookingId}`, state, date: bangkokToday(new Date(r.at)), bookingId: r.bookingId as string | null,
-      project: r.project, room: r.room, customer: r.customer, seller: r.seller, number: null as string | null, units: r.units, value: r.value,
+    const mine = (r: RoomRow) => !one || (!!one.userId && r.userId === one.userId);
+    const boardRow = (r: (typeof dealRows)[number], state: 'sold' | 'cancelled'): RoomRow => ({
+      id: `${state}:${r.bookingId}`, state, date: bangkokToday(new Date(r.at)), project: r.project, room: r.room, building: null, roomNo: null,
+      size: work.rooms.findRoom.typed(r.project, r.room)?.size ?? null, type: null, value: r.value, userId: null, seller: r.seller, agencyId: r.agencyId, agency: r.agency,
+      customer: r.customer, number: null, source: 'board', bookingId: r.bookingId, url: null, again: false, units: r.units,
     });
-    const soldRows = mangoOn
-      ? soldIn(mango, 'book', instants.gte, instants.lt).filter(mine).map((r) => mangoRow(r, 'sold'))
-      : dealRows.filter((r) => r.move === 'closed' && !r.rental).map((r) => boardRow(r, 'sold'));
-    const cancelledRows = mangoOn
-      ? cancelledIn(mango, instants.gte, instants.lt).filter(mine).map((r) => mangoRow(r, 'cancelled'))
-      : dealRows.filter((r) => r.move === 'cancelled' && !r.rental).map((r) => boardRow(r, 'cancelled'));
-    const saleTotal = (rows: { units: number; value: number }[]) => ({ units: rows.reduce((n, r) => n + r.units, 0), value: sumMoney(rows.map((r) => r.value)) });
+    const soldRows = mangoOn ? work.rooms.sold.filter(mine) : dealRows.filter((r) => r.move === 'closed' && !r.rental).map((r) => boardRow(r, 'sold'));
+    const cancelledRows = mangoOn ? work.rooms.cancelled.filter(mine) : dealRows.filter((r) => r.move === 'cancelled' && !r.rental).map((r) => boardRow(r, 'cancelled'));
+    const moved = work.rooms.moves.filter(mine);
+    const held = work.rooms.now.filter(mine);
+    const newestRoom = (rows: RoomRow[]) => [...rows].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+    const saleTotal = (rows: RoomRow[]) => ({ units: rows.reduce((n, r) => n + r.units, 0), value: sumMoney(rows.map((r) => r.value ?? 0)) });
+    const inState = (rows: RoomRow[], ...states: RoomRow['state'][]) => saleTotal(rows.filter((r) => states.includes(r.state)));
     const sales = {
       source: mangoOn ? 'mango' as const : 'agency_care' as const,
+      mangoSyncedAt: work.rooms.mangoSyncedAt,
+      booking: work.rooms.booking,
       sold: saleTotal(soldRows),
       cancelled: saleTotal(cancelledRows),
-      rows: [...soldRows, ...cancelledRows].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')),
+      /** What Booking recorded in the period. */
+      putOnHold: inState(moved, 'on_hold'), reserved: inState(moved, 'reserved'), givenUp: inState(moved, 'reservation_cancelled', 'hold_released'),
+      /** The rooms as they stand in Booking now, whatever the period. */
+      now: { onHold: inState(held, 'on_hold'), reserved: inState(held, 'reserved'), rows: newestRoom(held) },
+      rows: newestRoom([...soldRows, ...cancelledRows, ...moved]),
+      /** With no sale in the period: the last ones before it, so an empty table is not read as a broken one. */
+      latest: soldRows.length ? [] : work.rooms.latest.filter(mine),
     };
 
     // ── tasks: management board figures, the management team, and each seller's open work ─────
@@ -513,66 +587,59 @@ export class ManagerReportService {
 
     // ── targets for the month the report ends in ─────────────────────────────────────────────
     const targetOf = new Map(targetRows.map((t) => [t.employeeId, t]));
-    const monthSplit = new Map<string, SellerActivitySplit>();
-    for (const p of monthPlans) {
-      if (!monthSplit.has(p.employeeId)) monthSplit.set(p.employeeId, emptySplit());
-      addToSplit(monthSplit.get(p.employeeId)!, p);
-    }
-    // Visits against the visit target are counted as the KPI page counts them (kpi.service.ts: a done
-    // plan that is not a call or text, by the plan's own seller), because both pages read the one
-    // saved target - two pages measuring it two ways would show two different progresses.
-    const physicalBy = new Map<string, number>();
-    for (const p of monthPlans) if (isPhysicalVisitDone(p)) physicalBy.set(p.employeeId, (physicalBy.get(p.employeeId) ?? 0) + 1);
-    const userToEmp = new Map(sellers.filter((e) => e.userId).map((e) => [e.userId as string, e.id]));
-    const monthSold: SaleForTarget[] = mangoOn
-      ? soldIn(mango, 'book', monthInstants.gte, monthInstants.lt).map((r) => ({ userId: mangoUserOf(r), seller: mangoSeller(r), units: 1, value: r.netAmount }))
-      : monthWon.flatMap((m) => {
-        const d = dealAt.get(m.bookingId);
-        // a lease is not a sale (deals/deal-kind.ts), and a close since undone is not one either
-        if (!d || isRental(d) || !moveStands('closed', d.status, wonKeys, lostKeys)) return [];
-        return [{ userId: d.saleId ?? null, seller: d.saleId ? (userName.get(d.saleId) ?? '—') : 'No seller on the deal', units: d.unitCount ?? 1, value: salesValueOf(d) }];
-      });
-    const monthSales = splitSales(monthSold, userToEmp);
+    // The month is counted by the work ledger, as the KPI page counts it: both pages read the one saved
+    // target, and two pages measuring it two ways would show two different progresses.
+    const shown = new Set(personIds);
+    const inMonth = byPerson(monthWork.items, shown).by;
+    const inPeriod = byPerson(work.items, shown).by;
+    const monthSold = byPerson(monthWork.items.filter((i) => i.kinds.includes('sold')), shown);
 
     // ── the seller table: the period's work, and the month against its targets ────────────────
     const rangeSplit = new Map<string, SellerActivitySplit>();
-    for (const p of plans) {
-      if (!rangeSplit.has(p.employeeId)) rangeSplit.set(p.employeeId, emptySplit());
-      addToSplit(rangeSplit.get(p.employeeId)!, p);
+    for (const p of plans) for (const id of reportsFor(p.employeeId, p.attendees ?? [])) {
+      if (!rangeSplit.has(id)) rangeSplit.set(id, emptySplit());
+      addToSplit(rangeSplit.get(id)!, p);
     }
     const logBy = new Map<string, number>();
     for (const g of callGroups) if (g.employeeId) logBy.set(g.employeeId, (logBy.get(g.employeeId) ?? 0) + g._count._all);
     const leadsBy = new Map<string, number>();
     for (const l of leadOwners) for (const id of l.ownerIds) leadsBy.set(id, (leadsBy.get(id) ?? 0) + 1);
+    const none = sumOf([]);
     const sellerRows = sellers.map((e) => {
-      const split = rangeSplit.get(e.id) ?? emptySplit();
-      const ms = monthSplit.get(e.id) ?? emptySplit();
       const t = targetOf.get(e.id);
-      const sold = monthSales.by.get(e.id) ?? { value: 0, units: 0 };
-      const target = (actual: number, value: number | null | undefined) => ({
-        actual, target: value ?? null, pct: achievement(actual, value), pace: targetPace(actual, value, asOf),
-      });
+      const m = inMonth.get(e.id) ?? none;
+      const w = inPeriod.get(e.id) ?? none;
       return {
-        employeeId: e.id, name: e.name, code: e.code, position: e.position, photoUrl: photoOf(e),
-        split, callLog: logBy.get(e.id) ?? 0, onlineLeads: leadsBy.get(e.id) ?? 0,
+        employeeId: e.id, name: e.name, code: e.code, position: e.position, photoUrl: photoOf(e), teamId: e.teamId, team: e.team?.name ?? null,
+        split: rangeSplit.get(e.id) ?? emptySplit(), work: w.counts, reportsMissing: w.reportsMissing, soldValue: w.soldValue,
+        callLog: logBy.get(e.id) ?? 0, onlineLeads: leadsBy.get(e.id) ?? 0,
         tasks: sellerTaskCount.get(e.id) ?? { open: 0, overdue: 0 },
         month: {
-          visits: target(physicalBy.get(e.id) ?? 0, t?.visitTarget),
-          calls: target(ms.call.done, t?.callTarget),
-          sales: { ...target(sold.value, t?.salesTarget), units: sold.units },
+          visits: targetFigure(m.counts.visit_agency, t?.visitTarget, asOf),
+          calls: targetFigure(m.counts.call_agency, t?.callTarget, asOf),
+          sales: { ...targetFigure(m.soldValue, t?.salesTarget, asOf), units: m.counts.sold },
         },
       };
     });
-    const sum = (pick: (r: (typeof sellerRows)[number]) => { actual: number; target: number | null }) => {
-      const actual = sellerRows.reduce((s, r) => s + pick(r).actual, 0);
-      const target = sellerRows.reduce((s, r) => s + (pick(r).target ?? 0), 0);
-      return { actual, target: target || null, pct: achievement(actual, target), pace: targetPace(actual, target, asOf) };
-    };
 
-    // The team's sales are the whole month's, the sellers below plus the rest, so the figure is the
-    // one CRM 360 shows for the month. One person's report is that person's alone.
-    const sellerSales = sum((r) => r.month.sales);
-    const teamSales = one ? sellerSales.actual : sumMoney([sellerSales.actual, monthSales.other.value]);
+    /**
+     * A team against its target. An item two of its sellers did together is one visit of the team, so it
+     * is counted from the items, not by adding the sellers up. The whole team is everybody's month: also
+     * a manager's visit, and a room sold under a name nobody has mapped, which `salesOther` lists.
+     */
+    const setFor = new Map(teamTargets.map((t) => [t.teamKey, t]));
+    const teamOf = new Map(monthWork.people.map((p) => [p.id, p.teamId]));
+    const teamFigures = (key: string, members: typeof sellerRows) => {
+      const ids = new Set(members.map((r) => r.employeeId));
+      // a team is everybody in it, as the list a figure opens reads it (`work`, ?teamId=)
+      const { counts, soldValue } = sumOf(monthWork.items.filter((i) => (one ? i.people.some((p) => ids.has(p)) : key === ALL_TEAMS || i.people.some((p) => teamOf.get(p) === key))));
+      const set = one ? undefined : setFor.get(key);
+      const figure = (actual: number, field: 'visitTarget' | 'callTarget' | 'salesTarget') => {
+        const { target, from: targetFrom } = teamTarget(set?.[field], members.map((r) => targetOf.get(r.employeeId)?.[field]));
+        return { ...targetFigure(actual, target, asOf), targetFrom };
+      };
+      return { visits: figure(counts.visit_agency, 'visitTarget'), calls: figure(counts.call_agency, 'callTarget'), sales: { ...figure(soldValue, 'salesTarget'), units: counts.sold } };
+    };
 
     const v = crm;
     // Read from the drill tags, not from `discussion`: that list is the top ten purposes only, so a
@@ -582,7 +649,8 @@ export class ManagerReportService {
     return {
       range: { from, to, today, period, monthStart: monthStartOf(to), asOf },
       person: one ? { employeeId: one.id, name: one.name, photoUrl: photoOf(one) } : null,
-      ...reads.status,
+      incomplete: reads.incomplete || work.status.incomplete || monthWork.status.incomplete,
+      missing: [...new Set([...reads.missing, ...work.status.missing, ...monthWork.status.missing])],
       counting: COUNTING,
       headline: {
         visitors: v?.kpis.totalVisitors ?? 0,
@@ -634,10 +702,10 @@ export class ManagerReportService {
       sellers: sellerRows,
       targets: {
         period,
-        visits: sum((r) => r.month.visits),
-        calls: sum((r) => r.month.calls),
-        sales: { actual: teamSales, target: sellerSales.target, pct: achievement(teamSales, sellerSales.target), pace: targetPace(teamSales, sellerSales.target, asOf) },
-        salesOther: one || !monthSales.other.units ? null : monthSales.other,
+        ...teamFigures(ALL_TEAMS, sellerRows),
+        teams: one ? [] : teams.map((t) => ({ teamId: t.id, name: t.name, members: sellerRows.filter((r) => r.teamId === t.id) })).filter((t) => t.members.length)
+          .map((t) => ({ teamId: t.teamId, name: t.name, sellers: t.members.length, ...teamFigures(t.teamId, t.members) })),
+        salesOther: one || !monthSold.rest.counts.sold ? null : { units: monthSold.rest.counts.sold, value: monthSold.rest.soldValue, names: monthSold.restNames },
         sellersWithTargets: sellerRows.filter((r) => r.month.visits.target !== null || r.month.calls.target !== null || r.month.sales.target !== null).length,
       },
       buckets: SELLER_ACTIVITY_BUCKETS,
@@ -645,8 +713,8 @@ export class ManagerReportService {
   }
 
   /** The Management board's own four numbers: open, overdue, waiting, awaiting approval. */
-  private async mgmtCounts(employeeId: string | undefined, today: string) {
-    const base = { AND: [MGMT_TASKS], ...(employeeId ? { OR: [{ assignedToId: employeeId }, { assigneeIds: { has: employeeId } }] } : {}) };
+  private async mgmtCounts(employeeId: string | undefined, today: string, seen: Prisma.TaskWhereInput) {
+    const base = { AND: [MGMT_TASKS, seen], ...(employeeId ? { OR: [{ assignedToId: employeeId }, { assigneeIds: { has: employeeId } }] } : {}) };
     const open = { status: { notIn: [...CLOSED_TASK_STATUSES] as never } };
     const [openN, overdue, waiting, awaiting] = await Promise.all([
       this.prisma.task.count({ where: { ...base, ...open } }),
@@ -657,25 +725,60 @@ export class ManagerReportService {
     return { open: openN, overdue, waiting, awaiting };
   }
 
-  /** The month's targets for every seller, for the Targets dialog. */
+  /** The month's targets for every team and every seller, for the Targets dialog. */
   async targets(period: string) {
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new BadRequestException('The month must be yyyy-mm, for example 2026-12.');
+    this.checkPeriod(period);
     const { list } = await this.people();
-    const rows = await this.prisma.kpiTarget.findMany({
-      where: { period, employeeId: { in: list.map((e) => e.id) } },
-      select: { employeeId: true, salesTarget: true, visitTarget: true, callTarget: true, updatedAt: true },
-    });
+    const [rows, teams, teamRows] = await Promise.all([
+      this.prisma.kpiTarget.findMany({
+        where: { period, employeeId: { in: list.map((e) => e.id) } },
+        select: { employeeId: true, salesTarget: true, visitTarget: true, callTarget: true, updatedAt: true },
+      }),
+      this.prisma.team.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+      this.prisma.teamTarget.findMany({ where: { period } }),
+    ]);
     const at = new Map(rows.map((r) => [r.employeeId, r]));
+    const setFor = new Map(teamRows.map((t) => [t.teamKey, t]));
+    const teamRow = (teamKey: string, name: string, sellers: number) => {
+      const t = setFor.get(teamKey);
+      return { teamKey, name, sellers, salesTarget: t?.salesTarget ?? null, visitTarget: t?.visitTarget ?? null, callTarget: t?.callTarget ?? null };
+    };
     return {
       period,
+      teams: [
+        teamRow(ALL_TEAMS, 'Whole sales team', list.length),
+        ...teams.map((t) => ({ t, n: list.filter((e) => e.teamId === t.id).length })).filter(({ n }) => n).map(({ t, n }) => teamRow(t.id, t.name, n)),
+      ],
       sellers: list.map((e) => {
         const t = at.get(e.id);
         return {
-          employeeId: e.id, name: e.name, code: e.code, position: e.position, photoUrl: e.photoUrl || e.user?.photoUrl || null,
+          employeeId: e.id, name: e.name, code: e.code, position: e.position, photoUrl: e.photoUrl || e.user?.photoUrl || null, team: e.team?.name ?? null,
           salesTarget: t?.salesTarget ?? null, visitTarget: t?.visitTarget ?? null, callTarget: t?.callTarget ?? null,
           updatedAt: t?.updatedAt ? t.updatedAt.toISOString() : null,
         };
       }),
     };
+  }
+
+  private checkPeriod(period: string) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new BadRequestException('The month must be yyyy-mm, for example 2026-12.');
+  }
+
+  /** Save a team's targets for a month. A field left out keeps its value, and an empty one is cleared. */
+  async setTeamTarget(user: RequestUser, teamKey: string, period: string, dto: Record<string, unknown>) {
+    this.checkPeriod(period);
+    if (teamKey !== ALL_TEAMS && !(await this.prisma.team.findUnique({ where: { id: teamKey }, select: { id: true } }))) {
+      throw new BadRequestException('That team is not in the staff list.');
+    }
+    const data: { salesTarget?: number | null; visitTarget?: number | null; callTarget?: number | null } = {};
+    for (const k of ['salesTarget', 'visitTarget', 'callTarget'] as const) {
+      const v = cleanTarget(k, dto?.[k]);
+      if (v !== undefined) data[k] = v;
+    }
+    return this.prisma.teamTarget.upsert({
+      where: { teamKey_period: { teamKey, period } },
+      create: { teamKey, period, ...data, updatedById: user.id },
+      update: { ...data, updatedById: user.id },
+    });
   }
 }

@@ -66,12 +66,13 @@ const STATUS_WORDS: Record<string, string> = {
 const FIELD_WORDS: Record<string, string> = {
   status: 'Status', dueDate: 'Due date', dueTime: 'Time', title: 'Title', description: 'Description', priority: 'Priority',
   customerName: 'Customer', tag: 'Type', reason: 'Reason', assignedToId: 'Responsible person',
-  assigneeIds: 'People on the task',
+  assigneeIds: 'People on the task', visibility: 'Who can see it',
 };
 
 const shown = (field: string, v: unknown): string => {
   if (v === null || v === undefined || v === '') return 'empty';
   if (field === 'status') return STATUS_WORDS[String(v)] ?? String(v);
+  if (field === 'visibility') return v === 'private' ? 'Only me and my manager' : 'All managers';
   if (Array.isArray(v)) return `${v.length} ${v.length === 1 ? 'person' : 'people'}`;
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   return String(v);

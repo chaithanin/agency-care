@@ -9,6 +9,8 @@ import type { RequestUser } from '../common/current-user.decorator';
 import { NotificationService } from '../notification/notification.service';
 import { bangkokToday } from '../common/day-range';
 import { assertInternal } from '../common/deal-visibility';
+import { MEETING_TYPES, isMeetingType, type MeetingType } from './meeting-types';
+import { MeetingQuery, meetingWhere } from './meeting-search';
 import {
   AGENDA_TOPICS, MAX_AGENDA_ITEMS, addDays, bangkokStart, newlyTagged, parseAgendaInput, reminderSource, shortDay, weekOf,
   type AgendaInput,
@@ -31,14 +33,7 @@ const soft = <T>(run: () => Promise<T>, fallback: T): Promise<T> => Promise.reso
  * Everybody signed in reads. Writing is the rule in common/mgmt-records-access.ts. Deletes - of a
  * meeting or an action item - are soft and written to the audit log.
  */
-export const MEETING_TYPES = [
-  { key: 'morning', label: 'Morning meeting' },
-  { key: 'weekly', label: 'Weekly meeting' },
-  { key: 'other', label: 'Other meeting' },
-] as const;
-export type MeetingType = (typeof MEETING_TYPES)[number]['key'];
-export const isMeetingType = (v: unknown): v is MeetingType =>
-  typeof v === 'string' && MEETING_TYPES.some((t) => t.key === v);
+export { MEETING_TYPES, isMeetingType, type MeetingType } from './meeting-types';
 
 export const MEETING_TITLE_MAX = 200;
 export const MEETING_TEXT_MAX = 20000;
@@ -150,32 +145,23 @@ export class MeetingsService {
     return { canManage: await mayManageRecords(this.prisma, user) };
   }
 
-  async list(_user: RequestUser, q: { type?: string; search?: string }) {
-    const where: Record<string, unknown> = { deletedAt: null };
-    if (q.type) {
-      if (!isMeetingType(q.type)) throw new BadRequestException('Unknown meeting type');
-      where.type = q.type;
-    }
-    const search = (q.search ?? '').trim().slice(0, 100);
-    if (search) {
-      where.OR = [
-        { title: { contains: search, mode: 'insensitive' } },
-        { agenda: { contains: search, mode: 'insensitive' } },
-        { minutes: { contains: search, mode: 'insensitive' } },
-      ];
-    }
+  async list(_user: RequestUser, q: MeetingQuery) {
+    if (q.type && !isMeetingType(q.type)) throw new BadRequestException('Unknown meeting type');
     const rows = await this.prisma.meeting.findMany({
-      where: where as never,
+      where: await meetingWhere(this.prisma, q),
       orderBy: [{ meetingDate: 'desc' }, { startTime: 'desc' }, { createdAt: 'desc' }],
       take: MEETING_LIST_CAP + 1,
       include: { actionItems: { where: { deletedAt: null }, select: { id: true, taskId: true } } },
     });
     const capped = rows.length > MEETING_LIST_CAP;
+    const staff = await this.namesOf(rows.flatMap((m) => m.attendeeIds));
     return {
       rows: rows.slice(0, MEETING_LIST_CAP).map((m) => ({
         id: m.id, type: m.type, title: m.title,
         meetingDate: dayOut(m.meetingDate), startTime: m.startTime,
         attendeeCount: m.attendeeIds.length,
+        // a search finds a meeting by who was in it, so the row says who
+        attendees: m.attendeeIds.flatMap((e) => { const name = staff.get(e); return name ? [{ id: e, name }] : []; }),
         actionItemCount: m.actionItems.length,
         linkedTaskCount: m.actionItems.filter((a) => !!a.taskId).length,
         createdAt: m.createdAt,
@@ -183,6 +169,13 @@ export class MeetingsService {
       capped,
       cap: MEETING_LIST_CAP,
     };
+  }
+
+  private async namesOf(employeeIds: string[]): Promise<Map<string, string>> {
+    const ids = [...new Set(employeeIds)];
+    if (!ids.length) return new Map();
+    const rows = await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+    return new Map(rows.map((e) => [e.id, e.name]));
   }
 
   async get(user: RequestUser, id: string) {

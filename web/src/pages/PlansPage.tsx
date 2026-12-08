@@ -27,7 +27,7 @@ import { openStyledReport, activityReportColumns, ACTIVITY_REPORT_TITLE } from '
 import { ddmmyy } from '../utils/exportName';
 import { businessDaysAgo, businessToday } from '../utils/today';
 import { planQueryFromUrl, planQueryToParams } from '../api/planQuery';
-import { VISIT_STATUS_NAMES } from '../api/todayVisits';
+import { VISIT_STATUS_NAMES, VISIT_TILES, VISIT_TILE_LABEL, visitTileMatches, type VisitTile } from '../api/todayVisits';
 import { statusColor, statusLabel } from '../utils/status';
 import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
 import { tasksForSellers } from '../api/planTasks';
@@ -46,8 +46,13 @@ import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters'
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { isAboveSales } from '../auth/roleAccess';
+import WrittenReport from '../components/WrittenReport';
 import StaffName from '../components/StaffName';
-import { REPORT_TYPES, planReportType, planCategoryLabel, reportTypeByKey } from '../utils/reportTypes';
+import ChooseCallOrText from '../components/ChooseCallOrText';
+import ReportMark, { reportMarkText, type ReportState } from '../components/ReportMark';
+import { REPORT_TYPES, planReportType, reportTypeByKey } from '../utils/reportTypes';
+import { PLAN_CATEGORIES, callOrTextOpen, countByCategory, planCategoryKey, planCategoryName } from '../utils/planCategory';
+import { textMatches } from '../utils/textMatch';
 
 const blankPlanForm = () => ({
   agencyId: '', employeeId: '', date: todayStr(), time: '', note: '',
@@ -81,6 +86,13 @@ interface Plan {
   report?: { id: string; summary?: string | null } | null;
   /** Whole days past the plan date, worked out by the server. 0 = not late, or already settled. */
   overdueDays?: number;
+  /** What the seller wrote, in one text (api/src/common/written-report.ts). */
+  written?: string | null;
+  note?: string | null;
+  /** Was it made, is the report written (api/src/common/activity-progress.ts). */
+  reportState?: ReportState;
+  worked?: boolean;
+  followUpMissing?: boolean;
 }
 
 /**
@@ -218,17 +230,21 @@ export default function PlansPage() {
   const [filterEmployees, setFilterEmployees] = useState<string[]>(q0.employeeIds);
   const [filterAction, setFilterAction] = useState(q0.actionType);
   const [filterStatus, setFilterStatus] = useState(q0.status);
+  // both are read off the rows that came back, so they need no second request
+  const [filterCategory, setFilterCategory] = useState(q0.category);
+  const [filterProgress, setFilterProgress] = useState<VisitTile | ''>(q0.progress);
   const [searchText, setSearchText] = useState(q0.search);
 
-  // ค้นหาหลายคำ (ทุกคำต้องเจอ) ครอบคลุม agency/เซลล์/note/action/status
-  const sWords = searchText.toLowerCase().split(/\s+/).filter(Boolean);
-  const filteredPlans = plans.filter((p) => {
-    if (!sWords.length) return true;
-    const hay = [p.agency?.name, p.agency?.code, p.agency?.phone, p.employee?.name, p.employee?.code, (p as { note?: string }).note, (p as { actionType?: string }).actionType, (p as { status?: string }).status].filter(Boolean).join(' ').toLowerCase();
-    return sWords.every((w) => hay.includes(w));
-  });
+  // every word typed, anywhere in what the row shows
+  const foundPlans = plans.filter((p) => (!filterProgress || visitTileMatches(filterProgress, p)) && textMatches([
+    p.agency?.name, p.agency?.code, p.agency?.phone, p.employee?.name, p.employee?.code, p.note, p.written, p.actionType,
+    planCategoryName(p), p.customerType, p.requestDetails, PRIORITIES.find((x) => x.value === p.priority)?.label, statusLabel(p.status), p.status, reportMarkText(p),
+    formatDate(p.planDate), p.planTime, CALL_RESULTS.find((r) => r.value === p.callConfirmResult)?.label,
+  ], searchText));
+  const perCategory = countByCategory(foundPlans);
+  const filteredPlans = filterCategory ? foundPlans.filter((p) => planCategoryKey(p) === filterCategory) : foundPlans;
   const pg = usePagination(filteredPlans, 'plans');
-  const hasListFilters = !!(sWords.length || filterEmployees.length || filterAction || filterStatus);
+  const hasListFilters = !!(searchText.trim() || filterEmployees.length || filterAction || filterStatus || filterCategory || filterProgress);
 
   // ─── Create form ─────────────────────────────────────────────────────────────
   const [openAdd, setOpenAdd] = useState(false);
@@ -385,7 +401,7 @@ export default function PlansPage() {
   // exactly that progress — so until now the rows worth correcting were the ones nobody could.
   // The API decides who may: a manager always, a salesperson only before the work starts.
   const [savingCat, setSavingCat] = useState<string | null>(null);
-  // The Categories are the eight types of report (owner, 2026-12-08), from utils/reportTypes.ts, which
+  // The Categories are the ten types of report (owner, 2026-12-08), from utils/reportTypes.ts, which
   // the Management Activity Report reads too.
   const changeCategory = async (p: Plan, key: string) => {
     const next = reportTypeByKey(key);
@@ -408,6 +424,9 @@ export default function PlansPage() {
       setSavingCat(null);
     }
   };
+
+  const choseCallOrText = (id: string, v: CallOrText) =>
+    setPlans((rows) => rows.map((r) => (r.id === id ? { ...r, plannedCommunicationType: v } : r)));
 
   const deletePlanRow = async (p: Plan) => {
     if (!(await confirmAction({
@@ -448,13 +467,16 @@ export default function PlansPage() {
   useEffect(() => {
     setParams(
       (prev) => planQueryToParams(
-        { from: dateFrom, to: dateTo, status: filterStatus, actionType: filterAction, employeeIds: filterEmployees, search: searchText },
+        {
+          from: dateFrom, to: dateTo, status: filterStatus, actionType: filterAction, employeeIds: filterEmployees,
+          category: filterCategory, progress: filterProgress, search: searchText,
+        },
         prev,
       ),
       { replace: true },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateFrom, dateTo, filterStatus, filterAction, filterEmployees, searchText]);
+  }, [dateFrom, dateTo, filterStatus, filterAction, filterEmployees, filterCategory, filterProgress, searchText]);
 
   const create = async () => {
     setError('');
@@ -504,9 +526,11 @@ export default function PlansPage() {
     // than quietly exporting everyone.
     if (filterEmployees.length) p.set('employeeIds', filterEmployees.join(','));
     if (filterStatus) p.set('status', filterStatus);
-    if (searchText.trim()) p.set('search', searchText.trim());
     const r = await api.get<{ from: string; to: string; rows: any[] }>(`/appointments/report-export?${p}`);
-    return r.data.rows ?? [];
+    // Search, category, purpose and report are applied here by row, so the file is the list on screen
+    // and not a second idea of the same filters.
+    const shown = new Set(filteredPlans.map((x) => x.id));
+    return (r.data.rows ?? []).filter((x) => shown.has(x.id));
   };
 
   // ─── Export CSV (same columns/data as the PDF) ─────────────────────────────
@@ -594,14 +618,14 @@ export default function PlansPage() {
         <Typography variant="h5" fontWeight={700}>{t('pl2.title')}</Typography>
         <Stack direction="row" gap={1} flexWrap="wrap">
           <Tooltip title={t('pl.exportCsv')}>
-            <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportCsv}>
-              CSV
-            </Button>
+            <span>{/* a tooltip needs a child that is not disabled */}
+              <Button size="small" variant="outlined" startIcon={<Download />} disabled={loading || !!loadError} onClick={exportCsv}>CSV</Button>
+            </span>
           </Tooltip>
           <Tooltip title="Export PDF (Management Activity Report)">
-            <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportPdfReport}>
-              PDF
-            </Button>
+            <span>{/* a tooltip needs a child that is not disabled */}
+              <Button size="small" variant="outlined" startIcon={<Download />} disabled={loading || !!loadError} onClick={exportPdfReport}>PDF</Button>
+            </span>
           </Tooltip>
           {isManager && (
             <Button variant="outlined" color="secondary" startIcon={<AddIcon />} onClick={() => setBulkOpen(true)}>
@@ -642,11 +666,11 @@ export default function PlansPage() {
       {/* ─── Filters ─── */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <ResponsiveFilters
-          activeCount={countActive(searchText, filterEmployees, filterAction, filterStatus)}
-          onClear={() => { setSearchText(''); setFilterEmployees([]); setFilterAction(''); setFilterStatus(''); }}
+          activeCount={countActive(searchText, filterEmployees, filterAction, filterStatus, filterCategory, filterProgress)}
+          onClear={() => { setSearchText(''); setFilterEmployees([]); setFilterAction(''); setFilterStatus(''); setFilterCategory(''); setFilterProgress(''); }}
         >
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
-          <TextField size="small" placeholder="Search (multiple words) — agency/seller/note/status" value={searchText}
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap" useFlexGap>
+          <TextField size="small" placeholder="Search (multiple words) — agency/seller/category/report/status" value={searchText}
             onChange={(e) => setSearchText(e.target.value)} sx={{ minWidth: 280, flexGrow: 1 }} />
           <TextField size="small" type="date" label={t('pl.dateFrom')} value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
@@ -654,9 +678,10 @@ export default function PlansPage() {
             onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} />
           {isManager && (
             <FormControl size="small" sx={{ minWidth: 160 }}>
-              <InputLabel>{t('c.seller')}</InputLabel>
+              <InputLabel shrink>{t('c.seller')}</InputLabel>
               <Select
                 multiple
+                notched
                 value={filterEmployees}
                 label={t('c.seller')}
                 onChange={(e) => {
@@ -675,6 +700,16 @@ export default function PlansPage() {
               </Select>
             </FormControl>
           )}
+          <TextField select size="small" label="Category" value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)}
+            SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }} sx={{ minWidth: 230 }}>
+            <MenuItem value="">All categories ({foundPlans.length})</MenuItem>
+            {PLAN_CATEGORIES.map((c) => <MenuItem key={c.key} value={c.key}>{c.label} ({perCategory[c.key] ?? 0})</MenuItem>)}
+          </TextField>
+          <TextField select size="small" label="Report" value={filterProgress} onChange={(e) => setFilterProgress(e.target.value as VisitTile | '')}
+            SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }} sx={{ minWidth: 170 }}>
+            <MenuItem value="">Made or not</MenuItem>
+            {VISIT_TILES.map((k) => <MenuItem key={k} value={k}>{VISIT_TILE_LABEL[k]}</MenuItem>)}
+          </TextField>
           <FormControl size="small" sx={{ minWidth: 170 }}>
             <InputLabel>{t('pl.actionType')}</InputLabel>
             <Select value={filterAction} label={t('pl.actionType')} onChange={(e) => setFilterAction(e.target.value)}>
@@ -730,7 +765,7 @@ export default function PlansPage() {
               date: p.planDate,
               label: p.agency.name,
               sub: `${p.employee.name}${p.actionType ? ` · ${p.actionType}` : ''}`,
-              color: p.status === 'done' ? 'success' : p.status === 'cancelled' ? 'error' : 'primary',
+              color: visitTileMatches('done', p) ? 'success' : p.status === 'cancelled' ? 'error' : 'primary',
             }))}
             onItemClick={(it) => navigate(`/visits/${it.id}`)}
             emptyHint="No plans fall in this month. The filters above apply here too."
@@ -747,7 +782,7 @@ export default function PlansPage() {
             {loading && plans.length === 0 && <ListSkeleton />}
             {filteredPlans.length === 0 && !loading && !loadError && (
               hasListFilters
-                ? <EmptyState title="No matching plans" message="Try clearing the search, seller, purpose or status filters." />
+                ? <EmptyState title="No matching plans" message="Try clearing the search, seller, category, report, purpose or status filters." />
                 : <EmptyState title={t('pl2.noPlanToday')} message="Try a wider date range, or add a visit plan." onCreate={() => { setOpenAdd(true); setError(''); }} createLabel={t('pl2.add')} />
             )}
             {pg.pageRows.map((p) => (
@@ -776,8 +811,10 @@ export default function PlansPage() {
                     <Typography variant="caption" color="text.secondary">{t('c.seller')}: <StaffName name={p.employee.name} employeeId={p.employee.id} inline variant="caption" size={18} /></Typography>
                   )}
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                    {planCategoryLabel(p) && (
-                      <Chip size="small" color="primary" variant="outlined" label={planCategoryLabel(p)} />
+                    {callOrTextOpen(p) ? (
+                      <ChooseCallOrText planId={p.id} sellerId={p.employee.id} onChosen={(v) => choseCallOrText(p.id, v)} />
+                    ) : planCategoryName(p) && (
+                      <Chip size="small" color="primary" variant="outlined" label={planCategoryName(p)} />
                     )}
                     {p.actionType && <Chip size="small" label={actionLabel(p.actionType)} variant="outlined" />}
                     {p.customerType && <Chip size="small" color="info" variant="outlined" label={p.customerType} />}
@@ -790,8 +827,9 @@ export default function PlansPage() {
                         label={CALL_RESULTS.find((r) => r.value === p.callConfirmResult)?.label ?? p.callConfirmResult}
                         color={statusColor(p.callConfirmResult)} />
                     )}
-                    {p.report && <Chip size="small" label="✓" color="success" />}
+                    <ReportMark reportState={p.reportState} followUpMissing={p.followUpMissing} />
                   </Stack>
+                  {p.written && <WrittenReport text={p.written} query={searchText} />}
                   {p.requestDetails && (
                     <Typography variant="caption" color="text.secondary">{t('pl.requestDetails')}: {p.requestDetails}</Typography>
                   )}
@@ -833,6 +871,7 @@ export default function PlansPage() {
               <TableCell>{t('pl.phone')}</TableCell>
               {isManager && <TableCell>{t('c.seller')}</TableCell>}
               <TableCell>Category</TableCell>
+              <TableCell>Report</TableCell>
               <TableCell>Purpose</TableCell>
               <TableCell>Customer Type</TableCell>
               <TableCell>{t('pl.priority')}</TableCell>
@@ -840,7 +879,6 @@ export default function PlansPage() {
               <TableCell>{t('c.status')}</TableCell>
               <TableCell>Call</TableCell>
               <TableCell>Check-in</TableCell>
-              <TableCell>Report</TableCell>
               <TableCell align="right">Actions</TableCell>
             </TableRow>
           </TableHead>
@@ -850,7 +888,7 @@ export default function PlansPage() {
               <TableRow>
                 <TableCell colSpan={isManager ? 15 : 14}>
                   {hasListFilters
-                    ? <EmptyState title="No matching plans" message="Try clearing the search, seller, purpose or status filters." />
+                    ? <EmptyState title="No matching plans" message="Try clearing the search, seller, category, report, purpose or status filters." />
                     : <EmptyState title={t('pl2.noPlanToday')} message="Try a wider date range, or add a visit plan." onCreate={() => { setOpenAdd(true); setError(''); }} createLabel={t('pl2.add')} />}
                 </TableCell>
               </TableRow>
@@ -869,7 +907,7 @@ export default function PlansPage() {
                     </Tooltip>
                   )}
                 </TableCell>
-                <TableCell>
+                <TableCell sx={{ minWidth: 190 }}>
                   <Typography component={Link} to={`/visits/${p.id}`} variant="body2"
                     sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline' } }}>
                     {p.agency.code} — {p.agency.name}
@@ -899,16 +937,25 @@ export default function PlansPage() {
                       sx={{ minWidth: 118, '& .MuiInput-input': { fontSize: 13 } }}
                     >
                       {/* a Call / Text nobody said which of the two keeps its name until somebody does */}
-                      <MenuItem value="" disabled><em>{planCategoryLabel(p) || '— Not set —'}</em></MenuItem>
+                      <MenuItem value="" disabled><em>{planCategoryName(p) || '— Not set —'}</em></MenuItem>
                       {REPORT_TYPES.map((ty) => (
                         <MenuItem key={ty.key} value={ty.key}>{ty.label}</MenuItem>
                       ))}
                     </TextField>
-                  ) : planCategoryLabel(p) ? (
-                    <Chip size="small" variant="outlined" label={planCategoryLabel(p)} />
+                  ) : callOrTextOpen(p) ? (
+                    <ChooseCallOrText planId={p.id} sellerId={p.employee.id} onChosen={(v) => choseCallOrText(p.id, v)} />
+                  ) : planCategoryName(p) ? (
+                    <Chip size="small" variant="outlined" label={planCategoryName(p)} />
                   ) : (
                     <Typography variant="caption" color="text.disabled">—</Typography>
                   )}
+                </TableCell>
+                {/* beside the category, not last: the table is wider than the screen (2026-12-08) */}
+                <TableCell>
+                  <Stack gap={0.5} alignItems="flex-start" sx={{ minWidth: p.written ? 280 : 0, maxWidth: 420 }}>
+                    <ReportMark reportState={p.reportState} followUpMissing={p.followUpMissing} />
+                    {p.written && <WrittenReport text={p.written} query={searchText} />}
+                  </Stack>
                 </TableCell>
                 <TableCell sx={{ maxWidth: 220 }}>
                   {p.actionType ? (
@@ -956,13 +1003,6 @@ export default function PlansPage() {
                 </TableCell>
                 <TableCell>
                   {p.checkin ? `${p.checkin.distanceMeters}m` : '—'}
-                </TableCell>
-                <TableCell>
-                  {p.report ? (
-                    <Tooltip title={p.report.summary ?? ''}>
-                      <Chip size="small" label="✓" color="success" />
-                    </Tooltip>
-                  ) : '—'}
                 </TableCell>
                 <TableCell align="right">
                   <Stack direction="row" spacing={0.5} justifyContent="flex-end">

@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { seesEveryDeal, visibleDealOr } from '../common/deal-visibility';
+import { PLAN_WRITTEN_SELECT, planWritten } from '../common/written-report';
 import { onTaskWhere } from '../task/task-people.rules';
 import { taskLink } from '../notification/notify-templates';
 import { reportHeadline } from './feed-describe.rules';
@@ -184,7 +185,7 @@ export class PerformanceWeekService {
         this.prisma.visitReport.findMany({
           where: s.activity, orderBy: { createdAt: 'desc' }, take,
           select: {
-            id: true, summary: true, createdAt: true, visitPlanId: true,
+            ...PLAN_WRITTEN_SELECT.report.select, createdAt: true, visitPlanId: true,
             visitPlan: {
               select: {
                 workflowTemplate: true, actionType: true, communicationType: true, plannedCommunicationType: true,
@@ -199,7 +200,7 @@ export class PerformanceWeekService {
         rows: reports.map((r) => ({
           id: r.id,
           title: r.visitPlan.agency?.name ?? reportHeadline(r.visitPlan),
-          detail: join([reportHeadline(r.visitPlan), r.summary]),
+          detail: join([reportHeadline(r.visitPlan), planWritten({ report: r })]),
           who: '',
           at: r.createdAt,
           link: `/visits/${r.visitPlanId}`,

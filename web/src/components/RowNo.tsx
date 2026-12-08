@@ -5,14 +5,16 @@ import { TableCell, Typography } from '@mui/material';
  * sorted, so the last one is the total a search found (2026-12-08: "add in the left side of the
  * agency list the running numbers ... so we can total in the search"). Number pages onward, not
  * from 1 again: `n={page * pageSize + i + 1}`.
+ *
+ * The column is as narrow as its number: '1px', because `width: 1` in `sx` means 100%.
  */
 export function RowNoHead() {
-  return <TableCell align="right" sx={{ width: 1, pr: 1, whiteSpace: 'nowrap', fontWeight: 700 }}>No.</TableCell>;
+  return <TableCell align="right" sx={{ width: '1px', pr: 1, whiteSpace: 'nowrap', fontWeight: 700 }}>No.</TableCell>;
 }
 
 export function RowNoCell({ n }: { n: number }) {
   return (
-    <TableCell align="right" sx={{ width: 1, pr: 1, color: 'text.secondary', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+    <TableCell align="right" sx={{ width: '1px', pr: 1, color: 'text.secondary', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
       {n.toLocaleString('en-US')}
     </TableCell>
   );
