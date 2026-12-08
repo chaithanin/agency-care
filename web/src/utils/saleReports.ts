@@ -392,30 +392,6 @@ export function openMonthlyLogReport(data: { rows: any[]; subtitle?: string }): 
   });
 }
 
-export function openAgencyPerformanceReport(data: { rows: any[]; from?: string; to?: string }): boolean {
-  const rows = data.rows ?? [];
-  return openStyledReport({
-    title: 'Agency Performance Report',
-    subtitle: data.from && data.to ? `${fmtDate(data.from)} — ${fmtDate(data.to)}` : '',
-    note: `Total ${rows.length} agencies`,
-    columns: [
-      { label: '#', align: 'center', get: (_r, i) => i + 1 },
-      { label: 'Agency', get: (r) => `${r.code} — ${r.name}` },
-      { label: 'Zone', get: (r) => dash(r.zone) },
-      { label: 'Tier', align: 'center', get: (r) => dash(r.tier) },
-      { label: 'Visits', align: 'center', get: (r) => dash(r.visits) },
-      { label: 'Done', align: 'center', get: (r) => dash(r.completed) },
-      { label: '% Done', align: 'center', get: (r) => pctStr(r.completed, r.visits) },
-      { label: 'Reports', align: 'center', get: (r) => dash(r.withReport) },
-      { label: 'Leads', align: 'center', get: (r) => dash(r.leads) },
-      { label: 'Interest', align: 'center', get: (r) => dash(r.avgInterest) },
-      { label: 'Last Visit', align: 'center', get: (r) => (r.lastVisit ? fmtDate(r.lastVisit) : '-') },
-      { label: 'Score', align: 'center', get: (r) => dash(r.score) },
-    ],
-    rows,
-  });
-}
-
 export function openKpiReport(data: { rows: any[]; subtitle?: string }): boolean {
   const rows = data.rows ?? [];
   const salesN = (v: unknown) => { const n = Number(v); return isNaN(n) ? '0' : n.toLocaleString(); };

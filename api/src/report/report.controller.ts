@@ -91,18 +91,6 @@ export class ReportController {
     return this.service.dailyTrackerDetail(employeeId, date);
   }
 
-  @Roles('admin', 'closer')
-  @Get('agency-performance')
-  agencyPerformance(
-    @CurrentUser() user: RequestUser,
-    @Query('from') from: string,
-    @Query('to') to: string,
-  ) {
-    const today = bangkokToday();
-    const firstOfMonth = today.slice(0, 8) + '01';
-    return this.service.agencyPerformance(user, from ?? firstOfMonth, to ?? today);
-  }
-
   /**
    * The strip every report page carries: customers this period, deals closed, units on hold.
    *

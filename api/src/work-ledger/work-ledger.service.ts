@@ -53,6 +53,7 @@ export interface Ledger {
 
 const clock = new Intl.DateTimeFormat('en-GB', { timeZone: BUSINESS_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const photoOf = (e: Person) => e.photoUrl || e.user?.photoUrl || null;
+const sells = (p: Person) => p.isActive && !!p.userId && (SELLING_POSITIONS as readonly string[]).includes(p.position ?? '');
 
 /**
  * Reads every record of the sales team's work in a period and turns it into the one list the reports
@@ -238,11 +239,15 @@ export class WorkLedgerService {
     return { booking: l.rooms.booking, mango: { connected: l.rooms.mangoOn, syncedAt: l.rooms.mangoSyncedAt } };
   }
 
+  /** The sellers a reader may choose from: everyone they may see, whatever is chosen now. */
+  private choicesOf(l: Ledger, scope: string[] | null) {
+    return l.people.filter((p) => sells(p) && (!scope || scope.includes(p.id))).map((p) => ({ employeeId: p.id, name: p.name, teamId: p.teamId, team: p.team?.name ?? null }));
+  }
+
   /** "Seller report performance": each seller, and how many of each kind of work. */
   async sellers(user: RequestUser, q: LedgerQuery) {
     const scope = await this.scopeOf(user);
     const { ledger, items } = await this.read(scope, q);
-    const sells = (p: Person) => p.isActive && !!p.userId && (SELLING_POSITIONS as readonly string[]).includes(p.position ?? '');
     const worked = new Set(items.flatMap((i) => i.people));
     // everyone who sells, and anybody else who has work in the period (a manager who went along)
     const shown = ledger.people.filter((p) => (sells(p) || worked.has(p.id)) && (!scope || scope.includes(p.id))
@@ -258,6 +263,7 @@ export class WorkLedgerService {
       })),
       /** Work whose record names nobody in the list, so the columns and the totals can be compared. */
       rest: { ...rest, names: restNames.slice(0, 20) },
+      choices: this.choicesOf(ledger, scope),
       sees: scope === null ? 'company' as const : scope.length > 1 ? 'team' as const : 'self' as const,
     };
   }
@@ -300,6 +306,7 @@ export class WorkLedgerService {
       kinds: WORK_KINDS.map((key) => ({ key, ...WORK_KIND_INFO[key] })),
       totals: sumOf(items.filter((i) => i.agencyId)),
       rows,
+      choices: this.choicesOf(ledger, scope),
       sees: scope === null ? 'company' as const : scope.length > 1 ? 'team' as const : 'self' as const,
     };
   }
