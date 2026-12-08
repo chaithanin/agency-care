@@ -22,6 +22,7 @@ import { TagService } from '../tag/tag.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 import { sumMoney } from '../common/money';
+import { loadDealActivity } from './deal-activity';
 import { LAST_REPORT_BASIS, pickLastReport } from './last-report';
 import { matchesMissingFilter, missingDealFields } from './deal-completeness';
 import { graceDays } from './deal-completeness';
@@ -2162,6 +2163,8 @@ export class DealsService {
         m[a.kind] = (m[a.kind] ?? 0) + 1; return m;
       }, {}),
       leadRecords, // Tasks/Notes/Documents/Appointments ที่แชร์จาก lead
+      // what the sellers wrote and everything that changed, in words: the top of the deal dialog
+      activity: await loadDealActivity(this.prisma, d, seenTasks, stage),
     };
   }
 

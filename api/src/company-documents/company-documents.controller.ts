@@ -22,8 +22,11 @@ export class CompanyDocumentsController {
   access(@CurrentUser() user: RequestUser) { return this.svc.access(user); }
 
   @Get()
-  list(@CurrentUser() user: RequestUser, @Query('category') category?: string, @Query('search') search?: string) {
-    return this.svc.list(user, { category, search });
+  list(
+    @CurrentUser() user: RequestUser, @Query('category') category?: string, @Query('search') search?: string,
+    @Query('from') from?: string, @Query('to') to?: string,
+  ) {
+    return this.svc.list(user, { category, search, from, to });
   }
 
   @Get(':id')

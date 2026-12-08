@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, InputAdornment,
+  Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton,
   Link, MenuItem, Paper, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
-import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
@@ -12,6 +11,7 @@ import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import MgmtNav from './MgmtNav';
 import { BIG, DOCUMENT_CATEGORIES, canManageRecords, categoryLabel } from './mgmt';
+import { useMgmtSearch } from './MgmtSearchBar';
 import EmptyState from '../../components/EmptyState';
 import LoadError from '../../components/LoadError';
 import { ListSkeleton } from '../../components/Skeletons';
@@ -20,6 +20,7 @@ import Attachments from '../../components/Attachments';
 import PendingAttachments, { uploadPending } from '../../components/PendingAttachments';
 import { toast } from '../../components/toast';
 import { confirmAction } from '../../components/confirm';
+import { openAttachment } from '../../utils/openAttachment';
 
 /**
  * Company Documents (owner, 2026-11-30): Training, SOP, Target, Meeting minutes, Job description, Promotion, Others.
@@ -43,39 +44,32 @@ const prettySize = (n: number) =>
 const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Bangkok' });
 
-/** Fetched with your token and opened as a blob - the stored file is never a public link. */
-async function openFile(f: DocFile) {
-  try {
-    const r = await api.get(`/attachments/file/${f.id}`, { responseType: 'blob' });
-    const url = URL.createObjectURL(r.data as Blob);
-    window.open(url, '_blank', 'noopener');
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  } catch (e) { toast.error(errMsg(e)); }
-}
-
 export default function DocumentsPage() {
   const { user } = useAuth();
   const canManage = canManageRecords(user);
   const [category, setCategory] = useState('');
-  const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
+  // the box and the dates above the page; `open` is a document found on Home
+  const { sp, search, on } = useMgmtSearch();
+  const { q, from, to } = search;
+  const opened = sp.get('open') ?? '';
   const [data, setData] = useState<ListResult | null>(null);
   const [loadError, setLoadError] = useState('');
   const [editing, setEditing] = useState<Doc | 'new' | null>(null);
 
-  // Typing waits a moment before it searches, so each key is not a request.
-  useEffect(() => {
-    const t = setTimeout(() => setQuery(search.trim()), 300);
-    return () => clearTimeout(t);
-  }, [search]);
-
+  // A slow answer to an earlier word must not replace the answer to the last one.
   const load = useCallback(() => {
+    let live = true;
     setLoadError('');
-    api.get<ListResult>('/company-documents', { params: { category: category || undefined, search: query || undefined } })
-      .then((r) => setData(r.data))
-      .catch((e) => { setData({ rows: [], capped: false, cap: 0 }); setLoadError(errMsg(e)); });
-  }, [category, query]);
-  useEffect(() => { load(); }, [load]);
+    api.get<ListResult>('/company-documents', { params: { category: category || undefined, search: q || undefined, from: from || undefined, to: to || undefined } })
+      .then((r) => { if (live) setData(r.data); })
+      .catch((e) => { if (live) { setData({ rows: [], capped: false, cap: 0 }); setLoadError(errMsg(e)); } });
+    return () => { live = false; };
+  }, [category, q, from, to]);
+  useEffect(() => load(), [load]);
+  const ready = !!data;
+  useEffect(() => {
+    if (ready && opened) document.getElementById(`document-${opened}`)?.scrollIntoView({ block: 'center' });
+  }, [ready, opened]);
 
   const groups = useMemo(() => {
     const rows = data?.rows ?? [];
@@ -102,22 +96,15 @@ export default function DocumentsPage() {
 
   return (
     <Box sx={{ p: { xs: 2, md: 3 } }}>
-      <Typography sx={{ fontSize: BIG.title, fontWeight: 800, mb: 2 }}>Documents</Typography>
-      <MgmtNav />
-
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }} sx={{ mb: 2 }}>
-        <TextField
-          value={search} onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by title or description" size="medium" sx={{ flex: 1, minWidth: 240 }}
-          inputProps={{ 'aria-label': 'Search documents', style: { fontSize: BIG.body } }}
-          InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon /></InputAdornment> }}
-        />
+      <Stack direction="row" justifyContent="space-between" alignItems="center" gap={2} flexWrap="wrap" sx={{ mb: 2 }}>
+        <Typography component="h1" sx={{ fontSize: BIG.title, fontWeight: 800 }}>Documents</Typography>
         {canManage && (
           <Button variant="contained" sx={{ ...bigBtn, px: 3 }} onClick={() => setEditing('new')}>Add document</Button>
         )}
       </Stack>
+      <MgmtNav />
 
-      <Stack direction="row" spacing={1} sx={{ mb: 3, flexWrap: 'wrap', rowGap: 1 }} role="group" aria-label="Category">
+      <Stack direction="row" spacing={1} useFlexGap sx={{ mb: 3, flexWrap: 'wrap' }} role="group" aria-label="Category">
         {[{ key: '', label: 'All', color: '#374151' }, ...DOCUMENT_CATEGORIES].map((c) => (
           <Chip
             key={c.key || 'all'} label={c.label} clickable
@@ -138,11 +125,11 @@ export default function DocumentsPage() {
           <Paper>
             <EmptyState
               icon={<FolderOpenRoundedIcon />}
-              title={query || category ? 'No documents match' : 'No documents yet'}
-              message={query || category
-                ? 'Try another word or category.'
+              title={on || category ? 'No documents match' : 'No documents yet'}
+              message={on || category
+                ? 'Try another word, other days or another category.'
                 : canManage ? 'Add the first training file, SOP or target sheet.' : 'Documents shared by management will appear here.'}
-              onCreate={canManage && !query && !category ? () => setEditing('new') : undefined}
+              onCreate={canManage && !on && !category ? () => setEditing('new') : undefined}
               createLabel="Add document"
             />
           </Paper>
@@ -160,7 +147,7 @@ export default function DocumentsPage() {
                 </Typography>
                 <Stack spacing={1.5}>
                   {g.docs.map((d) => (
-                    <Paper key={d.id} sx={{ p: 2.5, borderRadius: 2, borderLeft: `8px solid ${g.color}` }}>
+                    <Paper key={d.id} id={`document-${d.id}`} sx={{ p: 2.5, borderRadius: 2, borderLeft: `8px solid ${g.color}`, ...(d.id === opened ? { outline: '3px solid', outlineColor: 'primary.main' } : {}) }}>
                       <Stack direction="row" alignItems="flex-start" spacing={1}>
                         <Box sx={{ flex: 1, minWidth: 0 }}>
                           <Typography sx={{ fontSize: 20, fontWeight: 800 }}>{d.title}</Typography>
@@ -186,7 +173,7 @@ export default function DocumentsPage() {
                         ) : d.files.map((f) => (
                           <Stack key={f.id} direction="row" spacing={1} alignItems="center">
                             <InsertDriveFileOutlinedIcon fontSize="small" color="action" />
-                            <Link component="button" type="button" underline="hover" onClick={() => openFile(f)}
+                            <Link component="button" type="button" underline="hover" onClick={() => openAttachment(f)}
                               sx={{ fontSize: 17, textAlign: 'left', wordBreak: 'break-all' }}>
                               {f.name}
                             </Link>
@@ -195,10 +182,10 @@ export default function DocumentsPage() {
                         ))}
                       </Stack>
 
-                      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap' }}>
+                      <Stack direction="row" spacing={1} useFlexGap alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap' }}>
                         <Typography sx={{ fontSize: 15 }} color="text.secondary">Uploaded by</Typography>
                         {d.uploadedByName
-                          ? <StaffName name={d.uploadedByName} userId={d.uploadedById} inline size={20} />
+                          ? <StaffName name={d.uploadedByName} userId={d.uploadedById} inline size={32} />
                           : <Typography sx={{ fontSize: 15 }} color="text.secondary">—</Typography>}
                         <Typography sx={{ fontSize: 15 }} color="text.secondary">on {shortDate(d.uploadedAt)}</Typography>
                       </Stack>

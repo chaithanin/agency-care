@@ -4,7 +4,7 @@ import {
   Box, Typography, Card, CardContent, Chip, Stack, TextField, MenuItem,
   CircularProgress, Alert, Snackbar, IconButton, Tooltip, Button, Dialog, DialogTitle,
   DialogContent, DialogActions, FormControlLabel, Checkbox, Divider, InputAdornment, Menu,
-  useMediaQuery, useTheme, Link, Avatar,
+  useMediaQuery, useTheme, Link, Avatar, Accordion, AccordionDetails, AccordionSummary,
 } from '@mui/material';
 import { DragDropContext, Droppable, Draggable, DropResult } from 'react-beautiful-dnd';
 import SettingsIcon from '@mui/icons-material/Settings';
@@ -15,12 +15,11 @@ import AddIcon from '@mui/icons-material/Add';
 import EventBusyIcon from '@mui/icons-material/EventBusy';
 import CloseIcon from '@mui/icons-material/Close';
 import EditIcon from '@mui/icons-material/Edit';
-import HistoryIcon from '@mui/icons-material/History';
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded';
 import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
 import EventBusyRoundedIcon from '@mui/icons-material/EventBusyRounded';
 import PercentRoundedIcon from '@mui/icons-material/PercentRounded';
-import DescriptionRoundedIcon from '@mui/icons-material/DescriptionRounded';
+import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import PrintRoundedIcon from '@mui/icons-material/PrintRounded';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
@@ -60,6 +59,9 @@ import ColumnsMenu from '../components/ColumnsMenu';
 import BulkBar from '../components/BulkBar';
 import InlineEdit from '../components/InlineEdit';
 import StaffName from '../components/StaffName';
+import DealHistory from '../components/deal/DealHistory';
+import DealKeyFacts from '../components/deal/DealKeyFacts';
+import type { DealActivityData } from '../components/deal/dealActivity';
 import { initialsOf } from '../components/PersonChip';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
@@ -1321,6 +1323,8 @@ type DetailResp = {
   unreportedVisits?: number;
   lastReportBasis?: string;
   leadActivityCount?: Record<string, number>;
+  /** The sellers' reports and everything that changed, in words: the top of the dialog. */
+  activity?: DealActivityData;
   leadRecords?: {
     tasks: LeadRec[]; notes: LeadRec[]; documents: LeadRec[]; appointments: LeadRec[]; conversations: LeadRec[];
   } | null;
@@ -1328,15 +1332,18 @@ type DetailResp = {
 type LeadRec = { id: string; kind: string; status: string | null; dueDate: string | null; createdAt: string; title: string | null; text: string | null; url: string | null; channel: string | null; createdById?: string | null; createdByName?: string | null; editedById?: string | null; editedByName?: string | null; editedAt?: string | null; imported?: boolean };
 type LeadOpt = { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; primaryType: string };
 
-const ACTION_LABEL: Record<string, string> = {
-  create: 'Create Deal', update: 'Edit', delete: 'Delete deal',
-};
-
-function dtLocal(iso: string) {
-  return new Date(iso).toLocaleString('en-GB', {
-    day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok',
-  });
+/** A section read now and then. What is inside is loaded when it is first opened, and kept after that. */
+function Folded({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
+  return (
+    <Accordion variant="outlined" disableGutters TransitionProps={{ mountOnEnter: true }}>
+      <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
+        <Stack direction="row" alignItems="center" spacing={1}>{icon}<Typography fontWeight={700} fontSize={17}>{title}</Typography></Stack>
+      </AccordionSummary>
+      <AccordionDetails>{children}</AccordionDetails>
+    </Accordion>
+  );
 }
+
 // input datetime-local Show/รับเป็นเวลาไทย (Asia/Bangkok) ไม่ใช่ UTC
 function toLocalInput(iso: string | null) {
   if (!iso) return '';
@@ -1748,67 +1755,51 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
 
         {d && (
           <>
-            {/* Status + Agency + Deal-value pills — a touch bigger */}
-            <Stack direction="row" spacing={1} sx={{ mb: 1.5, flexWrap: 'wrap', gap: 0.75 }}>
-              <Chip label={d.stageLabel} color="primary" sx={{ fontWeight: 700, height: 30, fontSize: 14 }} />
-              {d.agency && <Chip variant="outlined" label={d.agency.name} sx={{ height: 30, fontSize: 14, fontWeight: 600 }} />}
-              {d.value > 0 && <Chip variant="outlined" label={`${money(d.value)}`} sx={{ height: 30, fontSize: 14, fontWeight: 600 }} />}
-            </Stack>
-            <Typography fontSize={12} color="text.secondary" sx={{ mb: 2 }}>
-              {/* Booking.saleId / closerId are User ids (schema: "User (เซล)", "User — closer"). */}
-              {d.bookingNo}
-              {d.saleName && <>{' · Sales: '}<StaffName name={d.saleName} userId={d.saleId} inline variant="inherit" size={18} /></>}
-              {d.closerName && <>{' · Closer: '}<StaffName name={d.closerName} userId={d.closerId} inline variant="inherit" size={18} /></>}
-            </Typography>
-
-            <Stack spacing={1.75}>
-              {/* Customer info — big name + Open/Change icons (Open = new tab; Change = picker with Cancel) */}
-              {data.lead && !changingLink && (
-                <Stack direction="row" alignItems="center" spacing={0.5} sx={{ py: 0.25 }}>
-                  <Typography variant="h6" fontWeight={800} noWrap sx={{ flex: 1, minWidth: 0 }}>
-                    {data.lead.name}
-                    <Chip size="small" label={data.lead.primaryType} sx={{ ml: 1, height: 18, fontSize: 10, verticalAlign: 'middle' }} />
-                  </Typography>
+            <DealKeyFacts deal={{ ...d, customerName: data.lead?.name || d.customerName }} activity={data.activity}
+              customerActions={data.lead && !changingLink ? (
+                <>
+                  <Chip size="small" label={data.lead.primaryType} />
                   <Tooltip title="Open customer in a new tab">
-                    <IconButton size="small" aria-label="Open customer in a new tab" onClick={() => window.open(`/customers/${data.lead!.id}`, '_blank')}><OpenInNewIcon fontSize="small" /></IconButton>
+                    <IconButton aria-label="Open customer in a new tab" onClick={() => window.open(`/customers/${data.lead!.id}`, '_blank')}><OpenInNewIcon fontSize="small" /></IconButton>
                   </Tooltip>
                   {isManager && (
                     <Tooltip title="Change linked customer (you can cancel)">
-                      <IconButton size="small" aria-label="Change linked customer" disabled={linking} onClick={() => setChangingLink(true)}><SwapHorizIcon fontSize="small" /></IconButton>
+                      <IconButton aria-label="Change linked customer" disabled={linking} onClick={() => setChangingLink(true)}><SwapHorizIcon fontSize="small" /></IconButton>
                     </Tooltip>
                   )}
-                </Stack>
-              )}
+                </>
+              ) : undefined} />
 
-              {/* ลูกค้าที่ผูก (leadId) */}
-              {/* เฟส 2 — ระบบเสนอ Lead ที่น่าจะใช่ ให้กดยืนยันผูก */}
-              {!data.lead && leadSug.length > 0 && (
-                <Box sx={{ p: 1, borderRadius: 1, border: '1px dashed', borderColor: 'info.main', bgcolor: 'info.light', mb: 0.5 }}>
-                  <Typography fontSize={11} fontWeight={700} color="info.dark" sx={{ mb: 0.5 }}>
-                    Suggested customer{leadSug.length > 1 ? 's' : ''} for this deal
-                  </Typography>
-                  <Stack spacing={0.5}>
-                    {leadSug.map((sg) => (
-                      <Stack key={sg.id} direction="row" alignItems="center" spacing={1}
-                        sx={{ p: 0.5, borderRadius: 1, bgcolor: 'background.paper' }}>
-                        <Box sx={{ flex: 1, minWidth: 0 }}>
-                          <Typography fontSize={12} fontWeight={600} noWrap>{sg.name}</Typography>
-                          <Typography fontSize={10} color="text.secondary" noWrap>
-                            {sg.phone ? `☎ ${sg.phone} · ` : ''}{sg.reasons.join(' · ')} ({sg.score}%)
-                          </Typography>
-                        </Box>
-                        <Button size="small" variant="contained" disabled={linking}
-                          onClick={() => linkLead(sg.id)}>Link</Button>
-                      </Stack>
-                    ))}
-                  </Stack>
-                </Box>
-              )}
+            {(!data.lead || changingLink) && (
+              <Stack spacing={1} sx={{ mb: 2 }}>
+                {/* ลูกค้าที่ผูก (leadId) */}
+                {/* เฟส 2 — ระบบเสนอ Lead ที่น่าจะใช่ ให้กดยืนยันผูก */}
+                {!data.lead && leadSug.length > 0 && (
+                  <Box sx={{ p: 1, borderRadius: 1, border: '1px dashed', borderColor: 'info.main', bgcolor: 'info.light', mb: 0.5 }}>
+                    <Typography fontSize={11} fontWeight={700} color="info.dark" sx={{ mb: 0.5 }}>
+                      Suggested customer{leadSug.length > 1 ? 's' : ''} for this deal
+                    </Typography>
+                    <Stack spacing={0.5}>
+                      {leadSug.map((sg) => (
+                        <Stack key={sg.id} direction="row" alignItems="center" spacing={1}
+                          sx={{ p: 0.5, borderRadius: 1, bgcolor: 'background.paper' }}>
+                          <Box sx={{ flex: 1, minWidth: 0 }}>
+                            <Typography fontSize={12} fontWeight={600} noWrap>{sg.name}</Typography>
+                            <Typography fontSize={10} color="text.secondary" noWrap>
+                              {sg.phone ? `☎ ${sg.phone} · ` : ''}{sg.reasons.join(' · ')} ({sg.score}%)
+                            </Typography>
+                          </Box>
+                          <Button size="small" variant="contained" disabled={linking}
+                            onClick={() => linkLead(sg.id)}>Link</Button>
+                        </Stack>
+                      ))}
+                    </Stack>
+                  </Box>
+                )}
 
-              {/* Link/change customer — shown when the deal isn't linked (imports / manual bookings) or when
-                  the user chose to change it. Picking re-links immediately (non-committal until then — Cancel
-                  keeps the original). Phone fills from the customer via load's fill-if-empty. */}
-              {(!data.lead || changingLink) && (
+                {/* Link/change customer — shown when the deal isn't linked (imports / manual bookings) or when
+                    the user chose to change it. Picking re-links immediately (non-committal until then — Cancel
+                    keeps the original). Phone fills from the customer via load's fill-if-empty. */}
                 <Stack direction="row" spacing={1} alignItems="center">
                   <Autocomplete
                     fullWidth size="small" options={leadOpts}
@@ -1822,7 +1813,14 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                   />
                   {changingLink && <Button size="small" onClick={() => setChangingLink(false)} disabled={linking}>Cancel</Button>}
                 </Stack>
-              )}
+              </Stack>
+            )}
+
+            {data.activity && <DealHistory activity={data.activity} unreported={data.unreportedVisits} />}
+
+            <Divider sx={{ my: 2 }} />
+            <Typography component="h3" sx={{ fontSize: 20, fontWeight: 800, mb: 1.5 }}>Deal details</Typography>
+            <Stack spacing={1.75}>
               {/* Deal Name + Phone */}
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
                 <TextField size="small" label="Deal name" value={form.dealName} onChange={f('dealName')} fullWidth
@@ -1946,9 +1944,6 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                   onChange={(agencyId) => setForm((s) => ({ ...s, agencyId }))}
                 />
               )}
-              {d.lostReason && (
-                <Alert severity="warning" sx={{ py: 0 }}>Lost reason: {d.lostReason}</Alert>
-              )}
 
               {/* Agency Salesperson Name + Contact (the referring agent — used for commission) */}
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
@@ -2059,16 +2054,16 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
             <Divider sx={{ my: 2 }} />
             <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
               <TaskAltIcon fontSize="small" color="action" />
-              <Typography fontWeight={600} fontSize={14}>Related tasks ({data.tasks.length})</Typography>
+              <Typography fontWeight={600} fontSize={18}>Related tasks ({data.tasks.length})</Typography>
             </Stack>
-            {data.tasks.length === 0 && <Typography fontSize={12} color="text.disabled">No tasks yet</Typography>}
+            {data.tasks.length === 0 && <Typography fontSize={16} color="text.disabled">No tasks yet</Typography>}
             <Stack spacing={0.5}>
               {data.tasks.map((t) => (
                 <Stack key={t.id} direction="row" alignItems="center" spacing={1}>
-                  <Chip size="small" label={statusLabel(t.status)} sx={{ height: 18, fontSize: 10 }}
+                  <Chip size="small" label={statusLabel(t.status)}
                     color={statusColor(t.status)} />
-                  <Typography fontSize={12} sx={{ flex: 1 }} noWrap>{t.title}</Typography>
-                  {t.dueDate && <Typography fontSize={11} color="text.secondary">{fmtDate(t.dueDate)}</Typography>}
+                  <Typography fontSize={16} sx={{ flex: 1 }} noWrap>{t.title}</Typography>
+                  {t.dueDate && <Typography fontSize={14} color="text.secondary">{fmtDate(t.dueDate)}</Typography>}
                 </Stack>
               ))}
             </Stack>
@@ -2076,21 +2071,21 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
             {data.lead && data.leadRecords && (
               <>
                 <Divider sx={{ my: 2 }} />
-                <Typography fontWeight={700} fontSize={13} color="info.main" sx={{ mb: 1 }}>
+                <Typography fontWeight={700} fontSize={17} color="info.main" sx={{ mb: 1 }}>
                   Customer record · {data.lead.name}
                 </Typography>
 
                 {/* Tasks จาก lead — กดปิดได้ */}
                 {data.leadRecords.tasks.length > 0 && (
                   <Box sx={{ mb: 1.5 }}>
-                    <Typography fontSize={12} fontWeight={600} sx={{ mb: 0.5 }}>Tasks ({data.leadRecords.tasks.length})</Typography>
+                    <Typography fontSize={16} fontWeight={600} sx={{ mb: 0.5 }}>Tasks ({data.leadRecords.tasks.length})</Typography>
                     <Stack spacing={0.5}>
                       {data.leadRecords.tasks.map((t) => (
                         <Stack key={t.id} direction="row" alignItems="center" spacing={1}>
-                          <Chip size="small" label={statusLabel(t.status ?? 'pending')} sx={{ height: 18, fontSize: 10 }}
+                          <Chip size="small" label={statusLabel(t.status ?? 'pending')}
                             color={statusColor(t.status ?? 'pending')} />
-                          <Typography fontSize={12} sx={{ flex: 1 }} noWrap>{t.title || t.text || 'Task'}</Typography>
-                          {t.dueDate && <Typography fontSize={11} color="text.secondary">{fmtDate(t.dueDate)}</Typography>}
+                          <Typography fontSize={16} sx={{ flex: 1 }} noWrap>{t.title || t.text || 'Task'}</Typography>
+                          {t.dueDate && <Typography fontSize={14} color="text.secondary">{fmtDate(t.dueDate)}</Typography>}
                           {t.status !== 'done' && (
                             <Button size="small" disabled={busyRec} onClick={() => completeLeadTask(t.id)}>Done</Button>
                           )}
@@ -2103,7 +2098,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                 {/* Documents / Quotation / Contract */}
                 {data.leadRecords.documents.length > 0 && (
                   <Box sx={{ mb: 1.5 }}>
-                    <Typography fontSize={12} fontWeight={600} sx={{ mb: 0.5 }}>Documents ({data.leadRecords.documents.length})</Typography>
+                    <Typography fontSize={16} fontWeight={600} sx={{ mb: 0.5 }}>Documents ({data.leadRecords.documents.length})</Typography>
                     <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                       {data.leadRecords.documents.map((f) => (
                         <Chip key={f.id} size="small" icon={<AttachFileIcon />} label={f.title || f.kind}
@@ -2116,17 +2111,17 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                 {/* Appointments */}
                 {data.leadRecords.appointments.length > 0 && (
                   <Box sx={{ mb: 1.5 }}>
-                    <Typography fontSize={12} fontWeight={600} sx={{ mb: 0.5 }}>Appointments ({data.leadRecords.appointments.length})</Typography>
+                    <Typography fontSize={16} fontWeight={600} sx={{ mb: 0.5 }}>Appointments ({data.leadRecords.appointments.length})</Typography>
                     <Stack spacing={0.3}>
                       {data.leadRecords.appointments.map((a) => (
-                        <Typography key={a.id} fontSize={12}>📅 {a.title || a.text || 'Appointment'} {a.dueDate ? `· ${fmtDate(a.dueDate)}` : ''}</Typography>
+                        <Typography key={a.id} fontSize={16}>📅 {a.title || a.text || 'Appointment'} {a.dueDate ? `· ${fmtDate(a.dueDate)}` : ''}</Typography>
                       ))}
                     </Stack>
                   </Box>
                 )}
 
                 {/* General Note — shared per-lead note thread; also recorded in the customer's General Note tab. Management/Sales edit·delete; Agency Support view-only */}
-                <Typography fontSize={12} fontWeight={600} sx={{ mb: 0.5 }}>General Note ({data.leadRecords.conversations.length})</Typography>
+                <Typography fontSize={16} fontWeight={600} sx={{ mb: 0.5 }}>General Note ({data.leadRecords.conversations.length})</Typography>
                 <Stack spacing={0.5} sx={{ mb: 1 }}>
                   {data.leadRecords.conversations.slice(0, 8).map((c) => (
                     <Box key={c.id} sx={{ p: 0.75, borderRadius: 1, bgcolor: 'action.hover' }}>
@@ -2139,7 +2134,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                       ) : (
                         <>
                           <Stack direction="row" alignItems="flex-start" spacing={0.5}>
-                            <Typography fontSize={12} sx={{ flex: 1, whiteSpace: 'pre-wrap' }}>{c.text || c.title}</Typography>
+                            <Typography fontSize={16} sx={{ flex: 1, whiteSpace: 'pre-wrap' }}>{c.text || c.title}</Typography>
                             {canEditConv && (
                               <>
                                 <Tooltip title="Edit note"><IconButton size="small" aria-label="Edit note" onClick={() => { setEditConvId(c.id); setEditConvText(c.text || ''); }}><EditIcon sx={{ fontSize: 14 }} /></IconButton></Tooltip>
@@ -2147,16 +2142,16 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                               </>
                             )}
                           </Stack>
-                          <Typography fontSize={10} color="text.secondary">
+                          <Typography fontSize={14} color="text.secondary">
                             {/* createdById / editedById are User ids (deals.service leadRecordsGrouped). */}
-                            {c.imported ? 'Imported note · ' : c.createdByName ? <><StaffName name={c.createdByName} userId={c.createdById} inline variant="inherit" size={14} />{' · '}</> : ''}{fmtDate(c.createdAt)}
-                            {c.editedByName && c.editedAt ? <>{' · ✎ edited by '}<StaffName name={c.editedByName} userId={c.editedById} inline variant="inherit" size={14} />{` ${fmtDate(c.editedAt)}`}</> : ''}
+                            {c.imported ? 'Imported note · ' : c.createdByName ? <><StaffName name={c.createdByName} userId={c.createdById} inline variant="inherit" size={24} />{' · '}</> : ''}{fmtDate(c.createdAt)}
+                            {c.editedByName && c.editedAt ? <>{' · ✎ edited by '}<StaffName name={c.editedByName} userId={c.editedById} inline variant="inherit" size={24} />{` ${fmtDate(c.editedAt)}`}</> : ''}
                           </Typography>
                         </>
                       )}
                     </Box>
                   ))}
-                  {data.leadRecords.conversations.length === 0 && <Typography fontSize={11} color="text.secondary">No notes yet.</Typography>}
+                  {data.leadRecords.conversations.length === 0 && <Typography fontSize={14} color="text.secondary">No notes yet.</Typography>}
                 </Stack>
                 {canEditConv ? (
                   <Stack direction="row" spacing={1}>
@@ -2165,113 +2160,21 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                     <Button variant="outlined" disabled={busyRec || !noteText.trim()} onClick={addConversation}>Add</Button>
                   </Stack>
                 ) : (
-                  <Typography fontSize={11} color="text.secondary">Agency Support has view-only access to general notes.</Typography>
+                  <Typography fontSize={14} color="text.secondary">Agency Support has view-only access to general notes.</Typography>
                 )}
               </>
             )}
 
+            {/* Money comes last and folded: read now and then, and long. Each is loaded when it is opened. */}
+            <Divider sx={{ my: 2 }} />
             {/* Phase 2 — the customer's payment schedule, the same panel the Payments page shows. */}
-            <Divider sx={{ my: 2 }} />
-            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
-              <PaymentsRoundedIcon fontSize="small" color="action" />
-              <Typography fontWeight={600} fontSize={14}>Payments</Typography>
-            </Stack>
-            <DealPaymentsPanel dealId={id} canEdit={canSendBooking} />
+            <Folded icon={<PaymentsRoundedIcon color="action" />} title="Payments">
+              <DealPaymentsPanel dealId={id} canEdit={canSendBooking} />
+            </Folded>
             {/* Phase 3 — the commission entries on this deal, and the basis they run on. */}
-            <Divider sx={{ my: 2 }} />
-            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
-              <PercentRoundedIcon fontSize="small" color="action" />
-              <Typography fontWeight={600} fontSize={14}>Commission</Typography>
-            </Stack>
-            <DealCommissionPanel dealId={id} canReview={canSendBooking} canApprove={canSendBooking} />
-
-            {/* The last report (owner, 2026-10-26) — what was said the last time somebody saw this
-                customer, on the card rather than behind a hunt through the visit list. */}
-            <Divider sx={{ my: 2 }} />
-            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
-              <DescriptionRoundedIcon fontSize="small" color="action" />
-              <Typography fontWeight={600} fontSize={14}>Last report</Typography>
-              {data.lastReport && !data.lastReport.onThisDeal && (
-                <Tooltip title="Recorded against this customer, not against this deal">
-                  <Chip size="small" variant="outlined" label="customer" sx={{ height: 18, fontSize: 10 }} />
-                </Tooltip>
-              )}
-            </Stack>
-            {data.lastReport ? (
-              <Box sx={{ borderLeft: '3px solid', borderColor: 'primary.main', pl: 1.5, py: 0.5 }}>
-                <Typography fontSize={12} color="text.secondary">
-                  {dtLocal(data.lastReport.visitAt)}
-                  {/* Name only: byName is the writer OR the visit's sale, so the id is not carried. */}
-                  {data.lastReport.byName ? <>{' · '}<StaffName name={data.lastReport.byName} inline variant="inherit" size={16} /></> : ''}
-                  {data.lastReport.visitNo ? ` · ${data.lastReport.visitNo}` : ''}
-                </Typography>
-                {/* Each line is labelled: "result" and "what they said" are different things, and a
-                    wall of unlabelled text is what made people stop reading these. */}
-                {([
-                  ['What happened', data.lastReport.result],
-                  ['Note', data.lastReport.note],
-                  ['Their view', data.lastReport.feedback],
-                  ['Problem / help needed', data.lastReport.problemHelp],
-                  ['Next action', data.lastReport.nextAction],
-                ] as [string, string | null][]).filter(([, v]) => !!v).map(([label, v]) => (
-                  <Box key={label} sx={{ mt: 0.75 }}>
-                    <Typography fontSize={10.5} fontWeight={700} color="text.secondary" textTransform="uppercase">{label}</Typography>
-                    <Typography fontSize={13} sx={{ whiteSpace: 'pre-wrap' }}>{v}</Typography>
-                  </Box>
-                ))}
-                {data.lastReport.discussionTopics.length > 0 && (
-                  <Stack direction="row" gap={0.5} flexWrap="wrap" sx={{ mt: 0.75 }}>
-                    {data.lastReport.discussionTopics.map((t) => (
-                      <Chip key={t} size="small" variant="outlined" label={t} sx={{ height: 20, fontSize: 11 }} />
-                    ))}
-                  </Stack>
-                )}
-                {data.lastReport.nextVisitDate && (
-                  <Typography fontSize={12} color="text.secondary" sx={{ mt: 0.75 }}>
-                    Next visit planned {new Date(data.lastReport.nextVisitDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Bangkok' })}
-                    {data.lastReport.nextPlanStatus ? ` · ${data.lastReport.nextPlanStatus}` : ''}
-                  </Typography>
-                )}
-              </Box>
-            ) : (
-              <Typography fontSize={12} color="text.disabled">
-                {(data.unreportedVisits ?? 0) > 0
-                  ? `No report written yet — ${data.unreportedVisits} visit${data.unreportedVisits === 1 ? '' : 's'} recorded with nothing written`
-                  : 'No report yet'}
-              </Typography>
-            )}
-            {data.lastReport && (data.unreportedVisits ?? 0) > 0 && (
-              <Typography fontSize={11} color="warning.main" sx={{ mt: 0.75 }}>
-                {data.unreportedVisits} more visit{data.unreportedVisits === 1 ? '' : 's'} with nothing written up
-              </Typography>
-            )}
-
-            <Divider sx={{ my: 2 }} />
-            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
-              <HistoryIcon fontSize="small" color="action" />
-              <Typography fontWeight={600} fontSize={14}>Timeline</Typography>
-            </Stack>
-            <Stack spacing={1}>
-              {data.timeline.map((e) => (
-                <Box key={e.id} sx={{
-                  borderLeft: '2px solid', pl: 1.5, py: 0.25,
-                  borderColor: e.source === 'lead' ? 'info.main' : 'divider',
-                }}>
-                  <Typography fontSize={12} fontWeight={600} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                    {e.source === 'lead' && (
-                      <Chip label={e.label} size="small" color="info" variant="outlined" sx={{ height: 15, fontSize: 8 }} />
-                    )}
-                    {e.source === 'deal'
-                      ? `${ACTION_LABEL[e.kind] ?? e.label}${e.detail?.remark ? `: ${e.detail.remark}` : ''}`
-                      : (e.summary || e.label)}
-                  </Typography>
-                  <Typography fontSize={11} color="text.secondary">
-                    {dtLocal(e.at)}{e.by ? <>{' · '}<StaffName name={e.by} inline variant="inherit" size={16} /></> : ''}{e.source === 'lead' ? ' · from Lead' : ''}
-                  </Typography>
-                </Box>
-              ))}
-              {data.timeline.length === 0 && <Typography fontSize={12} color="text.disabled">No history yet</Typography>}
-            </Stack>
+            <Folded icon={<PercentRoundedIcon color="action" />} title="Commission">
+              <DealCommissionPanel dealId={id} canReview={canSendBooking} canApprove={canSendBooking} />
+            </Folded>
           </>
         )}
       </DialogContent>
