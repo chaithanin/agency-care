@@ -193,7 +193,6 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
             {/* the people of this visit and anybody tagged talk here and are rung (2026-12-08) */}
             <Box sx={{ mt: 2 }}><RecordChat type="office_visit" id={v.id} /></Box>
           </Box>
-          {/* Beside the summary: the chat about this visit (RecordChat) goes here, in a Box with flex: 2 and minWidth: 0. */}
         </Stack>
       )}
     </Box>
