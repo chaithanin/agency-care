@@ -9,6 +9,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { bangkokToday, requireDayUTC } from '../common/day-range';
 import { checkCallOrText } from '../common/call-or-text';
+import { reportOnlyType } from '../common/report-types';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
@@ -276,11 +277,13 @@ export class AgencyMatrixService {
     // a plain direct-recorded call (call_followup) keeps its existing dialog behavior, untouched.
     const navPlanIdByKey = new Map<string, string>();
     for (const vp of vps) {
-      const type = this.visitActionToMatrix(vp.actionType, vp.status);
+      // a report type with no visit and no call says its own letter (2026-12-08)
+      const own = reportOnlyType(vp.workflowTemplate);
+      const type = own?.matrix ?? this.visitActionToMatrix(vp.actionType, vp.status);
       const dstr = ymd(vp.planDate);
       const key = `${vp.agencyId}|${dstr}|${type}`;
       const isCallText = vp.workflowTemplate === 'call_appointment';
-      const navigable = type === 'plan' || type === 'visit' || (type === 'call' && isCallText);
+      const navigable = type === 'plan' || type === 'visit' || (type === 'call' && isCallText) || !!own;
       if (navigable && !navPlanIdByKey.has(key)) navPlanIdByKey.set(key, vp.id);
       // #call-text-redesign — suppress the PREMATURE C cell for a pending Call/Text plan (its P cell
       // represents it until the whole workflow completes; the C ✓ appears only once status=done).
@@ -308,7 +311,7 @@ export class AgencyMatrixService {
       !['call', 'visit_us', 'bring_customer', 'other'].includes(a ?? '');
     const visitFamilyByAgencyDate = new Map<string, { id: string; createdAt: number }>();
     for (const vp of vps) {
-      if (!isVisitFamilyAction(vp.actionType)) continue;
+      if (!isVisitFamilyAction(vp.actionType) || reportOnlyType(vp.workflowTemplate)) continue;
       const k = `${vp.agencyId}|${ymd(vp.planDate)}`;
       const createdAt = (vp.createdAt as Date | null)?.getTime() ?? 0;
       const prev = visitFamilyByAgencyDate.get(k);

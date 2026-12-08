@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { LastVisitCandidate, VISIT_TYPE_LABEL, VisitType, pickLastVisit } from './visit-fields.rules';
+import {
+  LastVisitCandidate, VISIT_TYPE_LABEL, VisitType, isVisitType, pickLastVisit, visitTypeOf, visitTypeWhere,
+} from './visit-fields.rules';
+import { planTypeLabel, planTypeWhere } from '../common/report-types';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertInternal, seesEveryDeal } from '../common/deal-visibility';
 import { businessInstants, dayRangeFilter } from '../common/day-range';
@@ -20,9 +23,14 @@ export class VisitRecordsService {
 
   constructor(private db: PrismaService) {}
 
-  /** Planned visits carry a plan date and a status, not a report — they are shown, never counted as visits. */
+  /**
+   * Planned visits carry a plan date and a status, not a report — they are shown, never counted as visits.
+   * A finished plan's status is `done`; 'completed' is not a VisitStatus, so every finished plan read
+   * "Planned" here until 2026-12-08.
+   */
   private planStatusLabel(status: string): string {
-    return status === 'completed' ? 'Completed' : status === 'cancelled' ? 'Cancelled' : 'Planned';
+    return status === 'done' ? 'Completed' : status === 'cancelled' ? 'Cancelled'
+      : status === 'rescheduled' || status === 'postponed' ? 'Moved' : 'Planned';
   }
 
   async list(user: RequestUser, q: {
@@ -50,17 +58,31 @@ export class VisitRecordsService {
     if (mine) {
       where.OR = [{ saleId: user.id }, { saleIds: { has: user.id } }, { createdById: user.id }];
     }
-    if (q.visitType) where.visitType = q.visitType;
+    // Call, Text and We Visit the Agency Office are plans; every other type is an office visit, and a
+    // few of them are also plans reported as that type (2026-12-08).
+    const planType = q.visitType ? planTypeWhere(q.visitType) : null;
+    const officeType = !q.visitType || isVisitType(q.visitType) || !planType;
+    if (q.visitType) {
+      const byType = visitTypeWhere(q.visitType);
+      // beside the reader's own `OR`, never in place of it
+      if ('OR' in byType) where.AND = [byType];
+      else Object.assign(where, byType);
+    }
     if (q.agencyId) where.agencyId = q.agencyId;
     if (q.projectId) where.projectId = q.projectId;
     // the Sales filter narrows within what the reader may already see; it never widens it
     if (q.saleId && !mine) where.OR = [{ saleId: q.saleId }, { saleIds: { has: q.saleId } }];
     if (visitRange) where.visitAt = businessInstants(visitRange); // visitAt is a timestamp; planDate below keeps the keys
 
-    const visits = await this.db.officeVisit.findMany({ where, orderBy: { visitAt: 'desc' }, take });
+    const visits = officeType ? await this.db.officeVisit.findMany({ where, orderBy: { visitAt: 'desc' }, take }) : [];
 
     // planned visits are folded in only when they are wanted and the filters could match them
-    const wantPlanned = q.includePlanned !== 'false' && !q.visitType && !q.projectId;
+    const wantPlanned = q.includePlanned !== 'false' && (!q.visitType || !!planType) && !q.projectId;
+    // The Sales filter names a user; a plan belongs to their employee record. Without this the filter
+    // narrowed the office visits and left everybody's plans beside them.
+    const saleEmployees = wantPlanned && q.saleId && !mine
+      ? (await this.db.employee.findMany({ where: { userId: q.saleId }, select: { id: true } })).map((e) => e.id)
+      : null;
     const plans = wantPlanned
       ? await this.db.visitPlan.findMany({
           where: {
@@ -68,7 +90,9 @@ export class VisitRecordsService {
             // a planned visit belongs to the employee it was assigned to
             ...(mine && user.employeeId ? { employeeId: user.employeeId } : {}),
             ...(mine && !user.employeeId ? { id: '__none__' } : {}),
+            ...(saleEmployees ? { employeeId: { in: saleEmployees } } : {}),
             ...(visitRange ? { planDate: visitRange } : {}),
+            ...(planType ?? {}),
           },
           orderBy: { planDate: 'desc' },
           take,
@@ -100,8 +124,8 @@ export class VisitRecordsService {
         source: 'office_visit' as const,
         at: v.visitAt,
         visitNo: v.visitNo,
-        visitType: v.visitType,
-        visitTypeLabel: v.visitType ? VISIT_TYPE_LABEL[v.visitType as VisitType] ?? v.visitType : 'Not set',
+        visitType: visitTypeOf(v) ?? v.visitType,
+        visitTypeLabel: VISIT_TYPE_LABEL[visitTypeOf(v) as VisitType] ?? v.visitType ?? 'Not set',
         status: v.status,
         by: [v.saleId, ...(v.saleIds ?? [])].filter(Boolean).map((id) => userName.get(id as string)).filter(Boolean)[0]
           ?? (v.createdById ? userName.get(v.createdById) ?? null : null),
@@ -127,7 +151,8 @@ export class VisitRecordsService {
         at: p.planDate,
         visitNo: null,
         visitType: null,
-        visitTypeLabel: 'Planned visit',
+        // "Call", "Text", "Old Customer" ...; a plan from before the types is just a planned visit
+        visitTypeLabel: planTypeLabel(p) ?? 'Planned visit',
         status: this.planStatusLabel(String(p.status)),
         by: empName.get(p.employeeId) ?? null,
         agencyId: p.agencyId,

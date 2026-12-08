@@ -14,8 +14,9 @@
  * both `visit_us` and `orientation`, and ticking either finds it. Keys are lower_snake_case
  * so "Visit Us", "visit us" and "visit_us" are one key.
  *
- * This module imports nothing, so a test can load it.
+ * This module imports only the table of report types, so a test can load it.
  */
+import { REPORT_ONLY_KEYS, REPORT_ONLY_TYPES } from '../common/report-types';
 
 /** "Visit Us" / "visit-us" / " visit_us " -> "visit_us". Empty for nothing. */
 export function keyOf(raw?: string | null): string {
@@ -36,6 +37,7 @@ const PLAN_TEMPLATE_KEY: Record<string, string> = {
   onboarding: 'onboarding',
   training: 'training',
   event: 'event',
+  ...Object.fromEntries(REPORT_ONLY_KEYS.map((k) => [k, REPORT_ONLY_TYPES[k].saleKey])),
 };
 
 export function planKeys(p: { workflowTemplate?: string | null; actionType?: string | null }): string[] {

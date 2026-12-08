@@ -20,7 +20,7 @@ import { PicVisitModal, type PicVisitRef } from './Crm360FlowPage';
 import { AuthPhoto } from '../components/LeadPhotosTab';
 import { businessToday } from '../utils/today';
 import { formatDate, formatDateTime, formatMoney, formatMoneyShort } from '../utils/format';
-import { statusLabel } from '../utils/status';
+import { statusColor, statusLabel } from '../utils/status';
 
 /**
  * Manager Report (owner, 2026-12-05): "the day full reporting from each department, sales, agency,
@@ -46,6 +46,14 @@ type PlanRow = {
   id: string; date: string; time: string | null; employeeId: string; seller: string; agencyId: string | null; agency: string;
   status: string; done: boolean; summary: string | null; recipient: string | null;
 };
+type CallRow = {
+  id: string; at: string; employeeId: string | null; seller: string; contact: string; direction: string | null; status: string | null;
+  durationSec: number | null; leadId: string | null; agencyId: string | null; campaign: boolean;
+};
+/** The list a figure of "We visited agencies" or "Calls" opens, below the figures. */
+type VisitList = 'done' | 'planned' | 'agencies';
+type CallList = 'done' | 'planned' | 'texts';
+type LogList = 'all' | 'outbound' | 'missed';
 type Split = Record<string, { planned: number; done: number }>;
 type DealMove = 'reservation' | 'holding' | 'closed' | 'cancelled';
 type DealRow = {
@@ -79,13 +87,13 @@ type Report = {
     newAgencies: number;
     drill?: { visits: PicVisitRef[]; tags: Record<string, number[]> };
   };
-  agencyVisits: { done: number; planned: number; agencies: number; bySeller: { employeeId: string; seller: string; count: number; agencies: number }[]; rows: PlanRow[] };
+  agencyVisits: { done: number; planned: number; agencies: number; bySeller: { employeeId: string; seller: string; count: number; agencies: number }[]; rows: PlanRow[];
+    /** Planned and not done; with `rows` they are the "Visits planned" figure. */
+    notDoneRows: PlanRow[] };
   calls: {
-    done: number; planned: number; textsDone: number; unmarked: number; rows: PlanRow[];
-    log: { total: number; outbound: number; missed: number; rows: {
-      id: string; at: string; employeeId: string | null; seller: string; contact: string; direction: string | null; status: string | null;
-      durationSec: number | null; leadId: string | null; agencyId: string | null; campaign: boolean;
-    }[] };
+    done: number; planned: number; textsDone: number; unmarked: number; rows: PlanRow[]; notDoneRows: PlanRow[]; textRows: PlanRow[];
+    /** `rows` is the newest page of the whole log; GET /manager-report/call-log has the rest, and each figure's own. */
+    log: { total: number; outbound: number; missed: number; rows: CallRow[] };
   };
   onlineLeads: { total: number; byChannel: { key: string; count: number }[]; rows: { id: string; name: string; channel: string | null; at: string; owners: string[] }[] };
   marketing: {
@@ -176,10 +184,14 @@ function BigTile({ label, value, sub, color, onClick, to }: { label: string; val
 }
 
 /** A figure inside a section. Opens its records when it has any; a zero is plain text. */
-function Fig({ label, value, onClick, to, tone }: { label: string; value: ReactNode; onClick?: () => void; to?: string; tone?: string }) {
+function Fig({ label, value, onClick, to, tone, active }: {
+  label: string; value: ReactNode; onClick?: () => void; to?: string; tone?: string;
+  /** Its list is the one shown below the figures. */
+  active?: boolean;
+}) {
   const n = typeof value === 'number' ? value : 1;
   return (
-    <DrillDown onClick={n > 0 ? onClick : undefined} to={n > 0 ? to : undefined} label={`Open ${label}`}>
+    <DrillDown onClick={n > 0 ? onClick : undefined} to={n > 0 ? to : undefined} active={active} label={`Open ${label}`}>
       <Box sx={{ p: 1.5, height: '100%', borderRadius: 1.5, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider' }}>
         <Typography sx={{ fontSize: 30, fontWeight: 800, lineHeight: 1.1, color: tone ?? 'text.primary' }}>{typeof value === 'number' ? num(value) : value}</Typography>
         <Typography sx={{ fontSize: 15, fontWeight: 600, color: 'text.secondary', mt: 0.25 }}>{label}</Typography>
@@ -253,6 +265,58 @@ function RowsTable<T>({ rows, cols, onRow, empty, max = 50, total }: {
   );
 }
 
+/** Planned calls, texts and visits: whether it was done says more than the bare status. */
+function PlanProgress({ r }: { r: PlanRow }) {
+  return <Chip size="small" variant="outlined" color={r.done ? 'success' : statusColor(r.status)} label={r.done ? 'Done' : r.status === 'done' ? 'No report yet' : statusLabel(r.status)} />;
+}
+
+/**
+ * The phone log behind a figure: all the calls, the outgoing ones, or the missed and rejected ones.
+ * The report carries the newest page of the whole log; the rest, and the other two lists, are read
+ * when they are opened, so the list is as long as the figure says.
+ */
+function CallLog({ kind, total, first, from, to, personId, onRow }: {
+  kind: LogList; total: number; first: CallRow[]; from: string; to: string; personId: string; onRow: (c: CallRow) => void;
+}) {
+  const [rows, setRows] = useState<CallRow[] | null>(kind === 'all' ? first : null);
+  const [count, setCount] = useState(total);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = useCallback((skip: number) => {
+    setBusy(true); setError('');
+    return api.get<{ total: number; rows: CallRow[] }>('/manager-report/call-log', { params: { from, to, kind, skip, ...(personId ? { employeeId: personId } : {}) } })
+      .then((r) => {
+        setCount(r.data.total);
+        // a call logged since the first page was read pushes the rest down a row: keep each call once
+        setRows((old) => { const had = skip ? old ?? [] : []; const ids = new Set(had.map((x) => x.id)); return [...had, ...r.data.rows.filter((x) => !ids.has(x.id))]; });
+      })
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setBusy(false));
+  }, [from, to, kind, personId]);
+  useEffect(() => { if (kind !== 'all') void load(0); }, [kind, load]);
+
+  return (
+    <>
+      {busy && !rows && <LinearProgress />}
+      {error && <LoadError what="the calls" error={error} compact onRetry={() => void load(rows?.length ?? 0)} />}
+      {rows && (
+        <RowsTable rows={rows} empty="No call in the phone log for this period." max={Infinity} onRow={onRow}
+          cols={[
+            { label: 'Time', render: (c) => formatDateTime(c.at), w: 150 },
+            { label: 'Seller', render: (c) => c.seller },
+            { label: 'Contact', render: (c) => c.contact },
+            { label: 'Result', render: (c) => `${c.direction === 'inbound' ? 'In' : 'Out'} · ${statusLabel(c.status ?? '') || '—'} · ${durationText(c.durationSec)}` },
+          ]} />
+      )}
+      {rows && rows.length < count && (
+        <Button size="small" disabled={busy} onClick={() => void load(rows.length)} sx={{ mt: 0.5 }}>
+          {busy ? 'Loading…' : `Load more (${num(rows.length)} of ${num(count)})`}
+        </Button>
+      )}
+    </>
+  );
+}
+
 // ── the page ──────────────────────────────────────────────────────────────────────────────────
 
 export default function ManagerReportPage({ role }: { role?: string }) {
@@ -272,6 +336,9 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const [targetsOpen, setTargetsOpen] = useState(false);
   const [dealFilter, setDealFilter] = useState<DealMove | null>(null);
   const [saleFilter, setSaleFilter] = useState<SaleState | null>(null);
+  const [visitList, setVisitList] = useState<VisitList>('done');
+  const [callList, setCallList] = useState<CallList>('done');
+  const [logList, setLogList] = useState<LogList>('all');
   const [visitModal, setVisitModal] = useState<{ pic: string; purpose: string; visits: PicVisitRef[] } | null>(null);
   const canSetTargets = !!role && TARGET_ROLES.includes(role);
 
@@ -308,6 +375,11 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const rangeText = from === to ? formatDate(from) : `${formatDate(from)} – ${formatDate(to)}`;
   const scrollTo = (id: string) => document.getElementById(`mr-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const openPlan = (r: { id: string }) => nav(`/visits/${r.id}`);
+  // a figure shows its own list below the figures and goes to it (2026-12-08: "when we click on the
+  // number it need to take us there"); each row then opens the record
+  const showVisits = (l: VisitList) => () => { setVisitList(l); scrollTo('agency-visit-rows'); };
+  const showCalls = (l: CallList) => () => { setCallList(l); scrollTo('call-plans'); };
+  const showLog = (l: LogList) => () => { setLogList(l); scrollTo('call-log'); };
   const personParam = (id: string, name: string) => `&employee=${encodeURIComponent(id)}&who=${encodeURIComponent(name)}`;
 
   // office visits behind a figure: the union of the tags the server put on them while counting
@@ -327,6 +399,21 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const dealRows = (data?.deals.rows ?? []).filter((r) => !dealFilter || r.move === dealFilter);
   const saleRows = (data?.sales.rows ?? []).filter((r) => !saleFilter || r.state === saleFilter);
   const saleSource = data?.sales.source === 'mango' ? ' · Mango' : ' · deal board';
+  const byNewest = (a: PlanRow, b: PlanRow) => `${b.date} ${b.time ?? ''}`.localeCompare(`${a.date} ${a.time ?? ''}`);
+  const visitRows = !data ? [] : visitList === 'planned' ? [...data.agencyVisits.rows, ...(data.agencyVisits.notDoneRows ?? [])].sort(byNewest) : data.agencyVisits.rows;
+  const visitedAgencies = useMemo(() => {
+    const by = new Map<string, { agencyId: string; agency: string; visits: number; sellers: Set<string>; last: string }>();
+    for (const r of data?.agencyVisits.rows ?? []) {
+      if (!r.agencyId) continue;
+      const a = by.get(r.agencyId) ?? { agencyId: r.agencyId, agency: r.agency, visits: 0, sellers: new Set<string>(), last: r.date };
+      a.visits++; a.sellers.add(r.seller);
+      if (r.date > a.last) a.last = r.date;
+      by.set(r.agencyId, a);
+    }
+    return [...by.values()].sort((a, b) => b.visits - a.visits || a.agency.localeCompare(b.agency));
+  }, [data]);
+  const callRows = !data ? [] : callList === 'texts' ? data.calls.textRows ?? []
+    : callList === 'planned' ? [...data.calls.rows, ...(data.calls.notDoneRows ?? [])].sort(byNewest) : data.calls.rows;
   const maxSpend = Math.max(1, ...(data?.marketing.days ?? []).map((d) => d.spend));
 
   return (
@@ -491,9 +578,9 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           {/* ── we visit agencies ── */}
           <Section id="agency-visits" title="We visited agencies" hint={data.counting.agencyVisits}>
             <Grid>
-              <Fig label="Visits done" value={data.agencyVisits.done} tone="#7c3aed" onClick={() => document.getElementById('mr-agency-visit-rows')?.scrollIntoView({ behavior: 'smooth' })} />
-              <Fig label="Visits planned" value={data.agencyVisits.planned} />
-              <Fig label="Agencies visited" value={data.agencyVisits.agencies} />
+              <Fig label="Visits done" value={data.agencyVisits.done} tone="#7c3aed" active={visitList === 'done'} onClick={showVisits('done')} />
+              <Fig label="Visits planned" value={data.agencyVisits.planned} active={visitList === 'planned'} onClick={showVisits('planned')} />
+              <Fig label="Agencies visited" value={data.agencyVisits.agencies} active={visitList === 'agencies'} onClick={showVisits('agencies')} />
             </Grid>
             <Box sx={{ display: 'grid', gap: 2, mt: 2, gridTemplateColumns: { xs: '1fr', md: '280px 1fr' } }}>
               <Box>
@@ -506,15 +593,30 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                     { label: 'Agencies', align: 'right', render: (r) => num(r.agencies) },
                   ]} />
               </Box>
-              <Box id="mr-agency-visit-rows">
-                <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>Which agency, by whom, when</Typography>
-                <RowsTable rows={data.agencyVisits.rows} empty="No agency visit was done in this period." onRow={openPlan}
-                  cols={[
-                    { label: 'Date', render: (r) => `${formatDate(r.date)}${r.time ? ` ${r.time}` : ''}`, w: 130 },
-                    { label: 'Seller', render: (r) => r.seller },
-                    { label: 'Agency', render: (r) => r.agencyId ? <Link component="button" onClick={(e) => { e.stopPropagation(); nav(`/agencies/${r.agencyId}`); }}>{r.agency}</Link> : r.agency },
-                    { label: 'Met / summary', render: (r) => [r.recipient, r.summary].filter(Boolean).join(' · ') || '—' },
-                  ]} />
+              <Box id="mr-agency-visit-rows" sx={{ scrollMarginTop: 80, minWidth: 0 }}>
+                <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>
+                  {visitList === 'agencies' ? `Agencies visited (${num(visitedAgencies.length)})`
+                    : visitList === 'planned' ? `Visits planned, done or not (${num(visitRows.length)})`
+                    : `Visits done: which agency, by whom, when (${num(visitRows.length)})`}
+                </Typography>
+                {visitList === 'agencies' ? (
+                  <RowsTable key="agencies" rows={visitedAgencies} empty="No agency was visited in this period." onRow={(a) => nav(`/agencies/${a.agencyId}`)}
+                    cols={[
+                      { label: 'Agency', render: (a) => a.agency },
+                      { label: 'Visits', align: 'right', render: (a) => num(a.visits) },
+                      { label: 'Seller', render: (a) => [...a.sellers].join(', ') },
+                      { label: 'Last visit', render: (a) => formatDate(a.last) },
+                    ]} />
+                ) : (
+                  <RowsTable key={visitList} rows={visitRows} empty={visitList === 'planned' ? 'No agency visit was planned in this period.' : 'No agency visit was done in this period.'} onRow={openPlan}
+                    cols={[
+                      { label: 'Date', render: (r) => `${formatDate(r.date)}${r.time ? ` ${r.time}` : ''}`, w: 130 },
+                      { label: 'Seller', render: (r) => r.seller },
+                      { label: 'Agency', render: (r) => r.agencyId ? <Link component="button" onClick={(e) => { e.stopPropagation(); nav(`/agencies/${r.agencyId}`); }}>{r.agency}</Link> : r.agency },
+                      ...(visitList === 'planned' ? [{ label: 'Status', render: (r: PlanRow) => <PlanProgress r={r} /> }] : []),
+                      { label: 'Met / summary', render: (r) => [r.recipient, r.summary].filter(Boolean).join(' · ') || '—' },
+                    ]} />
+                )}
               </Box>
             </Box>
           </Section>
@@ -523,35 +625,37 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           <Section id="calls" title="Calls" hint={data.counting.calls}
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/calls')}>Calls page</Button>}>
             <Grid>
-              <Fig label="Call plans done" value={data.calls.done} tone="#0891b2" />
-              <Fig label="Call plans planned" value={data.calls.planned} />
-              <Fig label="Texts done" value={data.calls.textsDone} />
-              {/* the log below is this figure's list: the Calls page takes no range from a link */}
-              <Fig label="Calls in the phone log" value={data.calls.log.total} onClick={() => document.getElementById('mr-call-log')?.scrollIntoView({ behavior: 'smooth' })} />
-              <Fig label="Outgoing" value={data.calls.log.outbound} />
-              <Fig label="Missed / rejected" value={data.calls.log.missed} tone="#dc2626" />
+              <Fig label="Call plans done" value={data.calls.done} tone="#0891b2" active={callList === 'done'} onClick={showCalls('done')} />
+              <Fig label="Call plans planned" value={data.calls.planned} active={callList === 'planned'} onClick={showCalls('planned')} />
+              <Fig label="Texts done" value={data.calls.textsDone} active={callList === 'texts'} onClick={showCalls('texts')} />
+              <Fig label="Calls in the phone log" value={data.calls.log.total} active={logList === 'all'} onClick={showLog('all')} />
+              <Fig label="Outgoing" value={data.calls.log.outbound} active={logList === 'outbound'} onClick={showLog('outbound')} />
+              <Fig label="Missed / rejected" value={data.calls.log.missed} tone="#dc2626" active={logList === 'missed'} onClick={showLog('missed')} />
             </Grid>
             <Box sx={{ display: 'grid', gap: 2, mt: 2, gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' } }}>
-              <Box>
-                <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>Whom we called (call plans)</Typography>
-                <RowsTable rows={data.calls.rows} empty="No call plan was done in this period." onRow={openPlan} max={25}
+              <Box id="mr-call-plans" sx={{ scrollMarginTop: 80, minWidth: 0 }}>
+                <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>
+                  {callList === 'texts' ? 'Whom we texted' : callList === 'planned' ? 'Call plans, done or not' : 'Whom we called (call plans done)'} ({num(callRows.length)})
+                </Typography>
+                <RowsTable key={callList} rows={callRows} onRow={openPlan} max={25}
+                  empty={callList === 'texts' ? 'No text was done in this period.' : callList === 'planned' ? 'No call was planned in this period.' : 'No call plan was done in this period.'}
                   cols={[
                     { label: 'Date', render: (r) => formatDate(r.date), w: 110 },
                     { label: 'Seller', render: (r) => r.seller },
-                    { label: 'Called', render: (r) => r.recipient || r.agency },
+                    { label: callList === 'texts' ? 'Texted' : callList === 'planned' ? 'Whom' : 'Called', render: (r) => r.recipient || r.agency },
+                    ...(callList === 'planned' ? [{ label: 'Status', render: (r: PlanRow) => <PlanProgress r={r} /> }] : []),
                     { label: 'Summary', render: (r) => r.summary || '—' },
                   ]} />
               </Box>
-              <Box id="mr-call-log">
-                <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>Phone log</Typography>
-                <RowsTable rows={data.calls.log.rows} total={data.calls.log.total} empty="No call in the phone log for this period." max={25}
-                  onRow={(c) => nav(c.leadId ? `/customers/${c.leadId}` : c.agencyId ? `/agencies/${c.agencyId}` : '/calls')}
-                  cols={[
-                    { label: 'Time', render: (c) => formatDateTime(c.at), w: 150 },
-                    { label: 'Seller', render: (c) => c.seller },
-                    { label: 'Contact', render: (c) => c.contact },
-                    { label: 'Result', render: (c) => `${c.direction === 'inbound' ? 'In' : 'Out'} · ${statusLabel(c.status ?? '') || '—'} · ${durationText(c.durationSec)}` },
-                  ]} />
+              <Box id="mr-call-log" sx={{ scrollMarginTop: 80, minWidth: 0 }}>
+                <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>
+                  Phone log{logList === 'outbound' ? ': outgoing' : logList === 'missed' ? ': missed / rejected' : ''} ({num(logList === 'all' ? data.calls.log.total : data.calls.log[logList])})
+                </Typography>
+                {/* keyed on the loaded report too: a new range or a refresh starts its list again */}
+                <CallLog key={`${logList}:${data.range.from}:${data.range.to}:${data.person?.employeeId ?? ''}:${loadedAt?.getTime() ?? 0}`}
+                  kind={logList} total={logList === 'all' ? data.calls.log.total : data.calls.log[logList]} first={data.calls.log.rows}
+                  from={data.range.from} to={data.range.to} personId={data.person?.employeeId ?? ''}
+                  onRow={(c) => nav(c.leadId ? `/customers/${c.leadId}` : c.agencyId ? `/agencies/${c.agencyId}` : '/calls')} />
               </Box>
             </Box>
           </Section>
@@ -581,10 +685,10 @@ export default function ManagerReportPage({ role }: { role?: string }) {
               </Alert>
             )}
             <Grid>
-              <Fig label="Spend" value={formatMoney(data.marketing.spend)} tone="#ea580c" />
-              <Fig label="Impressions" value={data.marketing.impressions} />
-              <Fig label="Clicks" value={data.marketing.clicks} />
-              <Fig label="Leads from ads" value={data.marketing.leads} />
+              <Fig label="Spend" value={formatMoney(data.marketing.spend)} tone="#ea580c" onClick={data.marketing.ads.length ? () => scrollTo('ads') : undefined} />
+              <Fig label="Impressions" value={data.marketing.impressions} onClick={data.marketing.ads.length ? () => scrollTo('ads') : undefined} />
+              <Fig label="Clicks" value={data.marketing.clicks} onClick={data.marketing.ads.length ? () => scrollTo('ads') : undefined} />
+              <Fig label="Leads from ads" value={data.marketing.leads} onClick={data.marketing.ads.length ? () => scrollTo('ads') : undefined} />
             </Grid>
             {data.marketing.days.length > 1 && (
               <Box sx={{ mt: 2 }}>
@@ -601,7 +705,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
               </Box>
             )}
             {data.marketing.ads.length > 0 && (
-              <Box sx={{ mt: 2 }}>
+              <Box id="mr-ads" sx={{ mt: 2, scrollMarginTop: 80 }}>
                 <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>Ads, by spend</Typography>
                 <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))' }}>
                   {data.marketing.ads.map((a) => (

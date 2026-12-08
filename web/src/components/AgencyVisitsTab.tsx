@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Button, Chip, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography,
+  Box, Button, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography,
 } from '@mui/material';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -9,6 +9,7 @@ import { errMsg } from '../api/client';
 import { visitsApi, type VisitRecord } from '../api/visits';
 import { useAuth } from '../auth/AuthContext';
 import AddVisitDialog from './AddVisitDialog';
+import VisitTypeChip from './VisitTypeChip';
 import EmptyState from './EmptyState';
 import LoadError from './LoadError';
 import PhotoLightbox, { PhotoPill } from './PhotoLightbox';
@@ -70,7 +71,7 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
           onCreate={() => setAdding(true)} createLabel="Add Visit"
         />
       ) : (
-        <Paper variant="outlined">
+        <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -86,12 +87,7 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
                 <TableRow key={`${r.source}-${r.id}`} hover>
                   <TableCell>{formatDate(r.at)}</TableCell>
                   <TableCell>
-                    <Chip
-                      size="small"
-                      variant={r.source === 'visit_plan' ? 'outlined' : 'filled'}
-                      color={r.source === 'visit_plan' ? 'default' : 'primary'}
-                      label={r.source === 'visit_plan' ? `${r.status} visit` : r.visitTypeLabel}
-                    />
+                    <VisitTypeChip record={r} />
                   </TableCell>
                   <TableCell>{r.by ?? '—'}{r.agentName ? ` · met ${r.agentName}` : ''}</TableCell>
                   <TableCell sx={{ maxWidth: 280 }}>

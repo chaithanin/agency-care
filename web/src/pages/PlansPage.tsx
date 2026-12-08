@@ -47,6 +47,7 @@ import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { isAboveSales } from '../auth/roleAccess';
 import StaffName from '../components/StaffName';
+import { REPORT_TYPES, planReportType, planCategoryLabel, reportTypeByKey } from '../utils/reportTypes';
 
 const blankPlanForm = () => ({
   agencyId: '', employeeId: '', date: todayStr(), time: '', note: '',
@@ -65,6 +66,8 @@ interface Plan {
   communicationAt?: string | null;
   /** #fix-wrong-category — the Category the report prints. Correctable from this list. */
   workflowTemplate?: string | null;
+  communicationType?: string | null;
+  plannedCommunicationType?: string | null;
   status: string;
   actionType?: string | null;
   customerType?: string | null;
@@ -104,13 +107,6 @@ interface Suggestion {
   id: string; code: string; name: string; zone?: string | null; tier?: string;
   distanceMeters: number | null; phone?: string | null;
 }
-
-/**
- * #fix-wrong-category — the two Categories Sales actually files under, and the labels the
- * Management Activity Report prints. The keys are the backend's `workflowTemplate` values; the
- * report's own mapping lives in `saleReports.ts` and must agree with this one.
- */
-const CATEGORY_LABELS: Record<string, string> = { routine_visit: 'Visit Agency', call_appointment: 'Call / Text' };
 
 /** #activity-report-time — a timestamp as a 24h clock time; '' when there is nothing to show. */
 const clockOf = (v?: string | null) => {
@@ -389,15 +385,21 @@ export default function PlansPage() {
   // exactly that progress — so until now the rows worth correcting were the ones nobody could.
   // The API decides who may: a manager always, a salesperson only before the work starts.
   const [savingCat, setSavingCat] = useState<string | null>(null);
-  const changeCategory = async (p: Plan, template: string) => {
-    if (template === (p.workflowTemplate ?? '')) return;
+  // The Categories are the eight types of report (owner, 2026-12-08), from utils/reportTypes.ts, which
+  // the Management Activity Report reads too.
+  const changeCategory = async (p: Plan, key: string) => {
+    const next = reportTypeByKey(key);
+    if (!next || next.key === planReportType(p)?.key) return;
     setSavingCat(p.id);
     // Optimistic, then reconciled by loadPlans() — the row is one cell in a long table and a
     // half-second of the old value reads as the click not having registered.
-    setPlans((rows) => rows.map((r) => (r.id === p.id ? { ...r, workflowTemplate: template } : r)));
+    setPlans((rows) => rows.map((r) => (r.id === p.id
+      ? { ...r, workflowTemplate: next.template, ...(next.callOrText ? { communicationType: next.callOrText } : {}) } : r)));
     try {
-      await api.patch(`/visits/plans/${p.id}/workflow/template`, { template });
-      toast.success(`Category changed to ${CATEGORY_LABELS[template] ?? template}`);
+      await api.patch(`/visits/plans/${p.id}/workflow/template`, {
+        template: next.template, ...(next.callOrText ? { callOrText: next.callOrText } : {}),
+      });
+      toast.success(`Category changed to ${next.label}`);
       loadPlans();
     } catch (e) {
       toast.error(errMsg(e));
@@ -590,7 +592,7 @@ export default function PlansPage() {
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
         <Typography variant="h5" fontWeight={700}>{t('pl2.title')}</Typography>
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" gap={1} flexWrap="wrap">
           <Tooltip title={t('pl.exportCsv')}>
             <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportCsv}>
               CSV
@@ -774,8 +776,8 @@ export default function PlansPage() {
                     <Typography variant="caption" color="text.secondary">{t('c.seller')}: <StaffName name={p.employee.name} employeeId={p.employee.id} inline variant="caption" size={18} /></Typography>
                   )}
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                    {p.workflowTemplate && CATEGORY_LABELS[p.workflowTemplate] && (
-                      <Chip size="small" color="primary" variant="outlined" label={CATEGORY_LABELS[p.workflowTemplate]} />
+                    {planCategoryLabel(p) && (
+                      <Chip size="small" color="primary" variant="outlined" label={planCategoryLabel(p)} />
                     )}
                     {p.actionType && <Chip size="small" label={actionLabel(p.actionType)} variant="outlined" />}
                     {p.customerType && <Chip size="small" color="info" variant="outlined" label={p.customerType} />}
@@ -890,18 +892,20 @@ export default function PlansPage() {
                   {isManager ? (
                     <TextField
                       select size="small" variant="standard"
-                      value={p.workflowTemplate && CATEGORY_LABELS[p.workflowTemplate] ? p.workflowTemplate : ''}
+                      value={planReportType(p)?.key ?? ''}
+                      SelectProps={{ displayEmpty: true }}
                       disabled={savingCat === p.id}
                       onChange={(e) => changeCategory(p, e.target.value)}
                       sx={{ minWidth: 118, '& .MuiInput-input': { fontSize: 13 } }}
                     >
-                      <MenuItem value="" disabled><em>— Not set —</em></MenuItem>
-                      {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
-                        <MenuItem key={k} value={k}>{label}</MenuItem>
+                      {/* a Call / Text nobody said which of the two keeps its name until somebody does */}
+                      <MenuItem value="" disabled><em>{planCategoryLabel(p) || '— Not set —'}</em></MenuItem>
+                      {REPORT_TYPES.map((ty) => (
+                        <MenuItem key={ty.key} value={ty.key}>{ty.label}</MenuItem>
                       ))}
                     </TextField>
-                  ) : p.workflowTemplate && CATEGORY_LABELS[p.workflowTemplate] ? (
-                    <Chip size="small" variant="outlined" label={CATEGORY_LABELS[p.workflowTemplate]} />
+                  ) : planCategoryLabel(p) ? (
+                    <Chip size="small" variant="outlined" label={planCategoryLabel(p)} />
                   ) : (
                     <Typography variant="caption" color="text.disabled">—</Typography>
                   )}

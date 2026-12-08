@@ -10,6 +10,10 @@ import { RequestUser } from '../common/current-user.decorator';
 import { zeroOnError , describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
 import { bangkokToday, businessInstants, dayRangeFilter } from '../common/day-range';
+import { checkCallOrText } from '../common/call-or-text';
+import {
+  REPORT_ONLY_KEYS, REPORT_ONLY_STEPS, REPORT_ONLY_TYPES, actionForType, isReportOnlyType, reportVisitType,
+} from '../common/report-types';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -46,6 +50,23 @@ export function platformsFor(type: string): readonly string[] {
   return type === 'call' ? CALL_PLATFORMS : type === 'text' ? TEXT_PLATFORMS : [];
 }
 
+/**
+ * What choosing Call or Text writes on a plan (2026-12-08).
+ *
+ * Nothing recorded and not finished: the intention. Otherwise what is RECORDED, and the platform
+ * follows when the other kind does not have it: a phone call is "Mobile" and a phone text is "SMS",
+ * every other platform is on both lists. A finished plan of another type gets the record too, or its
+ * Call / Text step would stay open on a plan that no longer accepts one.
+ */
+export function communicationFor(
+  p: { status?: unknown; communicationType?: string | null; communicationPlatform?: string | null }, choice: 'call' | 'text',
+): { plannedCommunicationType?: string; communicationType?: string; communicationPlatform?: string } {
+  if (!p.communicationType && p.status !== 'done') return { plannedCommunicationType: choice };
+  const platform = p.communicationPlatform;
+  const keeps = !platform || platformsFor(choice).includes(platform);
+  return { communicationType: choice, ...(keeps ? {} : { communicationPlatform: choice === 'call' ? 'Mobile' : 'SMS' }) };
+}
+
 /** All known steps. "auto" steps are derived from data; the rest are manual ticks. */
 const STEP_LABELS: Record<string, string> = {
   plan: 'Plan', checklist: 'Checklist', checkin: 'Check-in', activity: 'Activity',
@@ -63,7 +84,7 @@ const STEP_LABELS: Record<string, string> = {
 // references it today, so this is additive for every other template (no-op for their step lists).
 const AUTO_STEPS = new Set(['plan', 'checklist', 'checkin', 'activity', 'conversation', 'outcome', 'next_action', 'checkout', 'report', 'call_text']);
 
-/** 6 workflow templates — different work needs different steps */
+/** The workflow templates — different work needs different steps. The report-only types are last. */
 export const WORKFLOW_TEMPLATES: Record<string, { label: string; steps: string[] }> = {
   // #routine-visit-redesign — approved 6-stage flow: Plan → Check-in → Activity → Check-out →
   // Report → Next Action. Checklist now lives inside Plan; Conversation lives inside Report
@@ -97,6 +118,9 @@ export const WORKFLOW_TEMPLATES: Record<string, { label: string; steps: string[]
     label: 'Training / Event',
     steps: ['plan', 'attendance', 'training', 'evaluation', 'certificate', 'conversation', 'next_action'],
   },
+  // Report types without a visit or a call (owner, 2026-12-08): New Customer by Agency, Old Customer,
+  // Agency Visit, Orientation, New Agency. Keys, words and counting rules: common/report-types.ts.
+  ...Object.fromEntries(REPORT_ONLY_KEYS.map((k) => [k, { label: REPORT_ONLY_TYPES[k].label, steps: [...REPORT_ONLY_STEPS] }])),
 };
 
 /** pick a template from the plan's action type when not set explicitly */
@@ -263,7 +287,18 @@ export function reportComplete(p: WorkflowPlanLike & Record<string, unknown>, ha
 export const REPORT_GATED_TEMPLATES = ['onboarding', 'call_followup', 'bring_customer', 'training'] as const;
 
 export function isReportGatedTemplate(p: TemplateLike): boolean {
-  return (REPORT_GATED_TEMPLATES as readonly string[]).includes(templateFor(p));
+  const tpl = templateFor(p);
+  // A report-only type has nothing BUT its report, so it is finished by it too (2026-12-08).
+  return (REPORT_GATED_TEMPLATES as readonly string[]).includes(tpl) || isReportOnlyType(tpl);
+}
+
+/**
+ * Templates whose report is the short form - Summary and "Result / Next Action", no Outcome chips:
+ * the two guided ones and the report-only types.
+ */
+export function hasShortReport(p: TemplateLike): boolean {
+  const tpl = templateFor(p);
+  return (GUIDED_TEMPLATES as readonly string[]).includes(tpl) || isReportOnlyType(tpl);
 }
 
 /**
@@ -276,7 +311,9 @@ export function isReportGatedTemplate(p: TemplateLike): boolean {
  */
 export function shouldFinalise(p: WorkflowPlanLike & Record<string, unknown>, hasConversation: boolean): boolean {
   if (!isLiveStatus(p.status)) return false;
-  if (templateFor(p) === 'routine_visit') return isWorkflowComplete(p, hasConversation);
+  // A report-only type (2026-12-08) is its whole short workflow too: the report's own "Result / Next
+  // Action" is its conversation, and no conversation log is asked for.
+  if (templateFor(p) === 'routine_visit' || isReportOnlyType(templateFor(p))) return isWorkflowComplete(p, hasConversation);
   if (isReportGatedTemplate(p)) return reportComplete(p, hasConversation);
   return false;
 }
@@ -369,7 +406,9 @@ export class VisitWorkflowService {
 
   /** #PHASE3A — key/label list for the template picker at plan-creation time (My Day). */
   listTemplates() {
-    return Object.entries(WORKFLOW_TEMPLATES).map(([key, v]) => ({ key, label: v.label }));
+    // What can be PLANNED. The report-only types are not here: they say what a report turned out to
+    // be, and are chosen on the report (the type selector) or in Add Visit.
+    return Object.entries(WORKFLOW_TEMPLATES).filter(([key]) => !isReportOnlyType(key)).map(([key, v]) => ({ key, label: v.label }));
   }
 
   /**
@@ -440,6 +479,8 @@ export class VisitWorkflowService {
       template: tplKey,
       templateLabel: tpl.label,
       templates: Object.entries(WORKFLOW_TEMPLATES).map(([k, v]) => ({ key: k, label: v.label })),
+      // Call and Text are two types on the selector and one template: what was recorded, else the plan
+      callOrText: p.communicationType ?? p.plannedCommunicationType ?? null,
       steps,
       // checklist only matters for templates that include it
       hasChecklist: tpl.steps.includes('checklist'),
@@ -491,9 +532,16 @@ export class VisitWorkflowService {
    * manager may now correct it at any point. Nothing is deleted by the switch — the check-in, the
    * report and the communication record all stay on the plan — so the worst case of a wrong
    * correction is another correction.
+   *
+   * `callOrText` (owner, 2026-12-08: "to be or call or text") — Call and Text are two types on the
+   * dropdown and one template here, so the choice comes with it. Before the work it is the plan's
+   * intention; on a plan whose call or text was already recorded, or that is already finished, it
+   * corrects what is recorded, because that is what every report counts.
    */
-  async setTemplate(user: RequestUser, id: string, template: string) {
-    if (!WORKFLOW_TEMPLATES[template]) throw new BadRequestException('Invalid template');
+  async setTemplate(user: RequestUser, id: string, template: string, callOrText?: unknown) {
+    if (!Object.prototype.hasOwnProperty.call(WORKFLOW_TEMPLATES, String(template ?? ''))) throw new BadRequestException('Invalid template');
+    const choice = checkCallOrText(callOrText, template);
+    if (choice.error) throw new BadRequestException(choice.error);
     const plan = await this.prisma.visitPlan.findUnique({ where: { id } });
     if (!plan) throw new NotFoundException('Visit plan not found');
     const isManager = ['manager', 'admin', 'super_admin'].includes(user.role);
@@ -505,10 +553,26 @@ export class VisitWorkflowService {
         );
       }
     }
-    await this.prisma.visitPlan.update({ where: { id }, data: { workflowTemplate: template, stepUpdatedAt: new Date(), stuckRemindedAt: null } });
+    const communication = choice.value ? communicationFor(plan, choice.value) : {};
+    const actionType = actionForType(template, plan.actionType);
+    const actionMoved = actionType !== (plan.actionType ?? null);
+    await this.prisma.visitPlan.update({
+      where: { id },
+      data: {
+        workflowTemplate: template, ...communication, ...(actionMoved ? { actionType } : {}),
+        stepUpdatedAt: new Date(), stuckRemindedAt: null,
+      },
+    });
+    // Only when this type is the one chosen or the one left: every other switch leaves the report alone.
+    if (template === 'new_customer_by_agency' || plan.workflowTemplate === 'new_customer_by_agency') {
+      const visitType = reportVisitType(template, 'agency_brings_client');
+      if (visitType !== undefined) await this.prisma.visitReport.updateMany({ where: { visitPlanId: id }, data: { visitType } });
+    }
     void this.audit.log(user.id, 'update', 'visit_plan', id, {
-      changes: ['workflowTemplate'],
+      changes: ['workflowTemplate', ...Object.keys(communication), ...(actionMoved ? ['actionType'] : [])],
       workflowTemplate: template,
+      ...(choice.value ? { callOrText: choice.value, previousCallOrText: plan.communicationType ?? plan.plannedCommunicationType ?? null } : {}),
+      ...(actionMoved ? { previousActionType: plan.actionType ?? null } : {}),
       // A corrected category changes what a management report says happened, so the row it used to
       // say is kept — "it has always been Visit Agency" must not be a thing the audit log implies.
       previousTemplate: plan.workflowTemplate ?? null,

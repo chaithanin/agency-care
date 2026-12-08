@@ -118,7 +118,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
   <p class="section-sub">Everything from a new lead to a closed deal, and the money that follows it.</p>
   <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
 <tr><td><b>Lead Registration</b><br><code>/customers</code></td><td>Register and maintain customer leads. A GPS reference point is required.</td><td>—</td></tr>
-<tr><td><b>Leads</b><br><code>/deals</code></td><td>The deal pipeline of the Sales team as a Kanban board, one column per stage. Online deals are on their own board, Online Sale › Online Pipeline.</td><td>—</td></tr>
+<tr><td><b>Leads</b><br><code>/deals</code></td><td>The deal pipeline of the Sales team as a Kanban board, one column per stage. Each card shows the seller by photo and the latest seller report: what was last written on an office visit, a follow-up, a hold, a note or a conversation. Online deals are on their own board, Online Sale › Online Pipeline.</td><td>—</td></tr>
 <tr><td><b>Booking</b><br><code>/bookings</code></td><td>One page, three tabs. <b>Bookings</b>: bookings grouped by deal stage; arriving from the Price List with a unit chosen pre-fills the unit and its price. <b>Holding</b> (/bookings/holding): units held for a customer, what was paid and how long is left. <b>Sold Deals</b> (/bookings/sold): deals that have closed, checked against Mango. The old addresses /holdings and /closed-deals open the matching tab.</td><td>—</td></tr>
 </tbody></table>
 </div></section>
@@ -143,8 +143,8 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
   <h2><span class="num">05</span>Activity</h2>
   <p class="section-sub">What people are doing: planned, in progress, and written up.</p>
   <table class="tbl"><thead><tr><th style="width:22%">Screen</th><th>What it is for</th><th style="width:18%">Access</th></tr></thead><tbody>
-<tr><td><b>Visits</b><br><code>/visits</code></td><td>Every visit that has been logged: Date, Type, Visited by, Agency, Customer, Project and Photos, counted as Visits in view, Logged, Planned and With photos.</td><td>—</td></tr>
-<tr><td><b>Activity Plan</b><br><code>/plans</code></td><td>Two tabs: <b>Routine Visits, Calls &amp; Text</b> and <b>Office Visits</b>.</td><td>—</td></tr>
+<tr><td><b>Visits</b><br><code>/visits</code></td><td>Every visit that has been logged: Date, Type, Visited by, Agency, Customer, Project and Photos, counted as Visits in view, Logged, Planned and With photos. <b>Add Visit</b> asks for one of eight types: Call, Text, New Customer by Agency, We Visit the Agency Office, Old Customer, Agency Visit (the agency came to us), Orientation and New Agency. Call, Text and We Visit the Agency Office open the activity next, to write its report.</td><td>—</td></tr>
+<tr><td><b>Activity Plan</b><br><code>/plans</code></td><td>Two tabs: <b>Routine Visits, Calls &amp; Text</b> and <b>Office Visits</b>. The Category of an activity is its <b>Type of report</b>, the same eight types as Add Visit on Visits. The salesperson can change it until the work has started; a manager can correct it at any time, and the change is recorded.</td><td>—</td></tr>
 <tr><td><b>Calendar</b><br><code>/appointments</code></td><td>The appointment calendar. Every appointment carries a category (Project Presentation, Training, Follow-up, Walk In Customer and some forty others) and can be filtered by status, seller, agency, category or search word.</td><td>—</td></tr>
 <tr><td><b>Assignments</b><br><code>/assignments</code></td><td>Which agencies a seller looks after. An <b>Assignment Proposal</b> is generated for a month and kept as a numbered version that can be rolled back; <b>Assignment History</b> keeps what was assigned, to whom and when. Rows carry Agency, Zone, Province, Sales and Assigned Date.</td><td>—</td></tr>
 <tr><td><b>My Day &amp; Tasks</b><br><code>/tasks</code></td><td>One page with three tabs (My Day and Tasks &amp; Reminders were joined on 2026-12-04; the old <code>/my-day</code> address opens the Today tab). <b>Today</b> is the day&amp;apos;s work: Today&amp;apos;s Appointments, <b>Routine Visit and Call Reports</b> (tap one to check in, or to open the visit), <b>Office Visit Reports</b> waiting for your write-up, and for management their Management tasks and meetings. Managers can view another salesperson&amp;apos;s day. Reports still outstanding show whatever their date; a report you write today stays listed for the day you wrote it. <b>Tasks</b> is the task list: a task can be shared, everyone selected sees one task, and anyone can complete it. <b>Follow-ups</b> lists the follow-ups from visits and calls. Every figure opens what it counts: the task figures above the tabs open the Tasks tab filtered, and the day&amp;apos;s figures open their lists.</td><td>—</td></tr>
@@ -176,7 +176,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
 <tr><td><b>Payment</b><br><code>/payments</code></td><td>Customer payment schedules. Agency deposits stay on Deposit Tracking.</td><td>—</td></tr>
 <tr><td><b>Commission</b><br><code>/commissions</code></td><td>Commission per deal and per recipient, with the basis it was calculated on and its status.</td><td>Administrator only · Admin only</td></tr>
 <tr><td><b>Agency</b><br><code>/agency-matrix</code></td><td>A month of activity per agency per seller, one cell per day. Activity types are Plan, Call / Text, LINE, Visit Agency, Visit Us, Bring Customer, Event, Office, Booth and Other; the tabs narrow it to NEED ANS, NEED CONTRACT or REPORT. Each edit is kept as a version, with its date, author and status.</td><td>—</td></tr>
-<tr><td><b>Visit</b><br><code>/visits</code></td><td>Every visit that has been logged: Date, Type, Visited by, Agency, Customer, Project and Photos, counted as Visits in view, Logged, Planned and With photos.</td><td>—</td></tr>
+<tr><td><b>Visit</b><br><code>/visits</code></td><td>Every visit that has been logged: Date, Type, Visited by, Agency, Customer, Project and Photos, counted as Visits in view, Logged, Planned and With photos. <b>Add Visit</b> asks for one of eight types: Call, Text, New Customer by Agency, We Visit the Agency Office, Old Customer, Agency Visit (the agency came to us), Orientation and New Agency. Call, Text and We Visit the Agency Office open the activity next, to write its report.</td><td>—</td></tr>
 <tr><td><b>Seller Insights</b><br><code>/seller-performance</code></td><td>Per-seller performance, including how their deals are distributed across stages.</td><td>—</td></tr>
 <tr><td><b>Evaluation</b><br><code>/evaluations</code></td><td>Employee evaluations, searchable and filterable by employee.</td><td>—</td></tr>
 <tr><td><b>AI Center</b><br><code>/ai-center</code></td><td>Five tabs: AI Center, Performance Insight, Risk, Forecast and Health.</td><td>—</td></tr>
@@ -258,7 +258,7 @@ footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
 </div></section>
 
 <footer><div class="wrap">
-  Agency Care — Book 1 — System Overview · 109 screens · generated from the application menu on 2026-12-07.
+  Agency Care — Book 1 — System Overview · 109 screens · generated from the application menu on 2026-12-08.
 </div></footer>
 </body>
 </html>

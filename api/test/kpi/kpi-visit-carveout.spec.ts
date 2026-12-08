@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { KpiService } from '../../src/kpi/kpi.service';
+import { NOT_PHYSICAL_TEMPLATES } from '../../src/common/reporting-metrics';
 
 /**
  * #reporting-R2 — KPI visit-oriented metrics carve out Call/Text (call_appointment) while preserving
@@ -70,7 +71,7 @@ describe('#reporting-R2 KpiService — Visited carve-out + Call/Text + Completed
     await makeKpiService(prisma).getEmployeeKpi('e1', '2026-08');
     const physical = wheres.find((w) => Array.isArray(w.OR));
     expect(physical.OR).toEqual([
-      { workflowTemplate: { not: 'call_appointment' } },
+      { workflowTemplate: { notIn: NOT_PHYSICAL_TEMPLATES } },
       { workflowTemplate: null },
     ]);
   });

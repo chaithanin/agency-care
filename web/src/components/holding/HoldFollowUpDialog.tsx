@@ -146,7 +146,7 @@ export default function HoldFollowUpDialog({ deal, onClose, onChanged }: {
                   <Chip variant="outlined" label={`Customer ${d.followUps.customer} · Agency ${d.followUps.agency} follow-ups`} />
                 </Stack>
                 <Stack direction="row" spacing={1} alignItems="center">
-                  <TextField size="small" type="date" label="Deadline" InputLabelProps={{ shrink: true }}
+                  <TextField size="small" type="date" label="Finish date (deadline)" InputLabelProps={{ shrink: true }}
                     value={deadline} onChange={(e) => setDeadline(e.target.value)} />
                   <Button disabled={busy || deadline === (d.deadline ?? '')}
                     onClick={() => saveHold({ expireDate: deadline || null }, 'Deadline saved')}>Save</Button>

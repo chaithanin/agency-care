@@ -12,6 +12,7 @@ import { bangkokToday, businessDayStart, dayStringOr } from '../common/day-range
 import {
   activityCategoryKeys, activityCategoryOf, appointmentCategory, appointmentCategoryWhere, planCategory, planCategoryWhere,
 } from './activity-category';
+import { REPORT_ONLY_KEYS, isReportOnlyType } from '../common/report-types';
 import {
   appointmentStatusWhere, overdueBefore, overviewStatusOf, planIsOverdue, planStatusWhere,
 } from './overview-filters';
@@ -743,12 +744,14 @@ export class AppointmentController {
     if (toBound > maxTo) throw new BadRequestException('The export date range cannot exceed 3 months.');
 
     const isAdmin = ['manager', 'super_admin', 'admin'].includes(role);
+    // The report-only types (2026-12-08) are corrections of those same rows - a Call filed as Old
+    // Customer must not drop out of the report it was corrected for - so "All" includes them.
     // Guided-only: a specific guided Category → that template; "All" → both guided templates. Plain
     // Appointment rows are excluded by construction (this endpoint never queries the Appointment table).
     const workflowTemplate: string | { in: string[] } =
-      category === 'routine_visit' || category === 'call_appointment'
+      category === 'routine_visit' || category === 'call_appointment' || isReportOnlyType(category)
         ? category
-        : { in: ['routine_visit', 'call_appointment'] };
+        : { in: ['routine_visit', 'call_appointment', ...REPORT_ONLY_KEYS] };
     const { where, planStatusValid } = this.buildGuidedPlanWhere(userId, isAdmin, {
       saleId, employeeId,
       employeeIds: (employeeIds ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 20),
@@ -782,6 +785,9 @@ export class AppointmentController {
       salesperson: p.employee?.user?.name ?? p.employee?.name ?? null, // Salesperson
       agency: p.agency ? { name: p.agency.name, code: p.agency.code } : null, // Agency
       workflowTemplate: p.workflowTemplate ?? null,       // Category discriminator (labelled on the client)
+      // Call OR Text (2026-12-08): the Category column names the one it was
+      communicationType: p.communicationType ?? null,
+      plannedCommunicationType: p.plannedCommunicationType ?? null,
       // #activity-report-time (owner: "* ONLINE customer") — already captured on every plan as
       // "Online Customer" / "Agency with Online Customer" / …, and until now shown nowhere on the
       // report. No new field: the report simply stopped dropping it.

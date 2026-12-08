@@ -1,11 +1,12 @@
 import 'reflect-metadata';
 import { AppointmentController } from '../../src/appointment/appointment.controller';
+import { REPORT_ONLY_KEYS } from '../../src/common/report-types';
 
 /**
  * #all-appointments-report (Phase 2) — the management report-export endpoint (reportExport) must:
  *  - reuse the SAME secure filter semantics as the Phase 1 list (ownership AND seller AND search;
  *    seller/search can never replace ownership; a non-admin cannot escape their scope via saleId);
- *  - be GUIDED-only (workflowTemplate ∈ {routine_visit, call_appointment}) — plain Appointment rows
+ *  - hold the types of report only (routine_visit, call_appointment, the report-only types) — plain Appointment rows
  *    are never queried;
  *  - key Category on workflowTemplate (routine_visit → Visit Agency, call_appointment → Call/Text);
  *  - require a From/To range of at most 3 months (validated, never silently truncated);
@@ -59,9 +60,12 @@ describe('#all-appointments-report — reportExport', () => {
   });
 
   // ── Guided-only / Category ────────────────────────────────────────────────────
-  it('is guided-only: All → workflowTemplate in {routine_visit, call_appointment}; never queries appointments', async () => {
+  // Moved 2026-12-08: "All" holds the eight types of report - the two guided templates and the five
+  // report-only types. The four templates nobody can file under stay out, as before.
+  const ALL = ['routine_visit', 'call_appointment', ...REPORT_ONLY_KEYS];
+  it('All → the two guided templates and the report-only types; never queries appointments', async () => {
     const db = makeDb(); await run(make(db), SELF, 'manager', RANGE);
-    expect(whereOf(db).workflowTemplate).toEqual({ in: ['routine_visit', 'call_appointment'] });
+    expect(whereOf(db).workflowTemplate).toEqual({ in: ALL });
     expect(db.appointment.findMany).not.toHaveBeenCalled();
   });
 
@@ -75,9 +79,14 @@ describe('#all-appointments-report — reportExport', () => {
     expect(whereOf(db).workflowTemplate).toBe('call_appointment');
   });
 
-  it('an unknown/legacy Category value falls back to guided-only (never actionType/meetingType)', async () => {
+  it('Category Old Customer → that report-only type', async () => {
+    const db = makeDb(); await run(make(db), SELF, 'manager', { ...RANGE, category: 'old_customer' });
+    expect(whereOf(db).workflowTemplate).toBe('old_customer');
+  });
+
+  it('an unknown/legacy Category value falls back to All (never actionType/meetingType)', async () => {
     const db = makeDb(); await run(make(db), SELF, 'manager', { ...RANGE, category: 'call_followup' });
-    expect(whereOf(db).workflowTemplate).toEqual({ in: ['routine_visit', 'call_appointment'] });
+    expect(whereOf(db).workflowTemplate).toEqual({ in: ALL });
   });
 
   // ── Security ──────────────────────────────────────────────────────────────────

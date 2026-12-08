@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { ReadTally } from '../common/partial-read';
@@ -57,6 +58,23 @@ const COUNTING = {
   targets: 'Monthly targets per seller - the same targets the KPI page shows. Visits = visits done this month that are not calls or texts, as the KPI page counts them; calls = Call plans done; sales = rooms booked in Mango this month at the net price, as Deals Closed on CRM 360.',
 } as const;
 
+const CALL_SELECT = {
+  id: true, createdAt: true, startedAt: true, employeeId: true, contactName: true, toNumber: true, fromNumber: true,
+  direction: true, status: true, durationSec: true, leadId: true, agencyId: true, campaignId: true,
+} as const;
+type CallLogRow = Prisma.CallHistoryGetPayload<{ select: typeof CALL_SELECT }>;
+
+/** The phone-log figures, and what each one counts. The list a figure opens reads the same condition. */
+export const CALL_LOG_KINDS = ['all', 'outbound', 'missed'] as const;
+export type CallLogKind = (typeof CALL_LOG_KINDS)[number];
+const CALL_KIND_WHERE: Record<CallLogKind, Prisma.CallHistoryWhereInput> = {
+  all: {},
+  outbound: { direction: { not: 'inbound' } },
+  missed: { status: { in: [...MISSED_CALL_STATUSES] } },
+};
+/** Rows one page of the phone log carries. */
+const CALL_LOG_PAGE = 100;
+
 export type ManagerReportQuery = { from?: string; to?: string; employeeId?: string };
 
 @Injectable()
@@ -86,14 +104,66 @@ export class ManagerReportService {
     return { list: [one], one };
   }
 
-  async report(user: RequestUser, q: ManagerReportQuery) {
-    const reads = new ReadTally(this.logger, 'Manager Report');
+  /** The asked days: yyyy-mm-dd, today when none is asked, as day keys and as Bangkok instants. */
+  private rangeOf(q: ManagerReportQuery) {
     const today = bangkokToday();
     const from = q.from?.trim() || today;
     const to = q.to?.trim() || from;
     if (!isDayString(from) || !isDayString(to)) throw new BadRequestException('The report dates must be real days, yyyy-mm-dd.');
     const keys = dayRangeFilter(from, to, 'The report dates') as { gte: Date; lt: Date };
-    const instants = businessInstants(keys) as { gte: Date; lt: Date };
+    return { today, from, to, keys, instants: businessInstants(keys) as { gte: Date; lt: Date } };
+  }
+
+  /**
+   * The calls behind one phone-log figure, newest first, a page at a time (2026-12-08: "when we click
+   * on the number it need to take us there"). The report itself carries only the first page of the
+   * whole log, so a month's 200 missed calls could not be listed from it.
+   */
+  async callLog(q: ManagerReportQuery & { kind?: string; skip?: string }) {
+    const kind = (q.kind?.trim() || 'all') as CallLogKind;
+    if (!CALL_LOG_KINDS.includes(kind)) throw new BadRequestException('Ask for all, outbound or missed calls.');
+    const skip = Math.max(0, Math.floor(Number(q.skip ?? 0)) || 0);
+    const { instants } = this.rangeOf(q);
+    const where: Prisma.CallHistoryWhereInput = { startedAt: instants, ...(q.employeeId ? { employeeId: q.employeeId } : {}), ...CALL_KIND_WHERE[kind] };
+    const [total, rows] = await Promise.all([
+      this.prisma.callHistory.count({ where }),
+      this.prisma.callHistory.findMany({
+        where, select: CALL_SELECT, orderBy: [{ startedAt: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }], skip, take: CALL_LOG_PAGE,
+      }),
+    ]);
+    return { kind, total, skip, rows: await this.describeCalls(rows, new ReadTally(this.logger, 'Manager Report call log')) };
+  }
+
+  /** The calls as the page shows them: who called, whom, and how it ended. */
+  private async describeCalls(rows: CallLogRow[], reads: ReadTally) {
+    const idsOf = (pick: (c: CallLogRow) => string | null) => [...new Set(rows.map(pick).filter(Boolean))] as string[];
+    const [empIds, leadIds, agencyIds] = [idsOf((c) => c.employeeId), idsOf((c) => c.leadId), idsOf((c) => c.agencyId)];
+    const [emps, leads, agencies] = await Promise.all([
+      empIds.length ? this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('staff names')) : [],
+      leadIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('call contacts')) : [],
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('call contacts')) : [],
+    ]);
+    const empName = new Map(emps.map((e) => [e.id, e.name]));
+    const leadName = new Map(leads.map((l) => [l.id, l.name]));
+    const agencyName = new Map(agencies.map((a) => [a.id, a.name]));
+    return rows.map((c) => ({
+      id: c.id,
+      at: (c.startedAt ?? c.createdAt).toISOString(),
+      employeeId: c.employeeId,
+      seller: c.employeeId ? (empName.get(c.employeeId) ?? '—') : '—',
+      contact: c.contactName || (c.leadId ? leadName.get(c.leadId) : null) || (c.agencyId ? agencyName.get(c.agencyId) : null) || c.toNumber || c.fromNumber || '—',
+      direction: c.direction,
+      status: c.status,
+      durationSec: c.durationSec ?? null,
+      leadId: c.leadId ?? null,
+      agencyId: c.agencyId ?? null,
+      campaign: !!c.campaignId,
+    }));
+  }
+
+  async report(user: RequestUser, q: ManagerReportQuery) {
+    const reads = new ReadTally(this.logger, 'Manager Report');
+    const { today, from, to, keys, instants } = this.rangeOf(q);
     const period = monthOf(to);
     // A target is for a month, so the month's figures are read for the whole month - the same range
     // the KPI page reads, so the two show the same visits against the same target. The pace is
@@ -132,8 +202,8 @@ export class ManagerReportService {
       // by startedAt on Bangkok days, as the Calls page counts them (calling.service.ts callWhere)
       this.prisma.callHistory.findMany({
         where: callWhere,
-        select: { id: true, createdAt: true, startedAt: true, employeeId: true, contactName: true, toNumber: true, fromNumber: true, direction: true, status: true, durationSec: true, leadId: true, agencyId: true, campaignId: true },
-        orderBy: [{ startedAt: 'desc' }, { createdAt: 'desc' }], take: LIST_ROWS,
+        select: CALL_SELECT,
+        orderBy: [{ startedAt: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }], take: CALL_LOG_PAGE,
       }).catch(reads.emptyOn('the call log')),
       this.prisma.customerLead.findMany({
         where: leadWhere,
@@ -187,7 +257,7 @@ export class ManagerReportService {
     ]);
 
     // ── names for the ids the rows carry ───────────────────────────────────────────────────────
-    const empIds = [...new Set([...plans.map((p) => p.employeeId), ...callLog.map((c) => c.employeeId).filter(Boolean)])] as string[];
+    const empIds = [...new Set(plans.map((p) => p.employeeId))] as string[];
     const emps = empIds.length
       ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('staff names'))
       : [];
@@ -210,6 +280,8 @@ export class ManagerReportService {
     });
     const doneIn = (bucket: SellerActivityBucket) => plans.filter((p) => isPlannedPlan(p) && isDonePlan(p) && sellerActivityBucket(p) === bucket);
     const plannedIn = (bucket: SellerActivityBucket) => plans.filter((p) => isPlannedPlan(p) && sellerActivityBucket(p) === bucket);
+    // "planned" counts the done ones as well, so its list is the done rows plus these
+    const notDoneIn = (bucket: SellerActivityBucket) => plannedIn(bucket).filter((p) => !isDonePlan(p)).map(planRow).reverse();
     const weVisitDone = doneIn('weVisit');
     const bySellerVisits = new Map<string, { employeeId: string; seller: string; count: number; agencies: Set<string> }>();
     for (const p of weVisitDone) {
@@ -224,18 +296,11 @@ export class ManagerReportService {
       agencies: new Set(weVisitDone.map((p) => p.agency?.id).filter(Boolean)).size,
       bySeller: [...bySellerVisits.values()].sort((a, b) => b.count - a.count).map((r) => ({ employeeId: r.employeeId, seller: r.seller, count: r.count, agencies: r.agencies.size })),
       rows: weVisitDone.map(planRow).reverse(),
+      notDoneRows: notDoneIn('weVisit'),
     };
 
     const callsDone = doneIn('call');
     const textsDone = doneIn('text');
-    const leadIds = [...new Set(callLog.map((c) => c.leadId).filter(Boolean))] as string[];
-    const agencyIds = [...new Set(callLog.map((c) => c.agencyId).filter(Boolean))] as string[];
-    const [leadNames, agencyNames] = await Promise.all([
-      leadIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('call contacts')) : [],
-      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('call contacts')) : [],
-    ]);
-    const leadName = new Map(leadNames.map((l) => [l.id, l.name]));
-    const agencyName = new Map(agencyNames.map((a) => [a.id, a.name]));
     const callCount = (match: (g: (typeof callGroups)[number]) => boolean) => callGroups.reduce((n, g) => n + (match(g) ? g._count._all : 0), 0);
     const calls = {
       done: callsDone.length,
@@ -243,23 +308,13 @@ export class ManagerReportService {
       textsDone: textsDone.length,
       unmarked: doneIn('callTextUnmarked').length,
       rows: callsDone.map(planRow).reverse(),
+      notDoneRows: notDoneIn('call'),
+      textRows: textsDone.map(planRow).reverse(),
       log: {
         total: callCount(() => true),
         outbound: callCount((g) => g.direction !== 'inbound'),
         missed: callCount((g) => MISSED_CALL_STATUSES.includes(g.status)),
-        rows: callLog.map((c) => ({
-          id: c.id,
-          at: (c.startedAt ?? c.createdAt).toISOString(),
-          employeeId: c.employeeId,
-          seller: c.employeeId ? (empName.get(c.employeeId) ?? '—') : '—',
-          contact: c.contactName || (c.leadId ? leadName.get(c.leadId) : null) || (c.agencyId ? agencyName.get(c.agencyId) : null) || c.toNumber || c.fromNumber || '—',
-          direction: c.direction,
-          status: c.status,
-          durationSec: c.durationSec ?? null,
-          leadId: c.leadId ?? null,
-          agencyId: c.agencyId ?? null,
-          campaign: !!c.campaignId,
-        })),
+        rows: await this.describeCalls(callLog, reads),
       },
     };
 

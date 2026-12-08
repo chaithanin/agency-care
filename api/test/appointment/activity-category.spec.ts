@@ -41,7 +41,8 @@ describe('one list, on both sides', () => {
 
   it('the Overview and All Appointments can hold every appointment and visit-plan category, and only those', () => {
     const listable = WEB_CATEGORIES.filter((c) => categoryFits(c.key, LIST_SOURCES)).map((c) => c.key);
-    expect(listable).toEqual(KEYS.filter((k) => !['customer_visit', 'customer_next_plan', 'task'].includes(k)));
+    // customer_visit joined on 2026-12-08: an Old Customer report is a visit plan of that category
+    expect(listable).toEqual(KEYS.filter((k) => !['customer_next_plan', 'task'].includes(k)));
   });
 
   it('the two old Category keys are both on it, with their old words', () => {

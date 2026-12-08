@@ -4,7 +4,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { ADMIN_ROLES, can } from '../common/role-access';
 import { bangkokToday, businessDayStart, dayRangeFilter } from '../common/day-range';
-import { CALL_TEXT_TEMPLATE, callTextWhere, physicalVisitWhere } from '../common/reporting-metrics';
+import { CALL_TEXT_TEMPLATE, callTextWhere, notCallTextWhere } from '../common/reporting-metrics';
+import { reportOnlyType } from '../common/report-types';
 import { connectedCallWhere } from '../calling/agency-phone-match.rules';
 import { callTextNoun } from '../common/call-or-text';
 import type { RequestUser } from '../common/current-user.decorator';
@@ -231,7 +232,7 @@ export class MeetingLogService {
 
     const planAnd: Prisma.VisitPlanWhereInput[] = [];
     const planKinds: MeetingLogType[] = (['site_visit', 'call_text'] as MeetingLogType[]).filter(want);
-    if (planKinds.length === 1) planAnd.push(planKinds[0] === 'call_text' ? callTextWhere() : physicalVisitWhere());
+    if (planKinds.length === 1) planAnd.push(planKinds[0] === 'call_text' ? callTextWhere() : notCallTextWhere());
     if (!scope.all) {
       planAnd.push({ OR: [
         { employeeId: { in: scope.employeeIds } },
@@ -463,7 +464,8 @@ export class MeetingLogService {
       // Call or Text by what was recorded, else by what was chosen at plan time (2026-11-30); only a
       // plan that says neither is still "Call / Text".
       ? callTextNoun(p)
-      : MEETING_LOG_TYPES.site_visit;
+      // a report type without a visit (2026-12-08) is listed here under the name it was filed as
+      : reportOnlyType(p.workflowTemplate)?.label ?? MEETING_LOG_TYPES.site_visit;
     const purposes: string[] = r?.purposes?.length ? r.purposes : p.purpose?.length ? p.purpose : [];
     const contact = p.checkin?.contactName
       ? (p.checkin.contactPosition ? `${p.checkin.contactName} (${p.checkin.contactPosition})` : p.checkin.contactName)

@@ -289,10 +289,13 @@ export class VisitController {
     return this.workflowSvc.setNextAction(user, id, body?.type, body?.at);
   }
 
-  /** เลือก workflow template (routine_visit | onboarding | call_followup | bring_customer | training) */
+  /**
+   * เลือก workflow template (routine_visit | onboarding | call_followup | bring_customer | training)
+   * and the report types of common/report-types.ts. `callOrText` goes with call_appointment only.
+   */
   @Patch('plans/:id/workflow/template')
-  setTemplate(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { template: string }) {
-    return this.workflowSvc.setTemplate(user, id, body?.template);
+  setTemplate(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { template: string; callOrText?: string }) {
+    return this.workflowSvc.setTemplate(user, id, body?.template, body?.callOrText);
   }
 
   /** ติ๊ก step ที่ต้องทำเอง (Agreement / Unit Viewing / Certificate ...) */

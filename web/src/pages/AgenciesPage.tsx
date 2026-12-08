@@ -63,6 +63,7 @@ import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { useT } from '../i18n';
 import { exportAgencyListPdf } from '../utils/exportAgencyPdf';
+import { RowNoCell, RowNoHead, RowNoText } from '../components/RowNo';
 import { formatDate, formatDateTime, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
 import DownloadIcon from '@mui/icons-material/Download';
@@ -734,6 +735,8 @@ export default function AgenciesPage() {
     () => (pageSize === 'all' ? sorted : sorted.slice(page * pageSize, (page + 1) * pageSize)),
     [sorted, page, pageSize],
   );
+  /** The running number of the first row on this page; numbers go on over the pages. */
+  const firstNo = pageSize === 'all' ? 1 : page * pageSize + 1;
 
   const handleExportPdf = () => {
     exportAgencyListPdf(
@@ -976,8 +979,9 @@ export default function AgenciesPage() {
             </Button>
           )}
           <Stack direction="row" spacing={1} alignItems="center" sx={{ ml: 'auto' }}>
-            <Typography variant="caption" color="text.secondary">
-              {filtered.length} / {rows.length} {t('c.agencies')}
+            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
+              Total <Box component="span" sx={{ fontWeight: 800, color: 'text.primary' }}>{filtered.length.toLocaleString('en-US')}</Box>
+              {filtered.length !== rows.length && ` of ${rows.length.toLocaleString('en-US')}`} {t('c.agencies')}
             </Typography>
             <TextField select size="small" label="Show" value={String(pageSize)}
               onChange={(e) => setPageSize(e.target.value === 'all' ? 'all' : Number(e.target.value))} sx={{ width: 96 }}>
@@ -1008,7 +1012,7 @@ export default function AgenciesPage() {
         ) : isMobile ? (
           loading ? <ListSkeleton /> :
           <Stack spacing={1} sx={{ p: 1 }}>
-            {paged.map((a) => {
+            {paged.map((a, i) => {
               const tags = (a.tags ?? '').split(',').map((s) => s.trim()).filter(Boolean);
               const isSelected = selectedIds.has(a.id);
               const cd = agreementCountdown(a.agreementExpiry, a.agreementActive);
@@ -1016,6 +1020,7 @@ export default function AgenciesPage() {
                 <Paper key={a.id} variant="outlined" sx={{ p: 1.5 }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                     <Stack direction="row" spacing={0.5} alignItems="flex-start" sx={{ minWidth: 0 }}>
+                      <RowNoText n={firstNo + i} />
                       <Checkbox size="small" sx={{ p: 0.25 }} checked={isSelected} onChange={() => toggleSelect(a.id)} />
                       <Box sx={{ minWidth: 0 }}>
                         <Typography variant="body2" sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
@@ -1125,6 +1130,7 @@ export default function AgenciesPage() {
         <Table size="small" sx={{ minWidth: 720 }}>
           <TableHead>
             <TableRow>
+              <RowNoHead />
               <TableCell padding="checkbox">
                 <Checkbox
                   size="small"
@@ -1150,11 +1156,12 @@ export default function AgenciesPage() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {loading && <TableSkeleton cols={seesMango && mango ? 14 : 13} />}
-            {!loading && paged.map((a) => {
+            {loading && <TableSkeleton cols={seesMango && mango ? 15 : 14} />}
+            {!loading && paged.map((a, i) => {
               const isSelected = selectedIds.has(a.id);
               return (
                 <TableRow key={a.id} hover selected={isSelected}>
+                  <RowNoCell n={firstNo + i} />
                   <TableCell padding="checkbox">
                     <Checkbox size="small" checked={isSelected} onChange={() => toggleSelect(a.id)} />
                   </TableCell>

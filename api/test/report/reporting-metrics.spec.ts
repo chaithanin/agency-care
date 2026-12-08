@@ -1,7 +1,7 @@
 import {
   physicalVisitWhere, callTextWhere, visitAgencyWhere, completedActivityWhere,
   isPhysicalVisitDone, isCallTextDone, isVisitAgencyDone, isCompletedActivity,
-  CALL_TEXT_TEMPLATE, VISIT_AGENCY_TEMPLATE,
+  CALL_TEXT_TEMPLATE, VISIT_AGENCY_TEMPLATE, NOT_PHYSICAL_TEMPLATES,
 } from '../../src/common/reporting-metrics';
 
 /**
@@ -94,12 +94,13 @@ describe('#reporting-R2 Prisma where fragments', () => {
     expect(visitAgencyWhere()).toEqual({ status: 'done', workflowTemplate: 'routine_visit' });
   });
 
-  it('physicalVisitWhere = done AND (not call_appointment OR IS NULL) — explicit NULL branch preserves legacy', () => {
+  // Moved 2026-12-08: the report-only types (Old Customer, Orientation, ...) are not visits either.
+  it('physicalVisitWhere = done AND (not Call/Text, not a report-only type, OR IS NULL) — explicit NULL branch preserves legacy', () => {
     const w = physicalVisitWhere();
     expect(w.status).toBe('done');
     // Must carry BOTH branches so workflowTemplate=NULL rows are never dropped (Prisma/SQL null safety).
     expect(w.OR).toEqual([
-      { workflowTemplate: { not: 'call_appointment' } },
+      { workflowTemplate: { notIn: NOT_PHYSICAL_TEMPLATES } },
       { workflowTemplate: null },
     ]);
   });

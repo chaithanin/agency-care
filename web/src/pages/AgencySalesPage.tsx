@@ -13,6 +13,7 @@ import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import { api, errMsg } from '../api/client';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import LoadError from '../components/LoadError';
+import { RowNoCell, RowNoHead } from '../components/RowNo';
 import EmptyState from '../components/EmptyState';
 import SearchField from '../components/SearchField';
 import { toast } from '../components/toast';
@@ -365,6 +366,7 @@ export default function AgencySalesPage() {
                 <Table size="small" stickyHeader>
                   <TableHead>
                     <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper', whiteSpace: 'nowrap' } }}>
+                      <RowNoHead />
                       <TableCell padding="checkbox" />
                       <TableCell>Agency</TableCell>
                       <TableCell>Projects</TableCell>
@@ -376,11 +378,12 @@ export default function AgencySalesPage() {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {lines.map((l) => {
+                    {lines.map((l, i) => {
                       const b = bookings[l.agentCode];
                       return (
                         <Fragment key={l.agentCode || '(none)'}>
                           <TableRow hover onClick={() => toggle(l.agentCode)} sx={{ cursor: 'pointer', '& td': { fontVariantNumeric: 'tabular-nums' } }}>
+                            <RowNoCell n={i + 1} />
                             <TableCell padding="checkbox">
                               <IconButton size="small" aria-label={open === l.agentCode ? `Hide bookings of ${l.name}` : `Show bookings of ${l.name}`}>
                                 {open === l.agentCode ? <KeyboardArrowDown fontSize="small" /> : <KeyboardArrowRight fontSize="small" />}
@@ -422,7 +425,7 @@ export default function AgencySalesPage() {
                           </TableRow>
                           {open === l.agentCode && (
                             <TableRow>
-                              <TableCell colSpan={8} sx={{ bgcolor: 'action.hover', p: 1.5 }}>
+                              <TableCell colSpan={9} sx={{ bgcolor: 'action.hover', p: 1.5 }}>
                                 {b === 'loading' || !b ? <TableSkeletonBlock rows={3} />
                                   : 'error' in b ? <Alert severity="error">{b.error}</Alert>
                                   : (

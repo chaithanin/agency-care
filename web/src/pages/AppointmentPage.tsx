@@ -53,6 +53,7 @@ import { initialsOf } from '../components/PersonChip';
 import { staffPhotoFor, useStaffPhotos } from '../hooks/useStaffPhotos';
 import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import { planTypeLabel } from '../utils/reportTypes';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -93,8 +94,7 @@ const APPT_LIST_PAGE_SIZE = 50;
 function categoryLabel(a: { category?: string | null; workflowTemplate?: string | null; meetingType?: string; meetingMode?: string | null }) {
   if (a.category && activityCategoryLabel(a.category)) return activityCategoryLabel(a.category);
   if (a.meetingMode) return meetingModeLabel(a.meetingMode);
-  if (a.workflowTemplate === 'routine_visit') return 'Visit Agency';
-  if (a.workflowTemplate === 'call_appointment') return 'Call / Text';
+  if (planTypeLabel(a)) return planTypeLabel(a);
   return MEETING_TYPES.find(m => m.key === a.meetingType)?.label ?? a.meetingType ?? '—';
 }
 // #all-appointments-report — presentation labels for the management PDF (structured values → readable text).

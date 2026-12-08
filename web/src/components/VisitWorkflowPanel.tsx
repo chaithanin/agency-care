@@ -10,6 +10,7 @@ import WorkflowTemplateSelector from './WorkflowTemplateSelector';
 import NextActionSection from './NextActionSection';
 import LoadError from './LoadError';
 import ReasonDialog from './ReasonDialog';
+import { isReportOnly } from '../utils/reportTypes';
 
 interface Step { key: string; label: string; done: boolean; manual?: boolean }
 interface ChecklistItem { key: string; label: string; done: boolean }
@@ -17,6 +18,8 @@ export interface WorkflowProgress {
   planId: string;
   template: string; templateLabel: string;
   templates: { key: string; label: string }[];
+  /** 'call' | 'text' recorded on the activity, else what was planned. */
+  callOrText?: string | null;
   hasChecklist: boolean;
   steps: Step[];
   checklist: { items: ChecklistItem[]; completed: number; total: number };
@@ -154,9 +157,10 @@ export default function VisitWorkflowPanel({
 
       {/* Next Action — extracted to <NextActionSection>. #visit-agency-redesign (Option A): for
           Visit Agency (routine_visit) it is rendered at the END of the stage content (see
-          RoutineVisitFlow in VisitDetailPage), NOT here in the header panel above the content. Every
-          other template that uses this shared panel keeps Next Action here, unchanged. */}
-      {wf.template !== 'routine_visit' && (
+          RoutineVisitFlow in VisitDetailPage), NOT here in the header panel above the content. The
+          report-only types do the same, after their report. Every other template that uses this
+          shared panel keeps Next Action here, unchanged. */}
+      {wf.template !== 'routine_visit' && !isReportOnly(wf.template) && (
         <NextActionSection wf={wf} isSales={isSales} onChanged={apply} />
       )}
 

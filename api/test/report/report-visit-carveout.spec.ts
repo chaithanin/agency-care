@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { ReportService } from '../../src/report/report.service';
+import { NOT_PHYSICAL_TEMPLATES } from '../../src/common/reporting-metrics';
 
 /**
  * #reporting-R2 — report.service visit-oriented metrics carve out Call/Text while preserving legacy
@@ -102,7 +103,7 @@ describe('#reporting-R2 report.service — Daily Visit Tracker', () => {
 
     await makeReportService(prisma).dailyTracker(2026, 8, 1);
     expect(capturedWhere.OR).toEqual([
-      { workflowTemplate: { not: 'call_appointment' } },
+      { workflowTemplate: { notIn: NOT_PHYSICAL_TEMPLATES } },
       { workflowTemplate: null },
     ]);
     // A completed Call/Text can never satisfy a physical Visit target because it is filtered out here.

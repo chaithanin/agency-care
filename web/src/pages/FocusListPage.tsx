@@ -15,6 +15,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { toast } from '../components/toast';
 import { usePagination } from '../hooks/usePagination';
+import { RowNoCell, RowNoHead, RowNoText } from '../components/RowNo';
 import TablePager from '../components/TablePager';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { exportCsv } from '../utils/csvExport';
@@ -80,6 +81,7 @@ export default function FocusListPage() {
   );
 
   const pg = usePagination(filtered, 'focus-list');
+  const firstNo = pg.pager.page * pg.pager.rowsPerPage + 1;
 
   const load = () => {
     setLoading(true); setError(null);
@@ -138,16 +140,17 @@ export default function FocusListPage() {
       </Stack>
 
       <Paper sx={{ overflowX: 'auto' }}>
-        {loading ? (isMobile ? <ListSkeleton /> : <Table size="small"><TableBody><TableSkeleton cols={7} /></TableBody></Table>)
+        {loading ? (isMobile ? <ListSkeleton /> : <Table size="small"><TableBody><TableSkeleton cols={8} /></TableBody></Table>)
           : error ? <Box sx={{ px: 2 }}><LoadError what="focus agencies" error={error} onRetry={load} /></Box>
           : rows.length === 0 ? <EmptyState title="No target agencies yet" message="Star agencies on the Agency page to add them here, or assign them grade A." />
           : filtered.length === 0 ? <EmptyState title="No agencies match these filters" message="Try a different search, or clear the filters." />
           : isMobile ? (
             <Stack spacing={1} sx={{ p: 1 }}>
-              {pg.pageRows.map((r) => (
+              {pg.pageRows.map((r, i) => (
                 <Paper key={r.id} variant="outlined" sx={{ p: 1.5, bgcolor: r.overdue ? 'action.hover' : 'transparent' }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                     <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+                      <RowNoText n={firstNo + i} />
                       <Tooltip title={r.isFocus ? 'Remove from focus' : 'Set as focus'}>
                         <IconButton size="small" aria-label={r.isFocus ? 'Remove from focus' : 'Set as focus'} color={r.isFocus ? 'warning' : 'default'} onClick={() => toggle(r)}>
                           {r.isFocus ? <StarIcon fontSize="small" /> : <StarBorderIcon fontSize="small" />}
@@ -176,12 +179,13 @@ export default function FocusListPage() {
           ) : (
             <Table size="small">
               <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
-                <TableCell align="center">Focus</TableCell><TableCell>Agency</TableCell><TableCell>Grade</TableCell>
+                <RowNoHead /><TableCell align="center">Focus</TableCell><TableCell>Agency</TableCell><TableCell>Grade</TableCell>
                 <TableCell>Zone</TableCell><TableCell>Assigned To</TableCell><TableCell>Last Contact</TableCell><TableCell align="center">Overdue (days)</TableCell>
               </TableRow></TableHead>
               <TableBody>
-                {pg.pageRows.map((r) => (
+                {pg.pageRows.map((r, i) => (
                   <TableRow key={r.id} hover sx={{ bgcolor: r.overdue ? 'action.hover' : 'transparent' }}>
+                    <RowNoCell n={firstNo + i} />
                     <TableCell align="center">
                       <Tooltip title={r.isFocus ? 'Remove from focus' : 'Set as focus'}>
                         <IconButton size="small" aria-label={r.isFocus ? 'Remove from focus' : 'Set as focus'} color={r.isFocus ? 'warning' : 'default'} onClick={() => toggle(r)}>

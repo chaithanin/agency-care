@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { newestReport, shortenReport } from '../deals/seller-report';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { stripSystemFields } from '../common/sanitize';
@@ -48,14 +49,27 @@ export class AcquisitionService {
     }
     const created = businessInstants(dayRangeFilter(query.from, query.to)); // createdAt is a timestamp
     if (created) where.createdAt = created;
-    return this.prisma.agencyLead.findMany({
+    const rows = await this.prisma.agencyLead.findMany({
       where,
       orderBy: { createdAt: 'desc' },
       include: {
         assignedTo: { select: { id: true, name: true, code: true } },
         recordedBy: { select: { id: true, name: true } },
         _count: { select: { contacts: true, appointments: true, siteVisits: true } },
+        // the newest of each with something written, for the card's seller report (2026-12-08)
+        contacts: { where: { notes: { not: null } }, orderBy: { contactDate: 'desc' }, take: 1, select: { contactDate: true, notes: true } },
+        siteVisits: { where: { report: { not: null } }, orderBy: { createdAt: 'desc' }, take: 1, select: { visitedAt: true, createdAt: true, report: true } },
       },
+    });
+    // `contacts` and `siteVisits` stay off the list rows: the lead's own page has them all
+    return rows.map(({ contacts, siteVisits, ...lead }) => {
+      const c = contacts?.[0];
+      const v = siteVisits?.[0];
+      const found = newestReport([
+        c ? { kind: 'conversation', text: c.notes?.trim() ?? '', at: c.contactDate, byId: null } : null,
+        v ? { kind: 'visit', text: v.report?.trim() ?? '', at: v.visitedAt ?? v.createdAt, byId: null } : null,
+      ]);
+      return { ...lead, latestReport: found ? { kind: found.kind, text: shortenReport(found.text), at: found.at } : null };
     });
   }
 

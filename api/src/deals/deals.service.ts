@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { carryAfterRedate } from '../task/task-overdue.rules';
 import { parsePipeline, pipelineWhere } from './pipeline.rules';
 import { photoUrls } from '../home/feed.rules';
+import { loadSellerReports } from './seller-report';
 import {
   MERGED_STAGE, RS_TO_STAGE, bucketForStage, isSubStatus, needsSubStatus, normaliseStageFilter,
   reportStatusForStage, subStatusForReportStatus,
@@ -1366,7 +1367,7 @@ export class DealsService {
     // and a missing model (an older client, a test fake) throws before there is a promise to catch.
     // The board without them is still the board; the board as a 500 is not.
     const dealIds = deals.map((d) => d.id);
-    type CardVisit = { id: string; visitAt: Date; bookingId: string | null; leadId: string | null; photos: unknown; result: string | null; note: string | null; feedback: string | null; status: string };
+    type CardVisit = { id: string; visitAt: Date; bookingId: string | null; leadId: string | null; saleId: string | null; createdById: string; photos: unknown; result: string | null; note: string | null; feedback: string | null; status: string };
     let visits: CardVisit[] = [];
     try {
       visits = dealIds.length
@@ -1374,7 +1375,7 @@ export class DealsService {
             where: { deletedAt: null, OR: [{ bookingId: { in: dealIds } }, ...(leadIds.length ? [{ leadId: { in: leadIds } }] : [])] },
             orderBy: { visitAt: 'desc' },
             take: 3000,
-            select: { id: true, visitAt: true, bookingId: true, leadId: true, photos: true, result: true, note: true, feedback: true, status: true },
+            select: { id: true, visitAt: true, bookingId: true, leadId: true, saleId: true, createdById: true, photos: true, result: true, note: true, feedback: true, status: true },
           })
         : [];
     } catch (e) {
@@ -1398,12 +1399,25 @@ export class DealsService {
         completed: v.status === 'completed',
       };
     };
+    // What the seller last wrote about this deal or its customer, wherever it was written
+    // (2026-12-08): the visit alone left a deal worked by phone and chat with nothing on its card.
+    const reports = await loadSellerReports(this.prisma as never, deals, visits, (why) => this.logger.warn(`Deal board: seller reports unavailable — ${why}`));
+    const authorIds = [...new Set([...reports.values()].map((r) => r.byId).filter((id): id is string => !!id && !uName.has(id)))];
+    const authors = authorIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, name: true } }).catch(() => [])
+      : [];
+    for (const a of authors) uName.set(a.id, a.name);
+    const sellerReportOf = (d: (typeof deals)[number]) => {
+      const r = reports.get(d.id);
+      return r ? { kind: r.kind, text: r.text, at: r.at, by: r.byId ? uName.get(r.byId) ?? null : null } : null;
+    };
 
     const card = (d: (typeof deals)[number]) => ({
       customerKind: customerKindOf(d),
       /** When the customer was put on the board — the deal's creation, with its time. */
       createdAt: d.createdAt,
       latestVisit: latestVisitOf(d),
+      sellerReport: sellerReportOf(d),
       isRepeat: d.isRepeat ?? false,
       source: sourceOfDeal(d),
       id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, stage: d.status,
