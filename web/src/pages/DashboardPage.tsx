@@ -1,25 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Box, Chip, LinearProgress, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography, Grid, Card, CardContent,
-  Dialog, DialogTitle, DialogContent, IconButton, InputAdornment, Divider, MenuItem, Button,
+  Dialog, DialogTitle, DialogContent, IconButton, InputAdornment, Divider, Link, MenuItem, Button,
 } from '@mui/material';
 import {
   Search, Groups, PeopleAlt, Close,
   CheckCircle, DoNotDisturbOn, FiberManualRecord,
 } from '@mui/icons-material';
-import { Link } from 'react-router-dom';
+import { Link as RouterLink } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import DashboardAppointments from '../components/DashboardAppointments';
-import { AuthPhoto } from '../components/LeadPhotosTab';
 import DrillDown from '../components/DrillDown';
 import ActivityPlanTable, { type ActivityPlanRow } from '../components/ActivityPlanTable';
+import ReportMark, { type ReportState } from '../components/ReportMark';
+import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
+import ActivityTodayDialog from '../components/dashboard/ActivityTodayDialog';
+import AgencyTable, { type AgencyListRow } from '../components/dashboard/AgencyTable';
+import ListDialog from '../components/dashboard/ListDialog';
+import NewCustomersDialog from '../components/dashboard/NewCustomersDialog';
+import { ACTIVITY_LINES, type ActivityNumbers } from '../utils/activityToday';
+import { CALL_OR_TEXT_OPEN } from '../utils/planCategory';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
+import { phoneCards } from '../utils/phoneCards';
 import { businessDaysAgo, businessToday } from '../utils/today';
 import HoldFollowUpDialog, { DEADLINE_COLOR, deadlineText, type HoldDealInfo, type HoldSummary } from '../components/holding/HoldFollowUpDialog';
 import CountUp from '../components/ui/CountUp';
@@ -28,7 +36,7 @@ import CountUp from '../components/ui/CountUp';
 const int = (n: number) => Math.round(n).toLocaleString('en-US');
 const pct = (n: number) => `${Math.round(n)}%`;
 
-/** done / planned for one kind of activity. done = completed with a report; planned excludes cancelled / rescheduled / postponed. */
+/** done / planned for one kind of activity. done = it was made (the report is a mark of its own); planned excludes cancelled / rescheduled / postponed. */
 interface DonePlanned { done: number; planned: number }
 type SplitBucket = 'weVisit' | 'visitUs' | 'call' | 'text' | 'bringCustomer' | 'callTextUnmarked' | 'other';
 interface OvSeller {
@@ -46,36 +54,36 @@ interface OvSeller {
 const SELLER_COLUMNS: { key: SplitBucket; label: string; hint: string }[] = [
   { key: 'weVisit', label: 'We Visit Them', hint: 'Site visits to the agency' },
   { key: 'visitUs', label: 'Visit Us', hint: 'The agency comes to our office' },
-  { key: 'call', label: 'Call', hint: 'Call / Text plans recorded as a call, and Call Follow-ups' },
-  { key: 'text', label: 'Text', hint: 'Call / Text plans recorded as a text, and LINE follow-ups' },
+  { key: 'call', label: 'Call', hint: 'Our calls to the agency, and Call Follow-ups' },
+  { key: 'text', label: 'Text', hint: 'Our messages to the agency, and LINE follow-ups' },
   { key: 'bringCustomer', label: 'Bring Customer', hint: 'The agency brings a customer' },
 ];
 const pair = (p?: DonePlanned) => `${p?.done ?? 0}/${p?.planned ?? 0}`;
 
 /** The two buckets with no column, by the name the drill-down shows. */
 const EXTRA_LABEL: Record<'callTextUnmarked' | 'other', string> = {
-  callTextUnmarked: 'Call / Text not marked',
-  other: 'Event / other',
+  callTextUnmarked: CALL_OR_TEXT_OPEN,
+  other: 'Other activities',
 };
 
-/** What a row counts that has no column: Call / Text not marked call or text, and events / other plans. */
+/** What a row counts that has no column: a call or text nobody said which, and the other kinds of activity. */
 function sellerExtras(s: OvSeller): { parts: { bucket: 'callTextUnmarked' | 'other'; text: string }[]; long: string } | null {
   const u = s.split?.callTextUnmarked; const o = s.split?.other;
   const parts: { bucket: 'callTextUnmarked' | 'other'; text: string }[] = []; const long: string[] = [];
   if (u?.planned) {
-    parts.push({ bucket: 'callTextUnmarked', text: `${u.planned} call/text unmarked` });
-    long.push(`${u.planned} planned call/text not yet marked call or text (${u.done} done) — counted in neither Call nor Text`);
+    parts.push({ bucket: 'callTextUnmarked', text: `${u.planned} call or text not chosen` });
+    long.push(`${u.planned} planned and not yet marked call or text (${u.done} made) — counted in neither Call nor Text`);
   }
   if (o?.planned) {
     parts.push({ bucket: 'other', text: `${o.planned} other` });
-    long.push(`${o.planned} event / other plans (${o.done} done) — no column of their own`);
+    long.push(`${o.planned} other activities (${o.done} made): Agency Called Us, Agency Texted Us, Old Customer, Orientation, New Agency and events — no column of their own`);
   }
   return parts.length ? { parts, long: long.join('. ') } : null;
 }
 
 /**
  * Seller Performance drill-downs (requested 2026-12-03: "when we click the number it should open and
- * show the data"). A "done / planned" cell opens the planned plans behind it, each marked done or
+ * show the data"). A "made / planned" cell opens the planned plans behind it, each marked made or
  * not; the AGENCY figure opens the agencies assigned. The server counts both the way the table does
  * (`GET /dashboard/seller-plans` and `/seller-agencies`), so a list has as many rows as the figure.
  */
@@ -112,8 +120,8 @@ interface Overview {
   range: { from: string; to: string };
   newLeads: { total: number; byType: { walk_in: number; online: number; call?: number; agency: number; unspecified: number }; platforms: { key: string; label: string; count: number }[] };
   holdings: number;
-  activity: { visitAgency: number; callText: number; officeVisit: number; total: number };
-  weekPlan: { planned: number; visitedSuccessfully: number; unableToComplete: number; completionPct: number };
+  activity: ActivityNumbers;
+  weekPlan: { planned: number; made?: number; visitedSuccessfully: number; unableToComplete: number; completionPct: number };
   totals: { activeAgencies: number; assignedAgencies: number; activeAssignments: number; sellers: number };
   attendance: { working: { name: string; code: string }[]; off: { name: string; code: string; reason: string | null }[] };
   sellers: OvSeller[];
@@ -121,54 +129,17 @@ interface Overview {
 }
 interface FilterOpts { teams: { id: string; name: string }[]; sellers: { id: string; name: string; code: string; teamId: string | null; position: string }[] }
 interface ComplianceRow { name: string; position: string; planned: number; met: boolean }
-/**
- * `agency` and `photoIds` (2026-12-03) are optional on purpose: the page and the API deploy as one
- * image but a browser can hold the old page for a while, and an older answer must still render.
- */
-interface NewLeadRow { id: string; name: string; type: string; phone: string; email: string; sales: string; status: string; interestedProject: string; registered: string; agency?: string; photoIds?: string[] }
-
-/**
- * One Photo Evidence thumbnail in the New Leads list.
- *
- * The picture is fetched only once its cell is on screen. A photo can be 2 MB and a month-long
- * range lists hundreds of leads, so loading every one when the list opens would download far more
- * than anyone looks at. The image comes through `AuthPhoto`, i.e. the access-checked photo route —
- * someone who may not see that customer gets "unavailable" here, exactly as on the customer page.
- */
-function LeadThumb({ recordId, more, onOpen }: { recordId: string; more: number; onOpen: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [seen, setSeen] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || seen) return undefined;
-    if (typeof IntersectionObserver === 'undefined') { setSeen(true); return undefined; }
-    const io = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) { setSeen(true); io.disconnect(); }
-    }, { rootMargin: '120px' });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [seen]);
-  const open = (e: { stopPropagation: () => void }) => { e.stopPropagation(); onOpen(); };
-  return (
-    <Stack direction="row" alignItems="center" gap={0.75}>
-      <Box ref={ref} role="button" tabIndex={0} aria-label="Open photo"
-        onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } }}
-        sx={{ width: 56, height: 56, borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider', flexShrink: 0, cursor: 'pointer', bgcolor: 'action.hover' }}>
-        {seen && <AuthPhoto recordId={recordId} style={{ cursor: 'pointer' }} />}
-      </Box>
-      {more > 0 && <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>+{more}</Typography>}
-    </Stack>
-  );
-}
 interface HoldingRow {
-  id: string; bookingNo: string; customer: string; phone: string; agency: string; project: string; unit: string; value: number | null; bookingFee: number | null; quota: string; bookingDate: string; sales: string; closer: string;
+  id: string; bookingNo: string; customer: string; phone: string; agency: string; agencyId?: string | null; project: string; unit: string; value: number | null; bookingFee: number | null; quota: string; bookingDate: string; sales: string; closer: string;
   /** The hold: the day it began, the day it ends (null = never set), and where it stands against that. */
   holdFrom: string; holdTo: string | null; daysHeld: number; state: HoldSummary['state']; days: number | null;
 }
 interface PlanReport {
-  id: string; planDate: string; status: string; actionType?: string | null;
+  id: string; planDate: string; planTime?: string | null; status: string; actionType?: string | null;
+  /** "Call Agency", "We Visit the Agency Office" ... */
+  type?: string; reportState?: ReportState; followUpMissing?: boolean;
   outcomeNote?: string | null; callNote?: string | null; checkinSkippedReason?: string | null; conversationLog?: string | null;
-  agency?: { code: string; name: string } | null; employee?: { name: string } | null;
+  agency?: { id?: string; code: string; name: string } | null; employee?: { name: string } | null;
   report?: { purposes: string[]; visitType?: string | null; summary?: string | null; conversation?: string | null; problems?: string | null; actionPlan?: string | null; interestLevel?: string | null; newLeads?: number | null; nextVisitDate?: string | null; recipientName?: string | null } | null;
 }
 
@@ -179,6 +150,12 @@ const holdOverdueText = (r: Pick<HoldingRow, 'state' | 'days'>) => (
   r.state === 'overdue' ? deadlineText(r).replace(/ over$/, ' overdue') : r.state === 'today' ? 'Finishes today' : deadlineText(r)
 );
 const fmtShort = (s: string) => formatDate(s, { day: '2-digit', month: 'short' });
+/** Every text of a row, so the search finds whatever a person can read in it. */
+const holdingText = (r: HoldingRow) => [
+  r.customer, r.phone, r.agency, r.project, r.unit, r.bookingNo, r.sales, r.closer, r.quota, formatMoney(r.value), fmtDate(r.holdFrom),
+  r.holdTo ? fmtDate(r.holdTo) : 'no finish date', r.state === 'none' ? '' : holdOverdueText(r),
+];
+const complianceText = (r: ComplianceRow) => [r.name, r.position, r.planned, r.met ? 'met' : 'not met'];
 
 /** Title whose leading word tracks the selected date range. */
 function rangeTitle(from: string, to: string): string {
@@ -201,6 +178,16 @@ function LivePill() {
   );
 }
 
+/** Planned (n) / Made (m): the two halves of a "made / planned" figure, as a filter over its list. */
+function MadeChips({ all, made, madeOnly, onChange }: { all: number; made: number; madeOnly: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <>
+      <Chip label={`Planned (${all})`} onClick={() => onChange(false)} aria-pressed={!madeOnly} color={!madeOnly ? 'primary' : 'default'} variant={!madeOnly ? 'filled' : 'outlined'} />
+      <Chip label={`Made (${made})`} onClick={() => onChange(true)} aria-pressed={madeOnly} color={madeOnly ? 'success' : 'default'} variant={madeOnly ? 'filled' : 'outlined'} />
+    </>
+  );
+}
+
 export default function DashboardPage() {
   // ── Master date-range (single source of truth) + Team/Seller filters ──
   const [from, setFrom] = useState(todayStr());
@@ -219,12 +206,11 @@ export default function DashboardPage() {
   // drill state
   const [compDrill, setCompDrill] = useState<{ title: string; rows: ComplianceRow[]; showMet: boolean } | null>(null);
   const [planDrill, setPlanDrill] = useState<{ bucket: string; title: string; rows: ActivityPlanRow[] | null; error: string } | null>(null);
+  const [planDrillMadeOnly, setPlanDrillMadeOnly] = useState(false);
+  /** The agencies behind the two agency figures of Plan vs Actual. */
+  const [agencyDrill, setAgencyDrill] = useState<{ kind: 'assigned' | 'active'; title: string; rows: AgencyListRow[] | null; error: string } | null>(null);
   const [report, setReport] = useState<PlanReport | null>(null);
-  // New Lead drill (list + inline detail)
-  const [nlDrill, setNlDrill] = useState<{ rows: NewLeadRow[]; loading: boolean } | null>(null);
-  const [nlInfo, setNlInfo] = useState<NewLeadRow | null>(null);
-  /** The Photo Evidence viewer for one lead: its photo record ids and which one is showing. */
-  const [nlPhotos, setNlPhotos] = useState<{ name: string; ids: string[]; i: number } | null>(null);
+  const [nlOpen, setNlOpen] = useState(false);
   // Holding drill (list + inline detail)
   const [holdDrill, setHoldDrill] = useState<{ rows: HoldingRow[]; loading: boolean; error?: string } | null>(null);
   const [holdInfo, setHoldInfo] = useState<HoldingRow | null>(null);
@@ -261,11 +247,18 @@ export default function DashboardPage() {
   const matchWords = (hay: string) => words.every((w) => hay.toLowerCase().includes(w));
   const sellersFiltered = useMemo(() => (ov?.sellers ?? []).filter((s) => !words.length || matchWords(`${s.name} ${s.code} ${s.position}`)), [ov, search]); // eslint-disable-line
 
-  const openPlanDrill = async (bucket: string, title: string) => {
+  const openPlanDrill = async (bucket: string, title: string, madeOnly = false) => {
+    setPlanDrillMadeOnly(madeOnly);
     setPlanDrill({ bucket, title, rows: null, error: '' });
     const answer = (rows: ActivityPlanRow[] | null, error = '') => setPlanDrill((d) => (d && d.bucket === bucket ? { ...d, rows, error } : d));
     try { answer((await api.get<ActivityPlanRow[]>(`/dashboard/plan-list?bucket=${bucket}&${scopeQ()}`)).data ?? []); }
     catch (e) { answer(null, errMsg(e)); } // not an empty list: "No plans" would be a wrong answer
+  };
+  const openAgencyDrill = async (kind: 'assigned' | 'active', title: string) => {
+    setAgencyDrill({ kind, title, rows: null, error: '' });
+    const answer = (rows: AgencyListRow[] | null, error = '') => setAgencyDrill((d) => (d && d.kind === kind ? { ...d, rows, error } : d));
+    try { answer((await api.get<AgencyListRow[]>(`/dashboard/agencies?kind=${kind}&${scopeQ()}`)).data ?? []); }
+    catch (e) { answer(null, errMsg(e)); }
   };
   /** The range the table is showing, in words, for the drill-down's title. */
   const rangeWords = from === to ? (from === todayStr() ? 'today' : fmtDate(from)) : `${fmtShort(from)} – ${fmtDate(to)}`;
@@ -293,19 +286,22 @@ export default function DashboardPage() {
   const openReport = async (planId: string) => {
     try { const r = await api.get<PlanReport>(`/dashboard/plan/${planId}/report`); setReport(r.data); } catch (e) { toast.error(errMsg(e)); }
   };
-  const openNewLeads = async () => {
-    setNlDrill({ rows: [], loading: true });
-    try { const r = await api.get<NewLeadRow[]>(`/dashboard/new-leads?${q()}`); setNlDrill({ rows: r.data ?? [], loading: false }); }
-    catch { setNlDrill({ rows: [], loading: false }); }
-  };
   const loadHolding = async () => {
     setHoldDrill((d) => ({ rows: d?.rows ?? [], loading: true }));
     try { const r = await api.get<HoldingRow[]>(`/dashboard/holding?${scopeQ()}`); setHoldDrill({ rows: r.data ?? [], loading: false }); }
     catch (e) { setHoldDrill((d) => ({ rows: d?.rows ?? [], loading: false, error: errMsg(e) })); }
   };
-  const openHolding = () => { setHoldDrill(null); void loadHolding(); };
+  const openHolding = () => { setHoldDrill(null); holdFilter.setQuery(''); void loadHolding(); };
   // The hold's own dialog: its finish date, why it is still on hold, the follow-ups. Same one as Holding / Reservation.
   const openFollowUp = (r: HoldingRow) => setHoldFollow({ id: r.id, bookingNo: r.bookingNo, customer: r.customer, project: r.project || '—', room: r.unit || '—', agency: r.agency || '—' });
+
+  /** The tile says what the list that was just read holds (a call can arrive while the page is open). */
+  const onActivityCounted = useCallback((activity: ActivityNumbers) => setOv((o) => (o ? { ...o, activity } : o)), []);
+
+  const holdFilter = useTextFilter<HoldingRow>(holdingText);
+  const holdShown = holdFilter.filter(holdDrill?.rows ?? []);
+  const compFilter = useTextFilter<ComplianceRow>(complianceText);
+  const compShown = compFilter.filter(compDrill?.rows ?? []);
 
   const holdCount = useMemo(() => {
     const rows = holdDrill?.rows ?? [];
@@ -372,52 +368,58 @@ export default function DashboardPage() {
           */}
           <Grid container spacing={2} mb={1}>
             <Grid item xs={12} sm={6} md={4}>
-              <Card variant="outlined" onClick={openNewLeads} sx={{ borderTop: '3px solid #4F46E5', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
-                <CardContent sx={{ py: 1.75 }}>
-                  <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>New Customer Registered</Typography>
-                  <Typography variant="h4" fontWeight={800} sx={{ color: '#4F46E5', lineHeight: 1.1 }}>
-                    <CountUp value={nl?.total ?? 0} format={int} index={0} />
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ fontSize: 13 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography>
-                  <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center' }}>
-                    {breakdown.map(([lab, n], i) => (
-                      <Typography key={lab} variant="body2" sx={{ fontSize: 14 }}>
-                        {i > 0 && <Box component="span" sx={{ color: 'text.disabled', mx: 0.4 }}>·</Box>}
-                        <b>{lab}</b> {n}
-                      </Typography>
-                    ))}
-                  </Box>
-                  {nl && nl.byType.online > 0 && nl.platforms.length > 0 && (
-                    <Typography variant="body2" color="text.secondary" sx={{ display: 'block', mt: 0.5, fontSize: 13 }}>
-                      Online: {nl.platforms.map((p) => `${p.label} ${p.count}`).join(' · ')}
+              <DrillDown label="Show the new customers" onClick={() => setNlOpen(true)}>
+                <Card variant="outlined" sx={{ borderTop: '3px solid #4F46E5', height: '100%' }}>
+                  <CardContent sx={{ py: 1.75 }}>
+                    <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>New Customer Registered</Typography>
+                    <Typography variant="h4" fontWeight={800} sx={{ color: '#4F46E5', lineHeight: 1.1 }}>
+                      <CountUp value={nl?.total ?? 0} format={int} index={0} />
                     </Typography>
-                  )}
-                </CardContent>
-              </Card>
+                    <Typography variant="body2" color="text.secondary" sx={{ fontSize: 13 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography>
+                    <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center' }}>
+                      {breakdown.map(([lab, n], i) => (
+                        <Typography key={lab} variant="body2" sx={{ fontSize: 14 }}>
+                          {i > 0 && <Box component="span" sx={{ color: 'text.disabled', mx: 0.4 }}>·</Box>}
+                          <b>{lab}</b> {n}
+                        </Typography>
+                      ))}
+                    </Box>
+                    {nl && nl.byType.online > 0 && nl.platforms.length > 0 && (
+                      <Typography variant="body2" color="text.secondary" sx={{ display: 'block', mt: 0.5, fontSize: 13 }}>
+                        Online: {nl.platforms.map((p) => `${p.label} ${p.count}`).join(' · ')}
+                      </Typography>
+                    )}
+                  </CardContent>
+                </Card>
+              </DrillDown>
             </Grid>
             <Grid item xs={6} sm={3} md={4}>
-              <Card variant="outlined" onClick={openHolding} sx={{ borderTop: '3px solid #f59e0b', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
-                <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
-                  <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
-                  <Typography variant="h4" fontWeight={800} sx={{ color: '#f59e0b', lineHeight: 1.1 }}>
-                    <CountUp value={ov.holdings} format={int} index={1} />
-                  </Typography>
-                  <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>Holding</Typography>
-                  <Typography variant="body2" color="text.secondary" display="block" sx={{ fontSize: 13 }}>deals in the Holding stage now</Typography>
-                </CardContent>
-              </Card>
+              <DrillDown label="Show the holding deals" onClick={openHolding}>
+                <Card variant="outlined" sx={{ borderTop: '3px solid #f59e0b', height: '100%' }}>
+                  <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
+                    <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
+                    <Typography variant="h4" fontWeight={800} sx={{ color: '#f59e0b', lineHeight: 1.1 }}>
+                      <CountUp value={ov.holdings} format={int} index={1} />
+                    </Typography>
+                    <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>Holding</Typography>
+                    <Typography variant="body2" color="text.secondary" display="block" sx={{ fontSize: 13 }}>deals in the Holding stage now</Typography>
+                  </CardContent>
+                </Card>
+              </DrillDown>
             </Grid>
             <Grid item xs={6} sm={3} md={4}>
-              <Card variant="outlined" onClick={() => setActDrill(true)} sx={{ borderTop: '3px solid #16a34a', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
-                <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
-                  <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
-                  <Typography variant="h4" fontWeight={800} sx={{ color: '#16a34a', lineHeight: 1.1 }}>
-                    <CountUp value={ov.activity.total} format={int} index={2} />
-                  </Typography>
-                  <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>Total Salespeople Activity Today</Typography>
-                  <Typography variant="body2" color="text.secondary" display="block" sx={{ fontSize: 13 }}>visit agency + call/text + office visit</Typography>
-                </CardContent>
-              </Card>
+              <DrillDown label="Show the activities of today" onClick={() => setActDrill(true)}>
+                <Card variant="outlined" sx={{ borderTop: '3px solid #16a34a', height: '100%' }}>
+                  <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
+                    <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
+                    <Typography variant="h4" fontWeight={800} sx={{ color: '#16a34a', lineHeight: 1.1 }}>
+                      <CountUp value={ov.activity.total} format={int} index={2} />
+                    </Typography>
+                    <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>Total Salespeople Activity Today</Typography>
+                    <Typography variant="body2" color="text.secondary" display="block">{ACTIVITY_LINES.map((l) => `${l.label} ${l.of(ov.activity)}`).join(' · ')}</Typography>
+                  </CardContent>
+                </Card>
+              </DrillDown>
             </Grid>
           </Grid>
 
@@ -441,6 +443,7 @@ export default function DashboardPage() {
                     <Card variant="outlined" sx={{ borderTop: `3px solid ${color}`, cursor: 'pointer', '&:hover': { boxShadow: 3 } }}
                       onClick={() => {
                         const rows = kind === 'meeting' ? dpc.rows.filter((r) => r.met) : kind === 'below' ? dpc.rows.filter((r) => !r.met) : dpc.rows;
+                        compFilter.setQuery('');
                         setCompDrill({ title: label, rows, showMet: kind === 'total' });
                       }}>
                       <CardContent sx={{ py: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
@@ -456,31 +459,32 @@ export default function DashboardPage() {
             </Paper>
           )}
 
-          {/* Plan vs Actual — live this week */}
+          {/* Plan vs Actual — live this week. Every figure opens what it counts (2026-12-08). */}
           <Paper sx={{ p: 2, mb: 2 }}>
-            <Stack direction="row" alignItems="center" gap={1} mb={1.5}>
+            <Stack direction="row" alignItems="center" gap={1} mb={1.5} flexWrap="wrap">
               <Typography variant="subtitle1" fontWeight={800}>Plan vs Actual</Typography>
               <LivePill />
-              <Typography variant="caption" color="text.disabled">this week</Typography>
+              <Typography variant="body2" color="text.secondary">this week, Sunday to today · click a number to see what it counts</Typography>
             </Stack>
             <Grid container spacing={2}>
               {/* Agencies (far-left) — Assigned (scoped) | Active (global). Live counts. */}
-              <Grid item xs={12} sm={2.4}>
+              <Grid item xs={12} sm={6} md={2.8}>
                 <Card variant="outlined" sx={{ borderTop: '3px solid #0891b2', height: '100%' }}>
-                  <CardContent sx={{ py: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
-                    <Stack direction="row" divider={<Divider orientation="vertical" flexItem />} spacing={1.5} justifyContent="center">
-                      <Box>
-                        <Typography variant="h5" fontWeight={800} sx={{ color: '#0891b2' }}>
-                          <CountUp value={ov.totals.assignedAgencies} format={int} />
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary" display="block" sx={{ fontSize: 10.5, lineHeight: 1.2 }}>Total Assigned<br />Agencies</Typography>
-                      </Box>
-                      <Box>
-                        <Typography variant="h5" fontWeight={800} sx={{ color: '#0e7490' }}>
-                          <CountUp value={ov.totals.activeAgencies} format={int} index={1} />
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary" display="block" sx={{ fontSize: 10.5, lineHeight: 1.2 }}>Total Active<br />Agencies</Typography>
-                      </Box>
+                  <CardContent sx={{ py: 1, px: 1, '&:last-child': { pb: 1 } }}>
+                    <Stack direction="row" divider={<Divider orientation="vertical" flexItem />} spacing={0.5}>
+                      {([
+                        ['assigned', 'Total Assigned Agencies', ov.totals.assignedAgencies, '#0891b2'],
+                        ['active', 'Total Active Agencies', ov.totals.activeAgencies, '#0e7490'],
+                      ] as ['assigned' | 'active', string, number, string][]).map(([kind, label, val, color], i) => (
+                        <Box key={kind} flex={1}>
+                          <DrillDown onClick={() => openAgencyDrill(kind, label)} label={`Show the ${label}`}>
+                            <Box sx={{ p: 0.75, textAlign: 'center' }}>
+                              <Typography variant="h5" fontWeight={800} sx={{ color }}><CountUp value={val} format={int} index={i} /></Typography>
+                              <Typography variant="body2" color="text.secondary" lineHeight={1.25}>{label}</Typography>
+                            </Box>
+                          </DrillDown>
+                        </Box>
+                      ))}
                     </Stack>
                   </CardContent>
                 </Card>
@@ -489,24 +493,30 @@ export default function DashboardPage() {
                 `val` is the raw number and `fmt` says how it reads. The last tile used to be the
                 string `${completionPct}%`, which a counter cannot interpolate — a pre-formatted
                 string is exactly what stopped these tiles animating elsewhere.
+
+                "Visited Successfully" counted calls and texts too. They are work done as planned, so
+                the count stays and the label says what it counts (2026-12-08). Plan Completion is
+                made / planned, so it opens the planned list with the made ones chosen.
               */}
               {([
                 ['Planned', ov.weekPlan.planned, '#475569', 'All plans this week', 'planned', int],
-                ['Visited Successfully', ov.weekPlan.visitedSuccessfully, '#16a34a', 'Completed successfully', 'visited', int],
-                ['Unable to Complete Visit / Call', ov.weekPlan.unableToComplete, '#dc2626', 'Cancelled / couldn’t complete', 'unable', int],
-                ['Plan Completion', ov.weekPlan.completionPct, '#7c3aed', `${ov.weekPlan.completionPct}% of planned executed`, '', pct],
+                ['Completed Successfully', ov.weekPlan.visitedSuccessfully, '#16a34a', 'Visits, calls and texts made', 'visited', int],
+                ['Unable to Complete Visit / Call', ov.weekPlan.unableToComplete, '#dc2626', 'Cancelled, or could not be done', 'unable', int],
+                ['Plan Completion', ov.weekPlan.completionPct, '#7c3aed', ov.weekPlan.made == null ? 'Made out of planned' : `${ov.weekPlan.made} of ${ov.weekPlan.planned} made`, 'completion', pct],
               ] as [string, number, string, string, string, (n: number) => string][]).map(([label, val, color, sub, bucket, fmt], i) => (
-                <Grid item xs={6} sm={2.4} key={label}>
-                  <Card variant="outlined" sx={{ borderTop: `3px solid ${color}`, height: '100%', cursor: bucket ? 'pointer' : 'default', '&:hover': bucket ? { boxShadow: 3 } : undefined }}
-                    onClick={bucket ? () => openPlanDrill(bucket, label) : undefined}>
-                    <CardContent sx={{ py: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
-                      <Typography variant="h5" fontWeight={800} sx={{ color }}>
-                        <CountUp value={val} format={fmt} index={i} />
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
-                      <Typography variant="caption" color="text.disabled" sx={{ fontSize: 10 }}>{sub}</Typography>
-                    </CardContent>
-                  </Card>
+                <Grid item xs={6} sm={6} md={2.3} key={label}>
+                  <DrillDown label={`Show the plans behind ${label}`}
+                    onClick={() => (bucket === 'completion' ? openPlanDrill('planned', label, true) : openPlanDrill(bucket, label))}>
+                    <Card variant="outlined" sx={{ borderTop: `3px solid ${color}`, height: '100%' }}>
+                      <CardContent sx={{ py: 1.5, px: 1, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
+                        <Typography variant="h5" fontWeight={800} sx={{ color }}>
+                          <CountUp value={val} format={fmt} index={i} />
+                        </Typography>
+                        <Typography variant="body1" fontWeight={600} color="text.secondary" lineHeight={1.3}>{label}</Typography>
+                        <Typography variant="body2" color="text.secondary">{sub}</Typography>
+                      </CardContent>
+                    </Card>
+                  </DrillDown>
                 </Grid>
               ))}
             </Grid>
@@ -520,8 +530,8 @@ export default function DashboardPage() {
                 <Groups fontSize="small" color="primary" />
                 <Typography variant="subtitle1" fontWeight={700}>Seller Performance</Typography>
               </Stack>
-              <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-                Done / planned · {rangeWords} · done = completed with a report · click a number to see what it counts
+              <Typography variant="body2" color="text.secondary" display="block" mb={1}>
+                Done / planned · {rangeWords} · done = made; a missing report is marked in the list · click a number to see what it counts
               </Typography>
               <Box sx={{ maxHeight: 340, overflowY: 'auto', overflowX: 'auto' }}>
                 <Table size="small" stickyHeader sx={{ minWidth: 760 }}>
@@ -610,286 +620,155 @@ export default function DashboardPage() {
       )}
 
       {/* ── Compliance drill dialog ── */}
-      <Dialog open={!!compDrill} onClose={() => setCompDrill(null)} maxWidth="sm" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>{compDrill?.title} ({compDrill?.rows.length ?? 0})</Typography><Tooltip title="Close"><IconButton onClick={() => setCompDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
-        <DialogContent dividers>
-          <Table size="small">
-            <TableHead><TableRow><TableCell>Name</TableCell><TableCell align="right">Plans Today</TableCell>{compDrill?.showMet && <TableCell align="center">Met</TableCell>}</TableRow></TableHead>
-            <TableBody>
-              {(compDrill?.rows ?? []).map((r, i) => (
-                <TableRow key={i}>
-                  <TableCell>{r.name} <Typography component="span" variant="caption" color="text.secondary">({r.position})</Typography></TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 700, color: r.met ? 'success.main' : 'error.main' }}>{r.planned}</TableCell>
-                  {compDrill?.showMet && <TableCell align="center">{r.met ? <CheckCircle titleAccess="Met" sx={{ fontSize: 16, color: 'success.main' }} /> : <DoNotDisturbOn titleAccess="Not met" sx={{ fontSize: 16, color: 'error.main' }} />}</TableCell>}
-                </TableRow>
-              ))}
-              {(compDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={3} align="center" sx={{ color: 'text.secondary', py: 3 }}>No one here</TableCell></TableRow>}
-            </TableBody>
-          </Table>
-        </DialogContent>
-      </Dialog>
+      <ListDialog open={!!compDrill} onClose={() => setCompDrill(null)} maxWidth="sm" title={compDrill?.title} count={compDrill?.rows.length} what="this list">
+        <Stack direction="row" gap={1} mb={1.5} alignItems="center" flexWrap="wrap">
+          <SearchField value={compFilter.query} onChange={compFilter.setQuery} width="min(300px, 100%)" placeholder="Search name or position" />
+          {compFilter.active && <Typography variant="body2" color="text.secondary" role="status">{compShown.length} of {compDrill?.rows.length ?? 0}</Typography>}
+        </Stack>
+        <Table size="small">
+          <TableHead><TableRow><TableCell>Name</TableCell><TableCell align="right">Plans Today</TableCell>{compDrill?.showMet && <TableCell align="center">Met</TableCell>}</TableRow></TableHead>
+          <TableBody>
+            {compShown.map((r, i) => (
+              <TableRow key={i}>
+                <TableCell>{r.name} <Typography component="span" variant="body2" color="text.secondary">({r.position})</Typography></TableCell>
+                <TableCell align="right" sx={{ fontWeight: 700, color: r.met ? 'success.main' : 'error.main' }}>{r.planned}</TableCell>
+                {compDrill?.showMet && <TableCell align="center">{r.met ? <CheckCircle titleAccess="Met" sx={{ fontSize: 16, color: 'success.main' }} /> : <DoNotDisturbOn titleAccess="Not met" sx={{ fontSize: 16, color: 'error.main' }} />}</TableCell>}
+              </TableRow>
+            ))}
+            {(compDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={3} align="center" sx={{ color: 'text.secondary', py: 3 }}>No one here</TableCell></TableRow>}
+            {!!compDrill?.rows.length && !compShown.length && <NoMatchRow query={compFilter.query} cols={3} what="person" onClear={() => compFilter.setQuery('')} />}
+          </TableBody>
+        </Table>
+      </ListDialog>
 
       {/* ── Plan vs Actual drill dialog ── */}
-      <Dialog open={!!planDrill} onClose={() => setPlanDrill(null)} maxWidth="lg" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>{planDrill?.title}{planDrill?.rows ? ` (${planDrill.rows.length})` : ''}</Typography><Tooltip title="Close"><IconButton onClick={() => setPlanDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
-        <DialogContent dividers sx={{ overflowX: 'auto' }}>
-          {planDrill && !planDrill.rows && !planDrill.error && <LinearProgress />}
-          {planDrill?.error && <LoadError compact what="these plans" error={planDrill.error} onRetry={() => openPlanDrill(planDrill.bucket, planDrill.title)} />}
-          {planDrill?.rows && (
-            <>
-              <ActivityPlanTable rows={planDrill.rows} showSeller onOpen={(r) => openReport(r.id)} />
-              <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>Click a row to see the whole report the salesperson filled in.</Typography>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+      <ListDialog open={!!planDrill} onClose={() => setPlanDrill(null)} title={planDrill?.title} what="these plans"
+        count={planDrill?.rows && (planDrillMadeOnly ? `${planDrill.rows.filter((r) => r.worked).length} of ${planDrill.rows.length} made` : planDrill.rows.length)}
+        note="This week, Sunday to today · click a row to read the whole report, or the agency to open it"
+        loading={!!planDrill && !planDrill.rows && !planDrill.error} error={planDrill?.error}
+        onRetry={() => planDrill && openPlanDrill(planDrill.bucket, planDrill.title, planDrillMadeOnly)}>
+        {planDrill?.rows && (
+          <ActivityPlanTable rows={planDrillMadeOnly ? planDrill.rows.filter((r) => r.worked) : planDrill.rows} showSeller onOpen={(r) => openReport(r.id)}
+            empty={planDrillMadeOnly ? 'None of these was made yet' : 'No plans'}
+            tools={planDrill.bucket === 'planned' && (
+              <MadeChips all={planDrill.rows.length} made={planDrill.rows.filter((r) => r.worked).length} madeOnly={planDrillMadeOnly} onChange={setPlanDrillMadeOnly} />
+            )} />
+        )}
+      </ListDialog>
+
+      {/* ── The agencies behind Total Assigned / Total Active ── */}
+      <ListDialog open={!!agencyDrill} onClose={() => setAgencyDrill(null)} title={agencyDrill?.title} count={agencyDrill?.rows?.length} what="these agencies"
+        note={agencyDrill?.kind === 'active' ? 'Every active agency of the company, with or without a seller' : 'Agencies a seller looks after now'}
+        loading={!!agencyDrill && !agencyDrill.rows && !agencyDrill.error} error={agencyDrill?.error}
+        onRetry={() => agencyDrill && openAgencyDrill(agencyDrill.kind, agencyDrill.title)}>
+        {agencyDrill?.rows && <AgencyTable rows={agencyDrill.rows} empty="No agencies" />}
+      </ListDialog>
 
       {/* ── Seller Performance drill (2026-12-03) ──
           Rendered BEFORE the report modal: a report opened from a row here must sit on top of it. */}
-      <Dialog open={!!sellerDrill} onClose={() => setSellerDrill(null)} maxWidth="lg" fullWidth>
-        <DialogTitle>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" gap={2}>
+      <ListDialog open={!!sellerDrill} onClose={() => setSellerDrill(null)} what="this list"
+        title={`${sellerDrill?.seller.name ?? ''} · ${sellerDrill?.label ?? ''}`} count={sellerDrill?.figure}
+        note={sellerDrill?.kind === 'plans'
+          ? `Done / planned, done = made · ${rangeWords} · cancelled, rescheduled and postponed plans are not counted`
+          : 'Agencies this salesperson looks after now (active assignments)'}
+        loading={!!sellerDrill && sellerDrill.rows === null} error={sellerDrill?.error}
+        onRetry={() => sellerDrill && (sellerDrill.kind === 'plans'
+          ? openSellerPlans(sellerDrill.seller, sellerDrill.bucket, sellerDrill.label)
+          : openSellerAgencies(sellerDrill.seller))}>
+        {sellerDrill?.kind === 'plans' && sellerDrill.rows && (
+          <ActivityPlanTable rows={sellerDrillDoneOnly ? sellerDrill.rows.filter((r) => r.done) : sellerDrill.rows} onOpen={(r) => openReport(r.id)}
+            empty={sellerDrillDoneOnly ? 'None of these was made yet' : 'No plans'}
+            tools={<MadeChips all={sellerDrill.rows.length} made={sellerDrill.rows.filter((r) => r.done).length} madeOnly={sellerDrillDoneOnly} onChange={setSellerDrillDoneOnly} />} />
+        )}
+        {sellerDrill?.kind === 'agencies' && sellerDrill.rows && (
+          <AgencyTable rows={sellerDrill.rows.map((a) => ({ ...a, id: a.agencyId, key: a.assignmentId }))} empty="No agencies assigned" />
+        )}
+      </ListDialog>
+
+      {/* ── Total Salespeople Activity Today: the numbers and the records behind them ── */}
+      {ov && (
+        <ActivityTodayDialog open={actDrill} figures={ov.activity} query={scopeQ()} onClose={() => setActDrill(false)}
+          onCounted={onActivityCounted} onOpenPlan={openReport} />
+      )}
+
+      {/* ── Report summary modal: after the lists, because a report opened from one sits on top of it ── */}
+      <ListDialog open={!!report} onClose={() => setReport(null)} maxWidth="sm" title={report?.type ?? 'Activity report'} what="this report"
+        note={report ? [fmtDate(report.planDate), report.planTime, report.employee?.name].filter(Boolean).join(' · ') : ''}>
+        {report && (
+          <Stack spacing={1.5}>
             <Box>
-              <Typography fontWeight={700}>
-                {sellerDrill?.seller.name} · {sellerDrill?.label}
-                <Typography component="span" fontWeight={800} color="primary.main" sx={{ ml: 1 }}>{sellerDrill?.figure}</Typography>
+              <Typography variant="h6" component="p">
+                {report.agency?.id ? <Link component={RouterLink} to={`/agencies/${report.agency.id}`} underline="hover">{report.agency.code} {report.agency.name}</Link> : `${report.agency?.code ?? ''} ${report.agency?.name ?? ''}`}
               </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {sellerDrill?.kind === 'plans'
-                  ? `${rangeWords} · done = completed with a report · cancelled, rescheduled and postponed plans are not counted`
-                  : 'Agencies this salesperson looks after now (active assignments)'}
-              </Typography>
+              <Stack direction="row" gap={0.75} mt={0.5} flexWrap="wrap" useFlexGap>
+                <Chip size="small" label={statusLabel(report.status)} color={statusColor(report.status, 'plan')} />
+                <ReportMark reportState={report.reportState} followUpMissing={report.followUpMissing} />
+              </Stack>
             </Box>
-            <Tooltip title="Close"><IconButton onClick={() => setSellerDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip>
+            {!reportParts.length && <Typography variant="body1" color="text.secondary">Nothing was written about this activity yet.</Typography>}
+            {reportParts.map(([lab, v]) => (
+              <Box key={lab}><Typography variant="body2" color="text.secondary" fontWeight={700}>{lab}</Typography><Typography variant="body1" sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{v}</Typography></Box>
+            ))}
+            {report.report?.newLeads ? <Box><Typography variant="body2" color="text.secondary" fontWeight={700}>New Leads</Typography><Typography variant="body1">{report.report.newLeads}</Typography></Box> : null}
+            <Button component={RouterLink} to={`/visits/${report.id}`} variant="contained" sx={{ alignSelf: 'flex-start' }}>Open the activity</Button>
           </Stack>
-        </DialogTitle>
-        <DialogContent dividers sx={{ overflowX: 'auto' }}>
-          {sellerDrill && sellerDrill.rows === null && <LinearProgress sx={{ mb: 1 }} />}
-          {sellerDrill?.error && <LoadError compact what="this list" error={sellerDrill.error}
-            onRetry={() => (sellerDrill.kind === 'plans'
-              ? openSellerPlans(sellerDrill.seller, sellerDrill.bucket, sellerDrill.label)
-              : openSellerAgencies(sellerDrill.seller))} />}
+        )}
+      </ListDialog>
 
-          {sellerDrill?.kind === 'plans' && sellerDrill.rows && !sellerDrill.error && (() => {
-            const all = sellerDrill.rows;
-            const doneCount = all.filter((r) => r.done).length;
-            return (
-              <>
-                <ActivityPlanTable rows={sellerDrillDoneOnly ? all.filter((r) => r.done) : all} onOpen={(r) => openReport(r.id)}
-                  empty={sellerDrillDoneOnly ? 'None of these is done yet' : 'No plans'}
-                  tools={(
-                    <>
-                      <Chip label={`Planned (${all.length})`} onClick={() => setSellerDrillDoneOnly(false)}
-                        color={!sellerDrillDoneOnly ? 'primary' : 'default'} variant={!sellerDrillDoneOnly ? 'filled' : 'outlined'} />
-                      <Chip label={`Done (${doneCount})`} onClick={() => setSellerDrillDoneOnly(true)}
-                        color={sellerDrillDoneOnly ? 'success' : 'default'} variant={sellerDrillDoneOnly ? 'filled' : 'outlined'} />
-                    </>
-                  )} />
-                <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>
-                  Click a row to see the whole report the salesperson filled in, or the agency name to open the agency.
-                </Typography>
-              </>
-            );
-          })()}
-
-          {sellerDrill?.kind === 'agencies' && sellerDrill.rows && !sellerDrill.error && (
-            <Table size="small" stickyHeader>
-              <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
-                <TableCell align="right">No.</TableCell><TableCell>Agency</TableCell><TableCell>Level</TableCell>
-                <TableCell>Zone</TableCell><TableCell>Assigned</TableCell>
-              </TableRow></TableHead>
-              <TableBody>
-                {sellerDrill.rows.map((a, i) => (
-                  <TableRow key={a.assignmentId} hover>
-                    <TableCell align="right" sx={{ color: 'text.secondary' }}>{i + 1}</TableCell>
-                    <TableCell>
-                      {a.agencyId ? <Link to={`/agencies/${a.agencyId}`}>{a.name || a.code}</Link> : (a.name || a.code)}
-                      <Typography variant="caption" color="text.secondary" display="block">
-                        {[a.code, a.status && a.status !== 'active' ? a.status : ''].filter(Boolean).join(' · ')}
-                      </Typography>
-                    </TableCell>
-                    <TableCell>{a.level ?? '—'}</TableCell>
-                    <TableCell>{[a.zone, a.province].filter(Boolean).join(' · ') || '—'}</TableCell>
-                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtShort(a.assignedAt.slice(0, 10))}</TableCell>
-                  </TableRow>
-                ))}
-                {sellerDrill.rows.length === 0 && (
-                  <TableRow><TableCell colSpan={5} align="center" sx={{ color: 'text.secondary', py: 3 }}>No agencies assigned</TableCell></TableRow>
-                )}
-              </TableBody>
-            </Table>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Report summary modal ── */}
-      <Dialog open={!!report} onClose={() => setReport(null)} maxWidth="sm" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Visit Report</Typography><Tooltip title="Close"><IconButton onClick={() => setReport(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
-        <DialogContent dividers>
-          {report && (
-            <Box>
-              <Typography variant="body2" fontWeight={700}>{report.agency?.code} {report.agency?.name}</Typography>
-              <Typography variant="caption" color="text.secondary">{fmtDate(report.planDate)} · {report.employee?.name} · <Chip size="small" label={statusLabel(report.status)} color={statusColor(report.status, 'plan')} sx={{ height: 18 }} /></Typography>
-              {!reportParts.length ? (
-                <Typography variant="body2" color="text.disabled" sx={{ mt: 2 }}>No report was filled in for this plan yet.</Typography>
-              ) : (
-                <Stack spacing={1.25} sx={{ mt: 2 }}>
-                  {reportParts.map(([lab, v]) => (
-                    <Box key={lab}><Typography variant="caption" color="text.secondary" fontWeight={700} display="block">{lab}</Typography><Typography variant="body2" sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{v}</Typography></Box>
-                  ))}
-                  {report.report?.newLeads ? <Box><Typography variant="caption" color="text.secondary" fontWeight={700} display="block">New Leads</Typography><Typography variant="body2">{report.report.newLeads}</Typography></Box> : null}
-                </Stack>
-              )}
-            </Box>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* ── New Lead Registered drill: list ── */}
-      <Dialog open={!!nlDrill} onClose={() => setNlDrill(null)} maxWidth="lg" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>New Customers Registered ({nlDrill?.rows.length ?? 0})<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography></Typography><Tooltip title="Close"><IconButton onClick={() => setNlDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
-        <DialogContent dividers sx={{ overflowX: 'auto' }}>
-          {nlDrill?.loading && <LinearProgress sx={{ mb: 1 }} />}
-          <Table size="small" stickyHeader>
-            <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}><TableCell>Name</TableCell><TableCell>Type</TableCell><TableCell>Registered</TableCell><TableCell>Sales</TableCell><TableCell>Agency</TableCell><TableCell>Phone</TableCell><TableCell>Photo</TableCell></TableRow></TableHead>
-            <TableBody>
-              {(nlDrill?.rows ?? []).map((r) => (
-                <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setNlInfo(r)}>
-                  <TableCell sx={{ fontWeight: 600 }}>{r.name}</TableCell>
-                  <TableCell><Typography variant="caption">{r.type}</Typography></TableCell>
-                  <TableCell><Typography variant="caption" color="text.secondary">{fmtShort(r.registered)}</Typography></TableCell>
-                  <TableCell><Typography variant="caption">{r.sales}</Typography></TableCell>
-                  {/* Which agency brought the customer, then the Photo Evidence (2026-12-03). */}
-                  <TableCell><Typography variant="body2" fontWeight={r.agency ? 600 : 400} color={r.agency ? 'text.primary' : 'text.secondary'}>{r.agency || '—'}</Typography></TableCell>
-                  <TableCell><Typography variant="caption" color="text.secondary">{r.phone || '—'}</Typography></TableCell>
-                  <TableCell>
-                    {r.photoIds?.length
-                      ? <LeadThumb recordId={r.photoIds[0]} more={r.photoIds.length - 1} onOpen={() => setNlPhotos({ name: r.name, ids: r.photoIds ?? [], i: 0 })} />
-                      : <Typography variant="caption" color="text.secondary">—</Typography>}
-                  </TableCell>
-                </TableRow>
-              ))}
-              {!nlDrill?.loading && (nlDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ color: 'text.secondary', py: 3 }}>No new customers in this range</TableCell></TableRow>}
-            </TableBody>
-          </Table>
-          <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>Click a customer to see the details, or a photo to enlarge it.</Typography>
-        </DialogContent>
-      </Dialog>
-
-      {/* Photo Evidence viewer for one lead (2026-12-03): opened from a thumbnail in the list or in Lead Details. */}
-      <Dialog open={!!nlPhotos} onClose={() => setNlPhotos(null)} maxWidth="lg">
-        <DialogTitle>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" gap={2}>
-            <Typography fontWeight={700}>
-              {nlPhotos?.name}
-              {nlPhotos && nlPhotos.ids.length > 1 && (
-                <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{nlPhotos.i + 1} / {nlPhotos.ids.length}</Typography>
-              )}
-            </Typography>
-            <Tooltip title="Close"><IconButton onClick={() => setNlPhotos(null)} aria-label="Close"><Close /></IconButton></Tooltip>
-          </Stack>
-        </DialogTitle>
-        <DialogContent dividers sx={{ textAlign: 'center' }}>
-          <Box sx={{ minWidth: 280, minHeight: 200, display: 'grid', placeItems: 'center' }}>
-            {nlPhotos && (
-              <AuthPhoto key={nlPhotos.ids[nlPhotos.i]} recordId={nlPhotos.ids[nlPhotos.i]}
-                style={{ objectFit: 'contain', maxWidth: '85vw', maxHeight: '70vh', width: 'auto', height: 'auto', cursor: 'default' }} />
-            )}
-          </Box>
-          {nlPhotos && nlPhotos.ids.length > 1 && (
-            <Stack direction="row" justifyContent="center" gap={1} mt={1.5}>
-              <Button size="small" variant="outlined" disabled={nlPhotos.i === 0} onClick={() => setNlPhotos((p) => (p ? { ...p, i: p.i - 1 } : p))}>Previous</Button>
-              <Button size="small" variant="outlined" disabled={nlPhotos.i === nlPhotos.ids.length - 1} onClick={() => setNlPhotos((p) => (p ? { ...p, i: p.i + 1 } : p))}>Next</Button>
-            </Stack>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* ── New Lead inline info modal ── */}
-      <Dialog open={!!nlInfo} onClose={() => setNlInfo(null)} maxWidth="xs" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Customer Details</Typography><Tooltip title="Close"><IconButton onClick={() => setNlInfo(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
-        <DialogContent dividers>
-          {nlInfo && (
-            <Stack spacing={1.25}>
-              <Box><Typography variant="h6" fontWeight={800}>{nlInfo.name}</Typography><Chip size="small" label={nlInfo.type} variant="outlined" sx={{ mt: 0.5 }} /></Box>
-              {([
-                ['Contact', [nlInfo.phone, nlInfo.email].filter(Boolean).join(' · ')],
-                ['Assigned Sales', nlInfo.sales],
-                ['Agency', nlInfo.agency ?? ''],
-                ['Status', nlInfo.status],
-                ['Interested Project', nlInfo.interestedProject],
-                ['Registered', fmtDate(nlInfo.registered)],
-              ] as [string, string][]).filter(([, v]) => v && v.trim()).map(([lab, v]) => (
-                <Box key={lab}><Typography variant="caption" color="text.secondary" fontWeight={700} display="block">{lab}</Typography><Typography variant="body2">{v}</Typography></Box>
-              ))}
-              {!!nlInfo.photoIds?.length && (
-                <Box>
-                  <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" mb={0.5}>Photo Evidence ({nlInfo.photoIds.length})</Typography>
-                  <Stack direction="row" gap={0.75} flexWrap="wrap">
-                    {nlInfo.photoIds.map((pid, i) => (
-                      <LeadThumb key={pid} recordId={pid} more={0} onOpen={() => setNlPhotos({ name: nlInfo.name, ids: nlInfo.photoIds ?? [], i })} />
-                    ))}
-                  </Stack>
-                </Box>
-              )}
-              <Button component={Link} to={`/customers/${nlInfo.id}`} variant="outlined" size="small" sx={{ alignSelf: 'flex-start', mt: 0.5 }}>→ Open the customer page</Button>
-            </Stack>
-          )}
-        </DialogContent>
-      </Dialog>
+      <NewCustomersDialog open={nlOpen} query={q()} range={from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`} onClose={() => setNlOpen(false)} />
 
       {/* ── Holding drill: list ── */}
-      <Dialog open={!!holdDrill} onClose={() => setHoldDrill(null)} maxWidth="lg" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Holding Deals ({holdDrill?.rows.length ?? 0})<LivePill /></Typography><Tooltip title="Close"><IconButton onClick={() => setHoldDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
-        <DialogContent dividers sx={{ overflowX: 'auto' }}>
-          {holdDrill?.loading && <LinearProgress sx={{ mb: 1 }} />}
-          {holdDrill?.error && <LoadError what="the holding deals" error={holdDrill.error} compact onRetry={() => void loadHolding()} />}
-          {!!holdDrill?.rows.length && (
-            <Stack direction="row" gap={1} flexWrap="wrap" mb={1.5}>
-              <Chip size="small" color={holdCount.overdue ? 'error' : 'default'} label={`${holdCount.overdue} overdue`} />
-              <Chip size="small" color={holdCount.soon ? 'warning' : 'default'} label={`${holdCount.soon} finish within 3 days`} />
-              <Chip size="small" variant="outlined" label={`${holdCount.none} with no finish date`} />
-            </Stack>
-          )}
-          <Table size="small" stickyHeader>
-            <TableHead>
-              <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
-                <TableCell>Customer</TableCell><TableCell>Agency</TableCell><TableCell>Holding date</TableCell><TableCell>Project</TableCell>
-                <TableCell>Holding finish</TableCell><TableCell align="right">Value</TableCell><TableCell>Sales</TableCell><TableCell>Overdue</TableCell>
+      <ListDialog open={!!holdDrill} onClose={() => setHoldDrill(null)} title={<>Holding Deals <LivePill /></>} what="the holding deals"
+        count={holdDrill && !holdDrill.loading && !holdDrill.error ? holdDrill.rows.length : undefined}
+        note="Holding date = the day the deal went on hold. Holding finish = the deal's expiry date. Click a deal to see its details."
+        loading={holdDrill?.loading} error={holdDrill?.error} onRetry={() => void loadHolding()}>
+        {!!holdDrill?.rows.length && (
+          <Stack direction="row" gap={1} flexWrap="wrap" mb={1.5} alignItems="center">
+            <SearchField value={holdFilter.query} onChange={holdFilter.setQuery} width="min(340px, 100%)" placeholder="Search customer, agency, project or seller" />
+            <Chip size="small" color={holdCount.overdue ? 'error' : 'default'} label={`${holdCount.overdue} overdue`} />
+            <Chip size="small" color={holdCount.soon ? 'warning' : 'default'} label={`${holdCount.soon} finish within 3 days`} />
+            <Chip size="small" variant="outlined" label={`${holdCount.none} with no finish date`} />
+            {holdFilter.active && <Typography variant="body2" color="text.secondary" role="status">{holdShown.length} of {holdDrill.rows.length}</Typography>}
+          </Stack>
+        )}
+        <Box sx={{ overflowX: 'auto' }}>
+        <Table size="small" sx={(t) => ({ minWidth: 900, [t.breakpoints.down('sm')]: phoneCards(1, 8) })}>
+          <TableHead>
+            <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+              <TableCell>Customer</TableCell><TableCell>Agency</TableCell><TableCell>Holding date</TableCell><TableCell>Project</TableCell>
+              <TableCell>Holding finish</TableCell><TableCell align="right">Value</TableCell><TableCell>Sales</TableCell><TableCell>Overdue</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {holdShown.map((r) => (
+              <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setHoldInfo(r)}>
+                <TableCell sx={{ fontWeight: 600 }}>{r.customer}</TableCell>
+                <TableCell>{r.agencyId && r.agency ? <Link component={RouterLink} to={`/agencies/${r.agencyId}`} underline="hover" onClick={(e) => e.stopPropagation()}>{r.agency}</Link> : (r.agency || '—')}</TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  <Typography variant="body2">{fmtDate(r.holdFrom)}</Typography>
+                  <Typography variant="caption" color="text.secondary">{r.daysHeld === 0 ? 'since today' : `${r.daysHeld} day${r.daysHeld === 1 ? '' : 's'} on hold`}</Typography>
+                </TableCell>
+                <TableCell>{r.project || '—'}</TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  {r.holdTo
+                    ? <Typography variant="body2"><Box component="span" sx={{ display: { sm: 'none' }, color: 'text.secondary' }}>Finish </Box>{fmtDate(r.holdTo)}</Typography>
+                    : <Button size="small" sx={{ ml: -0.75 }} onClick={(e) => { e.stopPropagation(); openFollowUp(r); }}>Set finish date</Button>}
+                </TableCell>
+                <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatMoney(r.value)}</TableCell>
+                <TableCell>{r.sales || '—'}</TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  {r.state === 'none'
+                    ? <Typography variant="caption" color="text.secondary">No finish date</Typography>
+                    : <Chip size="small" color={DEADLINE_COLOR[r.state]} variant={r.state === 'ok' ? 'outlined' : 'filled'} label={holdOverdueText(r)} sx={{ fontWeight: 700 }} />}
+                </TableCell>
               </TableRow>
-            </TableHead>
-            <TableBody>
-              {(holdDrill?.rows ?? []).map((r) => (
-                <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setHoldInfo(r)}>
-                  <TableCell sx={{ fontWeight: 600 }}>{r.customer}</TableCell>
-                  <TableCell><Typography variant="caption">{r.agency || '—'}</Typography></TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                    <Typography variant="body2">{fmtDate(r.holdFrom)}</Typography>
-                    <Typography variant="caption" color="text.secondary">{r.daysHeld === 0 ? 'since today' : `${r.daysHeld} day${r.daysHeld === 1 ? '' : 's'} on hold`}</Typography>
-                  </TableCell>
-                  <TableCell><Typography variant="caption">{r.project || '—'}</Typography></TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                    {r.holdTo
-                      ? <Typography variant="body2">{fmtDate(r.holdTo)}</Typography>
-                      : <Button size="small" sx={{ ml: -0.75 }} onClick={(e) => { e.stopPropagation(); openFollowUp(r); }}>Set finish date</Button>}
-                  </TableCell>
-                  <TableCell align="right"><Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatMoney(r.value)}</Typography></TableCell>
-                  <TableCell><Typography variant="caption">{r.sales || '—'}</Typography></TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                    {r.state === 'none'
-                      ? <Typography variant="caption" color="text.secondary">No finish date</Typography>
-                      : <Chip size="small" color={DEADLINE_COLOR[r.state]} variant={r.state === 'ok' ? 'outlined' : 'filled'} label={holdOverdueText(r)} sx={{ fontWeight: 700 }} />}
-                  </TableCell>
-                </TableRow>
-              ))}
-              {!holdDrill?.loading && !holdDrill?.error && (holdDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={8} align="center" sx={{ color: 'text.secondary', py: 3 }}>No holding deals</TableCell></TableRow>}
-            </TableBody>
-          </Table>
-          <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-            Holding date = the day the deal went on hold. Holding finish = the deal&apos;s expiry date. Click a deal to see its details.
-          </Typography>
-        </DialogContent>
-      </Dialog>
+            ))}
+            {!holdDrill?.loading && !holdDrill?.error && (holdDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={8} align="center" sx={{ color: 'text.secondary', py: 3 }}>No holding deals</TableCell></TableRow>}
+            {!!holdDrill?.rows.length && !holdShown.length && <NoMatchRow query={holdFilter.query} cols={8} what="deal" onClear={() => holdFilter.setQuery('')} />}
+          </TableBody>
+        </Table>
+        </Box>
+      </ListDialog>
 
       {/* ── Holding inline info modal ── */}
       <Dialog open={!!holdInfo} onClose={() => setHoldInfo(null)} maxWidth="xs" fullWidth>
@@ -914,39 +793,13 @@ export default function DashboardPage() {
               ))}
               <Stack direction="row" gap={1} flexWrap="wrap" mt={0.5}>
                 <Button variant="contained" size="small" onClick={() => { const r = holdInfo; setHoldInfo(null); openFollowUp(r); }}>{holdInfo.holdTo ? 'Follow up' : 'Set finish date'}</Button>
-                <Button component={Link} to={`/deals?q=${encodeURIComponent(holdInfo.bookingNo)}`} variant="outlined" size="small">→ Open the deal</Button>
+                <Button component={RouterLink} to={`/deals?q=${encodeURIComponent(holdInfo.bookingNo)}`} variant="outlined" size="small">→ Open the deal</Button>
               </Stack>
             </Stack>
           )}
         </DialogContent>
       </Dialog>
       <HoldFollowUpDialog deal={holdFollow} onClose={() => setHoldFollow(null)} onChanged={() => void loadHolding()} />
-
-      {/* ── Activity breakdown drill ── */}
-      <Dialog open={actDrill} onClose={() => setActDrill(false)} maxWidth="xs" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Total Salespeople Activity Today<LivePill /></Typography><Tooltip title="Close"><IconButton onClick={() => setActDrill(false)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
-        <DialogContent dividers>
-          {ov && (
-            <Stack spacing={1}>
-              {([
-                ['Visit Agency', ov.activity.visitAgency, 'check-ins logged'],
-                ['Call / Text', ov.activity.callText, 'calls & texts logged'],
-                ['Office Visit', ov.activity.officeVisit, 'office visits logged'],
-              ] as [string, number, string][]).map(([lab, n, sub]) => (
-                <Stack key={lab} direction="row" justifyContent="space-between" alignItems="center" sx={{ py: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
-                  <Box><Typography variant="body2" fontWeight={700}>{lab}</Typography><Typography variant="caption" color="text.disabled">{sub}</Typography></Box>
-                  <Typography variant="h6" fontWeight={800} sx={{ color: '#16a34a' }}>{n}</Typography>
-                </Stack>
-              ))}
-              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ pt: 0.75 }}>
-                <Typography variant="body2" fontWeight={800}>Total activities</Typography>
-                <Typography variant="h5" fontWeight={800} sx={{ color: '#16a34a' }}>{ov.activity.total}</Typography>
-              </Stack>
-            </Stack>
-          )}
-        </DialogContent>
-      </Dialog>
-
     </Box>
   );
 }

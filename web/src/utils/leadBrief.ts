@@ -1,0 +1,69 @@
+import { formatDate, formatDateTime } from './format';
+
+/**
+ * What is known about one lead, as the server sends it (api/src/common/lead-brief.ts), and the words a
+ * list prints for it. Nothing is guessed: what no record says reads "Not recorded".
+ * No React here, so the words can be tested without a page.
+ */
+export interface LeadBrief {
+  nationality: string | null;
+  purpose: string | null;
+  assigned: { how: 'nobody' | 'automatic' | 'by_person' | 'registration' | 'not_recorded'; by: string | null; at: string | null };
+  /** The reader may not open this customer: contact, talks, next step and deal are kept back, not empty. */
+  restricted: boolean;
+  contact: { contacted: boolean; firstAt: string | null; lastAt: string | null } | null;
+  /** Newest first; `discussedTotal` is how many there are. */
+  discussed: { at: string; how: string; by: string | null; text: string }[];
+  discussedTotal: number;
+  next: {
+    kind: 'task' | 'appointment' | 'visit' | 'deal_follow_up' | 'follow_up'; id: string | null; date: string; time: string | null;
+    what: string; who: string | null; overdue: boolean; others: number;
+  } | null;
+  deal: { id: string; bookingNo: string; stage: string; others: number } | null;
+}
+
+export const NOT_RECORDED = 'Not recorded';
+export const KEPT_BACK = 'Only for the team of this customer';
+
+export function assignedText(a: LeadBrief['assigned']): string {
+  switch (a.how) {
+    case 'nobody': return 'Not assigned to a seller yet';
+    case 'automatic': return `Automatic${a.by ? `, from ${a.by}` : ''}`;
+    case 'by_person': return `Manual, by ${a.by ?? 'a person whose name is not recorded'}`;
+    case 'registration': return `Manual, chosen by ${a.by ?? 'the person'} who registered the customer`;
+    default: return 'Automatic or manual: not recorded';
+  }
+}
+
+/** "First 2 Dec 2026, 10:05" and "Last 7 Dec 2026, 16:40"; one line when there was one contact. */
+export function contactLines(c: LeadBrief['contact']): string[] {
+  if (!c?.contacted) return [];
+  if (!c.firstAt || c.firstAt === c.lastAt) return [formatDateTime(c.lastAt)];
+  return [`First ${formatDateTime(c.firstAt)}`, `Last ${formatDateTime(c.lastAt)}`];
+}
+
+/** The talks as one text, newest first, each with its day, kind and writer. */
+export function talksText(b: Pick<LeadBrief, 'discussed' | 'discussedTotal'>): string {
+  const more = b.discussedTotal - b.discussed.length;
+  return [
+    ...b.discussed.map((t) => `${[formatDate(t.at), t.how, t.by].filter(Boolean).join(' · ')}\n${t.text}`),
+    ...(more > 0 ? [`+ ${more} more on the customer page`] : []),
+  ].join('\n');
+}
+
+/** The Activity Calendar on the day of the step: tasks, appointments, visits and follow-ups are all on it. */
+export const calendarDay = (day: string) => `/appointments?view=calendar&date=${day}`;
+
+/** Everything a person can read about the lead, for the search box above the list. */
+export function leadBriefText(b?: LeadBrief | null): (string | null)[] {
+  if (!b) return [];
+  const { next: n, deal: d } = b;
+  return [
+    b.nationality ?? NOT_RECORDED, b.purpose, assignedText(b.assigned),
+    ...(b.restricted ? [KEPT_BACK] : [
+      b.contact?.contacted ? 'Contacted' : 'Not contacted yet', ...contactLines(b.contact), talksText(b),
+      n && [formatDate(n.date), n.time, n.what, n.who, n.overdue && 'overdue'].filter(Boolean).join(' '),
+      d && `${d.stage} ${d.bookingNo}`,
+    ]),
+  ];
+}

@@ -131,6 +131,8 @@ describe('#all-appointments-report — reportExport', () => {
     const res: any = await run(make(db), SELF, 'manager', RANGE);
     expect(res.rows).toHaveLength(1);
     const r = res.rows[0];
+    expect(r.id).toBe(plan().id);                               // Activity Plan exports the rows it shows
+    expect(plan().id).toBeTruthy();
     expect(r.date).toEqual(new Date('2026-08-15T00:00:00.000Z')); // planDate (scheduled), not createdAt
     expect(r.salesperson).toBe('Sales Self');
     expect(r.agency).toEqual({ name: 'Agency One', code: 'A1' });

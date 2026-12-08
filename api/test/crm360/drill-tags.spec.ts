@@ -110,6 +110,12 @@ describe('every figure opens exactly the visits it counted', () => {
     const v1 = out.drill.visits.find((v: any) => v.id === 'v1');
     expect(v1).toMatchObject({ agencyId: 'ag1', agency: 'ABC Realty', leadId: 'l1', pic: 'Taisa', customer: 'A' });
   });
+
+  it('each listed visit says whether its report is written, so the list can mark the missing ones', () => {
+    const state = (id: string) => { const v = out.drill.visits.find((x: any) => x.id === id); return [v.reportState, v.unfinished]; };
+    expect(state('v1')).toEqual(['written', false]); // completed
+    expect(state('v2')).toEqual(['missing', false]); // pending, and nobody wrote a word
+  });
 });
 
 describe('the page opens what the server tagged, and only that', () => {
