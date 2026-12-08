@@ -613,9 +613,11 @@ export class ManagerReportService {
      * a manager's visit, and a room sold under a name nobody has mapped, which `salesOther` lists.
      */
     const setFor = new Map(teamTargets.map((t) => [t.teamKey, t]));
+    const teamOf = new Map(monthWork.people.map((p) => [p.id, p.teamId]));
     const teamFigures = (key: string, members: typeof sellerRows) => {
       const ids = new Set(members.map((r) => r.employeeId));
-      const { counts, soldValue } = sumOf(key === ALL_TEAMS && !one ? monthWork.items : monthWork.items.filter((i) => i.people.some((p) => ids.has(p))));
+      // a team is everybody in it, as the list a figure opens reads it (`work`, ?teamId=)
+      const { counts, soldValue } = sumOf(monthWork.items.filter((i) => (one ? i.people.some((p) => ids.has(p)) : key === ALL_TEAMS || i.people.some((p) => teamOf.get(p) === key))));
       const set = one ? undefined : setFor.get(key);
       const figure = (actual: number, field: 'visitTarget' | 'callTarget' | 'salesTarget') => {
         const { target, from: targetFrom } = teamTarget(set?.[field], members.map((r) => targetOf.get(r.employeeId)?.[field]));

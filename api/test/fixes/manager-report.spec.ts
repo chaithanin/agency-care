@@ -450,9 +450,22 @@ describe('the page', () => {
     expect(page).toContain("sp.get('mrPerson')");
   });
 
-  it('the targets dialog saves each changed seller on its own and says which did not save', () => {
+  it('every number of the work opens the records it counted, read from the same route', () => {
+    expect(page).toContain('<WorkListDialog open={workList} path="/manager-report/work"');
+    expect(page).not.toContain('month-plans'); // the route is gone
+  });
+
+  it('a Booking that could not be read is said, and its rooms are not shown as zero', () => {
+    const rooms = WEB('components', 'manager/RoomSales.tsx');
+    expect(rooms).toContain('LISTS.filter((l) => booking || !l.booking)');
+    expect(rooms).toContain("'Booking could not be read'");
+  });
+
+  it('the targets dialog saves each changed team and seller on its own and says which did not save', () => {
     expect(dialog).toContain("'/manager-report/targets'");
-    expect(dialog).toContain('api.post(`/kpi/target/${s.employeeId}`');
+    expect(dialog).toContain('save: `/kpi/target/${s.employeeId}`');
+    expect(dialog).toContain('save: `/manager-report/team-targets/${t.teamKey}`');
+    expect(dialog).toContain('api.post(s.save, body, { params: { period } })');
     expect(dialog).toContain("key: 'callTarget'");
     expect(dialog).toContain('Promise.allSettled');
   });

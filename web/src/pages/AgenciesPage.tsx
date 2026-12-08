@@ -1151,7 +1151,7 @@ export default function AgenciesPage() {
               <TableCell>Office</TableCell>
               <SortHead k="seller" label={t('ag.assignedSeller')} minWidth={150} {...sortProps} />
               {seesMango && mango && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>Mango commission</TableCell>}
-              <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }} />
+              <TableCell align="right" sx={{ width: '1px', whiteSpace: 'nowrap' }} />
 
             </TableRow>
           </TableHead>
@@ -1249,7 +1249,7 @@ export default function AgenciesPage() {
                         : <Typography variant="caption" color="text.disabled">—</Typography>}
                     </TableCell>
                   )}
-                  <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }}>
+                  <TableCell align="right" sx={{ width: '1px', whiteSpace: 'nowrap' }}>
                     <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
                       {/* task / visit / call on this agency (owner, 2026-12-05) */}
                       <AgencyQuickActions agency={{ id: a.id, name: a.name, phone: a.phone }} onDone={load} />

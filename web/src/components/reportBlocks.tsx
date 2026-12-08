@@ -4,6 +4,7 @@ import { api, errMsg } from '../api/client';
 import DrillDown from './DrillDown';
 import LoadError from './LoadError';
 import SearchField, { NoMatchRow } from './SearchField';
+import { phoneCards } from '../utils/phoneCards';
 import { textMatches, type SearchValue } from '../utils/textMatch';
 
 /**
@@ -68,12 +69,14 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 /** A table that opens a record from each row, with a search box when the list is about activities. */
-export function RowsTable<T>({ rows, cols, onRow, empty, max = 50, total, search }: {
+export function RowsTable<T>({ rows, cols, onRow, empty, max = 50, total, search, cards }: {
   rows: T[]; cols: { label: string; render: (r: T, query: string) => ReactNode; align?: 'left' | 'right' | 'center'; w?: number | string }[];
   onRow?: (r: T) => void; empty: string; max?: number;
   /** How many there are in all, when the list carries only the newest of them. */
   total?: number;
   search?: { placeholder: string; fields: (r: T) => SearchValue[] };
+  /** On a phone each row is a card: the column on its first line and the one that gets the full width, from 1. */
+  cards?: [title: number, text: number];
 }) {
   const [all, setAll] = useState(false);
   const [query, setQuery] = useState('');
@@ -89,7 +92,7 @@ export function RowsTable<T>({ rows, cols, onRow, empty, max = 50, total, search
         </Stack>
       )}
       <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
-        <Table size="small" sx={search ? { '& td': { verticalAlign: 'top' } } : undefined}>
+        <Table size="small" sx={(t) => ({ ...(search ? { '& td': { verticalAlign: 'top' } } : {}), ...(cards ? { [t.breakpoints.down('sm')]: { ...phoneCards(...cards), '& tbody td': { ...phoneCards(...cards)['& tbody td'], px: 1 } } } : {}) })}>
           <TableHead>
             <TableRow>{cols.map((c) => <TableCell key={c.label} align={c.align} sx={{ fontWeight: 700, fontSize: 14, width: c.w }}>{c.label}</TableCell>)}</TableRow>
           </TableHead>

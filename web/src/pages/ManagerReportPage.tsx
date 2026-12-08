@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Avatar, Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, LinearProgress, Link, MenuItem, Paper, Stack, Table, TableBody,
-  TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
+  Alert, Avatar, Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, LinearProgress, Link, MenuItem, Paper, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import FlagRoundedIcon from '@mui/icons-material/FlagRounded';
@@ -11,11 +10,15 @@ import CloseRoundedIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
 import DrillDown from '../components/DrillDown';
 import ActivityPlanTable, { type ActivityPlanRow } from '../components/ActivityPlanTable';
+import ReportMark, { reportMarkText, type ReportState } from '../components/ReportMark';
 import WrittenReport from '../components/WrittenReport';
 import LoadError from '../components/LoadError';
 import IncompleteNotice from '../components/IncompleteNotice';
 import PersonChip from '../components/PersonChip';
 import SellerTargetsDialog from '../components/SellerTargetsDialog';
+import RoomSales, { bookingRead, type RoomList, type RoomSalesData } from '../components/manager/RoomSales';
+import { SellersTable, TeamTargets, type SellerRow, type TeamTargetsData } from '../components/manager/SellerTargets';
+import { WorkListDialog, type WorkListOpen } from '../components/WorkList';
 import { CardSkeleton } from '../components/Skeletons';
 import { presetRange } from '../components/dateRangePresets';
 import { BigTile, CellNumber, Empty, Fig, Grid, Paged, RowsTable, Section, num, usePaged } from '../components/reportBlocks';
@@ -23,7 +26,7 @@ import { PicVisitModal, type PicVisitRef } from './Crm360FlowPage';
 import { AuthPhoto } from '../components/LeadPhotosTab';
 import { businessToday } from '../utils/today';
 import { formatDate, formatDateTime, formatMoney, formatMoneyShort } from '../utils/format';
-import { statusColor, statusLabel } from '../utils/status';
+import { statusLabel } from '../utils/status';
 import { type SearchValue } from '../utils/textMatch';
 
 /**
@@ -44,10 +47,12 @@ import { type SearchValue } from '../utils/textMatch';
  * the same report.
  */
 
-type Pace = 'met' | 'on_track' | 'behind' | 'no_target';
-type TargetFig = { actual: number; target: number | null; pct: number | null; pace: Pace };
 type PlanRow = ActivityPlanRow & {
   employeeId: string; seller: string; done: boolean; recipient: string | null;
+  /** Everybody whose visit it is: the seller, and the colleagues who went along. */
+  people: string[];
+  /** Whether it was made and reported (api/src/common/activity-progress.ts). */
+  reportState: ReportState; followUpMissing?: boolean;
   /** What the seller wrote on it (api/src/common/written-report.ts). */
   written: string | null;
 };
@@ -57,14 +62,12 @@ type CallRow = {
 };
 type LeadRow = { id: string; name: string; channel: string | null; at: string; owners: string[] };
 /** The list a figure of "We visited agencies" or "Calls" opens, below the figures. */
-type VisitList = 'done' | 'planned' | 'agencies';
-type CallList = 'done' | 'planned' | 'texts';
+type VisitList = 'done' | 'reported' | 'missing' | 'planned' | 'agencies';
+type CallList = 'done' | 'missing' | 'planned' | 'texts' | 'textsMissing';
 type LogList = 'all' | 'outbound' | 'missed';
-type Split = Record<string, { planned: number; done: number }>;
-/** The list behind a number in the sellers' table or a target. */
+/** The list behind a number that is not a record of work: plans not made, the phone log, online leads. */
 type SellerList =
   | { kind: 'plans'; title: string; figure: string; note: string; rows: PlanRow[]; /** more than one seller: say who */ bySeller?: boolean }
-  | { kind: 'month'; title: string; figure: string; note: string; employeeId: string; what: 'visits' | 'calls' }
   | { kind: 'log' | 'leads'; title: string; figure: string; note: string; employeeId: string; total: number };
 type DealMove = 'reservation' | 'holding' | 'closed' | 'cancelled';
 type DealRow = {
@@ -72,11 +75,6 @@ type DealRow = {
   units: number; value: number; rental: boolean; seller: string; agencyId: string | null; agency: string | null; leadId: string | null;
 };
 type MoveTotal = { deals: number; units: number; value: number };
-type SaleState = 'sold' | 'cancelled';
-type SaleRow = {
-  id: string; state: SaleState; date: string | null; bookingId: string | null; project: string; room: string; customer: string;
-  seller: string; number: string | null; units: number; value: number;
-};
 type Report = {
   range: { from: string; to: string; today: string; period: string; monthStart: string; asOf: string };
   person: { employeeId: string; name: string; photoUrl: string | null } | null;
@@ -98,13 +96,13 @@ type Report = {
     newAgencies: number;
     drill?: { visits: PicVisitRef[]; tags: Record<string, number[]> };
   };
-  agencyVisits: { done: number; planned: number; agencies: number; bySeller: { employeeId: string; seller: string; count: number; agencies: number }[]; rows: PlanRow[];
+  agencyVisits: { done: number; reported: number; missing: number; planned: number; agencies: number; bySeller: { employeeId: string; seller: string; count: number; missing: number; agencies: number }[]; rows: PlanRow[];
     /** Planned and not done; with `rows` they are the "Visits planned" figure. */
     notDoneRows: PlanRow[];
     /** The agency came to us. */
     visitUsRows: PlanRow[] };
   calls: {
-    done: number; planned: number; textsDone: number; unmarked: number; rows: PlanRow[]; notDoneRows: PlanRow[]; textRows: PlanRow[];
+    done: number; reported: number; missing: number; planned: number; textsDone: number; textsMissing: number; unmarked: number; rows: PlanRow[]; notDoneRows: PlanRow[]; textRows: PlanRow[];
     /** `rows` is the newest page of the whole log; GET /manager-report/call-log has the rest, and each figure's own. */
     log: { total: number; outbound: number; missed: number; rows: CallRow[] };
   };
@@ -115,8 +113,8 @@ type Report = {
     ads: { adId: string; ad: string; campaign: string; account: string; spend: number; impressions: number; clicks: number; leads: number; days: number; thumbnailUrl: string | null; title: string | null; status: string | null }[];
     freya: { label: string; url: string }[]; companyWide: boolean;
   };
-  /** Rooms sold and cancelled: Mango's, as CRM 360's Deals Closed; the deal board only when Mango is not connected. */
-  sales: { source: 'mango' | 'agency_care'; sold: { units: number; value: number }; cancelled: { units: number; value: number }; rows: SaleRow[] };
+  /** Rooms sold and cancelled from Mango, as CRM 360's Deals Closed; held, reserved and given up from Booking. */
+  sales: RoomSalesData;
   deals: { reservation: MoveTotal; holding: MoveTotal; closed: MoveTotal; cancelled: MoveTotal; rows: DealRow[]; now: { holding: number; reservation: number; total: number; value: number } | null };
   tasks: { open: number; overdue: number; waiting: number; awaiting: number; team: { employeeId: string; name: string; position: string; photoUrl: string | null; active: number; today: number; overdue: number; waiting: number; workload: string }[] };
   meetings: { id: string; type: string; title: string; date: string; time: string | null; attendees: number; agendaItems: number; actionItems: number }[];
@@ -124,16 +122,8 @@ type Report = {
     visits: number; photos: number; rows: (PlanRow & { urls: string[] })[];
     customerReports: { total: number; customers: number; cards: { leadId: string; customer: string; by: string; date: string; at: string; recordIds: string[] }[] };
   };
-  sellers: {
-    employeeId: string; name: string; code: string | null; position: string | null; photoUrl: string | null;
-    split: Split; callLog: number; onlineLeads: number; tasks: { open: number; overdue: number };
-    month: { visits: TargetFig; calls: TargetFig; sales: TargetFig & { units: number } };
-  }[];
-  targets: {
-    period: string; visits: TargetFig; calls: TargetFig; sales: TargetFig; sellersWithTargets: number;
-    /** Sold by somebody who is not a seller in the table, or under a Mango name nobody has mapped. */
-    salesOther: { units: number; value: number; names: string[] } | null;
-  };
+  sellers: SellerRow[];
+  targets: TeamTargetsData;
 };
 
 const PRESET_KEYS: { key: string; label: string }[] = [
@@ -150,61 +140,18 @@ const MOVE_META: Record<DealMove, { label: string; color: 'primary' | 'warning' 
   closed: { label: 'Closed', color: 'success' },
   cancelled: { label: 'Cancelled', color: 'error' },
 };
-const SALE_META: Record<SaleState, { label: string; color: 'success' | 'error' }> = {
-  sold: { label: 'Booked / closed', color: 'success' },
-  cancelled: { label: 'Cancelled', color: 'error' },
-};
-const PACE_META: Record<Pace, { label: string; color: 'success' | 'info' | 'error' | 'default' }> = {
-  met: { label: 'Target met', color: 'success' },
-  on_track: { label: 'On track', color: 'info' },
-  behind: { label: 'Behind', color: 'error' },
-  no_target: { label: 'No target', color: 'default' },
-};
 type Mode = 'marina_office' | 'online_meeting' | 'project_visit';
 const MODE_LABEL: Record<Mode, string> = { marina_office: 'At Marina Office', online_meeting: 'Online meeting', project_visit: 'Went to see the project / land' };
 const MODES = Object.keys(MODE_LABEL) as Mode[];
-/** The plan columns of the sellers' table, and the rows of the report each one counts. */
-const SELLER_CELLS: { bucket: string; label: string; planned?: boolean; rows: (d: Report) => PlanRow[] }[] = [
-  { bucket: 'weVisit', label: 'Agency visits', planned: true, rows: (d) => [...d.agencyVisits.rows, ...(d.agencyVisits.notDoneRows ?? [])] },
-  { bucket: 'visitUs', label: 'Visit us', rows: (d) => [...(d.agencyVisits.visitUsRows ?? [])] },
-  { bucket: 'call', label: 'Calls', planned: true, rows: (d) => [...d.calls.rows, ...(d.calls.notDoneRows ?? [])] },
-  { bucket: 'text', label: 'Texts', rows: (d) => [...(d.calls.textRows ?? [])] },
-];
+/** The last day of the month that starts on `start`. */
+const monthEnd = (start: string) => new Date(Date.UTC(Number(start.slice(0, 4)), Number(start.slice(5, 7)), 0)).toISOString().slice(0, 10);
 const durationText = (s: number | null) => (s == null ? '—' : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`);
 
 // ── building blocks ───────────────────────────────────────────────────────────────────────────
 
-function PaceChip({ t }: { t: TargetFig }) {
-  const m = PACE_META[t.pace];
-  return <Chip size="small" color={m.color} variant={t.pace === 'no_target' ? 'outlined' : 'filled'} label={t.pct === null ? m.label : `${t.pct}% · ${m.label}`} sx={{ fontWeight: 700 }} />;
-}
-
-function TargetCell({ t, money, label, onClick }: { t: TargetFig; money?: boolean; label?: string; onClick?: () => void }) {
-  const fmt = (n: number) => (money ? formatMoneyShort(n) : num(n));
-  return (
-    <DrillDown onClick={t.actual > 0 ? onClick : undefined} label={label && `Open ${label}`}>
-      <Box sx={{ minWidth: 140 }}>
-        <Typography sx={{ fontSize: 16, fontWeight: 700 }}>
-          {fmt(t.actual)}{t.target !== null && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 500 }}> / {fmt(t.target)}</Box>}
-        </Typography>
-        {t.target !== null && (
-          <LinearProgress variant="determinate" value={Math.min(100, t.pct ?? 0)} color={t.pace === 'behind' ? 'error' : t.pace === 'met' ? 'success' : 'primary'}
-            sx={{ height: 6, borderRadius: 3, my: 0.5 }} />
-        )}
-        <PaceChip t={t} />
-      </Box>
-    </DrillDown>
-  );
-}
-
 /** The fields of a plan a search looks in: who, where, when and what the seller wrote. */
-const planFields = (r: PlanRow): SearchValue[] => [r.agency, r.seller, r.recipient, r.type, r.written, formatDate(r.date), r.status && statusLabel(r.status)];
+const planFields = (r: PlanRow): SearchValue[] => [r.agency, r.seller, r.recipient, r.type, r.written, formatDate(r.date), reportMarkText(r)];
 const planSearch = { placeholder: 'Search agency, seller or report', fields: planFields };
-
-/** Planned calls, texts and visits: whether it was done says more than the bare status. */
-function PlanProgress({ r }: { r: PlanRow }) {
-  return <Chip size="small" variant="outlined" color={r.done ? 'success' : statusColor(r.status)} label={r.done ? 'Done' : r.status === 'done' ? 'No report yet' : statusLabel(r.status)} />;
-}
 
 /** The phone log behind a figure: all the calls, the outgoing ones, or the missed and rejected ones. */
 function CallLog({ kind, total, first, from, to, personId, onRow }: {
@@ -253,23 +200,6 @@ function OnlineLeads({ channel, total, first, from, to, personId, onRow }: {
   );
 }
 
-/** One seller's visits or calls of the target month, read when the number is pressed. */
-function MonthPlans({ employeeId, period, what, onOpen }: { employeeId: string; period: string; what: 'visits' | 'calls'; onOpen: (r: { id: string }) => void }) {
-  const [rows, setRows] = useState<PlanRow[] | null>(null);
-  const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    let alive = true;
-    setRows(null); setError('');
-    api.get<{ rows: PlanRow[] }>('/manager-report/month-plans', { params: { employeeId, period, kind: what } })
-      .then((r) => { if (alive) setRows(r.data.rows); })
-      .catch((e) => { if (alive) setError(errMsg(e)); });
-    return () => { alive = false; };
-  }, [employeeId, period, what, retry]);
-  if (error) return <LoadError what={`the ${what}`} error={error} compact onRetry={() => setRetry((n) => n + 1)} />;
-  return rows ? <ActivityPlanTable rows={rows} onOpen={onOpen} /> : <LinearProgress />;
-}
-
 // ── the page ──────────────────────────────────────────────────────────────────────────────────
 
 export default function ManagerReportPage({ role }: { role?: string }) {
@@ -288,14 +218,13 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const [people, setPeople] = useState<{ employeeId: string; name: string }[]>([]);
   const [targetsOpen, setTargetsOpen] = useState(false);
   const [dealFilter, setDealFilter] = useState<DealMove | null>(null);
-  const [saleFilter, setSaleFilter] = useState<SaleState | null>(null);
+  const [roomList, setRoomList] = useState<RoomList | null>(null);
   const [visitList, setVisitList] = useState<VisitList>('done');
   const [callList, setCallList] = useState<CallList>('done');
   const [logList, setLogList] = useState<LogList>('all');
   const [channel, setChannel] = useState<string | null>(null);
   const [sellerList, setSellerList] = useState<SellerList | null>(null);
-  /** A section to go to once the report it belongs to has loaded. */
-  const [goTo, setGoTo] = useState<string | null>(null);
+  const [workList, setWorkList] = useState<WorkListOpen | null>(null);
   const [visitModal, setVisitModal] = useState<{ pic: string; purpose: string; visits: PicVisitRef[] } | null>(null);
   const canSetTargets = !!role && TARGET_ROLES.includes(role);
 
@@ -332,22 +261,13 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const rangeText = from === to ? formatDate(from) : `${formatDate(from)} – ${formatDate(to)}`;
   const scrollTo = (id: string) => document.getElementById(`mr-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const openPlan = (r: { id: string }) => nav(`/visits/${r.id}`);
-  const visitsDoneBy = (employeeId: string) => (data?.agencyVisits.rows ?? []).filter((v) => v.employeeId === employeeId).sort(byNewest);
+  const visitsDoneBy = (employeeId: string) => (data?.agencyVisits.rows ?? []).filter((v) => v.people.includes(employeeId)).sort(byNewest);
   const openCall = (c: CallRow) => nav(c.leadId ? `/customers/${c.leadId}` : c.agencyId ? `/agencies/${c.agencyId}` : '/calls');
   // a figure shows its own list below the figures and goes to it (2026-12-08: "when we click on the
   // number it need to take us there"); each row then opens the record
   const showVisits = (l: VisitList) => () => { setVisitList(l); scrollTo('agency-visit-rows'); };
   const showCalls = (l: CallList) => () => { setCallList(l); scrollTo('call-plans'); };
   const showLog = (l: LogList) => () => { setLogList(l); scrollTo('call-log'); };
-  // a seller's sales against the target are the month's: the report moves to that month and person
-  const openMonthSales = (employeeId: string) => {
-    if (!data) return;
-    const start = data.range.monthStart;
-    const end = new Date(Date.UTC(Number(start.slice(0, 4)), Number(start.slice(5, 7)), 0)).toISOString().slice(0, 10);
-    setCustom(false); setSaleFilter('sold'); setGoTo('sales');
-    setParams({ mrPerson: employeeId, mrFrom: start, mrTo: end > today && start <= today ? today : end });
-  };
-  useEffect(() => { if (goTo && data && !loading) { scrollTo(goTo); setGoTo(null); } }, [goTo, data, loading]);
   // a channel of another range or person may not exist in this one
   useEffect(() => { setChannel(null); }, [from, to, personId]);
   const personParam = (id: string, name: string) => `&employee=${encodeURIComponent(id)}&who=${encodeURIComponent(name)}`;
@@ -367,10 +287,14 @@ export default function ManagerReportPage({ role }: { role?: string }) {
   const v = data?.visitors;
   const h = data?.headline;
   const dealRows = (data?.deals.rows ?? []).filter((r) => !dealFilter || r.move === dealFilter);
-  const saleRows = (data?.sales.rows ?? []).filter((r) => !saleFilter || r.state === saleFilter);
   const saleSource = data?.sales.source === 'mango' ? ' · Mango' : ' · deal board';
+  const booking = data && bookingRead(data.sales) ? data.sales : null;
+  const showRooms = (l: RoomList) => () => { setRoomList(l); scrollTo('sales'); };
+  // a target is for the whole month, whatever days the report shows
+  const month = data ? { from: data.range.monthStart, to: monthEnd(data.range.monthStart) } : { from, to };
   const byNewest = (a: PlanRow, b: PlanRow) => `${b.date} ${b.time ?? ''}`.localeCompare(`${a.date} ${a.time ?? ''}`);
-  const visitRows = !data ? [] : visitList === 'planned' ? [...data.agencyVisits.rows, ...(data.agencyVisits.notDoneRows ?? [])].sort(byNewest) : data.agencyVisits.rows;
+  const visitRows = !data ? [] : visitList === 'planned' ? [...data.agencyVisits.rows, ...(data.agencyVisits.notDoneRows ?? [])].sort(byNewest)
+    : visitList === 'reported' ? data.agencyVisits.rows.filter((r) => r.reportComplete) : visitList === 'missing' ? data.agencyVisits.rows.filter((r) => !r.reportComplete) : data.agencyVisits.rows;
   const visitedAgencies = useMemo(() => {
     const by = new Map<string, { agencyId: string; agency: string; visits: number; sellers: Set<string>; last: string }>();
     for (const r of data?.agencyVisits.rows ?? []) {
@@ -383,7 +307,10 @@ export default function ManagerReportPage({ role }: { role?: string }) {
     return [...by.values()].sort((a, b) => b.visits - a.visits || a.agency.localeCompare(b.agency));
   }, [data]);
   const callRows = !data ? [] : callList === 'texts' ? data.calls.textRows ?? []
+    : callList === 'textsMissing' ? (data.calls.textRows ?? []).filter((r) => !r.reportComplete)
+    : callList === 'missing' ? data.calls.rows.filter((r) => !r.reportComplete)
     : callList === 'planned' ? [...data.calls.rows, ...(data.calls.notDoneRows ?? [])].sort(byNewest) : data.calls.rows;
+  const texting = callList === 'texts' || callList === 'textsMissing';
   const maxSpend = Math.max(1, ...(data?.marketing.days ?? []).map((d) => d.spend));
 
   return (
@@ -450,39 +377,30 @@ export default function ManagerReportPage({ role }: { role?: string }) {
             <BigTile label="Visitors at the office" value={num(h.visitors)} color="#2563eb" onClick={() => scrollTo('visitors')}
               sub={v ? `${num(v.withAgency)} with agency · ${num(v.direct)} direct` : undefined} />
             <BigTile label="We visited agencies" value={num(h.agencyVisits)} color="#7c3aed" onClick={() => scrollTo('agency-visits')}
-              sub={`${num(data.agencyVisits.agencies)} agencies · ${num(data.agencyVisits.planned)} planned`} />
+              sub={<>{num(data.agencyVisits.agencies)} agencies{data.agencyVisits.missing > 0 && <Box component="span" sx={{ color: 'error.main', fontWeight: 700 }}> · {num(data.agencyVisits.missing)} without a report</Box>}</>} />
             <BigTile label="Calls made" value={num(h.calls)} color="#0891b2" onClick={() => scrollTo('calls')}
               sub={`${num(h.callLog)} in the phone log`} />
             <BigTile label="Online leads" value={num(h.onlineLeads)} color="#db2777" onClick={() => scrollTo('online-leads')}
               sub={data.onlineLeads.byChannel.slice(0, 2).map((c) => `${c.key} ${c.count}`).join(' · ') || undefined} />
             <BigTile label="Ad spend" value={formatMoneyShort(h.adSpend)} color="#ea580c" onClick={() => scrollTo('marketing')}
               sub={data.marketing.hasData ? `${num(data.marketing.impressions)} impressions` : 'No ad figures for these days'} />
-            <BigTile label="Units booked / closed" value={num(h.sold)} color="#16a34a" onClick={() => { setSaleFilter('sold'); scrollTo('sales'); }}
+            <BigTile label="Units sold" value={num(h.sold)} color="#16a34a" onClick={showRooms('sold')}
               sub={`${formatMoneyShort(h.soldValue)}${saleSource}`} />
-            <BigTile label="New reservations" value={num(h.reserved)} color="#059669" onClick={() => { setDealFilter('reservation'); scrollTo('deals'); }}
-              sub={`${num(h.putOnHold)} put on hold · deal board`} />
-            <BigTile label="Holding now" value={num(h.holdingNow)} color="#ca8a04" to="/bookings/holding"
-              sub={data.deals.now ? `${num(data.deals.now.reservation)} reserved · on the board today` : 'On the board today'} />
-            <BigTile label="Units cancelled" value={num(h.cancelled)} color="#dc2626" onClick={() => { setSaleFilter('cancelled'); scrollTo('sales'); }}
+            {/* Booking records every hold and reservation; our own board only those somebody moved */}
+            <BigTile label="New reservations" value={num(booking ? booking.reserved.units : h.reserved)} color="#059669"
+              onClick={booking ? showRooms('reserved') : () => { setDealFilter('reservation'); scrollTo('deals'); }}
+              sub={booking ? `${num(booking.putOnHold.units)} put on hold · Booking` : `${num(h.putOnHold)} put on hold · deal board`} />
+            <BigTile label="On hold now" value={num(booking ? booking.now.onHold.units : h.holdingNow)} color="#ca8a04" {...(booking ? { onClick: showRooms('now_hold') } : { to: '/bookings/holding' })}
+              sub={booking ? `${num(booking.now.reserved.units)} reserved · Booking, today` : data.deals.now ? `${num(data.deals.now.reservation)} reserved · on the board today` : 'On the board today'} />
+            <BigTile label="Units cancelled" value={num(h.cancelled)} color="#dc2626" onClick={showRooms('cancelled')}
               sub={`${formatMoneyShort(h.cancelledValue)}${saleSource}`} />
             <BigTile label="Overdue tasks" value={num(data.tasks.overdue)} color="#b91c1c" onClick={() => scrollTo('tasks')}
               sub={`${num(data.tasks.open)} open · ${num(data.tasks.awaiting)} awaiting approval`} />
           </Box>
 
           {/* ── targets, month to date ── */}
-          <Section id="mr-targets" title={`Targets · ${data.targets.period}`}
-            hint={`Month to date (${formatDate(data.range.monthStart)} – ${formatDate(data.range.asOf)}). ${data.counting.targets ?? ''}`}
-            right={canSetTargets ? <Button startIcon={<FlagRoundedIcon />} onClick={() => setTargetsOpen(true)}>Set targets</Button> : undefined}>
-            {data.targets.sellersWithTargets === 0 ? (
-              <Alert severity="info">No targets are set for {data.targets.period} yet.{canSetTargets ? ' Press Set targets to add sales, agency visit and call targets for each seller.' : ''}</Alert>
-            ) : (
-              <Grid min={240}>
-                <Paper variant="outlined" sx={{ p: 2 }}><Typography sx={{ fontWeight: 700, mb: 1 }}>Sales</Typography><TargetCell t={data.targets.sales} money label="sales of each seller" onClick={() => scrollTo('sellers')} /></Paper>
-                <Paper variant="outlined" sx={{ p: 2 }}><Typography sx={{ fontWeight: 700, mb: 1 }}>Agency visits</Typography><TargetCell t={data.targets.visits} label="agency visits of each seller" onClick={() => scrollTo('sellers')} /></Paper>
-                <Paper variant="outlined" sx={{ p: 2 }}><Typography sx={{ fontWeight: 700, mb: 1 }}>Calls</Typography><TargetCell t={data.targets.calls} label="calls of each seller" onClick={() => scrollTo('sellers')} /></Paper>
-              </Grid>
-            )}
-          </Section>
+          <TeamTargets targets={data.targets} monthStart={month.from} monthEnd={month.to} asOf={data.range.asOf} person={data.person} hint={data.counting.targets}
+            onSet={canSetTargets ? () => setTargetsOpen(true) : undefined} onOpen={setWorkList} />
 
           {/* ── visitors ── */}
           <Section id="mr-visitors" title="Visitors at the office" hint={data.counting.visitors}
@@ -552,20 +470,29 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           {/* ── we visit agencies ── */}
           <Section id="mr-agency-visits" title="We visited agencies" hint={data.counting.agencyVisits}>
             <Grid>
-              <Fig label="Visits done" value={data.agencyVisits.done} tone="#7c3aed" active={visitList === 'done'} onClick={showVisits('done')} />
+              <Fig label="Visits made" value={data.agencyVisits.done} tone="#7c3aed" active={visitList === 'done'} onClick={showVisits('done')} />
+              <Fig label="With a report" value={data.agencyVisits.reported} active={visitList === 'reported'} onClick={showVisits('reported')} />
+              <Fig label="Report missing" value={data.agencyVisits.missing} tone={data.agencyVisits.missing ? '#dc2626' : undefined} active={visitList === 'missing'} onClick={showVisits('missing')} />
               <Fig label="Visits planned" value={data.agencyVisits.planned} active={visitList === 'planned'} onClick={showVisits('planned')} />
               <Fig label="Agencies visited" value={data.agencyVisits.agencies} active={visitList === 'agencies'} onClick={showVisits('agencies')} />
             </Grid>
-            <Box sx={{ display: 'grid', gap: 2, mt: 2, gridTemplateColumns: { xs: '1fr', md: '280px 1fr' } }}>
-              <Box>
+            <Box sx={{ display: 'grid', gap: 2, mt: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', xl: '400px minmax(0, 1fr)' } }}>
+              {/* below the list where the two do not fit side by side: the figures above open the list */}
+              <Box sx={{ order: { xs: 1, xl: 0 } }}>
                 <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>By seller</Typography>
                 <RowsTable rows={data.agencyVisits.bySeller} empty="Nobody visited an agency in this period." max={15}
                   onRow={(r) => setParams({ mrPerson: r.employeeId })}
                   cols={[
                     { label: 'Seller', render: (r) => r.seller },
                     { label: 'Visits', align: 'right', render: (r) => (
-                      <CellNumber n={r.count} label={`agency visits done by ${r.seller}`}
-                        onClick={() => setSellerList({ kind: 'plans', title: `${r.seller} · Visits done`, figure: num(r.count), note: rangeText, rows: visitsDoneBy(r.employeeId) })} />
+                      <CellNumber n={r.count} label={`agency visits made by ${r.seller}`}
+                        onClick={() => setSellerList({ kind: 'plans', title: `${r.seller} · Visits made`, figure: num(r.count), note: rangeText, rows: visitsDoneBy(r.employeeId) })} />
+                    ) },
+                    { label: 'No report', align: 'right', render: (r) => (
+                      <CellNumber n={r.missing} label={`visits of ${r.seller} without a report`}
+                        onClick={() => setSellerList({ kind: 'plans', title: `${r.seller} · Report missing`, figure: num(r.missing), note: rangeText, rows: visitsDoneBy(r.employeeId).filter((x) => !x.reportComplete) })}>
+                        <Box component="span" sx={{ color: r.missing ? 'error.main' : undefined }}>{num(r.missing)}</Box>
+                      </CellNumber>
                     ) },
                     { label: 'Agencies', align: 'right', render: (r) => (
                       <CellNumber n={r.agencies} label={`agencies visited by ${r.seller}`}
@@ -577,8 +504,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
               <Box id="mr-agency-visit-rows" sx={{ scrollMarginTop: 80, minWidth: 0 }}>
                 <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>
                   {visitList === 'agencies' ? `Agencies visited (${num(visitedAgencies.length)})`
-                    : visitList === 'planned' ? `Visits planned, done or not (${num(visitRows.length)})`
-                    : `Visits done: which agency, by whom, when (${num(visitRows.length)})`}
+                    : `${{ planned: 'Visits planned, made or not', reported: 'Visits with a report', missing: 'Visits without a report', done: 'Visits made: which agency, by whom, when' }[visitList]} (${num(visitRows.length)})`}
                 </Typography>
                 {visitList === 'agencies' ? (
                   <RowsTable key="agencies" rows={visitedAgencies} empty="No agency was visited in this period." onRow={(a) => nav(`/agencies/${a.agencyId}`)}
@@ -586,19 +512,19 @@ export default function ManagerReportPage({ role }: { role?: string }) {
                       { label: 'Agency', render: (a) => a.agency },
                       { label: 'Visits', align: 'right', render: (a) => (
                         <CellNumber n={a.visits} label={`visits to ${a.agency}`}
-                          onClick={() => setSellerList({ kind: 'plans', title: `${a.agency} · Visits done`, figure: num(a.visits), note: rangeText, bySeller: true, rows: data.agencyVisits.rows.filter((r) => r.agencyId === a.agencyId).sort(byNewest) })} />
+                          onClick={() => setSellerList({ kind: 'plans', title: `${a.agency} · Visits made`, figure: num(a.visits), note: rangeText, bySeller: true, rows: data.agencyVisits.rows.filter((r) => r.agencyId === a.agencyId).sort(byNewest) })} />
                       ) },
                       { label: 'Seller', render: (a) => [...a.sellers].join(', ') },
                       { label: 'Last visit', render: (a) => formatDate(a.last) },
                     ]} />
                 ) : (
-                  <RowsTable key={visitList} rows={visitRows} search={planSearch} empty={visitList === 'planned' ? 'No agency visit was planned in this period.' : 'No agency visit was done in this period.'} onRow={openPlan}
+                  <RowsTable key={visitList} rows={visitRows} search={planSearch} cards={[3, 5]} max={25} empty={visitList === 'planned' ? 'No agency visit was planned in this period.' : 'No agency visit was made in this period.'} onRow={openPlan}
                     cols={[
                       { label: 'Date', render: (r) => `${formatDate(r.date)}${r.time ? ` ${r.time}` : ''}`, w: 130 },
                       { label: 'Seller', render: (r) => r.seller },
                       { label: 'Agency', render: (r) => r.agencyId ? <Link component="button" sx={{ textAlign: 'left' }} onClick={(e) => { e.stopPropagation(); nav(`/agencies/${r.agencyId}`); }}>{r.agency}</Link> : r.agency },
-                      ...(visitList === 'planned' ? [{ label: 'Status', render: (r: PlanRow) => <PlanProgress r={r} /> }] : []),
-                      { label: 'What the seller wrote', w: '45%', render: (r, query) => (
+                      { label: 'Report', render: (r) => <ReportMark {...r} /> },
+                      { label: 'What the seller wrote', w: '40%', render: (r, query) => (
                         <>
                           {r.recipient && <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>Met {r.recipient}</Typography>}
                           <WrittenReport text={r.written} query={query} fontSize={14} />
@@ -614,9 +540,15 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           <Section id="mr-calls" title="Calls" hint={data.counting.calls}
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/calls')}>Calls page</Button>}>
             <Grid>
-              <Fig label="Call plans done" value={data.calls.done} tone="#0891b2" active={callList === 'done'} onClick={showCalls('done')} />
-              <Fig label="Call plans planned" value={data.calls.planned} active={callList === 'planned'} onClick={showCalls('planned')} />
-              <Fig label="Texts done" value={data.calls.textsDone} active={callList === 'texts'} onClick={showCalls('texts')} />
+              <Fig label="Calls made" value={data.calls.done} tone="#0891b2" active={callList === 'done'} onClick={showCalls('done')} />
+              <Fig label="Calls without a report" value={data.calls.missing} tone={data.calls.missing ? '#dc2626' : undefined} active={callList === 'missing'} onClick={showCalls('missing')} />
+              <Fig label="Calls planned" value={data.calls.planned} active={callList === 'planned'} onClick={showCalls('planned')} />
+              <Fig label="Texts sent" value={data.calls.textsDone} active={callList === 'texts'} onClick={showCalls('texts')} />
+              <Fig label="Texts without a report" value={data.calls.textsMissing} tone={data.calls.textsMissing ? '#dc2626' : undefined} active={callList === 'textsMissing'} onClick={showCalls('textsMissing')} />
+              {data.calls.unmarked > 0 && (
+                <Fig label="Call or text, not chosen" value={data.calls.unmarked}
+                  onClick={() => setWorkList({ title: 'Call or text, not chosen', hint: 'the seller has not said which', filter: { from: data.range.from, to: data.range.to, kind: 'call_or_text', ...(data.person ? { employeeId: data.person.employeeId } : {}) } })} />
+              )}
               <Fig label="Calls in the phone log" value={data.calls.log.total} active={logList === 'all'} onClick={showLog('all')} />
               <Fig label="Outgoing" value={data.calls.log.outbound} active={logList === 'outbound'} onClick={showLog('outbound')} />
               <Fig label="Missed / rejected" value={data.calls.log.missed} tone="#dc2626" active={logList === 'missed'} onClick={showLog('missed')} />
@@ -624,16 +556,16 @@ export default function ManagerReportPage({ role }: { role?: string }) {
             <Box sx={{ display: 'grid', gap: 2, mt: 2, gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' } }}>
               <Box id="mr-call-plans" sx={{ scrollMarginTop: 80, minWidth: 0 }}>
                 <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>
-                  {callList === 'texts' ? 'Whom we texted' : callList === 'planned' ? 'Call plans, done or not' : 'Whom we called (call plans done)'} ({num(callRows.length)})
+                  {{ done: 'Whom we called', missing: 'Calls without a report', planned: 'Calls planned, made or not', texts: 'Whom we texted', textsMissing: 'Texts without a report' }[callList]} ({num(callRows.length)})
                 </Typography>
-                <RowsTable key={callList} rows={callRows} onRow={openPlan} max={25} search={planSearch}
-                  empty={callList === 'texts' ? 'No text was done in this period.' : callList === 'planned' ? 'No call was planned in this period.' : 'No call plan was done in this period.'}
+                <RowsTable key={callList} rows={callRows} onRow={openPlan} max={25} search={planSearch} cards={[3, 5]}
+                  empty={texting ? 'No text to show in this period.' : callList === 'planned' ? 'No call was planned in this period.' : 'No call to show in this period.'}
                   cols={[
                     { label: 'Date', render: (r) => formatDate(r.date), w: 110 },
                     { label: 'Seller', render: (r) => r.seller },
-                    { label: callList === 'texts' ? 'Texted' : callList === 'planned' ? 'Whom' : 'Called', render: (r) => r.recipient || r.agency },
-                    ...(callList === 'planned' ? [{ label: 'Status', render: (r: PlanRow) => <PlanProgress r={r} /> }] : []),
-                    { label: 'What the seller wrote', w: '45%', render: (r, query) => <WrittenReport text={r.written} query={query} fontSize={14} /> },
+                    { label: texting ? 'Texted' : callList === 'planned' ? 'Whom' : 'Called', render: (r) => r.recipient || r.agency },
+                    { label: 'Report', render: (r) => <ReportMark {...r} /> },
+                    { label: 'What the seller wrote', w: '40%', render: (r, query) => <WrittenReport text={r.written} query={query} fontSize={14} /> },
                   ]} />
               </Box>
               <Box id="mr-call-log" sx={{ scrollMarginTop: 80, minWidth: 0 }}>
@@ -724,36 +656,8 @@ export default function ManagerReportPage({ role }: { role?: string }) {
             </Stack>
           </Section>
 
-          {/* ── sold and cancelled ── */}
-          <Section id="mr-sales" title="Units booked / closed, and cancelled" hint={data.sales.source === 'mango' ? data.counting.sales : data.counting.salesFallback}
-            right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/bookings/sold')}>Sold Deals</Button>}>
-            <Grid min={200}>
-              {(Object.keys(SALE_META) as SaleState[]).map((k) => (
-                <DrillDown key={k} onClick={() => setSaleFilter(saleFilter === k ? null : k)} active={saleFilter === k} label={`Show ${SALE_META[k].label} units`}>
-                  <Box sx={{ p: 1.5, borderRadius: 1.5, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider' }}>
-                    <Typography sx={{ fontSize: 30, fontWeight: 800, lineHeight: 1.1 }}>{num(data.sales[k].units)}</Typography>
-                    <Typography sx={{ fontSize: 15, fontWeight: 700 }}>{SALE_META[k].label}</Typography>
-                    <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>{formatMoney(data.sales[k].value)}</Typography>
-                  </Box>
-                </DrillDown>
-              ))}
-            </Grid>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 2, mb: 1 }}>
-              <Typography sx={{ fontWeight: 800, fontSize: 17 }}>{saleFilter ? SALE_META[saleFilter].label : 'Which rooms'}</Typography>
-              {saleFilter && <Chip size="small" label="Show all" onDelete={() => setSaleFilter(null)} onClick={() => setSaleFilter(null)} />}
-            </Stack>
-            <RowsTable rows={saleRows} empty={saleFilter === 'cancelled' ? 'No unit was cancelled in this period.' : 'No unit was booked or cancelled in this period.'}
-              onRow={(r) => nav(r.bookingId ? `/deals?open=${r.bookingId}` : '/bookings/sold')}
-              cols={[
-                { label: 'Date', render: (r) => (r.date ? formatDate(r.date) : '—'), w: 120 },
-                { label: 'State', render: (r) => <Chip size="small" color={SALE_META[r.state].color} label={SALE_META[r.state].label} /> },
-                { label: 'Project · room', render: (r) => `${r.project} · ${r.room}` },
-                { label: 'Customer', render: (r) => r.customer },
-                { label: 'Seller', render: (r) => r.seller },
-                { label: 'Number', render: (r) => r.number || '—' },
-                { label: 'Value', align: 'right', render: (r) => formatMoney(r.value) },
-              ]} />
-          </Section>
+          {/* ── the rooms ── */}
+          <RoomSales sales={data.sales} hint={data.sales.source === 'mango' ? data.counting.sales : data.counting.salesFallback} rangeText={rangeText} list={roomList} onList={setRoomList} />
 
           {/* ── deals ── */}
           <Section id="mr-deals" title="Deals that moved on the board" hint={data.counting.deals}
@@ -782,6 +686,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
               {dealFilter && <Chip size="small" label="Show all" onDelete={() => setDealFilter(null)} onClick={() => setDealFilter(null)} />}
             </Stack>
             <RowsTable rows={dealRows} empty="No deal moved in this period." onRow={(r) => nav(`/deals?open=${r.bookingId}`)}
+              search={{ placeholder: 'Search customer, project, room, seller or agency', fields: (r) => [r.customer, r.project, r.room, r.seller, r.agency, MOVE_META[r.move].label, r.reason, formatDateTime(r.at)] }}
               cols={[
                 { label: 'When', render: (r) => formatDateTime(r.at), w: 150 },
                 { label: 'Move', render: (r) => <Chip size="small" color={MOVE_META[r.move].color} label={MOVE_META[r.move].label} /> },
@@ -831,6 +736,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           <Section id="mr-meetings" title="Meetings" hint="Management meetings in the period, with their agenda and action items."
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/management/meetings')}>All meetings</Button>}>
             <RowsTable rows={data.meetings} empty="No meeting in this period." onRow={(m) => nav(`/management/meetings/${m.id}`)}
+              search={{ placeholder: 'Search meeting or type', fields: (m) => [m.title, statusLabel(m.type), formatDate(m.date)] }}
               cols={[
                 { label: 'Date', render: (m) => `${formatDate(m.date)}${m.time ? ` ${m.time}` : ''}`, w: 140 },
                 { label: 'Meeting', render: (m) => m.title },
@@ -886,74 +792,17 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── sellers ── */}
-          <Section id="mr-sellers" title="Each seller" hint={`The period's work, and ${data.targets.period} against the targets (month to date). Press a name to see the report for that person, or a number to see what it counts.`}>
-            <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    {['Seller', 'Agency visits', 'Visit us', 'Calls', 'Texts', 'Phone log', 'Online leads', 'Tasks open / overdue', 'Visits vs target', 'Calls vs target', 'Sales vs target'].map((c) => (
-                      <TableCell key={c} sx={{ fontWeight: 700, fontSize: 14, whiteSpace: 'nowrap' }}>{c}</TableCell>
-                    ))}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {data.sellers.map((s) => (
-                    <TableRow key={s.employeeId} hover>
-                      <TableCell>
-                        <Box sx={{ cursor: 'pointer' }} onClick={() => setParams({ mrPerson: s.employeeId })}>
-                          <PersonChip name={s.name} photoUrl={s.photoUrl} sub={s.code ?? undefined} bold />
-                        </Box>
-                      </TableCell>
-                      {SELLER_CELLS.map((c) => {
-                        const n = s.split[c.bucket] ?? { done: 0, planned: 0 };
-                        return (
-                          <TableCell key={c.bucket} sx={{ fontSize: 16, whiteSpace: 'nowrap' }}>
-                            <CellNumber n={c.planned ? n.planned : n.done} label={`${c.label} of ${s.name}`}
-                              onClick={() => setSellerList({
-                                kind: 'plans', title: `${s.name} · ${c.label}`, figure: c.planned ? `${num(n.done)} / ${num(n.planned)}` : num(n.done),
-                                note: `${rangeText} · ${c.planned ? 'done / planned' : 'done'}; done = completed with a report`,
-                                rows: c.rows(data).filter((x) => x.employeeId === s.employeeId).sort(byNewest),
-                              })}>
-                              {num(n.done)}{c.planned && <Box component="span" sx={{ color: 'text.secondary', fontSize: 13, fontWeight: 400 }}> / {num(n.planned)}</Box>}
-                            </CellNumber>
-                          </TableCell>
-                        );
-                      })}
-                      <TableCell sx={{ fontSize: 16 }}>
-                        <CellNumber n={s.callLog} label={`phone log of ${s.name}`}
-                          onClick={() => setSellerList({ kind: 'log', title: `${s.name} · Phone log`, figure: num(s.callLog), note: rangeText, employeeId: s.employeeId, total: s.callLog })} />
-                      </TableCell>
-                      <TableCell sx={{ fontSize: 16 }}>
-                        <CellNumber n={s.onlineLeads} label={`online leads of ${s.name}`}
-                          onClick={() => setSellerList({ kind: 'leads', title: `${s.name} · Online leads`, figure: num(s.onlineLeads), note: rangeText, employeeId: s.employeeId, total: s.onlineLeads })} />
-                      </TableCell>
-                      <TableCell sx={{ fontSize: 16 }}>
-                        <Link component="button" onClick={() => nav(`/management/tasks?filter=open${personParam(s.employeeId, s.name)}`)}>{num(s.tasks.open)}</Link>
-                        {' / '}
-                        <Link component="button" color={s.tasks.overdue ? 'error' : 'inherit'} onClick={() => nav(`/management/tasks?filter=overdue${personParam(s.employeeId, s.name)}`)}>{num(s.tasks.overdue)}</Link>
-                      </TableCell>
-                      <TableCell>
-                        <TargetCell t={s.month.visits} label={`visits of ${s.name} in ${data.targets.period}`}
-                          onClick={() => setSellerList({ kind: 'month', title: `${s.name} · Visits`, figure: num(s.month.visits.actual), note: `${data.targets.period}, the whole month · visits done that are not calls or texts`, employeeId: s.employeeId, what: 'visits' })} />
-                      </TableCell>
-                      <TableCell>
-                        <TargetCell t={s.month.calls} label={`calls of ${s.name} in ${data.targets.period}`}
-                          onClick={() => setSellerList({ kind: 'month', title: `${s.name} · Calls`, figure: num(s.month.calls.actual), note: `${data.targets.period}, the whole month · call plans done with a report`, employeeId: s.employeeId, what: 'calls' })} />
-                      </TableCell>
-                      <TableCell><TargetCell t={s.month.sales} money label={`sales of ${s.name} in ${data.targets.period}`} onClick={() => openMonthSales(s.employeeId)} /></TableCell>
-                    </TableRow>
-                  ))}
-                  {!data.sellers.length && <TableRow><TableCell colSpan={11}><Empty>No active sellers.</Empty></TableCell></TableRow>}
-                </TableBody>
-              </Table>
-            </TableContainer>
-            {data.targets.salesOther && (
-              <Typography sx={{ fontSize: 15, mt: 1.5 }}>
-                Sold in {data.targets.period} by people not in this table: <b>{num(data.targets.salesOther.units)}</b> unit{data.targets.salesOther.units === 1 ? '' : 's'},{' '}
-                <b>{formatMoney(data.targets.salesOther.value)}</b> ({data.targets.salesOther.names.join(', ')}). It is in the Sales figure under Targets.
-              </Typography>
-            )}
-          </Section>
+          <SellersTable sellers={data.sellers} period={data.targets.period} range={{ from: data.range.from, to: data.range.to }} month={month} asOf={data.range.asOf} today={today}
+            hasTeams={data.targets.teams.length > 0}
+            onRange={(f, t) => { setCustom(true); setRange(f, t); }} onSet={canSetTargets ? () => setTargetsOpen(true) : undefined} onOpen={setWorkList}
+            onNotMade={(s, bucket, label, n) => setSellerList({
+              kind: 'plans', title: `${s.name} · ${label}`, figure: num(n), note: `${rangeText} · planned and not made`,
+              rows: (bucket === 'call' ? data.calls.notDoneRows : data.agencyVisits.notDoneRows).filter((r) => r.people.includes(s.employeeId)).sort(byNewest),
+            })}
+            onPerson={(id) => setParams({ mrPerson: id })}
+            onLog={(s) => setSellerList({ kind: 'log', title: `${s.name} · Phone log`, figure: num(s.callLog), note: rangeText, employeeId: s.employeeId, total: s.callLog })}
+            onLeads={(s) => setSellerList({ kind: 'leads', title: `${s.name} · Online leads`, figure: num(s.onlineLeads), note: rangeText, employeeId: s.employeeId, total: s.onlineLeads })}
+            onTasks={(s, filter) => nav(`/management/tasks?filter=${filter}${personParam(s.employeeId, s.name)}`)} />
         </>
       )}
 
@@ -968,7 +817,6 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </DialogTitle>
           <DialogContent dividers>
             {sellerList.kind === 'plans' && <ActivityPlanTable rows={sellerList.rows} showSeller={sellerList.bySeller} onOpen={openPlan} />}
-            {sellerList.kind === 'month' && <MonthPlans employeeId={sellerList.employeeId} period={data.targets.period} what={sellerList.what} onOpen={openPlan} />}
             {sellerList.kind === 'log' && (
               <CallLog kind="all" total={sellerList.total} first={null} from={data.range.from} to={data.range.to} personId={sellerList.employeeId} onRow={openCall} />
             )}
@@ -978,6 +826,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </DialogContent>
         </Dialog>
       )}
+      {workList && <WorkListDialog open={workList} path="/manager-report/work" onClose={() => setWorkList(null)} />}
       {visitModal && (
         <PicVisitModal pic={visitModal.pic} purpose={visitModal.purpose} period={from === to ? from : `${from} – ${to}`}
           visits={visitModal.visits} onClose={() => setVisitModal(null)} />
