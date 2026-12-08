@@ -37,8 +37,8 @@ export class SchedulingController {
 
   @Roles('admin', 'closer')
   @Get('calendar')
-  calendar(@Query('year') y?: string, @Query('month') m?: string, @Query('employeeId') employeeId?: string) {
-    return this.service.calendar(toInt(y), toInt(m), employeeId);
+  calendar(@Query('year') y?: string, @Query('month') m?: string, @Query('employeeId') employeeId?: string, @CurrentUser('id') userId?: string) {
+    return this.service.calendar(toInt(y), toInt(m), employeeId, userId);
   }
 
   @Roles('admin', 'closer')
@@ -47,8 +47,9 @@ export class SchedulingController {
     @Query('from') from: string,
     @Query('to') to: string,
     @Query('employeeId') employeeId?: string,
+    @CurrentUser('id') userId?: string,
   ) {
-    return this.service.calendarRange(from, to, employeeId);
+    return this.service.calendarRange(from, to, employeeId, userId);
   }
 
   // Sale Plan — resource grid staff × day

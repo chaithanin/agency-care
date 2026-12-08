@@ -16,6 +16,7 @@ import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { NotificationService } from '../notification/notification.service';
 import { overdueTaskWhere } from '../task/task-overdue.rules';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { PRIVATE_TASK_SELECT, maySeeTask, seenBy, taskViewer } from '../task/task-private.rules';
 
 const DAY = 86400000;
 
@@ -116,7 +117,10 @@ export class HomeService {
     // tasks (assigned / completed)
     if (!type || ['task', 'activity'].includes(type)) {
       const tasks = await this.prisma.task.findMany({
-        where: who ? { OR: [{ assignedToId: who.employeeId }, { assigneeIds: { has: who.employeeId } }, { createdById: who.userId }] } : {},
+        where: {
+          AND: [await seenBy(this.prisma, userId)],
+          ...(who ? { OR: [{ assignedToId: who.employeeId }, { assigneeIds: { has: who.employeeId } }, { createdById: who.userId }] } : {}),
+        },
         orderBy: { updatedAt: 'desc' }, take: 100,
         include: {
           agency: { select: { name: true } },
@@ -817,7 +821,7 @@ export class HomeService {
    * คลิกรายการใน feed แล้วดูรายละเอียด
    * จุดสำคัญคือ audit log — feed บอกแค่ "Changed: outcome" แต่ของจริงมี before/after อยู่
    */
-  async feedDetail(feedId: string) {
+  async feedDetail(feedId: string, viewerId?: string) {
     const [prefix, ...rest] = String(feedId).split('-');
     const id = rest.join('-');
     if (!id) throw new NotFoundException('Item not found');
@@ -935,9 +939,10 @@ export class HomeService {
       task: async () => {
         const t = await this.prisma.task.findUnique({
           where: { id },
-          select: { title: true, description: true, status: true, dueDate: true, createdAt: true,
+          select: { title: true, description: true, status: true, dueDate: true, createdAt: true, ...PRIVATE_TASK_SELECT,
             agency: { select: { name: true } }, assignedTo: { select: { name: true } } },
         });
+        if (t?.privateOwnerId && !maySeeTask(await taskViewer(this.prisma, viewerId), t)) return null;
         return t && { kind: 'task', title: t.title, occurredAt: t.createdAt, link: `/management/tasks/${id}`,
           context: { Status: t.status ?? '—', Due: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : '—',
             Agency: t.agency?.name ?? '—', 'Assigned to': t.assignedTo?.name ?? '—',
@@ -1279,7 +1284,7 @@ export class HomeService {
     if (text.length > 2000) throw new BadRequestException('A comment is at most 2000 characters');
     // The item has to exist. Without this, a typo'd id quietly accumulates comments on a feed
     // item nobody can ever open.
-    await this.feedDetail(feedId);
+    await this.feedDetail(feedId, user.id);
 
     const row = await this.prisma.feedComment.create({
       data: { feedId, userId: user.id, message: text },

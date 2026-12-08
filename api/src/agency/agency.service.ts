@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
+import { seenBy } from '../task/task-private.rules';
 
 /**
  * The most rows `picker` will return. High enough that nothing is cut at today's ~790 agencies,
@@ -1465,6 +1466,7 @@ export class AgencyService {
 
     // ── Additional sources: appointments, follow-ups, tasks, conversation logs, leads ──
     const visitIds = visits.map((v) => v.id);
+    const seenTasks = await seenBy(this.prisma, user?.id);
     const [appts, followUps, tasks, convLogs, leads] = await Promise.all([
       this.prisma.appointment.findMany({
         where: { agencyId, deletedAt: null }, include: { sale: { select: { name: true } } }, orderBy: { apptDate: 'desc' }, take: 50,
@@ -1473,7 +1475,7 @@ export class AgencyService {
         where: { agencyId }, orderBy: { createdAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
       this.prisma.task.findMany({
-        where: { agencyId }, include: { assignedTo: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 50,
+        where: { agencyId, AND: [seenTasks] }, include: { assignedTo: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
       this.prisma.conversationLog.findMany({
         where: { OR: [{ agencyId }, { visitPlanId: { in: visitIds.length ? visitIds : ['_'] } }] },

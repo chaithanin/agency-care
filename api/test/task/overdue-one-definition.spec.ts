@@ -42,7 +42,7 @@ const ymd = (offset: number) => day(offset).toISOString().slice(0, 10);
 function cmp(value: any, cond: any): boolean {
   const v = value instanceof Date ? value.getTime() : value;
   if (cond instanceof Date) return v === cond.getTime();
-  if (cond === null || typeof cond !== 'object' || Array.isArray(cond)) return value === cond;
+  if (cond === null || typeof cond !== 'object' || Array.isArray(cond)) return (value ?? null) === cond; // a column never set is null
   return Object.entries(cond).every(([op, x]: [string, any]) => {
     const y = x instanceof Date ? x.getTime() : x;
     switch (op) {

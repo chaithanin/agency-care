@@ -5913,5 +5913,15 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_call_status" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_history_campaign_target_id_idx" ON "call_history"("campaign_target_id")`).catch(() => {});
     this.logger.log('Call campaign tables ready');
+
+    /**
+     * Who may see a task (owner, 2026-12-08: "visible to all manager or only to you and the manager
+     * above you"). One nullable column: every existing task stays visible to every manager. A failure
+     * is logged, because without the column no task can be read at all.
+     * To undo: ALTER TABLE "tasks" DROP COLUMN "private_owner_id" (every task is then seen by managers).
+     */
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "private_owner_id" TEXT`)
+      .then(() => this.logger.log('Task visibility column ready'))
+      .catch((e) => this.logger.error(`Task visibility column: ${(e as Error).message}`));
   }
 }

@@ -172,6 +172,7 @@ describe('3. a record page opens on that record, through the same guarded route'
       findMany: async (q: { where: Record<string, unknown>; skip: number; take: number }) => { calls.push(q); return []; },
       count: async () => 0,
     },
+    task: { findMany: async () => [] }, // no private tasks (task-private.spec.ts)
   };
   const ctl = new AuditLogsController(prisma as never);
   const lastWhere = () => calls[calls.length - 1].where;

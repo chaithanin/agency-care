@@ -14,6 +14,7 @@ import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
+import { seenBy } from '../task/task-private.rules';
 
 export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -375,9 +376,10 @@ export class AgencyMatrixService {
     // Tasks given under an agency (owner, 2026-12-05: "when we assign task it needs to show in seller
     // calendar schedule and agency matrix as well"), on the matrix of everybody on the task, on its
     // due date. An agency the seller does not look after still gets its row, so the task is seen.
+    const seenTasks = await seenBy(this.prisma, user.id);
     const tasks = await Promise.resolve()
       .then(() => this.prisma.task.findMany({
-        where: { ...onTaskWhere(employeeId), agencyId: { not: null }, dueDate: { gte: from, lte: to }, status: { not: 'cancelled' } },
+        where: { ...onTaskWhere(employeeId), AND: [seenTasks], agencyId: { not: null }, dueDate: { gte: from, lte: to }, status: { not: 'cancelled' } },
         select: { id: true, agencyId: true, dueDate: true, tag: true, title: true, status: true, customerName: true, createdAt: true, agency: { select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, gradeRelationship: true, isFocus: true, officeType: true } } },
       }))
       .catch(() => [] as never[]);

@@ -15,7 +15,8 @@ export default function MgmtNav() {
   const items = isAboveSales(user) ? MENU : MENU.filter((m) => m.everyone);
   return (
     <Box component="nav" aria-label="Management" sx={{ mb: 3, overflowX: 'auto' }}>
-      <Stack direction="row" spacing={1.5} sx={{ minWidth: 'max-content' }}>
+      {/* one row to swipe on a phone; on a wider screen it wraps, so no page is out of sight */}
+      <Stack direction="row" useFlexGap spacing={1.5} sx={{ minWidth: { xs: 'max-content', md: 0 }, flexWrap: { xs: 'nowrap', md: 'wrap' } }}>
         {items.map((m) => {
           const active = m.to === '/management' ? loc.pathname === '/management' : loc.pathname.startsWith(m.to);
           return (

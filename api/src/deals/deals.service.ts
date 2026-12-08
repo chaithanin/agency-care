@@ -43,6 +43,7 @@ import { businessDayStart, businessInstants, dayRangeFilter } from '../common/da
 import {
   CandidateIndex, SellerLink, buildCandidateIndex, resolveSeller,
 } from './seller-link.rules';
+import { seenBy } from '../task/task-private.rules';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
@@ -2045,12 +2046,13 @@ export class DealsService {
     await this.assertDealAccess(user, d);
 
     const userIds = [d.saleId, d.closerId, d.createdById, d.deletedById].filter(Boolean) as string[];
+    const seenTasks = await seenBy(this.prisma, user.id);
     const [stage, users, agency, tasks, logs, lead] = await Promise.all([
       this.prisma.dealStage.findUnique({ where: { key: d.status } }),
       userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
       d.agencyId ? this.prisma.agency.findUnique({ where: { id: d.agencyId }, select: { id: true, name: true, code: true } }) : null,
       // งานที่ผูกกับดีลนี้ (รวม Next Follow-up ที่ระบบสร้างให้)
-      this.prisma.task.findMany({ where: { dealId: id }, orderBy: { dueDate: 'asc' } }),
+      this.prisma.task.findMany({ where: { dealId: id, AND: [seenTasks] }, orderBy: { dueDate: 'asc' } }),
       // timeline = audit log ของดีล (สร้าง/ย้าย stage/แก้ไข/ลบ)
       this.prisma.auditLog.findMany({
         where: { entity: 'deal', entityId: id },

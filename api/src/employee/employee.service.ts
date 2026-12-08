@@ -7,6 +7,7 @@ import { CreateEmployeeDto, UpdateEmployeeDto } from './dto/employee.dto';
 import { businessInstants, dayRangeFilter } from '../common/day-range';
 import { isTaskOverdue } from '../task/task-overdue.rules';
 import { buildStaffGroups } from './staff-groups.rules';
+import { seenBy } from '../task/task-private.rules';
 
 /**
  * A `position` query turned into a where-clause, or nothing at all.
@@ -127,7 +128,7 @@ export class EmployeeService {
    * งานของ seller คนนี้ — เขาทำอะไรไปแล้ว และมีแผนอะไรต่อ
    * รวมจากหลายตารางเพราะงานของ seller กระจายอยู่คนละที่ (แผนเยี่ยม / task / เข้าออฟฟิศ)
    */
-  async activity(id: string, q: { from?: string; to?: string } = {}) {
+  async activity(id: string, q: { from?: string; to?: string } = {}, viewerId?: string) {
     // Checked FIRST, before the employee lookup: a request that cannot be answered should not spend
     // a read finding that out. A malformed `from`/`to` is also refused rather than falling back to
     // the default window — a 400 says the date could not be read, where the default would quietly
@@ -143,6 +144,7 @@ export class EmployeeService {
     });
     if (!emp) throw new NotFoundException('Employee not found');
 
+    const seenTasks = await seenBy(this.prisma, viewerId);
     const [plans, tasks, officeVisits, agencies] = await Promise.all([
       this.prisma.visitPlan.findMany({
         where: { employeeId: id, planDate: { gte: from, lt: toExcl } },
@@ -156,6 +158,7 @@ export class EmployeeService {
       this.prisma.task.findMany({
         where: {
           OR: [{ assignedToId: id }, { assigneeIds: { has: id } }], // งานที่แชร์ก็เป็นงานของเขา
+          AND: [seenTasks],
           dueDate: { gte: from, lt: toExcl },
         },
         select: { id: true, title: true, status: true, priority: true, dueDate: true, carryCount: true, tag: true, agency: { select: { id: true, name: true } } },

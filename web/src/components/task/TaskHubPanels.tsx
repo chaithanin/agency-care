@@ -12,6 +12,7 @@ import { useStaffPhotos } from '../../hooks/useStaffPhotos';
 import { staffPhotoFor } from '../../utils/staffPhotos';
 import { formatDateTime } from '../../utils/format';
 import { toast } from '../toast';
+import { TaskVisibilityField, type TaskVisibility } from './TaskVisibility';
 
 /**
  * The task as one place (owner, 2026-12-05): the faces of the people on it, big; who still owes an
@@ -35,6 +36,8 @@ export interface HubTask {
   followUps?: number; commentCount?: number; lastReminderAt?: string | null;
   waitingFor?: { userId: string; name: string | null; since: string }[];
   customer?: HubCustomer | null; canEdit?: boolean; nextStatuses?: string[];
+  /** Who can see it, and whether this person may change that (only whoever made the task). */
+  visibility?: string; canSetVisibility?: boolean;
 }
 
 const initials = (name?: string | null) =>
@@ -141,7 +144,7 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [form, setForm] = useState({ title: '', description: '', dueDate: '', dueTime: '', priority: 'medium', customerName: '' });
+  const [form, setForm] = useState({ title: '', description: '', dueDate: '', dueTime: '', priority: 'medium', customerName: '', visibility: 'managers' as TaskVisibility });
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState('');
   const next = t.nextStatuses ?? [];
@@ -150,7 +153,7 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
     setErr('');
     setForm({
       title: t.title ?? '', description: t.description ?? '', dueDate: t.dueDateRaw ?? '', dueTime: t.dueTime ?? '',
-      priority: t.priority ?? 'medium', customerName: t.customerName ?? '',
+      priority: t.priority ?? 'medium', customerName: t.customerName ?? '', visibility: t.visibility === 'private' ? 'private' : 'managers',
     });
     setOpen(true);
   };
@@ -160,7 +163,7 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
       await api.patch(`/tasks/${t.id}`, {
         title: form.title.trim(), description: form.description, priority: form.priority,
         customerName: form.customerName, ...(form.dueDate ? { dueDate: form.dueDate } : {}),
-        dueTime: form.dueTime || null,
+        dueTime: form.dueTime || null, ...(t.canSetVisibility ? { visibility: form.visibility } : {}),
       });
       toast.success('Task updated');
       setOpen(false); onChanged();
@@ -206,6 +209,7 @@ export function TaskQuickControls({ t, onChanged }: { t: HubTask; onChanged: () 
               </TextField>
             </Stack>
             <TextField label="Customer" value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} fullWidth />
+            {t.canSetVisibility && <TaskVisibilityField value={form.visibility} onChange={(visibility) => setForm({ ...form, visibility })} />}
             <Typography variant="caption" color="text.secondary">Moving the due date tells everybody on the task. Every change is kept in the history below.</Typography>
           </Stack>
         </DialogContent>

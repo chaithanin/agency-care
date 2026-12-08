@@ -14,11 +14,11 @@ export class ManagementController {
 
   @Get('dashboard')
   @Roles('admin', 'manager', 'super_admin', 'closer')
-  dashboard() { return this.svc.dashboard(); }
+  dashboard(@CurrentUser() user: RequestUser) { return this.svc.dashboard(user); }
 
   @Get('team')
   @Roles('admin', 'manager', 'super_admin', 'closer')
-  team() { return this.svc.team(); }
+  team(@CurrentUser() user: RequestUser) { return this.svc.teamFor(user); }
 
   @Get('tasks')
   list(@CurrentUser() user: RequestUser, @Query('filter') filter?: string, @Query('search') search?: string, @Query('employeeId') employeeId?: string) {

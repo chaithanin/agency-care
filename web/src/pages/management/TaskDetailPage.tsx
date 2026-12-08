@@ -14,7 +14,7 @@ import PageBreadcrumbs from '../../components/PageBreadcrumbs';
 import TaskComments from '../../components/TaskComments';
 import { TaskCustomerPanel, TaskHistory, TaskPeopleBanner, TaskQuickControls, type HubTask } from '../../components/task/TaskHubPanels';
 import Attachments, { type AttachEntity } from '../../components/Attachments';
-import { ADMIN_ROLES, can } from '../../auth/roleAccess';
+import { ADMIN_ROLES, can, isAboveSales } from '../../auth/roleAccess';
 
 interface Detail {
   id: string; title: string; status: string; priority: string; assignee?: string | null;
@@ -31,6 +31,8 @@ interface Detail {
   followUps?: number; commentCount?: number; lastReminderAt?: string | null;
   waitingFor?: HubTask['waitingFor']; customer?: HubTask['customer'];
   canEdit?: boolean; nextStatuses?: string[];
+  /** 'private': seen only by `privateTo` and the people on it (components/task/TaskVisibility.tsx). */
+  visibility?: string; privateTo?: string[]; canSetVisibility?: boolean;
   report?: Rpt | null;
   /** FR10 - the record this task was raised from, decided on the server. */
   origin?: { kind: string; id: string; path: string; label: string } | null;
@@ -78,6 +80,8 @@ export default function TaskDetailPage() {
   const nav = useNavigate();
   const { user } = useAuth();
   const isManager = can(user, ADMIN_ROLES);
+  // a salesperson has no All tasks page to go back to
+  const back = isAboveSales(user) ? { to: '/management/tasks', label: 'all tasks' } : { to: '/management/my-tasks', label: 'my task plan' };
   const [t, setT] = useState<Detail | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -155,7 +159,7 @@ export default function TaskDetailPage() {
   if (!t && loadError) {
     return (
       <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 980, mx: 'auto' }}>
-        <Button onClick={() => nav('/management/tasks')} sx={{ ...bigBtn, mb: 2 }}>← Back to all tasks</Button>
+        <Button onClick={() => nav(back.to)} sx={{ ...bigBtn, mb: 2 }}>← Back to {back.label}</Button>
         <LoadError what="this task" error={loadError} onRetry={load} />
       </Box>
     );
@@ -168,8 +172,8 @@ export default function TaskDetailPage() {
     <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 980, mx: 'auto' }}>
       <PageBreadcrumbs items={isManager
         ? [{ label: 'Management', to: '/management' }, { label: 'All tasks', to: '/management/tasks' }, { label: t.title }]
-        : [{ label: 'My Tasks', to: '/management/my-tasks' }, { label: t.title }]} />
-      <Button onClick={() => nav('/management/tasks')} sx={{ ...bigBtn, mb: 2 }}>← Back to all tasks</Button>
+        : [{ label: 'My task plan', to: '/management/my-tasks' }, { label: t.title }]} />
+      <Button onClick={() => nav(back.to)} sx={{ ...bigBtn, mb: 2 }}>← Back to {back.label}</Button>
       <MgmtNav />
 
       {err && <Alert severity="error" sx={{ mb: 2, fontSize: BIG.body }}>{err}</Alert>}
@@ -201,6 +205,7 @@ export default function TaskDetailPage() {
             ['Due', `${dueText(t.dueDate, t.overdueDays)}${t.dueTime ? ` at ${t.dueTime}` : ''}`],
             ...(t.isRecurring ? [['Repeats', `${repeatText(t.recurringFreq)}${t.recurringUntil ? ` until ${formatDate(t.recurringUntil)}` : ''}`]] : []),
             ['Priority', PRIORITY[t.priority]?.label ?? 'Normal'],
+            ['Who can see it', t.visibility === 'private' ? `Only ${[...(t.privateTo ?? []), 'the people on it'].join(', ')}` : 'All managers'],
             ['Project', t.projectName ?? '—'],
             ['Unit / Room', t.unitNo ?? '—'],
             ['Customer', t.customerName ?? '—'],

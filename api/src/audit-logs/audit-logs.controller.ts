@@ -1,9 +1,10 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
-import { Roles } from '../auth/guards';
+import { CurrentUser, Roles } from '../auth/guards';
 import { businessInstants, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { describeAudit } from './describe-audit.rules';
+import { hiddenTaskIds } from '../task/task-private.rules';
 
 /** `?entity=a,b` -> ['a', 'b']; blanks dropped, capped so a query string cannot grow the IN list. */
 export function auditEntityList(raw: string | undefined | null): string[] {
@@ -36,6 +37,7 @@ export class AuditLogsController {
     @Query('userId') userId?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @CurrentUser('id') viewerId?: string,
   ) {
     const take = Math.min(Number(limit) || 50, 200);
     const skip = Number(offset) || 0;
@@ -76,6 +78,11 @@ export class AuditLogsController {
         { user: { email: { contains: search, mode: 'insensitive' } } },
       ];
     }
+
+    // A task's rows carry its title, so a task kept private from this person keeps its history too.
+    const hidden = await hiddenTaskIds(this.prisma, viewerId);
+    // Written out rather than as a NOT: a row with no entityId (a repeating task's creation) would be lost.
+    if (hidden.length) where.AND = [{ OR: [{ entity: { not: 'task' } }, { entityId: null }, { entityId: { notIn: hidden } }] }];
 
     const [logs, total] = await Promise.all([
       this.prisma.auditLog.findMany({

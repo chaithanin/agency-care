@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { InsightsService } from './insights.service';
 import { Roles } from '../auth/guards';
+import { CurrentUser } from '../common/current-user.decorator';
 
 // สถิติ seller แบบ deterministic (คนละอันกับ /analytics ที่ใช้ AI)
 @Roles('admin', 'super_admin', 'manager', 'closer')
@@ -16,7 +17,7 @@ export class InsightsController {
 
   // รายละเอียด seller คนเดียว — งานวันนี้ + ตารางติดตาม
   @Get('seller/:employeeId')
-  seller(@Param('employeeId') employeeId: string, @Query('period') period?: string) {
-    return this.service.seller(employeeId, period);
+  seller(@Param('employeeId') employeeId: string, @Query('period') period?: string, @CurrentUser('id') userId?: string) {
+    return this.service.seller(employeeId, period, userId);
   }
 }

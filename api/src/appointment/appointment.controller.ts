@@ -17,6 +17,7 @@ import { planWrittenContains, searchWords } from '../common/written-report';
 import {
   appointmentStatusWhere, overdueBefore, overviewStatusOf, planIsOverdue, planStatusWhere,
 } from './overview-filters';
+import { seenBy } from '../task/task-private.rules';
 
 /** `saleIds` (and `closerIds`) as the page sends it - a comma list of user ids - cleaned, at most 20. */
 export function overviewSellerIds(raw: string | undefined | null): string[] {
@@ -250,8 +251,10 @@ export class AppointmentController {
     @Query('meetingType') meetingType?: string,
     /** Comma list of activity categories (appointment/activity-category.ts); empty = every category. */
     @Query('categories') categories?: string,
+    @CurrentUser('id') viewerId?: string,
   ) {
     try {
+      const seenTasks = await seenBy(this.db, viewerId);
       const cats = activityCategoryKeys(categories);
       // The page sends `saleIds` as a comma list and this route only ever read `saleId`, so
       // picking sellers on the Calendar tab changed nothing at all - a filter that fails
@@ -312,7 +315,7 @@ export class AppointmentController {
         }).catch(() => [] as any[]),
         // Tasks due in the range — they have to be clickable on the calendar
         this.db.task.findMany({
-          where: { dueDate: { gte: fromDate, lte: toDateEnd }, status: { notIn: ['cancelled'] as never } },
+          where: { dueDate: { gte: fromDate, lte: toDateEnd }, status: { notIn: ['cancelled'] as never }, AND: [seenTasks] },
           include: { agency: { select: { id: true, name: true } }, assignedTo: { select: { userId: true, name: true } } },
           orderBy: { dueDate: 'asc' },
         }).catch(() => [] as any[]),

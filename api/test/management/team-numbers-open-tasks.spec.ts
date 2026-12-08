@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { MGMT_TASKS, ManagementService } from '../../src/management/management.service';
+import { seenTaskWhere } from '../../src/task/task-private.rules';
 
 /**
  * The numbers on a Team card open the tasks behind them (owner, 2026-12-01: "when we click on the
@@ -26,6 +27,8 @@ function make(myEmp: Row | null = { id: 'e-me' }) {
 
 const MANAGER = { id: 'u-boss', name: 'Nina', role: 'manager', activeRole: 'manager' } as never;
 const SALES = { id: 'u-bob', name: 'Bob', role: 'sales', activeRole: 'sales' } as never;
+// after the board rule comes who may see a private task (task-private.spec.ts)
+const seen = (userId: string, employeeId: string) => seenTaskWhere({ userId, employeeId, reportIds: [] });
 const onTask = (id: string) => ({ OR: [{ assignedToId: id }, { assigneeIds: { has: id } }] });
 // `overdue` joined on 2026-12-01: a task in that (older) status is open work
 const OPEN = ['pending', 'in_progress', 'waiting', 'submitted', 'overdue'];
@@ -34,26 +37,26 @@ describe('GET /management/tasks?employeeId= - one person\'s tasks', () => {
   it('matches the person as lead OR one of the people on the task', async () => {
     const { svc, queries } = make();
     await svc.list(MANAGER, 'all', '', 'e-anna');
-    expect(queries[0].where.AND).toEqual([MGMT_TASKS, onTask('e-anna')]);
+    expect(queries[0].where.AND).toEqual([MGMT_TASKS, seen('u-boss', 'e-me'), onTask('e-anna')]);
   });
 
   it('no employeeId = no narrowing (the list as before)', async () => {
     const { svc, queries } = make();
     await svc.list(MANAGER, 'all', '');
-    expect(queries[0].where.AND).toEqual([MGMT_TASKS]);
+    expect(queries[0].where.AND).toEqual([MGMT_TASKS, seen('u-boss', 'e-me')]);
   });
 
   it('only narrows: somebody who is not a manager still sees no more than their own tasks', async () => {
     const { svc, queries } = make({ id: 'e-bob' });
     await svc.list(SALES, 'all', '', 'e-anna');
-    expect(queries[0].where.AND).toEqual([MGMT_TASKS, onTask('e-bob'), onTask('e-anna')]);
+    expect(queries[0].where.AND).toEqual([MGMT_TASKS, seen('u-bob', 'e-bob'), onTask('e-bob'), onTask('e-anna')]);
   });
 
   it('a search still works next to it - its OR does not replace the person\'s OR', async () => {
     const { svc, queries } = make();
     await svc.list(MANAGER, 'all', 'harmonia', 'e-anna');
     const w = queries[0].where;
-    expect(w.AND).toEqual([MGMT_TASKS, onTask('e-anna')]);
+    expect(w.AND).toEqual([MGMT_TASKS, seen('u-boss', 'e-me'), onTask('e-anna')]);
     expect(w.OR.some((c: Row) => c.title)).toBe(true);
   });
 });
@@ -79,7 +82,7 @@ describe('the four card numbers have a filter each, counted as the card counts t
     expect(queries[0].where.dueDate).toBeInstanceOf(Date);
     expect(queries[0].where.carryCount).toBe(0);
     // overdue sits in AND, next to the person's OR, with its own OR (carryCount / dueDate / status)
-    const overdue = queries[1].where.AND[2];
+    const overdue = queries[1].where.AND[3];
     expect(overdue.status).toEqual({ notIn: ['done', 'cancelled'] });
     expect(overdue.OR).toContainEqual({ carryCount: { gt: 0 } });
     expect(overdue.OR.find((c: Row) => c.dueDate).dueDate.lt).toBeInstanceOf(Date);
