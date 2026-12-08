@@ -25,6 +25,7 @@ import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
 import { exportOfficeVisitsPdf } from '../utils/exportOfficeVisitsPdf';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
+import RecordChat from '../components/RecordChat';
 import StaffName from '../components/StaffName';
 import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, channelLabel,
   ACTIVITY_SCOPES, ActivityScopeFilter, scopeLabel, closerText, dealText } from '../api/officeVisits';
@@ -568,6 +569,8 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                   </>
                 )}
               </Stack>
+              {/* here too, not only under Edit: most people who read a visit may not change it (2026-12-08) */}
+              <Box sx={{ mt: 2 }}><RecordChat type="office_visit" id={detail.id} maxHeight={320} /></Box>
             </DialogContent>
             <DialogActions>
               {canEditOfficeVisit(user, detail) && (
