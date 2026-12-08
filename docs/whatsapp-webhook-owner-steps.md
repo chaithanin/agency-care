@@ -1,15 +1,16 @@
 # WhatsApp, Facebook and Instagram messages into Agency Care — owner steps
 
 **Status 8 Dec 2026:** replies are switched on (`META_WA_REPLIES_ENABLED`, `META_DM_REPLIES_ENABLED`) and the saved
-Pook_GTG token already has every permission messaging needs, so no new token is needed. No customer message has
-arrived from Meta yet: the server log shows none in 30 days, only the test events of 28 November. Steps 5–8 are what is left.
+Pook_GTG token already has every permission messaging needs, so no new token is needed. The business is verified and the
+app is published (steps 1-5 are done). No customer message has arrived from Meta yet. What is left: link the accounts
+(step 6) and, for Facebook and Instagram, the webhook and App Review (step 7).
+
+**Settings → Meta → Receive messages** shows where each channel stands, as Meta has it at that moment.
 
 Agency Care already reads the WhatsApp Business accounts through the Pook_GTG system user.
 Incoming messages need two more secrets and the webhook in the Meta app. Claude never sees either value.
 
-**Status 28 Nov 2026:** steps 1–4 are done. The secrets went live on revision 01430-nip and the webhook is verified with `messages` subscribed.
-The app used is "Claude API - Mar, Lov, Lum". It is still **Unpublished**, so Meta delivers only test events, not real messages.
-Steps 5–7 remain and are on hold by the owner.
+The app used is "Claude API - Mar, Lov, Lum". Its WhatsApp webhook was verified with `messages` subscribed on 28 November.
 
 ## 1. Get the app secret
 
@@ -61,11 +62,13 @@ App dashboard → Publish. Meta asks for these first:
 
 Until the app is published, the webhook receives only the dashboard's test events.
 
-## 6. Subscribe the app to each WhatsApp Business account
+## 6. Link each WhatsApp account
 
-Graph API Explorer, with the Pook_GTG token: `POST /<WABA id>/subscribed_apps` (once per WhatsApp account).
-Today only the test number +1 555-849-2514 is switched on in Agency Care. An administrator switches on the number
-customers write to in Settings → Meta → WhatsApp numbers.
+Settings → Meta → Receive messages → **Link**, as an administrator. No token is handled by hand.
+
+A number of that account must be enabled first (Settings → Meta → WhatsApp numbers). Today only the test number
++1 555-849-2514 is. "Other apps linked" names any other chat system that also gets the account's messages: look at it
+before enabling a number customers write to, so the same customer is not answered twice.
 
 ## 7. Facebook and Instagram messages
 
@@ -73,12 +76,12 @@ Same callback URL and verify word as step 4:
 
 - App → Webhooks → Page: subscribe **messages** and **message_echoes** (echoes are answers typed in Meta's own inbox)
 - App → Webhooks → Instagram: subscribe **messages** (its echoes come with it)
-- Each Page, with that Page's own token: `POST /<Page id>/subscribed_apps?subscribed_fields=messages,message_echoes`.
-  This call replaces the Page's list of fields, so add `leadgen` if the Page already sends Lead Ads this way.
+- Each Page: Settings → Meta → Receive messages → **Link**. It adds messages to what the Page already sends (Lead Ads
+  stay), and the Page's Instagram account comes with it
 
-Meta's pages disagree on whether a business that answers only its own Pages needs App Review (Advanced Access) for
-`pages_messaging` and `instagram_manage_messages`. Test with a person who has no role on the app: if their message
-does not arrive while one from an app administrator does, App Review is what is missing.
+The app's own Messenger page asks for App Review of `pages_messaging`. Until Meta approves it, only messages from people
+with a role on the app arrive. Before asking for it, add an app icon (1024 × 1024) and a category, and have the privacy
+policy mention these messages.
 
 ## 8. Check
 

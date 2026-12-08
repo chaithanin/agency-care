@@ -316,6 +316,26 @@ describe('the read itself', () => {
     expect(w.db.forms[0].readThrough).toEqual(ago(90 * DAY));
   });
 
+  it('an answer cut off on the way does not move the mark, so its leads are read later', async () => {
+    const w = world({ 101: 1 });
+    await w.run(HOUR);
+    const real = { fetch: global.fetch, readAll: (w.svc as any).conn.readAll };
+    const before = new Date(w.db.forms[0].readThrough);
+    w.meta.leads.push({ id: '9001', formId: '1010000', at: new Date(Date.now() + MIN) });
+    jest.setSystemTime(Date.now() + 30 * MIN);
+    try {
+      (global as any).fetch = async () => ({ status: 200, ok: true, json: async () => { throw new Error('Unexpected end of JSON input'); } });
+      const cut = new MetaConnectionService({} as any, {} as any);
+      (w.svc as any).conn.readAll = async (...a: [string, string, any]) => (a[1].endsWith('/leads') ? cut.readAll(...a) : real.readAll(...a));
+      expect((await w.svc.poll(null)).warnings[0]).toContain('could not be read');
+    } finally { global.fetch = real.fetch; }
+    expect(w.db.forms[0].readThrough).toEqual(before);
+    (w.svc as any).conn.readAll = real.readAll;
+    jest.setSystemTime(Date.now() + HOUR);
+    await w.svc.poll(null);
+    expect(w.taken()).toEqual(['9001']);
+  });
+
   it('one form that times out, or one Page, does not keep the rest from being read', async () => {
     const w = world({ 101: 3, 102: 2 });
     const readAll = (w.svc as any).conn.readAll;
