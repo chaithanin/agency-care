@@ -8,6 +8,7 @@ import HandshakeRoundedIcon from '@mui/icons-material/HandshakeRounded';
 import { api, errMsg } from '../api/client';
 import { formatDate, formatDateTime, formatMoney } from '../utils/format';
 import LoadError from './LoadError';
+import WebPageLink from './WebPageLink';
 import EmptyState from './EmptyState';
 
 /**
@@ -33,6 +34,7 @@ interface History {
   zohoOwner: string | null;
   attribution: Record<string, string> | null;
   interest: Record<string, string> | null;
+  place?: { city: string | null; country: string | null; page: string | null } | null;
   links: { zohoId: string | null; by: string | null }[];
 }
 
@@ -86,6 +88,7 @@ export default function ZohoHistoryTab({ customerId }: { customerId: string }) {
 
   const attribution = ATTRIBUTION_LABEL.filter(([k]) => data.attribution?.[k]);
   const interest = INTEREST_LABEL.filter(([k]) => data.interest?.[k]);
+  const place = data.place ?? null;
 
   return (
     <Box>
@@ -94,14 +97,19 @@ export default function ZohoHistoryTab({ customerId }: { customerId: string }) {
         records are made in Zoho. Nothing here is an Agency Care task or deal.
       </Alert>
 
-      {(data.zohoOwner || attribution.length > 0 || interest.length > 0) && (
+      {(data.zohoOwner || attribution.length > 0 || interest.length > 0 || place) && (
         <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
           <Typography fontWeight={700} gutterBottom>From the Zoho record</Typography>
           <Stack direction="row" gap={0.75} flexWrap="wrap">
             {data.zohoOwner && <Chip size="small" variant="outlined" label={`Zoho owner: ${data.zohoOwner}`} />}
             {attribution.map(([k, l]) => <Chip key={k} size="small" variant="outlined" label={`${l}: ${data.attribution![k]}`} />)}
             {interest.map(([k, l]) => <Chip key={k} size="small" color="primary" variant="outlined" label={`${l}: ${data.interest![k]}`} />)}
+            {place?.city && <Chip size="small" variant="outlined" label={`City: ${place.city}`} />}
+            {place?.country && <Chip size="small" variant="outlined" label={`Country: ${place.country}`} />}
           </Stack>
+          {place?.page && (
+            <Typography variant="body2" mt={1}>First web page: <WebPageLink url={place.page} /></Typography>
+          )}
           {data.links.length > 0 && (
             <Typography variant="caption" color="text.secondary" display="block" mt={1}>
               Joined from Zoho by {[...new Set(data.links.map((l) => l.by ?? 'review'))].join(' and ')} ({data.links.length} Zoho {data.links.length === 1 ? 'record' : 'records'}).

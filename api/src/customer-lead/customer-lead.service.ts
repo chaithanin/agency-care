@@ -19,6 +19,7 @@ import { originWhere } from './origin.rules';
 import { cleanContact } from '../online-sale/online-sale.rules';
 import { markFirstContact } from '../online-sale/first-contact';
 import { CLOSED_LEAD_STATES } from './lead-status';
+import { placeShown } from '../integrations/zoho/zoho-import.rules';
 import { UnitHoldService } from '../deals/unit-hold.service';
 import type { RequestUser } from '../common/current-user.decorator';
 import type { CreateTaskDto } from '../task/dto/task.dto';
@@ -388,7 +389,14 @@ export class CustomerLeadService {
     const hasWonDeal = wonKeys.length
       ? !!(await this.prisma.booking.findFirst({ where: { leadId: id, deletedAt: null, status: { in: wonKeys } }, select: { id: true } }).catch(() => null))
       : false;
-    return { ...lead, ownerName, closerName, owners, agency, agencyName: agency?.name ?? lead.agencyName ?? null, hasWonDeal };
+    // city, country and first web page, from Zoho (owner, 2026-12-08); the page works without them
+    const zohoPlace = await Promise.resolve()
+      .then(() => this.prisma.customerRecord.findMany({
+        where: { customerLeadId: id, kind: { in: ['zoho_place', 'zoho_link'] } }, select: { kind: true, data: true }, orderBy: { createdAt: 'asc' },
+      }))
+      .then(placeShown)
+      .catch(() => null);
+    return { ...lead, ownerName, closerName, owners, agency, agencyName: agency?.name ?? lead.agencyName ?? null, hasWonDeal, zohoPlace };
   }
 
   /**
@@ -1189,8 +1197,8 @@ export class CustomerLeadService {
   // counts per kind (for tab badges on the detail page)
   /**
    * Zoho stage 3 (2026-11-27): what Zoho holds about this customer, read-only — its calls,
-   * meetings, tasks, notes and deals (copied by the Zoho sync), and the Zoho owner, campaign and
-   * interest kept by the import. The same people who may read the customer's notes may read this.
+   * meetings, tasks, notes and deals (copied by the Zoho sync), and the Zoho owner, campaign,
+   * interest, city, country and first web page kept by the import. The same people who may read the customer's notes may read this.
    * A `zoho_link`'s filled-in email and phone are not sent: the customer's own fields show them.
    */
   async zohoHistory(customerLeadId: string, user?: EditUser) {
@@ -1203,7 +1211,7 @@ export class CustomerLeadService {
       }).catch(() => []),
       this.prisma.zohoActivity.count({ where: { customerLeadId } }).catch(() => 0),
       this.prisma.customerRecord.findMany({
-        where: { customerLeadId, kind: { in: ['zoho_owner', 'attribution', 'zoho_interest', 'zoho_link'] } },
+        where: { customerLeadId, kind: { in: ['zoho_owner', 'attribution', 'zoho_interest', 'zoho_place', 'zoho_link'] } },
         select: { kind: true, data: true, createdAt: true },
         orderBy: { createdAt: 'asc' },
       }),
@@ -1217,6 +1225,7 @@ export class CustomerLeadService {
       zohoOwner: (data('zoho_owner')[0]?.name as string | undefined) ?? null,
       attribution,
       interest: data('zoho_interest')[0] ?? (links.find((l) => l.interest)?.interest as Record<string, unknown> | undefined) ?? null,
+      place: placeShown(records),
       links: links.map((l) => ({ zohoId: l.zohoId ?? null, by: l.by ?? null })),
     };
   }

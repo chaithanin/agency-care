@@ -4,9 +4,9 @@ import { AuditService } from '../../audit/audit.service';
 import { ZohoService } from './zoho.service';
 import { intakeTarget } from '../../online-sale/online-sale.rules';
 import {
-  CONTACT_FIELDS, CustomerIndex, DryRunReport, LEAD_FIELDS, OWNER_MAP, ZohoModule, ZohoRecord, attributionFrom,
+  CONTACT_FIELDS, CustomerIndex, DryRunReport, LEAD_FIELDS, OWNER_MAP, PLACE_FIELDS, ZohoModule, ZohoRecord, attributionFrom,
   blanksToFill, buildIndex, buildReport, classify, customerFromZoho, emailKeysOf, externalIdOf, interestFrom,
-  phoneKeysOf, scopeOf,
+  phoneKeysOf, placeChange, placeFrom, scopeOf,
 } from './zoho-import.rules';
 
 const IMPORT_SOURCE = 'zoho_import';
@@ -65,15 +65,39 @@ export class ZohoImportService {
   }
 
   /**
+   * A read with the place fields added, asked once more without them if Zoho refuses it (400): a
+   * city must never be the reason a lead does not arrive. `fields` is what Zoho accepted.
+   */
+  async readWithPlace<R extends { status: number }>(
+    module: ZohoModule, fields: readonly string[], read: (fields: readonly string[]) => Promise<R>, warnings?: string[],
+  ): Promise<{ r: R; fields: readonly string[] }> {
+    const all = [...fields, ...PLACE_FIELDS];
+    const r = await read(all);
+    if (r.status !== 400) return { r, fields: all };
+    const note = `${module}: Zoho refused ${PLACE_FIELDS.join(', ')}; read without them`;
+    if (warnings) warnings.push(note);
+    else this.logger.warn(note);
+    return { r: await read(fields), fields };
+  }
+
+  /**
    * `changedSince` (stage 4) adds `Modified_Time >= …`: only what Zoho changed since then. The count
    * check then compares against nothing — Zoho has no count for a filter — and is left null.
+   * `place` adds the place fields, if Zoho has them.
    */
-  async readAll(module: ZohoModule, fields: readonly string[], changedSince?: string): Promise<{ rows: Record<string, unknown>[]; zohoCount: number | null }> {
+  async readAll(
+    module: ZohoModule, fields: readonly string[], changedSince?: string, place?: { warnings?: string[] },
+  ): Promise<{ rows: Record<string, unknown>[]; zohoCount: number | null }> {
     const byId = new Map<string, Record<string, unknown>>();
     let last = '0';
+    let asked = fields;
     for (let page = 1; page <= MAX_PAGES; page++) {
       const where = changedSince ? `(id > ${last} and Modified_Time >= '${changedSince}')` : `id > ${last}`;
-      const r = await this.zoho.coql(`select ${fields.join(', ')} from ${module} where ${where} order by id asc limit ${PAGE}`);
+      const read = (f: readonly string[]) => this.zoho.coql(`select ${f.join(', ')} from ${module} where ${where} order by id asc limit ${PAGE}`);
+      // the first page settles which fields the rest are asked for
+      const got = place && page === 1 ? await this.readWithPlace(module, fields, read, place.warnings) : { r: await read(asked), fields: asked };
+      asked = got.fields;
+      const r = got.r;
       if (r.status === 204) break;
       if (r.status !== 200) throw new BadRequestException(`Zoho ${module} page ${page} answered ${r.status}`);
       const data = Array.isArray(r.body?.data) ? (r.body!.data as Record<string, unknown>[]) : [];
@@ -177,8 +201,8 @@ export class ZohoImportService {
       // the sync writes the same customers: never both at once, on any instance (review, 2026-11-27)
       claim = await this.claimRun();
       const [leads, contacts, usersRes, customers] = await Promise.all([
-        this.readAll('Leads', LEAD_FIELDS),
-        this.readAll('Contacts', CONTACT_FIELDS),
+        this.readAll('Leads', LEAD_FIELDS, undefined, {}),
+        this.readAll('Contacts', CONTACT_FIELDS, undefined, {}),
         this.zoho.get('/crm/v4/users?type=AllUsers&per_page=200'),
         this.prisma.customerLead.findMany({ select: { id: true, email: true, phone: true, mobile: true, externalRecordId: true } }),
       ]);
@@ -368,7 +392,7 @@ export class ZohoImportService {
     await this.prisma.customerRecord.create({
       data: {
         customerLeadId: customerId, kind: 'zoho_link', createdById: userId,
-        data: { zohoId: externalIdOf(r), by, filled: fill, importBatchId: batchId, attribution: attributionFrom(d), interest: interestFrom(d) } as never,
+        data: { zohoId: externalIdOf(r), by, filled: fill, importBatchId: batchId, attribution: attributionFrom(d), interest: interestFrom(d), place: placeFrom(d) } as never,
       },
     });
     idx?.byExternal.set(externalIdOf(r), customerId);
@@ -403,6 +427,8 @@ export class ZohoImportService {
     const interest = interestFrom(d);
     if (interest) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_interest', data: interest as never, createdById: ctx.userId } });
     if (r.ownerName) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_owner', data: { name: r.ownerName } as never, createdById: ctx.userId } });
+    const place = placeFrom(d);
+    if (place) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_place', data: { zohoId: externalIdOf(r), ...place } as never, createdById: ctx.userId } });
     if (idx) {
       // later Zoho records with the same email or phone join this customer (oldest first)
       idx.byExternal.set(externalIdOf(r), created.id);
@@ -410,6 +436,23 @@ export class ZohoImportService {
       for (const p of phoneKeysOf(r.phones)) if (!idx.byPhone.has(p)) idx.byPhone.set(p, new Set([created.id]));
     }
     return created.id;
+  }
+
+  /**
+   * Keep the city, country and first web page of a Zoho record already here up to date. Writes only
+   * the customer's Zoho records, never the customer: a seller's own fields and "last edited" stay.
+   */
+  async savePlace(customerId: string, zohoId: string, d: Record<string, unknown>, userId: string): Promise<boolean> {
+    const place = placeFrom(d);
+    if (!place) return false;
+    const rows = await this.prisma.customerRecord.findMany({
+      where: { customerLeadId: customerId, kind: { in: ['zoho_link', 'zoho_place'] } }, select: { id: true, kind: true, data: true },
+    });
+    const change = placeChange(rows, zohoId, place);
+    if (!change) return false;
+    if ('create' in change) await this.prisma.customerRecord.create({ data: { customerLeadId: customerId, kind: 'zoho_place', data: change.create as never, createdById: userId } });
+    else await this.prisma.customerRecord.update({ where: { id: change.id }, data: { data: change.data as never } });
+    return true;
   }
 
   /** OWNER_MAP's employee codes → employee ids, as they are now. */
@@ -540,7 +583,7 @@ export class ZohoImportService {
     if (!m) throw new BadRequestException('Not a Zoho record id');
     const module = m[1] as ZohoModule;
     const fields = module === 'Leads' ? LEAD_FIELDS : CONTACT_FIELDS;
-    const r = await this.zoho.get(`/crm/v4/${module}/${m[2]}?fields=${fields.join(',')}`);
+    const { r } = await this.readWithPlace(module, fields, (f) => this.zoho.get(`/crm/v4/${module}/${m[2]}?fields=${f.join(',')}`));
     const d = ((r.body?.data as Record<string, unknown>[] | undefined) ?? [])[0];
     if (r.status !== 200 || !d) return null;
     return { module, d, rec: this.toRecord(module, d, names) };
@@ -640,7 +683,7 @@ export class ZohoImportService {
         await this.prisma.customerRecord.create({
           data: {
             customerLeadId: customerId, kind: 'zoho_link', createdById: userId,
-            data: { zohoId, by: 'review', filled: fill, importBatchId: batchId, attribution: attributionFrom(z.d), interest: interestFrom(z.d) } as never,
+            data: { zohoId, by: 'review', filled: fill, importBatchId: batchId, attribution: attributionFrom(z.d), interest: interestFrom(z.d), place: placeFrom(z.d) } as never,
           },
         });
       } else {
@@ -658,6 +701,8 @@ export class ZohoImportService {
         const interest = interestFrom(z.d);
         if (interest) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_interest', data: interest as never, createdById: userId } });
         if (z.rec.ownerName) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_owner', data: { name: z.rec.ownerName } as never, createdById: userId } });
+        const place = placeFrom(z.d);
+        if (place) await this.prisma.customerRecord.create({ data: { customerLeadId: created.id, kind: 'zoho_place', data: { zohoId, ...place } as never, createdById: userId } });
       }
     }
 
