@@ -40,7 +40,7 @@ export default function DealHistory({ activity, unreported = 0 }: { activity: De
       ) : (
         <Typography variant="body1" color="text.secondary">{unreported > 0 ? `No report written yet. ${visits} recorded with nothing written.` : 'No report written yet.'}</Typography>
       )}
-      {last && unreported > 0 && <Typography variant="body1" sx={{ mt: 1, color: '#9A3412', fontWeight: 700 }}>{visits} with nothing written up</Typography>}
+      {last && unreported > 0 && <Typography variant="body1" sx={{ mt: 1, color: (th) => (th.palette.mode === 'dark' ? '#FDBA74' : '#9A3412'), fontWeight: 700 }}>{visits} with nothing written up</Typography>}
 
       <Stack direction="row" spacing={1.5} useFlexGap flexWrap="wrap" alignItems="center" sx={{ mt: 3, mb: 1.5 }}>
         <Typography component="h3" sx={{ fontSize: 20, fontWeight: 800 }}>History ({activity.entries.length}{activity.cut ? '+' : ''})</Typography>
@@ -77,7 +77,7 @@ function Entry({ e, query, above }: { e: ActivityEntry; query: string; above: bo
     <Stack direction="row" spacing={1.5} sx={{ pl: 1.5, py: 0.5, borderLeft: `4px solid ${EDGE[e.type]}` }}>
       {e.byName
         ? <StaffName name={e.byName} userId={e.byId} photoUrl={e.byPhoto} size={quiet ? 28 : 40} dense />
-        : <Avatar alt="" sx={{ width: 40, height: 40, fontSize: 16, bgcolor: 'grey.300', color: 'text.secondary' }}>{initialsOf('?')}</Avatar>}
+        : <Avatar alt="" sx={{ width: 40, height: 40, fontSize: 16, bgcolor: 'grey.300', color: 'grey.800' }}>{initialsOf('?')}</Avatar>}
       <Box sx={{ minWidth: 0, flex: 1 }}>
         <Typography sx={{ fontSize: quiet ? 15 : 17, fontWeight: quiet ? 400 : 700, lineHeight: 1.35, overflowWrap: 'anywhere' }} color={quiet ? 'text.secondary' : 'text.primary'}>{e.title}</Typography>
         {e.lines.map((l, i) => <Typography key={i} variant="body1" sx={{ overflowWrap: 'anywhere' }}>{l}</Typography>)}

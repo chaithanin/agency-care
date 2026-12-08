@@ -44,14 +44,14 @@ export default function DealKeyFacts({ deal, activity, customerActions }: {
           <Chip label={deal.stageLabel} color="primary" sx={{ fontWeight: 800, fontSize: 16, height: 36, maxWidth: '100%' }} />
           {deal.lostReason && <Typography variant="body1" sx={{ mt: 0.5 }}>Reason: {deal.lostReason}</Typography>}
         </Fact>
-        {/* Booking.saleId / closerId are User ids (schema: "User (เซล)", "User — closer"). */}
-        <Fact label="Seller">
-          {deal.saleName ? <StaffName name={deal.saleName} userId={deal.saleId} size={48} variant="body1" bold /> : <Value>Nobody yet</Value>}
-          {deal.closerName && <Box sx={{ mt: 1 }}><StaffName name={deal.closerName} userId={deal.closerId} size={32} variant="body1" sub="Closer" /></Box>}
-        </Fact>
         <Fact label="Next follow-up">
           <Value red={followUpDays !== null}>{deal.nextFollowUpAt ? formatDateTime(deal.nextFollowUpAt) : 'Not set'}</Value>
-          {followUpDays !== null && <Typography sx={{ fontSize: 16, fontWeight: 800, color: RED }}>{lateText(followUpDays)}</Typography>}
+          {followUpDays !== null && <Typography sx={{ fontSize: 16, fontWeight: 800, color: 'error.main' }}>{lateText(followUpDays)}</Typography>}
+        </Fact>
+        {/* Booking.saleId / closerId are User ids (schema: "User (เซล)", "User — closer"). */}
+        <Fact label="Seller" row>
+          {deal.saleName ? <StaffName name={deal.saleName} userId={deal.saleId} size={48} variant="body1" bold /> : <Value>Nobody yet</Value>}
+          {deal.closerName && <Box sx={{ mt: 1 }}><StaffName name={deal.closerName} userId={deal.closerId} size={32} variant="body1" sub="Closer" /></Box>}
         </Fact>
         <Fact label="Project and unit">
           <Value>{places.join(', ') || 'Not set'}</Value>
@@ -65,14 +65,15 @@ export default function DealKeyFacts({ deal, activity, customerActions }: {
   );
 }
 
-function Fact({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
+/** `row`: a face and a whole name need the width of a phone. */
+function Fact({ label, wide, row, children }: { label: string; wide?: boolean; row?: boolean; children: ReactNode }) {
   return (
-    <Grid item xs={wide ? 12 : 6} sm={wide ? 8 : 4} sx={{ minWidth: 0 }}>
+    <Grid item xs={wide || row ? 12 : 6} sm={wide ? 8 : 4} sx={{ minWidth: 0 }}>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 0.25 }}>{label}</Typography>
       {children}
     </Grid>
   );
 }
 const Value = ({ children, red }: { children: ReactNode; red?: boolean }) => (
-  <Typography sx={{ fontSize: 18, fontWeight: 700, lineHeight: 1.3, overflowWrap: 'anywhere', color: red ? RED : 'text.primary' }}>{children}</Typography>
+  <Typography sx={{ fontSize: 18, fontWeight: 700, lineHeight: 1.3, overflowWrap: 'anywhere', color: red ? 'error.main' : 'text.primary' }}>{children}</Typography>
 );

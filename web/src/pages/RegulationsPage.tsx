@@ -353,7 +353,7 @@ function StatsDialog({ view, onView, onClose, onOpenDocument, onTotals }: {
           <TableBody>
             {d.documents.map((doc) => (
               <TableRow key={doc.id} hover>
-                <TableCell>
+                <TableCell sx={{ minWidth: { sm: 200 } }}>
                   <Typography variant="body2" fontWeight={600}>{doc.title}</Typography>
                   {doc.docNumber && <Typography variant="caption" color="text.secondary">{doc.docNumber}</Typography>}
                 </TableCell>
@@ -484,7 +484,7 @@ function StatsDialog({ view, onView, onClose, onOpenDocument, onTotals }: {
   };
 
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth scroll="paper">
+    <Dialog open onClose={onClose} maxWidth="lg" fullWidth scroll="paper">
       <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
         <Box>
           <Typography fontWeight={700}>{heading[view]}</Typography>

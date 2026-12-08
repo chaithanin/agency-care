@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import MgmtNav from './MgmtNav';
 import AssignTaskWizard from './AssignTaskWizard';
-import { BIG, LATE, WORKLOAD, tasksOf } from './mgmt';
+import { BIG, LATE_TEXT, WORKLOAD, tasksOf } from './mgmt';
 import { useMgmtSearch } from './MgmtSearchBar';
 import { textMatches } from '../../utils/textMatch';
 import EmptyState from '../../components/EmptyState';
@@ -89,7 +89,7 @@ export default function TeamPage() {
                               borderRadius: 1.5, textAlign: 'left', '&:hover': { bgcolor: 'action.hover' } }}>
                         <Typography sx={{ fontSize: BIG.body }}>{k}</Typography>
                         <Typography sx={{ fontSize: BIG.body, fontWeight: 800,
-                          ...(v ? { color: f === 'overdue' ? LATE : 'primary.main', textDecoration: 'underline', textUnderlineOffset: 4 } : {}) }}>{v}</Typography>
+                          ...(v ? { color: f === 'overdue' ? LATE_TEXT : 'primary.main', textDecoration: 'underline', textUnderlineOffset: 4 } : {}) }}>{v}</Typography>
                       </ButtonBase>
                     ))}
                   </Stack>
@@ -100,7 +100,7 @@ export default function TeamPage() {
                       <ButtonBase disabled={!n} onClick={() => nav(`${tasksOf(m, 'all')}&${new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) })}`)}
                         sx={{ display: 'block', width: '100%', textAlign: 'left', p: 1.25, mb: 2, borderRadius: 1.5, bgcolor: 'action.hover' }}>
                         <Typography sx={{ fontSize: BIG.body, fontWeight: 700 }}>
-                          Due in these days: {n?.total ?? 0}{n?.late ? <Box component="span" sx={{ color: LATE }}>, {n.late} delayed</Box> : ''}
+                          Due in these days: {n?.total ?? 0}{n?.late ? <Box component="span" sx={{ color: LATE_TEXT }}>, {n.late} delayed</Box> : ''}
                         </Typography>
                       </ButtonBase>
                     );

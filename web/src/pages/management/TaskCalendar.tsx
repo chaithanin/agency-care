@@ -119,7 +119,7 @@ function Entry({ t, who, full = false }: { t: TaskRow; who?: { id: string; name:
     <ButtonBase onClick={() => nav(`/management/tasks/${t.id}`)} title={`${t.title} (${names || 'nobody'})`}
       aria-label={`${t.title}. ${names || 'Nobody'}. ${statusOf(t.status).label}${late ? `, ${delayText(t.overdueDays)}` : ''}`}
       sx={{
-        display: 'flex', alignItems: 'flex-start', gap: 0.75, width: '100%', textAlign: 'left', p: full ? 1 : 0.5, borderRadius: 1.5,
+        display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: 0.75, width: '100%', textAlign: 'left', p: full ? 1 : 0.5, borderRadius: '10px',
         bgcolor: personColor(who?.id), color: '#fff', '&:hover': { filter: 'brightness(1.08)' },
         '&:focus-visible': { outline: '3px solid', outlineColor: 'primary.main', outlineOffset: 2 },
       }}>
@@ -131,13 +131,17 @@ function Entry({ t, who, full = false }: { t: TaskRow; who?: { id: string; name:
         }}>{t.title}</Typography>
         <Typography sx={{ fontSize: full ? 15 : 13, lineHeight: 1.25, overflowWrap: 'anywhere' }}>{full ? names || 'Nobody' : short}</Typography>
         {full && about && <Typography sx={{ fontSize: 14, lineHeight: 1.3 }}>{about}</Typography>}
-        {late && (
-          <Box component="span" sx={{ display: 'inline-block', mt: 0.25, px: 0.75, borderRadius: 1, bgcolor: '#fff', color: LATE, fontSize: full ? 14 : 12.5, fontWeight: 800 }}>{delayText(t.overdueDays)}</Box>
-        )}
+        {late && full && <Delay days={t.overdueDays} size={14} />}
         {full && !late && !done && <Typography sx={{ fontSize: 14 }}>{statusOf(t.status).label}</Typography>}
         {done && full && <Typography sx={{ fontSize: 14, fontWeight: 700 }}>Completed</Typography>}
       </Box>
       {done && <CheckCircleRoundedIcon aria-hidden sx={{ fontSize: full ? 24 : 18, flexShrink: 0 }} />}
+      {/* a square is narrow: under the face too, so that it stays on one line */}
+      {late && !full && <Box sx={{ flexBasis: '100%', minWidth: 0 }}><Delay days={t.overdueDays} size={12.5} /></Box>}
     </ButtonBase>
   );
 }
+
+const Delay = ({ days, size }: { days: number; size: number }) => (
+  <Box component="span" sx={{ display: 'inline-block', mt: 0.25, px: 0.5, borderRadius: '5px', bgcolor: '#fff', color: LATE, fontSize: size, fontWeight: 800 }}>{delayText(days)}</Box>
+);

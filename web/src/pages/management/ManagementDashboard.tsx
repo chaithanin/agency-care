@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import MgmtNav from './MgmtNav';
 import AssignTaskWizard from './AssignTaskWizard';
-import { BIG, LATE, WORKLOAD, tasksOf, type TaskRow } from './mgmt';
+import { BIG, LATE_TEXT, WORKLOAD, tasksOf, type TaskRow } from './mgmt';
 import { formatDate } from '../../utils/format';
 import { businessToday, shiftYmd } from '../../utils/today';
 import LoadError from '../../components/LoadError';
@@ -112,7 +112,7 @@ export default function ManagementDashboard() {
                           <Typography sx={{ fontSize: BIG.body, fontWeight: 800 }}>{m.name}</Typography>
                           <Typography sx={{ fontSize: 16 }}>
                             {m.active} task{m.active === 1 ? '' : 's'} in hand
-                            {m.overdue > 0 ? <Box component="span" sx={{ color: LATE, fontWeight: 800 }}> · {m.overdue} delayed</Box> : ' · nothing delayed'}
+                            {m.overdue > 0 ? <Box component="span" sx={{ color: LATE_TEXT, fontWeight: 800 }}> · {m.overdue} delayed</Box> : ' · nothing delayed'}
                           </Typography>
                           <Typography sx={{ fontSize: 16, fontWeight: 800, color: w.color }}>{w.label}</Typography>
                         </Box>

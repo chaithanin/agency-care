@@ -3,7 +3,7 @@ import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { PrivateTaskChip } from '../../components/task/TaskVisibility';
 import WrittenReport from '../../components/WrittenReport';
 import { formatDate } from '../../utils/format';
-import { LATE, dueLine, isLate, statusOf, type TaskRow } from './mgmt';
+import { LATE_TEXT, dueLine, isLate, statusOf, type TaskRow } from './mgmt';
 import { personColor } from './personColor';
 import { DelayMark, Face, aboutTask, peopleOf } from './TaskCard';
 
@@ -26,7 +26,7 @@ export default function TaskPipeline({ columns, query, onMore }: { columns: Pipe
               <Box key={c.key} component="section" aria-label={c.label} sx={{ width: { xs: 285, md: 300 }, flexShrink: 0, p: 1, borderRadius: 2, bgcolor: 'action.hover' }}>
                 <Box sx={{ p: 1.25, mb: 1, borderRadius: 1.5, bgcolor: 'background.paper', borderTop: `6px solid ${st.bg}` }}>
                   <Typography component="h2" sx={{ fontSize: 18, fontWeight: 800 }}>{c.label} ({c.total})</Typography>
-                  <Typography sx={{ fontSize: 15, fontWeight: c.late ? 800 : 400, color: c.late ? LATE : 'text.secondary' }}>{c.late ? `${c.late} delayed` : 'None delayed'}</Typography>
+                  <Typography sx={{ fontSize: 15, fontWeight: c.late ? 800 : 400, color: c.late ? LATE_TEXT : 'text.secondary' }}>{c.late ? `${c.late} delayed` : 'None delayed'}</Typography>
                 </Box>
                 <Stack spacing={1}>
                   {c.rows.map((t) => <PipelineTask key={t.id} t={t} query={query} />)}
@@ -68,7 +68,7 @@ function PipelineTask({ t, query }: { t: TaskRow; query: string }) {
       </Stack>
       <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
         <DelayMark task={t} size={14} />
-        <Typography sx={{ fontSize: 15, fontWeight: 700, color: isLate(t) ? LATE : 'text.primary' }}>
+        <Typography sx={{ fontSize: 15, fontWeight: 700, color: isLate(t) ? LATE_TEXT : 'text.primary' }}>
           {t.status === 'done' && t.doneAt ? `Finished ${formatDate(t.doneAt)}` : dueLine(t)}
         </Typography>
         <PrivateTaskChip visibility={t.visibility} />

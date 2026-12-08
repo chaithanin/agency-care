@@ -45,8 +45,10 @@ export interface TaskRow {
   lastWritten?: { kind: 'comment' | 'report'; text: string; at: string | null; byName: string | null; byPhoto: string | null } | null;
 }
 
-/** The red of a delay: white on it reads, and so does it on white. */
+/** The red of a delay as a fill with white on it, or on a white tile. */
 export const LATE = '#B91C1C';
+/** The same as text on the page: the theme's own red, lighter in dark mode. */
+export const LATE_TEXT = 'error.main';
 const closed = (status: string) => status === 'done' || status === 'cancelled';
 export const isLate = (t: { status: string; overdueDays?: number }) => (t.overdueDays ?? 0) > 0 && !closed(t.status);
 export const delayText = (days: number) => `Delayed ${days} day${days === 1 ? '' : 's'}`;

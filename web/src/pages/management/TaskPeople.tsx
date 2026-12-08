@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Box, Button, ButtonBase, Paper, Stack, Typography } from '@mui/material';
-import { LATE } from './mgmt';
+import { LATE_TEXT } from './mgmt';
 import { personColor } from './personColor';
 import { Face } from './TaskCard';
 
@@ -27,7 +27,9 @@ export default function TaskPeople({ people, picked, onPick }: {
         <Typography variant="body2" color="text.secondary">{picked.length ? `Showing ${picked.length} of ${people.length}` : 'Press a face to see only their tasks'}</Typography>
         {picked.length > 0 && <Button size="small" onClick={() => onPick([])} sx={{ textTransform: 'none', fontWeight: 700 }}>Show everybody</Button>}
       </Stack>
-      <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" role="group" aria-label="Show the tasks of">
+      {/* one row to swipe on a phone */}
+      <Stack direction="row" spacing={1} useFlexGap role="group" aria-label="Show the tasks of"
+        sx={{ flexWrap: { xs: 'nowrap', sm: 'wrap' }, overflowX: { xs: 'auto', sm: 'visible' }, p: { xs: 0.5, sm: 0 }, '& > *': { flexShrink: 0 } }}>
         {shown.map((p) => {
           const on = picked.includes(p.id);
           const color = personColor(p.id);
@@ -44,7 +46,7 @@ export default function TaskPeople({ people, picked, onPick }: {
                 <Typography sx={{ fontSize: 15, fontWeight: 700, lineHeight: 1.2 }}>{p.name}</Typography>
                 <Typography sx={{ fontSize: 14, lineHeight: 1.2 }}>
                   {p.total} task{p.total === 1 ? '' : 's'}
-                  {p.late > 0 && <Box component="span" sx={{ fontWeight: 800, color: on ? 'inherit' : LATE }}> · {p.late} delayed</Box>}
+                  {p.late > 0 && <Box component="span" sx={{ fontWeight: 800, color: on ? 'inherit' : LATE_TEXT }}> · {p.late} delayed</Box>}
                 </Typography>
               </Box>
             </ButtonBase>

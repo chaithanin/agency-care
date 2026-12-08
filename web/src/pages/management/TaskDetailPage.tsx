@@ -216,8 +216,8 @@ export default function TaskDetailPage() {
           ].map(([k, v]) => (
             <Grid item xs={12} sm={6} key={k}>
               <Stack direction="row" spacing={1.5}>
-                <Typography sx={{ fontSize: BIG.body, color: 'text.secondary', width: 130 }}>{k}</Typography>
-                <Typography sx={{ fontSize: BIG.body, fontWeight: 700 }}>{v}</Typography>
+                <Typography sx={{ fontSize: BIG.body, color: 'text.secondary', width: { xs: 112, sm: 130 }, flexShrink: 0 }}>{k}</Typography>
+                <Typography sx={{ fontSize: BIG.body, fontWeight: 700, minWidth: 0, overflowWrap: 'anywhere' }}>{v}</Typography>
               </Stack>
             </Grid>
           ))}

@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Alert, Box, Button, Chip, Grid, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ViewListRoundedIcon from '@mui/icons-material/ViewListRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
@@ -92,14 +92,15 @@ export default function ManagementTasks() {
         ))}
       </ToggleButtonGroup>
 
-      <Grid container spacing={1.5} mb={2}>
-        {FILTERS.map((f) => (
-          <Grid item xs={6} sm="auto" key={f.k}>
-            <Button fullWidth variant={filter === f.k ? 'contained' : 'outlined'} aria-pressed={filter === f.k} onClick={() => set({ filter: f.k })}
-              sx={{ ...bigBtn, px: { xs: 1, sm: 3 }, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>{f.l}</Button>
-          </Grid>
-        ))}
-      </Grid>
+      {/* one row to swipe on a phone, as the menu above: the tasks come first there */}
+      <Box sx={{ mb: 2, pb: 0.5, overflowX: 'auto' }}>
+        <Stack direction="row" useFlexGap spacing={1.5} sx={{ minWidth: { xs: 'max-content', sm: 0 }, flexWrap: { xs: 'nowrap', sm: 'wrap' } }}>
+          {FILTERS.map((f) => (
+            <Button key={f.k} variant={filter === f.k ? 'contained' : 'outlined'} aria-pressed={filter === f.k} onClick={() => set({ filter: f.k })}
+              sx={{ ...bigBtn, px: 3, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>{f.l}</Button>
+          ))}
+        </Stack>
+      </Box>
 
       {filter === 'sellers' ? <StaffTasks key={assigned} /> : (<>
         {employee && (

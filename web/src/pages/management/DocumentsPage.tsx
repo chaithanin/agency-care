@@ -104,7 +104,7 @@ export default function DocumentsPage() {
       </Stack>
       <MgmtNav />
 
-      <Stack direction="row" spacing={1} sx={{ mb: 3, flexWrap: 'wrap', rowGap: 1 }} role="group" aria-label="Category">
+      <Stack direction="row" spacing={1} useFlexGap sx={{ mb: 3, flexWrap: 'wrap' }} role="group" aria-label="Category">
         {[{ key: '', label: 'All', color: '#374151' }, ...DOCUMENT_CATEGORIES].map((c) => (
           <Chip
             key={c.key || 'all'} label={c.label} clickable
@@ -182,7 +182,7 @@ export default function DocumentsPage() {
                         ))}
                       </Stack>
 
-                      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap' }}>
+                      <Stack direction="row" spacing={1} useFlexGap alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap' }}>
                         <Typography sx={{ fontSize: 15 }} color="text.secondary">Uploaded by</Typography>
                         {d.uploadedByName
                           ? <StaffName name={d.uploadedByName} userId={d.uploadedById} inline size={32} />

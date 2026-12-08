@@ -124,7 +124,7 @@ export default function MeetingFeed() {
 }
 
 const Face = ({ name, photoUrl, size = 36 }: { name: string; photoUrl: string | null; size?: number }) => (
-  <Avatar src={photoUrl || undefined} alt="" sx={{ width: size, height: size, fontSize: Math.round(size * 0.4), flexShrink: 0, bgcolor: 'grey.300', color: 'text.secondary' }}>{initialsOf(name)}</Avatar>
+  <Avatar src={photoUrl || undefined} alt="" sx={{ width: size, height: size, fontSize: Math.round(size * 0.4), flexShrink: 0, bgcolor: 'grey.300', color: 'grey.800' }}>{initialsOf(name)}</Avatar>
 );
 const Part = ({ title, children }: { title: string; children: ReactNode }) => (
   <Box sx={{ mt: 2 }}>
@@ -145,7 +145,7 @@ function MeetingPost({ m, query }: { m: Meeting; query: string }) {
       <Link component={RouterLink} to={to} underline="hover" color="text.primary" sx={{ display: 'block', mt: 0.5, fontSize: 22, fontWeight: 800, lineHeight: 1.3, overflowWrap: 'anywhere' }}>{m.title}</Link>
 
       {m.attendees.length > 0 && (
-        <Part title={`Who was there (${m.attendees.length})`}>
+        <Part title={`Attendees (${m.attendees.length})`}>
           <Stack direction="row" spacing={1.5} useFlexGap flexWrap="wrap">
             {m.attendees.map((p) => (
               <Stack key={p.id} direction="row" spacing={0.75} alignItems="center">

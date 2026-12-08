@@ -79,7 +79,7 @@ export default function MeetingsPage() {
       </Stack>
       <MgmtNav />
 
-      <Stack direction="row" spacing={1} sx={{ mb: 3, flexWrap: 'wrap', rowGap: 1 }} role="group" aria-label="Meeting type">
+      <Stack direction="row" spacing={1} useFlexGap sx={{ mb: 3, flexWrap: 'wrap' }} role="group" aria-label="Meeting type">
         {[{ key: '', label: 'All', color: '#374151' }, ...MEETING_TYPES].map((t) => (
           <Chip
             key={t.key || 'all'} label={t.label} clickable onClick={() => setType(t.key)}

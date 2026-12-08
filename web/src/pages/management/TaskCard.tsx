@@ -5,7 +5,7 @@ import { initialsOf } from '../../components/PersonChip';
 import { PrivateTaskChip } from '../../components/task/TaskVisibility';
 import WrittenReport from '../../components/WrittenReport';
 import { formatDate, formatDateTime } from '../../utils/format';
-import { LATE, PRIORITY, delayText, dueLine, isLate, statusOf, type TaskRow } from './mgmt';
+import { LATE, LATE_TEXT, PRIORITY, delayText, dueLine, isLate, statusOf, type TaskRow } from './mgmt';
 
 /**
  * A task, wherever Management lists one (owner, 2026-12-08: "must show seller photo profile picture,
@@ -16,7 +16,7 @@ import { LATE, PRIORITY, delayText, dueLine, isLate, statusOf, type TaskRow } fr
 export function Face({ name, photoUrl, size = 40, ring }: { name?: string | null; photoUrl?: string | null; size?: number; ring?: string }) {
   return (
     <Avatar src={photoUrl || undefined} alt=""
-      sx={{ width: size, height: size, fontSize: Math.round(size * 0.4), flexShrink: 0, bgcolor: ring ?? 'grey.300', color: ring ? '#fff' : 'text.secondary', ...(ring ? { border: `2px solid ${ring}` } : {}) }}>
+      sx={{ width: size, height: size, fontSize: Math.round(size * 0.4), flexShrink: 0, bgcolor: ring ?? 'grey.300', color: ring ? '#fff' : 'grey.800', ...(ring ? { border: `2px solid ${ring}` } : {}) }}>
       {initialsOf(name ?? '?')}
     </Avatar>
   );
@@ -83,7 +83,7 @@ export default function TaskCard({ t, query = '', action = 'Open', showAssigner 
           <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center" sx={{ mt: 1 }}>
             <DelayMark task={t} />
             <ProgressMark status={t.status} />
-            {(t.priority === 'high' || t.priority === 'urgent') && <Typography component="span" sx={{ fontSize: 15, fontWeight: 800, color: t.priority === 'urgent' ? LATE : '#9A3412' }}>{PRIORITY[t.priority].label}</Typography>}
+            {(t.priority === 'high' || t.priority === 'urgent') && <Typography component="span" sx={{ fontSize: 15, fontWeight: 800, color: t.priority === 'urgent' ? LATE_TEXT : (th) => (th.palette.mode === 'dark' ? '#FDBA74' : '#9A3412') }}>{PRIORITY[t.priority].label}</Typography>}
             <PrivateTaskChip visibility={t.visibility} />
           </Stack>
           {t.description
@@ -117,7 +117,7 @@ export default function TaskCard({ t, query = '', action = 'Open', showAssigner 
           )}
         </Grid>
         <Grid item xs={12} sm={6} md={2}>
-          <Typography sx={{ fontSize: 17, fontWeight: 700, color: late ? LATE : 'text.primary' }}>
+          <Typography sx={{ fontSize: 17, fontWeight: 700, color: late ? LATE_TEXT : 'text.primary' }}>
             {t.status === 'done' && t.doneAt ? `Finished ${formatDate(t.doneAt)}` : dueLine(t)}
           </Typography>
           {t.createdAt && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Created {formatDate(t.createdAt)}</Typography>}
