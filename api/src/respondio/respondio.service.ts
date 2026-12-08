@@ -20,13 +20,13 @@ export class RespondIoService {
   // ── Status ───────────────────────────────────────────────────────────────
   async status() {
     const last = await this.prisma.respondIoSyncRun.findFirst({ orderBy: { startedAt: 'desc' } }).catch(() => null);
-    const count = (what: string, n: Promise<number>) => n.catch(zeroOnError(this.logger, `respond.io status: ${what}`));
+    const count = (what: string, n: Promise<number>) => n.catch(zeroOnError(this.logger, what));
     return {
       configured: this.client.configured(),
-      contacts: await count('contacts', this.prisma.respondIoContact.count()),
-      matched: await count('matched contacts', this.prisma.respondIoContactLink.count({ where: { customerLeadId: { not: null } } })),
-      messages: await count('messages', this.prisma.respondIoMessage.count()),
-      unread: await count('contacts still to read', this.prisma.respondIoContact.count({ where: { messagesThrough: null } })),
+      contacts: await count('respond.io status: contacts', this.prisma.respondIoContact.count()),
+      matched: await count('respond.io status: matched contacts', this.prisma.respondIoContactLink.count({ where: { customerLeadId: { not: null } } })),
+      messages: await count('respond.io status: messages', this.prisma.respondIoMessage.count()),
+      unread: await count('respond.io status: contacts still to read', this.prisma.respondIoContact.count({ where: { messagesThrough: null } })),
       // which switches are on, never what is in them
       everyMinutes: SYNC_EVERY_MINUTES, syncDisabled: syncDisabled(), createsLeads: createsLeads(), webhook: signingKeys().length > 0, customerStages: Object.keys(LIFECYCLE_MAP),
       lastSync: last

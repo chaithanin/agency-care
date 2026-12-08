@@ -1,6 +1,7 @@
 import { contactKindOf, isLead, leadSql, reachable, takenBySeller } from '../../src/online-sale/lead-or-message.rules';
 import { Params, defaultSort, likePattern, phoneDigits, queueFilters, queueSql, readCounts, sharedConditions, wordSql } from '../../src/online-sale/online-queue.rules';
 import { OnlineQueueService } from '../../src/online-sale/online-queue.service';
+import { olderRecordsAdded } from '../../src/online-sale/contact-kind';
 import { excerpt, howLabel, shapeLastContacts } from '../../src/online-sale/last-contact';
 import { waitingWords } from '../../src/online-sale/online-sale.rules';
 
@@ -105,7 +106,7 @@ describe('the statement', () => {
 describe('a page of the list', () => {
   const lead = (id: string, o = {}) => ({
     id, name: id, phone: null, mobile: null, email: null, source: null, onlineChannel: 'line', dataSource: 'respondio', nationality: null, status: 'active', reportStatus: null, ownerIds: [], ownerName: null,
-    createdAt: new Date('2026-12-08T01:00:00Z'), originalCreatedAt: null, responseDueAt: null, firstContactedAt: null, lastContactedAt: null, nextFollowUpAt: null, interestedIn: null, interestedProjects: [], qualProject: null, ...o,
+    createdAt: new Date('2026-12-08T01:00:00Z'), originalCreatedAt: null, importedAt: null, responseDueAt: null, firstContactedAt: null, lastContactedAt: null, nextFollowUpAt: null, interestedIn: null, interestedProjects: [], qualProject: null, ...o,
   });
   const counts = { lead_all: 2, message_all: 7 };
   const service = (o: { rows: any[]; there?: any[]; fail?: string }) => {
@@ -137,9 +138,16 @@ describe('a page of the list', () => {
     expect([r.total, r.byKind.message.all]).toEqual([2, 7]);
   });
   it('says when a record was copied in long after the customer wrote', async () => {
-    const { list } = service({ rows: [lead('old', { originalCreatedAt: new Date('2026-09-01T00:00:00Z') }), lead('new')] });
+    const wrote = new Date('2026-09-01T00:00:00Z');
+    const read = new Date('2026-12-08T04:00:00Z');
+    const { list } = service({ rows: [
+      lead('zoho', { dataSource: 'zoho_import', originalCreatedAt: wrote, importedAt: read }), lead('new'),
+      // made from respond.io: created on the day they wrote, added on the day it was read
+      lead('rio', { originalCreatedAt: wrote, createdAt: wrote, importedAt: read }), lead('rio today', { createdAt: read, originalCreatedAt: read, importedAt: read }),
+    ] });
     const r = await list.queue(manager, { view: 'all' });
-    expect(r.items.map((i) => i.addedAt)).toEqual([new Date('2026-12-08T01:00:00Z'), null]);
+    expect(r.items.map((i) => i.addedAt)).toEqual([new Date('2026-12-08T01:00:00Z'), null, read, null]);
+    expect(r.items[2]).not.toHaveProperty('importedAt');
   });
   it('a part that could not be read is named, not shown as nothing', async () => {
     const { list } = service({ rows: [lead('a')], fail: 'zoho_activities' });
@@ -156,6 +164,14 @@ describe('a page of the list', () => {
     try { expect((await list.queue(manager, { kind: 'message' })).respondIoOnly).toBeNull(); } finally { delete process.env.RESPONDIO_HIDDEN; }
     expect(count).toHaveBeenCalledTimes(1);
   });
+});
+
+it('older records added in a period: respond.io by the import time, every other source as before', async () => {
+  let sql = '';
+  await olderRecordsAdded({ $queryRawUnsafe: async (q: string) => { sql = q; return [{ leads: 1, messages: 0 }]; } } as never, { gte: new Date(), lt: new Date() }, []);
+  const added = `CASE WHEN l."data_source" = 'respondio' THEN COALESCE(l."imported_at", l."created_at") ELSE l."created_at" END`;
+  expect(sql.split(added)).toHaveLength(3); // from and to
+  expect(sql).toContain('l."original_created_at" < ');
 });
 
 describe('the last contact', () => {

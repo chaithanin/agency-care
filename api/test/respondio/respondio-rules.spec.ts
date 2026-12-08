@@ -180,6 +180,15 @@ describe('the customer it becomes', () => {
     const wrote = new Date(now.getTime() - 200 * DAY);
     expect(make(wrote)).toMatchObject({ originalCreatedAt: wrote, dataScope: 'operational' });
   });
+  it('is a new lead of the day they wrote, not of the day it was read: the reports count by createdAt', () => {
+    const wrote = new Date(now.getTime() - 200 * DAY);
+    expect(make(wrote)).toMatchObject({ createdAt: wrote, importedAt: now });
+    // no message: the day respond.io has for the contact; nothing known: today
+    expect(make(null, {}, { created_at: wrote.getTime() / 1000 })).toMatchObject({ createdAt: wrote, originalCreatedAt: wrote });
+    expect(make(null)).toMatchObject({ createdAt: now, originalCreatedAt: null, importedAt: now });
+    // a message "from the future" is now
+    expect(make(new Date(now.getTime() + HOUR))).toMatchObject({ createdAt: now, originalCreatedAt: now });
+  });
   it('nobody is rung about a conversation from before leads were made here, however recent', () => {
     expect(make(new Date(since.getTime() - 60_000)).responseDueAt).toBeNull();
     expect(make(now, { since: null }).responseDueAt).toBeNull();

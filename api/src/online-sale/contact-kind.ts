@@ -1,7 +1,7 @@
 import { businessDay } from '../common/day-range';
 import { respondIoHidden } from '../common/feature-flags';
 import { IMPORT_PILE_CODES, leadSql } from './lead-or-message.rules';
-import { ARRIVED_SQL, ONLINE_SQL, Params, queueFilters, queueSql, readCounts, type KindCounts, type QueueContext } from './online-queue.rules';
+import { ADDED_SQL, ARRIVED_SQL, ONLINE_SQL, Params, queueFilters, queueSql, readCounts, type KindCounts, type QueueContext } from './online-queue.rules';
 
 /**
  * The lead / message rule asked of the database, for the parts of Online Sale that are not the list:
@@ -49,14 +49,14 @@ export async function messageContactIds(
 
 /**
  * Records that were ADDED in a period but arrived before it (Zoho kept them; the sync brought them in
- * when somebody changed them there). They are in the tabs' totals and in no day of the dashboard, which
+ * when somebody changed them there; the first reads of respond.io bring years of them). They are in the tabs' totals and in no day of the dashboard, which
  * is how "All" grew by 270 overnight while the dashboard showed five arrivals a day.
  */
 export async function olderRecordsAdded(db: KindDb, range: { gte: Date; lt?: Date }, pileIds: string[]): Promise<{ leads: number; messages: number }> {
   const p = new Params();
   const from = p.time(range.gte);
-  const and = [ONLINE_SQL, `l."created_at" >= ${from}`, `l."original_created_at" < ${from}`];
-  if (range.lt) and.push(`l."created_at" < ${p.time(range.lt)}`);
+  const and = [ONLINE_SQL, `${ADDED_SQL} >= ${from}`, `l."original_created_at" < ${from}`];
+  if (range.lt) and.push(`${ADDED_SQL} < ${p.time(range.lt)}`);
   const [r] = await db.$queryRawUnsafe<{ leads: number; messages: number }[]>(
     `SELECT count(*) FILTER (WHERE q.is_lead)::int AS leads, count(*) FILTER (WHERE NOT q.is_lead)::int AS messages
        FROM (SELECT ${leadSql(p.add(pileIds))} AS is_lead FROM "customer_leads" l WHERE ${and.join(' AND ')}) q`, ...p.values,

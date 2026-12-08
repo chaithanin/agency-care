@@ -9,7 +9,7 @@ import { queueContext } from './contact-kind';
 import { readLastContacts, type LastContact } from './last-contact';
 import { respondIoHidden } from '../common/feature-flags';
 import { customerInRespondIoSql } from '../respondio/respondio-store';
-import { NO_SELLER_SQL, ONLINE_SQL, QueueQuery, SELLER_NAME_PREFIX, onlineOriginOf, queueFilters, queueSql, readCounts } from './online-queue.rules';
+import { NO_SELLER_SQL, ONLINE_SQL, QueueQuery, SELLER_NAME_PREFIX, addedAtOf, onlineOriginOf, queueFilters, queueSql, readCounts } from './online-queue.rules';
 
 /** Copied in more than a day after the customer wrote: the list says when it was added. */
 const ADDED_LATER_MS = 24 * 3600_000;
@@ -40,7 +40,7 @@ export class OnlineQueueService {
       where: { id: { in: ids } },
       select: {
         id: true, name: true, phone: true, mobile: true, email: true, source: true, onlineChannel: true, dataSource: true, nationality: true,
-        status: true, reportStatus: true, ownerIds: true, ownerName: true, createdAt: true, originalCreatedAt: true, responseDueAt: true, firstContactedAt: true,
+        status: true, reportStatus: true, ownerIds: true, ownerName: true, createdAt: true, originalCreatedAt: true, importedAt: true, responseDueAt: true, firstContactedAt: true,
         lastContactedAt: true, nextFollowUpAt: true, interestedIn: true, interestedProjects: true, qualProject: true,
       },
     }) : [];
@@ -76,7 +76,8 @@ export class OnlineQueueService {
       items: rows.map((r) => {
         const from = recordOf(r.id, 'attribution');
         const arrivedAt = r.originalCreatedAt ?? r.createdAt;
-        const { dataSource, ...row } = r;
+        const addedAt = addedAtOf(r);
+        const { dataSource, importedAt: _added, ...row } = r;
         const rio = inRespondIo.get(r.id);
         // named only beside another seller or none: the same person twice says nothing
         const assigned = rio?.employee_id && !r.ownerIds.includes(rio.employee_id) ? owner.get(rio.employee_id) : null;
@@ -88,7 +89,7 @@ export class OnlineQueueService {
           owners: (r.ownerIds ?? []).map((id) => ({ id, name: owner.get(id)?.name ?? null, left: owner.get(id)?.isActive === false })),
           respondIo: rio ? { stage: rio.stage, seller: assigned ? { id: assigned.id, name: assigned.name } : null } : null,
           arrivedAt,
-          addedAt: r.createdAt.getTime() - arrivedAt.getTime() > ADDED_LATER_MS ? r.createdAt : null,
+          addedAt: addedAt.getTime() - arrivedAt.getTime() > ADDED_LATER_MS ? addedAt : null,
           late: !r.firstContactedAt && !!r.responseDueAt && r.responseDueAt.getTime() < now.getTime(),
           last: contacts.get(r.id) ?? null,
         };

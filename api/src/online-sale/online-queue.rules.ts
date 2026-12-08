@@ -181,6 +181,13 @@ export const ONLINE_SQL = `l."lead_type" = 'online' AND l."data_scope" <> 'legac
 export const NO_SELLER_SQL = `(cardinality(l."owner_ids") = 0 AND COALESCE(l."owner_name", '') = '')`;
 /** When the customer reached out: the source's own time, else when the record was made. */
 export const ARRIVED_SQL = `COALESCE(l."original_created_at", l."created_at")`;
+/**
+ * When the record was added here. For a customer made from respond.io that is the import time: its
+ * `created_at` is the day they first wrote (customerFromContact). The two below are one rule.
+ */
+export const ADDED_SQL = `CASE WHEN l."data_source" = '${RESPONDIO_SOURCE}' THEN COALESCE(l."imported_at", l."created_at") ELSE l."created_at" END`;
+export const addedAtOf = (l: { dataSource: string | null; importedAt: Date | null; createdAt: Date }): Date =>
+  (l.dataSource === RESPONDIO_SOURCE ? l.importedAt ?? l.createdAt : l.createdAt);
 
 /**
  * Times are compared as plain UTC. Most columns are `timestamp` (UTC by convention); the ones added in

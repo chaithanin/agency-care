@@ -121,6 +121,10 @@ const YEAR_MS = 365 * 86_400_000;
  * The customer a respond.io lead becomes. It arrived when the customer first WROTE, not when it was
  * read. Its seller is the person respond.io has assigned, when that is one of our sellers.
  *
+ * `createdAt` is that moment too, unlike a Zoho or Meta record's: the dashboards, the weekly figures and
+ * the manager's report count new leads by it, and the first runs would show a thousand new leads on one
+ * day. When the record was really added is `importedAt` (addedAtOf in online-queue.rules.ts).
+ *
  * The 1-hour target (and with it every reminder) is only for a conversation that began after leads
  * were first made from respond.io (`since`): the first runs bring years of people, and nobody may be
  * rung about them. Later the usual rule holds too (intakeTarget: not older than a day). Somebody
@@ -130,7 +134,8 @@ const YEAR_MS = 365 * 86_400_000;
  * RESPONDIO_HIDDEN switch. Where it came from is `dataSource`.
  */
 export function customerFromContact(c: ContactRow, f: ConversationFacts, o: { now: Date; since: Date | null; sellerId: string | null }) {
-  const wrote = f.firstInAt ?? (c.remote_created_at ? new Date(c.remote_created_at) : null);
+  const known = f.firstInAt ?? (c.remote_created_at ? new Date(c.remote_created_at) : null);
+  const wrote = known && known.getTime() > o.now.getTime() ? o.now : known; // their clock may be ahead of ours
   const last = f.lastInAt ?? wrote;
   const history = !!last && o.now.getTime() - last.getTime() > YEAR_MS;
   // nobody who has not written is waiting for an answer
@@ -144,8 +149,8 @@ export function customerFromContact(c: ContactRow, f: ConversationFacts, o: { no
     interestedProjects: project ? [project] : [],
     status: 'active', primaryType: lifecycleToPrimaryType(c.lifecycle) ?? 'lead', ownerIds: o.sellerId ? [o.sellerId] : [], ownerName: null,
     dataSource: RESPONDIO_SOURCE, externalRecordId: externalIdOfContact(c.id), importedAt: o.now,
-    originalCreatedAt: wrote,
-    responseDueAt: rings ? intakeTarget(f.firstInAt, o.now) : null,
+    originalCreatedAt: wrote, createdAt: wrote ?? o.now,
+    responseDueAt: rings ? intakeTarget(wrote, o.now) : null,
     firstContactedAt: f.firstAnswerAt,
     dataScope: history ? 'legacy' : 'operational', reportEligible: !history,
   };

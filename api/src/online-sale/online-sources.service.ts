@@ -71,7 +71,10 @@ export class OnlineSourcesService {
     return { sources, ...reads.status };
   }
 
-  /** New online records of the last seven days by where they came from, and the newest of all time. One read of the table. */
+  /**
+   * New online records of the last seven days by where they came from, and the newest of all time. One read
+   * of the table. From respond.io: who first wrote in those days, not the older people a first read brings.
+   */
   private async brought(since: Date, showRespondIo: boolean): Promise<Map<string, Brought>> {
     const pile = await importPileIds(this.prisma);
     const rows = await this.prisma.$queryRawUnsafe<{ data_source: string | null; online_channel: string | null; leads: number; messages: number; last_at: Date }[]>(
