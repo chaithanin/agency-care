@@ -14,7 +14,7 @@ export default function FollowUpFields({ form, disabled }: { form: FollowUpFormS
   const done = saved?.state === 'done';
   const off = disabled || done;
   return (
-    <Box sx={{ p: 2, borderRadius: 2, border: 1, borderColor: form.missing.length ? 'error.main' : 'divider' }}>
+    <Box sx={{ p: { xs: 1.5, sm: 2 }, borderRadius: 2, border: 1, borderColor: form.missing.length ? 'error.main' : 'divider' }}>
       <Typography variant="subtitle1" component="h3" fontWeight={800}>Follow-up{required ? ' *' : ' (optional)'}</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
         {done
@@ -25,7 +25,7 @@ export default function FollowUpFields({ form, disabled }: { form: FollowUpFormS
         <TextField select fullWidth label="Next step" required={required} disabled={off} value={value.type} onChange={(e) => change({ type: e.target.value })}>
           {NEXT_ACTIONS.map((n) => <MenuItem key={n.key} value={n.key}>{n.label}</MenuItem>)}
         </TextField>
-        <Stack direction="row" spacing={1.5} sx={{ flexShrink: 0 }}>
+        <Stack direction="row" spacing={1.5} useFlexGap flexWrap={{ xs: 'wrap', sm: 'nowrap' }} sx={{ flexShrink: 0 }}>
           <TextField type="date" label="Date" required={required} disabled={off} value={value.date} onChange={(e) => change({ date: e.target.value })}
             InputLabelProps={{ shrink: true }} inputProps={{ min: tomorrow() }} sx={{ flex: 1, minWidth: 150 }} />
           <TextField type="time" label="Time" required={required} disabled={off} value={value.time} onChange={(e) => change({ time: e.target.value })}
