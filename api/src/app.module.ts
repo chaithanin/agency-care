@@ -120,6 +120,7 @@ import { LegacyModule } from './legacy/legacy.module';
 import { BookingIntegrationModule } from './integrations/booking/booking-integration.module';
 import { TagModule } from './tag/tag.module';
 import { ChatModule } from './chat/chat.module';
+import { RecordChatModule } from './record-chat/record-chat.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { MarketingReportModule } from './marketing-report/marketing-report.module';
 import { ZohoModule } from './integrations/zoho/zoho.module';
@@ -275,6 +276,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     BookingIntegrationModule,
     TagModule,
     ChatModule,
+    RecordChatModule,
   ],
   controllers: [AppController, CspReportController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

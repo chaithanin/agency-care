@@ -166,9 +166,6 @@ describe('VisitService.callTextNextAction() — normal completion', () => {
   }
   const plan = (o: Record<string, unknown> = {}) => ({ id: 'vp-1', employeeId: 'emp-1', agencyId: 'ag-1', planDate: new Date('2026-08-14T00:00:00.000Z'), status: 'pending', workflowTemplate: 'call_appointment', actionType: null, agency: { name: 'Ag' }, employee: {}, checkin: null, report: null, workPhotos: [], communicationType: 'call', checkinSkippedReason: null, ...o });
 
-  it('requires a due date', async () => {
-    await expect(makeVisitService(prismaFor(plan())).callTextNextAction(MGR, 'vp-1', 'call_again', '')).rejects.toBeInstanceOf(BadRequestException);
-  });
   it('requires the Call/Text to be recorded first (normal path)', async () => {
     await expect(makeVisitService(prismaFor(plan({ communicationType: null }))).callTextNextAction(MGR, 'vp-1', 'call_again', '2026-09-01')).rejects.toBeInstanceOf(BadRequestException);
   });
@@ -203,11 +200,16 @@ describe('VisitService.callTextNextAction() — normal completion', () => {
     expect(prisma.visitPlan.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'cancelled' }) }));
   });
 
-  it('finalizes status = done and creates exactly one follow-up task (no C ✕ mark)', async () => {
+  it('finalizes status = done and makes exactly one follow-up (no C ✕ mark)', async () => {
     const prisma = prismaFor(plan(withReport));
-    await makeVisitService(prisma).callTextNextAction(MGR, 'vp-1', 'call_again', '2026-09-01');
-    expect(prisma.visitPlan.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'done', nextActionType: 'call_again' }) }));
-    expect(prisma.followUpTask.create).toHaveBeenCalledTimes(1);
+    const dueAt = new Date('2026-09-01T03:00:00Z');
+    const followUps = { check: jest.fn(async (of: unknown) => ({ of, dueAt, set: false })), place: jest.fn(), syncPlan: jest.fn() };
+    const svc = new VisitService(prisma, { get: (_k: string, d: any) => d } as any, {} as any, { emitChange: jest.fn() } as any, followUps as any);
+    await svc.callTextNextAction(MGR, 'vp-1', 'call_again', '2026-09-01', '10:00');
+    expect(prisma.visitPlan.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'done', nextActionType: 'call_again', nextActionAt: dueAt }) }));
+    expect(followUps.check).toHaveBeenCalledWith(expect.objectContaining({ id: 'vp-1' }), { type: 'call_again', date: '2026-09-01', time: '10:00' }, true);
+    expect(followUps.place).toHaveBeenCalledTimes(1);
+    expect(prisma.followUpTask.create).not.toHaveBeenCalled(); // the follow-up service writes the one line
     expect(prisma.agencyActivityMark.upsert).not.toHaveBeenCalled(); // completion is a synthetic C ✓, no explicit mark
   });
 });

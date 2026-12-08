@@ -365,6 +365,7 @@ describe('count the writers — no other VisitPlan writer can create a call_appo
   const CARRIES_IT: Record<string, number> = {
     'agency-matrix/agency-matrix.service.ts': 1,   // syncVisitPlan — the Matrix template selector
     'visit/visit.service.ts': 4,                    // createPlan single + recurring, bulkCreate items, (+ below)
+    'seller-follow-up/seller-follow-up.service.ts': 1, // the next step of a report says call or text (followUpPlanShape)
   };
   const CANNOT_BE_CALL_TEXT = [
     'assignment-plan/assignment-plan.service.ts',  // monthly plans from assignments — no workflowTemplate

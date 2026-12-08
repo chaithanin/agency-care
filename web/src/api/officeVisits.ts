@@ -31,6 +31,8 @@ export interface OfficeVisit {
   agencyStaffName?: string | null;
   agencyStaffPosition?: string | null;
   nextVisitDate?: string | null;
+  /** "HH:MM", Bangkok: when the follow-up rings (2026-12-08). Empty on a visit finished before that. */
+  nextVisitTime?: string | null;
   status: string;
   discussionTopics?: string[];
   customerKind?: string | null;
@@ -166,6 +168,7 @@ export interface OfficeVisitInput {
   closerId?: string | null;
   agencyStaffId?: string | null;
   nextVisitDate?: string | null;
+  nextVisitTime?: string | null;
   // ── Old Customer report — null clears, undefined leaves as stored ──
   bookingId?: string | null;
   customerPurposes?: string[];

@@ -10,7 +10,19 @@ export interface PushPayload {
   link?: string;
   tag?: string;
   requireInteraction?: boolean;
+  /**
+   * How the phone rings (owner, 2026-12-08); both are sent as urgent, the patterns are in sw.js.
+   *   bell   somebody wrote in a chat: a short ring
+   *   call   a follow-up is due: the long one. The push service drops it after ten minutes - a call that
+   *          could not be delivered is not one to start ringing in the evening.
+   */
+  ring?: 'bell' | 'call';
 }
+
+/** The part of a push a sender may choose; the rest comes from the notification itself. */
+export type PushExtra = Pick<PushPayload, 'tag' | 'ring'>;
+
+const RING_OPTIONS = { bell: { urgency: 'high' }, call: { urgency: 'high', TTL: 600 } } as const;
 
 @Injectable()
 export class PushService implements OnModuleInit {
@@ -73,6 +85,7 @@ export class PushService implements OnModuleInit {
           await webpush.sendNotification(
             { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
             body,
+            ...(payload.ring ? [RING_OPTIONS[payload.ring]] : []),
           );
           sent++;
         } catch (e: any) {

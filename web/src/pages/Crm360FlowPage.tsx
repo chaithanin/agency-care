@@ -32,6 +32,7 @@ import { usePagination } from '../hooks/usePagination';
 import { textMatches } from '../utils/textMatch';
 import PeriodSnapshot from '../components/PeriodSnapshot';
 import RecordActions from '../components/RecordActions';
+import RecordChat from '../components/RecordChat';
 import BookingQuotationsPanel from '../components/BookingQuotationsPanel';
 import { CardSkeleton } from '../components/Skeletons';
 import { statusLabel } from '../utils/status';
@@ -189,6 +190,8 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
                 </Button>
               )}
             </Stack>
+            {/* the people of this visit and anybody tagged talk here and are rung (2026-12-08) */}
+            <Box sx={{ mt: 2 }}><RecordChat type="office_visit" id={v.id} /></Box>
           </Box>
           {/* Beside the summary: the chat about this visit (RecordChat) goes here, in a Box with flex: 2 and minWidth: 0. */}
         </Stack>

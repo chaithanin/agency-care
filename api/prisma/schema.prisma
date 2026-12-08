@@ -2852,6 +2852,7 @@ model OfficeVisit {
   nextAction     String?   @map("next_action") // แผนครั้งถัดไป — สิ่งที่ตั้งใจจะทำต่อ (ไม่ใช่ผลของวันนี้)
   problemHelp    String?   @map("problem_help") // ปัญหาที่พบ / เรื่องที่ต้องการให้ช่วย
   nextVisitDate  DateTime? @map("next_visit_date") @db.Date // Next Plan Date — วันที่จะทำแผนครั้งถัดไป
+  nextVisitTime  String?   @map("next_visit_time") // "HH:MM" Bangkok, with the date above (owner, 2026-12-08)
   nextPlanStatus String?   @map("next_plan_status") // planned|in_progress|done|cancelled
   closerId       String?   @map("closer_id") // User — closer ที่ร่วมงานนี้
   status         String    @default("checked_in") // checked_in|completed
@@ -3191,7 +3192,13 @@ model Booking {
 /// nobody else can see.
 model TaskComment {
   id        String   @id @default(cuid())
-  taskId    String   @map("task_id")
+  // The task it was written on. Null when it was written on an activity or an office visit (owner,
+  // 2026-12-08: a chat on every activity). The pair below is the conversation it is part of - the first
+  // activity or visit of the chain - so an activity and the tasks made from it read as one. Both null:
+  // a task that belongs to nothing else, or is private. See record-chat/record-chat.rules.ts.
+  taskId    String?  @map("task_id")
+  recordType String? @map("record_type") // visit_plan | office_visit
+  recordId   String? @map("record_id")
   authorId  String   @map("author_id") // User id
   body      String
   reminder  Boolean  @default(false) // written by the Remind button rather than typed
@@ -3200,6 +3207,7 @@ model TaskComment {
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([taskId, createdAt])
+  @@index([recordType, recordId, createdAt])
   @@map("task_comments")
 }
 
@@ -6619,4 +6627,41 @@ model MangoCommission {
   @@index([agentCode])
   @@index([replacedByImportId])
   @@map("mango_commissions")
+}
+
+/// The follow-up a seller set when saving a report (owner, 2026-12-08: "the task and plan will be
+/// there and will be ringing like telephone"). One row per report (`origin`), so a second save moves
+/// the same follow-up instead of making another. ONLY the report form writes it: work from before it
+/// has no row and can never ring. Plain ids, no foreign key, like the origins of a task.
+/// See seller-follow-up/seller-follow-up.rules.ts and follow-up-ring.rules.ts.
+model SellerFollowUp {
+  id             String    @id @default(cuid())
+  originType     String    @map("origin_type") // visit_plan | office_visit - the record reported on
+  originId       String    @map("origin_id")
+  /// the first record of the chain: a follow-up of a follow-up keeps it, so they share one chat
+  rootType       String    @map("root_type")
+  rootId         String    @map("root_id")
+  planId         String?   @map("plan_id") // the activity made for it (null: an office visit with no agency)
+  taskId         String?   @map("task_id")
+  followUpTaskId String?   @map("follow_up_task_id")
+  employeeId     String?   @map("employee_id") // who follows up
+  userId         String?   @map("user_id") // their login - the only one that rings
+  action         String?   // the next step chosen: call_again, visit_again, ... (common/next-actions.ts)
+  dueAt          DateTime  @map("due_at")
+  nextRingAt     DateTime? @map("next_ring_at") // null: it does not ring (again)
+  ringCount      Int       @default(0) @map("ring_count") // rings nobody answered since the last Later
+  lastRungAt     DateTime? @map("last_rung_at")
+  answeredAt     DateTime? @map("answered_at")
+  closedAt       DateTime? @map("closed_at") // reported, or called off
+  createdById    String?   @map("created_by_id")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@unique([originType, originId])
+  @@index([nextRingAt])
+  @@index([userId, closedAt])
+  @@index([planId])
+  @@index([taskId])
+  @@index([rootType, rootId])
+  @@map("seller_follow_ups")
 }

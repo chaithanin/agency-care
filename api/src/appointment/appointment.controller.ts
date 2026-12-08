@@ -380,8 +380,16 @@ export class AppointmentController {
       // plan are dropped above; `done` is kept, because the calendar shows completed work too.
       // The status is tested through the shared rule rather than compared here, so the registry in
       // next-plan.rules.ts stays the only place that knows what the four words are.
+      // A next plan that became an activity or a task (seller-follow-up/, 2026-12-08) is on the calendar
+      // as that one already; showing the plan as well would be the same follow-up twice.
+      const placed = nextPlans.length
+        ? new Set((await this.db.sellerFollowUp.findMany({
+          where: { originType: 'office_visit', originId: { in: nextPlans.map((o) => o.id) }, OR: [{ planId: { not: null } }, { taskId: { not: null } }] },
+          select: { originId: true },
+        })).map((f) => f.originId))
+        : new Set<string>();
       const filteredNextPlans = nextPlans.filter((o) => {
-        if (!nextPlanOnCalendar(o)) return false;
+        if (!nextPlanOnCalendar(o) || placed.has(o.id)) return false;
         if (sellerMismatch(o.saleId)) return false;
         if (search) {
           const hay = `${o.customerName ?? ''} ${o.agencyId ? ovAgMap.get(o.agencyId) ?? '' : ''} ${o.nextAction ?? ''}`.toLowerCase();

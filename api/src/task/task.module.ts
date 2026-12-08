@@ -5,9 +5,10 @@ import { WorkflowModule } from '../workflow/workflow.module';
 import { NotificationModule } from '../notification/notification.module';
 import { HelpTaskLinkModule } from '../help-request/help-task-link.module';
 import { TaskLinkModule } from '../task-link/task-link.module';
+import { SellerFollowUpModule } from '../seller-follow-up/seller-follow-up.module';
 
 @Module({
-  imports: [WorkflowModule, NotificationModule, HelpTaskLinkModule, TaskLinkModule],
+  imports: [WorkflowModule, NotificationModule, HelpTaskLinkModule, TaskLinkModule, SellerFollowUpModule],
   controllers: [TaskController],
   providers: [TaskService],
   exports: [TaskService],

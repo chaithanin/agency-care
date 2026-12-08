@@ -67,10 +67,10 @@ export class TaskBoardService {
   private async writtenOn(word: string): Promise<string[]> {
     const like = likeWord(word);
     const [comments, reports] = await Promise.all([
-      this.prisma.taskComment.findMany({ where: { body: { contains: word, mode: 'insensitive' } }, select: { taskId: true }, distinct: ['taskId'] }),
+      this.prisma.taskComment.findMany({ where: { taskId: { not: null }, body: { contains: word, mode: 'insensitive' } }, select: { taskId: true }, distinct: ['taskId'] }),
       this.prisma.$queryRaw<{ id: string }[]>`SELECT id FROM tasks WHERE report IS NOT NULL AND concat_ws(' ', ${REPORT_TEXT}) ILIKE ${like}`,
     ]);
-    return [...new Set([...comments.map((c) => c.taskId), ...reports.map((r) => r.id)])];
+    return [...new Set([...comments.flatMap((c) => c.taskId ?? []), ...reports.map((r) => r.id)])];
   }
 
   /** Every task of the search, in order. The lists are cut from this; the figures are its length. */

@@ -185,6 +185,7 @@ describe('driving the real service through the order that broke it', () => {
       conversationLog: { count: async () => 1 },
       followUpTask: { create: async () => ({}) },
       agencyActivityMark: new Proxy({}, { get: () => async () => ({}) }),
+      employee: { findUnique: async () => ({ id: 'e1' }) }, // the seller of the plan: next action asks whose it is
     };
     return new VisitWorkflowService(db as never, noop as never, noop as never, noop as never, noop as never);
   };
@@ -193,7 +194,7 @@ describe('driving the real service through the order that broke it', () => {
   it('Next Action first, check-out second — the plan still ends up done', async () => {
     // At this moment there is no check-out: the old condition evaluated to false right here.
     const plan: Record<string, unknown> = {
-      ...complete(), nextActionType: null, checkin: { checkOutAt: null, photos: [{ phase: 'activity' }] },
+      ...complete(), employeeId: 'e1', nextActionType: null, checkin: { checkOutAt: null, photos: [{ phase: 'activity' }] },
     };
     const svc = serviceOn(plan);
 

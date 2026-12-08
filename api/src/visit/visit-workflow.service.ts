@@ -12,6 +12,8 @@ import { CatchCron } from '../common/catch-cron';
 import { bangkokToday, businessInstants, dayRangeFilter } from '../common/day-range';
 import { checkCallOrText } from '../common/call-or-text';
 import { assertVisitAccess } from '../common/visit-ownership';
+import { isNextAction } from '../common/next-actions';
+import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
 import {
   REPORT_ONLY_KEYS, REPORT_ONLY_STEPS, REPORT_ONLY_TYPES, actionForType, isReportOnlyType, reportVisitType,
 } from '../common/report-types';
@@ -38,9 +40,6 @@ export const OUTCOMES = [
 export const EVIDENCE_REQUIRED_OUTCOMES = ['agency_closed'] as const;
 // outcome ที่ไม่นับเป็น Visit สำเร็จ (แต่ยังนับว่าทำตามแผน)
 export const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancelled_by_agency', 'cannot_contact'] as const;
-export const NEXT_ACTIONS = [
-  'call_again', 'visit_again', 'send_promotion', 'send_price', 'prepare_contract', 'bring_customer', 'training', 'other',
-] as const;
 
 // #call-text-redesign — communication method + platform options for the Call / Text stage. Recording
 // is a declaration only (no technical integration/verification). "Others" requires a free-text spec.
@@ -388,6 +387,8 @@ export class VisitWorkflowService {
     private realtime: RealtimeGateway,
     private messaging: MessagingService,
     private gate: NotificationGate,
+    // last, so the specs that build this by hand keep working; Nest itself refuses to start without it
+    private followUps?: SellerFollowUpService,
   ) {}
 
   private planWithWorkflow(id: string) {
@@ -662,22 +663,27 @@ export class VisitWorkflowService {
     return this.settleAndProgress(id);
   }
 
-  // ── Step 8: next action (auto-creates a follow-up task) ───────────────────
-  async setNextAction(user: RequestUser, id: string, type: string, at?: string) {
-    if (!NEXT_ACTIONS.includes(type as never)) throw new BadRequestException('Invalid next action');
+  // ── Step 8: next action (makes the follow-up: the next activity, its task and its ring) ──
+  /**
+   * The follow-up of a plan, set on its own: after "Unable to Check-in", or before the report is written.
+   * The report form sends the same three answers with the report (VisitService.submitReport), and both go
+   * through SellerFollowUpService, so the rule - a next step, a date later than today, a time - is one rule
+   * (owner, 2026-12-08). Saving again moves the follow-up; it used to add another task each time.
+   */
+  async setNextAction(user: RequestUser, id: string, type: string, at?: string, time?: string) {
+    if (!isNextAction(type)) throw new BadRequestException('Invalid next action');
+    // it makes work for the plan's seller, so it is theirs or a manager's to set
+    await assertVisitAccess(this.prisma, user, id);
     const p = await this.planWithWorkflow(id);
     if (!p) throw new NotFoundException('Visit plan not found');
-    const when = at ? new Date(at) : null;
-    // #routine-visit-redesign — Task + Due Date are both required for this template (other
-    // templates keep the original optional-date behavior, unchanged).
-    if (templateFor(p) === 'routine_visit' && !when) {
-      throw new BadRequestException('A due date is required for Next Action');
-    }
-    const isRoutine = templateFor(p) === 'routine_visit';
     const skipReason = (p as { checkinSkippedReason?: string | null }).checkinSkippedReason;
     // #routine-visit-redesign — completing Next Action on an Unable-to-Check-in plan (a reason
     // was recorded and no check-in ever happened) is what actually finalizes the cancellation.
-    const cancelling = isRoutine && !!skipReason && !p.checkin;
+    const cancelling = templateFor(p) === 'routine_visit' && !!skipReason && !p.checkin;
+    const next = await this.followUps?.check({
+      type: 'visit_plan', id, who: p.agency?.name ?? '', agencyId: p.agencyId, employeeId: p.employeeId, employeeName: p.employee?.name, purpose: p.purpose,
+    }, { type, date: at, time }, true);
+    if (next) await this.followUps!.place(next, user.id);
     /**
      * #visit-agency-redesign — for Visit Agency, Next Action is the LAST stage and finishing the
      * whole workflow means status `done` (per §7B).
@@ -690,6 +696,7 @@ export class VisitWorkflowService {
      *
      * Cancellation stays here: it is this step's own meaning, not a consequence of the data.
      */
+    const when = next?.dueAt ?? null;
     await this.prisma.visitPlan.update({
       where: { id },
       data: {
@@ -706,16 +713,8 @@ export class VisitWorkflowService {
     //   done      → VisitPlan.status='done' already drives the synthetic V ✓ cell; no mark needed.
     if (cancelling) {
       await this.setMatrixMark(user, p, 'visit', 'cancelled', skipReason ?? undefined);
+      await this.followUps?.syncPlan(id);
     }
-
-    // สร้าง Task ให้อัตโนมัติตามที่เลือก
-    const title = `${type.replace(/_/g, ' ')} — ${p.agency?.name ?? ''}`.trim();
-    await this.prisma.followUpTask.create({
-      data: {
-        agencyId: p.agencyId, visitPlanId: id, assigneeId: p.employeeId, createdById: user.id,
-        title, dueDate: when ?? null, status: 'open',
-      },
-    }).catch(() => null);
 
     void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['nextActionType'], nextActionType: type, nextActionAt: when });
     this.realtime.emitChange('visits', { id });
