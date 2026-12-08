@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { writesDisabled } from '../../marketing-center/meta-publish.rules';
+import { NOT_FROM_RESPONDIO } from '../../inbox/inbox.rules';
 import { MetaConnectionService } from './meta-connection.service';
 import { appSecretProof, graphError } from './meta.rules';
 import {
@@ -112,7 +113,8 @@ export class MetaReceivingService {
 
   async status() {
     const callbackUrl = webhookAddress();
-    const last = await this.prisma.inboxConversation.groupBy({ by: ['channel'], _max: { lastInAt: true } }).catch(() => []);
+    // what respond.io brought did not come through Meta's webhook, and says nothing about it
+    const last = await this.prisma.inboxConversation.groupBy({ by: ['channel'], where: NOT_FROM_RESPONDIO, _max: { lastInAt: true } }).catch(() => []);
     const channels = (found: Record<ReceiveChannel, Webhook> | null) => RECEIVE_CHANNELS.map((channel) => ({
       channel, ...(found?.[channel] ?? { state: 'unknown' as const, host: null, missing: [] }), lastMessageAt: last.find((l) => l.channel === channel)?._max.lastInAt ?? null,
     }));

@@ -7,16 +7,22 @@ import { businessNowInput, businessToday, businessYmd, shiftYmd } from './today'
  * The server's side is api/src/inbox.
  */
 
-export type Channel = 'whatsapp' | 'facebook' | 'instagram' | 'line' | 'email';
+export type Channel = 'whatsapp' | 'facebook' | 'instagram' | 'line' | 'tiktok' | 'telegram' | 'webchat' | 'other' | 'email';
 export type InboxState = 'waiting_us' | 'waiting_customer' | 'unassigned' | 'resolved' | 'blocked';
 export type FollowUp = 'overdue' | 'today' | 'tomorrow' | 'all';
 
-export interface ChannelInfo { key: string; channel: Channel; label: string; connected: boolean; repliesOn: boolean; note: string | null }
+/** `connected`: our own connection, the one we answer on. `respondIo`: chats from respond.io are in this tab. */
+export interface ChannelInfo { key: string; channel: Channel; label: string; connected: boolean; repliesOn: boolean; respondIo: boolean; note: string | null }
+/** Messages of this channel reach the page, one way or the other. */
+export const arrives = (c: Pick<ChannelInfo, 'connected' | 'respondIo'>) => c.connected || c.respondIo;
+/** Channels that have chats and no working tab: their first chat came after the tabs were read. `all` and `whatsapp` are sums. */
+export const withoutTab = (channels: ChannelInfo[], counts: Record<string, number>): string[] =>
+  Object.keys(counts).filter((key) => key !== 'all' && key !== 'whatsapp' && counts[key] > 0 && !channels.some((c) => c.key === key && arrives(c))).sort();
 export interface Person { id: string; name: string; position: string | null; sells: boolean; opensInbox: boolean }
 export interface Setup { me: { employeeId: string | null; name: string | null }; channels: ChannelInfo[]; people: Person[]; labels: string[]; ai: boolean }
 
 export interface ChatItem {
-  id: string; channel: Channel; accountId: string; name: string; contact: string | null; pictureUrl: string | null; contactType: string;
+  id: string; channel: Channel; accountId: string; account: string | null; name: string; contact: string | null; pictureUrl: string | null; contactType: string;
   customer: { id: string; name: string; stage: string } | null; agency: { id: string; name: string | null } | null;
   assignee: { id: string | null; name: string; via: 'chat' | 'customer' } | null;
   status: 'open' | 'resolved'; waiting: 'us' | 'customer' | null; blocked: boolean; followUpOn: string | null; labels: string[];
@@ -24,7 +30,7 @@ export interface ChatItem {
   tasks: { id: string; title: string; status: string; canOpen: boolean }[]; taskCount: number;
 }
 export interface ChatPage {
-  page: number; pageSize: number; total: number; items: ChatItem[];
+  page: number; pageSize: number; total: number; items: ChatItem[]; respondIo: { readAt: string; unread: number } | null;
   counts: { channels: Record<string, number>; states: Record<InboxState, number>; followUps: Record<FollowUp, number> };
 }
 export interface ChatMessage {
@@ -36,13 +42,15 @@ export interface ChatTask {
 }
 export interface OpenChat {
   chat: ChatItem & { accountLabel: string; phone: string | null; email: string | null; interest: string | null };
-  reply: { can: boolean; why: 'blocked' | 'off' | 'not_connected' | 'window' | null; until: string | null; files: boolean; templates: boolean; max: number };
+  reply: { can: boolean; why: 'blocked' | 'respondio' | 'off' | 'not_connected' | 'window' | null; until: string | null; files: boolean; templates: boolean; max: number };
   more: boolean; messages: ChatMessage[]; tasks: ChatTask[];
 }
 export interface Stage { id: string; name: string }
 export interface Pipeline { id: string; name: string; stages: Stage[] }
 
-export const CHANNEL_NAME: Record<Channel, string> = { whatsapp: 'WhatsApp', facebook: 'Facebook', instagram: 'Instagram', line: 'LINE', email: 'Email' };
+export const CHANNEL_NAME: Record<Channel, string> = {
+  whatsapp: 'WhatsApp', facebook: 'Facebook', instagram: 'Instagram', line: 'LINE', tiktok: 'TikTok', telegram: 'Telegram', webchat: 'Website chat', other: 'Other channel', email: 'Email',
+};
 
 export const STATES: { key: InboxState; label: string }[] = [
   { key: 'waiting_us', label: 'Waiting on us' }, { key: 'waiting_customer', label: 'Waiting on customer' }, { key: 'unassigned', label: 'Unassigned' },
@@ -67,6 +75,7 @@ export function replyNotice(r: OpenChat['reply'], channel: Channel): string | nu
   const name = CHANNEL_NAME[channel];
   switch (r.why) {
     case 'blocked': return 'This contact is blocked. Unblock them from the menu to write to them.';
+    case 'respondio': return 'This chat is in respond.io. Answer the customer there; the answer then shows here. Notes, tasks and follow-ups work as in every chat.';
     case 'not_connected': return `This ${name} account is not connected, so nothing can be sent from here. You can still add a note.`;
     case 'off': return `Replies on ${name} are switched off on the server. You can still add a note.`;
     case 'window': return `More than 24 hours since their last message. ${channel === 'whatsapp' ? 'WhatsApp now takes only an approved template.' : `${name} does not allow a reply until they write again.`}`;
@@ -170,6 +179,13 @@ export function wordsOf(m: Pick<ChatMessage, 'text' | 'type' | 'file'>): string 
   if (!m.file) return m.text ?? `[${m.type}]`;
   const words = (m.text ?? '').replace(/^\[[a-z_]+\]\s*/, '').trim();
   return words.startsWith(m.file.name) ? words.slice(m.file.name.length).trim() : words;
+}
+
+/** How fresh the chats from respond.io are. Null when there are none to speak of. */
+export function respondIoNote(r: ChatPage['respondIo']): string | null {
+  if (!r) return null;
+  const history = r.unread ? ` Older chats are still coming in: ${r.unread.toLocaleString('en-US')} contacts to go.` : '';
+  return `Chats from respond.io arrive every 15 minutes. Last read: ${listTime(r.readAt)}.${history}`;
 }
 
 /** The message ids that hold these words, oldest first. */

@@ -4,12 +4,20 @@ import FacebookRoundedIcon from '@mui/icons-material/FacebookRounded';
 import InstagramIcon from '@mui/icons-material/Instagram';
 import ChatBubbleRoundedIcon from '@mui/icons-material/ChatBubbleRounded';
 import MailOutlineRoundedIcon from '@mui/icons-material/MailOutlineRounded';
+import MusicNoteRoundedIcon from '@mui/icons-material/MusicNoteRounded';
+import TelegramIcon from '@mui/icons-material/Telegram';
+import LanguageRoundedIcon from '@mui/icons-material/LanguageRounded';
 import { initialsOf } from '../../../components/PersonChip';
 import { CHANNEL_NAME, type Channel } from '../../../utils/inbox';
 
 /** Each channel's own colour, only on its icon: it says where a chat is from, nothing else does. */
-const COLOUR: Record<Channel, string> = { whatsapp: '#128C4A', facebook: '#1877F2', instagram: '#C13584', line: '#05A647', email: '#6B7280' };
-const ICON = { whatsapp: WhatsAppIcon, facebook: FacebookRoundedIcon, instagram: InstagramIcon, line: ChatBubbleRoundedIcon, email: MailOutlineRoundedIcon } as const;
+const COLOUR: Record<Channel, string> = {
+  whatsapp: '#128C4A', facebook: '#1877F2', instagram: '#C13584', line: '#05A647', tiktok: '#EE1D52', telegram: '#1E88C9', webchat: '#4F46E5', other: '#6B7280', email: '#6B7280',
+};
+const ICON = {
+  whatsapp: WhatsAppIcon, facebook: FacebookRoundedIcon, instagram: InstagramIcon, line: ChatBubbleRoundedIcon, tiktok: MusicNoteRoundedIcon, telegram: TelegramIcon, webchat: LanguageRoundedIcon,
+  other: ChatBubbleRoundedIcon, email: MailOutlineRoundedIcon,
+} as const;
 
 export function ChannelIcon({ channel, size = 18 }: { channel: Channel; size?: number }) {
   const Icon = ICON[channel] ?? ChatBubbleRoundedIcon;

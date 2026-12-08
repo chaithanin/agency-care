@@ -73,7 +73,8 @@ function world(over: { subs?: Record<string, any[]>; fail?: Record<string, { sta
       findFirst: async ({ where }: any) => assets.find((a) => match(a, where)) ?? null,
       findMany: async ({ where }: any) => assets.filter((a) => match(a, where)),
     },
-    inboxConversation: { groupBy: async () => [{ channel: 'whatsapp', _max: { lastInAt: new Date('2026-12-08T09:00:00Z') } }, { channel: 'line', _max: { lastInAt: new Date() } }] },
+    // a chat held in respond.io did not come through Meta's webhook
+    inboxConversation: { groupBy: async ({ where }: any) => (where?.NOT?.accountId?.startsWith === 'respondio:' ? [{ channel: 'whatsapp', _max: { lastInAt: new Date('2026-12-08T09:00:00Z') } }, { channel: 'line', _max: { lastInAt: new Date() } }] : []) },
   };
   const audit = { log: jest.fn() };
   const svc = new MetaReceivingService(prisma as any, audit as any, new MetaConnectionService(prisma as any, audit as any));

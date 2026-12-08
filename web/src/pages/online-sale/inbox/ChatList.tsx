@@ -128,6 +128,7 @@ function Row({ chat: c, open, onOpen, onLabels }: { chat: ChatItem; open: boolea
       </ButtonBase>
       <Stack direction="row" gap={0.5} flexWrap="wrap" alignItems="center" sx={{ pl: 7.75, pr: 1, pb: 1 }}>
         <Chip {...small} color={state.color} label={state.label} />
+        {c.account && <Chip {...small} label={c.account} title={c.account} />}
         {c.customer && <Chip {...small} label={stageLabel(c.customer.stage)} />}
         {!c.customer && c.contactType !== 'unknown' && <Chip {...small} label={c.contactType === 'staff' ? 'Our staff' : c.contactType === 'agency' ? 'Agency' : 'Customer'} />}
         {c.followUpOn && <Chip {...small} color={late ? 'error' : 'default'} icon={<EventRoundedIcon />} label={`Follow up ${dayLabel(c.followUpOn, { day: 'numeric', month: 'short' })}`} />}

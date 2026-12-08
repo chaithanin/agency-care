@@ -13,11 +13,12 @@ import { InboxService } from './inbox.service';
 import { InboxBoardService } from './inbox-board.service';
 import { InboxFileService } from './inbox-file.service';
 import { InboxHistoryService } from './inbox-history.service';
+import { InboxRespondIoService } from './inbox-respondio.service';
 
-/** Unified Inbox (owner, 2026-12-08), inside Online Sale. Messages come in through InboxIntakeModule. */
+/** Unified Inbox (owner, 2026-12-08), inside Online Sale. Messages come in through InboxIntakeModule; respond.io's are read where its sync keeps them. */
 @Module({
   imports: [PrismaModule, StorageModule, NotificationOutboxModule, TaskModule, CustomerLeadModule, OnlineSaleModule, MetaModule, InboxIntakeModule],
   controllers: [InboxController],
-  providers: [InboxService, InboxBoardService, InboxFileService, InboxHistoryService, LineService],
+  providers: [InboxService, InboxBoardService, InboxFileService, InboxHistoryService, InboxRespondIoService, LineService],
 })
 export class InboxModule {}

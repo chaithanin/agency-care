@@ -4,7 +4,7 @@ import { Alert, Box, Chip, Paper, Stack, Tab, Tabs, Tooltip, Typography, useMedi
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import { api, errMsg } from '../../../api/client';
 import EmptyState from '../../../components/EmptyState';
-import { FOLLOW_UPS, STATES, type ChatPage, type Setup } from '../../../utils/inbox';
+import { FOLLOW_UPS, STATES, arrives, respondIoNote, withoutTab, type ChatPage, type Setup } from '../../../utils/inbox';
 import { ChannelIcon } from './ChannelAvatar';
 import ChatList, { FILTER_KEYS } from './ChatList';
 import ChatPane from './ChatPane';
@@ -14,7 +14,7 @@ import { useInboxRefresh } from './useInboxRefresh';
  * List: the filters on top, the chats on the left, the open chat on the right. On a phone the chat
  * takes the whole page and Back returns to the list.
  */
-export default function ListView({ setup, onLabelsChanged }: { setup: Setup; onLabelsChanged: () => void }) {
+export default function ListView({ setup, onSetupChanged }: { setup: Setup; onSetupChanged: () => void }) {
   const [sp, setSp] = useSearchParams();
   const { state: step } = useLocation() as { state: { fromList?: boolean } | null };
   const navigate = useNavigate();
@@ -46,6 +46,11 @@ export default function ListView({ setup, onLabelsChanged }: { setup: Setup; onL
   const refresh = useCallback(() => { load(); setTick((t) => t + 1); }, [load]);
   useInboxRefresh(refresh);
 
+  // a channel's first chat came while the page was open: the tabs are read again, once for each such channel
+  const noTab = data ? withoutTab(setup.channels, data.counts.channels).join(' ') : '';
+  const askedFor = useRef('');
+  useEffect(() => { if (noTab && noTab !== askedFor.current) { askedFor.current = noTab; onSetupChanged(); } }, [noTab, onSetupChanged]);
+
   const set = (changes: Record<string, string>) => {
     const n = new URLSearchParams(now.current);
     for (const [k, v] of Object.entries(changes)) { if (v) n.set(k, v); else n.delete(k); }
@@ -68,6 +73,8 @@ export default function ListView({ setup, onLabelsChanged }: { setup: Setup; onL
   const picked = setup.channels.find((c) => c.key === channel);
   const n = (v: number | undefined) => (v === undefined ? '' : ` ${v.toLocaleString('en-US')}`);
   const showFilters = !narrow || !chatId;
+  const missing = setup.channels.filter((c) => !arrives(c) && c.channel !== 'email');
+  const fromRespondIo = respondIoNote(data?.respondIo ?? null);
 
   return (
     <Box>
@@ -78,8 +85,8 @@ export default function ListView({ setup, onLabelsChanged }: { setup: Setup; onL
             <Tab value="" label={`All${n(data?.counts.channels.all ?? (data ? 0 : undefined))}`} />
             {setup.channels.map((c) => (
               <Tab key={c.key} value={c.key} iconPosition="start" icon={<ChannelIcon channel={c.channel} />}
-                label={c.connected ? `${c.label}${n(data ? data.counts.channels[c.key] ?? 0 : undefined)}` : `${c.label}, not connected`}
-                sx={c.connected ? undefined : { opacity: 0.65 }} />
+                label={arrives(c) ? `${c.label}${n(data ? data.counts.channels[c.key] ?? 0 : undefined)}` : `${c.label}, not connected`}
+                sx={arrives(c) ? undefined : { opacity: 0.65 }} />
             ))}
           </Tabs>
           <Stack direction="row" gap={0.75} mb={1.5} sx={{ overflowX: { xs: 'auto', md: 'visible' }, flexWrap: { md: 'wrap' }, pb: { xs: 0.5, md: 0 }, '& > *': { flexShrink: 0 } }} role="group" aria-label="Status and follow-up">
@@ -94,20 +101,20 @@ export default function ListView({ setup, onLabelsChanged }: { setup: Setup; onL
                 aria-pressed={followUp === f.key} onClick={() => set({ followUp: followUp === f.key ? '' : f.key })} />
             ))}
           </Stack>
-          {picked && !picked.connected && <Alert severity="info" sx={{ mb: 1.5 }}>{picked.label}: {picked.note}</Alert>}
+          {picked && !arrives(picked) && <Alert severity="info" sx={{ mb: 1.5 }}>{picked.label}: {picked.note}</Alert>}
         </>
       )}
 
       <Paper variant="outlined" sx={{ display: 'flex', overflow: 'hidden', height: { xs: chatId ? 'calc(100dvh - 92px)' : 'calc(100dvh - 190px)', md: 'calc(100dvh - 305px)' }, minHeight: { xs: 460, md: 540 } }}>
         {/* on a phone the list is out of sight behind the open chat, and is found again where it was left */}
         <Box sx={{ width: { xs: '100%', md: 360, xl: 400 }, flexShrink: 0, borderRight: { md: '1px solid' }, borderColor: { md: 'divider' }, minHeight: 0, display: narrow && chatId ? 'none' : 'flex' }}>
-          <ChatList setup={setup} data={data} error={error} onRetry={load} params={sp} onFilter={set} openId={chatId} onOpen={open} onChanged={() => { refresh(); onLabelsChanged(); }} />
+          <ChatList setup={setup} data={data} error={error} onRetry={load} params={sp} onFilter={set} openId={chatId} onOpen={open} onChanged={() => { refresh(); onSetupChanged(); }} />
         </Box>
         {(!narrow || chatId) && (
           <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
             {chatId
               ? <ChatPane key={chatId} id={chatId} messageId={sp.get('message')} setup={setup} tick={tick} onBack={narrow ? close : undefined}
-                  onChanged={load} onLabelsChanged={onLabelsChanged} onGone={() => gone(chatId)} />
+                  onChanged={load} onLabelsChanged={onSetupChanged} onGone={() => gone(chatId)} />
               : (
                 <Box sx={{ m: 'auto' }}>
                   <EmptyState icon={<ForumOutlinedIcon />} title="Choose a chat" message="Open one from the list to read it, answer it, or make it into a task." />
@@ -116,10 +123,11 @@ export default function ListView({ setup, onLabelsChanged }: { setup: Setup; onL
           </Box>
         )}
       </Paper>
-      {showFilters && data && !!setup.channels.some((c) => !c.connected && c.channel !== 'email') && (
-        <Typography variant="caption" color="text.secondary" component="p" mt={1}>
+      {showFilters && fromRespondIo && <Typography variant="caption" color="text.secondary" component="p" mt={1}>{fromRespondIo}</Typography>}
+      {showFilters && data && missing.length > 0 && (
+        <Typography variant="caption" color="text.secondary" component="p" mt={fromRespondIo ? 0 : 1}>
           Not connected:{' '}
-          {setup.channels.filter((c) => !c.connected && c.channel !== 'email').map((c, i) => (
+          {missing.map((c, i) => (
             <Tooltip key={c.key} title={c.note ?? ''}><span tabIndex={0}>{i ? ', ' : ''}{c.label}</span></Tooltip>
           ))}
           . Their messages do not arrive here yet.

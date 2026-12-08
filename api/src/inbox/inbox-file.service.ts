@@ -4,10 +4,11 @@ import { StorageService } from '../storage/storage.service';
 import { LineService } from '../notification/line.service';
 import { MetaWhatsAppService } from '../integrations/meta/meta-whatsapp.service';
 import { InboxIntakeService } from './inbox-intake.service';
-import { fileNameOf, hasFile, isMetaFileUrl, servedMime } from './inbox.rules';
+import { fileNameOf, hasFile, isMetaFileUrl, isRespondIo, servedMime } from './inbox.rules';
+import { isRespondIoFileUrl } from './inbox-respondio.rules';
 
 export interface StoredFile { messageId: string; path: string; mime: string; name: string | null; size: number | null }
-interface FileMessage { id: string; channel: string; type: string; sentAt: Date; raw: unknown }
+interface FileMessage { id: string; channel: string; accountId: string; type: string; sentAt: Date; raw: unknown }
 
 /** Bigger files stay with the channel: the server holds each one in memory while it copies it. */
 const MAX_BYTES = 25 * 1024 * 1024;
@@ -36,19 +37,19 @@ export class InboxFileService implements OnModuleInit {
     const other = await this.prisma.inboxMessage.findUnique({ where: { id: messageId }, select: { id: true, type: true, sentAt: true, raw: true, conversationId: true } });
     if (other) {
       if (other.type === 'text') return;
-      const chat = await this.prisma.inboxConversation.findUnique({ where: { id: other.conversationId }, select: { channel: true } });
-      if (chat) await this.of({ ...other, channel: chat.channel });
+      const chat = await this.prisma.inboxConversation.findUnique({ where: { id: other.conversationId }, select: { channel: true, accountId: true } });
+      if (chat) await this.of({ ...other, ...chat });
       return;
     }
-    const wa = await this.prisma.waMessage.findUnique({ where: { id: messageId }, select: { id: true, type: true, sentAt: true, raw: true } });
-    if (wa) await this.of({ ...wa, channel: 'whatsapp' });
+    const wa = await this.prisma.waMessage.findUnique({ where: { id: messageId }, select: { id: true, type: true, sentAt: true, raw: true, phoneNumberId: true } });
+    if (wa) await this.of({ ...wa, channel: 'whatsapp', accountId: wa.phoneNumberId });
   }
 
   /** The stored file of a message, copied now if it is not here yet. Null when there is none to have. */
   async of(m: FileMessage): Promise<StoredFile | null> {
     const have = await this.prisma.inboxFile.findUnique({ where: { messageId: m.id } });
     if (have) return have;
-    if (!hasFile(m.channel, m.type)) return null;
+    if (!isRespondIo(m) && !hasFile(m.channel, m.type)) return null;
     const got = await this.fetch(m);
     if (!got || !got.buffer.length) return null;
     return this.save(m.id, { ...got, name: fileNameOf(m.type, m.raw, got.mime, m.sentAt) });
@@ -69,6 +70,7 @@ export class InboxFileService implements OnModuleInit {
 
   private async fetch(m: FileMessage): Promise<{ buffer: Buffer; mime: string } | null> {
     const raw = (m.raw ?? {}) as Record<string, any>;
+    if (isRespondIo(m)) return isRespondIoFileUrl(raw.url) ? this.get(raw.url) : null;
     if (m.channel === 'whatsapp') {
       const id = raw[m.type]?.id;
       return typeof id === 'string' ? this.whatsapp.download(id) : null;

@@ -126,7 +126,7 @@ describe('the list and its filters', () => {
     expect(await get({ followUp: 'tomorrow' })).toEqual(['w']);
     expect(await get({ followUp: 'all' })).toEqual(['7', 'w']);
     // a word that is not one of ours filters nothing
-    expect(await get({ state: 'nonsense', channel: 'telegram', stage: 'x' })).toHaveLength(8);
+    expect(await get({ state: 'nonsense', channel: 'fax', stage: 'x' })).toHaveLength(8);
   });
 
   it('search: names, phones as written, labels, and words in either kind of message', async () => {

@@ -109,7 +109,7 @@ export const CONTACT_SOURCES_SQL = `SELECT DISTINCT m."contact_id" AS id, COALES
 const STAFF_BY_EMAIL = `(SELECT lower(btrim(su."email")) AS email, min(se."id") AS employee_id, min(se."position"::text) AS position
     FROM "employees" se JOIN "users" su ON su."id" = se."user_id" WHERE se."is_active" AND COALESCE(su."email", '') ~ '@' GROUP BY 1 HAVING count(*) = 1)`;
 /** `c` is respondio_contacts; gives `s`. */
-const ASSIGNEE_JOIN = `"respondio_users" ru ON ru."id" = c."assignee_id" LEFT JOIN ${STAFF_BY_EMAIL} s ON s.email = lower(btrim(ru."email"))`;
+export const ASSIGNEE_JOIN = `"respondio_users" ru ON ru."id" = c."assignee_id" LEFT JOIN ${STAFF_BY_EMAIL} s ON s.email = lower(btrim(ru."email"))`;
 
 /**
  * What respond.io says about each customer joined to it: the stage, and which of our people the

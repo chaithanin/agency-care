@@ -5,6 +5,22 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — respond.io's chats in the Unified Inbox
+
+- **Online Sale → Unified Inbox** shows the chats customers have with us in respond.io: Facebook, Instagram,
+  LINE, WhatsApp, TikTok, Telegram and website chat, each with the Page or account they wrote to. E-mail stays
+  in Conversations. Everybody who opens the Inbox sees them; Conversations is for managers.
+- respond.io is read every 15 minutes, and the page says when that was and how many contacts are still to
+  come. The chats are **read-only** here: answers are written in respond.io and then show in the Inbox.
+- Notes, tasks, reminders, follow-ups, labels, the assigned person and the boards work as in every chat, and
+  stay in Agency Care. A chat closed in respond.io, marked spam or test, or a week old starts out Resolved; one
+  that somebody resolved or deleted here comes back when the customer writes again.
+- Automatic replies, broadcasts and AI agents are shown by that name and do not count as our answer.
+- Pictures and files open when they are on respond.io's or Meta's own file hosts; the log names any other host.
+- `RESPONDIO_HIDDEN=true` takes these chats off the Inbox too. No new table, setting or secret. The chats are
+  made when somebody opens the Inbox, never by a schedule, so a canary writes none. After a rollback the older
+  version lists them without their messages and refuses to answer them.
+
 ## Unreleased — Link a WhatsApp account Meta gives no status for
 
 - **Settings → Meta → Receive messages**: a WhatsApp account that shows **Could not check** can be linked and
