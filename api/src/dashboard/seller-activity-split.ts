@@ -40,7 +40,7 @@
  * This module imports only the shared vocabulary, so a test can load it.
  */
 import { activityKindOf } from '../common/activity-label';
-import { OFF_PLAN_STATUSES } from '../common/activity-progress';
+import { OFF_PLAN_STATUSES, isWorked } from '../common/activity-progress';
 
 /** The five columns, in the order the owner chose. */
 export const SELLER_ACTIVITY_COLUMNS = ['weVisit', 'visitUs', 'call', 'text', 'bringCustomer'] as const;
@@ -64,13 +64,14 @@ export type SplitPlan = {
    */
   plannedCommunicationType?: string | null;
   report?: unknown;
+  checkin?: unknown;
 };
 
 /** Statuses that take a plan out of "planned" altogether - unchanged from the old table. */
 export const NOT_PLANNED_STATUSES = OFF_PLAN_STATUSES;
 
 export const isPlannedPlan = (p: SplitPlan) => !NOT_PLANNED_STATUSES.includes(p.status);
-export const isDonePlan = (p: SplitPlan) => isPlannedPlan(p) && !!p.report;
+export const isDonePlan = (p: SplitPlan) => isPlannedPlan(p) && isWorked(p);
 
 const typeOf = (v?: string | null): 'call' | 'text' | null => {
   const t = String(v ?? '').trim().toLowerCase();
