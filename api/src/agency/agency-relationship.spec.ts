@@ -1,3 +1,4 @@
+import { workedWhere } from '../common/activity-progress';
 import { AgencyService } from './agency.service';
 
 /**
@@ -72,7 +73,8 @@ describe('an agency’s history, totalled', () => {
     const d: any = db();
     const r: any = await make(d).relationship(MGR, 'ag1');
     expect(r.visitsWeMade).toBe(7);
-    expect(d.visitPlan.count.mock.calls[0][0].where.status).toBe('done'); // a plan is not a visit
+    // a plan is not a visit: it has to be made (done, reported, checked in or recorded)
+    expect(d.visitPlan.count.mock.calls[0][0].where.AND[0]).toEqual(workedWhere());
     expect(r.theyVisitedUs).toBe(3);
     expect(r.customersBrought).toBe(12);
     expect(r.commissionTotal).toBe(180_000);

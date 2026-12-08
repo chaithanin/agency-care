@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { ADMIN_ROLES, can } from '../common/role-access';
 import { bangkokToday, businessDayStart, dayRangeFilter } from '../common/day-range';
-import { CALL_TEXT_TEMPLATE, callTextWhere, notCallTextWhere } from '../common/reporting-metrics';
+import { CALL_TEXT_TEMPLATE, callTextWhere, completedActivityWhere, notCallTextWhere } from '../common/reporting-metrics';
 import { reportOnlyType } from '../common/report-types';
 import { connectedCallWhere } from '../calling/agency-phone-match.rules';
 import { callTextNoun } from '../common/call-or-text';
@@ -237,7 +237,8 @@ export class MeetingLogService {
 
     const planAnd: Prisma.VisitPlanWhereInput[] = [];
     const planKinds: MeetingLogType[] = (['site_visit', 'call_text'] as MeetingLogType[]).filter(want);
-    if (planKinds.length === 1) planAnd.push(planKinds[0] === 'call_text' ? callTextWhere() : notCallTextWhere());
+    // every plan that was made, written up or not: both halves and the whole use the one rule
+    planAnd.push(planKinds.length === 1 ? (planKinds[0] === 'call_text' ? callTextWhere() : notCallTextWhere()) : completedActivityWhere());
     if (!scope.all) {
       planAnd.push({ OR: [
         { employeeId: { in: scope.employeeIds } },
@@ -256,9 +257,8 @@ export class MeetingLogService {
       ] });
     }
     const planWhere: Prisma.VisitPlanWhereInput = {
-      status: 'done',
       ...(keys ? { planDate: keys } : {}),
-      ...(planAnd.length ? { AND: planAnd } : {}),
+      AND: planAnd,
     };
     // A reader with no employee record has no visit plans; an empty `in` says so without a query.
     const plansVisible = scope.all || scope.employeeIds.length > 0;

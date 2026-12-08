@@ -3,16 +3,19 @@ import {
   isPhysicalVisitDone, isCallTextDone, isVisitAgencyDone, isCompletedActivity,
   CALL_TEXT_TEMPLATE, VISIT_AGENCY_TEMPLATE, NOT_PHYSICAL_TEMPLATES,
 } from '../../src/common/reporting-metrics';
+import { workedWhere } from '../../src/common/activity-progress';
 
 /**
  * #reporting-R2 — the shared, history-preserving reporting predicates.
  *
  * These are the single source of truth for how completed VisitPlan activities are classified:
- *   - Physical Visit  = done AND NOT Call/Text, legacy workflowTemplate=NULL STILL counts
- *   - Call / Text     = done AND workflowTemplate='call_appointment'
- *   - Visit Agency    = done AND workflowTemplate='routine_visit'
- *   - Completed Act.  = done (any template)
- * Derived ONLY from status + raw workflowTemplate — never templateFor()/actionType/visitType.
+ *   - Physical Visit  = made AND NOT Call/Text, legacy workflowTemplate=NULL STILL counts
+ *   - Call / Text     = made AND workflowTemplate='call_appointment'
+ *   - Visit Agency    = made AND workflowTemplate='routine_visit'
+ *   - Completed Act.  = made (any template)
+ * "Made" was status 'done' until 2026-12-08, which waits for the seller's last step; it is now
+ * activity-progress.ts `isWorked`: done, reported, checked in, or the call recorded.
+ * Derived ONLY from that + raw workflowTemplate — never templateFor()/actionType/visitType.
  */
 
 const done = (workflowTemplate: string | null | undefined) => ({ status: 'done', workflowTemplate });
@@ -81,27 +84,41 @@ describe('#reporting-R2 in-memory predicates', () => {
   });
 });
 
+describe('made, before the last step is saved (2026-12-08)', () => {
+  const open = (over: Record<string, unknown>) => ({ status: 'pending', workflowTemplate: VISIT_AGENCY_TEMPLATE, ...over });
+  it('a visit checked in or reported counts; one that nobody touched does not', () => {
+    expect(isPhysicalVisitDone(open({ checkin: { id: 'c' } }))).toBe(true);
+    expect(isPhysicalVisitDone(open({ report: { id: 'r' } }))).toBe(true);
+    expect(isPhysicalVisitDone(open({}))).toBe(false);
+    expect(isCallTextDone(open({ workflowTemplate: CALL_TEXT_TEMPLATE, communicationType: 'text' }))).toBe(true);
+  });
+  it('a cancelled, moved or postponed one never does, whatever is on it', () => {
+    for (const status of ['cancelled', 'rescheduled', 'postponed']) {
+      expect(isCompletedActivity(open({ status, checkin: { id: 'c' }, report: { id: 'r' } }))).toBe(false);
+    }
+  });
+});
+
 describe('#reporting-R2 Prisma where fragments', () => {
-  it('completedActivityWhere = { status: done }', () => {
-    expect(completedActivityWhere()).toEqual({ status: 'done' });
+  it('completedActivityWhere = made', () => {
+    expect(completedActivityWhere()).toEqual({ AND: [workedWhere()] });
   });
 
-  it('callTextWhere = done AND call_appointment', () => {
-    expect(callTextWhere()).toEqual({ status: 'done', workflowTemplate: 'call_appointment' });
+  it('callTextWhere = made AND call_appointment', () => {
+    expect(callTextWhere()).toEqual({ AND: [workedWhere(), { workflowTemplate: 'call_appointment' }] });
   });
 
-  it('visitAgencyWhere = done AND routine_visit', () => {
-    expect(visitAgencyWhere()).toEqual({ status: 'done', workflowTemplate: 'routine_visit' });
+  it('visitAgencyWhere = made AND routine_visit', () => {
+    expect(visitAgencyWhere()).toEqual({ AND: [workedWhere(), { workflowTemplate: 'routine_visit' }] });
   });
 
   // Moved 2026-12-08: the report-only types (Old Customer, Orientation, ...) are not visits either.
-  it('physicalVisitWhere = done AND (not Call/Text, not a report-only type, OR IS NULL) — explicit NULL branch preserves legacy', () => {
+  it('physicalVisitWhere = made AND (not Call/Text, not a report-only type, OR IS NULL) — explicit NULL branch preserves legacy', () => {
     const w = physicalVisitWhere();
-    expect(w.status).toBe('done');
     // Must carry BOTH branches so workflowTemplate=NULL rows are never dropped (Prisma/SQL null safety).
-    expect(w.OR).toEqual([
+    expect(w).toEqual({ AND: [workedWhere(), { OR: [
       { workflowTemplate: { notIn: NOT_PHYSICAL_TEMPLATES } },
       { workflowTemplate: null },
-    ]);
+    ] }] });
   });
 });

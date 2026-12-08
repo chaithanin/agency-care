@@ -235,41 +235,12 @@ describe('Manager Report: the numbers that opened nothing', () => {
     });
   });
 
-  describe('the visits and calls behind "vs target"', () => {
-    const plan = (id: string, over: Row): Row => ({
-      id, employeeId: 'e1', planDate: day('2026-12-03'), planTime: null, status: 'done', outcome: null, note: null, outcomeNote: null, callNote: null,
-      checkinSkippedReason: null, workflowTemplate: 'routine_visit', actionType: null, communicationType: null, plannedCommunicationType: null,
-      employee: { name: 'Phak' }, agency: { id: 'a1', code: 'A001', name: 'Siam Homes' }, report: { id: 'r', summary: 'Met', recipientName: 'Khun A' }, checkin: null, ...over,
-    });
-    const make = (plans: Row[]) => {
-      const findMany = jest.fn().mockResolvedValue(plans);
-      return { findMany, svc: service({ visitPlan: { findMany }, conversationLog: { findMany: async () => [] } }) };
-    };
-    const PLANS = [
-      plan('visit', {}),
-      plan('call', { workflowTemplate: 'call_appointment', communicationType: 'call' }),
-      plan('text', { workflowTemplate: 'call_appointment', communicationType: 'text' }),
-      plan('open-visit', { status: 'pending', report: null }),
-      plan('open-call', { workflowTemplate: 'call_appointment', communicationType: 'call', status: 'pending', report: null }),
-    ];
-
-    it('the whole month of one seller, each kind by its own rule', async () => {
-      const { svc, findMany } = make(PLANS);
-      const visits = await svc.monthPlans({ period: '2026-12', employeeId: 'e1', kind: 'visits' });
-      const calls = await svc.monthPlans({ period: '2026-12', employeeId: 'e1', kind: 'calls' });
-      expect(visits.rows.map((r) => r.id)).toEqual(['visit']);
-      expect(calls.rows.map((r) => r.id)).toEqual(['call']);
-      expect(visits.rows[0]).toMatchObject({ seller: 'Phak', agency: 'A001 Siam Homes', written: 'Met', recipient: 'Khun A', reportComplete: true });
-      expect(findMany.mock.calls[0][0].where).toEqual({ employeeId: 'e1', planDate: { gte: day('2026-12-01'), lt: day('2027-01-01') } });
-    });
-
-    it('NEGATIVE - no seller, no such month or kind: refused, never everybody\'s plans', async () => {
-      const { svc, findMany } = make(PLANS);
-      await expect(svc.monthPlans({ period: '2026-12', kind: 'visits' })).rejects.toThrow(/whose/);
-      await expect(svc.monthPlans({ period: '2026-13', employeeId: 'e1', kind: 'visits' })).rejects.toThrow(/yyyy-mm/);
-      await expect(svc.monthPlans({ period: '2026-12', employeeId: 'e1', kind: 'texts' })).rejects.toThrow(/visits or calls/);
-      expect(findMany).not.toHaveBeenCalled();
-    });
+  it('the numbers against a target, and in the sellers\' table, list the ledger\'s own items', async () => {
+    const list = jest.fn(async () => ({ total: 0, rows: [] }));
+    const svc = new ManagerReportService({} as never, {} as never, {} as never, { list } as never);
+    await svc.work({ from: '2026-12-01', to: '2026-12-31', employeeId: 'e1', kind: 'visit_agency' });
+    // everyone's: the roles that may open this report see every seller in it
+    expect(list).toHaveBeenCalledWith({ from: '2026-12-01', to: '2026-12-31', employeeId: 'e1', kind: 'visit_agency' }, null);
   });
 });
 

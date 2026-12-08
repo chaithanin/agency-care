@@ -85,7 +85,8 @@ const MUST_STAY_WIRED = [
   // counts and AGENCY opens the agencies assigned - test/dashboard/seller-performance-drill.spec.ts.
   'pages/DashboardPage.tsx:DrillFigure',
   // Manager Report (2026-12-06): each headline opens its section below, or the Holding board.
-  'pages/ManagerReportPage.tsx:BigTile',
+  // In the shared blocks since 2026-12-08, used by the Seller Report as well.
+  'components/reportBlocks.tsx:BigTile',
 ];
 
 describe('dashboard figures can open the data behind them', () => {

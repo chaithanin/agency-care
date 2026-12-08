@@ -5923,5 +5923,26 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "private_owner_id" TEXT`)
       .then(() => this.logger.log('Task visibility column ready'))
       .catch((e) => this.logger.error(`Task visibility column: ${(e as Error).message}`));
+
+    /**
+     * Monthly targets of a whole team (2026-12-08: "set up team target or individual target"). A new
+     * table, nothing existing touched; with no row a team's target is the sum of its sellers'.
+     * To undo: DROP TABLE "team_targets".
+     */
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "team_targets" (
+        "id"            TEXT PRIMARY KEY,
+        "team_key"      TEXT NOT NULL,
+        "period"        TEXT NOT NULL,
+        "sales_target"  DOUBLE PRECISION,
+        "visit_target"  INTEGER,
+        "call_target"   INTEGER,
+        "updated_by_id" TEXT,
+        "created_at"    TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+        "updated_at"    TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `).then(() => this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "team_targets_team_key_period_key" ON "team_targets"("team_key", "period")`))
+      .then(() => this.logger.log('Team target table ready'))
+      .catch((e) => this.logger.error(`Team target table: ${(e as Error).message}`));
   }
 }

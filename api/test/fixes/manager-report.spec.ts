@@ -3,9 +3,11 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
   MISSED_CALL_STATUSES, TARGET_KEYS, achievement, cleanTarget, daysInMonth, dealMoveOf, eachDay, latestMovePerDeal, mangoSellerUsers,
-  monthElapsedShare, monthEndOf, monthOf, monthStartOf, moveStands, splitSales, targetAsOf, targetPace,
+  monthElapsedShare, monthEndOf, monthOf, monthStartOf, moveStands, targetAsOf, targetFigure, targetPace, teamTarget,
 } from '../../src/manager-report/manager-report.rules';
 import { ManagerReportService } from '../../src/manager-report/manager-report.service';
+import { RoomSalesService } from '../../src/work-ledger/room-sales.service';
+import { WorkLedgerService } from '../../src/work-ledger/work-ledger.service';
 import { MangoSaleRow } from '../../src/integrations/mango-re/mango-sales.rules';
 import { buildCandidateIndex, resolveSeller } from '../../src/deals/seller-link.rules';
 
@@ -58,6 +60,21 @@ describe('how far a seller is against a target', () => {
     expect(targetPace(3, null, '2026-11-15')).toBe('no_target');
     // the month is over: anything short of the target is behind
     expect(targetPace(19, 20, '2026-11-30')).toBe('behind');
+  });
+
+  it('says what is expected by the day, so the target has a meaning before the month is over', () => {
+    expect(targetFigure(5, 24, '2026-12-08')).toEqual({ actual: 5, target: 24, pct: 21, pace: 'behind', expected: 6 });
+    expect(targetFigure(6, 24, '2026-12-08').pace).toBe('on_track');
+    expect(targetFigure(3, 24, '2026-12-31').expected).toBe(24);
+    expect(targetFigure(0, 2, '2026-12-01').expected).toBe(1); // never "0 expected" beside "behind"
+    expect(targetFigure(3, null, '2026-12-08')).toEqual({ actual: 3, target: null, pct: null, pace: 'no_target', expected: null });
+  });
+
+  it("a team's target is the one set for the team, otherwise the sum of its sellers'", () => {
+    expect(teamTarget(100, [24, 24])).toEqual({ target: 100, from: 'team' });
+    expect(teamTarget(0, [24, 24])).toEqual({ target: 0, from: 'team' }); // set to nothing is set
+    expect(teamTarget(null, [24, null, 24, undefined])).toEqual({ target: 48, from: 'sellers' });
+    expect(teamTarget(undefined, [null])).toEqual({ target: null, from: null });
   });
 });
 
@@ -128,17 +145,6 @@ describe('whose sale a Mango room is', () => {
     expect([...users.values()]).toEqual(['u-thomas']);
     expect(users.get('rotherham t')).toBe('u-thomas');
   });
-
-  it('a sale by nobody in the seller table is returned as the rest, so the two add up', () => {
-    const { by, other } = splitSales([
-      { userId: 'u-thomas', seller: 'Thomas', units: 1, value: 3_400_000.1 },
-      { userId: 'u-thomas', seller: 'Thomas', units: 1, value: 1_000_000.2 },
-      { userId: 'u-boss', seller: 'Lennie', units: 1, value: 2_000_000 },
-      { userId: null, seller: 'WALK IN', units: 1, value: 500_000 },
-    ], new Map([['u-thomas', 'e-thomas']]));
-    expect(by.get('e-thomas')).toEqual({ units: 2, value: 4_400_000.3 });
-    expect(other).toEqual({ units: 2, value: 2_500_000, names: ['Lennie', 'WALK IN'] });
-  });
 });
 
 /**
@@ -163,10 +169,21 @@ describe('the figures, from the service', () => {
   const build = (answers: Record<string, unknown>) => {
     const index = buildCandidateIndex([{ id: 'u-thomas', name: 'Thomas' }]);
     const links = { resolver: async () => ({ index, links: new Map() }), resolve: (n: string, r: { index: typeof index }) => resolveSeller(n, r.index) };
-    return new ManagerReportService(
-      db({ 'employee.findMany': [seller], 'dealStage.findMany': [{ key: 'completed', isWon: true, isLost: false }, { key: 'cancelled', isWon: false, isLost: true }], ...answers }) as never,
-      { daily: async () => null } as never, { team: async () => [] } as never, links as never,
-    );
+    const prisma = db({
+      'employee.findMany': [seller], 'user.findMany': [{ id: 'u-thomas', name: 'Thomas' }],
+      'dealStage.findMany': [{ key: 'completed', isWon: true, isLost: false }, { key: 'cancelled', isWon: false, isLost: true }], ...answers,
+    }) as never;
+    const rooms = new RoomSalesService(prisma, links as never, booking as never, { matchAgencies: async () => new Map([['siam homes', { id: 'a1', name: 'Siam Homes' }]]) } as never);
+    const ledger = new WorkLedgerService(prisma, rooms, {} as never);
+    return new ManagerReportService(prisma, { daily: async () => null } as never, { team: async () => [] } as never, ledger);
+  };
+  /** The Booking system: one room on hold and one reservation given up. */
+  const bookingRoom = { project: 'Love It', building: 'D', room: '818', state: 'on_hold', status: 'Hold', size: 32.5, type: '1BR', price: 3_000_000, seller: 'Thomas', agency: 'Siam Homes', since: '2026-11-12T03:00:00Z', url: null };
+  const booking = {
+    rooms: async () => ({ connected: true, error: null, readAt: '2026-11-30T00:00:00Z', rows: [bookingRoom] }),
+    moves: async () => ({ connected: true, error: null, readAt: '2026-11-30T00:00:00Z', rows: [
+      { ...bookingRoom, id: 'm1', room: '819', move: 'reservation_cancelled', at: '2026-11-15T03:00:00Z', to: 'Available' },
+    ] }),
   };
   const board = {
     'leadStatusHistory.findMany': [moved('kept', 'completed', '2026-11-10T03:00:00Z'), moved('undone', 'completed', '2026-11-11T03:00:00Z'), moved('undone', 'cancelled', '2026-11-11T03:02:00Z')],
@@ -193,8 +210,12 @@ describe('the figures, from the service', () => {
     expect(report.sales.sold).toEqual({ units: 2, value: 4_400_000 });
     expect(report.sales.cancelled).toEqual({ units: 1, value: 2_000_000 });
     expect(report.sales.rows.map((r) => `${r.date} ${r.state} ${r.seller}`)).toEqual([
-      '2026-11-30 sold MS SOMEBODY ELSE', '2026-11-20 cancelled Thomas', '2026-11-01 sold Thomas',
+      '2026-11-30 sold MS SOMEBODY ELSE', '2026-11-20 cancelled Thomas', '2026-11-15 reservation_cancelled Thomas', '2026-11-01 sold Thomas',
     ]);
+    // "which unit we sold, holding, cancel reservation, and by which seller, project, room, size, price"
+    expect(report.sales.rows.find((r) => r.state === 'sold' && r.seller === 'Thomas')).toMatchObject({ project: 'Love It', room: 'D · 818', size: 32.5, value: 3_400_000, agency: 'Siam Homes' });
+    expect(report.sales).toMatchObject({ givenUp: { units: 1 }, now: { onHold: { units: 1, value: 3_000_000 }, reserved: { units: 0 } }, booking: { connected: true, error: null }, latest: [] });
+    expect(report.sales.now.rows[0]).toMatchObject({ project: 'Love It', room: 'D · 818', size: 32.5, value: 3_000_000, seller: 'Thomas', agencyId: 'a1' });
     expect(report.sellers[0].month.sales).toMatchObject({ actual: 3_400_000, target: 6_800_000, pct: 50, units: 1 });
     expect(report.targets.sales.actual).toBe(4_400_000); // the team: the seller and the rest
     expect(report.targets.salesOther).toEqual({ units: 1, value: 1_000_000, names: ['MS SOMEBODY ELSE'] });
@@ -222,6 +243,51 @@ describe('the figures, from the service', () => {
     expect(report.sales.source).toBe('agency_care');
     expect(report.sales.sold).toEqual({ units: 1, value: 900_000 });
     expect(report.sellers[0].month.sales.actual).toBe(900_000);
+  });
+
+  it('a period without a sale shows the last ones, and when Mango was read', async () => {
+    process.env.MANGO_USER = 'x'; process.env.MANGO_PASS = 'x';
+    const syncedAt = new Date('2026-12-08T03:00:00Z');
+    const report = await build({ 'mangoSale.findMany': [{ ...mangoSale({ docno: 'A', saleName: 'MR ROTHERHAM T (THOMAS)', bookDate: bangkok('2026-11-30'), netAmount: 1 }), syncedAt }] })
+      .report({ id: 'boss' } as never, { from: '2026-12-08', to: '2026-12-08' });
+    expect(report.sales.sold.units).toBe(0);
+    expect(report.sales.latest.map((r) => [r.date, r.seller])).toEqual([['2026-11-30', 'Thomas']]);
+    expect(report.sales.mangoSyncedAt).toBe(syncedAt.toISOString());
+  });
+
+  /** "It has a bug and the data is not connected to our reports": made visits read 0 until the last step was saved. */
+  it('visits and calls count when they are made, with the missing reports marked, for everybody who went', async () => {
+    const harry = { ...seller, id: 'e-harry', name: 'Harry', userId: 'u-harry', teamId: 't1', team: { name: 'Team A' } };
+    const thomas = { ...seller, teamId: 't1', team: { name: 'Team A' } };
+    const plan = (id: string, over = {}) => ({
+      id, employeeId: 'e-thomas', employee: { name: 'Thomas' }, planDate: new Date('2026-11-10T00:00:00Z'), planTime: null, status: 'pending', outcome: null, workflowTemplate: 'routine_visit',
+      actionType: null, communicationType: null, plannedCommunicationType: null, agencyId: 'a1', agency: { id: 'a1', code: 'A1', name: 'Siam Homes' }, attendees: [], report: null, checkin: null, ...over,
+    });
+    const svc = build({
+      'employee.findMany': [harry, thomas], 'team.findMany': [{ id: 't1', name: 'Team A' }],
+      'teamTarget.findMany': [{ teamKey: 't1', period: '2026-11', visitTarget: 10, callTarget: null, salesTarget: null }],
+      'kpiTarget.findMany': [{ employeeId: 'e-thomas', visitTarget: 4, callTarget: 2, salesTarget: null }],
+      'visitPlan.findMany': [
+        plan('reported', { report: { id: 'r', summary: 'Met the owner' }, attendees: [{ employeeId: 'e-harry' }] }),
+        plan('checked-in', { checkin: { id: 'c', photos: [], _count: { photos: 0 } } }),
+        plan('not-yet'), plan('off', { status: 'cancelled', checkin: { id: 'c', photos: [], _count: { photos: 0 } } }),
+        plan('call', { workflowTemplate: 'call_appointment', communicationType: 'call' }),
+      ],
+    });
+    const report = await svc.report({ id: 'boss' } as never, november);
+    expect(report.agencyVisits).toMatchObject({ done: 2, reported: 1, missing: 1, planned: 3, agencies: 1 });
+    expect(report.agencyVisits.rows.map((r) => [r.id, r.reportState, r.seller]).sort()).toEqual([['checked-in', 'missing', 'Thomas'], ['reported', 'written', 'Thomas, Harry']]);
+    expect(report.agencyVisits.bySeller).toEqual([
+      { employeeId: 'e-thomas', seller: 'Thomas', count: 2, missing: 1, agencies: 1 }, { employeeId: 'e-harry', seller: 'Harry', count: 1, missing: 0, agencies: 1 },
+    ]);
+    expect(report.calls).toMatchObject({ done: 1, reported: 0, missing: 1 });
+    // the team: the visit two of them made together is one visit; its own target, and the sellers' where it has none
+    expect(report.targets.teams).toHaveLength(1);
+    const month = (f: { actual: number; target: number | null; targetFrom: string | null }) => [f.actual, f.target, f.targetFrom];
+    const t = report.targets.teams[0];
+    expect([t.name, t.sellers, month(t.calls)]).toEqual(['Team A', 2, [1, 2, 'sellers']]);
+    expect(t.visits.target).toBe(10);
+    expect(report.targets.visits).toMatchObject({ target: 4, targetFrom: 'sellers', actual: t.visits.actual });
   });
 
   it('a total is counted by the database, not by the length of the list under it', async () => {
@@ -288,6 +354,38 @@ describe('the call target is stored', () => {
   });
 });
 
+describe("a team's targets", () => {
+  const setup = () => {
+    const upsert = jest.fn(async (q: any) => q);
+    const prisma = { teamTarget: { upsert }, team: { findUnique: async ({ where }: any) => (where.id === 't1' ? { id: 't1' } : null) } };
+    return { upsert, svc: new ManagerReportService(prisma as never, {} as never, {} as never, {} as never) };
+  };
+  const boss = { id: 'boss' } as never;
+
+  it('is saved for the team or for everybody, and a field left out keeps its value', async () => {
+    const { svc, upsert } = setup();
+    await svc.setTeamTarget(boss, 'all', '2026-12', { visitTarget: '120', salesTarget: '' });
+    expect(upsert.mock.calls[0][0]).toMatchObject({
+      where: { teamKey_period: { teamKey: 'all', period: '2026-12' } }, update: { visitTarget: 120, salesTarget: null, updatedById: 'boss' },
+    });
+    expect(upsert.mock.calls[0][0].update).not.toHaveProperty('callTarget');
+    await svc.setTeamTarget(boss, 't1', '2026-12', { callTarget: 300 });
+    expect(upsert).toHaveBeenCalledTimes(2);
+  });
+
+  it('NEGATIVE - a team or a month that is not one is refused', async () => {
+    const { svc, upsert } = setup();
+    await expect(svc.setTeamTarget(boss, 'nobody', '2026-12', { callTarget: 1 })).rejects.toThrow(/not in the staff list/);
+    await expect(svc.setTeamTarget(boss, 'all', '2026-13', { callTarget: 1 })).rejects.toThrow(/yyyy-mm/);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('lives in a table of its own, added at start-up', () => {
+    expect(API('prisma', 'prisma.service.ts')).toContain('CREATE TABLE IF NOT EXISTS "team_targets"');
+    expect(SCHEMA).toMatch(/model TeamTarget \{[\s\S]*?@@unique\(\[teamKey, period\]\)\s+@@map\("team_targets"\)/);
+  });
+});
+
 describe('the Manager Report route', () => {
   const ctrl = API('manager-report', 'manager-report.controller.ts');
 
@@ -306,8 +404,9 @@ describe('the Manager Report route', () => {
     expect(svc).toContain('this.crm360.daily(');
     expect(svc).toContain("from '../dashboard/seller-activity-split'");
     expect(svc).toContain('overdueTaskWhere(today)');
-    // the visit target is measured as the KPI page measures it - both read the one saved target
-    expect(svc).toContain('isPhysicalVisitDone(p)');
+    // the targets are measured as the KPI page measures them, from the one work ledger (2026-12-08)
+    expect(svc).toContain('this.ledger.load(month)');
+    expect(API('kpi', 'kpi.service.ts')).toContain('this.ledger.load(');
     // orientations from the drill tags, not from the top-ten purpose list
     expect(svc).toContain("tagged('purpose:Project Orientation')");
     expect(svc).toContain('const asOf = targetAsOf(to, today)');

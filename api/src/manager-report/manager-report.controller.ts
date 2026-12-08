@@ -1,4 +1,4 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { InternalOnlyGuard, InternalSection } from '../common/internal-only.guard';
@@ -13,8 +13,9 @@ import { ManagerReportService } from './manager-report.service';
  * Managers and admins, and closers (who lead the sales teams and already set KPI targets). Never an
  * external agency login: it names customers, sellers and money.
  *
- * Targets are WRITTEN through the KPI routes (POST /kpi/target/:employeeId, POST /kpi/target-bulk),
- * which own the kpi_targets table; this controller only reads them.
+ * A seller's targets are WRITTEN through the KPI routes (POST /kpi/target/:employeeId, POST
+ * /kpi/target-bulk), which own the kpi_targets table; this controller reads them. A team's targets
+ * (team_targets) are read and written here.
  */
 @Controller('manager-report')
 @UseGuards(InternalOnlyGuard)
@@ -57,14 +58,26 @@ export class ManagerReportController {
     return this.service.onlineLeads({ from, to, employeeId: employeeId?.trim() || undefined, channel, skip });
   }
 
-  /** One seller's visits or calls of a month, as counted against the target: `?kind=visits|calls&period=yyyy-mm`. */
-  @Get('month-plans')
-  monthPlans(@Query('period') period?: string, @Query('employeeId') employeeId?: string, @Query('kind') kind?: string) {
-    return this.service.monthPlans({ period, employeeId: employeeId?.trim() || undefined, kind });
+  /**
+   * The records behind a number of the sellers' table or a target: `?kind=visit_agency,call_agency`
+   * (work-ledger.rules.ts), `?employeeId=`, `?search=`, a page at a time with `?skip=`.
+   */
+  @Get('work')
+  work(@Query() q: Record<string, string | undefined>) {
+    return this.service.work({
+      from: q.from, to: q.to, employeeId: q.employeeId?.trim() || undefined, teamId: q.teamId?.trim() || undefined, agencyId: q.agencyId?.trim() || undefined,
+      kind: q.kind, search: q.search, skip: q.skip, report: q.report,
+    });
   }
 
   @Get('targets')
   targets(@Query('period') period?: string) {
     return this.service.targets(period?.trim() || bangkokToday().slice(0, 7));
+  }
+
+  /** A team's targets of a month; `:teamKey` is a team id, or "all" for the whole sales team. */
+  @Post('team-targets/:teamKey')
+  setTeamTarget(@CurrentUser() user: RequestUser, @Param('teamKey') teamKey: string, @Query('period') period: string | undefined, @Body() body: Record<string, unknown>) {
+    return this.service.setTeamTarget(user, teamKey, period?.trim() || bangkokToday().slice(0, 7), body);
   }
 }

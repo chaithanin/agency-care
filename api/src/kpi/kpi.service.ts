@@ -1,11 +1,43 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
-import { physicalVisitWhere, callTextWhere, completedActivityWhere } from '../common/reporting-metrics'
+import { NOT_PHYSICAL_TEMPLATES, physicalVisitWhere } from '../common/reporting-metrics'
+import { OFF_PLAN_STATUSES, workedWhere } from '../common/activity-progress';
 import { businessInstantRange, monthRangeUTC } from '../common/day-range';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
-import { PLAN_WRITTEN_SELECT, planWritten, readPlanConversations } from '../common/written-report';
-import { TARGET_KEYS, cleanTarget } from '../manager-report/manager-report.rules';
+import { TARGET_KEYS, cleanTarget, monthEndOf } from '../manager-report/manager-report.rules';
 import { maySeeTask, taskViewer } from '../task/task-private.rules';
+import { WorkKind, WorkSum, byPerson, newestFirst, sumOf } from '../work-ledger/work-ledger.rules';
+import { WorkLedgerService } from '../work-ledger/work-ledger.service';
+
+/**
+ * The KPI figures and the work each one counts (2026-12-08: "this data is not correct, not synced, need
+ * to map the correct information"). Calls, orientations, customers and holds were counted from finished
+ * TASKS by their tag, and sales from a table nothing writes any more, so a seller's real work read as 0.
+ * They now come from the work ledger, the same list the Seller Report and Agency Performance count.
+ */
+export const KPI_FIGURES = {
+  visit: ['visit_agency'],
+  call: ['call_agency'],
+  text: ['text_agency'],
+  call_or_text: ['call_or_text'],
+  visit_us: ['agency_visits_us'],
+  orientation: ['orientation'],
+  customer: ['have_customer'],
+  old_customer: ['old_customer'],
+  followup_hold: ['holding'],
+  sales: ['sold'],
+} as const satisfies Record<string, readonly WorkKind[]>;
+/** Work done with an agency or a customer: everything but the rooms held and sold. */
+const ACTIVITY_KINDS: WorkKind[] = [
+  'visit_agency', 'call_agency', 'text_agency', 'call_or_text', 'agency_visits_us', 'agency_called_us', 'agency_texted_us',
+  'have_customer', 'old_customer', 'orientation', 'new_agency',
+];
+
+/** The visits that were to be made: not cancelled or moved, not a call, not a report without a visit. */
+const plannedVisitsWhere = () => ({
+  status: { notIn: OFF_PLAN_STATUSES as never },
+  OR: [{ workflowTemplate: { notIn: NOT_PHYSICAL_TEMPLATES } }, { workflowTemplate: null }],
+});
 
 @Injectable()
 export class KpiService {
@@ -22,7 +54,18 @@ export class KpiService {
     return r;
   }
 
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private ledger: WorkLedgerService) {}
+
+  /** The month's work of everyone, read once: per person, and how many activities each has. */
+  private async monthWork(period: string) {
+    const { items, people } = await this.ledger.load({ from: `${period}-01`, to: monthEndOf(`${period}-01`) })
+    const { by } = byPerson(items, new Set(people.map((p) => p.id)))
+    const activities = new Map<string, number>()
+    for (const i of items) {
+      if (i.kinds.some((k) => ACTIVITY_KINDS.includes(k))) for (const p of i.people) activities.set(p, (activities.get(p) ?? 0) + 1)
+    }
+    return { by, activities, total: sumOf(items) }
+  }
 
   /**
    * The visit and new-agency targets of the month's plan (Scheduling, Monthly Targets), or null when
@@ -38,66 +81,32 @@ export class KpiService {
   }
 
   // Get or compute KPI for a single employee in a period
-  async getEmployeeKpi(employeeId: string, period: string) {
+  async getEmployeeKpi(employeeId: string, period: string, work?: { by: Map<string, WorkSum>; activities: Map<string, number> }) {
     // Half-open and UTC, from the shared helper: `lte` on the old midnight end date dropped every
     // task and agency recorded after midnight on the last day of the month out of that month.
-    const { start: startDate, endExclusive } = this.monthRange(period);
-    // `planDate` is `@db.Date` and keeps the keys above; `doneAt` and an agency's `createdAt` are
-    // timestamps and take the Bangkok instants of the same month (owner, 2026-11-19).
-    const monthAt = businessInstantRange({ gte: startDate, lt: endExclusive });
-
-    // Get or create KpiTarget record
-    let kpi = await this.prisma.kpiTarget.findUnique({
-      where: { employeeId_period: { employeeId, period } },
-      include: { employee: { select: { name: true, code: true, position: true } } },
-    })
-
-    // Calculate actuals from real data
-    const taskWhere = { assignedToId: employeeId, status: 'done' as const, doneAt: monthAt };
-    const [visitActual, callTextActual, completedActivityActual, followupActual, salesActual, callCount, orientationCount, customerCount, holdingCount, followupCustomerCount] = await Promise.all([
-      // #reporting-R2 — "Visited" = physical visit, history-preserving: done AND NOT Call/Text, with
-      // legacy workflowTemplate=NULL STILL counted. Call/Text (call_appointment) is carved out so a
-      // completed remote contact never inflates the physical Visited number.
-      this.prisma.visitPlan.count({
-        where: { employeeId, planDate: { gte: startDate, lt: endExclusive }, ...physicalVisitWhere() },
-      }),
-      // #reporting-R2 — separate Call/Text metric: done AND workflowTemplate='call_appointment'.
-      this.prisma.visitPlan.count({
-        where: { employeeId, planDate: { gte: startDate, lt: endExclusive }, ...callTextWhere() },
-      }),
-      // #reporting-R2 — generic "Completed Activities" umbrella: any done VisitPlan (incl. legacy null).
-      this.prisma.visitPlan.count({
-        where: { employeeId, planDate: { gte: startDate, lt: endExclusive }, ...completedActivityWhere() },
-      }),
-      // Completed tasks this period
-      this.prisma.task.count({ where: taskWhere }),
-      // Sales amount this period (from SalesActivity)
-      this.prisma.salesActivity.aggregate({
-        where: { visitPlan: { employeeId, planDate: { gte: startDate, lt: endExclusive } } },
-        _sum: { amount: true },
-      }).then(r => r._sum.amount ?? 0),
-      // Activity breakdown by tag
-      this.prisma.task.count({ where: { ...taskWhere, tag: 'call' } }),
-      this.prisma.task.count({ where: { ...taskWhere, tag: 'orientation' } }),
-      this.prisma.task.count({ where: { ...taskWhere, tag: 'customer' } }),
-      this.prisma.task.count({ where: { ...taskWhere, tag: 'followup_hold' } }),
-      this.prisma.task.count({ where: { ...taskWhere, tag: 'followup' } }),
+    const { start, endExclusive } = this.monthRange(period);
+    // `doneAt` and an agency's `createdAt` are timestamps and take the Bangkok instants of the same
+    // month (owner, 2026-11-19).
+    const monthAt = businessInstantRange({ gte: start, lt: endExclusive });
+    const [{ by, activities }, had, followupActual, newAgencyActual] = await Promise.all([
+      work ?? this.monthWork(period),
+      this.prisma.kpiTarget.findUnique({ where: { employeeId_period: { employeeId, period } }, select: { id: true } }),
+      this.prisma.task.count({ where: { assignedToId: employeeId, status: 'done', doneAt: monthAt } }),
+      this.prisma.agency.count({ where: { addedById: employeeId, createdAt: monthAt } }),
     ])
-
-    // New agencies added this period (by this employee)
-    const newAgencyActual = await this.prisma.agency.count({
-      where: { addedById: employeeId,
-        createdAt: monthAt },
-    })
+    const mine = by.get(employeeId) ?? sumOf([])
+    const figure = (f: keyof typeof KPI_FIGURES) => KPI_FIGURES[f].reduce((n, k) => n + mine.counts[k], 0)
+    const visitActual = figure('visit')
+    const salesActual = mine.soldValue
 
     // The plan only fills a row that does not exist yet.
-    const plan = kpi ? null : await this.planTargets(employeeId, period)
+    const plan = had ? null : await this.planTargets(employeeId, period)
 
     // Upsert KpiTarget with actuals. `update` writes no target: it used to copy the Monthly Plan's
     // over the row on every read, so a visit target set in the Manager Report or on the KPI page
     // itself was gone the next time anyone opened the KPI page (2026-12-07). A plan saved later
     // reaches the row from SchedulingService.upsertTarget.
-    kpi = await this.prisma.kpiTarget.upsert({
+    const kpi = await this.prisma.kpiTarget.upsert({
       where: { employeeId_period: { employeeId, period } },
       create: {
         employeeId, period,
@@ -121,9 +130,10 @@ export class KpiService {
     return {
       ...kpi,
       visitActual, newAgencyActual, salesActual, followupActual,
-      // #reporting-R2 — additive metrics; do NOT replace visitActual ("Visited").
-      callTextActual, completedActivityActual,
-      callCount, orientationCount, customerCount, holdingCount, followupCustomerCount,
+      callCount: figure('call'), textCount: figure('text'), callOrTextCount: figure('call_or_text'), visitUsCount: figure('visit_us'),
+      orientationCount: figure('orientation'), customerCount: figure('customer'), oldCustomerCount: figure('old_customer'),
+      holdingCount: figure('followup_hold'), soldCount: figure('sales'),
+      completedActivityActual: activities.get(employeeId) ?? 0, reportsMissing: mine.reportsMissing,
       visitRate, newAgencyRate: newAgRate,
       overallRate: Math.round((visitRate + newAgRate) / 2),
     }
@@ -172,8 +182,9 @@ export class KpiService {
       select: { id: true, name: true, code: true, teamId: true },
     })
 
+    const work = await this.monthWork(period)
     const results = await Promise.all(
-      employees.map(e => this.getEmployeeKpi(e.id, period).catch(() => null))
+      employees.map(e => this.getEmployeeKpi(e.id, period, work).catch(() => null))
     )
     return results.filter(Boolean)
   }
@@ -195,12 +206,12 @@ export class KpiService {
     const monthAt = businessInstantRange({ gte: startDate, lt: endExclusive });
 
     const [totalAssigned, completed, newAgencies] = await Promise.all([
-      // Denominator unchanged (R2 §F — no completion-rate/denominator change).
+      // The visits planned, of which the next line counts the ones made. Until 2026-12-08 it was every
+      // plan, with calls and cancelled ones, so a team that made every visit did not reach 100%.
       this.prisma.visitPlan.count({
-        where: { employeeId: { in: teamIds }, planDate: { gte: startDate, lt: endExclusive } },
+        where: { employeeId: { in: teamIds }, planDate: { gte: startDate, lt: endExclusive }, ...plannedVisitsWhere() },
       }),
-      // #reporting-R2 — visit-oriented "completed" carves out Call/Text (history-preserving; legacy
-      // null still counts). Denominator (totalAssigned) intentionally left unchanged.
+      // #reporting-R2 — a visit made is not a Call/Text (history-preserving; legacy null still counts).
       this.prisma.visitPlan.count({
         where: { employeeId: { in: teamIds }, planDate: { gte: startDate, lt: endExclusive }, ...physicalVisitWhere() },
       }),
@@ -221,12 +232,10 @@ export class KpiService {
   async getAgencyKpi(agencyId: string) {
     const [visits30, visits90, leads, tasks] = await Promise.all([
       this.prisma.visitPlan.count({
-        where: { agencyId, status: 'done',
-          planDate: { gte: new Date(Date.now() - 30 * 86400000) } },
+        where: { agencyId, AND: [workedWhere()], planDate: { gte: new Date(Date.now() - 30 * 86400000) } },
       }),
       this.prisma.visitPlan.count({
-        where: { agencyId, status: 'done',
-          planDate: { gte: new Date(Date.now() - 90 * 86400000) } },
+        where: { agencyId, AND: [workedWhere()], planDate: { gte: new Date(Date.now() - 90 * 86400000) } },
       }),
       this.prisma.visitReport.aggregate({
         where: { visitPlan: { agencyId } },
@@ -255,18 +264,16 @@ export class KpiService {
     // Only `planDate` (@db.Date) is bounded here, so the keys are the whole answer.
     const { start: startDate, endExclusive } = this.monthRange(period);
 
-    const [totalVisits, completedVisits, totalAgencies, activeAgencies, totalSales] = await Promise.all([
-      // Denominator unchanged (R2 §F).
-      this.prisma.visitPlan.count({ where: { planDate: { gte: startDate, lt: endExclusive } } }),
-      // #reporting-R2 — visit-oriented "completed" carves out Call/Text (legacy null still counts).
+    const [totalVisits, completedVisits, totalAgencies, activeAgencies, work] = await Promise.all([
+      this.prisma.visitPlan.count({ where: { planDate: { gte: startDate, lt: endExclusive }, ...plannedVisitsWhere() } }),
+      // #reporting-R2 — a visit made is not a Call/Text (legacy null still counts).
       this.prisma.visitPlan.count({ where: { planDate: { gte: startDate, lt: endExclusive }, ...physicalVisitWhere() } }),
       this.prisma.agency.count(),
       this.prisma.agency.count({ where: { status: 'active' } }),
-      this.prisma.salesActivity.aggregate({
-        where: { visitPlan: { planDate: { gte: startDate, lt: endExclusive } } },
-        _sum: { amount: true },
-      }).then(r => r._sum.amount ?? 0),
+      this.monthWork(period),
     ])
+    // Rooms sold in Mango, the figure of CRM 360's Deals Closed and the Manager Report
+    const totalSales = work.total.soldValue
 
     return {
       period,
@@ -274,50 +281,38 @@ export class KpiService {
       completionRate: totalVisits ? Math.round((completedVisits / totalVisits) * 100) : 0,
       totalAgencies, activeAgencies,
       coverageRate: totalAgencies ? Math.round((activeAgencies / totalAgencies) * 100) : 0,
-      totalSales,
+      totalSales, soldUnits: work.total.counts.sold,
     }
   }
 
   // Drill-down: รายการกิจกรรมจริงเบื้องหลังตัวเลข KPI (คลิกตัวเลข → ดู records)
   async getActivities(employeeId: string, period: string, type: string, viewerId?: string) {
-    // Half-open and UTC, from the shared helper: `lte` on the old midnight end date dropped every
-    // task and agency recorded after midnight on the last day of the month out of that month.
-    const { start: startDate, endExclusive } = this.monthRange(period);
-    // `planDate` is `@db.Date` and keeps the keys above; `doneAt` and an agency's `createdAt` are
-    // timestamps and take the Bangkok instants of the same month (owner, 2026-11-19).
-    const monthAt = businessInstantRange({ gte: startDate, lt: endExclusive });
+    const { start, endExclusive } = this.monthRange(period);
+    const monthAt = businessInstantRange({ gte: start, lt: endExclusive });
 
-    if (type === 'visit') {
-      // #reporting-R2 — the "Visited" drill lists physical visits only (Call/Text carved out; legacy
-      // null preserved), matching the carved Visited count above.
-      const rows = await this.prisma.visitPlan.findMany({
-        where: { employeeId, planDate: { gte: startDate, lt: endExclusive }, ...physicalVisitWhere() },
-        include: { agency: { select: { code: true, name: true } }, report: PLAN_WRITTEN_SELECT.report },
-        orderBy: { planDate: 'desc' }, take: 500,
-      })
-      const talks = await readPlanConversations(this.prisma, rows.map((r) => r.id));
-      return rows.map(r => ({ date: r.planDate, agency: r.agency?.name ?? '', code: r.agency?.code ?? '', detail: planWritten(r, talks.get(r.id)) ?? '', status: r.status }))
+    if (type in KPI_FIGURES) {
+      // the very items the figure counted, with what the seller wrote
+      const kinds = KPI_FIGURES[type as keyof typeof KPI_FIGURES] as readonly WorkKind[]
+      const ledger = await this.ledger.load({ from: `${period}-01`, to: monthEndOf(`${period}-01`) }, true)
+      const mine = ledger.items.filter((i) => i.people.includes(employeeId) && i.kinds.some((k) => kinds.includes(k))).sort(newestFirst)
+      return (await this.ledger.describe(mine, ledger)).map((r) => ({
+        date: r.date, agency: r.agency ?? r.customer ?? '', code: r.agencyCode ?? '', detail: r.written ?? '', status: r.kinds[0],
+        customer: r.agency ? r.customer : null, project: r.project, room: r.room, size: r.size, value: r.value,
+        reportState: r.reportState, source: r.source, recordId: r.recordId, bookingId: r.bookingId, leadId: r.leadId, agencyId: r.agencyId,
+      }))
     }
     if (type === 'newAgency') {
       const rows = await this.prisma.agency.findMany({
         where: { addedById: employeeId, createdAt: monthAt },
-        select: { code: true, name: true, createdAt: true, province: true }, orderBy: { createdAt: 'desc' }, take: 500,
+        select: { id: true, code: true, name: true, createdAt: true, province: true }, orderBy: { createdAt: 'desc' }, take: 500,
       })
-      return rows.map(r => ({ date: r.createdAt, agency: r.name, code: r.code, detail: r.province ?? '', status: 'new' }))
+      return rows.map(r => ({ date: r.createdAt, agency: r.name, code: r.code, detail: r.province ?? '', status: 'new', agencyId: r.id }))
     }
-    if (type === 'sales') {
-      const rows = await this.prisma.salesActivity.findMany({
-        where: { visitPlan: { employeeId, planDate: { gte: startDate, lt: endExclusive } } },
-        include: { visitPlan: { include: { agency: { select: { code: true, name: true } } } }, product: { select: { name: true } } },
-        orderBy: { createdAt: 'desc' }, take: 500,
-      })
-      return rows.map(r => ({ date: r.createdAt, agency: r.visitPlan?.agency?.name ?? '', code: r.visitPlan?.agency?.code ?? '', detail: `${r.product?.name ?? ''} x${r.qtySold} = ${r.amount}`, status: 'sale' }))
-    }
-    // task tags: call / orientation / customer / followup_hold / followup
-    const tag = ['call', 'orientation', 'customer', 'followup_hold', 'followup'].includes(type) ? type : null
-    if (tag) {
+    if (type === 'followup') {
+      // every task finished in the month: what the figure counts. The list used to hold only the tasks
+      // tagged Follow-up, so it was shorter than its own number.
       const rows = await this.prisma.task.findMany({
-        where: { assignedToId: employeeId, status: 'done', doneAt: monthAt, tag },
+        where: { assignedToId: employeeId, status: 'done', doneAt: monthAt },
         include: { agency: { select: { code: true, name: true } } },
         orderBy: { doneAt: 'desc' }, take: 500,
       })

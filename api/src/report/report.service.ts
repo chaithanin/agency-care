@@ -1,9 +1,10 @@
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { SELLING_POSITIONS, FIELD_VISIT_POSITIONS } from '../common/positions';
 import { PrismaService } from '../prisma/prisma.service';
+import { RoomSalesService } from '../work-ledger/room-sales.service';
 import { ReadTally } from '../common/partial-read';
 import { RequestUser } from '../common/current-user.decorator';
-import { bangkokToday, businessDayStart, endOfDayExclusive } from '../common/day-range';
+import { bangkokToday, businessDayStart, businessInstants, dayRangeFilter, endOfDayExclusive } from '../common/day-range';
 import { overdueTaskWhere } from '../task/task-overdue.rules';
 import { AGENCY_FILES_OMIT } from '../common/agency-bulk-omit';
 import {
@@ -16,10 +17,9 @@ import {
 } from './sales-list.rules';
 import { broughtACustomer } from '../common/agency-brought';
 import { reportsFor } from '../visit/visit-attendees.rules';
-import { indexMango, matchDeal } from '../integrations/mango-re/deal-match.rules';
 import { mangoConnected } from '../integrations/mango-re/mango-re.client';
 import {
-  SALE_AGENCY_BASIS, buildRows, roomsByAgency, summaryOf,
+  CTN_BOOKED, SALE_AGENCY_BASIS, buildRows, roomsByAgency, summaryOf,
 } from './sale-agency-status.rules';
 import { AGENCY_ACTIVITY_BASIS, agencyActivityRows } from './agency-activity.rules';
 import {
@@ -94,7 +94,7 @@ export function staffNameKey(name: string | null | undefined): string {
 @Injectable()
 export class ReportService {
   private readonly logger = new Logger(ReportService.name);
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private rooms: RoomSalesService) {}
 
   /**
    * Who has a face, keyed by staff id and by login id (owner, 2026-10-02 - stage 2).
@@ -1187,6 +1187,7 @@ export class ReportService {
         employee: { select: { id: true } },
         agency: { select: { id: true, name: true } },
         report: { select: { visitType: true, newLeads: true } },
+        checkin: { select: { id: true } }, // a visit checked in was made (common/activity-progress.ts)
         attendees: { select: { employeeId: true } },
       },
     });
@@ -1439,6 +1440,11 @@ export class ReportService {
    *
    * Every counting rule lives in sale-agency-status.rules.ts, where it is written down. This method
    * only reads the rows and hands them over.
+   *
+   * 2026-12-08 ("not correct data, need to sync"): the CTN column read the events Booking was to push
+   * to us. None has ever arrived, so every agency showed 0 rooms and "With a booking" was 0 of 1,000.
+   * It now reads the rooms from Booking itself; the stored events are used only where Booking cannot
+   * be read. Mango's sales take their agency from our deal on the room, or from the room in Booking.
    */
   async saleAgencyStatus(user: RequestUser, q: { saleId?: string; from?: string; to?: string } = {}) {
     // Every read that can fail goes through the tally, so a short figure says it is short rather
@@ -1452,9 +1458,11 @@ export class ReportService {
     // token, never from a `saleId` the page sent — that is the whole of this endpoint's security.
     const ownScope = !isManager ? (user.employeeId ?? '__none__') : null;
 
-    // `occurredAt` and `stageChangedAt` are both timestamps, so the whole range is the Bangkok
-    // instant pair. Nothing date-only is bounded in this method.
-    const inRange = q.from && q.to ? businessRange(q.from, q.to) : undefined;
+    // Everything bounded here is a timestamp, so the whole range is the Bangkok instant pair. One end
+    // may be left open. No dates is everything up to now.
+    const asked = businessInstants(dayRangeFilter(q.from?.trim() || undefined, q.to?.trim() || undefined, 'The sale status dates'));
+    const instants = { gte: asked?.gte ?? new Date(0), lt: asked?.lt ?? new Date(Date.now() + 86_400_000) };
+    const within = (at: string | null) => !asked || (!!at && new Date(at) >= instants.gte && new Date(at) < instants.lt);
 
     const [sellers, assignments, agencies, stages] = await Promise.all([
       this.prisma.employee.findMany({
@@ -1478,51 +1486,37 @@ export class ReportService {
     const agencyIds = new Set(
       assignments.filter((a) => a.isActive && sellers.some((s) => s.id === a.employeeId)).map((a) => a.agencyId),
     );
+    const range = { from: q.from?.trim() || null, to: q.to?.trim() || null };
     if (!agencyIds.size) {
-      return { rows: [], summary: summaryOf([]), basis: SALE_AGENCY_BASIS, mangoAvailable: false, ...reads.status };
+      return {
+        rows: [], summary: summaryOf([]), basis: SALE_AGENCY_BASIS, range, mangoAvailable: false,
+        sources: { booking: { connected: false, error: null as string | null, readAt: null as string | null }, mangoSyncedAt: null as string | null }, ...reads.status,
+      };
     }
     const ids = [...agencyIds];
 
-    const [events, deals, mangoRows] = await Promise.all([
-      this.prisma.bookingEvent.findMany({
-        where: { agencyId: { in: ids }, ...(inRange ? { occurredAt: inRange } : {}) },
-        select: { agencyId: true, project: true, roomCode: true, toStatus: true, occurredAt: true },
-        take: 20000,
-      }).catch(reads.emptyOn('the CTN booking events')),
+    const [live, deals] = await Promise.all([
+      this.rooms.load(instants, reads, { moves: false }),
       this.prisma.booking.findMany({
-        where: { agencyId: { in: ids }, deletedAt: null, ...(inRange ? { stageChangedAt: inRange } : {}) },
+        where: { agencyId: { in: ids }, deletedAt: null, ...(asked ? { stageChangedAt: instants } : {}) },
         take: 10000,
       }),
-      // Mango has no agency of its own — a sale is linked through the DEAL that matches it, which
-      // is why this reads the deals' own rows rather than trying to join Mango to an agency.
-      this.prisma.mangoSale.findMany({ take: 20000 }).catch(reads.emptyOn('the Mango sales')),
     ]);
+    const bookingRead = live.booking.connected && !live.booking.error;
+    const events = bookingRead
+      ? live.taken.filter((r) => r.agencyId && within(r.since))
+        .map((r) => ({ agencyId: r.agencyId, project: r.project, roomCode: [r.building, r.room].filter(Boolean).join(' '), toStatus: r.state === 'sold' ? CTN_BOOKED : r.status ?? r.state, occurredAt: r.since ?? new Date(0).toISOString() }))
+      : await this.prisma.bookingEvent.findMany({
+        where: { agencyId: { in: ids }, occurredAt: instants },
+        select: { agencyId: true, project: true, roomCode: true, toStatus: true, occurredAt: true },
+        take: 20000,
+      }).catch(reads.emptyOn('the CTN booking events'));
 
     const names = { user: new Map<string, string>(), agency: new Map<string, string>() };
     const dealRows = deals.map((d) => salesListRow(d as never, names));
-    const index = indexMango(mangoRows as never);
-    // the linked project's name when no "Other" name was typed — the match needs a project
-    const projectIds = [...new Set(deals.map((d) => d.projectId).filter(Boolean))] as string[];
-    const projectNameOf = new Map(
-      (projectIds.length ? await this.prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true } }) : [])
-        .map((p) => [p.id, p.name]),
-    );
-    const mango = deals.map((d, i) => {
-      const m = matchDeal(
-        { id: d.id, bookingNo: d.bookingNo, projectName: d.projectName || (d.projectId ? projectNameOf.get(d.projectId) ?? null : null), unit: d.unit, value: dealRows[i].value },
-        index,
-        { connected: mangoConnected(), rows: (mangoRows as unknown[]).length },
-      );
-      return m.docno && d.agencyId
-        ? {
-            agencyId: d.agencyId,
-            units: dealRows[i].units,
-            value: m.mangoNetAmount ?? 0,
-            at: m.contractDate ? new Date(m.contractDate).toISOString() : null,
-            cancelled: m.status === 'cancelled_in_mango',
-          }
-        : null;
-    }).filter(Boolean) as Parameters<typeof buildRows>[0]['mango'];
+    const mango = live.sold.filter((r) => r.agencyId).map((r) => ({
+      agencyId: r.agencyId as string, units: r.units, value: r.value ?? 0, at: r.date, cancelled: false,
+    }));
 
     const rows = buildRows({
       sellers,
@@ -1546,9 +1540,15 @@ export class ReportService {
       rows,
       summary: summaryOf(rows),
       basis: SALE_AGENCY_BASIS,
+      range,
       // Said out loud: with no Mango rows the Mango column is empty for a reason that has nothing
       // to do with these agencies, exactly as on Closed Deals.
-      mangoAvailable: mangoConnected() && (mangoRows as unknown[]).length > 0,
+      mangoAvailable: live.mangoOn && live.mango.length > 0,
+      sources: {
+        booking: live.booking, mangoSyncedAt: live.mangoSyncedAt,
+        /** Mango sales of the period whose room is on no deal and no agency: they are in no row above. */
+        mangoWithoutAgency: live.sold.length - mango.length, mangoSold: live.sold.length,
+      },
       ...reads.status,
     };
   }

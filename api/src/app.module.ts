@@ -90,6 +90,7 @@ import { DealsModule } from './deals/deals.module';
 import { UnitHoldModule } from './deals/unit-hold.module';
 import { Crm360Module } from './crm360/crm360.module';
 import { ManagerReportModule } from './manager-report/manager-report.module';
+import { WorkLedgerModule } from './work-ledger/work-ledger.module';
 import { AcquisitionModule } from './acquisition/acquisition.module';
 import { DepositsModule } from './deposits/deposits.module';
 import { VenioModule } from './venio/venio.module';
@@ -242,6 +243,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     DealsModule,
     Crm360Module,
     ManagerReportModule,
+    WorkLedgerModule,
     AcquisitionModule,
     DepositsModule,
     VenioModule,

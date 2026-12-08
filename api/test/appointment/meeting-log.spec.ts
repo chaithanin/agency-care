@@ -183,10 +183,16 @@ describe('Meeting Log — sources', () => {
     expect(out).toMatchObject({ total: 5, capped: false, withNextAction: 3 });
   });
 
-  it('leaves out plans that are not done, deleted office visits, deleted appointments and appointments with no report', async () => {
+  // "Done" is made since 2026-12-08: checked in, recorded or reported, before the last step is saved.
+  it('lists a plan that was made but whose last step is still open', async () => {
+    const { service } = svc({ visitPlan: [plan('p1', { status: 'pending' })] });
+    expect((await service.list(manager, oneDay)).rows.map((r) => r.id)).toEqual(['visit_plan:p1']);
+  });
+
+  it('leaves out plans that were not made, deleted office visits, deleted appointments and appointments with no report', async () => {
     const { service } = svc({
       appointment: [appt('a1', { report: null }), appt('a2', { deletedAt: new Date() })],
-      visitPlan: [plan('p1', { status: 'pending' }), plan('p2', { status: 'cancelled' })],
+      visitPlan: [plan('p1', { status: 'pending', report: null, checkin: null, communicationType: null }), plan('p2', { status: 'cancelled' })],
       officeVisit: [office('o1', { deletedAt: new Date() })],
     });
     expect((await service.list(manager, oneDay)).rows).toEqual([]);

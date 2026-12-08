@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert, Avatar, Box, Button, Chip, Dialog, DialogContent, DialogTitle, IconButton, LinearProgress, Link, MenuItem, Paper, Stack, Table, TableBody,
@@ -11,7 +11,6 @@ import CloseRoundedIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
 import DrillDown from '../components/DrillDown';
 import ActivityPlanTable, { type ActivityPlanRow } from '../components/ActivityPlanTable';
-import SearchField, { NoMatchRow } from '../components/SearchField';
 import WrittenReport from '../components/WrittenReport';
 import LoadError from '../components/LoadError';
 import IncompleteNotice from '../components/IncompleteNotice';
@@ -19,12 +18,13 @@ import PersonChip from '../components/PersonChip';
 import SellerTargetsDialog from '../components/SellerTargetsDialog';
 import { CardSkeleton } from '../components/Skeletons';
 import { presetRange } from '../components/dateRangePresets';
+import { BigTile, CellNumber, Empty, Fig, Grid, Paged, RowsTable, Section, num, usePaged } from '../components/reportBlocks';
 import { PicVisitModal, type PicVisitRef } from './Crm360FlowPage';
 import { AuthPhoto } from '../components/LeadPhotosTab';
 import { businessToday } from '../utils/today';
 import { formatDate, formatDateTime, formatMoney, formatMoneyShort } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
-import { textMatches, type SearchValue } from '../utils/textMatch';
+import { type SearchValue } from '../utils/textMatch';
 
 /**
  * Manager Report (owner, 2026-12-05): "the day full reporting from each department, sales, agency,
@@ -144,7 +144,6 @@ const PRESET_KEYS: { key: string; label: string }[] = [
   { key: 'last_month', label: 'Last month' },
 ];
 const TARGET_ROLES = ['super_admin', 'admin', 'manager', 'closer'];
-const num = (n: number | null | undefined) => (n ?? 0).toLocaleString('en-US');
 const MOVE_META: Record<DealMove, { label: string; color: 'primary' | 'warning' | 'success' | 'error' }> = {
   reservation: { label: 'Reservation', color: 'primary' },
   holding: { label: 'Holding', color: 'warning' },
@@ -175,59 +174,6 @@ const durationText = (s: number | null) => (s == null ? '—' : s >= 60 ? `${Mat
 
 // ── building blocks ───────────────────────────────────────────────────────────────────────────
 
-function Section({ id, title, hint, right, children }: { id: string; title: string; hint?: string; right?: ReactNode; children: ReactNode }) {
-  return (
-    <Paper id={`mr-${id}`} variant="outlined" sx={{ p: { xs: 2, md: 2.5 }, mb: 2.5, borderRadius: 2, scrollMarginTop: 80 }}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-start' }} gap={1} sx={{ mb: 1.5 }}>
-        <Box>
-          <Typography component="h2" sx={{ fontSize: { xs: 20, md: 24 }, fontWeight: 800, lineHeight: 1.2 }}>{title}</Typography>
-          {hint && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{hint}</Typography>}
-        </Box>
-        {right && <Box sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}>{right}</Box>}
-      </Stack>
-      {children}
-    </Paper>
-  );
-}
-
-/** A headline figure: big enough to read across a meeting room. */
-function BigTile({ label, value, sub, color, onClick, to }: { label: string; value: ReactNode; sub?: ReactNode; color: string; onClick?: () => void; to?: string }) {
-  return (
-    <DrillDown onClick={onClick} to={to} label={`Open ${label}`}>
-      <Paper variant="outlined" sx={{ p: 2, height: '100%', borderRadius: 2, borderTop: '5px solid', borderTopColor: color }}>
-        <Typography sx={{ fontSize: 16, fontWeight: 700, color: 'text.secondary' }}>{label}</Typography>
-        <Typography sx={{ fontSize: { xs: 36, md: 46 }, fontWeight: 800, lineHeight: 1.1, color, mt: 0.5 }}>{value}</Typography>
-        {sub && <Typography sx={{ fontSize: 14, color: 'text.secondary', mt: 0.5 }}>{sub}</Typography>}
-      </Paper>
-    </DrillDown>
-  );
-}
-
-/** A figure inside a section. Opens its records when it has any; a zero is plain text. */
-function Fig({ label, value, onClick, to, tone, active }: {
-  label: string; value: ReactNode; onClick?: () => void; to?: string; tone?: string;
-  /** Its list is the one shown below the figures. */
-  active?: boolean;
-}) {
-  const n = typeof value === 'number' ? value : 1;
-  return (
-    <DrillDown onClick={n > 0 ? onClick : undefined} to={n > 0 ? to : undefined} active={active} label={`Open ${label}`}>
-      <Box sx={{ p: 1.5, height: '100%', borderRadius: 1.5, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider' }}>
-        <Typography sx={{ fontSize: 30, fontWeight: 800, lineHeight: 1.1, color: tone ?? 'text.primary' }}>{typeof value === 'number' ? num(value) : value}</Typography>
-        <Typography sx={{ fontSize: 15, fontWeight: 600, color: 'text.secondary', mt: 0.25 }}>{label}</Typography>
-      </Box>
-    </DrillDown>
-  );
-}
-
-function Grid({ min = 170, children }: { min?: number; children: ReactNode }) {
-  return <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: `repeat(auto-fill, minmax(${min}px, 1fr))` }}>{children}</Box>;
-}
-
-function Empty({ children }: { children: ReactNode }) {
-  return <Typography sx={{ py: 2, color: 'text.secondary', fontSize: 15 }}>{children}</Typography>;
-}
-
 function PaceChip({ t }: { t: TargetFig }) {
   const m = PACE_META[t.pace];
   return <Chip size="small" color={m.color} variant={t.pace === 'no_target' ? 'outlined' : 'filled'} label={t.pct === null ? m.label : `${t.pct}% · ${m.label}`} sx={{ fontWeight: 700 }} />;
@@ -255,111 +201,9 @@ function TargetCell({ t, money, label, onClick }: { t: TargetFig; money?: boolea
 const planFields = (r: PlanRow): SearchValue[] => [r.agency, r.seller, r.recipient, r.type, r.written, formatDate(r.date), r.status && statusLabel(r.status)];
 const planSearch = { placeholder: 'Search agency, seller or report', fields: planFields };
 
-/** A table that opens a record from each row, with a search box when the list is about activities. */
-function RowsTable<T>({ rows, cols, onRow, empty, max = 50, total, search }: {
-  rows: T[]; cols: { label: string; render: (r: T, query: string) => ReactNode; align?: 'left' | 'right' | 'center'; w?: number | string }[];
-  onRow?: (r: T) => void; empty: string; max?: number;
-  /** How many there are in all, when the list carries only the newest of them. */
-  total?: number;
-  search?: { placeholder: string; fields: (r: T) => SearchValue[] };
-}) {
-  const [all, setAll] = useState(false);
-  const [query, setQuery] = useState('');
-  if (!rows.length) return <Empty>{empty}</Empty>;
-  const found = search && query.trim() ? rows.filter((r) => textMatches(search.fields(r), query)) : rows;
-  const shown = all ? found : found.slice(0, max);
-  return (
-    <>
-      {search && (
-        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mb: 1 }}>
-          <SearchField value={query} onChange={setQuery} placeholder={search.placeholder} width="min(320px, 100%)" />
-          {query.trim() && <Typography variant="body2" color="text.secondary" role="status">{num(found.length)} of {num(rows.length)}</Typography>}
-        </Stack>
-      )}
-      <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
-        <Table size="small" sx={search ? { '& td': { verticalAlign: 'top' } } : undefined}>
-          <TableHead>
-            <TableRow>{cols.map((c) => <TableCell key={c.label} align={c.align} sx={{ fontWeight: 700, fontSize: 14, width: c.w }}>{c.label}</TableCell>)}</TableRow>
-          </TableHead>
-          <TableBody>
-            {shown.map((r, i) => (
-              <TableRow key={(r as { id?: string }).id ?? i} hover={!!onRow} onClick={onRow ? () => onRow(r) : undefined} sx={onRow ? { cursor: 'pointer' } : undefined}>
-                {cols.map((c) => <TableCell key={c.label} align={c.align} sx={{ fontSize: 15 }}>{c.render(r, query)}</TableCell>)}
-              </TableRow>
-            ))}
-            {!found.length && <NoMatchRow query={query} cols={cols.length} what="record" onClear={() => setQuery('')} />}
-          </TableBody>
-        </Table>
-      </TableContainer>
-      {found.length > max && (
-        <Button size="small" onClick={() => setAll((a) => !a)} sx={{ mt: 0.5 }}>{all ? 'Show fewer' : `Show ${total && total > rows.length ? 'the newest' : 'all'} ${num(found.length)}`}</Button>
-      )}
-      {!!total && total > rows.length && (
-        <Typography variant="body2" color="text.secondary">This list carries the newest {num(rows.length)} of {num(total)}. The figures above count all of them.</Typography>
-      )}
-    </>
-  );
-}
-
-/** A number in a table that opens what it counts; a zero is plain text, as in `Fig`. */
-function CellNumber({ n, label, onClick, children }: { n: number; label: string; onClick: () => void; children?: ReactNode }) {
-  if (!n) return <>{children ?? num(n)}</>;
-  return (
-    <Link component="button" type="button" underline="hover" aria-label={`Open ${label}`}
-      onClick={(e) => { e.stopPropagation(); onClick(); }}
-      sx={{ fontSize: 16, fontWeight: 700, textAlign: 'inherit', minHeight: 32, minWidth: 24 }}>
-      {children ?? num(n)}
-    </Link>
-  );
-}
-
 /** Planned calls, texts and visits: whether it was done says more than the bare status. */
 function PlanProgress({ r }: { r: PlanRow }) {
   return <Chip size="small" variant="outlined" color={r.done ? 'success' : statusColor(r.status)} label={r.done ? 'Done' : r.status === 'done' ? 'No report yet' : statusLabel(r.status)} />;
-}
-
-/**
- * A long list read a page at a time. The report carries the first page of some lists; the rest, and
- * the narrower lists behind each figure, are read when they are opened, so a list is as long as its
- * figure says.
- */
-function usePaged<T extends { id: string }>(path: string, params: Record<string, string>, first: T[] | null, total: number) {
-  const key = JSON.stringify(params);
-  const [rows, setRows] = useState<T[] | null>(first);
-  const [count, setCount] = useState(total);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const load = useCallback((skip: number) => {
-    setBusy(true); setError('');
-    return api.get<{ total: number; rows: T[] }>(path, { params: { ...JSON.parse(key), skip } })
-      .then((r) => {
-        setCount(r.data.total);
-        // a record added since the first page was read pushes the rest down a row: keep each once
-        setRows((old) => { const had = skip ? old ?? [] : []; const ids = new Set(had.map((x) => x.id)); return [...had, ...r.data.rows.filter((x) => !ids.has(x.id))]; });
-      })
-      .catch((e) => setError(errMsg(e)))
-      .finally(() => setBusy(false));
-  }, [path, key]);
-  const given = !!first;
-  useEffect(() => { if (!given) void load(0); }, [given, load]);
-  return { rows, count, busy, error, load };
-}
-
-/** The states around a paged list: loading, failed, and "Load more". */
-function Paged<T extends { id: string }>({ page, what, children }: { page: ReturnType<typeof usePaged<T>>; what: string; children: (rows: T[]) => ReactNode }) {
-  const { rows, count, busy, error, load } = page;
-  return (
-    <>
-      {busy && !rows && <LinearProgress />}
-      {error && <LoadError what={what} error={error} compact onRetry={() => void load(rows?.length ?? 0)} />}
-      {rows && children(rows)}
-      {rows && rows.length < count && (
-        <Button size="small" disabled={busy} onClick={() => void load(rows.length)} sx={{ mt: 0.5 }}>
-          {busy ? 'Loading…' : `Load more (${num(rows.length)} of ${num(count)})`}
-        </Button>
-      )}
-    </>
-  );
 }
 
 /** The phone log behind a figure: all the calls, the outgoing ones, or the missed and rejected ones. */
@@ -626,7 +470,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Box>
 
           {/* ── targets, month to date ── */}
-          <Section id="targets" title={`Targets · ${data.targets.period}`}
+          <Section id="mr-targets" title={`Targets · ${data.targets.period}`}
             hint={`Month to date (${formatDate(data.range.monthStart)} – ${formatDate(data.range.asOf)}). ${data.counting.targets ?? ''}`}
             right={canSetTargets ? <Button startIcon={<FlagRoundedIcon />} onClick={() => setTargetsOpen(true)}>Set targets</Button> : undefined}>
             {data.targets.sellersWithTargets === 0 ? (
@@ -641,7 +485,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── visitors ── */}
-          <Section id="visitors" title="Visitors at the office" hint={data.counting.visitors}
+          <Section id="mr-visitors" title="Visitors at the office" hint={data.counting.visitors}
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/reports?section=crm360')}>CRM 360°</Button>}>
             {!v ? <Empty>The visitor figures could not be read.</Empty> : (
               <>
@@ -706,7 +550,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── we visit agencies ── */}
-          <Section id="agency-visits" title="We visited agencies" hint={data.counting.agencyVisits}>
+          <Section id="mr-agency-visits" title="We visited agencies" hint={data.counting.agencyVisits}>
             <Grid>
               <Fig label="Visits done" value={data.agencyVisits.done} tone="#7c3aed" active={visitList === 'done'} onClick={showVisits('done')} />
               <Fig label="Visits planned" value={data.agencyVisits.planned} active={visitList === 'planned'} onClick={showVisits('planned')} />
@@ -767,7 +611,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── calls ── */}
-          <Section id="calls" title="Calls" hint={data.counting.calls}
+          <Section id="mr-calls" title="Calls" hint={data.counting.calls}
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/calls')}>Calls page</Button>}>
             <Grid>
               <Fig label="Call plans done" value={data.calls.done} tone="#0891b2" active={callList === 'done'} onClick={showCalls('done')} />
@@ -806,7 +650,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── online leads ── */}
-          <Section id="online-leads" title="Online leads" hint={data.counting.onlineLeads}
+          <Section id="mr-online-leads" title="Online leads" hint={data.counting.onlineLeads}
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/leads-registration')}>Leads report</Button>}>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
               <Chip color="secondary" label={`${num(data.onlineLeads.total)} leads`} variant={channel ? 'outlined' : 'filled'} aria-pressed={!channel}
@@ -822,7 +666,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── marketing ── */}
-          <Section id="marketing" title="Marketing" hint={`${data.counting.marketing ?? ''} Company-wide: ads are not split by seller.`}
+          <Section id="mr-marketing" title="Marketing" hint={`${data.counting.marketing ?? ''} Company-wide: ads are not split by seller.`}
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/reports?section=marketing')}>Marketing Report</Button>}>
             {!data.marketing.hasData && (
               <Alert severity="info" sx={{ mb: 1.5 }}>
@@ -881,7 +725,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── sold and cancelled ── */}
-          <Section id="sales" title="Units booked / closed, and cancelled" hint={data.sales.source === 'mango' ? data.counting.sales : data.counting.salesFallback}
+          <Section id="mr-sales" title="Units booked / closed, and cancelled" hint={data.sales.source === 'mango' ? data.counting.sales : data.counting.salesFallback}
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/bookings/sold')}>Sold Deals</Button>}>
             <Grid min={200}>
               {(Object.keys(SALE_META) as SaleState[]).map((k) => (
@@ -912,7 +756,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── deals ── */}
-          <Section id="deals" title="Deals that moved on the board" hint={data.counting.deals}
+          <Section id="mr-deals" title="Deals that moved on the board" hint={data.counting.deals}
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/bookings/holding')}>Holding board</Button>}>
             <Grid min={200}>
               {(Object.keys(MOVE_META) as DealMove[]).map((m) => {
@@ -949,7 +793,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── tasks ── */}
-          <Section id="tasks" title="Pending tasks" hint={data.counting.tasks}
+          <Section id="mr-tasks" title="Pending tasks" hint={data.counting.tasks}
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/management')}>Management board</Button>}>
             {(() => {
               const who = data.person ? personParam(data.person.employeeId, data.person.name) : '';
@@ -984,7 +828,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── meetings ── */}
-          <Section id="meetings" title="Meetings" hint="Management meetings in the period, with their agenda and action items."
+          <Section id="mr-meetings" title="Meetings" hint="Management meetings in the period, with their agenda and action items."
             right={<Button size="small" endIcon={<OpenInNewRoundedIcon />} onClick={() => nav('/management/meetings')}>All meetings</Button>}>
             <RowsTable rows={data.meetings} empty="No meeting in this period." onRow={(m) => nav(`/management/meetings/${m.id}`)}
               cols={[
@@ -998,7 +842,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── photo reports ── */}
-          <Section id="photos" title="Photo reports" hint={data.counting.photos}>
+          <Section id="mr-photos" title="Photo reports" hint={data.counting.photos}>
             <Typography sx={{ fontWeight: 800, fontSize: 17, mb: 1 }}>
               Customer photo reports · {num(data.photos.customerReports.total)} photos, {num(data.photos.customerReports.customers)} customers
             </Typography>
@@ -1042,7 +886,7 @@ export default function ManagerReportPage({ role }: { role?: string }) {
           </Section>
 
           {/* ── sellers ── */}
-          <Section id="sellers" title="Each seller" hint={`The period's work, and ${data.targets.period} against the targets (month to date). Press a name to see the report for that person, or a number to see what it counts.`}>
+          <Section id="mr-sellers" title="Each seller" hint={`The period's work, and ${data.targets.period} against the targets (month to date). Press a name to see the report for that person, or a number to see what it counts.`}>
             <TableContainer sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
               <Table size="small">
                 <TableHead>

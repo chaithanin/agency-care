@@ -59,17 +59,17 @@ const plan = (over: Record<string, unknown>) => ({
   ...over,
 });
 
-// Harry's day, as in the screenshot: Call 1/4, We Visit Them 0/1 - plus every other kind.
+// Harry's day, as in the screenshot: 4 calls planned, We Visit Them 0/1 - plus every other kind.
 const PLANS = [
   plan({ workflowTemplate: 'call_appointment', communicationType: 'call', status: 'done', report: REPORT }),
-  plan({ workflowTemplate: 'call_appointment', communicationType: 'call' }),
+  plan({ workflowTemplate: 'call_appointment', communicationType: 'call' }), // recorded, report still to write: made (2026-12-08)
   plan({ workflowTemplate: 'call_appointment', plannedCommunicationType: 'call' }),
   plan({ workflowTemplate: 'call_followup' }),
   plan({ workflowTemplate: 'routine_visit' }),
   plan({ workflowTemplate: 'call_appointment', communicationType: 'text', status: 'done', report: REPORT }),
   plan({ workflowTemplate: 'call_appointment' }), // unmarked
   plan({ actionType: 'visit_us' }),
-  plan({ workflowTemplate: 'bring_customer', status: 'done', report: null }), // done without a report: not done
+  plan({ workflowTemplate: 'bring_customer', status: 'done', report: null }), // done without a report: made, with the red mark
   plan({ actionType: 'event' }),
   // NEGATIVE - counted nowhere, listed nowhere
   plan({ workflowTemplate: 'call_appointment', communicationType: 'call', status: 'cancelled', report: REPORT }),
@@ -96,7 +96,7 @@ describe('a cell opens exactly what it counts', () => {
     const ov: any = await svc.overview('2026-12-03', '2026-12-03');
     const split = ov.sellers.find((s: any) => s.id === 'e1').split;
     // CONTROL - the fixture really exercises the columns of the screenshot
-    expect(split.call).toEqual({ done: 1, planned: 4 });
+    expect(split.call).toEqual({ done: 2, planned: 4 });
     expect(split.weVisit).toEqual({ done: 0, planned: 1 });
     for (const bucket of SELLER_ACTIVITY_BUCKETS) {
       const rows = await svc.sellerPlans('e1', bucket, '2026-12-03', '2026-12-03');

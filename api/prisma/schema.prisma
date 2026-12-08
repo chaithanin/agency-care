@@ -1149,6 +1149,24 @@ model KpiTarget {
   @@map("kpi_targets")
 }
 
+// Monthly targets of a whole team (2026-12-08: "set up team target or individual target"). Beside the
+// sellers' own targets in kpi_targets, never instead of them: with no row here a team's target is the
+// sum of its sellers'.
+model TeamTarget {
+  id          String   @id @default(cuid())
+  teamKey     String   @map("team_key") // Team.id, or "all" for the whole sales team
+  period      String // "2026-12" (YYYY-MM)
+  salesTarget Float?   @map("sales_target")
+  visitTarget Int?     @map("visit_target")
+  callTarget  Int?     @map("call_target")
+  updatedById String?  @map("updated_by_id") // User.id
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([teamKey, period])
+  @@map("team_targets")
+}
+
 // ตารางงานรายวัน ต่อพนักงาน
 model DailySchedule {
   id         String   @id @default(cuid())

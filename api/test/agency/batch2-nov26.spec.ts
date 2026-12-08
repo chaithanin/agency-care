@@ -87,9 +87,10 @@ describe('Booking → Holding reads the board (#9)', () => {
 });
 
 describe('Sold Deals — the Mango match uses the deal\'s linked project (#10)', () => {
+  // Moved 2026-12-08: Sale Status now takes its Mango sales from RoomSalesService.
   it('both readers fall back to the project picked from the master list', () => {
-    for (const f of [api('deals', 'deals.service.ts'), api('report', 'report.service.ts')]) {
-      expect(f).toMatch(/d\.projectName \|\| \(d\.projectId \? projectNameOf\.get\(d\.projectId\) \?\? null : null\)/);
+    for (const f of [api('deals', 'deals.service.ts'), api('work-ledger', 'room-sales.service.ts')]) {
+      expect(f).toMatch(/d\.projectName \|\| \(d\.projectId \? projectName(Of)?\.get\(d\.projectId\) \?\? null : null\)/);
     }
   });
 });
