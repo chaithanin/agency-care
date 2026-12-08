@@ -10,6 +10,7 @@ import { CLOSED_TASK_STATUSES } from '../task/task-overdue.rules';
 import { onAnyTaskWhere, peopleOnTask } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
 import { ManagementService } from './management.service';
+import { TaskExtrasService } from './task-extras.service';
 import {
   STAFF_TASK_LISTS, StaffTaskCounts, StaffTaskList, StaffTaskState, addTask, inList, noTasks, staffTaskState,
 } from './staff-tasks.rules';
@@ -37,7 +38,7 @@ const MANAGEMENT = {
  */
 @Injectable()
 export class StaffTasksService {
-  constructor(private prisma: PrismaService, private visibility: WorkVisibilityService, private management: ManagementService) {}
+  constructor(private prisma: PrismaService, private visibility: WorkVisibilityService, private management: ManagementService, private extras: TaskExtrasService) {}
 
   private rangeOf(q: StaffTasksQuery) {
     const today = bangkokToday();
@@ -131,6 +132,6 @@ export class StaffTasksService {
       .sort((a, b) => rank[a.state] - rank[b.state]
         || (a.state === 'completed' ? time(b.t.doneAt) - time(a.t.doneAt) : first(a.t) - first(b.t))
         || a.t.id.localeCompare(b.t.id));
-    return { total: hits.length, rows: await this.management.rowsById(hits.slice(0, STAFF_TASK_ROWS).map((x) => x.t.id)) };
+    return { total: hits.length, rows: await this.extras.add(await this.management.rowsById(hits.slice(0, STAFF_TASK_ROWS).map((x) => x.t.id))) };
   }
 }

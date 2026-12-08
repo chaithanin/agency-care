@@ -24,8 +24,11 @@ export class MeetingsController {
   access(@CurrentUser() user: RequestUser) { return this.svc.access(user); }
 
   @Get()
-  list(@CurrentUser() user: RequestUser, @Query('type') type?: string, @Query('search') search?: string) {
-    return this.svc.list(user, { type, search });
+  list(
+    @CurrentUser() user: RequestUser, @Query('type') type?: string, @Query('search') search?: string,
+    @Query('from') from?: string, @Query('to') to?: string,
+  ) {
+    return this.svc.list(user, { type, search, from, to });
   }
 
   @Get(':id')

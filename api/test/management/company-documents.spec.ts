@@ -37,7 +37,11 @@ function make(doc: Row | null = { id: 'd1', title: 'SOP: visits', category: 'sop
   const audits: unknown[][] = [];
   const findMany = jest.fn().mockResolvedValue(doc ? [doc] : []);
   const prisma = {
-    employee: { findFirst: jest.fn(async (a: Row) => ({ position: POSITIONS[a.where.userId] ?? null })) },
+    employee: {
+      findFirst: jest.fn(async (a: Row) => ({ position: POSITIONS[a.where.userId] ?? null })),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    attachment: { findMany: jest.fn().mockResolvedValue([]) },
     companyDocument: {
       findUnique: jest.fn().mockResolvedValue(doc),
       findMany,

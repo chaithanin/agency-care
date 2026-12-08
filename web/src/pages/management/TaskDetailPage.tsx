@@ -7,7 +7,8 @@ import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import MgmtNav from './MgmtNav';
-import { BIG, PRIORITY, dueText, shownStatus } from './mgmt';
+import { BIG, LATE, PRIORITY, dueLine, isLate, statusOf, type TaskRow } from './mgmt';
+import { DelayMark, LastWords } from './TaskCard';
 import { formatDate, formatDateTime } from '../../utils/format';
 import LoadError from '../../components/LoadError';
 import PageBreadcrumbs from '../../components/PageBreadcrumbs';
@@ -16,7 +17,7 @@ import { TaskCustomerPanel, TaskHistory, TaskPeopleBanner, TaskQuickControls, ty
 import Attachments, { type AttachEntity } from '../../components/Attachments';
 import { ADMIN_ROLES, can, isAboveSales } from '../../auth/roleAccess';
 
-interface Detail {
+interface Detail extends Pick<TaskRow, 'firstDue' | 'lastWritten'> {
   id: string; title: string; status: string; priority: string; assignee?: string | null;
   dueDate?: string | null; overdueDays: number; projectName?: string | null; unitNo?: string | null;
   customerName?: string | null; description?: string | null; rejectReason?: string | null;
@@ -165,7 +166,8 @@ export default function TaskDetailPage() {
     );
   }
   if (!t) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 10 }}><CircularProgress /></Box>;
-  const st = shownStatus(t);
+  const st = statusOf(t.status);
+  const late = isLate(t);
   const done = t.checklist.filter((c) => c.done).length;
 
   return (
@@ -188,13 +190,14 @@ export default function TaskDetailPage() {
       )}
 
       {/* หัวเรื่อง — ตอบได้ทันทีว่างานอะไร ใคร เมื่อไร */}
-      <Paper sx={{ p: 3, borderLeft: `10px solid ${st.bg}`, borderRadius: 2, mb: 3 }}>
-        <Typography sx={{ fontSize: BIG.title, fontWeight: 900, mb: 1.5 }}>{t.title}</Typography>
-        <Box sx={{ display: 'inline-block', px: 2, py: 0.7, borderRadius: 2, bgcolor: st.bg, color: st.color, mb: 2 }}>
-          <Typography sx={{ fontSize: 18, fontWeight: 800 }}>
-            {STATUS_TEXT[t.status] ?? st.label}{t.overdueDays > 0 ? ` — ${t.overdueDays} day${t.overdueDays > 1 ? 's' : ''}` : ''}
-          </Typography>
-        </Box>
+      <Paper sx={{ p: { xs: 2, sm: 3 }, borderLeft: `10px solid ${late ? LATE : st.bg}`, borderRadius: 2, mb: 3 }}>
+        <Typography component="h1" sx={{ fontSize: BIG.title, fontWeight: 900, mb: 1.5, overflowWrap: 'anywhere' }}>{t.title}</Typography>
+        <Stack direction="row" spacing={1.5} useFlexGap flexWrap="wrap" alignItems="center" sx={{ mb: 2 }}>
+          <DelayMark task={t} size={20} />
+          <Box sx={{ px: 2, py: 0.7, borderRadius: 2, bgcolor: st.bg, color: st.color }}>
+            <Typography sx={{ fontSize: 18, fontWeight: 800 }}>{STATUS_TEXT[t.status] ?? st.label}</Typography>
+          </Box>
+        </Stack>
         <Grid container spacing={1.5}>
           {[
             ['Responsible', t.assignee ? `${t.assignee}${t.assigneePosition ? ` (${t.assigneePosition})` : ''}` : '—'],
@@ -202,7 +205,8 @@ export default function TaskDetailPage() {
               ? [['Together with', (t.assignees ?? []).slice(1).map((a) => a.name ?? '—').join(', ')]]
               : []),
             ['Assigned by', t.assignedBy ? `${t.assignedBy}${t.assignedByPosition ? ` (${t.assignedByPosition})` : ''}` : '—'],
-            ['Due', `${dueText(t.dueDate, t.overdueDays)}${t.dueTime ? ` at ${t.dueTime}` : ''}`],
+            ['Due', `${dueLine(t)}${t.dueTime ? ` at ${t.dueTime}` : ''}`],
+            ['Created', t.createdAt ? formatDateTime(t.createdAt) : '—'],
             ...(t.isRecurring ? [['Repeats', `${repeatText(t.recurringFreq)}${t.recurringUntil ? ` until ${formatDate(t.recurringUntil)}` : ''}`]] : []),
             ['Priority', PRIORITY[t.priority]?.label ?? 'Normal'],
             ['Who can see it', t.visibility === 'private' ? `Only ${[...(t.privateTo ?? []), 'the people on it'].join(', ')}` : 'All managers'],
@@ -250,8 +254,6 @@ export default function TaskDetailPage() {
 
       {/* The people, big; where the conversation stands; the customer; edit and status (owner, 2026-12-05) */}
       <TaskPeopleBanner t={t} />
-      <TaskCustomerPanel c={t.customer} />
-      <TaskQuickControls t={t} onChanged={() => { load(); setHistoryKey((k) => k + 1); }} />
 
       {/* What the task is about, and its files (owner, 2026-11-30) */}
       <Paper sx={{ p: 3, borderRadius: 2, mb: 3 }}>
@@ -259,12 +261,17 @@ export default function TaskDetailPage() {
         <Typography sx={{ fontSize: BIG.body, whiteSpace: 'pre-wrap', mb: 2 }} color={t.description ? 'text.primary' : 'text.secondary'}>
           {t.description || 'No description was written for this task.'}
         </Typography>
+        {/* the newest report or comment here too (owner, 2026-12-08: "show report text"); all of them are below */}
+        {t.lastWritten && <Box sx={{ mb: 2 }}><LastWords t={t} lines={8} fontSize={BIG.body} /></Box>}
         <Attachments entity="task" id={t.id} label="Files" />
         {/* the request's own files, where they live - not copied onto the task */}
         {t.source?.filesEntity && (
           <Box sx={{ mt: 2 }}><Attachments entity={t.source.filesEntity as AttachEntity} id={t.source.id} readOnly label={`${t.source.label} files`} /></Box>
         )}
       </Paper>
+
+      <TaskCustomerPanel c={t.customer} />
+      <TaskQuickControls t={t} onChanged={() => { load(); setHistoryKey((k) => k + 1); }} />
 
       {/* สิ่งที่ต้องทำ */}
       {t.checklist.length > 0 && (
@@ -381,7 +388,7 @@ export default function TaskDetailPage() {
           {(t.status === 'submitted' || t.status === 'done') && t.report && (
             <Paper variant="outlined" sx={{ p: 2 }}>
               <Typography fontWeight={800} sx={{ mb: 1 }}>Submitted Report</Typography>
-              <Stack spacing={0.5} sx={{ fontSize: 14 }}>
+              <Stack spacing={1} sx={{ fontSize: 17, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>
                 <div><b>Discussion:</b> {t.report.discussionSummary ?? '—'}</div>
                 <div><b>Feedback:</b> {t.report.customerFeedback ?? '—'}</div>
                 <div><b>Result:</b> {t.report.visitResult ?? '—'}</div>

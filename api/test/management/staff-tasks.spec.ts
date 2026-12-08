@@ -103,7 +103,9 @@ function world(level = 'company', tasks: Row[] = TASKS, team: string[] | null = 
   };
   const visibility = { levelFor: async () => level, teamEmployeeIds: async () => team, employeeIdFor: async () => 'e-ann' };
   const management = { rowsById: async (ids: string[]) => ids.map((id) => ({ id })) };
-  return { svc: new StaffTasksService(prisma as never, visibility as never, management as never), asked };
+  // faces, texts and dates are added to the rows this service found: task-board.spec.ts
+  const extras = { add: async (rows: Row[]) => rows };
+  return { svc: new StaffTasksService(prisma as never, visibility as never, management as never, extras as never), asked };
 }
 const ME = { id: 'u-me', role: 'manager' } as never;
 const ids = (r: { rows: Row[] }) => r.rows.map((x) => x.id);
