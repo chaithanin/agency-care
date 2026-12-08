@@ -251,6 +251,7 @@ export default function VisitDetailPage() {
   // The forms of a finished report are folded away; Edit on the report opens them.
   const [formsOpen, setFormsOpen] = useState(false);
   const formsRef = useRef<HTMLDivElement>(null);
+  const scrollToForm = useRef(false);
 
   const load = async () => {
     setLoadError(null);
@@ -362,7 +363,11 @@ export default function VisitDetailPage() {
   const reported = [plan.report?.summary, plan.report?.conversation, plan.report?.problems, plan.report?.actionPlan].some((v) => !!v?.trim());
   const finished = reported && plan.status === 'done';
   const pendingFollowUp = [followUps?.of, followUps?.next].some((f) => f?.state === 'pending');
-  const editReport = () => { setFormsOpen(true); requestAnimationFrame(() => formsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
+  const toForm = () => formsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // a folded form is scrolled to once it is open: before that the page is too short to get there
+  const editReport = () => {
+    if (finished && !formsOpen) { scrollToForm.current = true; setFormsOpen(true); } else toForm();
+  };
 
   return (
     <Box>
@@ -504,7 +509,7 @@ export default function VisitDetailPage() {
           <ExpandMoreIcon sx={{ transform: formsOpen ? 'rotate(180deg)' : 'none' }} />
         </ButtonBase>
       )}
-      <Collapse in={!finished || formsOpen}>
+      <Collapse in={!finished || formsOpen} onEntered={() => { if (scrollToForm.current) { scrollToForm.current = false; toForm(); } }}>
       {/* Guided workflow: stepper + checklist + outcome + next action.
           #call-text-redesign — hidden for Call / Text, which renders its own 4-stage UI below. */}
       {!isCallText && (
