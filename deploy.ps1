@@ -118,6 +118,15 @@ $OPTIONAL_SECRETS = [ordered]@{
   # Optional: until it exists /api/integrations/zoho/webhook answers 503 (closed) and leads still
   # arrive by the 30-minute sync.
   "ZOHO_WEBHOOK_SECRET"     = @("agency-zoho-webhook-secret")
+  # Web Push (2026-12-08): what makes a phone ring for a follow-up or a chat while the app is CLOSED.
+  # Never on the service before, so push was off. Optional: without both, they ring only while the app
+  # is open. Make the pair once with `npx web-push generate-vapid-keys`; a new pair later means every
+  # phone has to allow notifications again.
+  "VAPID_PUBLIC_KEY"        = @("agency-vapid-public-key")
+  "VAPID_PRIVATE_KEY"       = @("agency-vapid-private-key")
+  # respond.io's webhook signing keys, separated by commas. Optional: without them the webhook takes
+  # nothing and messages still arrive by the 15-minute read.
+  "RESPONDIO_WEBHOOK_KEYS"  = @("agency-respondio-webhook-keys")
   "VENIO_CLIENT_ID"         = @("venio-client-id")
   "VENIO_CLIENT_SECRET"     = @("venio-client-secret")
   "VENIO_SUBSCRIPTION_KEY"  = @("venio-subscription-key")
