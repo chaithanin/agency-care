@@ -97,6 +97,7 @@ export const REPORT_SECTIONS: { key: string; label: string; roles?: string[]; fe
   { key: 'crm360', label: 'CRM 360°' },
   { key: 'reports', label: 'Reports' },
   { key: 'kpi', label: 'KPI' },
+  { key: 'seller-report', label: 'Seller Report' },
   { key: 'sale-status', label: 'Sale Status' },
   { key: 'marketing', label: 'Marketing Report' },
   { key: 'incomplete-deals', label: 'Incomplete Deals' },

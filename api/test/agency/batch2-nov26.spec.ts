@@ -52,9 +52,10 @@ describe('Sale Status — every number opens its data (#14)', () => {
 
   it('each summary card sets the filter that yields its rows', () => {
     for (const f of ["showRows('with')", "showRows('without')", "showRows('disagree')", "showRows('')"]) expect(page).toContain(f);
-    // six cards, six clicks — a card without one would be a number that opens nothing
-    expect((page.match(/<Card label=/g) ?? []).length).toBe(6);
-    expect((page.match(/onClick=\{\(\) => showRows\(/g) ?? []).length).toBe(6);
+    // a card without a click would be a number that opens nothing
+    const cards = (page.match(/<Card label=/g) ?? []).length;
+    expect(cards).toBe(8);
+    expect((page.match(/onClick=\{\(\) => showRows\(/g) ?? []).length).toBe(cards);
   });
 
   it('the agency figures open the records: deals filtered to the agency, its Booking and Mango tabs', () => {
