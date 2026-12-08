@@ -1,4 +1,8 @@
-# WhatsApp messages into Agency Care — owner steps
+# WhatsApp, Facebook and Instagram messages into Agency Care — owner steps
+
+**Status 8 Dec 2026:** replies are switched on (`META_WA_REPLIES_ENABLED`, `META_DM_REPLIES_ENABLED`) and the saved
+Pook_GTG token already has every permission messaging needs, so no new token is needed. No customer message has
+arrived from Meta yet: the server log shows none in 30 days, only the test events of 28 November. Steps 5–8 are what is left.
 
 Agency Care already reads the WhatsApp Business accounts through the Pook_GTG system user.
 Incoming messages need two more secrets and the webhook in the Meta app. Claude never sees either value.
@@ -60,9 +64,23 @@ Until the app is published, the webhook receives only the dashboard's test event
 ## 6. Subscribe the app to each WhatsApp Business account
 
 Graph API Explorer, with the Pook_GTG token: `POST /<WABA id>/subscribed_apps` (once per WhatsApp account).
-Today only the test number +1 555-849-2514 is switched on in Agency Care.
+Today only the test number +1 555-849-2514 is switched on in Agency Care. An administrator switches on the number
+customers write to in Settings → Meta → WhatsApp numbers.
 
-## 7. Check
+## 7. Facebook and Instagram messages
 
-Send a WhatsApp message to the test number. It should appear on the customer's WhatsApp tab within seconds.
+Same callback URL and verify word as step 4:
+
+- App → Webhooks → Page: subscribe **messages** and **message_echoes** (echoes are answers typed in Meta's own inbox)
+- App → Webhooks → Instagram: subscribe **messages** (its echoes come with it)
+- Each Page, with that Page's own token: `POST /<Page id>/subscribed_apps?subscribed_fields=messages,message_echoes`.
+  This call replaces the Page's list of fields, so add `leadgen` if the Page already sends Lead Ads this way.
+
+Meta's pages disagree on whether a business that answers only its own Pages needs App Review (Advanced Access) for
+`pages_messaging` and `instagram_manage_messages`. Test with a person who has no role on the app: if their message
+does not arrive while one from an app administrator does, App Review is what is missing.
+
+## 8. Check
+
+Send a message to the number, the Page or the Instagram account. It should appear in Online Sale → Unified Inbox within seconds.
 Claude can confirm from the logs ("Meta webhook refused" = signature or secret problem).

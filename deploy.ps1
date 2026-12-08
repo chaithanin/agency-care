@@ -221,6 +221,13 @@ $ENV_VARS += ",DEAL_GRACE_DAYS=3"
 # here: a guessed label puts real spend under the wrong project and looks right doing it.
 $ENV_VARS += ",META_AD_ACCOUNTS=Victoria - Marina Golden Bay=4294362140876199;Harmonia=1540294691175804;Online Marketing 2023=746251493535165"
 
+# Staff may answer customers on WhatsApp (WA) and on Facebook and Instagram (DM) from the Unified Inbox
+# (owner, 2026-12-08). They open the Send button only: nothing is sent unless a person presses it.
+# Without these two lines the next deploy would switch replies off again, for the reason given above.
+# To stop replies on a channel, delete its line and deploy.
+$ENV_VARS += ",META_WA_REPLIES_ENABLED=true"
+$ENV_VARS += ",META_DM_REPLIES_ENABLED=true"
+
 # The Gemini model the three AI features call (owner, 2026-10-27). Pinned rather than left to the
 # code's default so the id production uses is visible in the file that defines the deployment,
 # instead of only in a fallback three services used to spell out one at a time.
