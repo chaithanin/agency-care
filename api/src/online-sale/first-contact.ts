@@ -4,7 +4,8 @@
  * (review, 2026-11-27: only the Contacted button did, so a seller who answered in the WhatsApp
  * Inbox was still chased and the manager still told):
  *   - Contacted (except a note)            customer-lead.service.ts recordContact
- *   - a reply from the WhatsApp Inbox      meta-whatsapp.service.ts
+ *   - a reply on WhatsApp, from either inbox  meta-whatsapp.service.ts
+ *   - a Facebook, Instagram or LINE reply  inbox.service.ts (and from Meta's own inbox, meta-messaging.service.ts)
  *   - an activity logged (call, LINE, …)   automation.service.ts onActivityLogged
  *   - the customer checked in at the gallery  gallery-appointment.service.ts
  *   - a customer brought by an agency      agency-matrix.service.ts

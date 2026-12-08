@@ -144,6 +144,7 @@ const ReportsHub = lazy(() => import('./pages/ReportsHub'));
 const SocialHub = lazy(() => import('./pages/social/SocialHub'));
 const OnlineLeadsPage = lazy(() => import('./pages/online-sale/OnlineLeadsPage'));
 const OnlineDashboardPage = lazy(() => import('./pages/online-sale/OnlineDashboardPage'));
+const InboxPage = lazy(() => import('./pages/online-sale/InboxPage'));
 const SocialSettingsPage = lazy(() => import('./pages/social/SocialSettingsPage'));
 const ZohoConnectionPage = lazy(() => import('./pages/ZohoConnectionPage'));
 const MetaConnectionPage = lazy(() => import('./pages/MetaConnectionPage'));
@@ -469,6 +470,7 @@ export default function App() {
         <Route path="/social-center/:tab/:id" element={<MarketingOnly><SocialCenterPage /></MarketingOnly>} />
         <Route path="/online-sale" element={<OnlineSaleOnly><OnlineLeadsPage /></OnlineSaleOnly>} />
         <Route path="/online-sale/dashboard" element={<OnlineSaleOnly><OnlineDashboardPage /></OnlineSaleOnly>} />
+        <Route path="/online-sale/inbox" element={<OnlineSaleOnly><InboxPage /></OnlineSaleOnly>} />
         {/* The online deals' own board (owner, 2026-11-30) - the Sales team's Leads no longer show them. */}
         <Route path="/online-sale/pipeline" element={<OnlineSaleOnly><DealsPage key="online" pipeline="online" /></OnlineSaleOnly>} />
         <Route path="/notifications" element={<NotificationsPage />} />

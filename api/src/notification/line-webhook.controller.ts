@@ -1,4 +1,4 @@
-import { Controller, Post, Req, Res, HttpCode, Logger } from '@nestjs/common';
+import { Controller, Post, Req, Res, HttpCode, Logger, Optional } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { ConfigService } from '@nestjs/config';
@@ -9,12 +9,14 @@ import { Public } from '../auth/guards';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { AgencyLineBotService } from './agency-line-bot.service';
 import { businessDay } from '../common/day-range';
+import { InboxIntakeService } from '../inbox/inbox-intake.service';
 
 interface LineEvent {
   type: string;
+  timestamp?: number;
   replyToken?: string;
   source?: { type: string; userId?: string; groupId?: string };
-  message?: { type: string; id: string; text?: string };
+  message?: { type: string; id: string; text?: string; fileName?: string; title?: string; address?: string };
   postback?: { data: string };
 }
 
@@ -34,6 +36,7 @@ export class LineWebhookController {
     private readonly lineContacts: LineContactService,
     private readonly richMenu: LineRichMenuService,
     private readonly agencyBot: AgencyLineBotService,
+    @Optional() private readonly inbox?: InboxIntakeService,
   ) {}
 
   /** LINE Webhook endpoint — ลงทะเบียนที่ LINE Developers Console */
@@ -113,6 +116,9 @@ export class LineWebhookController {
       return;
     }
 
+    // What people write to us goes to the Unified Inbox (2026-12-08); the bot's own commands do not
+    const { answeredByUs } = (event.type === 'message' && (await this.inbox?.lineMessage(event))) || { answeredByUs: false };
+
     // Text message
     if (event.type === 'message' && event.message?.type === 'text') {
       const raw = (event.message.text ?? '').trim();
@@ -167,8 +173,8 @@ export class LineWebhookController {
         return;
       }
 
-      // Default
-      await this.replyText(event.replyToken, '🤖 Type "help" to see available commands.');
+      // Default. Not while a colleague is talking to them: the bot would answer over them.
+      if (!answeredByUs) await this.replyText(event.replyToken, '🤖 Type "help" to see available commands.');
     }
 
     // Postback (from Flex Message buttons)

@@ -137,7 +137,9 @@ describe('the first answer, from every path', () => {
     const SRC = (...p: string[]) => readFileSync(join(__dirname, '..', '..', 'src', ...p), 'utf8');
     const callers: [string[], string][] = [
       [['customer-lead', 'customer-lead.service.ts'], 'markFirstContact(this.prisma, customerLeadId, now)'],
-      [['integrations', 'meta', 'meta-whatsapp.service.ts'], 'markFirstContact(this.prisma, lastIn.customerLeadId)'],
+      [['integrations', 'meta', 'meta-whatsapp.service.ts'], 'markFirstContact(this.prisma, m.customerLeadId)'],
+      [['integrations', 'meta', 'meta-messaging.service.ts'], 'markFirstContact(this.prisma, chat?.customerLeadId, m.sentAt)'],
+      [['inbox', 'inbox.service.ts'], 'markFirstContact(this.prisma, chat.customerLeadId, sentAt)'],
       [['automation', 'automation.service.ts'], 'markFirstContact(this.prisma, leadId)'],
       [['appointment', 'gallery-appointment.service.ts'], 'markFirstContact(this.prisma, before.leadId, now)'],
       [['agency-matrix', 'agency-matrix.service.ts'], 'markFirstContact(this.prisma, existing.id, date)'],

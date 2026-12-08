@@ -50,7 +50,8 @@ export interface TaskOriginProps {
 interface Props extends TaskOriginProps {
   open: boolean;
   onClose: () => void;
-  onCreated?: () => void;
+  /** `filesMissing`: files of the messages that could not be put on the task (Unified Inbox). */
+  onCreated?: (made?: { filesMissing?: number }) => void;
   /** Pre-filled title, e.g. "Follow up: Khun Somchai". */
   defaultTitle?: string;
   /** Pre-filled details, e.g. the message the task is made from. */
@@ -61,6 +62,10 @@ interface Props extends TaskOriginProps {
    * not sent: the server takes it from the message. One task per message, so it cannot repeat.
    */
   postTo?: string;
+  /** The messages the task is made from, when the route takes several (Unified Inbox, 2026-12-08). */
+  messageIds?: string[];
+  /** A line above the form, e.g. "From 3 messages. Their 2 files go with the task." */
+  note?: string;
   /**
    * The EMPLOYEE to pre-select as the assignee, e.g. the seller who looks after the agency
    * (owner, 2026-11-30: "assign a task to the seller or manager to contact this agency").
@@ -90,7 +95,7 @@ const initials = (name?: string | null) =>
  *   - who can see it (owner, 2026-12-08): all managers, or only you and the manager above you
  */
 export default function AddTaskDialog({
-  open, onClose, onCreated, defaultTitle, defaultDetails, defaultAssignedToId, originLabel, postTo,
+  open, onClose, onCreated, defaultTitle, defaultDetails, defaultAssignedToId, originLabel, postTo, messageIds, note,
   customerLeadId, depositId, onboardingId, dealId, agencyId, customerName,
 }: Props) {
   const photos = useStaffPhotos();
@@ -147,10 +152,11 @@ export default function AddTaskDialog({
       const [lead, ...others] = people;
       // The deal route fills in the lead, the agency and the customer name from the deal itself,
       // so they are not sent twice and cannot disagree with it.
-      await api.post(postTo ?? (dealId ? `/deals/${dealId}/tasks` : '/tasks'), {
+      const made = await api.post(postTo ?? (dealId ? `/deals/${dealId}/tasks` : '/tasks'), {
         title: title.trim(),
         dueDate: dueDate || undefined,
         priority,
+        ...(messageIds ? { messageIds } : {}),
         assignedToId: lead?.id || undefined,
         // The comment, the type and the people go to both routes: the deal route passes them on to
         // the same task service (owner, 2026-12-06: comment, type of task, several staff on one task).
@@ -165,7 +171,7 @@ export default function AddTaskDialog({
           ...(dueTime ? { dueTime } : {}),
         }),
       });
-      onCreated?.();
+      onCreated?.(made.data);
       onClose();
     } catch (e) {
       setError(errMsg(e));
@@ -180,6 +186,7 @@ export default function AddTaskDialog({
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           {error && <Alert severity="error">{error}</Alert>}
+          {note && <Typography variant="body2" color="text.secondary">{note}</Typography>}
           <TextField label="Task" value={title} onChange={(e) => setTitle(e.target.value)} fullWidth autoFocus />
           <TextField select label="Type of task" value={tag} onChange={(e) => setTag(e.target.value)} fullWidth
             helperText="What kind of work it is - the task list and reports can be filtered by it">

@@ -59,7 +59,7 @@ function writtenEntityLiterals(): Set<string> {
       if (!p.endsWith('.ts') || p.endsWith('.spec.ts')) continue;
       const src = read(p);
       for (const m of src.matchAll(/export const [A-Z_]+_ENTITY = '([a-z_]+)'/g)) out.add(m[1]);
-      for (const m of src.matchAll(/audit\w*\s*\??\.log\s*\(|auditLog\.create\s*\(/g)) {
+      for (const m of src.matchAll(/audit\w*\s*\??\.log\s*\(|auditLog\.create\s*\(|this\.(?:inbox\.)?log\(user, /g)) {
         const window = src.slice(m.index!, m.index! + 400);
         for (const lit of window.matchAll(/'([a-z][a-z_]*)'/g)) out.add(lit[1]);
       }

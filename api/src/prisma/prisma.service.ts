@@ -476,6 +476,57 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   /**
+   * How far each Lead Ads form was read (2026-12-08, Meta error 80005). Additive only.
+   * To undo: DROP TABLE "meta_lead_forms"; DROP TABLE "meta_lead_pages";
+   *
+   * The Pages enabled when the table is first filled were being refused since 27 Nov 2026, 18:38 UTC;
+   * the last run before that read every form. Their reading starts there, so the refused time is read
+   * back once. A Page enabled later starts 7 days back, as before.
+   */
+  private async ensureMetaLeadReads() {
+    const run = (sql: string, what: string) => this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`${what}: ${(e as Error).message}`));
+    await run(
+      `CREATE TABLE IF NOT EXISTS "meta_lead_pages" (
+         "page_id" TEXT PRIMARY KEY,
+         "read_from" TIMESTAMPTZ NOT NULL,
+         "listed_at" TIMESTAMPTZ,
+         "refusals" INTEGER NOT NULL DEFAULT 0,
+         "retry_at" TIMESTAMPTZ,
+         "error" TEXT,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'meta_lead_pages table',
+    );
+    await run(
+      `CREATE TABLE IF NOT EXISTS "meta_lead_forms" (
+         "form_id" TEXT PRIMARY KEY,
+         "page_id" TEXT NOT NULL,
+         "name" TEXT,
+         "status" TEXT,
+         "listed" BOOLEAN NOT NULL DEFAULT true,
+         "meta_created_at" TIMESTAMPTZ,
+         "leads_count" INTEGER,
+         "leads_count_read" INTEGER,
+         "last_lead_at" TIMESTAMPTZ,
+         "read_through" TIMESTAMPTZ,
+         "read_at" TIMESTAMPTZ,
+         "failed_at" TIMESTAMPTZ,
+         "error" TEXT,
+         "first_seen_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'meta_lead_forms table',
+    );
+    await run('CREATE INDEX IF NOT EXISTS "meta_lead_forms_page_id_idx" ON "meta_lead_forms"("page_id")', 'meta_lead_forms index');
+    const seeded = await run(
+      `INSERT INTO "meta_lead_pages" ("page_id", "read_from")
+       SELECT "meta_id", TIMESTAMPTZ '2026-11-27 18:00:00+00' FROM "meta_assets"
+        WHERE "kind" = 'page' AND "enabled" AND "created_at" < TIMESTAMPTZ '2026-11-28 00:00:00+00'
+          AND NOT EXISTS (SELECT 1 FROM "meta_lead_pages")
+       ON CONFLICT ("page_id") DO NOTHING`,
+      'meta_lead_pages first rows',
+    );
+    this.logger.log(`Meta lead reads tables ready${seeded ? `; ${seeded} Page(s) will be read back from 27 Nov 2026` : ''}`);
+  }
+
+  /**
    * WhatsApp messages on an enabled business number (2026-11-26, Meta Ads Management Center phase 2).
    * Additive only. To undo: DROP TABLE "wa_messages";
    */
@@ -834,6 +885,112 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('WhatsApp messages table ready');
   }
 
+  /**
+   * Unified Inbox (owner, 2026-12-08): six new tables. No existing table is changed or read here.
+   * Additive only. To undo: DROP TABLE "inbox_cards", "inbox_pipelines", "inbox_task_links",
+   * "inbox_files", "inbox_messages", "inbox_conversations";
+   */
+  private async ensureInbox() {
+    const run = (sql: string, what: string) => this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`${what}: ${(e as Error).message}`));
+    await run(
+      `CREATE TABLE IF NOT EXISTS "inbox_conversations" (
+         "id" TEXT PRIMARY KEY,
+         "channel" TEXT NOT NULL,
+         "account_id" TEXT NOT NULL,
+         "contact_id" TEXT NOT NULL,
+         "name" TEXT,
+         "picture_url" TEXT,
+         "contact_type" TEXT NOT NULL DEFAULT 'unknown',
+         "customer_lead_id" TEXT,
+         "agency_id" TEXT,
+         "employee_id" TEXT,
+         "assignee_id" TEXT,
+         "status" TEXT NOT NULL DEFAULT 'open',
+         "resolved_at" TIMESTAMPTZ,
+         "resolved_by_id" TEXT,
+         "reopened_at" TIMESTAMPTZ,
+         "follow_up_at" TIMESTAMPTZ,
+         "labels" TEXT[] NOT NULL DEFAULT '{}',
+         "blocked_at" TIMESTAMPTZ,
+         "deleted_at" TIMESTAMPTZ,
+         "last_at" TIMESTAMPTZ NOT NULL,
+         "last_in_at" TIMESTAMPTZ,
+         "last_text" TEXT,
+         "last_direction" TEXT NOT NULL DEFAULT 'in',
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'inbox_conversations table',
+    );
+    await run('CREATE UNIQUE INDEX IF NOT EXISTS "inbox_conversations_channel_account_id_contact_id_key" ON "inbox_conversations"("channel","account_id","contact_id")', 'inbox_conversations key');
+    await run('CREATE INDEX IF NOT EXISTS "inbox_conversations_last_at_idx" ON "inbox_conversations"("last_at")', 'inbox_conversations last_at');
+    await run('CREATE INDEX IF NOT EXISTS "inbox_conversations_customer_lead_id_idx" ON "inbox_conversations"("customer_lead_id")', 'inbox_conversations customer');
+    await run('CREATE INDEX IF NOT EXISTS "inbox_conversations_assignee_id_idx" ON "inbox_conversations"("assignee_id")', 'inbox_conversations assignee');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "inbox_messages" (
+         "id" TEXT PRIMARY KEY,
+         "conversation_id" TEXT NOT NULL,
+         "external_id" TEXT,
+         "direction" TEXT NOT NULL,
+         "type" TEXT NOT NULL DEFAULT 'text',
+         "text" TEXT,
+         "sent_at" TIMESTAMPTZ NOT NULL,
+         "status" TEXT,
+         "sent_by_id" TEXT,
+         "raw" JSONB,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'inbox_messages table',
+    );
+    await run('CREATE UNIQUE INDEX IF NOT EXISTS "inbox_messages_external_id_key" ON "inbox_messages"("external_id")', 'inbox_messages key');
+    await run('CREATE INDEX IF NOT EXISTS "inbox_messages_conversation_id_sent_at_idx" ON "inbox_messages"("conversation_id","sent_at")', 'inbox_messages conversation');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "inbox_files" (
+         "message_id" TEXT PRIMARY KEY,
+         "path" TEXT NOT NULL,
+         "mime" TEXT NOT NULL,
+         "name" TEXT,
+         "size" INTEGER,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'inbox_files table',
+    );
+    await run(
+      `CREATE TABLE IF NOT EXISTS "inbox_task_links" (
+         "id" TEXT PRIMARY KEY,
+         "task_id" TEXT NOT NULL,
+         "conversation_id" TEXT NOT NULL,
+         "message_id" TEXT,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'inbox_task_links table',
+    );
+    await run('CREATE INDEX IF NOT EXISTS "inbox_task_links_conversation_id_idx" ON "inbox_task_links"("conversation_id")', 'inbox_task_links conversation');
+    await run('CREATE INDEX IF NOT EXISTS "inbox_task_links_task_id_idx" ON "inbox_task_links"("task_id")', 'inbox_task_links task');
+    await run(
+      `CREATE TABLE IF NOT EXISTS "inbox_pipelines" (
+         "id" TEXT PRIMARY KEY,
+         "name" TEXT NOT NULL,
+         "stages" JSONB NOT NULL,
+         "created_by_id" TEXT,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'inbox_pipelines table',
+    );
+    await run(
+      `CREATE TABLE IF NOT EXISTS "inbox_cards" (
+         "id" TEXT PRIMARY KEY,
+         "pipeline_id" TEXT NOT NULL,
+         "subject_key" TEXT NOT NULL,
+         "customer_lead_id" TEXT,
+         "conversation_id" TEXT,
+         "stage_id" TEXT NOT NULL,
+         "stage_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "created_by_id" TEXT,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now(),
+         "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'inbox_cards table',
+    );
+    await run('CREATE UNIQUE INDEX IF NOT EXISTS "inbox_cards_pipeline_id_subject_key_key" ON "inbox_cards"("pipeline_id","subject_key")', 'inbox_cards key');
+    this.logger.log('Unified Inbox tables ready');
+  }
+
   private async ensureMetaAdInsights() {
     await this.$executeRawUnsafe(
       `CREATE TABLE IF NOT EXISTS "meta_ad_insights" (
@@ -881,7 +1038,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureMetaAssets();
     await this.ensureMetaAdObjects();
     await this.ensureMetaLeadEvents();
+    await this.ensureMetaLeadReads();
     await this.ensureWaMessages();
+    await this.ensureInbox();
     await this.ensureMarketingPlan();
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)

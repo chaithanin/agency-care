@@ -1,0 +1,668 @@
+import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Prisma } from '@prisma/client';
+import { randomUUID } from 'crypto';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { OutboxService } from '../notification-outbox/outbox.service';
+import { LineService } from '../notification/line.service';
+import { TaskService } from '../task/task.service';
+import { CustomerLeadService } from '../customer-lead/customer-lead.service';
+import { OnlineSaleService } from '../online-sale/online-sale.service';
+import { canUseOnlineSale } from '../online-sale/online-sale.rules';
+import { markFirstContact } from '../online-sale/first-contact';
+import { MetaConnectionService } from '../integrations/meta/meta-connection.service';
+import { MetaWhatsAppService } from '../integrations/meta/meta-whatsapp.service';
+import { MetaMessagingService } from '../integrations/meta/meta-messaging.service';
+import { INBOX_CHAT_SOURCE, INBOX_MESSAGE_SOURCE, INBOX_REMINDER_SOURCE, WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
+import { generate } from '../assistant/gemini-call';
+import { geminiModel } from '../common/gemini-model';
+import { isSellingPosition, SELLING_POSITIONS } from '../common/positions';
+import { bangkokToday, businessDay, businessInstants, dayRangeFilter, monthRangeUTC, parseDayUTC } from '../common/day-range';
+import type { RequestUser } from '../common/current-user.decorator';
+import { InboxIntakeService } from './inbox-intake.service';
+import { InboxFileService } from './inbox-file.service';
+import type { InboxTaskDto } from './inbox.dto';
+import {
+  CHANNEL_LABEL, CONTACT_TYPES, DRAFT_RULES, RINGS, FILE_LIMIT, FOLLOW_UPS, FollowUpFilter, InboxChannel, InboxState, STATES, VISIBLE, assignedWhere,
+  attachedMime, channelWhere, cleanLabels, clip, cutText, draftPrompt, fileKind, fileNameOf, followUpInstant, followUpOf, followUpRange, followUpWhere, hasFile, isWorked,
+  lifecycleWhere, likeText, phonePart, replyState, ringsAt, staleWhere, stateWhere, waFileKind, waitingOn,
+} from './inbox.rules';
+
+const PAGE = 50;
+/** A chat shows this many of its newest messages. */
+const THREAD = 1000;
+const MANAGER_ROLES = ['manager', 'admin', 'super_admin'] as const;
+
+export const CUSTOMER = {
+  select: {
+    id: true, name: true, phone: true, mobile: true, email: true, status: true, primaryType: true, ownerIds: true, ownerName: true,
+    nextFollowUpAt: true, interestedIn: true, interestedProjects: true, leadType: true, dataScope: true,
+  },
+} as const;
+export type Chat = Prisma.InboxConversationGetPayload<{ include: { customer: typeof CUSTOMER } }>;
+type Where = Prisma.InboxConversationWhereInput;
+
+export interface ListQuery {
+  channel?: string; state?: string; followUp?: string; contact?: string; stage?: string; label?: string; assignee?: string;
+  from?: string; to?: string; search?: string; page?: string;
+}
+interface Line { id: string; direction: string; type: string; text: string | null; sentAt: Date; status: string | null; sentById: string | null; raw: unknown }
+
+/** The customer's own name first; a chat without one is called what the channel calls them. */
+export function nameOf(chat: Pick<Chat, 'channel' | 'contactId' | 'name'> & { customer?: { name: string } | null }): string {
+  return chat.customer?.name || chat.name || (chat.channel === 'whatsapp' ? `+${chat.contactId}` : `${CHANNEL_LABEL[chat.channel as InboxChannel] ?? chat.channel} contact`);
+}
+
+/** A follow-up is a day; the time it is stored with only keeps it from being late that morning. */
+export function dayOf(at: Date | null | undefined): string | null {
+  return at ? businessDay(at).ymd : null;
+}
+
+/**
+ * Unified Inbox (owner, 2026-12-08), inside Online Sale: the same people may use it, checked by
+ * OnlineSaleService on every call. The messages themselves come in through InboxIntakeService.
+ *
+ * Nothing about a customer is kept twice. A chat's seller is the customer's seller unless the chat was
+ * given to somebody else, and its follow-up is the customer's own; both are changed through the
+ * customer's own update, so the Online Leads queue, the reminders and the customer's history agree.
+ */
+@Injectable()
+export class InboxService {
+  private readonly logger = new Logger(InboxService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
+    private readonly audit: AuditService,
+    private readonly outbox: OutboxService,
+    private readonly online: OnlineSaleService,
+    private readonly customers: CustomerLeadService,
+    private readonly tasks: TaskService,
+    private readonly line: LineService,
+    private readonly meta: MetaConnectionService,
+    private readonly wa: MetaWhatsAppService,
+    private readonly dm: MetaMessagingService,
+    private readonly intake: InboxIntakeService,
+    private readonly files: InboxFileService,
+  ) {}
+
+  // ─── the page ──────────────────────────────────────────────────────────────────────────────
+
+  /** What the page needs once: the channels and whether each works, the people, the labels in use. */
+  async setup(user: RequestUser) {
+    const me = await this.online.viewer(user);
+    const [channels, people, labels] = await Promise.all([this.channels(), this.people(), this.labels()]);
+    return { me, channels, people: people.map(({ userId, ...p }) => p), labels, ai: this.aiOn };
+  }
+
+  private async labels(): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<{ label: string }[]>`SELECT DISTINCT unnest("labels") AS label FROM "inbox_conversations" WHERE "deleted_at" IS NULL ORDER BY 1 LIMIT 500`;
+    return rows.map((r) => r.label);
+  }
+
+  /** One tab per WhatsApp number, one for each other channel, with what is missing where it does not work. */
+  async channels() {
+    const [assets, scopes, used] = await Promise.all([
+      this.prisma.metaAsset.findMany({ where: { kind: { in: ['whatsapp_number', 'page', 'instagram'] } }, select: { kind: true, metaId: true, name: true, label: true, enabled: true, visible: true }, orderBy: { name: 'asc' } }),
+      this.meta.grantedScopes(),
+      this.prisma.inboxConversation.groupBy({ by: ['accountId'], where: { ...VISIBLE, channel: 'whatsapp' } }),
+    ]);
+    const live = (kind: string) => assets.filter((a) => a.kind === kind && a.enabled && a.visible);
+    // a number that was switched off keeps its tab while it has chats
+    const numbers = [...new Set([...live('whatsapp_number').map((a) => a.metaId), ...used.map((u) => u.accountId)])];
+    const whatsapp = numbers.map((id) => {
+      const a = assets.find((x) => x.kind === 'whatsapp_number' && x.metaId === id);
+      const connected = !!a?.enabled && !!a.visible;
+      return {
+        key: `whatsapp:${id}`, channel: 'whatsapp', label: numbers.length > 1 ? `WhatsApp ${a?.label || a?.name || id}` : 'WhatsApp',
+        connected, repliesOn: this.wa.repliesEnabled, note: connected ? null : 'This number is switched off in Settings, Meta.',
+      };
+    });
+    const social = (channel: 'facebook' | 'instagram', kind: string, scope: string) => {
+      const on = live(kind).length > 0;
+      const connected = on && scopes.includes(scope);
+      return {
+        key: channel, channel, label: CHANNEL_LABEL[channel], connected, repliesOn: this.dm.repliesEnabled,
+        note: connected ? null : on ? `Meta has not given us the permission ${scope} yet.` : `No ${CHANNEL_LABEL[channel]} account is switched on in Settings, Meta.`,
+      };
+    };
+    return [
+      ...(whatsapp.length ? whatsapp : [{ key: 'whatsapp', channel: 'whatsapp', label: 'WhatsApp', connected: false, repliesOn: false, note: 'No WhatsApp number is switched on in Settings, Meta.' }]),
+      social('facebook', 'page', 'pages_messaging'),
+      social('instagram', 'instagram', 'instagram_manage_messages'),
+      { key: 'line', channel: 'line', label: 'LINE', connected: this.line.enabled, repliesOn: this.line.enabled, note: this.line.enabled ? null : 'The LINE account is not connected on the server.' },
+      { key: 'email', channel: 'email', label: 'Email', connected: false, repliesOn: false, note: 'Agency Care does not receive email yet.' },
+    ];
+  }
+
+  /** Everybody a chat can be given to: sellers, and the people who can open this page. */
+  private async people() {
+    const rows = await this.prisma.employee.findMany({
+      where: { isActive: true, OR: [{ position: { in: [...SELLING_POSITIONS] as never } }, { user: { is: { isActive: true, role: { in: [...MANAGER_ROLES] as never } } } }] },
+      select: { id: true, name: true, position: true, userId: true, user: { select: { role: true, isActive: true } } },
+      orderBy: { name: 'asc' },
+    });
+    return rows.map((e) => ({
+      id: e.id, name: e.name, position: e.position as string | null, userId: e.userId, sells: isSellingPosition(e.position),
+      opensInbox: !!e.user?.isActive && canUseOnlineSale({ role: e.user.role } as never, e.position),
+    }));
+  }
+
+  /** Bring the list up to date before it is read. A problem here is logged; the list still opens. */
+  private async refresh(now: Date) {
+    try {
+      await this.intake.catchUpWhatsApp(now);
+      const stale = await this.prisma.inboxConversation.findMany({ where: { ...VISIBLE, ...staleWhere(now) }, select: { id: true, name: true, channel: true, contactId: true, customer: { select: { name: true } } }, take: 500 });
+      if (!stale.length) return;
+      for (const s of stale) {
+        // asked again in the write: a message may have come in since, or another page may have done it
+        const { count } = await this.prisma.inboxConversation.updateMany({ where: { AND: [{ id: s.id }, staleWhere(now)] }, data: { status: 'resolved', resolvedAt: now, resolvedById: null } });
+        if (count) void this.audit.log(undefined, 'update', 'inbox_conversation', s.id, { name: nameOf(s), changes: ['status'], before: { status: 'Open' }, after: { status: 'Resolved, no message for 7 days' } });
+      }
+    } catch (e) {
+      this.logger.warn(`Inbox refresh: ${(e as Error).message}`);
+    }
+  }
+
+  /** Chats with a message sent in these days, or with these words in one. */
+  private async chatsByMessage(f: { gte?: Date; lt?: Date; text?: string }): Promise<string[]> {
+    const of = (table: 'm' | 'w') => {
+      const col = (name: string) => Prisma.raw(`${table}."${name}"`);
+      return Prisma.join([
+        f.text ? Prisma.sql`${col('text')} ILIKE ${likeText(f.text)}` : Prisma.sql`${col('direction')} <> 'note'`,
+        ...(f.gte ? [Prisma.sql`${col('sent_at')} >= ${f.gte}`] : []),
+        ...(f.lt ? [Prisma.sql`${col('sent_at')} < ${f.lt}`] : []),
+      ], ' AND ');
+    };
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT m."conversation_id" AS id FROM "inbox_messages" m WHERE ${of('m')}
+      UNION
+      SELECT c."id" FROM "wa_messages" w
+        JOIN "inbox_conversations" c ON c."channel" = 'whatsapp' AND c."account_id" = w."phone_number_id" AND c."contact_id" = w."wa_id"
+       WHERE ${of('w')}`);
+    return rows.map((r) => r.id);
+  }
+
+  private async searchWhere(s: string): Promise<Where> {
+    const has = { contains: s, mode: 'insensitive' as const };
+    const digits = phonePart(s);
+    const [byWords, labels] = await Promise.all([this.chatsByMessage({ text: s }), this.labels()]);
+    const matching = labels.filter((l) => l.toLowerCase().includes(s.toLowerCase()));
+    return { OR: [
+      { name: has }, { id: { in: byWords } }, ...(matching.length ? [{ labels: { hasSome: matching } }] : []),
+      { customer: { is: { OR: [{ name: has }, { email: has }, { phone: { contains: s } }, { mobile: { contains: s } }, ...(digits ? [{ phone: { contains: digits } }, { mobile: { contains: digits } }] : [])] } } },
+      ...(digits ? [{ channel: 'whatsapp', contactId: { contains: digits } }] : []),
+    ] };
+  }
+
+  async list(user: RequestUser, q: ListQuery) {
+    const me = await this.online.viewer(user);
+    const now = new Date();
+    await this.refresh(now);
+    const channel = channelWhere(q.channel);
+    const state = (STATES as readonly string[]).includes(q.state ?? '') ? (q.state as InboxState) : null;
+    const followUp = (FOLLOW_UPS as readonly string[]).includes(q.followUp ?? '') ? (q.followUp as FollowUpFilter) : null;
+    const inChannel: Where[] = channel ? [channel] : [];
+    const BLOCKED: Where = { deletedAt: null, blockedAt: { not: null } };
+
+    const and: Where[] = [state === 'blocked' ? BLOCKED : VISIBLE, ...inChannel];
+    if (state) and.push(stateWhere(state));
+    if (followUp) and.push(followUpWhere(followUpRange(followUp, now)));
+    if ((CONTACT_TYPES as readonly string[]).includes(q.contact ?? '')) and.push({ contactType: q.contact });
+    const stage = q.stage ? lifecycleWhere(q.stage) : null;
+    if (stage) and.push(stage);
+    if (q.label) and.push({ labels: { has: q.label } });
+    const assignee = q.assignee === 'me' ? me.employeeId ?? '__none__' : q.assignee;
+    if (assignee) and.push(assignedWhere(assignee));
+    const days = businessInstants(dayRangeFilter(q.from, q.to));
+    if (days) and.push({ id: { in: await this.chatsByMessage(days) } });
+    const search = (q.search ?? '').trim().slice(0, 100);
+    if (search) and.push(await this.searchWhere(search));
+
+    const where: Where = { AND: and };
+    const page = Math.max(1, Math.min(1000, Math.floor(Number(q.page)) || 1));
+    const count = (w: Where, base: Where = VISIBLE) => this.prisma.inboxConversation.count({ where: { AND: [base, ...inChannel, w] } });
+    const [rows, total, states, followUps, by] = await Promise.all([
+      this.prisma.inboxConversation.findMany({ where, include: { customer: CUSTOMER }, orderBy: [{ lastAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * PAGE, take: PAGE }),
+      this.prisma.inboxConversation.count({ where }),
+      Promise.all(STATES.map((s) => count(stateWhere(s), s === 'blocked' ? BLOCKED : VISIBLE))),
+      Promise.all(FOLLOW_UPS.map((f) => count(followUpWhere(followUpRange(f, now))))),
+      this.prisma.inboxConversation.groupBy({ by: ['channel', 'accountId'], where: VISIBLE, _count: { _all: true } }),
+    ]);
+    const channels: Record<string, number> = {};
+    for (const b of by) {
+      for (const key of ['all', b.channel, ...(b.channel === 'whatsapp' ? [`whatsapp:${b.accountId}`] : [])]) channels[key] = (channels[key] ?? 0) + b._count._all;
+    }
+    return {
+      page, pageSize: PAGE, total,
+      counts: {
+        channels, states: Object.fromEntries(STATES.map((s, i) => [s, states[i]])), followUps: Object.fromEntries(FOLLOW_UPS.map((f, i) => [f, followUps[i]])),
+      },
+      items: await this.describe(user, rows),
+    };
+  }
+
+  /** Chats as the page shows them, with the names behind their ids and their tasks. */
+  async describe(user: RequestUser, chats: Chat[]) {
+    const ids = chats.map((c) => c.id);
+    const staffIds = [...new Set(chats.flatMap((c) => [c.assigneeId, ...(c.customer?.ownerIds ?? [])]).filter((x): x is string => !!x))];
+    const agencyIds = [...new Set(chats.map((c) => c.agencyId).filter((x): x is string => !!x))];
+    const [staff, agencies, links] = await Promise.all([
+      staffIds.length ? this.prisma.employee.findMany({ where: { id: { in: staffIds } }, select: { id: true, name: true } }) : [],
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+      ids.length ? this.prisma.inboxTaskLink.findMany({ where: { conversationId: { in: ids } }, select: { taskId: true, conversationId: true }, orderBy: { createdAt: 'desc' }, take: 1000 }) : [],
+    ]);
+    const tasks = new Map((await this.tasks.byIds(user, [...new Set(links.map((l) => l.taskId))])).map((t) => [t.id, t]));
+    const staffName = new Map(staff.map((e) => [e.id, e.name]));
+    const agencyName = new Map(agencies.map((a) => [a.id, a.name]));
+    return chats.map((c) => {
+      const holder = c.assigneeId ?? c.customer?.ownerIds.find((id) => staffName.has(id)) ?? null;
+      const made = [...new Set(links.filter((l) => l.conversationId === c.id).map((l) => l.taskId))].map((id) => tasks.get(id)).filter((t): t is NonNullable<typeof t> => !!t);
+      return {
+        id: c.id, channel: c.channel, accountId: c.accountId, name: nameOf(c), contact: c.channel === 'whatsapp' ? `+${c.contactId}` : c.customer?.phone || c.customer?.mobile || null,
+        pictureUrl: c.pictureUrl, contactType: c.contactType,
+        customer: c.customer ? { id: c.customer.id, name: c.customer.name, stage: isWorked(c.customer) ? c.customer.primaryType : 'closed' } : null,
+        agency: c.agencyId ? { id: c.agencyId, name: agencyName.get(c.agencyId) ?? null } : null,
+        assignee: holder ? { id: holder, name: staffName.get(holder) ?? 'A former colleague', via: c.assigneeId ? 'chat' as const : 'customer' as const }
+          : c.customer?.ownerName ? { id: null, name: c.customer.ownerName, via: 'customer' as const } : null,
+        status: c.status, waiting: waitingOn(c), blocked: !!c.blockedAt, followUpOn: dayOf(followUpOf(c)), labels: c.labels,
+        lastAt: c.lastAt, lastInAt: c.lastInAt, lastText: c.lastText, lastDirection: c.lastDirection,
+        tasks: made.slice(0, 2).map((t) => ({ id: t.id, title: t.title, status: t.status, canOpen: t.canOpen })), taskCount: made.length,
+      };
+    });
+  }
+
+  /** A chat somebody may open: every Online Sale person sees every chat, as they see every online lead. */
+  async chat(user: RequestUser, id: string): Promise<Chat> {
+    await this.online.viewer(user);
+    const chat = await this.prisma.inboxConversation.findUnique({ where: { id }, include: { customer: CUSTOMER } });
+    if (!chat || chat.deletedAt) throw new NotFoundException('This chat is not here any more');
+    return chat;
+  }
+
+  /** The chat's newest messages and notes, oldest first. `ids` asks for some of them only. */
+  private async lines(chat: Pick<Chat, 'id' | 'channel' | 'accountId' | 'contactId'>, ids?: string[]): Promise<Line[]> {
+    const pick = ids ? { id: { in: ids } } : {};
+    const select = { id: true, direction: true, type: true, text: true, sentAt: true, status: true, sentById: true, raw: true } as const;
+    const [own, wa] = await Promise.all([
+      this.prisma.inboxMessage.findMany({ where: { conversationId: chat.id, ...pick }, orderBy: { sentAt: 'desc' }, take: THREAD + 1, select }),
+      chat.channel === 'whatsapp' ? this.prisma.waMessage.findMany({ where: { phoneNumberId: chat.accountId, waId: chat.contactId, ...pick }, orderBy: { sentAt: 'desc' }, take: THREAD + 1, select }) : [],
+    ]);
+    return [...own, ...wa].sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime() || (a.id < b.id ? -1 : 1));
+  }
+
+  async open(user: RequestUser, id: string) {
+    const chat = await this.chat(user, id);
+    const [all, links, [item], channels] = await Promise.all([
+      this.lines(chat),
+      this.prisma.inboxTaskLink.findMany({ where: { conversationId: id }, select: { taskId: true, messageId: true }, orderBy: { createdAt: 'asc' } }),
+      this.describe(user, [chat]),
+      this.channels(),
+    ]);
+    const lines = all.slice(-THREAD);
+    const userIds = [...new Set(lines.map((l) => l.sentById).filter((x): x is string => !!x))];
+    const waIds = chat.channel === 'whatsapp' ? lines.filter((l) => l.direction !== 'note').map((l) => l.id) : [];
+    const withFiles = lines.filter((l) => l.type !== 'text').map((l) => l.id);
+    const [users, stored, tasks, waTasks] = await Promise.all([
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, employee: { select: { name: true } } } }) : [],
+      withFiles.length ? this.prisma.inboxFile.findMany({ where: { messageId: { in: withFiles } }, select: { messageId: true, mime: true, name: true } }) : [],
+      this.tasks.byIds(user, [...new Set(links.map((l) => l.taskId))]),
+      // a task made from the same message on the customer's page or in the WhatsApp Inbox
+      this.tasks.tasksOfMessages(user, WA_MESSAGE_SOURCE, waIds),
+    ]);
+    const by = new Map(users.map((u) => [u.id, u.employee?.name ?? u.name]));
+    const fileOf = new Map(stored.map((f) => [f.messageId, f]));
+    const taskOf = new Map(tasks.map((t) => [t.id, t]));
+    const channel = channels.find((c) => c.key === (chat.channel === 'whatsapp' ? `whatsapp:${chat.accountId}` : chat.channel)) ?? { connected: false, repliesOn: false, label: chat.channel };
+    return {
+      chat: {
+        ...item, accountLabel: channel.label, phone: chat.customer?.phone ?? chat.customer?.mobile ?? null, email: chat.customer?.email ?? null, interest: interestOf(chat),
+      },
+      reply: {
+        ...replyState(chat, channel, new Date()),
+        files: chat.channel === 'whatsapp', templates: chat.channel === 'whatsapp' && channel.connected && channel.repliesOn && !chat.blockedAt,
+        max: chat.channel === 'whatsapp' ? 4096 : chat.channel === 'line' ? 5000 : 1000,
+      },
+      more: all.length > THREAD,
+      messages: lines.map(({ raw, sentById, ...l }) => {
+        const f = fileOf.get(l.id);
+        const made = links.filter((k) => k.messageId === l.id).map((k) => taskOf.get(k.taskId)).find((t) => !!t);
+        return {
+          ...l, by: sentById ? by.get(sentById) ?? null : null,
+          file: f || (l.direction !== 'note' && hasFile(chat.channel, l.type)) ? { kind: fileKind(l.type, f?.mime), name: f?.name ?? fileNameOf(l.type, raw, f?.mime, l.sentAt) } : null,
+          task: made ? { id: made.id, status: made.status, canOpen: made.canOpen } : waTasks.get(l.id) ?? null,
+        };
+      }),
+      // shown in the chat where they were made; only we see them
+      tasks: tasks.map((t) => ({ ...t, messages: links.filter((l) => l.taskId === t.id && l.messageId).length })),
+    };
+  }
+
+  // ─── changing a chat ───────────────────────────────────────────────────────────────────────
+
+  /** One line of Activity History: the record by name, and each field with its old and new value. */
+  log(user: RequestUser, action: 'create' | 'update' | 'delete', entity: string, id: string, name: string, change: Record<string, [unknown, unknown]> = {}) {
+    const changes = Object.keys(change);
+    void this.audit.log(user.id, action, entity, id, {
+      name, changes,
+      ...(action === 'update' ? { before: Object.fromEntries(changes.map((k) => [k, change[k][0]])) } : {}),
+      after: Object.fromEntries(changes.map((k) => [k, change[k][1]])),
+    });
+  }
+
+  async change(user: RequestUser, id: string, body: { assigneeId?: unknown; status?: unknown; followUpOn?: unknown; labels?: unknown; blocked?: unknown }) {
+    const chat = await this.chat(user, id);
+    const now = new Date();
+    const b = body ?? {};
+    const data: Prisma.InboxConversationUncheckedUpdateInput = {};
+    const diff: Record<string, [unknown, unknown]> = {};
+
+    // everything is checked before anything is written
+    const labels = b.labels === undefined ? undefined : cleanLabels(b.labels);
+    if (labels && 'error' in labels) throw new BadRequestException(labels.error);
+    if (b.status !== undefined && b.status !== 'open' && b.status !== 'resolved') throw new BadRequestException('A chat is open or resolved');
+    if (b.blocked !== undefined && typeof b.blocked !== 'boolean') throw new BadRequestException('Blocked is yes or no');
+    if (b.assigneeId !== undefined && b.assigneeId !== null && typeof b.assigneeId !== 'string') throw new BadRequestException('Choose a person');
+    const followUp = b.followUpOn === undefined ? undefined : this.followUpDate(b.followUpOn, now);
+
+    if (labels && labels.join('\n') !== chat.labels.join('\n')) { data.labels = labels; diff.labels = [chat.labels, labels]; }
+    if (b.status && b.status !== chat.status) {
+      Object.assign(data, b.status === 'resolved' ? { status: 'resolved', resolvedAt: now, resolvedById: user.id } : { status: 'open', resolvedAt: null, resolvedById: null, reopenedAt: now });
+      diff.status = b.status === 'resolved' ? ['Open', 'Resolved'] : ['Resolved', 'Open'];
+    }
+    if (b.blocked !== undefined && b.blocked !== !!chat.blockedAt) {
+      data.blockedAt = b.blocked ? now : null;
+      diff.blocked = b.blocked ? ['No', 'Yes'] : ['Yes', 'No'];
+    }
+    if (b.assigneeId !== undefined) {
+      const given = await this.give(user, chat, (b.assigneeId as string) || null);
+      if (given) { data.assigneeId = given.assigneeId; diff['assigned to'] = given.change; }
+    }
+    if (followUp !== undefined) {
+      const was = await this.setFollowUp(user, chat, followUp);
+      if (was !== false) diff['follow up on'] = [was, dayOf(followUp)];
+    }
+    if (Object.keys(data).length) await this.prisma.inboxConversation.update({ where: { id }, data });
+    if (Object.keys(diff).length) {
+      this.log(user, 'update', 'inbox_conversation', id, nameOf(chat), diff);
+      this.intake.changed(id);
+    }
+    return this.open(user, id);
+  }
+
+  followUpDate(ymd: unknown, now: Date): Date | null {
+    if (ymd === null || ymd === '') return null;
+    const at = followUpInstant(ymd, now);
+    if ('error' in at) throw new BadRequestException(at.error);
+    return at;
+  }
+
+  /** The customer's own date while they are being worked, otherwise the chat's. False = no change; else the old day. */
+  async setFollowUp(
+    user: RequestUser, who: { id?: string; followUpAt?: Date | null; customer: { id: string; status: string; nextFollowUpAt: Date | null } | null }, at: Date | null,
+  ): Promise<string | null | false> {
+    const worked = who.customer && isWorked(who.customer) ? who.customer : null;
+    const was = worked ? worked.nextFollowUpAt : who.followUpAt ?? null;
+    if (dayOf(was) === dayOf(at)) return false;
+    if (worked) await this.customers.update(worked.id, { nextFollowUpAt: at }, user as never);
+    else if (who.id) await this.prisma.inboxConversation.update({ where: { id: who.id }, data: { followUpAt: at } });
+    else throw new BadRequestException('This customer is closed. Reopen the customer to follow them up');
+    return dayOf(was);
+  }
+
+  /**
+   * Give a chat to somebody. A customer nobody looks after gets this person as their seller, so the
+   * Online Leads queue agrees; otherwise the chat alone changes hands. A field seller cannot open this
+   * page: they work from the customer's page, so they can only be given their own customers or new ones.
+   */
+  private async give(user: RequestUser, chat: Chat, employeeId: string | null): Promise<{ assigneeId: string | null; change: [string | null, string | null] } | null> {
+    const people = await this.people();
+    const named = async (id: string | null | undefined) =>
+      (id ? people.find((p) => p.id === id)?.name ?? (await this.prisma.employee.findUnique({ where: { id }, select: { name: true } }))?.name ?? null : null);
+    const owners = chat.customer?.ownerIds ?? [];
+    const before = chat.assigneeId ?? owners[0] ?? null;
+    const beforeName = (await named(before)) ?? chat.customer?.ownerName ?? null;
+    if (!employeeId) {
+      return chat.assigneeId ? { assigneeId: null, change: [beforeName, (await named(owners[0])) ?? chat.customer?.ownerName ?? null] } : null;
+    }
+    if (employeeId === before) return null;
+    const person = people.find((p) => p.id === employeeId);
+    if (!person) throw new BadRequestException('Choose an active seller or manager');
+    const change: [string | null, string | null] = [beforeName, person.name];
+    if (owners.includes(person.id)) {
+      // the customer's first seller has the chat without being given it; a second one has to be named on it
+      await this.tell(user, person, chat);
+      return { assigneeId: person.id === owners[0] ? null : person.id, change };
+    }
+
+    const customer = chat.customer;
+    if (customer && !owners.length && !customer.ownerName && person.sells) {
+      if (customer.leadType === 'online' && customer.dataScope !== 'legacy') {
+        await this.online.assign(user, { leadIds: [customer.id], employeeId: person.id }); // tells them too
+      } else {
+        await this.customers.update(customer.id, { ownerIds: [person.id] }, user as never);
+        await this.tell(user, person, chat);
+      }
+      return { assigneeId: null, change };
+    }
+    if (!person.opensInbox) {
+      throw new BadRequestException(customer
+        ? `${person.name} does not use the Inbox. To give them this customer, change the seller on the customer's page`
+        : `${person.name} does not use the Inbox, and this chat has no customer. Choose an Online Sale person or a manager`);
+    }
+    await this.tell(user, person, chat);
+    return { assigneeId: person.id, change };
+  }
+
+  private async tell(user: RequestUser, person: { id: string; userId: string | null; opensInbox: boolean }, chat: Chat) {
+    if (!person.userId || person.userId === user.id) return;
+    await this.outbox.emit('lead_assigned', [person.userId], {
+      refId: `inbox-assign:${chat.id}:${person.id}:${Date.now()}`,
+      title: 'A chat was assigned to you',
+      body: `${nameOf(chat)} on ${CHANNEL_LABEL[chat.channel as InboxChannel] ?? chat.channel}. Assigned by ${user.name}.`,
+      link: person.opensInbox ? `/online-sale/inbox?chat=${chat.id}` : `/customers/${chat.customerLeadId}`,
+    });
+  }
+
+  /** Taken off the list, not out of the database. It comes back if the person writes again. */
+  async remove(user: RequestUser, id: string) {
+    const chat = await this.chat(user, id);
+    await this.prisma.inboxConversation.update({ where: { id }, data: { deletedAt: new Date() } });
+    this.log(user, 'delete', 'inbox_conversation', id, nameOf(chat));
+    this.intake.changed(id);
+    return { ok: true };
+  }
+
+  // ─── writing ───────────────────────────────────────────────────────────────────────────────
+
+  private text(v: unknown, what: string, max: number): string {
+    const t = typeof v === 'string' ? v.trim() : '';
+    if (!t) throw new BadRequestException(`${what} is empty`);
+    if (t.length > max) throw new BadRequestException(`${what} holds at most ${max.toLocaleString('en-US')} characters`);
+    return t;
+  }
+
+  /** For the team only. It is never sent, and does not count as an answer. */
+  async note(user: RequestUser, id: string, text: unknown) {
+    const chat = await this.chat(user, id);
+    const body = this.text(text, 'The note', 4000);
+    const row = await this.prisma.inboxMessage.create({ data: { conversationId: id, direction: 'note', type: 'text', text: body, sentAt: new Date(), sentById: user.id }, select: { id: true } });
+    this.log(user, 'create', 'inbox_message', row.id, nameOf(chat), { note: [null, clip(body, 100)] });
+    this.intake.changed(id);
+    return { ok: true, id: row.id };
+  }
+
+  private assertNotBlocked(chat: Chat) {
+    if (chat.blockedAt) throw new BadRequestException('This contact is blocked. Unblock them to write to them');
+  }
+
+  async send(user: RequestUser, id: string, text: unknown) {
+    const chat = await this.chat(user, id);
+    this.assertNotBlocked(chat);
+    if (chat.channel === 'whatsapp') {
+      await this.wa.reply(user.id, chat.contactId, text, chat.accountId); // keeps it, and brings the chat up to date
+      return { ok: true };
+    }
+    if (chat.channel === 'line') {
+      const body = this.text(text, 'The reply', 5000);
+      if (!(await this.line.pushText(chat.contactId, body))) throw new BadRequestException(`LINE did not send it: ${this.line.takeLastError(chat.contactId) ?? 'no reason given'}`);
+      await this.keepSent(user, chat, `line:out:${randomUUID()}`, body);
+      return { ok: true };
+    }
+    if (chat.channel !== 'facebook' && chat.channel !== 'instagram') throw new BadRequestException('This channel cannot be answered here');
+    const body = this.text(text, 'The reply', 1000);
+    const { externalId } = await this.dm.reply({ channel: chat.channel, accountId: chat.accountId, contactId: chat.contactId, lastInAt: chat.lastInAt }, body);
+    await this.keepSent(user, chat, externalId, body);
+    return { ok: true };
+  }
+
+  /** It has gone out, so nothing here may say it has not: a problem keeping it is logged. */
+  private async keepSent(user: RequestUser, chat: Chat, externalId: string, text: string) {
+    const sentAt = new Date();
+    try {
+      const saved = await this.intake.record({
+        channel: chat.channel as InboxChannel, accountId: chat.accountId, contactId: chat.contactId, externalId, direction: 'out', type: 'text', text, sentAt, status: 'sent', sentById: user.id,
+      });
+      // Meta's own copy of what we sent can arrive first, without who wrote it
+      if (!saved) await this.prisma.inboxMessage.update({ where: { externalId }, data: { sentById: user.id, status: 'sent' } });
+      await markFirstContact(this.prisma, chat.customerLeadId, sentAt);
+      this.log(user, 'create', 'inbox_message', chat.id, nameOf(chat), { reply: [null, `${text.length} characters`] });
+    } catch (e) {
+      this.logger.error(`Sent on ${chat.channel} but not kept in the chat: ${(e as Error).message}`);
+    }
+  }
+
+  async sendFile(user: RequestUser, id: string, file: { buffer: Buffer; originalname: string; mimetype: string } | undefined, caption: unknown) {
+    const chat = await this.chat(user, id);
+    this.assertNotBlocked(chat);
+    if (chat.channel !== 'whatsapp') throw new BadRequestException('Files can be sent on WhatsApp only');
+    if (!file?.buffer?.length) throw new BadRequestException('Choose a file');
+    const kind = waFileKind(file.mimetype);
+    if (!kind) throw new BadRequestException('WhatsApp takes JPG and PNG photos, PDF, Word, Excel, PowerPoint and text files, and voice notes');
+    if (file.buffer.length > FILE_LIMIT[kind]) throw new BadRequestException(`${kind === 'image' ? 'A photo' : 'A file'} can be at most ${FILE_LIMIT[kind] / 1024 / 1024} MB`);
+    // multer reads the name as latin1; a Thai file name is UTF-8
+    const utf8 = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    const name = fileNameOf(kind, { fileName: utf8.includes('�') ? file.originalname : utf8 }, file.mimetype, new Date());
+    const words = typeof caption === 'string' ? cutText(caption.trim(), 1024) : '';
+    const mime = file.mimetype.split(';')[0].trim();
+    const row = await this.wa.sendFile(user.id, chat.contactId, chat.accountId, { kind, buffer: file.buffer, mime, name }, words);
+    if (row) await this.files.save(row.id, { buffer: file.buffer, mime, name }).catch((e) => this.logger.warn(`Sent file not kept: ${(e as Error).message}`));
+    this.intake.changed(id);
+    return { ok: true };
+  }
+
+  async templates(user: RequestUser, id: string) {
+    const chat = await this.chat(user, id);
+    if (chat.channel !== 'whatsapp') throw new BadRequestException('Templates are for WhatsApp only');
+    return this.wa.templates(chat.accountId);
+  }
+
+  async sendTemplate(user: RequestUser, id: string, body: { name?: unknown; language?: unknown; values?: unknown }) {
+    const chat = await this.chat(user, id);
+    this.assertNotBlocked(chat);
+    if (chat.channel !== 'whatsapp') throw new BadRequestException('Templates are for WhatsApp only');
+    await this.wa.sendTemplate(user.id, chat.contactId, chat.accountId, body ?? {});
+    return { ok: true };
+  }
+
+  /** A message's file, for the people who may open its chat. */
+  async file(user: RequestUser, id: string, messageId: string) {
+    const chat = await this.chat(user, id);
+    const [line] = await this.lines(chat, [messageId]);
+    const stored = line && line.direction !== 'note'
+      ? await this.files.of({ ...line, channel: chat.channel }).catch((e) => { this.logger.warn(`Inbox file: ${(e as Error).message}`); return null; })
+      : null;
+    if (!stored) throw new NotFoundException('This file is no longer available');
+    return this.files.read(stored);
+  }
+
+  private get aiOn() { return !!this.config.get('GEMINI_API_KEY') || !!this.config.get('GEMINI_RELAY_URL'); }
+
+  /** A suggested answer. It goes into the box for the person to change; nothing is sent from here. */
+  async draft(user: RequestUser, id: string) {
+    const chat = await this.chat(user, id);
+    if (!this.aiOn) throw new ServiceUnavailableException('AI is not set up on the server');
+    const messages = await this.lines(chat);
+    if (!messages.some((m) => m.direction === 'in' && m.text?.trim())) throw new BadRequestException('There is no message from them to answer');
+    const text = await generate({
+      relayUrl: this.config.get<string>('GEMINI_RELAY_URL'), apiKey: this.config.get<string>('GEMINI_API_KEY'), model: geminiModel(this.config),
+      system: DRAFT_RULES, prompt: draftPrompt({ name: nameOf(chat), seller: user.name, interest: interestOf(chat), messages }),
+    }).catch((e) => { this.logger.warn(`Inbox draft: ${(e as Error).message}`); return ''; });
+    if (!text) throw new ServiceUnavailableException('The AI could not write a draft just now. Try again');
+    return { text };
+  }
+
+  // ─── tasks ─────────────────────────────────────────────────────────────────────────────────
+
+  /** A task from one message, several, or the whole chat. Their files go with it. */
+  async makeTask(user: RequestUser, id: string, dto: InboxTaskDto) {
+    const chat = await this.chat(user, id);
+    const { messageIds, ...task } = dto;
+    const ids = [...new Set(messageIds ?? [])];
+    const picked = ids.length ? await this.lines(chat, ids) : [];
+    if (picked.length !== ids.length) throw new NotFoundException('One of these messages is not in this chat');
+    const one = picked.length === 1 ? picked[0] : null;
+    const sourceType = !one ? INBOX_CHAT_SOURCE : chat.channel === 'whatsapp' && one.direction !== 'note' ? WA_MESSAGE_SOURCE : INBOX_MESSAGE_SOURCE;
+    const made = await this.tasks.createFromMessage(
+      user, { ...task, agencyId: task.agencyId ?? chat.agencyId ?? undefined },
+      { sourceType, sourceId: one?.id ?? `${chat.id}:${randomUUID()}`, customerLeadId: chat.customerLeadId },
+    ) as { id: string };
+    await this.link(chat, made.id, ids);
+    return { id: made.id, filesMissing: await this.attach(user, chat, made.id, picked) };
+  }
+
+  private async link(chat: Chat, taskId: string, messageIds: string[]) {
+    await this.prisma.inboxTaskLink.createMany({ data: (messageIds.length ? messageIds : [null]).map((messageId) => ({ taskId, conversationId: chat.id, messageId })) });
+    this.intake.changed(chat.id);
+  }
+
+  /** The same stored file, named on the task: removing it from the task does not remove it from the chat. */
+  private async attach(user: RequestUser, chat: Chat, taskId: string, lines: Line[]): Promise<number> {
+    let missing = 0;
+    for (const l of lines.filter((x) => x.direction !== 'note' && x.type !== 'sticker' && hasFile(chat.channel, x.type)).slice(0, 10)) {
+      const f = await this.files.of({ ...l, channel: chat.channel }).catch(() => null);
+      if (!f) { missing += 1; continue; }
+      await this.prisma.attachment.create({ data: { entity: 'task', entityId: taskId, path: f.path, name: f.name ?? 'file', contentType: attachedMime(f.mime), size: f.size ?? 0, uploadedById: user.id } });
+    }
+    return missing;
+  }
+
+  /** "Remind me": a task for yourself at that time. It rings then, and is on your calendar. */
+  async remind(user: RequestUser, id: string, body: { messageId?: unknown; date?: unknown; time?: unknown }) {
+    const chat = await this.chat(user, id);
+    const { messageId, date, time } = body ?? {};
+    if (typeof date !== 'string' || !parseDayUTC(date)) throw new BadRequestException('Choose the day');
+    if (typeof time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new BadRequestException('Choose the time');
+    if (!ringsAt(time)) throw new BadRequestException(`Reminders ring between ${RINGS.from} and ${RINGS.to}. Choose a time in those hours`);
+    if (new Date(`${date}T${time}:00+07:00`).getTime() <= Date.now()) throw new BadRequestException('That time has already passed');
+    const [line] = typeof messageId === 'string' ? await this.lines(chat, [messageId]) : [];
+    if (messageId && !line) throw new NotFoundException('This message is not in this chat');
+    const about = clip(line?.text, 80);
+    const made = await this.tasks.createFromMessage(user, {
+      title: `Reminder: ${nameOf(chat)}${about ? `, "${about}"` : ''}`,
+      description: line?.text ? `Message in the Unified Inbox:\n${cutText(line.text, 3000)}` : 'Reminder from the Unified Inbox', dueDate: date, dueTime: time,
+    } as InboxTaskDto, { sourceType: INBOX_REMINDER_SOURCE, sourceId: `${chat.id}:${randomUUID()}`, customerLeadId: chat.customerLeadId }) as { id: string };
+    await this.link(chat, made.id, line ? [line.id] : []);
+    return { id: made.id };
+  }
+
+  // ─── the calendar ──────────────────────────────────────────────────────────────────────────
+
+  /** Chats by the day they are to be followed up, for the weeks a month's page shows. */
+  async calendar(user: RequestUser, month: unknown) {
+    await this.online.viewer(user);
+    const m = typeof month === 'string' ? monthRangeUTC(month) : undefined;
+    if (!m) throw new BadRequestException('Choose a month');
+    const week = 7 * 86_400_000;
+    const range = businessInstants({ gte: new Date(m.start.getTime() - week), lt: new Date(m.endExclusive.getTime() + week) })!;
+    const rows = await this.prisma.inboxConversation.findMany({ where: { AND: [VISIBLE, followUpWhere(range)] }, include: { customer: CUSTOMER }, orderBy: { lastAt: 'desc' }, take: 2000 });
+    const today = bangkokToday();
+    return (await this.describe(user, rows)).map((c) => ({
+      id: c.id, name: c.name, channel: c.channel, on: c.followUpOn!, overdue: c.followUpOn! < today, assignee: c.assignee?.name ?? null, lastText: c.lastText, status: c.status,
+    }));
+  }
+}
+
+const interestOf = (chat: Chat): string | null =>
+  (chat.customer ? [...new Set([chat.customer.interestedIn, ...chat.customer.interestedProjects].filter(Boolean))].join(', ') || null : null);

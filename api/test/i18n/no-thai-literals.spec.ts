@@ -76,6 +76,7 @@ const KEPT: Kept[] = [
   { file: 'insights/insights.service.ts', snippet: 'open|new', why: 'matches Thai Venio/manual stage names' },
   // A keyword a person TYPES into the LINE chat; still accepted alongside "bind".
   { file: 'notification/line-webhook.controller.ts', snippet: 'ผูก', why: 'LINE keyword a user types to bind their account' },
+  { file: 'inbox/inbox.rules.ts', snippet: 'ผูก', why: 'the same LINE keyword: a command to the bot is not kept as a chat message' },
   // Comments inside SQL text sent to Postgres — comments, not output.
   { file: 'omnichannel/omnichannel-rollup.service.ts', snippet: 'respondio_channels', why: 'SQL comment inside a query' },
   { file: 'omnichannel/omnichannel-rollup.service.ts', snippet: 'expression index', why: 'SQL comment inside a query' },

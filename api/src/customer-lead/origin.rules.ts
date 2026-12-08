@@ -14,6 +14,8 @@ export const ORIGINS = [
   { key: 'fb_lead_ads', label: 'Facebook Lead Ads' },
   { key: 'ig_lead_ads', label: 'Instagram Lead Ads' },
   { key: 'whatsapp', label: 'WhatsApp' },
+  { key: 'fb_message', label: 'Facebook message' },
+  { key: 'ig_message', label: 'Instagram message' },
   { key: 'venio', label: 'Venio' },
   { key: 'excel', label: 'Excel import' },
   { key: 'mango', label: 'Mango sales report' },
@@ -22,13 +24,14 @@ export const ORIGINS = [
 export type OriginKey = (typeof ORIGINS)[number]['key'];
 
 /** The dataSource values an importer writes. Anything else (or none) was created in Agency Care. */
-const IMPORTED = ['zoho_import', 'meta_lead_ads', 'meta_whatsapp', 'venio_import', 'excel_import', 'mango_sales_report'];
+const IMPORTED = ['zoho_import', 'meta_lead_ads', 'meta_whatsapp', 'meta_message', 'venio_import', 'excel_import', 'mango_sales_report'];
 
 export function originOf(dataSource: string | null | undefined, onlineChannel: string | null | undefined): OriginKey {
   switch (dataSource) {
     case 'zoho_import': return 'zoho';
     case 'meta_lead_ads': return onlineChannel === 'instagram' ? 'ig_lead_ads' : 'fb_lead_ads';
     case 'meta_whatsapp': return 'whatsapp';
+    case 'meta_message': return onlineChannel === 'instagram' ? 'ig_message' : 'fb_message';
     case 'venio_import': return 'venio';
     case 'excel_import': return 'excel';
     case 'mango_sales_report': return 'mango';
@@ -46,6 +49,8 @@ export function originWhere(keys: string[]): Prisma.CustomerLeadWhereInput | nul
       case 'fb_lead_ads': or.push({ dataSource: 'meta_lead_ads', OR: [{ onlineChannel: null }, { onlineChannel: { not: 'instagram' } }] }); break;
       case 'ig_lead_ads': or.push({ dataSource: 'meta_lead_ads', onlineChannel: 'instagram' }); break;
       case 'whatsapp': or.push({ dataSource: 'meta_whatsapp' }); break;
+      case 'fb_message': or.push({ dataSource: 'meta_message', OR: [{ onlineChannel: null }, { onlineChannel: { not: 'instagram' } }] }); break;
+      case 'ig_message': or.push({ dataSource: 'meta_message', onlineChannel: 'instagram' }); break;
       case 'venio': or.push({ dataSource: 'venio_import' }); break;
       case 'excel': or.push({ dataSource: 'excel_import' }); break;
       case 'mango': or.push({ dataSource: 'mango_sales_report' }); break;
