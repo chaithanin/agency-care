@@ -188,6 +188,15 @@ export class ZohoController {
     return this.sync.loadHistory(user.id);
   }
 
+  /** The city, country and first web page of the leads already here; writes their Zoho records only. */
+  @Roles('admin', 'super_admin')
+  @Post('places/fill')
+  fillPlaces(@CurrentUser() user: RequestUser, @Body() body: { confirm?: boolean }) {
+    this.adminOnly(user);
+    if (body?.confirm !== true) throw new BadRequestException('Send confirm: true to fill the existing leads');
+    return this.sync.fillPlaces(user.id);
+  }
+
   /** Stage 4's switch. Writes customers every 30 minutes once on, so administrators only. */
   @Roles('admin', 'super_admin')
   @Post('sync/enabled')

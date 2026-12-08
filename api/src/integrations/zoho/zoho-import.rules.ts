@@ -27,6 +27,13 @@ export const CONTACT_FIELDS = [
   'First_Name', 'Last_Name', 'Full_Name', 'Email', 'Phone', 'Mobile',
   'Lead_Source', 'Owner', 'Created_Time', 'Modified_Time',
 ] as const;
+/**
+ * Where the lead is, and the first page of our website they opened (owner, 2026-12-08). Asked for
+ * beside the fields above and never as part of them: Zoho refuses a whole query over one field a
+ * module does not have, and a lead must arrive with or without its city. The visitor's IP address
+ * and the browser's position stay unread.
+ */
+export const PLACE_FIELDS = ['City', 'Country', 'First_Visited_URL'] as const;
 
 export interface ZohoRecord {
   module: ZohoModule;
@@ -324,6 +331,86 @@ export function interestFrom(d: Raw): Record<string, string> | null {
     if (v) out[k] = v;
   }
   return Object.keys(out).length ? out : null;
+}
+
+/** Lead sources Zoho's website tracking creates: their city and country are worked out from the visitor's IP. */
+const TRACKED_VISITOR_SOURCES = new Set(['chat', 'live chat', 'website visit']);
+/** What a form or a tracker writes when it has no answer. */
+const NO_ANSWER = new Set(['-none-', 'none', 'n/a', 'unknown', 'null', 'undefined', '(not set)']);
+const PLACE_MAX = 80;
+const PAGE_MAX = 500;
+
+export interface ZohoPlace { city?: string; country?: string; page?: string }
+
+/** A city or country as somebody wrote it. Null for a number, a placeholder or a paragraph. */
+function placeText(v: unknown): string | null {
+  const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
+  if (!s || s.length > PLACE_MAX || NO_ANSWER.has(s.toLowerCase()) || !/\p{L}/u.test(s)) return null;
+  return s;
+}
+
+/**
+ * A web page's address, safe to show and to open: http(s) only, and without its query and fragment,
+ * which carry click ids and sometimes what the visitor typed. Null when it is not a web address.
+ */
+export function webPage(v: unknown): string | null {
+  const s = typeof v === 'string' ? v.trim() : '';
+  if (!s || /\s/.test(s)) return null;
+  let u: URL;
+  try {
+    u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`);
+  } catch {
+    return null;
+  }
+  if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password || !u.hostname.includes('.')) return null;
+  const page = `${u.origin}${u.pathname}`;
+  return page.length <= PAGE_MAX ? page : `${u.origin}/`;
+}
+
+/**
+ * City, country and first web page (kind `zoho_place`). On a tracked website visitor Zoho fills the
+ * city and country itself, from the visitor's IP address: a guess nobody typed, so those keep the
+ * page only (found 2026-12-08: a chat visitor with a city, state and country but no name).
+ */
+export function placeFrom(d: Raw): ZohoPlace | null {
+  const tracked = !!str(d, 'First_Visited_URL') || TRACKED_VISITOR_SOURCES.has((str(d, 'Lead_Source') ?? '').toLowerCase());
+  const city = tracked ? null : placeText(d.City);
+  const country = tracked ? null : placeText(d.Country);
+  const page = webPage(d.First_Visited_URL);
+  if (!city && !country && !page) return null;
+  return { ...(city ? { city } : {}), ...(country ? { country } : {}), ...(page ? { page } : {}) };
+}
+
+export interface PlaceRow { id: string; kind: string; data: unknown }
+export type PlaceChange = { create: Raw } | { id: string; data: Raw } | null;
+
+/**
+ * What keeping `place` takes, given the customer's `zoho_link` and `zoho_place` records: a joined
+ * Zoho record keeps it inside its link (Undo removes both together), one the import created has a
+ * record of its own. A value Zoho has since emptied is kept. Null when nothing changes.
+ */
+export function placeChange(rows: PlaceRow[], zohoId: string, place: ZohoPlace): PlaceChange {
+  const mine = rows.filter((r) => ((r.data ?? {}) as Raw).zohoId === zohoId);
+  const row = mine.find((r) => r.kind === 'zoho_link') ?? mine.find((r) => r.kind === 'zoho_place');
+  if (!row) return { create: { zohoId, ...place } };
+  const data = (row.data ?? {}) as Raw;
+  const had = (row.kind === 'zoho_link' ? data.place ?? {} : data) as Raw;
+  if (Object.entries(place).every(([k, v]) => had[k] === v)) return null;
+  return { id: row.id, data: row.kind === 'zoho_link' ? { ...data, place: { ...had, ...place } } : { ...data, ...place } };
+}
+
+/**
+ * The one place shown for a customer: city and country from the same Zoho record, never a city of
+ * one beside the country of another. Checked again on the way out, because a customer record can
+ * also be written from the customer page.
+ */
+export function placeShown(rows: { kind: string; data: unknown }[]): { city: string | null; country: string | null; page: string | null } | null {
+  const of = (kind: string) => rows.filter((r) => r.kind === kind).map((r) => (r.data ?? {}) as Raw);
+  const places = [...of('zoho_place'), ...of('zoho_link').map((l) => (l.place ?? {}) as Raw)]
+    .map((p) => ({ city: placeText(p.city), country: placeText(p.country), page: webPage(p.page) }));
+  const at = places.find((p) => p.city || p.country);
+  const page = places.find((p) => p.page)?.page ?? null;
+  return at || page ? { city: at?.city ?? null, country: at?.country ?? null, page } : null;
 }
 
 /** Fields an existing customer is missing that a linked Zoho record can fill. Never overwrites. */

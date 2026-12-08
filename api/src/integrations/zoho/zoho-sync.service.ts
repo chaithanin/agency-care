@@ -6,7 +6,7 @@ import { CatchCron } from '../../common/catch-cron';
 import { describeError } from '../../common/swallow';
 import { ZohoService } from './zoho.service';
 import { ZohoImportService } from './zoho-import.service';
-import { CONTACT_FIELDS, LEAD_FIELDS, ZohoModule, ZohoRecord, blanksToFill, classify, externalIdOf } from './zoho-import.rules';
+import { CONTACT_FIELDS, LEAD_FIELDS, PlaceRow, ZohoModule, ZohoRecord, blanksToFill, classify, externalIdOf, placeChange, placeFrom } from './zoho-import.rules';
 import {
   WEBHOOK_CLAIM_RETRY_MS, WEBHOOK_CLAIM_WAIT_MS, WEBHOOK_QUEUE_MAX, WebhookOutcome, WebhookTarget, ZOHO_WEBHOOK_PATH,
 } from './zoho-webhook.rules';
@@ -33,6 +33,20 @@ const FILLABLE = ['email', 'phone', 'mobile'] as const;
 /** The server's kill switch: stops the schedule, "Sync now" and the history load alike. */
 function killed() {
   return process.env.ZOHO_SYNC_DISABLED === 'true';
+}
+
+/** What one "Fill existing leads" run did with the city, country and first web page. */
+export interface PlaceFillResult {
+  /** Zoho leads and contacts read. */
+  read: number;
+  /** Of those, the ones with a city, country or web page worth keeping. */
+  withPlace: number;
+  added: number;
+  updated: number;
+  unchanged: number;
+  /** Not a customer here: marked Duplicated in Zoho, or still waiting in review. */
+  notHere: number;
+  warnings: string[];
 }
 
 /** Hands the run's claim on, renewed, between its steps. */
@@ -248,7 +262,7 @@ export class ZohoSyncService {
     try {
       // the call only says WHICH record: it is read again from Zoho, the same fields the sync reads
       const fields = t.module === 'Leads' ? LEAD_FIELDS : CONTACT_FIELDS;
-      const r = await this.zoho.coql(`select ${fields.join(', ')} from ${t.module} where id = ${t.id} limit 1`);
+      const { r } = await this.importer.readWithPlace(t.module, fields, (f) => this.zoho.coql(`select ${f.join(', ')} from ${t.module} where id = ${t.id} limit 1`));
       if (r.status !== 200 && r.status !== 204) throw new BadRequestException(`Zoho ${t.module} answered ${r.status}`);
       const d = r.status === 200 && Array.isArray(r.body?.data) ? (r.body!.data as Record<string, unknown>[])[0] : undefined;
       if (!d) return { status: 'not_found', ...t };
@@ -282,8 +296,8 @@ export class ZohoSyncService {
    */
   private async syncLeads(res: SyncResult, sinceLiteral: string, names: Map<string, string>, actor: string, now: Date) {
     const [leads, contacts] = await Promise.all([
-      this.importer.readAll('Leads', LEAD_FIELDS, sinceLiteral),
-      this.importer.readAll('Contacts', CONTACT_FIELDS, sinceLiteral),
+      this.importer.readAll('Leads', LEAD_FIELDS, sinceLiteral, { warnings: res.warnings }),
+      this.importer.readAll('Contacts', CONTACT_FIELDS, sinceLiteral, { warnings: res.warnings }),
     ]);
     const raw = [
       ...leads.rows.map((d) => ({ module: 'Leads' as ZohoModule, d })),
@@ -294,7 +308,7 @@ export class ZohoSyncService {
   }
 
   /**
-   * The rules, one record at a time: excluded, already here (fill blanks), unsure (review), one
+   * The rules, one record at a time: excluded, already here (fill blanks, keep its place), unsure (review), one
    * match (join) or new (Online Lead). The 30-minute sync and the webhook both come through here,
    * so a lead is treated the same however it arrived.
    */
@@ -323,7 +337,9 @@ export class ZohoSyncService {
         const { outcome, customerId } = classify(r, idx);
         if (outcome === 'excluded_duplicated') { res.leads.skippedDuplicated++; continue; }
         if (outcome === 'update_existing' && customerId) {
-          if (await this.fillBlanks(customerId, d)) res.leads.updated++;
+          const filled = await this.fillBlanks(customerId, d);
+          const placed = await this.importer.savePlace(customerId, externalIdOf(r), d, actor);
+          if (filled || placed) res.leads.updated++;
           continue;
         }
         if (outcome === 'review_conflict' || outcome === 'review_multiple') {
@@ -383,6 +399,61 @@ export class ZohoSyncService {
     const sets = cols.map((k, i) => `"${k}" = COALESCE(NULLIF("${k}", ''), $${i + 2})`).join(', ');
     await this.prisma.$executeRawUnsafe(`UPDATE "customer_leads" SET ${sets} WHERE "id" = $1`, customerId, ...cols.map((k) => fill[k]));
     return true;
+  }
+
+  /**
+   * The city, country and first web page of the leads already here (owner, 2026-12-08). The sync
+   * only reads what Zoho changed, and the older leads are the ones that have these, so an
+   * administrator runs this once. Reads every Zoho lead and contact and writes nothing but the
+   * customers' Zoho records - no customer is created or edited. Run again, it finds nothing to do.
+   */
+  async fillPlaces(userId: string): Promise<PlaceFillResult> {
+    if (killed()) throw new BadRequestException('The Zoho sync is turned off on the server (ZOHO_SYNC_DISABLED)');
+    if (this.running || this.importer.busy) throw new ConflictException('A Zoho import or sync is already running');
+    const row = await this.prisma.integrationConnection.findUnique({ where: { provider: PROVIDER } });
+    if (!row || row.status !== 'active') throw new BadRequestException('Zoho is not connected');
+    let claim = await this.importer.claimRun();
+    this.running = true;
+    const res: PlaceFillResult = { read: 0, withPlace: 0, added: 0, updated: 0, unchanged: 0, notHere: 0, warnings: [] };
+    try {
+      const found: { zohoId: string; d: Record<string, unknown> }[] = [];
+      for (const module of ['Leads', 'Contacts'] as ZohoModule[]) {
+        const { rows, zohoCount } = await this.importer.readAll(module, ['Lead_Source'], undefined, { warnings: res.warnings });
+        if (zohoCount !== null && zohoCount !== rows.length) res.warnings.push(`${module}: read ${rows.length}, Zoho counts ${zohoCount}; run it again for the rest`);
+        for (const d of rows) found.push({ zohoId: externalIdOf({ module, id: String(d.id) }), d });
+        claim = await this.importer.renewRun(claim);
+      }
+      res.read = found.length;
+
+      const idx = await this.importer.matchIndex();
+      const kept = new Map<string, PlaceRow[]>();
+      for (const r of await this.prisma.customerRecord.findMany({
+        where: { kind: { in: ['zoho_link', 'zoho_place'] } }, select: { id: true, kind: true, customerLeadId: true, data: true },
+      })) kept.set(r.customerLeadId, [...(kept.get(r.customerLeadId) ?? []), r]);
+
+      const add: { customerLeadId: string; kind: string; data: never; createdById: string }[] = [];
+      for (const { zohoId, d } of found) {
+        const place = placeFrom(d);
+        if (!place) continue;
+        res.withPlace++;
+        const customerLeadId = idx.byExternal.get(zohoId);
+        if (!customerLeadId) { res.notHere++; continue; }
+        const change = placeChange(kept.get(customerLeadId) ?? [], zohoId, place);
+        if (!change) { res.unchanged++; continue; }
+        if ('create' in change) { add.push({ customerLeadId, kind: 'zoho_place', data: change.create as never, createdById: userId }); continue; }
+        await this.prisma.customerRecord.update({ where: { id: change.id }, data: { data: change.data as never } });
+        res.updated++;
+      }
+      for (let i = 0; i < add.length; i += UPSERT_CHUNK) {
+        res.added += (await this.prisma.customerRecord.createMany({ data: add.slice(i, i + UPSERT_CHUNK) })).count;
+      }
+    } finally {
+      await this.importer.releaseRun(claim);
+      this.running = false;
+    }
+    this.audit.log(userId, 'update', 'zoho_place', undefined, { ...res });
+    this.logger.log(`Zoho places: ${JSON.stringify(res)}`);
+    return res;
   }
 
   // ─── stage 3: the history ──────────────────────────────────────────────────────────────────

@@ -5,6 +5,17 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — City, country and first web page from Zoho
+
+- **A customer from Zoho** shows the **City**, **Country** and **First web page** Zoho has, in Customer
+  Details and on the Zoho tab. New and changed leads bring them with the sync and the webhook; a joined
+  Zoho record keeps them with its link, so Undo removes them too.
+- **Settings → Zoho CRM → Fill existing leads** (administrators) saves them once for the leads already
+  here. It creates and edits no customer, writes nothing to Zoho, and can be run again.
+- A city or country Zoho worked out from a website visitor's IP address is left out; only the page is
+  kept, without its query string. The IP address and browser position are still not read.
+- If Zoho refuses these fields the leads arrive without them, and the sync page says so.
+
 ## Unreleased — Reports that open, chat on an activity, follow-ups that ring, respond.io
 
 - **Reports**: numbers on the Dashboard and the Manager Report open the records they count, with search and

@@ -30,6 +30,7 @@ import LeadPhotosTab from '../components/LeadPhotosTab';
 import OfficeVisitReportsTab from '../components/OfficeVisitReportsTab';
 import LeadConversationsTab from '../components/LeadConversationsTab';
 import ZohoHistoryTab from '../components/ZohoHistoryTab';
+import WebPageLink from '../components/WebPageLink';
 import CustomerWhatsAppTab from '../components/CustomerWhatsAppTab';
 import ContactLogDialog from '../components/ContactLogDialog';
 import ContactLogList from '../components/ContactLogList';
@@ -348,6 +349,10 @@ export default function CustomerDetailPage() {
             <InfoRow label="Mobile" value={c.mobile} />
             <InfoRow label="Email" value={c.email} />
             <InfoRow label="Source Of Customer" value={c.source} />
+            {/* from Zoho (owner, 2026-12-08): shown only when Zoho has them */}
+            {c.zohoPlace?.city && <InfoRow label="City" value={c.zohoPlace.city} />}
+            {c.zohoPlace?.country && <InfoRow label="Country" value={c.zohoPlace.country} />}
+            {c.zohoPlace?.page && <InfoRow label="First web page" value={<WebPageLink url={c.zohoPlace.page} />} />}
             <InfoRow label="Interested In" value={c.interestedIn} />
             <Box sx={{ mt: 1 }}>
               <Typography variant="caption" color="text.secondary">Tags</Typography>

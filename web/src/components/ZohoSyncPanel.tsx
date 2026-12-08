@@ -38,6 +38,9 @@ interface SyncState {
   webhook?: { configured: boolean; path: string; lastOnThisServer: { at: string; status: string } | null };
 }
 
+/** What "Fill existing leads" did with the city, country and first web page (2026-12-08). */
+interface PlaceFill { read: number; withPlace: number; added: number; updated: number; unchanged: number; notHere: number; warnings: string[] }
+
 const WEBHOOK_STATUS: Record<string, string> = {
   applied: 'applied', not_found: 'not found in Zoho', deferred: 'left to the 30-minute sync',
   disabled: 'ignored - sync turned off on the server', sync_off: 'ignored - sync switched off',
@@ -50,6 +53,7 @@ const n = (v: number) => v.toLocaleString('en-US');
 export default function ZohoSyncPanel({ canAct, onImported }: { canAct: boolean; onImported?: () => void }) {
   const [s, setS] = useState<SyncState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [places, setPlaces] = useState<PlaceFill | null>(null);
 
   const load = useCallback(() => {
     api.get<SyncState>('/integrations/zoho/sync').then((r) => setS(r.data)).catch(() => setS(null));
@@ -80,7 +84,7 @@ export default function ZohoSyncPanel({ canAct, onImported }: { canAct: boolean;
   const toggle = async (enabled: boolean) => {
     const ok = await confirmAction(enabled ? {
       title: 'Switch the Zoho sync on?',
-      message: 'Every 30 minutes Agency Care reads the leads and activities Zoho changed. A new lead becomes an Online Lead (Moonoy Admin\'s and Osman\'s to Osman, the rest unassigned); one that matches a customer joins it; an unsure one goes to review; one already here only gets its blank email or phone filled. No message or reminder is sent, and nothing is written to Zoho. New leads are imported under your name.',
+      message: 'Every 30 minutes Agency Care reads the leads and activities Zoho changed. A new lead becomes an Online Lead (Moonoy Admin\'s and Osman\'s to Osman, the rest unassigned); one that matches a customer joins it; an unsure one goes to review; one already here only gets its blank email or phone filled and its city, country and first web page updated. No message or reminder is sent, and nothing is written to Zoho. New leads are imported under your name.',
       confirmLabel: 'Switch on',
     } : {
       title: 'Switch the Zoho sync off?',
@@ -110,6 +114,21 @@ export default function ZohoSyncPanel({ canAct, onImported }: { canAct: boolean;
       else toast.error(`The sync failed: ${r.data.error ?? 'unknown error'}`);
       load(); onImported?.();
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  const fillPlaces = async () => {
+    const ok = await confirmAction({
+      title: 'Fill the city, country and web page of existing leads?',
+      message: 'Reads every Zoho lead and contact and saves the city, country and first web page Zoho has on the customer it belongs to. Creates no customer, changes no name, phone, email, owner or status, sends no message, and writes nothing to Zoho. It can be run again at any time.',
+      confirmLabel: 'Fill existing leads',
+    });
+    if (!ok) return;
+    setBusy(true); setPlaces(null);
+    try {
+      const r = await api.post<PlaceFill>('/integrations/zoho/places/fill', { confirm: true }, { timeout: 280_000 });
+      setPlaces(r.data);
+      toast.success(`Saved on ${n(r.data.added + r.data.updated)} Zoho records`);
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); load(); }
   };
 
   if (!s?.connected) return null;
@@ -146,6 +165,22 @@ export default function ZohoSyncPanel({ canAct, onImported }: { canAct: boolean;
 
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap" mt={2}>
         <Box sx={{ flex: 1, minWidth: 220 }}>
+          <Typography variant="subtitle2" fontWeight={700}>City, country and first web page</Typography>
+          <Typography variant="caption" color="text.secondary">
+            New and changed leads bring theirs with the sync. A city or country Zoho worked out from a website visitor's IP address is left out.
+          </Typography>
+        </Box>
+        {canAct && <Button variant="outlined" onClick={fillPlaces} disabled={busy || s.running || s.disabledByServer}>Fill existing leads</Button>}
+      </Stack>
+      {places && (
+        <Alert severity={places.warnings.length ? 'warning' : 'success'} sx={{ mt: 1 }}>
+          {n(places.read)} Zoho records read, {n(places.withPlace)} with a city, country or web page: {n(places.added)} added, {n(places.updated)} updated, {n(places.unchanged)} already up to date, {n(places.notHere)} not a customer here.
+          {places.warnings.map((w) => <div key={w}>{w}</div>)}
+        </Alert>
+      )}
+
+      <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap" mt={2}>
+        <Box sx={{ flex: 1, minWidth: 220 }}>
           <Typography variant="subtitle2" fontWeight={700}>Sync every 30 minutes</Typography>
           <Typography variant="caption" color="text.secondary">
             {s.cursor ? `Up to ${formatDateTime(s.cursor)}` : 'Starts from the last import when switched on'}
@@ -158,7 +193,7 @@ export default function ZohoSyncPanel({ canAct, onImported }: { canAct: boolean;
         />
         {canAct && <Button variant="outlined" onClick={runNow} disabled={busy || s.running || s.disabledByServer}>Sync now</Button>}
       </Stack>
-      {s.disabledByServer && <Alert severity="warning" sx={{ mt: 1 }}>The server has the sync turned off (ZOHO_SYNC_DISABLED); the switch, Sync now and Load history do nothing until that is removed.</Alert>}
+      {s.disabledByServer && <Alert severity="warning" sx={{ mt: 1 }}>The server has the sync turned off (ZOHO_SYNC_DISABLED); the switch, Sync now, Load history and Fill existing leads do nothing until that is removed.</Alert>}
       {!canAct && <Typography variant="caption" color="text.secondary" display="block" mt={1}>Switching the sync and loading the history are for an administrator.</Typography>}
 
       {s.webhook && <WebhookSetup w={s.webhook} />}
@@ -173,7 +208,7 @@ export default function ZohoSyncPanel({ canAct, onImported }: { canAct: boolean;
               <TableRow><TableCell>Zoho leads and contacts changed</TableCell><TableCell align="right">{n(r.leads.read)}</TableCell></TableRow>
               <TableRow><TableCell>New Online Leads</TableCell><TableCell align="right">{n(r.leads.created)}</TableCell></TableRow>
               <TableRow><TableCell>Joined to an existing customer</TableCell><TableCell align="right">{n(r.leads.linked)}</TableCell></TableRow>
-              <TableRow><TableCell>Already here, blank email or phone filled</TableCell><TableCell align="right">{n(r.leads.updated)}</TableCell></TableRow>
+              <TableRow><TableCell>Already here, blank email or phone filled or place updated</TableCell><TableCell align="right">{n(r.leads.updated)}</TableCell></TableRow>
               <TableRow><TableCell>Sent to review</TableCell><TableCell align="right">{n(r.leads.review)}</TableCell></TableRow>
               <TableRow><TableCell>Activities read</TableCell><TableCell align="right">{Object.entries(r.activities).map(([m, v]) => `${MODULE_LABEL[m] ?? m} ${n(v)}`).join(' · ') || '0'}</TableCell></TableRow>
             </TableBody>

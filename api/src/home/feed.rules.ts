@@ -14,7 +14,7 @@ export const FEED_DETAIL_PREFIXES = ['au', 'task', 'ann', 'ov', 'ci', 'vr', 'bk'
 /**
  * The customer-record kinds that are something a person did, and so belong in the activity feed.
  * Everything else in `customer_records` is data the record holds (contact, address, file) or an
- * import's bookkeeping (zoho_owner, zoho_interest, zoho_link, attribution, meta_lead, whatsapp),
+ * import's bookkeeping (zoho_owner, zoho_interest, zoho_place, zoho_link, attribution, meta_lead, whatsapp),
  * which showed as "System" cards that nobody did and that could not be opened (owner, 2026-12-05).
  */
 export const FEED_RECORD_KINDS = ['conversation', 'deal', 'task', 'case', 'expense', 'quotation', 'sales_order', 'contract', 'activity'] as const;
@@ -22,7 +22,7 @@ export const FEED_RECORD_KINDS = ['conversation', 'deal', 'task', 'case', 'expen
 const RECORD_LABEL: Record<string, string> = {
   conversation: 'General Note', deal: 'Deal', task: 'Task', case: 'Case', expense: 'Expense',
   quotation: 'Quotation', sales_order: 'Sales Order', contract: 'Contract', activity: 'Activity',
-  zoho_owner: 'Zoho owner', zoho_interest: 'Zoho interest', zoho_link: 'Zoho link', attribution: 'Lead source',
+  zoho_owner: 'Zoho owner', zoho_interest: 'Zoho interest', zoho_place: 'Zoho location', zoho_link: 'Zoho link', attribution: 'Lead source',
 };
 
 /** What a customer record is called on screen. */
@@ -35,7 +35,7 @@ export function customerRecordTab(kind: string): string {
   const tab: Record<string, string> = {
     conversation: 'General Note', deal: 'Deal', task: 'Task', quotation: 'Quotation',
     sales_order: 'Sales Order', contract: 'Contract', activity: 'Activity',
-    zoho_owner: 'Zoho', zoho_interest: 'Zoho', zoho_link: 'Zoho', attribution: 'Zoho', whatsapp: 'WhatsApp',
+    zoho_owner: 'Zoho', zoho_interest: 'Zoho', zoho_place: 'Zoho', zoho_link: 'Zoho', attribution: 'Zoho', whatsapp: 'WhatsApp',
   };
   return tab[kind] ?? 'Home';
 }
