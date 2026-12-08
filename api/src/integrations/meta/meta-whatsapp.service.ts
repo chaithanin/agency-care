@@ -219,17 +219,22 @@ export class MetaWhatsAppService {
     throw new BadRequestException(`WhatsApp did not send it: ${why}`);
   }
 
-  /** What was sent, kept with the customer's other messages. */
+  /**
+   * What was sent, kept with the customer's other messages. It has gone out, so a problem keeping it is
+   * logged and never reported as "not sent": the person would send it, and pay for a template, twice.
+   */
   private async keep(userId: string, m: { wamid: string; waId: string; phoneNumberId: string; customerLeadId: string | null; type: string; text: string; raw?: unknown }) {
     const sentAt = new Date();
-    const row = await this.prisma.waMessage.create({
+    const lost = (e: unknown) => { this.logger.error(`Sent on WhatsApp (${m.wamid}) but not kept: ${(e as Error).message}`); return null; };
+    const write = () => this.prisma.waMessage.create({
       data: {
         wamid: m.wamid, phoneNumberId: m.phoneNumberId, waId: m.waId, direction: 'out', type: m.type, text: m.text, sentAt,
         status: 'sent', customerLeadId: m.customerLeadId, sentById: userId, ...(m.raw ? { raw: m.raw as never } : {}),
       },
     });
+    const row = await write().catch(() => write()).catch(lost);
     // a reply is an answer: Online Sale's 1-hour target stops here too (review, 2026-11-27)
-    await markFirstContact(this.prisma, m.customerLeadId);
+    await markFirstContact(this.prisma, m.customerLeadId).catch(lost);
     this.audit.log(userId, 'create', 'wa_message', m.wamid, { waId: m.waId, length: m.text.length });
     await this.inbox?.whatsapp({ phoneNumberId: m.phoneNumberId, waId: m.waId, direction: 'out', text: m.text, sentAt, customerLeadId: m.customerLeadId });
     return row;

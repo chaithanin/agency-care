@@ -12,12 +12,12 @@ import LoadError from '../../../components/LoadError';
 import StaffName from '../../../components/StaffName';
 import { confirmAction } from '../../../components/confirm';
 import { toast } from '../../../components/toast';
-import { useRealtime } from '../../../realtime/realtime';
 import { businessToday } from '../../../utils/today';
 import { dayLabel, listTime, type Channel, type Pipeline } from '../../../utils/inbox';
 import { ChannelIcon } from './ChannelAvatar';
 import AddCardDialog from './AddCardDialog';
 import PipelineTemplates from './PipelineTemplates';
+import { useInboxRefresh } from './useInboxRefresh';
 
 interface Card {
   id: string; stageId: string; stageAt: string; name: string; phone: string | null; email: string | null; customerId: string | null; chatId: string | null;
@@ -54,7 +54,7 @@ export default function PipelineView({ onOpenChat }: { onOpenChat: (id: string) 
       .catch((e) => { if (mine === asked.current) setError(errMsg(e)); });
   }, [id]);
   useEffect(() => { setBoard(null); load(); }, [load]);
-  useRealtime('inbox', load);
+  useInboxRefresh(load);
 
   const choose = (p: string) => { const n = new URLSearchParams(sp); n.set('board', p); setSp(n, { replace: true }); };
   const move = async (card: Card, stageId: string) => {
@@ -67,7 +67,8 @@ export default function PipelineView({ onOpenChat }: { onOpenChat: (id: string) 
   const drop = (r: DropResult) => {
     dragging.current = false;
     const card = board?.cards.find((c) => c.id === r.draggableId);
-    if (card && r.destination) void move(card, r.destination.droppableId);
+    if (card && r.destination && r.destination.droppableId !== card.stageId) void move(card, r.destination.droppableId);
+    else load(); // what came in while the card was held
   };
   const takeOff = async (card: Card) => {
     if (!(await confirmAction({ title: `Take ${card.name} off this board?`, message: 'The customer and their chat stay as they are.', confirmLabel: 'Take off', destructive: true }))) return;
@@ -87,7 +88,7 @@ export default function PipelineView({ onOpenChat }: { onOpenChat: (id: string) 
         <TextField size="small" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search a customer" inputProps={{ 'aria-label': 'Search a customer on this board' }} sx={{ flex: '1 1 200px', maxWidth: 360 }}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
         <Box sx={{ flex: 1 }} />
-        <Button variant="outlined" startIcon={<ViewColumnRoundedIcon />} disabled={!pipelines} onClick={() => setTemplates(true)}>Templates</Button>
+        <Button variant="outlined" startIcon={<ViewColumnRoundedIcon />} disabled={!pipelines} onClick={() => void loadPipelines().then(() => setTemplates(true))}>Templates</Button>
         <Button variant="contained" startIcon={<AddRoundedIcon />} disabled={!board} onClick={() => setAdding(stages[0]?.id ?? '')}>Add Customer</Button>
       </Stack>
       {error && <LoadError what="the board" error={error} onRetry={() => { void loadPipelines(); load(); }} />}
@@ -161,10 +162,10 @@ function BoardPerson({ card: c, stages, onOpenChat, onMove, onTakeOff }: {
         {c.followUpOn && <Chip size="small" variant="outlined" color={late ? 'error' : 'default'} icon={<EventRoundedIcon />} label={dayLabel(c.followUpOn, { day: 'numeric', month: 'short' })} aria-label={`Follow up ${dayLabel(c.followUpOn)}`} sx={{ height: 22 }} />}
       </Stack>
       <Stack direction="row" alignItems="center" gap={1} mt={1}>
-        <TextField select size="small" variant="standard" value={c.stageId} onChange={(e) => onMove(c, e.target.value)} inputProps={{ 'aria-label': `Move ${c.name} to` }} InputProps={{ disableUnderline: true }}
-          sx={{ flex: 1, minWidth: 0, '& .MuiSelect-select': { fontSize: 13, color: 'text.secondary', py: 0.25 } }}>
-          {!stages.some((x) => x.id === c.stageId) && <MenuItem value={c.stageId} disabled>Removed stage</MenuItem>}
-          {stages.map((x) => <MenuItem key={x.id} value={x.id}>{x.name}</MenuItem>)}
+        <TextField select size="small" variant="standard" value={c.stageId} onChange={(e) => onMove(c, e.target.value)} inputProps={{ 'aria-label': `Move ${c.name} to` }} InputProps={{ disableUnderline: true }} SelectProps={{ native: true }} // the browser's own: a space on it opens it and does not pick up the card
+          sx={{ flex: 1, minWidth: 0, '& .MuiNativeSelect-select': { fontSize: 13, color: 'text.secondary', py: 0.25 } }}>
+          {!stages.some((x) => x.id === c.stageId) && <option value={c.stageId} disabled>Removed stage</option>}
+          {stages.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
         </TextField>
         {c.chatId ? <ButtonBase onClick={() => onOpenChat(c.chatId!)} aria-label={`Open the chat with ${c.name}`} sx={{ color: 'primary.main', fontSize: 13, fontWeight: 700, px: 0.5, py: 0.25, borderRadius: 1 }}>Open chat</ButtonBase>
           : c.customerId && <ButtonBase component={RouterLink} to={`/customers/${c.customerId}`} sx={{ color: 'primary.main', fontSize: 13, fontWeight: 700, px: 0.5, py: 0.25, borderRadius: 1 }}>Open customer</ButtonBase>}

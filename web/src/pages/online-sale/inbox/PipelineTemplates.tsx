@@ -39,7 +39,7 @@ export default function PipelineTemplates({ pipelines, startId, onClose, onChang
 
   const save = async () => {
     setBusy(true); setError('');
-    const body = { name, stages: stages.map((s) => ({ id: s.id, name: s.name })) };
+    const body = { name, stages: stages.map((s) => ({ id: s.id, name: s.name })), was: saved?.stages.map((s) => s.id) };
     try {
       const { data } = id === NEW ? await api.post<Pipeline>('/online-sale/inbox/pipelines', body) : await api.put<Pipeline>(`/online-sale/inbox/pipelines/${id}`, body);
       await onChanged(data.id);

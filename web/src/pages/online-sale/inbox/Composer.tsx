@@ -9,21 +9,21 @@ import BadgeOutlinedIcon from '@mui/icons-material/BadgeOutlined';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import { api, errMsg } from '../../../api/client';
+import { useAuth } from '../../../auth/AuthContext';
 import { confirmAction } from '../../../components/confirm';
+import { toast } from '../../../components/toast';
 import { CHANNEL_NAME, VOICE_TYPES, replyNotice, type OpenChat, type Setup } from '../../../utils/inbox';
 import TemplateDialog from './TemplateDialog';
+import { doneSending, draftKey, giveBack, readDraft, startSending, useDraft, useSending, whyNotSent, writeDraft, type Mode } from './drafts';
 
-type Mode = 'reply' | 'note';
 const NOTE_MAX = 4000;
 const ACCEPT = 'image/jpeg,image/png,application/pdf,text/plain,.doc,.docx,.xls,.xlsx,.ppt,.pptx,audio/mpeg,audio/mp4,audio/ogg,audio/aac';
 const EMOJI = ['😊', '😀', '😂', '😍', '🥰', '😉', '😎', '🤔', '😅', '😢', '👍', '👌', '🙏', '👏', '🤝', '💪', '👋', '✌️', '❤️', '💙', '💚', '🎉', '🎁', '⭐', '✨', '🔥', '✅', '❌', '⏰', '📅', '📍', '📞', '📩', '📷', '🏠', '🏢', '🏖️', '🌴', '☀️', '✈️'];
 
-// what was being written survives opening another chat, until the browser is closed
-const draftKey = (chatId: string, mode: Mode) => `inbox-draft:${chatId}:${mode}`;
-const readDraft = (chatId: string, mode: Mode) => { try { return sessionStorage.getItem(draftKey(chatId, mode)) ?? ''; } catch { return ''; } };
-const keepDraft = (chatId: string, mode: Mode, text: string) => { try { if (text) sessionStorage.setItem(draftKey(chatId, mode), text); else sessionStorage.removeItem(draftKey(chatId, mode)); } catch { /* private window */ } };
-
 const voiceType = () => (typeof MediaRecorder === 'undefined' ? undefined : VOICE_TYPES.find((t) => MediaRecorder.isTypeSupported(t)));
+/** Some browsers give a voice memo their own name for the type; WhatsApp knows it as audio/mp4. */
+const asSent = (f: File) => (f.type === 'audio/x-m4a' || (!f.type && /\.m4a$/i.test(f.name)) ? new File([f], f.name, { type: 'audio/mp4' }) : f);
+const isAudio = (f: File | null) => !!f?.type.startsWith('audio/');
 const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 interface Recording { recorder: MediaRecorder; keep: boolean }
@@ -32,6 +32,8 @@ const end = (r: Recording | null, keep: boolean) => { if (r && r.recorder.state 
 /** A voice note: press to record, press to stop, listen, then send it like a file. */
 function useVoice(onDone: (file: File) => void, onError: (why: string) => void) {
   const [seconds, setSeconds] = useState<number | null>(null);
+  const [asking, setAsking] = useState(false); // the browser is asking whether the microphone may be used
+  const busy = useRef(false);
   const rec = useRef<Recording | null>(null);
   const gone = useRef(false);
   useEffect(() => { gone.current = false; return () => { gone.current = true; end(rec.current, false); }; }, []);
@@ -42,7 +44,9 @@ function useVoice(onDone: (file: File) => void, onError: (why: string) => void) 
   }, [seconds]);
   const start = async () => {
     const type = voiceType();
-    if (!type) return;
+    if (!type || busy.current) return;
+    busy.current = true;
+    setAsking(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (gone.current) { stream.getTracks().forEach((t) => t.stop()); return; }
@@ -61,25 +65,33 @@ function useVoice(onDone: (file: File) => void, onError: (why: string) => void) 
       rec.current = mine;
       recorder.start();
       setSeconds(0);
-    } catch { onError('The microphone could not be used. Allow it for this site in the browser, then try again.'); }
+    } catch { if (!gone.current) onError('The microphone could not be used. Allow it for this site in the browser, then try again.'); } finally { busy.current = false; if (!gone.current) setAsking(false); }
   };
-  return { seconds, start, stop: (keep: boolean) => end(rec.current, keep) };
+  return { seconds, asking, start, stop: (keep: boolean) => end(rec.current, keep) };
 }
 
-export default function Composer({ open, setup, onSent }: { open: OpenChat; setup: Setup; onSent: () => void }) {
+/** `away`: messages are being selected, so the box is out of sight. It stays as it is: Note must not turn into Reply. */
+export default function Composer({ open, setup, away, onSent }: { open: OpenChat; setup: Setup; away: boolean; onSent: () => void }) {
   const { chat, reply } = open;
-  const [mode, setMode] = useState<Mode>('reply');
-  const [text, setText] = useState(() => readDraft(chat.id, 'reply'));
+  const { user } = useAuth();
+  const keyOf = (m: Mode) => draftKey(user?.id ?? '', chat.id, m);
+  // an unfinished note is opened as a note, so that the rest of it is not written to the customer
+  const [mode, setMode] = useState<Mode>(() => (readDraft(keyOf('note')) && !readDraft(keyOf('reply')) ? 'note' : 'reply'));
+  const text = useDraft(keyOf(mode));
+  const sending = useSending(chat.id);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState('');
-  const [busy, setBusy] = useState<'' | 'send' | 'draft'>('');
+  const [drafting, setDrafting] = useState(false);
   const [error, setError] = useState('');
   const [templates, setTemplates] = useState(false);
   const [emojiAt, setEmojiAt] = useState<HTMLElement | null>(null);
   const [namesAt, setNamesAt] = useState<HTMLElement | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const voice = useVoice((f) => { setFile(f); setError(''); }, setError);
+  useEffect(() => { if (away) voice.stop(true); }, [away]); // eslint-disable-line react-hooks/exhaustive-deps
   const touch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
 
   const note = mode === 'note';
@@ -94,8 +106,8 @@ export default function Composer({ open, setup, onSent }: { open: OpenChat; setu
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
-  const write = (v: string) => { setText(v); keepDraft(chat.id, mode, v); };
-  const change = (m: Mode) => { setMode(m); setText(readDraft(chat.id, m)); setError(''); if (m === 'note') voice.stop(false); box.current?.focus(); };
+  const write = (v: string) => writeDraft(keyOf(mode), v);
+  const change = (m: Mode) => { setMode(m); setError(''); if (m === 'note') voice.stop(false); box.current?.focus(); };
   const insert = (words: string) => {
     const at = box.current?.selectionStart ?? text.length;
     const to = box.current?.selectionEnd ?? at;
@@ -104,32 +116,50 @@ export default function Composer({ open, setup, onSent }: { open: OpenChat; setu
   };
 
   const withFile = !note && !!file;
-  const canSend = !busy && !closed && voice.seconds === null && text.length <= max && (withFile || !!text.trim());
+  const wordless = withFile && isAudio(file); // a voice note goes without the words in the box
+  const canSend = !sending && !drafting && !closed && voice.seconds === null && (wordless || text.length <= max) && (withFile || !!text.trim());
+  /**
+   * The box is emptied when Send is pressed, not when the answer comes: what is typed meanwhile is the
+   * next message. If it fails, the words go back to this chat's box, wherever the person is by then.
+   */
   const send = async () => {
-    if (!canSend) return;
-    setBusy('send'); setError('');
+    if (!canSend || !startSending(chat.id)) return;
+    const key = keyOf(mode);
+    const sent = { file: withFile ? file : null, text: wordless ? '' : text };
     const base = `/online-sale/inbox/conversations/${chat.id}`;
+    setError('');
+    if (!wordless) writeDraft(key, '');
+    if (sent.file) setFile(null);
+    box.current?.focus(); // now, not after the answer: by then the person may be typing somewhere else
     try {
-      if (withFile) {
+      if (sent.file) {
         const body = new FormData();
-        body.append('file', file!);
-        // WhatsApp shows no words under a voice note, so they would be lost
-        if (text.trim() && !file!.type.startsWith('audio/')) body.append('caption', text.trim());
+        body.append('file', sent.file);
+        if (sent.text.trim()) body.append('caption', sent.text.trim());
         await api.post(`${base}/files`, body);
-        setFile(null);
-        if (!file!.type.startsWith('audio/')) write('');
       } else {
-        await api.post(`${base}/${note ? 'notes' : 'reply'}`, { text });
-        write('');
+        await api.post(`${base}/${note ? 'notes' : 'reply'}`, { text: sent.text });
       }
       onSent();
-    } catch (e) { setError(errMsg(e)); } finally { setBusy(''); box.current?.focus(); }
+    } catch (e) {
+      giveBack(key, sent.text);
+      const { lost, why } = whyNotSent(e);
+      if (here.current) { setError(why); if (sent.file) setFile((now) => now ?? sent.file); } else toast.error(`${note ? 'The note was not saved' : 'Not sent'}, ${chat.name}: ${why}${sent.file ? ' Attach the file again.' : ''}`);
+      if (lost) onSent();
+    } finally { doneSending(chat.id); }
   };
 
+  const replace = () => confirmAction({ title: 'Replace what you wrote?', message: 'The draft takes the place of the words in the box.', confirmLabel: 'Replace' });
   const draft = async () => {
-    if (text.trim() && !(await confirmAction({ title: 'Replace what you wrote?', message: 'The draft takes the place of the words in the box.', confirmLabel: 'Replace' }))) return;
-    setBusy('draft'); setError('');
-    try { write((await api.post<{ text: string }>(`/online-sale/inbox/conversations/${chat.id}/draft`)).data.text); } catch (e) { setError(errMsg(e)); } finally { setBusy(''); box.current?.focus(); }
+    const key = keyOf('reply');
+    const before = readDraft(key);
+    if (before.trim() && !(await replace())) return;
+    setDrafting(true); setError('');
+    try {
+      const words = (await api.post<{ text: string }>(`/online-sale/inbox/conversations/${chat.id}/draft`)).data.text;
+      // somebody who wrote on meanwhile, or left the chat, keeps their own words
+      if (readDraft(key) === before || (here.current && (await replace()))) writeDraft(key, words);
+    } catch (e) { if (here.current) setError(errMsg(e)); } finally { if (here.current) { setDrafting(false); if (document.activeElement === document.body) box.current?.focus(); } }
   };
 
   const notice = note ? null : replyNotice(reply, chat.channel);
@@ -137,7 +167,7 @@ export default function Composer({ open, setup, onSent }: { open: OpenChat; setu
   const canRecord = !!voiceType();
 
   return (
-    <Box sx={{ borderTop: '1px solid', borderColor: 'divider', p: 1.25 }}>
+    <Box sx={{ borderTop: '1px solid', borderColor: 'divider', p: 1.25, display: away ? 'none' : undefined }}>
       {notice && (
         <Alert severity="warning" sx={{ mb: 1, alignItems: 'center' }} action={reply.templates ? <Button color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }} onClick={() => setTemplates(true)}>Send a template</Button> : undefined}>{notice}</Alert>
       )}
@@ -146,8 +176,8 @@ export default function Composer({ open, setup, onSent }: { open: OpenChat; setu
         <Stack direction="row" alignItems="center" gap={1} mb={1} flexWrap="wrap">
           {preview && file!.type.startsWith('image/') && <Box component="img" src={preview} alt="" sx={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 1 }} />}
           {preview && file!.type.startsWith('audio/') && <Box component="audio" src={preview} controls sx={{ height: 36, maxWidth: '100%' }} aria-label="Listen before sending" />}
-          <Chip label={`${file!.name}, ${size(file!.size)}`} onDelete={busy ? undefined : () => setFile(null)} sx={{ maxWidth: '100%' }} />
-          {file!.type.startsWith('audio/') && !!text.trim() && <Typography variant="caption" color="text.secondary">A voice note goes without words. What you wrote stays in the box.</Typography>}
+          <Chip label={`${file!.name}, ${size(file!.size)}`} onDelete={() => setFile(null)} sx={{ maxWidth: '100%' }} />
+          {wordless && !!text.trim() && <Typography variant="caption" color="text.secondary">A voice note goes without words. What you wrote stays in the box.</Typography>}
         </Stack>
       )}
       <Box sx={note ? { '& .MuiInputBase-root.MuiOutlinedInput-root': { bgcolor: (t) => (t.palette.mode === 'dark' ? 'rgba(255,193,7,0.16)' : '#FFF4CC') } } : undefined}>
@@ -156,14 +186,14 @@ export default function Composer({ open, setup, onSent }: { open: OpenChat; setu
           inputProps={{ 'aria-label': note ? 'Note for the team' : `Reply on ${channel}` }}
           onKeyDown={(e) => {
             // on a phone Enter is the only way to start a new line
-            if (e.key !== 'Enter' || e.shiftKey || touch || e.nativeEvent.isComposing) return;
+            if (e.key !== 'Enter' || e.shiftKey || touch || e.nativeEvent.isComposing || e.keyCode === 229) return; // 229: Safari, a word still being composed
             e.preventDefault();
             void send();
           }}
-          error={text.length > max} helperText={text.length > max * 0.8 ? `${text.length.toLocaleString('en-US')} of ${max.toLocaleString('en-US')} characters` : undefined} />
+          error={!wordless && text.length > max} helperText={!wordless && text.length > max * 0.8 ? `${text.length.toLocaleString('en-US')} of ${max.toLocaleString('en-US')} characters` : undefined} />
       </Box>
       <Stack direction="row" alignItems="center" gap={0.25} mt={1} flexWrap="wrap">
-        <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v) => v && change(v)} disabled={!!busy} aria-label="Reply or note" sx={{ mr: 0.5, '& .MuiToggleButton-root': { textTransform: 'none', fontWeight: 700, py: 0.5, px: 1.25 } }}>
+        <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v) => v && change(v)} aria-label="Reply or note" sx={{ mr: 0.5, '& .MuiToggleButton-root': { textTransform: 'none', fontWeight: 700, py: 0.5, px: 1.25 } }}>
           <ToggleButton value="reply">Reply</ToggleButton>
           <ToggleButton value="note">Note</ToggleButton>
         </ToggleButtonGroup>
@@ -177,21 +207,20 @@ export default function Composer({ open, setup, onSent }: { open: OpenChat; setu
           <>
             {!note && reply.files && (
               <>
-                <input ref={picker} type="file" hidden accept={ACCEPT} onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); setError(''); } e.target.value = ''; }} />
-                <Tooltip title="Attach a file"><span><IconButton size="small" disabled={closed} aria-label="Attach a file" onClick={() => picker.current?.click()}><AttachFileRoundedIcon fontSize="small" /></IconButton></span></Tooltip>
+                <input ref={picker} type="file" hidden accept={ACCEPT} onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(asSent(f)); setError(''); } e.target.value = ''; }} />
+                <Tooltip title="Attach a file"><span><IconButton size="small" disabled={closed || sending} aria-label="Attach a file" onClick={() => picker.current?.click()}><AttachFileRoundedIcon fontSize="small" /></IconButton></span></Tooltip>
                 <Tooltip title={canRecord ? 'Record a voice note' : 'This browser cannot record a voice note that WhatsApp plays'}>
-                  <span><IconButton size="small" disabled={closed || !canRecord} aria-label="Record a voice note" onClick={voice.start}><MicRoundedIcon fontSize="small" /></IconButton></span>
+                  <span><IconButton size="small" disabled={closed || sending || voice.asking || !canRecord} aria-label="Record a voice note" onClick={voice.start}><MicRoundedIcon fontSize="small" /></IconButton></span>
                 </Tooltip>
               </>
             )}
             {!note && reply.templates && <Tooltip title="Send a template"><IconButton size="small" aria-label="Send a template" onClick={() => setTemplates(true)}><ArticleOutlinedIcon fontSize="small" /></IconButton></Tooltip>}
             <Tooltip title="Emoji"><span><IconButton size="small" disabled={closed} aria-label="Emoji" onClick={(e) => setEmojiAt(e.currentTarget)}><EmojiEmotionsOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>
             <Tooltip title="Insert a name"><span><IconButton size="small" disabled={closed} aria-label="Insert a name" onClick={(e) => setNamesAt(e.currentTarget)}><BadgeOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>
-            {!note && setup.ai && <Button size="small" startIcon={<AutoAwesomeRoundedIcon />} disabled={closed || !!busy} onClick={draft} sx={{ textTransform: 'none' }}>{busy === 'draft' ? 'Writing…' : 'Draft with AI'}</Button>}
+            {!note && setup.ai && <Button size="small" startIcon={<AutoAwesomeRoundedIcon />} disabled={closed || drafting} onClick={draft} sx={{ textTransform: 'none' }}>{drafting ? 'Writing…' : 'Draft with AI'}</Button>}
           </>
         )}
-        <Box sx={{ flex: 1 }} />
-        <Button variant="contained" endIcon={note ? undefined : <SendRoundedIcon />} disabled={!canSend} onClick={send}>{busy === 'send' ? (note ? 'Saving…' : 'Sending…') : note ? 'Add note' : 'Send'}</Button>
+        <Button variant="contained" sx={{ ml: 'auto' }} endIcon={note ? undefined : <SendRoundedIcon />} disabled={!canSend} onClick={send}>{sending ? 'Sending…' : note ? 'Add note' : 'Send'}</Button>
       </Stack>
 
       <Popover open={!!emojiAt} anchorEl={emojiAt} onClose={() => setEmojiAt(null)} anchorOrigin={{ vertical: 'top', horizontal: 'left' }} transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}>

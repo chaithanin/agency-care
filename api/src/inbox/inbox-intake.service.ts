@@ -2,7 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { LineService } from '../notification/line.service';
-import { AUTO_RESOLVE_DAYS, InboxChannel, LINE_ACCOUNT, afterMessage, clip, isLineBotCommand, lineTextOf } from './inbox.rules';
+import { ChatMessage, InboxChannel, LINE_ACCOUNT, chatSteps, clip, isLineBotCommand, lineTextOf, staleWhere } from './inbox.rules';
 
 export interface Incoming {
   channel: InboxChannel; accountId: string; contactId: string;
@@ -73,6 +73,13 @@ export class InboxIntakeService {
     return Object.fromEntries(Object.entries(contact).filter(([k, v]) => v !== undefined && v !== null && chat[k] !== v));
   }
 
+  /** What a message does to its chat. `live`: it has just reached us, so nobody has seen it yet. */
+  private async follow(chat: { id: string }, m: ChatMessage, live: boolean, contact?: Contact) {
+    const who = InboxIntakeService.newer(chat as Record<string, unknown>, contact);
+    if (Object.keys(who).length) await this.prisma.inboxConversation.update({ where: { id: chat.id }, data: who });
+    for (const s of chatSteps(m, live)) await this.prisma.inboxConversation.updateMany({ where: { AND: [{ id: chat.id }, s.where] }, data: s.data });
+  }
+
   /** A Facebook, Instagram or LINE message. False when it was already here (a webhook sent twice). */
   async record(m: Incoming): Promise<{ conversationId: string; messageId: string } | false> {
     if (await this.prisma.inboxMessage.findUnique({ where: { externalId: m.externalId }, select: { id: true } })) return false;
@@ -90,9 +97,7 @@ export class InboxIntakeService {
       if ((e as { code?: string })?.code === 'P2002') return false;
       throw e;
     }
-    await this.prisma.inboxConversation.update({
-      where: { id: chat.id }, data: { ...InboxIntakeService.newer(chat, m.contact), ...afterMessage(chat, m) },
-    });
+    await this.follow(chat, m, true, m.contact);
     this.stored(row.id);
     this.changed(chat.id);
     return { conversationId: chat.id, messageId: row.id };
@@ -104,7 +109,12 @@ export class InboxIntakeService {
       const contact: Contact = { customerLeadId: m.customerLeadId, name: m.name, ...(m.customerLeadId ? { contactType: 'customer' } : {}) };
       const line = { direction: m.direction === 'out' ? 'out' as const : 'in' as const, text: m.text, sentAt: m.sentAt };
       const chat = await this.chatOf({ channel: 'whatsapp', accountId: m.phoneNumberId, contactId: m.waId }, line, contact);
-      await this.prisma.inboxConversation.update({ where: { id: chat.id }, data: { ...InboxIntakeService.newer(chat, contact), ...afterMessage(chat, line) } });
+      await this.follow(chat, line, true, contact);
+      // our answer can be the first this page hears of somebody: the 24 hours still run from THEIR last message
+      if (line.direction === 'out' && !chat.lastInAt) {
+        const theirs = await this.prisma.waMessage.findFirst({ where: { phoneNumberId: m.phoneNumberId, waId: m.waId, direction: 'in' }, orderBy: { sentAt: 'desc' }, select: { sentAt: true } });
+        if (theirs) await this.prisma.inboxConversation.updateMany({ where: { id: chat.id, lastInAt: null }, data: { lastInAt: theirs.sentAt } });
+      }
       if (messageId) this.stored(messageId);
       this.changed(chat.id);
     } catch (e) {
@@ -124,13 +134,14 @@ export class InboxIntakeService {
     if (event.source?.type !== 'user' || !lineUserId || !msg?.id) return none;
     if (msg.type === 'text' && isLineBotCommand(msg.text ?? '')) return none;
     try {
-      const saved = await this.record({
+      await this.record({
         channel: 'line', accountId: LINE_ACCOUNT, contactId: lineUserId, externalId: `line:${msg.id}`, direction: 'in',
         type: msg.type ?? 'text', text: lineTextOf(msg), sentAt: new Date(event.timestamp ?? Date.now()), raw: msg, contact: await this.lineContact(lineUserId),
       });
-      if (!saved) return none;
-      const ours = await this.prisma.inboxMessage.findFirst({
-        where: { conversationId: saved.conversationId, direction: 'out', sentAt: { gte: new Date(Date.now() - 86_400_000) } }, select: { id: true },
+      // asked for a message LINE delivers a second time too: the bot would otherwise answer that one
+      const chat = await this.prisma.inboxConversation.findUnique({ where: { channel_accountId_contactId: { channel: 'line', accountId: LINE_ACCOUNT, contactId: lineUserId } }, select: { id: true } });
+      const ours = chat && await this.prisma.inboxMessage.findFirst({
+        where: { conversationId: chat.id, direction: 'out', sentAt: { gte: new Date(Date.now() - 86_400_000) } }, select: { id: true },
       });
       return { answeredByUs: !!ours };
     } catch (e) {
@@ -146,7 +157,10 @@ export class InboxIntakeService {
       this.prisma.agency.findFirst({ where: { lineUserId }, select: { id: true, name: true } }),
       this.prisma.lineContact.findUnique({ where: { lineUserId }, select: { displayName: true, pictureUrl: true, roles: { select: { contactType: true, customerLeadId: true, agencyId: true, employeeId: true } } } }),
     ]);
-    const profile = known?.displayName ? null : await this.line?.getProfile(lineUserId).catch(() => null);
+    // the bot answers after this, and its token to answer with does not last: a slow LINE is not waited for
+    const profile = known?.displayName ? null : await Promise.race([
+      this.line?.getProfile(lineUserId).catch(() => null), new Promise<null>((done) => { setTimeout(() => done(null), 3000).unref(); }),
+    ]);
     const pictureUrl = known?.pictureUrl ?? profile?.pictureUrl ?? null;
     const called = known?.displayName ?? profile?.displayName ?? null;
     if (staff) return { name: staff.name, pictureUrl, contactType: 'staff', employeeId: staff.id };
@@ -164,7 +178,7 @@ export class InboxIntakeService {
   /**
    * WhatsApp messages that are saved but have no chat here: everything from before the Inbox, and what
    * an older version of the server took in. Read when the list is opened, at most once a minute, the
-   * newest chats first. A chat whose last message is older than a week starts out resolved.
+   * newest chats first. A chat nobody has written in for a week, and is not to be followed up, starts out resolved.
    */
   async catchUpWhatsApp(now = new Date(), force = false): Promise<number> {
     if (!force && now.getTime() - this.caughtUpAt < 60_000) return 0;
@@ -178,6 +192,7 @@ export class InboxIntakeService {
       .filter((g) => g._max.sentAt && (known.get(`${g.phoneNumberId}:${g.waId}`) ?? -1) < g._max.sentAt.getTime())
       .sort((a, b) => b._max.sentAt!.getTime() - a._max.sentAt!.getTime())
       .slice(0, 200);
+    const made: string[] = [];
     for (const g of behind) {
       const where = { phoneNumberId: g.phoneNumberId, waId: g.waId };
       const [last, lastIn, withCustomer] = await Promise.all([
@@ -190,15 +205,11 @@ export class InboxIntakeService {
       const line = { direction: last.direction === 'out' ? 'out' as const : 'in' as const, text: last.text, sentAt: last.sentAt };
       const isNew = !known.has(`${g.phoneNumberId}:${g.waId}`);
       const chat = await this.chatOf({ channel: 'whatsapp', accountId: g.phoneNumberId, contactId: g.waId }, line, contact);
-      const old = isNew && now.getTime() - last.sentAt.getTime() > AUTO_RESOLVE_DAYS * 86_400_000;
-      await this.prisma.inboxConversation.update({
-        where: { id: chat.id },
-        data: {
-          ...InboxIntakeService.newer(chat, contact), ...(isNew ? {} : afterMessage(chat, line)),
-          ...(lastIn ? { lastInAt: lastIn.sentAt } : {}), ...(old ? { status: 'resolved', resolvedAt: now } : {}),
-        },
-      });
+      await this.follow(chat, line, false, contact);
+      if (lastIn) await this.prisma.inboxConversation.updateMany({ where: { id: chat.id, OR: [{ lastInAt: null }, { lastInAt: { lt: lastIn.sentAt } }] }, data: { lastInAt: lastIn.sentAt } });
+      if (isNew) made.push(chat.id);
     }
+    if (made.length) await this.prisma.inboxConversation.updateMany({ where: { AND: [{ id: { in: made } }, staleWhere(now)] }, data: { status: 'resolved', resolvedAt: now } });
     await this.letGoOfDeletedCustomers();
     return behind.length;
   }

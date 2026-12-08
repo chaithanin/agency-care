@@ -1,30 +1,37 @@
 import {
-  afterMessage, channelWhere, cleanLabels, cleanPipeline, clip, draftPrompt, fileKind, fileNameOf, followUpInstant, hasFile, historyDetails, isLineBotCommand, isMetaFileUrl,
+  type ChatMessage, attachedMime, channelWhere, chatSteps, cleanLabels, cleanPipeline, clip, draftPrompt, fileKind, fileNameOf, followUpInstant, hasFile, historyDetails, isLineBotCommand, isMetaFileUrl,
   likeText, lineTextOf, phonePart, replyState, servedMime, stagesOf, waFileKind, waitingOn,
 } from '../../src/inbox/inbox.rules';
+import { MemoryDb } from './memory-db';
 
 /** Unified Inbox (owner, 2026-12-08): the rules with no database. */
 const at = (bkk: string) => new Date(`${bkk}+07:00`);
-const open = { status: 'open', lastAt: at('2026-12-08T10:00'), lastInAt: at('2026-12-08T10:00'), resolvedAt: null, deletedAt: null, blockedAt: null };
+const open = { status: 'open', lastAt: at('2026-12-08T10:00'), lastText: 'Hello', lastDirection: 'in', lastInAt: at('2026-12-08T10:00'), resolvedAt: null, deletedAt: null, blockedAt: null };
+/** The chat after its steps, each taken only if its condition is true of the chat as it then is. */
+const after = (chat: Record<string, unknown>, m: ChatMessage, live = false) => {
+  const db = new MemoryDb();
+  return chatSteps(m, live).reduce((c, s) => (db.matches('inboxConversation', c, s.where) ? { ...c, ...s.data } : c), chat);
+};
 
 describe('what a new message does to its chat', () => {
   it('the newest message is the one the list shows', () => {
-    expect(afterMessage(open, { direction: 'out', text: 'Yes, it is free', sentAt: at('2026-12-08T10:05') })).toEqual({ lastAt: at('2026-12-08T10:05'), lastText: 'Yes, it is free', lastDirection: 'out' });
+    expect(after(open, { direction: 'out', text: 'Yes, it is free', sentAt: at('2026-12-08T10:05') })).toEqual({ ...open, lastAt: at('2026-12-08T10:05'), lastText: 'Yes, it is free', lastDirection: 'out' });
     // an old message that arrives late changes nothing
-    expect(afterMessage(open, { direction: 'in', text: 'Older', sentAt: at('2026-12-07T09:00') })).toEqual({});
+    expect(after(open, { direction: 'in', text: 'Older', sentAt: at('2026-12-07T09:00') }, true)).toEqual(open);
   });
 
-  it('a resolved or deleted chat comes back only for something said after that', () => {
+  it('a resolved or deleted chat comes back for something said after that, or for a message of theirs nobody has seen', () => {
     const closed = { ...open, status: 'resolved', resolvedAt: at('2026-12-08T11:00'), deletedAt: at('2026-12-08T12:00') };
-    expect(afterMessage(closed, { direction: 'in', text: 'Late', sentAt: at('2026-12-08T10:30') })).not.toHaveProperty('status');
-    expect(afterMessage(closed, { direction: 'in', text: 'Again', sentAt: at('2026-12-08T13:00') })).toMatchObject({ status: 'open', resolvedAt: null, deletedAt: null });
+    const late = { text: 'Late', sentAt: at('2026-12-08T10:30') };
+    expect(after(closed, { direction: 'in', ...late })).toMatchObject({ status: 'resolved', deletedAt: closed.deletedAt });
+    expect(after(closed, { direction: 'out', ...late }, true)).toMatchObject({ status: 'resolved', deletedAt: closed.deletedAt });
+    expect(after(closed, { direction: 'in', ...late }, true)).toMatchObject({ status: 'open', resolvedAt: null, deletedAt: null, lastText: 'Late' });
+    expect(after(closed, { direction: 'in', text: 'Again', sentAt: at('2026-12-08T13:00') })).toMatchObject({ status: 'open', resolvedAt: null, deletedAt: null });
   });
 
   it('a blocked contact stays out, and their message is still kept as the last one', () => {
     const blocked = { ...open, status: 'resolved', resolvedAt: at('2026-12-08T11:00'), blockedAt: at('2026-12-08T11:00') };
-    const out = afterMessage(blocked, { direction: 'in', text: 'Hello?', sentAt: at('2026-12-08T13:00') });
-    expect(out).toMatchObject({ lastText: 'Hello?' });
-    expect(out).not.toHaveProperty('status');
+    expect(after(blocked, { direction: 'in', text: 'Hello?', sentAt: at('2026-12-08T13:00') }, true)).toMatchObject({ lastText: 'Hello?', status: 'resolved' });
   });
 
   it('whose turn it is', () => {
@@ -157,4 +164,13 @@ describe('the AI draft and the history', () => {
     expect(historyDetails({ changes: ['note'], after: { note: 'Call him' } })).toBe('Note: Call him');
     expect(historyDetails(null)).toBe('');
   });
+});
+
+it('a file somebody sends: its name is never cut through an emoji, and a page or a drawing is only a download on a task too', () => {
+  const name = (filename: string) => fileNameOf('document', { document: { filename } }, 'application/pdf', new Date());
+  expect(() => encodeURIComponent(name(`${'a'.repeat(149)}😀.pdf`))).not.toThrow();
+  expect(name('a\uD83D.pdf')).toBe('a_.pdf');
+  expect(name('สัญญา 😀.pdf')).toBe('สัญญา 😀.pdf');
+  for (const bad of ['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', null]) expect(attachedMime(bad)).toBe('application/octet-stream');
+  for (const good of ['application/pdf', 'image/webp', 'text/plain', 'application/msword']) expect(attachedMime(`${good}; charset=utf-8`)).toBe(good);
 });

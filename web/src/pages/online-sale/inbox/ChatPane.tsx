@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
   Box, Button, Chip, Collapse, Divider, IconButton, InputAdornment, Link, ListItemText, Menu, MenuItem, Skeleton, Stack, TextField, Tooltip, Typography,
@@ -19,12 +19,12 @@ import EmptyState from '../../../components/EmptyState';
 import LoadError from '../../../components/LoadError';
 import { confirmAction } from '../../../components/confirm';
 import { toast } from '../../../components/toast';
-import { formatDateTime } from '../../../utils/format';
 import { businessToday } from '../../../utils/today';
-import { findIn, firstOnOrAfter, stageLabel, stateOf, taskFromChat, timeline, type ChatMessage, type OpenChat, type Setup } from '../../../utils/inbox';
+import { bangkokTime, findIn, firstOnOrAfter, stageLabel, stateOf, taskFromChat, timeline, type ChatMessage, type OpenChat, type Setup } from '../../../utils/inbox';
 import ChannelAvatar from './ChannelAvatar';
 import Composer from './Composer';
 import LabelMenu from './LabelMenu';
+import { isSending, useSending } from './drafts';
 import { DayRow, MessageRow, TaskRow } from './MessageRow';
 import ReminderDialog from './ReminderDialog';
 
@@ -64,12 +64,16 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
   const take = useCallback((next: OpenChat) => setOpen((was) => (was && JSON.stringify(was) === JSON.stringify(next) ? was : next)), []);
   const load = useCallback(() => {
     const mine = ++asked.current;
-    api.get<OpenChat>(base).then((r) => { if (mine === asked.current) { take(r.data); setError(''); } }).catch((e) => {
+    api.get<OpenChat>(base).then((r) => { if (mine === asked.current) { take(r.data); setError(''); setMissing(false); } }).catch((e) => {
       if (mine !== asked.current) return;
       if (e?.response?.status === 404) setMissing(true); else setError(errMsg(e));
     });
   }, [base, take]);
   useEffect(load, [load, tick]);
+  // a message on its way has arrived or failed. It can have been sent before this chat was left and opened again
+  const sending = useSending(id);
+  const wasSending = useRef(sending);
+  useEffect(() => { if (wasSending.current && !sending) load(); wasSending.current = sending; }, [sending, load]);
 
   const messages = useMemo(() => open?.messages ?? [], [open]);
   const visible = useMemo(() => messages.slice(-shown), [messages, shown]);
@@ -82,9 +86,13 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
   const jump = useCallback((target: string | null) => {
     if (!target) return;
     const at = messages.findIndex((m) => m.id === target);
+    goTo.current = null;
     if (at < 0) return;
-    goTo.current = target;
     setFound(target);
+    // on the page already: go now. Waiting for a drawing would pull the reader back at the next new message
+    const el = document.getElementById(`m-${target}`);
+    if (el) { el.scrollIntoView({ block: 'center' }); atEnd.current = false; return; }
+    goTo.current = target;
     setShown((n) => Math.max(n, messages.length - at + 20));
   }, [messages]);
   // a link to a message further back than what is drawn at first
@@ -97,7 +105,7 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
     if (!el || !rows.length) return;
     const target = goTo.current && document.getElementById(`m-${goTo.current}`);
     if (target) { target.scrollIntoView({ block: 'center' }); goTo.current = null; atEnd.current = false; } else if (atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [rows, found]);
+  }, [rows]);
 
   const hits = useMemo(() => findIn(messages, words), [messages, words]);
   const at = found ? hits.indexOf(found) : -1;
@@ -111,7 +119,7 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
   };
   const closeFind = () => { setFinding(false); setWords(''); setDay(''); setFound(null); };
 
-  const save = async (change: Record<string, unknown>, done?: string) => {
+  const save = async (change: Record<string, unknown>, done?: string): Promise<boolean> => {
     setSaving(true);
     try {
       const { data } = await api.patch<OpenChat>(base, change);
@@ -119,7 +127,8 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
       take(data);
       if (done) toast.success(done);
       onChanged();
-    } catch (e) { toast.error(errMsg(e)); } finally { setSaving(false); }
+      return true;
+    } catch (e) { toast.error(errMsg(e)); return false; } finally { setSaving(false); }
   };
 
   const toggle = useCallback((mid: string) => setPicked((p) => {
@@ -133,7 +142,7 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
 
   // worked out once, when the form opens: a message coming in meanwhile must not write over what is typed
   const seed = useMemo(() => (taskFrom && open ? taskFromChat(open.chat, taskFrom.map((m) => ({
-    from: m.direction === 'in' ? open.chat.name : m.direction === 'note' ? `Note by ${m.by ?? 'a colleague'}` : m.by ?? 'Us', at: formatDateTime(m.sentAt), text: m.text ?? `[${m.type}]`,
+    from: m.direction === 'in' ? open.chat.name : m.direction === 'note' ? `Note by ${m.by ?? 'a colleague'}` : m.by ?? 'Us', at: bangkokTime(m.sentAt), text: m.text ?? `[${m.type}]`,
   }))) : null), [taskFrom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (missing) {
@@ -176,7 +185,7 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
 
   const agreed = (
     <Stack direction="row" gap={1.25} alignItems="center" flexWrap="wrap" pt={1.25}>
-      <FollowUpField value={chat.followUpOn} disabled={saving} onSave={(v) => save({ followUpOn: v }, v ? 'Follow-up set' : 'Follow-up cleared')} />
+      <FollowUpField value={chat.followUpOn} onSave={(v) => save({ followUpOn: v }, v ? 'Follow-up set' : 'Follow-up cleared')} />
       <TextField select size="small" label="Assigned to" value={holderValue} disabled={saving} onChange={(e) => save({ assigneeId: e.target.value || null }, 'Assigned')}
         InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }} sx={{ width: 200 }}>
         {(!holder || holder.via === 'chat') && <MenuItem value="">{holder && chat.customer ? 'The customer’s own seller' : 'Nobody'}</MenuItem>}
@@ -238,13 +247,14 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
           : <MessageRow key={r.key} chatId={id} who={chat.name} message={r.message} selecting={!!picked} selected={!!picked?.includes(r.message.id)} found={found === r.message.id} onToggle={toggle} onTask={makeTask} onRemind={remindOf} />))}
       </Box>
 
-      {picked ? (
+      {picked && (
         <Stack direction="row" alignItems="center" gap={1} sx={{ p: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
           <Typography variant="body2" sx={{ flex: 1 }} role="status">{picked.length ? `${picked.length} selected` : 'Choose the messages for the task'}</Typography>
           <Button onClick={() => setPicked(null)}>Cancel</Button>
           <Button variant="contained" startIcon={<AddTaskRoundedIcon />} disabled={!picked.length} onClick={() => setTaskFrom(messages.filter((m) => picked.includes(m.id)))}>Make Task ({picked.length})</Button>
         </Stack>
-      ) : <Composer open={open} setup={setup} onSent={() => { atEnd.current = true; load(); onChanged(); }} />}
+      )}
+      <Composer open={open} setup={setup} away={!!picked} onSent={() => { atEnd.current = true; if (!isSending(id)) load(); onChanged(); }} />
 
       <Menu open={!!menuAt} anchorEl={menuAt} onClose={() => setMenuAt(null)}>
         {onBack && <MenuItem onClick={() => { setMenuAt(null); setFinding(true); }}>Find in this chat</MenuItem>}
@@ -269,18 +279,35 @@ export default function ChatPane({ id, messageId, setup, tick, onBack, onChanged
   );
 }
 
+// its date wheel writes a day, today first, at every turn: there the day is taken when the wheel is closed
+const wheel = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+
 /**
- * The follow-up day. A day still to come is saved as soon as it is whole: while a year is typed the box
- * holds year 2, then 20, then 202. Clearing has its own button, since an unfinished date also reads as empty.
+ * The follow-up day. One picked in the calendar is saved at once. One that is typed is saved with Enter or
+ * on leaving the box, since half a date can already read as a whole one. If it is refused, the old day returns.
  */
-function FollowUpField({ value, disabled, onSave }: { value: string | null; disabled: boolean; onSave: (v: string | null) => void }) {
+function FollowUpField({ value, onSave }: { value: string | null; onSave: (v: string | null) => Promise<boolean> }) {
   const [v, setV] = useState(value ?? '');
+  const typing = useRef(false);
+  const asked = useRef<string | null>(null);
   useEffect(() => setV(value ?? ''), [value]);
   const today = businessToday();
+  const take = async (d: string) => {
+    if (d === (value ?? '') || d === asked.current) return;
+    if (d ? d < today || d > '2099-12-31' : typing.current) { setV(value ?? ''); return; }
+    asked.current = d;
+    const saved = await onSave(d || null);
+    asked.current = null;
+    if (!saved) setV(value ?? '');
+  };
   return (
-    <TextField size="small" type="date" label="Follow up on" value={v} disabled={disabled} error={!!value && value < today} InputLabelProps={{ shrink: true }} inputProps={{ min: today, max: '2099-12-31' }} sx={{ width: value ? 196 : 160 }}
-      onChange={(e) => { const d = e.target.value; setV(d); if (d >= today && d <= '2099-12-31' && d !== value) onSave(d); }}
-      onBlur={() => setV(value ?? '')}
-      InputProps={{ endAdornment: value ? <InputAdornment position="end"><Tooltip title="Clear the follow-up"><IconButton size="small" edge="end" disabled={disabled} aria-label="Clear the follow-up" onClick={() => onSave(null)}><CloseRoundedIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip></InputAdornment> : undefined }} />
+    <TextField size="small" type="date" label="Follow up on" value={v} error={!!value && value < today} InputLabelProps={{ shrink: true }} sx={{ width: value ? 196 : 160 }}
+      inputProps={{
+        min: today, max: '2099-12-31', onPointerDown: () => { typing.current = false; },
+        onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); void take(e.currentTarget.value); } else if (e.key !== 'Tab') typing.current = true; },
+      }}
+      onChange={(e) => { setV(e.target.value); if (!typing.current && !wheel) void take(e.target.value); }}
+      onBlur={(e) => void take(e.target.value)}
+      InputProps={{ endAdornment: value ? <InputAdornment position="end"><Tooltip title="Clear the follow-up"><IconButton size="small" edge="end" aria-label="Clear the follow-up" onClick={() => void onSave(null)}><CloseRoundedIcon sx={{ fontSize: 18 }} /></IconButton></Tooltip></InputAdornment> : undefined }} />
   );
 }

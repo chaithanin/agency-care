@@ -14,6 +14,7 @@ import { statusLabel } from '../../../utils/status';
 import { businessToday } from '../../../utils/today';
 import { CONTACTS, STAGES, dayLabel, listTime, stageLabel, stateOf, type ChatItem, type ChatPage, type Setup } from '../../../utils/inbox';
 import ChannelAvatar from './ChannelAvatar';
+import DayField from './DayField';
 import LabelMenu from './LabelMenu';
 
 /** The filters of the list. Each is a word in the address, and the server reads the same words. */
@@ -32,16 +33,20 @@ export default function ChatList({ setup, data, error, onRetry, params, onFilter
   const scroller = useRef<HTMLDivElement>(null);
 
   const typed = search.trim();
+  const inUse = get('search');
+  const asked = useRef(inUse);
   useEffect(() => {
-    if (typed === get('search')) return undefined;
-    const t = window.setTimeout(() => onFilter({ search: typed }), 400);
+    if (typed === asked.current) return undefined;
+    const t = window.setTimeout(() => { asked.current = typed; onFilter({ search: typed }); }, 400);
     return () => window.clearTimeout(t);
   }, [typed]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the address changed by another way, such as the browser's Back: the box says what the list shows
+  useEffect(() => { if (inUse !== asked.current) { asked.current = inUse; setSearch(inUse); } }, [inUse]);
   const page = get('page');
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [page]);
 
   const filtered = FILTER_KEYS.some((k) => k !== 'page' && get(k));
-  const clear = () => { setSearch(''); onFilter(Object.fromEntries(FILTER_KEYS.map((k) => [k, '']))); };
+  const clear = () => { asked.current = ''; setSearch(''); onFilter(Object.fromEntries(FILTER_KEYS.map((k) => [k, '']))); };
   const pages = data ? Math.ceil(data.total / data.pageSize) : 0;
   const field = { size: 'small' as const, fullWidth: true, InputLabelProps: { shrink: true }, SelectProps: { displayEmpty: true } };
 
@@ -75,8 +80,8 @@ export default function ChatList({ setup, data, error, onRetry, params, onFilter
             <MenuItem value="">Every label</MenuItem>
             {setup.labels.map((l) => <MenuItem key={l} value={l}>{l}</MenuItem>)}
           </TextField>
-          <TextField {...field} type="date" label="Messages from" value={get('from')} inputProps={{ max: get('to') || undefined }} onChange={(e) => onFilter({ from: e.target.value })} />
-          <TextField {...field} type="date" label="Messages to" value={get('to')} inputProps={{ min: get('from') || undefined }} onChange={(e) => onFilter({ to: e.target.value })} />
+          <DayField size="small" fullWidth label="Messages from" value={get('from')} inputProps={{ max: get('to') || undefined }} onDay={(from) => onFilter({ from })} />
+          <DayField size="small" fullWidth label="Messages to" value={get('to')} inputProps={{ min: get('from') || undefined }} onDay={(to) => onFilter({ to })} />
         </Box>
       </Collapse>
 

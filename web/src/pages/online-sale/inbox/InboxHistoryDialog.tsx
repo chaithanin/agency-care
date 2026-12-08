@@ -9,7 +9,8 @@ import LoadError from '../../../components/LoadError';
 import StaffName from '../../../components/StaffName';
 import { toast } from '../../../components/toast';
 import { saveAuthedFile } from '../../../utils/download';
-import { formatDateTime } from '../../../utils/format';
+import { bangkokTime } from '../../../utils/inbox';
+import DayField from './DayField';
 
 interface Item { id: string; at: string; staff: string; activity: string; record: string; details: string }
 interface Page { total: number; capped: boolean; page: number; size: number; items: Item[] }
@@ -43,15 +44,14 @@ export default function InboxHistoryDialog({ onClose }: { onClose: () => void })
     setSaving(true);
     try { await saveAuthedFile('/online-sale/inbox/history/excel', 'unified-inbox-history.xlsx', Object.fromEntries(Object.entries({ from, to, search }).filter(([, v]) => v))); } catch (e) { toast.error(errMsg(e)); } finally { setSaving(false); }
   };
-  const date = { type: 'date', size: 'small' as const, InputLabelProps: { shrink: true } };
 
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="lg" fullScreen={narrow} PaperProps={{ sx: { height: { md: '88vh' } } }}>
       <DialogTitle>Activity History</DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', pb: 0 }}>
         <Stack direction="row" gap={1.25} flexWrap="wrap" alignItems="center" pt={0.75} pb={1.5}>
-          <TextField {...date} label="From" value={from} inputProps={{ max: to || undefined }} onChange={(e) => { setFrom(e.target.value); setPage(1); }} />
-          <TextField {...date} label="To" value={to} inputProps={{ min: from || undefined }} onChange={(e) => { setTo(e.target.value); setPage(1); }} />
+          <DayField size="small" label="From" value={from} inputProps={{ max: to || undefined }} onDay={(d) => { setFrom(d); setPage(1); }} />
+          <DayField size="small" label="To" value={to} inputProps={{ min: from || undefined }} onDay={(d) => { setTo(d); setPage(1); }} />
           <TextField size="small" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Staff, customer or change" inputProps={{ 'aria-label': 'Search the history' }} sx={{ flex: '1 1 200px', maxWidth: 340 }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
           <Box sx={{ flex: 1 }} />
@@ -66,7 +66,7 @@ export default function InboxHistoryDialog({ onClose }: { onClose: () => void })
             <TableBody>
               {data?.items.map((r) => (
                 <TableRow key={r.id} sx={{ '& td': { verticalAlign: 'top' } }}>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDateTime(r.at)}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{bangkokTime(r.at)}</TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.staff === 'System' ? 'System' : <StaffName name={r.staff} size={26} />}</TableCell>
                   <TableCell>{r.activity}</TableCell>
                   <TableCell sx={{ minWidth: 180, overflowWrap: 'anywhere' }}>{r.record}</TableCell>

@@ -34,31 +34,35 @@ const BKK = 7 * 3600_000;
 
 // ─── what a new message does to its chat ─────────────────────────────────────────────────────
 
-export interface ChatState {
-  status: string; lastAt: Date; lastInAt: Date | null; resolvedAt: Date | null; deletedAt: Date | null; blockedAt: Date | null;
-}
 export interface ChatMessage { direction: 'in' | 'out'; text: string | null; sentAt: Date }
 
 /**
- * The newest message is what the list shows. A chat that was resolved or deleted comes back when
- * something is said AFTER that, so a customer who writes again is never left in a closed pile; an
- * old message read in late changes neither. A blocked contact stays out either way.
+ * The newest message is what the list shows. Each step is written only if its condition is true at that
+ * moment, because an answer and the next question can be handled at the same time.
+ *
+ * A chat that was resolved or deleted comes back when something is said AFTER that. `live` is a message
+ * of theirs that has just reached us: nobody has seen it, so it brings the chat back even when it was
+ * sent a moment before somebody pressed Resolve. An old message read in late does not. A blocked contact
+ * stays out either way.
  */
-export function afterMessage(chat: ChatState, m: ChatMessage): Prisma.InboxConversationUpdateInput {
-  const out: Prisma.InboxConversationUpdateInput = {};
-  if (m.sentAt >= chat.lastAt) Object.assign(out, { lastAt: m.sentAt, lastText: clip(m.text), lastDirection: m.direction });
-  if (m.direction === 'in' && (!chat.lastInAt || m.sentAt > chat.lastInAt)) out.lastInAt = m.sentAt;
-  if (chat.blockedAt) return out;
-  if (chat.status === 'resolved' && (!chat.resolvedAt || m.sentAt > chat.resolvedAt)) Object.assign(out, { status: 'open', resolvedAt: null, resolvedById: null });
-  if (chat.deletedAt && m.sentAt > chat.deletedAt) out.deletedAt = null;
-  return out;
+export function chatSteps(m: ChatMessage, live: boolean): { where: Where; data: Prisma.InboxConversationUncheckedUpdateManyInput }[] {
+  const unseen = live && m.direction === 'in';
+  return [
+    { where: { lastAt: { lte: m.sentAt } }, data: { lastAt: m.sentAt, lastText: clip(m.text), lastDirection: m.direction } },
+    ...(m.direction === 'in' ? [{ where: { OR: [{ lastInAt: null }, { lastInAt: { lt: m.sentAt } }] }, data: { lastInAt: m.sentAt } }] : []),
+    { where: { blockedAt: null, status: 'resolved', ...(unseen ? {} : { OR: [{ resolvedAt: null }, { resolvedAt: { lt: m.sentAt } }] }) }, data: { status: 'open', resolvedAt: null, resolvedById: null } },
+    { where: { blockedAt: null, deletedAt: unseen ? { not: null } : { lt: m.sentAt } }, data: { deletedAt: null } },
+  ];
 }
+
+/** Text cut to a length, never through the middle of an emoji. */
+export const cutText = (s: string, max: number) => s.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
 
 /** The list shows one line of the last message. */
 export function clip(text: string | null | undefined, max = 200): string | null {
   const t = (text ?? '').replace(/\s+/g, ' ').trim();
   if (!t) return null;
-  return t.length <= max ? t : `${t.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
+  return t.length <= max ? t : `${cutText(t, max - 1)}…`;
 }
 
 /** Whose turn it is. A resolved chat waits for nobody. */
@@ -190,6 +194,12 @@ export function replyState(chat: { channel: string; blockedAt: Date | null; last
   return { can: !why, why, until };
 }
 
+// ─── "Remind me" ─────────────────────────────────────────────────────────────────────────────
+
+/** Tasks ring at their time from 07:00, and the last look of the day is at 21:55 (TaskService.taskTimeCron). */
+export const RINGS = { from: '07:00', to: '21:55' };
+export const ringsAt = (time: string) => time >= RINGS.from && time <= RINGS.to;
+
 // ─── the follow-up date ──────────────────────────────────────────────────────────────────────
 
 /**
@@ -315,6 +325,12 @@ export function servedMime(mime: string | null | undefined): string {
   return SHOWN.has(bare) ? bare : 'application/octet-stream';
 }
 
+/** The type written on a task's copy of the file. The task page opens it in the browser too, so the same care applies. */
+export function attachedMime(mime: string | null | undefined): string {
+  const bare = (mime ?? '').split(';')[0].trim().toLowerCase();
+  return waFileKind(bare) ? bare : servedMime(bare);
+}
+
 /** Facebook and Instagram give a file as a link. Only Meta's own file hosts are ever fetched. */
 export function isMetaFileUrl(url: unknown): url is string {
   if (typeof url !== 'string') return false;
@@ -356,7 +372,7 @@ const EXT: Record<string, string> = {
 export function fileNameOf(type: string, raw: unknown, mime: string | null | undefined, at: Date): string {
   const r = (raw ?? {}) as Record<string, any>;
   const given = r.document?.filename ?? r.fileName;
-  if (typeof given === 'string' && given.trim()) return given.trim().replace(/[\\/\r\n"]/g, '_').slice(0, 150);
+  if (typeof given === 'string' && given.trim()) return cutText(given.trim().replace(/[\\/\r\n"]/g, '_').replace(/\p{Surrogate}/gu, '_'), 150);
   const ext = EXT[servedMime(mime)];
   return `${type}-${new Date(at.getTime() + BKK).toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-')}${ext ? `.${ext}` : ''}`;
 }

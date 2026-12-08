@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
 import { api, errMsg } from '../../../api/client';
 import { toast } from '../../../components/toast';
-import { reminderChoices, type ChatMessage } from '../../../utils/inbox';
+import { RINGS, reminderChoices, ringsAt, type ChatMessage } from '../../../utils/inbox';
 import { businessToday, shiftYmd } from '../../../utils/today';
 
 /** "Remind me": a task for yourself at that time, which rings then and is on your calendar. */
@@ -39,13 +39,14 @@ export default function ReminderDialog({ chatId, name, message, onClose, onSaved
           </Stack>
           <Stack direction="row" gap={1.5}>
             <TextField type="date" label="Day" value={date} onChange={(e) => setDate(e.target.value)} fullWidth InputLabelProps={{ shrink: true }} inputProps={{ min: businessToday() }} />
-            <TextField type="time" label="Time in Thailand" value={time} onChange={(e) => setTime(e.target.value)} fullWidth InputLabelProps={{ shrink: true }} />
+            <TextField type="time" label="Time in Thailand" value={time} onChange={(e) => setTime(e.target.value)} fullWidth InputLabelProps={{ shrink: true }} inputProps={{ min: RINGS.from, max: RINGS.to }}
+              error={!!time && !ringsAt(time)} helperText={`From ${RINGS.from} to ${RINGS.to}`} />
           </Stack>
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={save} disabled={saving || !date || !time}>{saving ? 'Saving…' : 'Set reminder'}</Button>
+        <Button variant="contained" onClick={save} disabled={saving || !date || !time || !ringsAt(time)}>{saving ? 'Saving…' : 'Set reminder'}</Button>
       </DialogActions>
     </Dialog>
   );

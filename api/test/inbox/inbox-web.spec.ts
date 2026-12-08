@@ -1,9 +1,9 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  fillTemplate, findIn, firstOnOrAfter, listTime, monthWeeks, reminderChoices, replyNotice, shiftMonth, stateOf, taskFromChat, timeline, wordsOf, STATES, FOLLOW_UPS, STAGES, CONTACTS,
+  fillTemplate, findIn, firstOnOrAfter, listTime, monthWeeks, reminderChoices, replyNotice, shiftMonth, stateOf, taskFromChat, timeline, wordsOf, STATES, FOLLOW_UPS, STAGES, CONTACTS, RINGS,
 } from '../../../web/src/utils/inbox';
-import { CONTACT_TYPES, FOLLOW_UPS as SERVER_FOLLOW_UPS, LIFECYCLE, STATES as SERVER_STATES, waFileKind } from '../../src/inbox/inbox.rules';
+import { CONTACT_TYPES, FOLLOW_UPS as SERVER_FOLLOW_UPS, LIFECYCLE, RINGS as SERVER_RINGS, STATES as SERVER_STATES, waFileKind } from '../../src/inbox/inbox.rules';
 
 /** Unified Inbox (owner, 2026-12-08): what the page works out by itself, and that it is wired in. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -73,8 +73,13 @@ describe('tasks, reminders, templates', () => {
     expect(reminderChoices(bkk('2026-12-08T10:00')).map((c) => `${c.label} ${c.date} ${c.time}`)).toEqual([
       'In 1 hour 2026-12-08 11:00', 'Today 17:00 2026-12-08 17:00', 'Tomorrow 09:00 2026-12-09 09:00', 'Monday 09:00 2026-12-14 09:00',
     ]);
-    expect(reminderChoices(bkk('2026-12-13T23:30')).map((c) => `${c.label} ${c.date} ${c.time}`)).toEqual(['In 1 hour 2026-12-14 00:30', 'Tomorrow 09:00 2026-12-14 09:00']);
+    expect(reminderChoices(bkk('2026-12-13T23:30')).map((c) => `${c.label} ${c.date} ${c.time}`)).toEqual(['Tomorrow 09:00 2026-12-14 09:00']); // nothing rings at 00:30
     expect(reminderChoices(bkk('2026-12-14T10:00')).at(-1)!.date).toBe('2026-12-21');
+  });
+  it('the box and the server agree on when a reminder rings, and that is when the job looks', () => {
+    expect(RINGS).toEqual(SERVER_RINGS);
+    const src = readFileSync(join(__dirname, '..', '..', 'src', 'task', 'task.service.ts'), 'utf8');
+    expect(src).toMatch(/@Cron\('\*\/5 7-21 \* \* \*'[^)]*\)\s+@CatchCron\(\)\s+async taskTimeCron/);
   });
   it('an empty blank stays visible', () => {
     expect(fillTemplate('Hi {{1}}, {{ 2 }}', ['1', '2'], ['Ann', ' '])).toBe('Hi Ann, {{ 2 }}');

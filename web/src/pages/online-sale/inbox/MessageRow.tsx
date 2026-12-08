@@ -8,7 +8,7 @@ import { api, errMsg } from '../../../api/client';
 import AuthImg from '../../../components/AuthImg';
 import { MessageTaskChip } from '../../../components/MessageTask';
 import { toast } from '../../../components/toast';
-import { openAuthedFile } from '../../../utils/download';
+import { openAuthedFile, saveAuthedFile } from '../../../utils/download';
 import { statusColor, statusLabel } from '../../../utils/status';
 import { dayLabel, wordsOf, type ChatMessage, type ChatTask } from '../../../utils/inbox';
 
@@ -39,15 +39,22 @@ function Photo({ path, name }: { path: string; name: string }) {
 function Recording({ path, name, kind }: { path: string; name: string; kind: 'audio' | 'video' }) {
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
+  const [unplayable, setUnplayable] = useState(false); // an older iPhone and WhatsApp's own voice notes
+  const gone = useRef(false);
+  useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
   const play = async () => {
     setBusy(true);
-    try { setUrl(URL.createObjectURL((await api.get(path, { responseType: 'blob' })).data as Blob)); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+    try {
+      const { data } = await api.get<Blob>(path, { responseType: 'blob' });
+      if (!gone.current) setUrl(URL.createObjectURL(data));
+    } catch (e) { if (!gone.current) toast.error(errMsg(e)); } finally { setBusy(false); }
   };
+  if (unplayable) return <Button size="small" color="inherit" variant="outlined" startIcon={<InsertDriveFileOutlinedIcon />} onClick={() => saveAuthedFile(path, name).catch((e) => toast.error(errMsg(e)))}>This browser cannot play it. Save the file</Button>;
   if (!url) return <Button size="small" color="inherit" variant="outlined" startIcon={<PlayArrowRoundedIcon />} onClick={play} disabled={busy}>{busy ? 'Loading…' : kind === 'audio' ? 'Play voice note' : 'Play video'}</Button>;
   return kind === 'audio'
-    ? <Box component="audio" src={url} controls autoPlay aria-label={name} sx={{ width: 260, maxWidth: '100%' }} />
-    : <Box component="video" src={url} controls autoPlay aria-label={name} sx={{ width: 300, maxWidth: '100%', borderRadius: 1.5 }} />;
+    ? <Box component="audio" src={url} controls autoPlay onError={() => setUnplayable(true)} aria-label={name} sx={{ width: 260, maxWidth: '100%' }} />
+    : <Box component="video" src={url} controls autoPlay onError={() => setUnplayable(true)} aria-label={name} sx={{ width: 300, maxWidth: '100%', borderRadius: 1.5 }} />;
 }
 
 /** One message, or a note of ours. Memoised: typing an answer must not draw the whole chat again. */

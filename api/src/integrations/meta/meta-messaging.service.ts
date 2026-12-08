@@ -82,14 +82,22 @@ export class MetaMessagingService {
     return m.channel === 'facebook' ? `${v('first_name')} ${v('last_name')}`.trim() || null : v('name') || (v('username') ? `@${v('username')}` : null);
   }
 
+  /**
+   * One person at a time: somebody new who sends two messages in a second, or whose first message Meta
+   * delivers twice, would otherwise become two leads, and the spare one would be chased by the reminders.
+   */
   private async customerFor(m: DirectMessage, name: string | null): Promise<string> {
-    const known = await this.prisma.customerLead.findFirst({ where: { externalRecordId: externalIdOfDm(m.channel, m.contactId) }, select: { id: true } });
-    if (known) return known.id;
-    const created = await this.prisma.customerLead.create({ data: customerFromDm(m, name, new Date()) as never, select: { id: true } });
-    await this.prisma.customerRecord.create({
-      data: { customerLeadId: created.id, kind: 'attribution', data: { source: 'meta', platform: m.channel, accountId: m.accountId, contactId: m.contactId } as never },
+    const externalRecordId = externalIdOfDm(m.channel, m.contactId);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${externalRecordId}))`;
+      const known = await tx.customerLead.findFirst({ where: { externalRecordId }, select: { id: true } });
+      if (known) return known.id;
+      const created = await tx.customerLead.create({ data: customerFromDm(m, name, new Date()) as never, select: { id: true } });
+      await tx.customerRecord.create({
+        data: { customerLeadId: created.id, kind: 'attribution', data: { source: 'meta', platform: m.channel, accountId: m.accountId, contactId: m.contactId } as never },
+      });
+      return created.id;
     });
-    return created.id;
   }
 
   /** Send a text. The caller keeps the message; this returns Meta's id for it. */

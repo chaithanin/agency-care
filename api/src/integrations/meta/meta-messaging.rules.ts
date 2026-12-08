@@ -14,9 +14,13 @@ export interface DirectMessage {
   mid: string; direction: 'in' | 'out'; type: string; text: string | null; sentAt: Date; raw: Record<string, unknown>;
 }
 
+const FILES_MAX = 30;
 const s = (v: unknown) => (typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : null);
 
-/** A webhook body → messages. Reads, reactions, postbacks and deleted messages are ignored. */
+/**
+ * A webhook body → messages. Three photos sent at once are one message at Meta and three here, so that each
+ * can be opened, kept and put on a task. Reads, reactions, postbacks and deleted messages are ignored.
+ */
 export function parseDirectMessages(body: unknown): DirectMessage[] {
   const b = body as { object?: string; entry?: { id?: unknown; messaging?: Record<string, any>[] }[] } | null;
   const channel = b?.object === 'page' ? 'facebook' as const : b?.object === 'instagram' ? 'instagram' as const : null;
@@ -34,12 +38,14 @@ export function parseDirectMessages(body: unknown): DirectMessage[] {
       const echo = m.is_echo === true;
       const contactId = s(echo ? ev.recipient?.id : ev.sender?.id);
       if (!contactId || !/^\d+$/.test(contactId) || contactId === accountId) continue;
-      const file = Array.isArray(m.attachments) ? m.attachments[0] as Record<string, unknown> | undefined : undefined;
-      const type = file ? s(file.type) ?? 'file' : 'text';
+      const files = Array.isArray(m.attachments) ? (m.attachments as Record<string, unknown>[]).filter(Boolean).slice(0, FILES_MAX) : [];
+      const same = { channel, accountId, contactId, direction: echo ? 'out' as const : 'in' as const };
       const text = s(m.text);
-      out.push({
-        channel, accountId, contactId, mid, direction: echo ? 'out' : 'in', type,
-        text: file ? `[${type}]${text ? ` ${text}` : ''}` : text, sentAt: new Date(ts), raw: m,
+      if (!files.length) { out.push({ ...same, mid, type: 'text', text, sentAt: new Date(ts), raw: m }); continue; }
+      files.forEach((file, i) => {
+        const type = s(file.type) ?? 'file';
+        // a thousandth of a second apart, so they stay in the order they were sent
+        out.push({ ...same, mid: i ? `${mid}#${i}` : mid, type, text: `[${type}]${text && !i ? ` ${text}` : ''}`, sentAt: new Date(ts + i), raw: { ...m, attachments: [file] } });
       });
     }
   }

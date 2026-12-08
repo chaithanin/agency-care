@@ -24,9 +24,9 @@ import { InboxIntakeService } from './inbox-intake.service';
 import { InboxFileService } from './inbox-file.service';
 import type { InboxTaskDto } from './inbox.dto';
 import {
-  CHANNEL_LABEL, CONTACT_TYPES, DRAFT_RULES, FILE_LIMIT, FOLLOW_UPS, FollowUpFilter, InboxChannel, InboxState, STATES, VISIBLE, assignedWhere,
-  channelWhere, cleanLabels, clip, draftPrompt, fileKind, fileNameOf, followUpInstant, followUpOf, followUpRange, followUpWhere, hasFile, isWorked,
-  lifecycleWhere, likeText, phonePart, replyState, staleWhere, stateWhere, waFileKind, waitingOn,
+  CHANNEL_LABEL, CONTACT_TYPES, DRAFT_RULES, RINGS, FILE_LIMIT, FOLLOW_UPS, FollowUpFilter, InboxChannel, InboxState, STATES, VISIBLE, assignedWhere,
+  attachedMime, channelWhere, cleanLabels, clip, cutText, draftPrompt, fileKind, fileNameOf, followUpInstant, followUpOf, followUpRange, followUpWhere, hasFile, isWorked,
+  lifecycleWhere, likeText, phonePart, replyState, ringsAt, staleWhere, stateWhere, waFileKind, waitingOn,
 } from './inbox.rules';
 
 const PAGE = 50;
@@ -430,7 +430,11 @@ export class InboxService {
     const person = people.find((p) => p.id === employeeId);
     if (!person) throw new BadRequestException('Choose an active seller or manager');
     const change: [string | null, string | null] = [beforeName, person.name];
-    if (owners.includes(person.id)) return { assigneeId: null, change };
+    if (owners.includes(person.id)) {
+      // the customer's first seller has the chat without being given it; a second one has to be named on it
+      await this.tell(user, person, chat);
+      return { assigneeId: person.id === owners[0] ? null : person.id, change };
+    }
 
     const customer = chat.customer;
     if (customer && !owners.length && !customer.ownerName && person.sells) {
@@ -540,10 +544,10 @@ export class InboxService {
     // multer reads the name as latin1; a Thai file name is UTF-8
     const utf8 = Buffer.from(file.originalname, 'latin1').toString('utf8');
     const name = fileNameOf(kind, { fileName: utf8.includes('�') ? file.originalname : utf8 }, file.mimetype, new Date());
-    const words = typeof caption === 'string' ? caption.trim().slice(0, 1024) : '';
+    const words = typeof caption === 'string' ? cutText(caption.trim(), 1024) : '';
     const mime = file.mimetype.split(';')[0].trim();
     const row = await this.wa.sendFile(user.id, chat.contactId, chat.accountId, { kind, buffer: file.buffer, mime, name }, words);
-    await this.files.save(row.id, { buffer: file.buffer, mime, name }).catch((e) => this.logger.warn(`Sent file not kept: ${(e as Error).message}`));
+    if (row) await this.files.save(row.id, { buffer: file.buffer, mime, name }).catch((e) => this.logger.warn(`Sent file not kept: ${(e as Error).message}`));
     this.intake.changed(id);
     return { ok: true };
   }
@@ -619,7 +623,7 @@ export class InboxService {
     for (const l of lines.filter((x) => x.direction !== 'note' && x.type !== 'sticker' && hasFile(chat.channel, x.type)).slice(0, 10)) {
       const f = await this.files.of({ ...l, channel: chat.channel }).catch(() => null);
       if (!f) { missing += 1; continue; }
-      await this.prisma.attachment.create({ data: { entity: 'task', entityId: taskId, path: f.path, name: f.name ?? 'file', contentType: f.mime, size: f.size ?? 0, uploadedById: user.id } });
+      await this.prisma.attachment.create({ data: { entity: 'task', entityId: taskId, path: f.path, name: f.name ?? 'file', contentType: attachedMime(f.mime), size: f.size ?? 0, uploadedById: user.id } });
     }
     return missing;
   }
@@ -630,13 +634,14 @@ export class InboxService {
     const { messageId, date, time } = body ?? {};
     if (typeof date !== 'string' || !parseDayUTC(date)) throw new BadRequestException('Choose the day');
     if (typeof time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new BadRequestException('Choose the time');
+    if (!ringsAt(time)) throw new BadRequestException(`Reminders ring between ${RINGS.from} and ${RINGS.to}. Choose a time in those hours`);
     if (new Date(`${date}T${time}:00+07:00`).getTime() <= Date.now()) throw new BadRequestException('That time has already passed');
     const [line] = typeof messageId === 'string' ? await this.lines(chat, [messageId]) : [];
     if (messageId && !line) throw new NotFoundException('This message is not in this chat');
     const about = clip(line?.text, 80);
     const made = await this.tasks.createFromMessage(user, {
       title: `Reminder: ${nameOf(chat)}${about ? `, "${about}"` : ''}`,
-      description: line?.text ? `Message in the Unified Inbox:\n${line.text.slice(0, 3000)}` : 'Reminder from the Unified Inbox', dueDate: date, dueTime: time,
+      description: line?.text ? `Message in the Unified Inbox:\n${cutText(line.text, 3000)}` : 'Reminder from the Unified Inbox', dueDate: date, dueTime: time,
     } as InboxTaskDto, { sourceType: INBOX_REMINDER_SOURCE, sourceId: `${chat.id}:${randomUUID()}`, customerLeadId: chat.customerLeadId }) as { id: string };
     await this.link(chat, made.id, line ? [line.id] : []);
     return { id: made.id };

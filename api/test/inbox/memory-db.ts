@@ -100,6 +100,7 @@ export class MemoryDb {
         case 'equals': return !empty(have) && low(have) === low(v);
         case 'not': return v === null ? !empty(have) : !empty(have) && !same(have, v);
         case 'in': return !empty(have) && (v as unknown[]).some((x) => same(have, x));
+        case 'notIn': return !empty(have) && !(v as unknown[]).some((x) => same(have, x));
         case 'lt': return !empty(have) && num(have)! < num(v)!;
         case 'lte': return !empty(have) && num(have)! <= num(v)!;
         case 'gt': return !empty(have) && num(have)! > num(v)!;
@@ -169,7 +170,14 @@ export class MemoryDb {
     };
   }
 
-  $transaction = async (ops: Promise<unknown>[]) => Promise.all(ops);
+  /** Statements together, or a function that takes its turn at the one lock (pg_advisory_xact_lock) it asks for. */
+  private turn: Promise<unknown> = Promise.resolve();
+  $transaction = async (ops: Promise<unknown>[] | ((tx: MemoryDb) => Promise<unknown>)): Promise<any> => {
+    if (typeof ops !== 'function') return Promise.all(ops);
+    const mine = this.turn.then(() => ops(this));
+    this.turn = mine.catch(() => undefined);
+    return mine;
+  };
 
   /** The one UPDATE written in SQL: the moment a lead was first answered (online-sale/first-contact.ts). */
   $executeRawUnsafe = async (sql: string, leadId: string, at: Date): Promise<number> => {
@@ -182,6 +190,7 @@ export class MemoryDb {
   /** Chats of deleted customers let go of them (InboxIntakeService). */
   $executeRaw = async (first: TemplateStringsArray): Promise<number> => {
     const text = first.join('?');
+    if (text.startsWith('SELECT pg_advisory_xact_lock(hashtext(')) return 0; // $transaction above takes the turns
     if (!/UPDATE "inbox_conversations" c\s+SET "customer_lead_id" = NULL/.test(text)) throw new Error('The memory database does not know this statement');
     const left = this.rows.inboxConversation.filter((c) => c.customerLeadId && !this.rows.customerLead.some((l) => l.id === c.customerLeadId));
     for (const c of left) Object.assign(c, { customerLeadId: null, contactType: c.contactType === 'customer' ? 'unknown' : c.contactType });

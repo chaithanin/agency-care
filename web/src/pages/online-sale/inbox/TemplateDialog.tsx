@@ -3,6 +3,7 @@ import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, 
 import { api, errMsg } from '../../../api/client';
 import LoadError from '../../../components/LoadError';
 import { fillTemplate } from '../../../utils/inbox';
+import { whyNotSent } from './drafts';
 
 interface Template { name: string; language: string; category: string; body: string; footer: string | null; fields: string[]; named: boolean }
 const keyOf = (t: Template) => `${t.name}|${t.language}`;
@@ -34,11 +35,11 @@ export default function TemplateDialog({ chatId, name, onClose, onSent }: { chat
       await api.post(`/online-sale/inbox/conversations/${chatId}/templates`, { name: template.name, language: template.language, values });
       onSent();
       onClose();
-    } catch (e) { setError(errMsg(e)); setSending(false); }
+    } catch (e) { const { lost, why } = whyNotSent(e); setError(why); setSending(false); if (lost) onSent(); }
   };
 
   return (
-    <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+    <Dialog open onClose={sending ? undefined : onClose} fullWidth maxWidth="sm">
       <DialogTitle>Send a template to {name}</DialogTitle>
       <DialogContent>
         <Stack gap={2} pt={0.5}>
@@ -67,7 +68,7 @@ export default function TemplateDialog({ chatId, name, onClose, onSent }: { chat
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={onClose} disabled={sending}>Cancel</Button>
         <Button variant="contained" onClick={send} disabled={!ready || sending}>{sending ? 'Sending…' : 'Send template'}</Button>
       </DialogActions>
     </Dialog>

@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Chip, Paper, Stack, Tab, Tabs, Tooltip, Typography, useMediaQuery, useTheme } from '@mui/material';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import { api, errMsg } from '../../../api/client';
 import EmptyState from '../../../components/EmptyState';
-import { useRealtime } from '../../../realtime/realtime';
 import { FOLLOW_UPS, STATES, type ChatPage, type Setup } from '../../../utils/inbox';
 import { ChannelIcon } from './ChannelAvatar';
 import ChatList, { FILTER_KEYS } from './ChatList';
 import ChatPane from './ChatPane';
-
-/** The open page asks again this often: a message can reach another copy of the server than ours. */
-export const REFRESH_MS = 30_000;
+import { useInboxRefresh } from './useInboxRefresh';
 
 /**
  * List: the filters on top, the chats on the left, the open chat on the right. On a phone the chat
@@ -19,6 +16,8 @@ export const REFRESH_MS = 30_000;
  */
 export default function ListView({ setup, onLabelsChanged }: { setup: Setup; onLabelsChanged: () => void }) {
   const [sp, setSp] = useSearchParams();
+  const { state: step } = useLocation() as { state: { fromList?: boolean } | null };
+  const navigate = useNavigate();
   const theme = useTheme();
   const narrow = useMediaQuery(theme.breakpoints.down('md'));
   const chatId = sp.get('chat');
@@ -30,30 +29,41 @@ export default function ListView({ setup, onLabelsChanged }: { setup: Setup; onL
   const [tick, setTick] = useState(0);
   const asked = useRef(0);
 
+  // the address and the filters of this moment: a save that began in another chat ends by asking about these
+  const now = useRef(sp);
+  now.current = sp;
   const query = new URLSearchParams([...sp].filter(([k, v]) => v && FILTER_KEYS.includes(k))).toString();
+  const latest = useRef(query);
+  latest.current = query;
   const load = useCallback(() => {
     const mine = ++asked.current; // a slow answer to an older question is dropped
-    api.get<ChatPage>(`/online-sale/inbox/conversations${query ? `?${query}` : ''}`)
+    api.get<ChatPage>(`/online-sale/inbox/conversations${latest.current ? `?${latest.current}` : ''}`)
       .then((r) => { if (mine === asked.current) { setData(r.data); setError(''); } })
       .catch((e) => { if (mine === asked.current) setError(errMsg(e)); });
-  }, [query]);
-  useEffect(() => { setData(null); load(); }, [load]);
+  }, []);
+  useEffect(() => { setData(null); load(); }, [load, query]);
 
   const refresh = useCallback(() => { load(); setTick((t) => t + 1); }, [load]);
-  useRealtime('inbox', refresh);
-  useEffect(() => {
-    const t = window.setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, REFRESH_MS);
-    return () => window.clearInterval(t);
-  }, [refresh]);
+  useInboxRefresh(refresh);
 
   const set = (changes: Record<string, string>) => {
-    const n = new URLSearchParams(sp);
+    const n = new URLSearchParams(now.current);
     for (const [k, v] of Object.entries(changes)) { if (v) n.set(k, v); else n.delete(k); }
     if (!('page' in changes)) n.delete('page');
-    setSp(n, { replace: true });
+    now.current = n;
+    setSp(n, { replace: true, state: step });
   };
-  // opening a chat is a step the Back button undoes
-  const open = (id: string | null) => { const n = new URLSearchParams(sp); n.delete('message'); if (id) n.set('chat', id); else n.delete('chat'); setSp(n); };
+  // opening a chat is a step the Back button undoes, so closing it goes back instead of adding another
+  const open = (id: string) => { const n = new URLSearchParams(now.current); const fromList = !n.get('chat'); n.delete('message'); n.set('chat', id); now.current = n; setSp(n, { state: { fromList } }); };
+  const close = () => {
+    if (step?.fromList) { navigate(-1); return; }
+    const n = new URLSearchParams(now.current); n.delete('message'); n.delete('chat'); now.current = n; setSp(n, { replace: true });
+  };
+  const latestClose = useRef<(() => void) | null>(close);
+  latestClose.current = close;
+  useEffect(() => () => { latestClose.current = null; }, []);
+  // the delete can end after the person went to another chat or another page: then nothing is closed
+  const gone = (id: string) => { if (now.current.get('chat') === id) latestClose.current?.(); load(); };
 
   const picked = setup.channels.find((c) => c.key === channel);
   const n = (v: number | undefined) => (v === undefined ? '' : ` ${v.toLocaleString('en-US')}`);
@@ -89,16 +99,15 @@ export default function ListView({ setup, onLabelsChanged }: { setup: Setup; onL
       )}
 
       <Paper variant="outlined" sx={{ display: 'flex', overflow: 'hidden', height: { xs: chatId ? 'calc(100dvh - 92px)' : 'calc(100dvh - 190px)', md: 'calc(100dvh - 305px)' }, minHeight: { xs: 460, md: 540 } }}>
-        {(!narrow || !chatId) && (
-          <Box sx={{ width: { xs: '100%', md: 360, xl: 400 }, flexShrink: 0, borderRight: { md: '1px solid' }, borderColor: { md: 'divider' }, minHeight: 0, display: 'flex' }}>
-            <ChatList setup={setup} data={data} error={error} onRetry={load} params={sp} onFilter={set} openId={chatId} onOpen={open} onChanged={() => { refresh(); onLabelsChanged(); }} />
-          </Box>
-        )}
+        {/* on a phone the list is out of sight behind the open chat, and is found again where it was left */}
+        <Box sx={{ width: { xs: '100%', md: 360, xl: 400 }, flexShrink: 0, borderRight: { md: '1px solid' }, borderColor: { md: 'divider' }, minHeight: 0, display: narrow && chatId ? 'none' : 'flex' }}>
+          <ChatList setup={setup} data={data} error={error} onRetry={load} params={sp} onFilter={set} openId={chatId} onOpen={open} onChanged={() => { refresh(); onLabelsChanged(); }} />
+        </Box>
         {(!narrow || chatId) && (
           <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
             {chatId
-              ? <ChatPane key={chatId} id={chatId} messageId={sp.get('message')} setup={setup} tick={tick} onBack={narrow ? () => open(null) : undefined}
-                  onChanged={load} onLabelsChanged={onLabelsChanged} onGone={() => { open(null); load(); }} />
+              ? <ChatPane key={chatId} id={chatId} messageId={sp.get('message')} setup={setup} tick={tick} onBack={narrow ? close : undefined}
+                  onChanged={load} onLabelsChanged={onLabelsChanged} onGone={() => gone(chatId)} />
               : (
                 <Box sx={{ m: 'auto' }}>
                   <EmptyState icon={<ForumOutlinedIcon />} title="Choose a chat" message="Open one from the list to read it, answer it, or make it into a task." />

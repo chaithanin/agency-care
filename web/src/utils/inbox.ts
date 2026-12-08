@@ -84,6 +84,9 @@ export function listTime(iso: string, now = new Date()): string {
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }), timeZone: 'Asia/Bangkok' });
 }
 
+/** Date and time in Bangkok, whatever the computer is set to: what we agree with a customer is Thai time. */
+export const bangkokTime = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' });
+
 /** A yyyy-mm-dd in words: no time, so no time zone can move it. */
 export function dayLabel(ymd: string, opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }): string {
   return new Date(`${ymd}T00:00:00Z`).toLocaleDateString('en-GB', { ...opts, timeZone: 'UTC' });
@@ -144,14 +147,18 @@ export function shiftMonth(month: string, n: number): string {
   return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
 }
 
-/** The quick choices of "Remind me", in Thai time. Only times still to come. */
+/** When a reminder can ring; the server refuses the rest (RINGS in api/src/inbox/inbox.rules.ts). */
+export const RINGS = { from: '07:00', to: '21:55' };
+export const ringsAt = (time: string) => time >= RINGS.from && time <= RINGS.to;
+
+/** The quick choices of "Remind me", in Thai time. Only times still to come, and at which it rings. */
 export function reminderChoices(now = new Date()): { label: string; date: string; time: string }[] {
   const today = businessToday(now);
   const [soonDate, soonTime] = businessNowInput(new Date(now.getTime() + 3_600_000)).split('T');
   const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
   const monday = shiftYmd(today, ((8 - weekday) % 7) || 7);
   return [
-    { label: 'In 1 hour', date: soonDate, time: soonTime },
+    ...(ringsAt(soonTime) ? [{ label: 'In 1 hour', date: soonDate, time: soonTime }] : []),
     ...(businessNowInput(now).slice(11) < '16:30' ? [{ label: 'Today 17:00', date: today, time: '17:00' }] : []),
     { label: 'Tomorrow 09:00', date: shiftYmd(today, 1), time: '09:00' },
     ...(monday > shiftYmd(today, 1) ? [{ label: 'Monday 09:00', date: monday, time: '09:00' }] : []),

@@ -1,8 +1,10 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import type { InboxPipeline, Prisma } from '@prisma/client';
+import type { InboxCard, InboxPipeline, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { OnlineSaleService } from '../online-sale/online-sale.service';
+import { ONLINE_BASE, ONLINE_SALE_ROLES } from '../online-sale/online-sale.rules';
+import { can } from '../common/role-access';
 import type { RequestUser } from '../common/current-user.decorator';
 import { InboxIntakeService } from './inbox-intake.service';
 import { CUSTOMER, InboxService, dayOf, nameOf } from './inbox.service';
@@ -64,15 +66,22 @@ export class InboxBoardService {
     return this.shape(row);
   }
 
-  /** A stage that still has people in it cannot be removed: they would be on no stage at all. */
-  async save(user: RequestUser, id: string, body: { name?: unknown; stages?: unknown }) {
+  /**
+   * A stage that still has people in it cannot be removed: they would be on no stage at all. `was` is the
+   * stages the person was shown; a stage a colleague added since is not removed by saving an old copy.
+   */
+  async save(user: RequestUser, id: string, body: { name?: unknown; stages?: unknown; was?: unknown }) {
     const before = await this.pipeline(user, id);
     const p = await this.clean(body, id);
+    if (Array.isArray(body.was) && before.stages.some((s) => !(body.was as unknown[]).includes(s.id))) throw new ConflictException('Somebody changed this template while you had it open. Close it and open it again');
     const gone = before.stages.filter((s) => !p.stages.some((x) => x.id === s.id));
-    if (gone.length) {
-      const held = await this.prisma.inboxCard.groupBy({ by: ['stageId'], where: { pipelineId: id, stageId: { in: gone.map((s) => s.id) } }, _count: { _all: true } });
-      const stage = gone.find((s) => held.some((h) => h.stageId === s.id));
+    const left = gone.length ? await this.prisma.inboxCard.findMany({ where: { pipelineId: id, stageId: { in: gone.map((s) => s.id) } } }) : [];
+    if (left.length) {
+      const { who } = await this.standing(left);
+      const stage = gone.find((s) => left.some((c) => c.stageId === s.id && who(c)));
       if (stage) throw new BadRequestException(`Move the people out of "${stage.name}" before you remove it`);
+      // what is left belongs to deleted customers and chats, which nobody sees and nobody could move
+      await this.prisma.inboxCard.deleteMany({ where: { id: { in: left.map((c) => c.id) } } });
     }
     const row = await this.prisma.inboxPipeline.update({ where: { id }, data: { name: p.name, stages: p.stages as unknown as Prisma.InputJsonValue } });
     const diff: Record<string, [unknown, unknown]> = {};
@@ -95,28 +104,42 @@ export class InboxBoardService {
     return { ok: true };
   }
 
+  /**
+   * The people behind these cards. A chat put on a board before anybody knew who it was can have a customer
+   * by now, and then the card is about the customer. Nobody, when the customer or the chat was deleted.
+   */
+  private async standing(cards: InboxCard[]) {
+    const customerIds = cards.map((c) => c.customerLeadId).filter((x): x is string => !!x);
+    const chatIds = cards.map((c) => c.conversationId).filter((x): x is string => !!x);
+    const [customers, chats] = await Promise.all([
+      customerIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: customerIds } }, ...CUSTOMER }) : [],
+      cards.length ? this.prisma.inboxConversation.findMany({ where: { deletedAt: null, OR: [{ id: { in: chatIds } }, { customerLeadId: { in: customerIds } }] }, include: { customer: CUSTOMER }, orderBy: { lastAt: 'desc' } }) : [],
+    ]);
+    const customerOf = new Map(customers.map((c) => [c.id, c]));
+    const who = (card: InboxCard) => {
+      const chat = chats.find((c) => (card.customerLeadId ? c.customerLeadId === card.customerLeadId : c.id === card.conversationId)) ?? null;
+      const customer = (card.customerLeadId ? customerOf.get(card.customerLeadId) : chat?.customer) ?? null;
+      return customer || chat ? { customer, chat, name: customer?.name ?? nameOf(chat!) } : null;
+    };
+    return { customers, chats, who };
+  }
+
   async cards(user: RequestUser, pipelineId: string) {
     const p = await this.pipeline(user, pipelineId);
     const cards = await this.prisma.inboxCard.findMany({ where: { pipelineId }, orderBy: { stageAt: 'desc' }, take: CARDS + 1 });
     const shown = cards.slice(0, CARDS);
-    const customerIds = shown.map((c) => c.customerLeadId).filter((x): x is string => !!x);
-    const chatIds = shown.map((c) => c.conversationId).filter((x): x is string => !!x);
-    const [customers, chats] = await Promise.all([
-      customerIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: customerIds } }, ...CUSTOMER }) : [],
-      shown.length ? this.prisma.inboxConversation.findMany({ where: { deletedAt: null, OR: [{ id: { in: chatIds } }, { customerLeadId: { in: customerIds } }] }, include: { customer: CUSTOMER }, orderBy: { lastAt: 'desc' } }) : [],
-    ]);
-    const owners = [...new Set([...customers.flatMap((c) => c.ownerIds), ...chats.map((c) => c.assigneeId)].filter((x): x is string => !!x))];
+    const { customers, chats, who } = await this.standing(shown);
+    const owners = [...new Set([...customers.flatMap((c) => c.ownerIds), ...chats.flatMap((c) => [c.assigneeId, ...(c.customer?.ownerIds ?? [])])].filter((x): x is string => !!x))];
     const staff = new Map((owners.length ? await this.prisma.employee.findMany({ where: { id: { in: owners } }, select: { id: true, name: true } }) : []).map((e) => [e.id, e.name]));
-    const customerOf = new Map(customers.map((c) => [c.id, c]));
     return {
       pipeline: p, more: cards.length > CARDS,
       cards: shown.flatMap((card) => {
-        const customer = card.customerLeadId ? customerOf.get(card.customerLeadId) : undefined;
-        const chat = chats.find((c) => (card.customerLeadId ? c.customerLeadId === card.customerLeadId : c.id === card.conversationId));
-        if (!customer && !chat) return []; // the customer or the chat was deleted
+        const w = who(card);
+        if (!w) return [];
+        const { customer, chat, name } = w;
         const seller = chat?.assigneeId ?? customer?.ownerIds[0];
         return [{
-          id: card.id, stageId: card.stageId, stageAt: card.stageAt, name: customer?.name ?? nameOf(chat!), phone: customer?.phone ?? customer?.mobile ?? null, email: customer?.email ?? null,
+          id: card.id, stageId: card.stageId, stageAt: card.stageAt, name, phone: customer?.phone ?? customer?.mobile ?? null, email: customer?.email ?? null,
           customerId: customer?.id ?? null, chatId: chat?.id ?? null, channel: chat?.channel ?? null, lastText: chat?.lastText ?? null, lastAt: chat?.lastAt ?? null,
           seller: (seller && staff.get(seller)) || customer?.ownerName || null,
           followUpOn: dayOf(followUpOf({ followUpAt: chat?.followUpAt ?? null, customer })),
@@ -125,26 +148,40 @@ export class InboxBoardService {
     };
   }
 
+  /**
+   * The customers this person may look up here. Managers: all. Online Sale: online leads and their own, as
+   * everywhere else (owner decision 6, 2026-11-26), and whoever has a chat, since they see every chat.
+   */
+  private async scope(user: RequestUser): Promise<Prisma.CustomerLeadWhereInput | null> {
+    const me = await this.online.viewer(user);
+    return can(user, ONLINE_SALE_ROLES) ? null : { OR: [ONLINE_BASE, ...(me.employeeId ? [{ ownerIds: { has: me.employeeId } }] : [])] };
+  }
+
   /** Who can be put on a board: customers, and chats that have no customer. */
   async people(user: RequestUser, search: unknown) {
-    await this.online.viewer(user);
+    const scope = await this.scope(user);
     const s = typeof search === 'string' ? search.trim().slice(0, 100) : '';
     if (s.length < 2) return [];
     const has = { contains: s, mode: 'insensitive' as const };
     const digits = phonePart(s);
     const phone = [{ phone: { contains: s } }, { mobile: { contains: s } }, ...(digits ? [{ phone: { contains: digits } }, { mobile: { contains: digits } }] : [])];
-    const [customers, chats] = await Promise.all([
-      this.prisma.customerLead.findMany({ where: { dataScope: { not: 'legacy' }, OR: [{ name: has }, { email: has }, ...phone] }, select: { id: true, name: true, phone: true, mobile: true, email: true }, orderBy: { updatedAt: 'desc' }, take: 20 }),
+    const wanted: Prisma.CustomerLeadWhereInput = { dataScope: { not: 'legacy' }, OR: [{ name: has }, { email: has }, ...phone] };
+    const select = { id: true, name: true, phone: true, mobile: true, email: true };
+    const [found, writing, chats] = await Promise.all([
+      this.prisma.customerLead.findMany({ where: { AND: [wanted, ...(scope ? [scope] : [])] }, select, orderBy: { updatedAt: 'desc' }, take: 20 }),
+      scope ? this.prisma.inboxConversation.findMany({ where: { ...VISIBLE, customer: { is: wanted } }, select: { customer: { select } }, orderBy: { lastAt: 'desc' }, take: 20 }) : [],
       this.prisma.inboxConversation.findMany({ where: { ...VISIBLE, customer: { is: null }, OR: [{ name: has }, ...(digits ? [{ channel: 'whatsapp', contactId: { contains: digits } }] : [])] }, orderBy: { lastAt: 'desc' }, take: 20 }),
     ]);
+    const customers = new Map([...found, ...writing.flatMap((c) => (c.customer ? [c.customer] : []))].map((c) => [c.id, c]));
     return [
-      ...customers.map((c) => ({ customerId: c.id, chatId: null, name: c.name, detail: c.phone || c.mobile || c.email || null, channel: null })),
+      ...[...customers.values()].slice(0, 20).map((c) => ({ customerId: c.id, chatId: null, name: c.name, detail: c.phone || c.mobile || c.email || null, channel: null })),
       ...chats.map((c) => ({ customerId: null, chatId: c.id, name: nameOf(c), detail: c.channel === 'whatsapp' ? `+${c.contactId}` : null, channel: c.channel })),
     ];
   }
 
   async add(user: RequestUser, pipelineId: string, body: { customerId?: unknown; chatId?: unknown; stageId?: unknown; followUpOn?: unknown }) {
     const p = await this.pipeline(user, pipelineId);
+    const scope = await this.scope(user);
     const stage = body?.stageId ? p.stages.find((s) => s.id === body.stageId) : p.stages[0];
     if (!stage) throw new BadRequestException('Choose a stage of this template');
     const at = body?.followUpOn ? this.inbox.followUpDate(body.followUpOn, new Date()) : null;
@@ -152,11 +189,16 @@ export class InboxBoardService {
     const customerId = typeof body?.customerId === 'string' ? body.customerId : chat?.customerLeadId ?? null;
     const customer = customerId ? await this.prisma.customerLead.findUnique({ where: { id: customerId }, ...CUSTOMER }) : null;
     if (!customer && !chat) throw new BadRequestException('Choose a person');
+    const theirChats = customer ? await this.prisma.inboxConversation.findMany({ where: { customerLeadId: customer.id }, select: { id: true, deletedAt: true, blockedAt: true } }) : [];
+    if (customer && scope && !theirChats.some((c) => !c.deletedAt && !c.blockedAt) && !(await this.prisma.customerLead.findFirst({ where: { AND: [{ id: customer.id }, scope] }, select: { id: true } }))) {
+      throw new BadRequestException('Choose a person');
+    }
     const who = customer ? { customerLeadId: customer.id } : { conversationId: chat!.id };
     const name = customer?.name ?? nameOf(chat!);
     const subjectKey = subjectKeyOf(who)!;
     const taken = new ConflictException(`${name} is already on this board`);
-    if (await this.prisma.inboxCard.findUnique({ where: { pipelineId_subjectKey: { pipelineId, subjectKey } }, select: { id: true } })) throw taken;
+    // on it already, as themselves or as a chat from before we knew who it was
+    if (await this.prisma.inboxCard.findFirst({ where: { pipelineId, OR: [{ subjectKey }, { conversationId: { in: theirChats.map((c) => c.id) } }] }, select: { id: true } })) throw taken;
     if (at) await this.inbox.setFollowUp(user, { id: chat?.id, followUpAt: chat?.followUpAt, customer }, at);
     const card = await this.prisma.inboxCard.create({ data: { pipelineId, subjectKey, ...who, stageId: stage.id, createdById: user.id } })
       .catch((e) => { throw (e as { code?: string })?.code === 'P2002' ? taken : e; });
@@ -169,12 +211,8 @@ export class InboxBoardService {
     await this.online.viewer(user);
     const card = await this.prisma.inboxCard.findUnique({ where: { id } });
     if (!card) throw new NotFoundException('This person is not on the board any more');
-    const [p, customer, chat] = await Promise.all([
-      this.pipeline(user, card.pipelineId),
-      card.customerLeadId ? this.prisma.customerLead.findUnique({ where: { id: card.customerLeadId }, select: { name: true } }) : null,
-      card.conversationId ? this.prisma.inboxConversation.findUnique({ where: { id: card.conversationId } }) : null,
-    ]);
-    return { card, p, name: customer?.name ?? (chat ? nameOf(chat) : 'Somebody') };
+    const [p, { who }] = await Promise.all([this.pipeline(user, card.pipelineId), this.standing([card])]);
+    return { card, p, name: who(card)?.name ?? 'Somebody' };
   }
 
   async move(user: RequestUser, id: string, stageId: unknown) {

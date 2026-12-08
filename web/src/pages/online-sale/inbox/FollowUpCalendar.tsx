@@ -6,10 +6,10 @@ import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import { api, errMsg } from '../../../api/client';
 import EmptyState from '../../../components/EmptyState';
 import LoadError from '../../../components/LoadError';
-import { useRealtime } from '../../../realtime/realtime';
 import { businessMonth, businessToday } from '../../../utils/today';
 import { dayLabel, monthWeeks, shiftMonth, type Channel } from '../../../utils/inbox';
 import { ChannelIcon } from './ChannelAvatar';
+import { useInboxRefresh } from './useInboxRefresh';
 
 interface Due { id: string; name: string; channel: Channel; on: string; overdue: boolean; assignee: string | null; lastText: string | null; status: string }
 const FITS = 3;
@@ -33,7 +33,7 @@ export default function FollowUpCalendar({ onOpenChat }: { onOpenChat: (id: stri
       .then((r) => { if (mine === asked.current) { setItems(r.data); setError(''); } }).catch((e) => { if (mine === asked.current) setError(errMsg(e)); });
   }, [month]);
   useEffect(() => { setItems(null); load(); }, [load]);
-  useRealtime('inbox', load);
+  useInboxRefresh(load);
 
   const go = (m: string) => { const n = new URLSearchParams(sp); if (m === businessMonth()) n.delete('month'); else n.set('month', m); setSp(n, { replace: true }); };
   const byDay = useMemo(() => { const out = new Map<string, Due[]>(); for (const i of items ?? []) out.set(i.on, [...(out.get(i.on) ?? []), i]); return out; }, [items]);
