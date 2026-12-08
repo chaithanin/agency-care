@@ -32,7 +32,10 @@ import {
   DialogContent,
   DialogActions,
   Tooltip,
+  ButtonBase,
+  Collapse,
 } from '@mui/material';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import EventBusyIcon from '@mui/icons-material/EventBusy';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
@@ -58,6 +61,14 @@ import WorkflowProgressBar from '../components/WorkflowProgressBar';
 import VisitEntriesReview from '../components/VisitEntriesReview';
 import WorkflowTemplateSelector from '../components/WorkflowTemplateSelector';
 import NextActionSection, { nextActionVisible } from '../components/NextActionSection';
+import RecordChat from '../components/RecordChat';
+import FollowUpCard from '../components/FollowUpCard';
+import FollowUpChip from '../components/FollowUpChip';
+import FollowUpFields, { StillMissing } from '../components/FollowUpFields';
+import FoldCard from '../components/FoldCard';
+import VisitReportCard from '../components/VisitReportCard';
+import { useFollowUpForm } from '../hooks/useFollowUpForm';
+import { OPEN_PLAN_STATUSES, followUpWhen, type FollowUpView, type PlanFollowUps } from '../utils/followUp';
 import { OFFICE_PURPOSES } from '../constants/purposes';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate } from '../utils/format';
@@ -70,7 +81,7 @@ import { can } from '../auth/roleAccess';
 import StaffName from '../components/StaffName';
 import CallOrTextChoice from '../components/CallOrTextChoice';
 import { preselectCallOrText, type CallOrText } from '../utils/callOrText';
-import { isReportOnly, planTypeLabel } from '../utils/reportTypes';
+import { isReportOnly, planCategoryLabel, planTypeLabel } from '../utils/reportTypes';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 const fmtClock = (d: string) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -97,6 +108,8 @@ interface WorkPhoto { id: string; url: string; caption?: string | null }
 interface Plan {
   id: string;
   status: string;
+  planDate?: string;
+  planTime?: string | null;
   note?: string;
   purpose?: string[];
   agency: { code: string; name: string; latitude?: number; longitude?: number; phone?: string };
@@ -191,7 +204,7 @@ export default function VisitDetailPage() {
   const reportOnly = isReportOnly(wf?.template);
   // A changed type can change what the plan itself says (call or text), so both are read again.
   const onTypeChanged = (next: WorkflowProgress) => {
-    const changed = !!wf && (wf.template !== next.template || wf.callOrText !== next.callOrText);
+    const changed = !!wf && (wf.template !== next.template || wf.callOrText !== next.callOrText || wf.nextActionType !== next.nextActionType);
     setWf(next);
     if (changed) load();
   };
@@ -229,9 +242,22 @@ export default function VisitDetailPage() {
   // read leaves `planRpt` null and the button usable; the server is the gate either way.
   const reportBlocked = !!planRpt?.enforced && !planRpt.complete;
 
-  const load = () => {
+  // The follow-up this report set and the one this activity is (owner, 2026-12-08). Read with the plan,
+  // because everything that changes the one can change the other.
+  const [followUps, setFollowUps] = useState<PlanFollowUps | null>(null);
+  const [followErr, setFollowErr] = useState('');
+  const loadFollowUps = () => api.get<PlanFollowUps>(`/visits/plans/${id}/follow-up`)
+    .then((r) => { setFollowUps(r.data); setFollowErr(''); }).catch((e) => setFollowErr(errMsg(e)));
+  // The forms of a finished report are folded away; Edit on the report opens them.
+  const [formsOpen, setFormsOpen] = useState(false);
+  const formsRef = useRef<HTMLDivElement>(null);
+
+  const load = async () => {
     setLoadError(null);
-    return api.get(`/visits/plans/${id}`).then((r) => setPlan(r.data)).catch((e) => setLoadError(errMsg(e)));
+    await Promise.all([
+      api.get(`/visits/plans/${id}`).then((r) => setPlan(r.data)).catch((e) => setLoadError(errMsg(e))),
+      loadFollowUps(),
+    ]);
   };
   useEffect(() => {
     load(); // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -332,25 +358,36 @@ export default function VisitDetailPage() {
 
   if (!plan) return loadError ? <LoadError what="this visit" error={loadError} onRetry={load} /> : <CircularProgress />;
 
+  const type = wf ? planCategoryLabel({ workflowTemplate: wf.template, communicationType: wf.callOrText }) || wf.templateLabel : '';
+  const reported = [plan.report?.summary, plan.report?.conversation, plan.report?.problems, plan.report?.actionPlan].some((v) => !!v?.trim());
+  const finished = reported && plan.status === 'done';
+  const pendingFollowUp = [followUps?.of, followUps?.next].some((f) => f?.state === 'pending');
+  const editReport = () => { setFormsOpen(true); requestAnimationFrame(() => formsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
+
   return (
     <Box>
       <PageBreadcrumbs items={[{ label: 'Activity Plan', to: '/plans' }, { label: plan.agency.name }]} />
+      {/* Who, which agency, what kind and where it stands: first, and large (owner, 2026-12-08) */}
       <Paper sx={{ p: 2, mb: 2 }}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-start' }} spacing={1}>
-          <Box>
-            <Typography variant="h5" fontWeight={700}>{plan.agency.name}</Typography>
-            <Typography variant="body2" color="text.secondary">
-              {plan.agency.code} · {t('c.seller')}: <StaffName name={plan.employee.name} employeeId={plan.employee.id} inline size={20} />
-            </Typography>
-            {plan.agency.phone && <Typography variant="body2">{t('c.phone')}: {plan.agency.phone}</Typography>}
-            <Stack direction="row" spacing={1} mt={1} flexWrap="wrap" useFlexGap>
-              <Chip size="small" label={`${t('vd.statusLbl')}: ${statusLabel(plan.status)}`} color={statusColor(plan.status, 'plan')} />
+        <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'flex-start' }} spacing={1.5}>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="h4" component="h1" fontWeight={800} sx={{ overflowWrap: 'anywhere' }}>{plan.agency.name}</Typography>
+            <Stack direction="row" columnGap={1.5} rowGap={0.5} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }}>
+              <StaffName name={plan.employee.name} employeeId={plan.employee.id} size={36} />
+              <Typography variant="body1" color="text.secondary">
+                {[plan.planDate && `${formatDate(plan.planDate)}${plan.planTime ? `, ${plan.planTime}` : ''}`, plan.agency.code, plan.agency.phone && `${t('c.phone')}: ${plan.agency.phone}`].filter(Boolean).join(' · ')}
+              </Typography>
+            </Stack>
+            <Stack direction="row" spacing={1} mt={1.25} flexWrap="wrap" useFlexGap>
+              {type && <Chip color="primary" variant="outlined" label={type} sx={{ fontWeight: 700 }} />}
+              <Chip label={`${t('vd.statusLbl')}: ${statusLabel(plan.status)}`} color={statusColor(plan.status, 'plan')} sx={{ fontWeight: 700 }} />
+              {pendingFollowUp && <FollowUpChip state="pending" />}
               {plan.agency.latitude != null ? (
-                <Chip size="small" color="success" clickable component="a"
+                <Chip color="success" variant="outlined" clickable component="a"
                   href={`https://www.google.com/maps/search/?api=1&query=${plan.agency.latitude},${plan.agency.longitude}`}
                   target="_blank" label={t('vd.openMap')} />
               ) : (
-                <Chip size="small" color="warning" label={t('vd.noGps')} />
+                <Chip color="warning" variant="outlined" label={t('vd.noGps')} />
               )}
             </Stack>
             {/**
@@ -365,23 +402,23 @@ export default function VisitDetailPage() {
               * and the outcome is a third thing again.
               */}
             {(plan.purpose?.length ?? 0) > 0 && (
-              <Typography variant="caption" color="text.secondary" display="block" mt={1}>
+              <Typography variant="body2" color="text.secondary" display="block" mt={1}>
                 Planned purpose: {plan.purpose!.map(purposeLabel).join(', ')}
               </Typography>
             )}
             {(plan.report?.purposes?.length ?? 0) > 0 && (
-              <Typography variant="caption" color="text.secondary" display="block">
+              <Typography variant="body2" color="text.secondary" display="block">
                 Reported: {plan.report!.purposes.map(purposeLabel).join(', ')}
               </Typography>
             )}
             {plan.outcome && (
-              <Typography variant="caption" color="text.secondary" display="block">
+              <Typography variant="body2" color="text.secondary" display="block">
                 Outcome: {plan.outcome.replace(/_/g, ' ')}
               </Typography>
             )}
           </Box>
           {isSales && (
-            <Stack direction="row" spacing={1} flexShrink={0} alignItems="center">
+            <Stack direction="row" spacing={1} flexShrink={0} alignItems="center" flexWrap="wrap" useFlexGap>
               <PageHistoryButton />
               <Button variant="outlined" size="small" color="warning" startIcon={<HelpOutlineIcon />} onClick={() => setHelpOpen(true)}>
                 {/* the owner's wording (2026-11-18): from a visit this asks the team for a task, not for "help" */}
@@ -425,34 +462,66 @@ export default function VisitDetailPage() {
         </Alert>
       )}
 
+      {/*
+        The rest in the order it is read (owner, 2026-12-08: "fix the interface of how its looks"): the
+        report, the follow-up, the chat beside them, then the work itself, then what is seldom needed. On a
+        phone it is one column, and the chat comes after the report, or after the form while there is none.
+      */}
+      <Box sx={{
+        display: 'grid', columnGap: 2.5,
+        gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) 400px' },
+        gridTemplateRows: { lg: 'auto auto 1fr' },
+      }}>
+      <Box sx={{ gridColumn: 1, gridRow: { lg: 1 }, order: 1 }}>
+        <VisitReportCard
+          title={`Report by ${plan.employee.name}`}
+          onEdit={isSales ? editReport : undefined}
+          note={plan.status === 'done' ? 'No report was written on this activity.' : null}
+          parts={reported ? [
+            { label: t('vd.summary'), text: plan.report?.summary },
+            { label: 'Result / Next Action', text: plan.report?.conversation },
+            { label: t('vd.problems'), text: plan.report?.problems },
+            { label: t('vd.nextPlan'), text: plan.report?.actionPlan },
+            { label: 'Person', text: plan.report?.recipientName },
+            { label: 'Customers brought', text: plan.report?.newLeads || null },
+            { label: 'Who else attended', text: (plan.attendees ?? []).map((a) => a.employee?.name).filter(Boolean).join(', ') },
+          ] : []}
+        />
+        <FollowUpCard followUps={followUps} error={followErr} onRetry={() => void loadFollowUps()} old={{ type: plan.nextActionType, at: plan.nextActionAt }} />
+      </Box>
+
+      <Box sx={{ gridColumn: { xs: 1, lg: 2 }, gridRow: { lg: '1 / span 3' }, order: { xs: reported ? 2 : 3 }, mb: 2 }}>
+        <Box sx={{ position: { lg: 'sticky' }, top: { lg: 80 } }}>
+          <RecordChat type="visit_plan" id={plan.id} to={plan.employee.name} showFollowUp={false} />
+        </Box>
+      </Box>
+
+      <Box ref={formsRef} sx={{ gridColumn: 1, gridRow: { lg: 2 }, order: { xs: reported ? 3 : 2 }, scrollMarginTop: '80px' }}>
+      {finished && (
+        <ButtonBase onClick={() => setFormsOpen((o) => !o)} aria-expanded={formsOpen}
+          sx={{ width: '100%', justifyContent: 'space-between', p: 2, mb: 2, borderRadius: 2, border: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
+          <Typography variant="subtitle1" component="h2" fontWeight={800}>Report form and steps</Typography>
+          <ExpandMoreIcon sx={{ transform: formsOpen ? 'rotate(180deg)' : 'none' }} />
+        </ButtonBase>
+      )}
+      <Collapse in={!finished || formsOpen}>
       {/* Guided workflow: stepper + checklist + outcome + next action.
           #call-text-redesign — hidden for Call / Text, which renders its own 4-stage UI below. */}
       {!isCallText && (
-        <VisitWorkflowPanel planId={plan.id} isSales={isSales} onChanged={onTypeChanged} refreshKey={wfRefreshKey} />
+        <VisitWorkflowPanel planId={plan.id} isSales={isSales} onChanged={onTypeChanged} refreshKey={wfRefreshKey} askNextAction={!plan.checkin} />
       )}
-
-      {/* Read-only recap of everything entered so far — persists across stages so a completed section's
-          notes never disappear; the rep can re-open it to recheck. (#my-day-entries-persist) */}
-      <VisitEntriesReview plan={plan} />
 
       {isCallText ? (
         <>
-          {/* #template-availability — Call / Text hides the generic VisitWorkflowPanel, so surface the
-              shared template selector here too, keeping it visible on the workflow page (Req 1A). */}
-          <Paper sx={{ p: 2, mb: 2 }}>
-            <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
-              <Typography variant="h6" fontWeight={700}>Workflow</Typography>
-              <WorkflowTemplateSelector wf={wf} isSales={isSales} onChanged={onTypeChanged} />
-            </Stack>
-          </Paper>
-          {/* #my-day-progress-persist — Call / Text keeps the progress bar visible (it hides the generic panel). */}
-          <WorkflowProgressBar wf={wf} />
-          <CallTextFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} />
+          {/* #my-day-progress-persist — Call / Text hides the generic VisitWorkflowPanel and keeps its progress
+              bar, with the type of report in the same card (#template-availability, Req 1A). */}
+          <WorkflowProgressBar wf={wf} action={<WorkflowTemplateSelector wf={wf} isSales={isSales} onChanged={onTypeChanged} />} />
+          <CallTextFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} followUp={followUps?.next} />
         </>
       ) : isRoutineVisit ? (
-        <RoutineVisitFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} salesName={plan.employee.name} agencyName={plan.agency.name} />
+        <RoutineVisitFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} salesName={plan.employee.name} agencyName={plan.agency.name} followUp={followUps?.next} />
       ) : reportOnly ? (
-        <ReportOnlyFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} />
+        <ReportOnlyFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} followUp={followUps?.next} />
       ) : !plan.checkin ? (
         isSales ? (
           <Paper sx={{ p: 3, mb: 2, textAlign: 'center' }}>
@@ -474,18 +543,23 @@ export default function VisitDetailPage() {
           <Alert severity="info" sx={{ mb: 2 }}>{t('vd.noCheckin')}</Alert>
         )
       ) : (
-        <CheckedInSection plan={plan} isSales={isSales} reload={load} salesName={plan.employee.name} agencyName={plan.agency.name} />
+        <CheckedInSection plan={plan} isSales={isSales} reload={load} salesName={plan.employee.name} agencyName={plan.agency.name} followUp={followUps?.next} />
       )}
+      </Collapse>
+      </Box>
+
+      <Box sx={{ gridColumn: 1, gridRow: { lg: 3 }, order: 4 }}>
+      {/* Read-only recap of everything entered so far — persists across stages so a completed section's
+          notes never disappear; the rep can re-open it to recheck. (#my-day-entries-persist) */}
+      <VisitEntriesReview plan={plan} />
 
       {/* ---- Work photos (can upload anytime) ---- */}
       {/* #routine-visit-redesign — removed from the Routine Visit UI; #call-text-redesign — and from
           Call / Text (no photos at all). Unaffected for every other template. */}
       {!isRoutineVisit && !isCallText && (
-      <Paper sx={{ p: 2, mt: 2 }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
-          <Typography variant="h6" fontWeight={700}>{t('vd.workPhotos')}</Typography>
+      <FoldCard title={t('vd.workPhotos')} hint={String(plan.workPhotos?.length ?? 0)}>
           {isSales && (
-            <Stack direction="row" spacing={1}>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap mb={1.5}>
               <Button variant="outlined" size="small" startIcon={<PhotoCameraIcon />}
                 disabled={uploadingWork} onClick={() => { setError(''); setCamOpen(true); }}>
                 {uploadingWork ? t('vd.uploading') : t('vd.takePhoto')}
@@ -497,7 +571,6 @@ export default function VisitDetailPage() {
               <input ref={workGalleryRef} type="file" accept="image/*" multiple hidden onChange={onWorkGallery} />
             </Stack>
           )}
-        </Stack>
         {!plan.workPhotos?.length ? (
           <Typography variant="body2" color="text.secondary">{t('vd.noPhoto')}</Typography>
         ) : (
@@ -511,7 +584,7 @@ export default function VisitDetailPage() {
             ))}
           </ImageList>
         )}
-      </Paper>
+      </FoldCard>
       )}
 
       {/*
@@ -522,9 +595,11 @@ export default function VisitDetailPage() {
         Shown for every kind of plan, including routine visits and call/text, which have no photo
         section at all above.
       */}
-      <Paper sx={{ p: 2, mt: 2 }}>
+      <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
         <Attachments entity="visit_plan" id={plan.id} label="Documents on this report" />
       </Paper>
+      </Box>
+      </Box>
 
       {/* ---- Reschedule dialog ---- */}
       <Dialog open={rsOpen} onClose={() => !rsSaving && setRsOpen(false)} fullWidth maxWidth="xs">
@@ -567,8 +642,8 @@ export default function VisitDetailPage() {
 }
 
 function CheckedInSection({
-  plan, isSales, reload, salesName, agencyName,
-}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; salesName: string; agencyName: string }) {
+  plan, isSales, reload, salesName, agencyName, followUp,
+}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; salesName: string; agencyName: string; followUp?: FollowUpView | null }) {
   const { t } = useT();
   const checkin = plan.checkin!;
   const fileRef = useRef<HTMLInputElement>(null);
@@ -604,14 +679,14 @@ function CheckedInSection({
   const [conversation, setConversation] = useState(plan.report?.conversation ?? '');
   const [problems, setProblems] = useState(plan.report?.problems ?? '');
   const [actionPlan, setActionPlan] = useState(plan.report?.actionPlan ?? '');
-  const [nextVisitDate, setNextVisitDate] = useState(plan.report?.nextVisitDate ? plan.report.nextVisitDate.slice(0, 10) : '');
+  // the follow-up took the place of "Next appointment date" here: its day is that date (2026-12-08)
+  const next = useFollowUpForm(followUp, OPEN_PLAN_STATUSES.includes(plan.status));
   const [savingReport, setSavingReport] = useState(false);
   const [savingContact, setSavingContact] = useState(false);
-  const reportDirty = JSON.stringify([purposes, visitType, newLeads, summary, conversation, problems, actionPlan, nextVisitDate]) !== JSON.stringify([
+  const reportDirty = next.dirty || JSON.stringify([purposes, visitType, newLeads, summary, conversation, problems, actionPlan]) !== JSON.stringify([
     plan.report?.purposes ?? [], plan.report?.visitType ?? 'visit_agency',
     plan.report?.newLeads != null ? String(plan.report.newLeads) : '',
     plan.report?.summary ?? '', plan.report?.conversation ?? '', plan.report?.problems ?? '', plan.report?.actionPlan ?? '',
-    plan.report?.nextVisitDate ? plan.report.nextVisitDate.slice(0, 10) : '',
   ]);
   useUnsavedGuard(isSales && reportDirty, { page: true });
 
@@ -688,12 +763,13 @@ function CheckedInSection({
         newLeads: newLeads !== '' ? Number(newLeads) : undefined,
         summary: summary || undefined, conversation: conversation || undefined,
         problems: problems || undefined, actionPlan: actionPlan || undefined,
-        nextVisitDate: nextVisitDate || undefined,
+        followUp: next.sent,
         // Who else was there (owner, 2026-10-05). Always sent from this form, including as an
         // empty list, because here an empty list means "nobody else" rather than "do not touch".
         attendees: attendees.map((id) => ({ employeeId: id })),
       });
-      await reload(); await loadRpt();
+      await reload(); await Promise.all([loadRpt(), loadTasks()]);
+      next.reset();
     } catch (e) { setErr(errMsg(e)); } finally { setSavingReport(false); }
   };
   const addTask = async () => {
@@ -751,54 +827,6 @@ function CheckedInSection({
         </Button>
       )}
 
-      {/* Person met */}
-      <Paper sx={{ p: 2, mb: 2 }}>
-        <Typography variant="subtitle1" fontWeight={700} mb={1}>{t('vd.contact')}</Typography>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-          <TextField label={t('vd.contactName')} size="small" value={cName} onChange={(e) => setCName(e.target.value)} disabled={!isSales} fullWidth />
-          <TextField label={t('vd.contactPos')} size="small" value={cPos} onChange={(e) => setCPos(e.target.value)} disabled={!isSales} fullWidth />
-          <TextField label={t('c.phone')} size="small" value={cPhone} onChange={(e) => setCPhone(e.target.value)} disabled={!isSales} fullWidth />
-          {isSales && <Button onClick={saveContact} variant="contained" disabled={savingContact}>{t('common.save')}</Button>}
-        </Stack>
-      </Paper>
-
-      {/* Photos (auto-watermarked) */}
-      <Paper sx={{ p: 2, mb: 2 }}>
-        <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.photos')}</Typography>
-        {isSales && (
-          <Stack direction="row" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
-            {PHOTO_CATS.map((c) => (
-              <Button key={c.key} variant="outlined" size="small" startIcon={<PhotoCameraIcon />}
-                onClick={() => pickPhoto(c.key)} disabled={uploading}>{t(c.i18nKey)}</Button>
-            ))}
-            <Button variant="contained" size="small" color="secondary" startIcon={<PhotoLibraryIcon />}
-              onClick={() => pickGallery('activity')} disabled={uploading}>{t('vd.fromGallery')}</Button>
-            {uploading && <CircularProgress size={24} />}
-            {/* camera capture (single) */}
-            <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} />
-            {/* gallery upload (multiple, no forced camera) */}
-            <input ref={galleryRef} type="file" accept="image/*" multiple hidden onChange={onFile} />
-          </Stack>
-        )}
-        {checkin.photos.length === 0 ? (
-          <Typography variant="body2" color="text.secondary">{t('vd.noPhoto')}</Typography>
-        ) : (
-          <ImageList cols={3} gap={8} sx={{ m: 0 }}>
-            {checkin.photos.map((ph) => (
-              <ImageListItem key={ph.id}>
-                <MuiLink href={ph.url} target="_blank">
-                  <img src={ph.url} alt={ph.phase} loading="lazy" style={{ borderRadius: 8 }} />
-                </MuiLink>
-                <Chip size="small" label={ph.phase} sx={{ position: 'absolute', bottom: 4, left: 4, bgcolor: 'rgba(0,0,0,0.6)', color: 'white' }} />
-              </ImageListItem>
-            ))}
-          </ImageList>
-        )}
-      </Paper>
-
-      {/* POSM + sales */}
-      <VisitActivities visitPlanId={plan.id} isSales={isSales} />
-
       {/* Report */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.report')}</Typography>
@@ -855,17 +883,65 @@ function CheckedInSection({
           <TextField label="Conversation *" placeholder="What you discussed with the agency today" multiline minRows={2} value={conversation} onChange={(e) => setConversation(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.problems')} multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.followNext')} multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
-          <TextField label={t('vd.nextVisitDate')} type="date" value={nextVisitDate} onChange={(e) => setNextVisitDate(e.target.value)} disabled={!isSales} InputLabelProps={{ shrink: true }} sx={{ width: 220 }} />
-          {isSales && <Button variant="contained" onClick={saveReport} disabled={savingReport}>{savingReport ? t('vd.savingReport') : t('vd.saveReport')}</Button>}
+          <FollowUpFields form={next} disabled={!isSales} />
+          {isSales && <StillMissing items={next.missing} />}
+          {isSales && <Button variant="contained" size="large" onClick={saveReport} disabled={savingReport || next.missing.length > 0}>{savingReport ? t('vd.savingReport') : t('vd.saveReport')}</Button>}
         </Stack>
       </Paper>
+
+      {/* Photos (auto-watermarked) */}
+      <Paper sx={{ p: 2, mb: 2 }}>
+        <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.photos')}</Typography>
+        {isSales && (
+          <Stack direction="row" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
+            {PHOTO_CATS.map((c) => (
+              <Button key={c.key} variant="outlined" size="small" startIcon={<PhotoCameraIcon />}
+                onClick={() => pickPhoto(c.key)} disabled={uploading}>{t(c.i18nKey)}</Button>
+            ))}
+            <Button variant="contained" size="small" color="secondary" startIcon={<PhotoLibraryIcon />}
+              onClick={() => pickGallery('activity')} disabled={uploading}>{t('vd.fromGallery')}</Button>
+            {uploading && <CircularProgress size={24} />}
+            {/* camera capture (single) */}
+            <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} />
+            {/* gallery upload (multiple, no forced camera) */}
+            <input ref={galleryRef} type="file" accept="image/*" multiple hidden onChange={onFile} />
+          </Stack>
+        )}
+        {checkin.photos.length === 0 ? (
+          <Typography variant="body2" color="text.secondary">{t('vd.noPhoto')}</Typography>
+        ) : (
+          <ImageList cols={3} gap={8} sx={{ m: 0 }}>
+            {checkin.photos.map((ph) => (
+              <ImageListItem key={ph.id}>
+                <MuiLink href={ph.url} target="_blank">
+                  <img src={ph.url} alt={ph.phase} loading="lazy" style={{ borderRadius: 8 }} />
+                </MuiLink>
+                <Chip size="small" label={ph.phase} sx={{ position: 'absolute', bottom: 4, left: 4, bgcolor: 'rgba(0,0,0,0.6)', color: 'white' }} />
+              </ImageListItem>
+            ))}
+          </ImageList>
+        )}
+      </Paper>
+
+      {/* Person met */}
+      <Paper sx={{ p: 2, mb: 2 }}>
+        <Typography variant="subtitle1" fontWeight={700} mb={1}>{t('vd.contact')}</Typography>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+          <TextField label={t('vd.contactName')} size="small" value={cName} onChange={(e) => setCName(e.target.value)} disabled={!isSales} fullWidth />
+          <TextField label={t('vd.contactPos')} size="small" value={cPos} onChange={(e) => setCPos(e.target.value)} disabled={!isSales} fullWidth />
+          <TextField label={t('c.phone')} size="small" value={cPhone} onChange={(e) => setCPhone(e.target.value)} disabled={!isSales} fullWidth />
+          {isSales && <Button onClick={saveContact} variant="contained" disabled={savingContact}>{t('common.save')}</Button>}
+        </Stack>
+      </Paper>
+
+      {/* POSM + sales */}
+      <FoldCard title="Materials and sales"><VisitActivities visitPlanId={plan.id} isSales={isSales} /></FoldCard>
 
       {/* Conversation log (editable + version history) — add/edit after check-out */}
       <ConversationLogPanel visitPlanId={plan.id} />
 
       {/* Follow-up tasks */}
-      <Paper sx={{ p: 2 }}>
-        <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.followup')}</Typography>
+      <FoldCard title={t('vd.followup')} hint={String(tasks.filter((x) => x.status !== 'done').length)}>
         {isSales && (
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} mb={1}>
             <TextField label={t('vd.task')} required size="small" value={ftTitle} onChange={(e) => setFtTitle(e.target.value)} fullWidth />
@@ -892,40 +968,39 @@ function CheckedInSection({
             ))}
           </List>
         )}
-      </Paper>
+      </FoldCard>
     </Box>
   );
 }
 
 // ============================================================
 // #routine-visit-redesign — Routine Visit's own simplified 6-stage flow:
-// Plan → Check-in → Activity → Check-out → Report → Next Action (Next Action itself is rendered
-// by the shared VisitWorkflowPanel above — not duplicated here, per the Next Action consolidation
-// requirement). Every other template continues to use CheckedInSection/the original flow, unchanged.
+// Plan → Check-in → Activity → Check-out → Report → Next Action (Next Action is the follow-up the report
+// form ends with since 2026-12-08). Every other template continues to use CheckedInSection/the original flow, unchanged.
 // ============================================================
 
 function RoutineVisitFlow({
-  plan, wf, isSales, reload, bumpWf, salesName, agencyName,
+  plan, wf, isSales, reload, bumpWf, salesName, agencyName, followUp,
 }: {
   plan: Plan; wf: WorkflowProgress | null; isSales: boolean;
-  reload: () => Promise<void>; bumpWf: () => void; salesName: string; agencyName: string;
+  reload: () => Promise<void>; bumpWf: () => void; salesName: string; agencyName: string; followUp?: FollowUpView | null;
 }) {
   const planDone = !!wf?.steps.find((s) => s.key === 'plan')?.done;
   const stage = !plan.checkin
     ? (planDone
         ? <RoutineVisitCheckinPrompt plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />
         : <RoutineVisitPlanSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />)
-    : <RoutineVisitCheckedInSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} salesName={salesName} agencyName={agencyName} />;
+    : <RoutineVisitCheckedInSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} salesName={salesName} agencyName={agencyName} followUp={followUp} />;
+  // "Unable to Check-in" has no report, so its follow-up is asked here; every other visit's is in the report form.
+  const unable = !!plan.checkinSkippedReason && !plan.checkin && plan.status !== 'cancelled';
   return (
     <>
       {stage}
-      {/* #visit-agency-redesign (Option A) — Next Action is rendered at the END of the Visit Agency
-          content, AFTER the current stage, not in the header VisitWorkflowPanel above it. Availability
-          rule is unchanged (hidden at Plan; available from Check-in onward, incl. Unable-to-Check-in).
-          bumpWf() refreshes the shared workflow state so the panel stepper + this section stay in sync. */}
-      {nextActionVisible(wf) && (
+      {/* #visit-agency-redesign (Option A) — at the END of the Visit Agency content, AFTER the current
+          stage, not in the header VisitWorkflowPanel above it. */}
+      {isSales && unable && !wf?.nextActionType && nextActionVisible(wf) && (
         <Paper sx={{ p: 2, mb: 2 }}>
-          <NextActionSection wf={wf} isSales={isSales} onChanged={() => bumpWf()} />
+          <NextActionSection wf={wf} isSales={isSales} onChanged={() => { void reload(); bumpWf(); }} />
         </Paper>
       )}
     </>
@@ -1180,8 +1255,8 @@ function RoutineVisitCheckinPrompt({
 
 // ---- Stages 3-5: Activity (mandatory watermarked photo) → Check-out → Report ----
 function RoutineVisitCheckedInSection({
-  plan, isSales, reload, bumpWf, salesName, agencyName,
-}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void; salesName: string; agencyName: string }) {
+  plan, isSales, reload, bumpWf, salesName, agencyName, followUp,
+}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void; salesName: string; agencyName: string; followUp?: FollowUpView | null }) {
   const { t } = useT();
   const checkin = plan.checkin!;
   const camRef = useRef<HTMLInputElement>(null);
@@ -1296,7 +1371,7 @@ function RoutineVisitCheckedInSection({
       )}
 
       {checkin.checkOutAt && (
-        <RoutineVisitReportSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />
+        <RoutineVisitReportSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} followUp={followUp} />
       )}
     </Box>
   );
@@ -1304,10 +1379,16 @@ function RoutineVisitCheckedInSection({
 
 // #report-saved-dialog — shared confirmation shown after a SUCCESSFUL report save (Visit Agency and
 // Call / Text). Stays on the current page; OK dismisses; the report remains editable/reviewable.
-function ReportSavedDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+function ReportSavedDialog({ open, onClose, followUp }: { open: boolean; onClose: () => void; followUp?: FollowUpView | null }) {
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xs">
       <DialogTitle>Report Saved</DialogTitle>
+      {followUp && ['waiting', 'pending'].includes(followUp.state) && (
+        <DialogContent>
+          <Typography variant="body1" fontWeight={700}>{followUp.label} · {followUpWhen(followUp)}</Typography>
+          <Typography variant="body1">The follow-up is in the plan and in the tasks, and the phone rings at its time.</Typography>
+        </DialogContent>
+      )}
       <DialogActions>
         <Button variant="contained" onClick={onClose}>OK</Button>
       </DialogActions>
@@ -1317,9 +1398,10 @@ function ReportSavedDialog({ open, onClose }: { open: boolean; onClose: () => vo
 
 // ---- Stage 5 (continued): Report — simplified per spec §12/§13, with POSM/Sales integrated (§14/§15) ----
 function RoutineVisitReportSection({
-  plan, isSales, reload, bumpWf,
-}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  plan, isSales, reload, bumpWf, followUp,
+}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void; followUp?: FollowUpView | null }) {
   const { t } = useT();
+  const next = useFollowUpForm(followUp, OPEN_PLAN_STATUSES.includes(plan.status));
   const [purposes, setPurposes] = useState<string[]>(plan.report?.purposes ?? []);
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
   const [result, setResult] = useState(plan.report?.conversation ?? '');
@@ -1331,7 +1413,8 @@ function RoutineVisitReportSection({
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const [reportSavedOpen, setReportSavedOpen] = useState(false);
-  const reportDirty = JSON.stringify([purposes, summary, result, problems, actionPlan]) !== JSON.stringify([
+  const missing = [...(summary.trim() ? [] : ['Discussion / Summary']), ...(result.trim() ? [] : ['Result / Next Action']), ...next.missing];
+  const reportDirty = next.dirty || JSON.stringify([purposes, summary, result, problems, actionPlan]) !== JSON.stringify([
     plan.report?.purposes ?? [], plan.report?.summary ?? '', plan.report?.conversation ?? '',
     plan.report?.problems ?? '', plan.report?.actionPlan ?? '',
   ]);
@@ -1345,8 +1428,9 @@ function RoutineVisitReportSection({
       await api.post(`/visits/plans/${plan.id}/report`, {
         purposes, summary: summary || undefined, conversation: result || undefined,
         problems: problems || undefined, actionPlan: actionPlan || undefined,
+        followUp: next.sent,
       });
-      await reload(); bumpWf();
+      await reload(); bumpWf(); next.reset();
       // #report-saved-dialog — confirm only after successful persistence + refresh (never on failure).
       setReportSavedOpen(true);
     } catch (e: unknown) {
@@ -1358,7 +1442,7 @@ function RoutineVisitReportSection({
 
   return (
     <Paper sx={{ p: 2, mb: 2 }}>
-      <ReportSavedDialog open={reportSavedOpen} onClose={() => setReportSavedOpen(false)} />
+      <ReportSavedDialog open={reportSavedOpen} onClose={() => setReportSavedOpen(false)} followUp={followUp} />
       <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.report')}</Typography>
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
@@ -1379,11 +1463,14 @@ function RoutineVisitReportSection({
           multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
         <TextField label={t('vd.nextPlan')} placeholder="What you plan to do with this agency next"
           multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
-        {isSales && <Button variant="contained" onClick={saveReport} disabled={saving}>{saving ? t('vd.savingReport') : t('vd.saveReport')}</Button>}
+        <FollowUpFields form={next} disabled={!isSales} />
+        {isSales && <StillMissing items={missing} />}
+        {isSales && <Button variant="contained" size="large" onClick={saveReport} disabled={saving || missing.length > 0}>{saving ? t('vd.savingReport') : t('vd.saveReport')}</Button>}
       </Stack>
 
-      <Divider sx={{ my: 2 }} />
-      <VisitActivities visitPlanId={plan.id} isSales={isSales} />
+      <Box sx={{ mt: 2 }}>
+        <FoldCard title="Materials and sales"><VisitActivities visitPlanId={plan.id} isSales={isSales} /></FoldCard>
+      </Box>
     </Paper>
   );
 }
@@ -1391,13 +1478,14 @@ function RoutineVisitReportSection({
 // ============================================================
 // Report-only types (owner, 2026-12-08): New Customer by Agency, Old Customer, Agency Visit,
 // Orientation, New Agency. Plan -> Report -> Next Action. Nothing to check in to and no call to record;
-// the plan is finished by the server when the report and the next action are both in.
+// the plan is finished by the server when the report is saved with its follow-up.
 // ============================================================
 
 function ReportOnlyFlow({
-  plan, wf, isSales, reload, bumpWf,
-}: { plan: Plan; wf: WorkflowProgress | null; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  plan, wf, isSales, reload, bumpWf, followUp,
+}: { plan: Plan; wf: WorkflowProgress | null; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void; followUp?: FollowUpView | null }) {
   const { t } = useT();
+  const next = useFollowUpForm(followUp, OPEN_PLAN_STATUSES.includes(plan.status));
   const type = planTypeLabel({ workflowTemplate: wf?.template });
   const [who, setWho] = useState(plan.report?.recipientName ?? '');
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
@@ -1409,13 +1497,13 @@ function ReportOnlyFlow({
   const [reportSavedOpen, setReportSavedOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
 
-  const dirty = JSON.stringify([who, summary, result, problems, actionPlan]) !== JSON.stringify([
+  const dirty = next.dirty || JSON.stringify([who, summary, result, problems, actionPlan]) !== JSON.stringify([
     plan.report?.recipientName ?? '', plan.report?.summary ?? '', plan.report?.conversation ?? '',
     plan.report?.problems ?? '', plan.report?.actionPlan ?? '',
   ]);
   useUnsavedGuard(isSales && dirty, { page: true });
 
-  const ready = !!summary.trim() && !!result.trim();
+  const missing = [...(summary.trim() ? [] : ['Discussion / Summary']), ...(result.trim() ? [] : ['Result / Next Action']), ...next.missing];
   const reportDone = !!wf?.steps.find((s) => s.key === 'report')?.done;
   const customer = wf?.template === 'new_customer_by_agency' || wf?.template === 'old_customer';
   // A call or text whose type was corrected keeps the name it was saved with: the person we contacted, not the customer.
@@ -1427,8 +1515,9 @@ function ReportOnlyFlow({
       await api.post(`/visits/plans/${plan.id}/report`, {
         purposes: plan.report?.purposes ?? [],
         recipientName: who, summary, conversation: result, problems, actionPlan,
+        followUp: next.sent,
       });
-      await reload(); bumpWf();
+      await reload(); bumpWf(); next.reset();
       setReportSavedOpen(true);
     } catch (e: unknown) {
       const data = (e as { response?: { data?: { code?: string; message?: string } } })?.response?.data;
@@ -1453,7 +1542,7 @@ function ReportOnlyFlow({
   return (
     <>
       <Paper sx={{ p: 2, mb: 2 }}>
-        <ReportSavedDialog open={reportSavedOpen} onClose={() => setReportSavedOpen(false)} />
+        <ReportSavedDialog open={reportSavedOpen} onClose={() => setReportSavedOpen(false)} followUp={followUp} />
         <Typography variant="h6" fontWeight={700} mb={1.5}>{type} Report</Typography>
         {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
         <Stack spacing={2}>
@@ -1466,8 +1555,10 @@ function ReportOnlyFlow({
             multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.nextPlan')} placeholder="What you plan to do next"
             multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
+          <FollowUpFields form={next} disabled={!isSales} />
+          {isSales && <StillMissing items={missing} />}
           {isSales && (
-            <Button variant="contained" onClick={saveReport} disabled={!ready || saving}>{saving ? 'Saving...' : 'Save Report'}</Button>
+            <Button variant="contained" size="large" onClick={saveReport} disabled={missing.length > 0 || saving}>{saving ? 'Saving...' : 'Save Report'}</Button>
           )}
           {/* the server refuses to cancel work that was already recorded, so it is offered before that only */}
           {isSales && plan.status !== 'done' && !reportDone && !plan.checkin && !plan.communicationType && (
@@ -1475,12 +1566,6 @@ function ReportOnlyFlow({
           )}
         </Stack>
       </Paper>
-
-      {nextActionVisible(wf) && (reportDone || !!wf?.nextActionType) && (
-        <Paper sx={{ p: 2, mb: 2 }}>
-          <NextActionSection wf={wf} isSales={isSales} onChanged={() => { void reload(); bumpWf(); }} />
-        </Paper>
-      )}
 
       <ReasonDialog
         open={cancelOpen}
@@ -1503,20 +1588,13 @@ function ReportOnlyFlow({
 
 const CT_CALL_PLATFORMS = ['Mobile', 'LINE', 'WhatsApp', 'WeChat', 'Viber', 'Messenger', 'Others'];
 const CT_TEXT_PLATFORMS = ['SMS', 'LINE', 'WhatsApp', 'WeChat', 'Viber', 'Messenger', 'Others'];
-const CT_NEXT_ACTIONS = [
-  { key: 'call_again', label: 'Call Again' }, { key: 'visit_again', label: 'Visit Again' },
-  { key: 'send_promotion', label: 'Send Promotion' }, { key: 'send_price', label: 'Send Price' },
-  { key: 'prepare_contract', label: 'Prepare Contract' }, { key: 'bring_customer', label: 'Bring Customer' },
-  { key: 'training', label: 'Training' }, { key: 'other', label: 'Other' },
-];
 
 function CallTextFlow({
-  plan, wf, isSales, reload, bumpWf,
-}: { plan: Plan; wf: WorkflowProgress | null; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  plan, wf, isSales, reload, bumpWf, followUp,
+}: { plan: Plan; wf: WorkflowProgress | null; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void; followUp?: FollowUpView | null }) {
   const done = (k: string) => !!wf?.steps.find((s) => s.key === k)?.done;
   const planDone = done('plan');
   const commDone = done('call_text');
-  const reportDone = done('report');
   const unable = !!plan.checkinSkippedReason && plan.status !== 'cancelled';
 
   if (plan.status === 'cancelled') {
@@ -1528,19 +1606,11 @@ function CallTextFlow({
     );
   }
   if (!planDone) return <RoutineVisitPlanSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} proceedLabel="Proceed to Call / Text" askCallOrText />;
-  if (unable) return <CallTextNextAction plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} unable />;
+  if (unable) return <CallTextUnableFollowUp plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />;
   if (!commDone) return <CallTextStage plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />;
-  if (!reportDone) return <CallTextReport plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />;
-  // #callext-completed-report — once the report is done (workflow complete), keep the existing
-  // CallTextReport mounted in review/edit mode ALONGSIDE the final Next Action, mirroring how
-  // RoutineVisitReportSection stays available after checkout for Visit Agency. Same report component,
-  // same POST /report endpoint — no second report form, no backend change.
-  return (
-    <>
-      <CallTextReport plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />
-      <CallTextNextAction plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />
-    </>
-  );
+  // #callext-completed-report — the same form before and after the report is done: it ends with the
+  // follow-up, and saving both finishes the activity (2026-12-08).
+  return <CallTextReport plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} followUp={followUp} />;
 }
 
 // ---- Stage 2: Call / Text — record method + platform; or Cancel Plan / Unable to Call/Text ----
@@ -1660,9 +1730,10 @@ function CallTextStage({
 
 // ---- Stage 3: Call / Text Report ----
 function CallTextReport({
-  plan, isSales, reload, bumpWf,
-}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  plan, isSales, reload, bumpWf, followUp,
+}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void; followUp?: FollowUpView | null }) {
   const { t } = useT();
+  const next = useFollowUpForm(followUp, OPEN_PLAN_STATUSES.includes(plan.status));
   const [recipientName, setRecipientName] = useState(plan.report?.recipientName ?? '');
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
   const [result, setResult] = useState(plan.report?.conversation ?? '');
@@ -1672,7 +1743,15 @@ function CallTextReport({
   const [err, setErr] = useState('');
   const [reportSavedOpen, setReportSavedOpen] = useState(false);
 
-  const ready = !!recipientName.trim() && !!summary.trim() && !!result.trim();
+  const missing = [
+    ...(recipientName.trim() ? [] : ['Recipient Name']), ...(summary.trim() ? [] : ['Discussion / Summary']),
+    ...(result.trim() ? [] : ['Result / Next Action']), ...next.missing,
+  ];
+  const dirty = next.dirty || JSON.stringify([recipientName, summary, result, problems, actionPlan]) !== JSON.stringify([
+    plan.report?.recipientName ?? '', plan.report?.summary ?? '', plan.report?.conversation ?? '',
+    plan.report?.problems ?? '', plan.report?.actionPlan ?? '',
+  ]);
+  useUnsavedGuard(isSales && dirty, { page: true });
   const saveReport = async () => {
     setSaving(true); setErr('');
     try {
@@ -1681,8 +1760,9 @@ function CallTextReport({
         recipientName: recipientName || undefined, summary: summary || undefined,
         conversation: result || undefined, problems: problems || undefined,
         actionPlan: actionPlan || undefined,
+        followUp: next.sent,
       });
-      await reload(); bumpWf();
+      await reload(); bumpWf(); next.reset();
       // #report-saved-dialog — confirm only after successful persistence + refresh (never on failure).
       setReportSavedOpen(true);
     } catch (e: unknown) {
@@ -1693,7 +1773,7 @@ function CallTextReport({
 
   return (
     <Paper sx={{ p: 2, mb: 2 }}>
-      <ReportSavedDialog open={reportSavedOpen} onClose={() => setReportSavedOpen(false)} />
+      <ReportSavedDialog open={reportSavedOpen} onClose={() => setReportSavedOpen(false)} followUp={followUp} />
       <Typography variant="h6" fontWeight={700} mb={1}>Call / Text Report</Typography>
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
       <Stack spacing={2}>
@@ -1704,31 +1784,25 @@ function CallTextReport({
           multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
         <TextField label={t('vd.nextPlan')} placeholder="What you plan to do with this agency next"
           multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
-        {isSales && <Button variant="contained" onClick={saveReport} disabled={!ready || saving}>{saving ? 'Saving...' : 'Save Report'}</Button>}
+        <FollowUpFields form={next} disabled={!isSales} />
+        {isSales && <StillMissing items={missing} />}
+        {isSales && <Button variant="contained" size="large" onClick={saveReport} disabled={missing.length > 0 || saving}>{saving ? 'Saving...' : 'Save Report'}</Button>}
       </Stack>
     </Paper>
   );
 }
 
-// ---- Stage 4: Next Action (single mechanism; also finalizes the Unable cancellation) ----
-function CallTextNextAction({
-  plan, isSales, reload, bumpWf, unable,
-}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void; unable?: boolean }) {
-  const [type, setType] = useState('');
-  const [at, setAt] = useState('');
+// ---- "Unable to Call / Text": there is no report, so the follow-up is asked on its own and ends the activity ----
+function CallTextUnableFollowUp({
+  plan, isSales, reload, bumpWf,
+}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  const next = useFollowUpForm(null, true);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
-
-  const ready = !!type && !!at;
-  // A finished plan takes no second next action ("This plan is already finalized"), so it shows the
-  // one it has instead of a form that can only fail.
-  const finished = plan.status === 'done';
-  const saved = CT_NEXT_ACTIONS.find((n) => n.key === plan.nextActionType)?.label ?? plan.nextActionType;
   const save = async () => {
-    if (!ready) return;
     setSaving(true); setErr('');
     try {
-      await api.post(`/visits/plans/${plan.id}/call-text-next-action`, { type, at });
+      await api.post(`/visits/plans/${plan.id}/call-text-next-action`, { type: next.value.type, at: next.value.date, time: next.value.time });
       await reload(); bumpWf();
     } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
   };
@@ -1736,25 +1810,17 @@ function CallTextNextAction({
   return (
     <Paper sx={{ p: 2, mb: 2 }}>
       <Typography variant="h6" fontWeight={700} mb={1}>Next Action</Typography>
-      {unable && (
-        <Alert severity="warning" sx={{ mb: 2 }}>
-          Unable to Call / Text — reason: &quot;{plan.checkinSkippedReason}&quot;. Record the Next Action to finish; the activity will be marked Cancelled (C ✕).
-        </Alert>
-      )}
+      <Alert severity="warning" sx={{ mb: 2 }}>
+        Unable to Call / Text — reason: &quot;{plan.checkinSkippedReason}&quot;. Record the Next Action to finish; the activity will be marked Cancelled (C ✕).
+      </Alert>
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
-      {finished ? (
-        saved
-          ? <Chip size="small" color="success" label={`${saved}${plan.nextActionAt ? ` · ${formatDate(plan.nextActionAt)}` : ''} — task created`} />
-          : <Typography variant="body2" color="text.secondary">No next action was recorded.</Typography>
-      ) : isSales ? (
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-          <TextField select size="small" label="Task" value={type} onChange={(e) => setType(e.target.value)} sx={{ minWidth: 180 }}>
-            {CT_NEXT_ACTIONS.map((n) => <MenuItem key={n.key} value={n.key}>{n.label}</MenuItem>)}
-          </TextField>
-          <TextField size="small" type="date" label="Due date *" value={at} onChange={(e) => setAt(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <Button variant="contained" onClick={save} disabled={!ready || saving}>{saving ? 'Saving...' : unable ? 'Save & Cancel' : 'Save & Complete'}</Button>
+      {isSales && (
+        <Stack spacing={1.5}>
+          <FollowUpFields form={next} />
+          <StillMissing items={next.missing} />
+          <Button variant="contained" size="large" onClick={save} disabled={next.missing.length > 0 || saving}>{saving ? 'Saving...' : 'Save & Cancel'}</Button>
         </Stack>
-      ) : <Typography variant="body2" color="text.secondary">—</Typography>}
+      )}
     </Paper>
   );
 }

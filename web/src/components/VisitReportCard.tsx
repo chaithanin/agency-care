@@ -11,7 +11,7 @@ interface Part { label: string; text?: string | number | null }
  */
 export default function VisitReportCard({ title, parts, note, onEdit }: {
   title: string;
-  /** In the order they are read. The first two are the report itself and are the largest. */
+  /** In the order they are read; an empty one is left out. */
   parts: Part[];
   /** Said instead of the report while there is none. */
   note?: string | null;
