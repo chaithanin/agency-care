@@ -26,6 +26,50 @@ export function shownStatus(t: { status: string; overdueDays?: number }): Status
   return STATUS[t.status] ?? STATUS.pending;
 }
 
+/** A task as the lists, the calendar and the pipeline get it (api/src/management/task-extras.service.ts). */
+export interface TaskRow {
+  id: string; title: string; status: string; priority?: string;
+  assignee?: string | null; assigneeCount?: number; assigneePosition?: string | null;
+  assignedBy?: string | null; assignedByPosition?: string | null; assignedById?: string | null; assignedByPhoto?: string | null;
+  dueDate?: string | null; overdueDays: number; doneAt?: string | null; createdAt?: string | null;
+  /** The day it was first due; the due date of a late task is moved every night. */
+  firstDue?: string | null;
+  unitNo?: string | null; projectName?: string | null; customerName?: string | null; agencyName?: string | null;
+  /** Part of a request about an agency sent to staff. */
+  teamRequest?: boolean;
+  visibility?: string;
+  description?: string | null;
+  /** Everybody responsible, the lead first. */
+  people?: { id: string; name: string; photoUrl: string | null }[];
+  /** The newest comment or report on it. */
+  lastWritten?: { kind: 'comment' | 'report'; text: string; at: string | null; byName: string | null; byPhoto: string | null } | null;
+}
+
+/** The red of a delay as a fill with white on it, or on a white tile. */
+export const LATE = '#B91C1C';
+/** The same as text on the page: the theme's own red, lighter in dark mode. */
+export const LATE_TEXT = 'error.main';
+const closed = (status: string) => status === 'done' || status === 'cancelled';
+export const isLate = (t: { status: string; overdueDays?: number }) => (t.overdueDays ?? 0) > 0 && !closed(t.status);
+export const delayText = (days: number) => `Delayed ${days} day${days === 1 ? '' : 's'}`;
+
+/** The status itself, for a row with its own mark for a delay: "In progress" and "Delayed 3 days" are two facts. */
+export const statusOf = (status: string): StatusMeta => (status === 'overdue' ? STATUS.pending : STATUS[status] ?? STATUS.pending);
+
+/** Every text a task's card shows, for a list searched in the browser. */
+export const taskTexts = (t: TaskRow) => [
+  t.title, t.teamRequest ? 'Agency request' : '', t.agencyName, t.customerName, t.projectName, t.unitNo,
+  t.assignee, ...(t.people ?? []).map((p) => p.name), t.assigneePosition, t.assignedBy, t.assignedByPosition,
+  t.description, t.lastWritten?.text, t.lastWritten?.byName, statusOf(t.status).label, isLate(t) ? `${delayText(t.overdueDays)} overdue` : '',
+  t.priority && t.priority !== 'medium' ? PRIORITY[t.priority]?.label : '', t.visibility === 'private' ? 'Private' : '',
+];
+
+/** When it is due, or was. A late task is told by the day it was first due: the nightly job puts its due date on today. */
+export function dueLine(t: { status: string; dueDate?: string | null; firstDue?: string | null; overdueDays?: number }): string {
+  if (!t.dueDate) return 'No due date';
+  return isLate(t) || closed(t.status) ? `Was due ${dayText(t.firstDue ?? t.dueDate)}` : dueText(t.dueDate);
+}
+
 export const PRIORITY: Record<string, { label: string; color: string }> = {
   medium: { label: 'Normal',    color: '#2563EB' },
   high:   { label: 'Important', color: '#EA580C' },
@@ -59,6 +103,8 @@ export function dueText(dueDate?: string | null, overdueDays = 0): string {
  * not offer them a button that lands on "not found".
  */
 export const MENU: { to: string; label: string; everyone?: boolean }[] = [
+  // Owner, 2026-12-08: the first box on the row. Everybody has one: the page shows their own tasks.
+  { to: '/management/my-tasks', label: 'My task plan', everyone: true },
   { to: '/management', label: 'Home' },
   { to: '/management/tasks', label: 'All tasks' },
   { to: '/management/team', label: 'Team' },

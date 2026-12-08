@@ -38,6 +38,7 @@ const SellingQuotaPage = lazy(() => import('./pages/SellingQuotaPage'));
 const RegulationsPage = lazy(() => import('./pages/RegulationsPage'));
 const AgencyLocationVerificationPage = lazy(() => import('./pages/AgencyLocationVerificationPage'));
 const VisitDetailPage = lazy(() => import('./pages/VisitDetailPage'));
+const RecordChatPage = lazy(() => import('./pages/RecordChatPage'));
 const VisitsPage = lazy(() => import('./pages/VisitsPage'));
 import FoldedRoute from './components/FoldedRoute';
 const SchedulingPage = lazy(() => import('./pages/SchedulingPage'));
@@ -477,6 +478,7 @@ export default function App() {
         <Route path="/chat/:conversationId" element={<ChatPage />} />
         <Route path="/visits" element={<VisitsPage />} />
         <Route path="/visits/:id" element={<VisitDetailPage />} />
+        <Route path="/record-chat/:type/:id" element={<RecordChatPage />} />
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="/line-connection" element={<LineConnectionPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

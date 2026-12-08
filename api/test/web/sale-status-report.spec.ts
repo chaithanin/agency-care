@@ -64,9 +64,17 @@ describe('the figures come from the shared rules, not from the endpoint', () => 
     expect(method).toMatch(/rooms: roomsByAgency\(events as never\)/);
   });
 
-  it('Mango is reached through the DEAL, because Mango has no agency of its own', () => {
-    expect(method).toMatch(/matchDeal\(/);
-    expect(method).toMatch(/Mango has no agency of its own/);
+  // Moved 2026-12-08: the agency of a Mango sale is found in one place, for every report that shows one.
+  it('Mango has no agency of its own: it comes from our deal on the room, or from the room in Booking', () => {
+    expect(method).toMatch(/this\.rooms\.load\(instants, reads/);
+    const rooms = fs.readFileSync(repo('api', 'src', 'work-ledger', 'room-sales.service.ts'), 'utf8');
+    expect(rooms).toMatch(/matchDeal\(/);
+    expect(rooms).toMatch(/\.\.\.\(own \?\? agencyOf\(room\?\.agency \?\? null\)\)/);
+  });
+
+  it('a room comes from Booking itself; the stored events only when Booking cannot be read', () => {
+    expect(method).toMatch(/const bookingRead = live\.booking\.connected && !live\.booking\.error/);
+    expect(method).toMatch(/const events = bookingRead\s+\? live\.taken/);
   });
 
   it('no agency assigned to anyone means an empty report, not a full-table scan', () => {
@@ -98,7 +106,9 @@ describe('the page says what it is counting', () => {
 
   it('the disagreement column exists — it is the point of the report', () => {
     expect(PAGE).toMatch(/r\.disagreement\.length === 0/);
-    expect(PAGE).toMatch(/value="disagree"/);
+    // the choices of the filter, and what each card opens, are one list since 2026-12-08
+    expect(PAGE).toMatch(/Object\.entries\(SALE_FILTERS\)/);
+    expect(PAGE).toMatch(/showRows\('disagree'\)/);
   });
 
   it('it is a tab on Reports, beside the others', () => {

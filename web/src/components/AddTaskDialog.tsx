@@ -7,6 +7,7 @@ import { api, errMsg } from '../api/client';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import { TASK_TYPES } from '../utils/taskTypes';
 import StaffGroupPicker from './StaffGroupPicker';
+import { TaskVisibilityField, type TaskVisibility } from './task/TaskVisibility';
 
 /**
  * Raise a follow-up task from the record you are looking at (FR10).
@@ -91,6 +92,7 @@ const initials = (name?: string | null) =>
  *     Nobody chosen keeps the task for yourself, as before
  *   - when, and whether it repeats (every day or every week, until a date) - one task per day it
  *     falls on, each on the calendar of everybody on it
+ *   - who can see it (owner, 2026-12-08): all managers, or only you and the manager above you
  */
 export default function AddTaskDialog({
   open, onClose, onCreated, defaultTitle, defaultDetails, defaultAssignedToId, originLabel, postTo, messageIds, note,
@@ -106,6 +108,7 @@ export default function AddTaskDialog({
   const [priority, setPriority] = useState('medium');
   const [repeat, setRepeat] = useState<'' | 'daily' | 'weekly'>('');
   const [until, setUntil] = useState('');
+  const [visibility, setVisibility] = useState<TaskVisibility>('managers');
   const [agency, setAgency] = useState<AgencyOption | null>(null);
   const [agencies, setAgencies] = useState<AgencyOption[] | null>(null);
   const [employees, setEmployees] = useState<EmpOption[]>([]);
@@ -118,7 +121,7 @@ export default function AddTaskDialog({
   useEffect(() => {
     if (!open) return;
     setTitle(defaultTitle ?? '');
-    setDetails(defaultDetails ?? ''); setTag(''); setRepeat(''); setUntil(''); setAgency(null); setDueTime('');
+    setDetails(defaultDetails ?? ''); setTag(''); setRepeat(''); setUntil(''); setAgency(null); setDueTime(''); setVisibility('managers');
     setError('');
     // a caller with no preset keeps the people picked last time (the profile's own dialog)
     if (defaultAssignedToId) setPeople([]);
@@ -159,6 +162,7 @@ export default function AddTaskDialog({
         // the same task service (owner, 2026-12-06: comment, type of task, several staff on one task).
         description: details.trim() || undefined,
         tag: tag || undefined,
+        visibility,
         ...(others.length ? { assigneeIds: people.map((p) => p.id) } : {}),
         ...(dealId ? {} : {
           ...(postTo ? {} : { customerLeadId, depositId, onboardingId, customerName }),
@@ -216,15 +220,16 @@ export default function AddTaskDialog({
             )} />
           <StaffGroupPicker knownIds={employees.map((e) => e.id)} chosenIds={people.map((p) => p.id)}
             onAdd={(ids) => setPeople(ids.map((id) => employees.find((e) => e.id === id)).filter((e): e is EmpOption => !!e))} />
-          <Stack direction="row" spacing={2}>
+          {/* on a phone the date takes a line of its own: side by side it was squeezed out of sight */}
+          <Stack direction="row" useFlexGap spacing={2} sx={{ flexWrap: { xs: 'wrap', sm: 'nowrap' } }}>
             <TextField type="date" label={repeat ? 'First day' : 'Due date'} value={dueDate} onChange={(e) => setDueDate(e.target.value)}
               fullWidth InputLabelProps={{ shrink: true }}
               helperText={dueDate ? ' ' : 'Without a due date this task appears in the task list only, not on a schedule or calendar'} />
             {!dealId && (
               <TextField type="time" label="Time" value={dueTime} onChange={(e) => setDueTime(e.target.value)}
-                InputLabelProps={{ shrink: true }} sx={{ minWidth: 130 }} helperText={dueTime ? 'Rings everybody on it' : 'Optional'} />
+                InputLabelProps={{ shrink: true }} sx={{ minWidth: 130, flex: { xs: 1, sm: 'none' } }} helperText={dueTime ? 'Rings everybody on it' : 'Optional'} />
             )}
-            <TextField select label="Priority" value={priority} onChange={(e) => setPriority(e.target.value)} sx={{ minWidth: 150 }}>
+            <TextField select label="Priority" value={priority} onChange={(e) => setPriority(e.target.value)} sx={{ minWidth: 150, flex: { xs: 1, sm: 'none' } }}>
               {PRIORITIES.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
             </TextField>
           </Stack>
@@ -241,6 +246,7 @@ export default function AddTaskDialog({
               )}
             </Stack>
           )}
+          <TaskVisibilityField value={visibility} onChange={setVisibility} />
         </Stack>
       </DialogContent>
       <DialogActions>

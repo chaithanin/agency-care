@@ -11,6 +11,7 @@ import { businessDay, businessDayStart, businessInstantRange, businessInstants }
 import { appointmentKeys, officeVisitKeys, planKeys, taskKeys } from './sale-plan-keys.rules';
 import { activityScope } from '../office-visit/activity-scope';
 import { bangkokDay } from '../home/feed-describe.rules';
+import { seenBy } from '../task/task-private.rules';
 
 /** The same days as the instants they span in Bangkok, named so `ym()` can spread them. */
 const instants = (gte: Date, lt: Date) => {
@@ -455,10 +456,11 @@ export class SchedulingService {
       this.logger.warn(`My Day ${what} for employee ${emp.id} failed: ${(e as Error)?.message ?? e}`);
       return [];
     };
+    const seenTasks = await seenBy(this.prisma, viewer.id);
     const [tasks, meetings] = await Promise.all([
       readTasks
         ? this.prisma.task.findMany({
-            where: managementTasksWhere(emp.id, MGMT_TASKS, lastDay, doneIn),
+            where: { AND: [managementTasksWhere(emp.id, MGMT_TASKS, lastDay, doneIn), seenTasks] },
             select: { id: true, title: true, status: true, priority: true, dueDate: true, carryCount: true, customerName: true, projectName: true },
             take: 100,
           }).catch(failed('tasks'))
@@ -748,8 +750,9 @@ export class SchedulingService {
     return userId ? rows.filter((r) => appointmentIsFor(r, userId)) : rows;
   }
 
-  async calendar(year?: number, month?: number, employeeId?: string) {
+  async calendar(year?: number, month?: number, employeeId?: string, viewerId?: string) {
     const { y, m, gte, lt } = this.ym(year, month);
+    const seenTasks = await seenBy(this.prisma, viewerId);
     const [plans, tasks, holidays, sales, appts] = await Promise.all([
       this.prisma.visitPlan.findMany({
         where: { planDate: { gte, lt }, ...(employeeId ? { employeeId } : {}) },
@@ -758,7 +761,7 @@ export class SchedulingService {
       }),
       this.prisma.task.findMany({
         // everybody on the task, not only its lead (task-people.rules.ts)
-        where: { dueDate: { gte, lt }, ...(employeeId ? onTaskWhere(employeeId) : {}) },
+        where: { dueDate: { gte, lt }, AND: [seenTasks], ...(employeeId ? onTaskWhere(employeeId) : {}) },
         include: { agency: { select: { name: true } }, assignedTo: { select: { name: true } } },
         orderBy: { dueDate: 'asc' },
       }),
@@ -805,6 +808,7 @@ export class SchedulingService {
     const userIds = staff.map((s) => s.userId).filter(Boolean) as string[];
 
     const ovRange = businessInstants({ gte, lt });
+    const seenTasks = await seenBy(this.prisma, userId);
     const [plans, tasks, appts, assigns, officeVisits] = await Promise.all([
       this.prisma.visitPlan.findMany({
         where: { planDate: { gte, lt }, employeeId: { in: empIds } },
@@ -812,7 +816,7 @@ export class SchedulingService {
         orderBy: { planDate: 'asc' },
       }),
       this.prisma.task.findMany({
-        where: { dueDate: { gte, lt }, ...onAnyTaskWhere(empIds) },
+        where: { dueDate: { gte, lt }, AND: [seenTasks], ...onAnyTaskWhere(empIds) },
         include: { agency: { select: { name: true } } },
       }),
       this.prisma.appointment.findMany({
@@ -1105,7 +1109,8 @@ export class SchedulingService {
   }
 
   // ===== ปฏิทิน date range (ข้ามเดือนได้) =====
-  async calendarRange(fromStr: string, toStr: string, employeeId?: string) {
+  async calendarRange(fromStr: string, toStr: string, employeeId?: string, viewerId?: string) {
+    const seenTasks = await seenBy(this.prisma, viewerId);
     const f = new Date(fromStr);
     const t = new Date(toStr);
     const gte = new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth(), f.getUTCDate()));
@@ -1119,7 +1124,7 @@ export class SchedulingService {
       }),
       this.prisma.task.findMany({
         // everybody on the task, not only its lead (task-people.rules.ts)
-        where: { dueDate: { gte, lt }, ...(employeeId ? onTaskWhere(employeeId) : {}) },
+        where: { dueDate: { gte, lt }, AND: [seenTasks], ...(employeeId ? onTaskWhere(employeeId) : {}) },
         include: { agency: { select: { name: true } }, assignedTo: { select: { name: true } } },
         orderBy: { dueDate: 'asc' },
       }),
@@ -1162,7 +1167,7 @@ export class SchedulingService {
   async myCalendar(userId: string, year?: number, month?: number) {
     const emp = await this.prisma.employee.findUnique({ where: { userId } });
     if (!emp) return { error: 'This account is not linked to an employee', days: {}, holidays: [], empHolidays: [], sales: [] };
-    const cal = await this.calendar(year, month, emp.id);
+    const cal = await this.calendar(year, month, emp.id, userId);
     return { ...cal, self: { id: emp.id, name: emp.name } };
   }
 

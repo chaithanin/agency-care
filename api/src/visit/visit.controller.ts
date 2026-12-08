@@ -151,6 +151,12 @@ export class VisitController {
     return this.service.getPlan(user, id);
   }
 
+  /** The follow-up set on this activity's report, and the one this activity itself is (owner, 2026-12-08). */
+  @Get('plans/:id/follow-up')
+  followUpOf(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.followUpOf(user, id);
+  }
+
   // #routine-visit-redesign — Plan stage: edit Purpose/Planning Notes on an existing plan.
   @Patch('plans/:id/plan-info')
   updatePlanInfo(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UpdatePlanInfoDto) {
@@ -192,7 +198,7 @@ export class VisitController {
 
   @Post('plans/:id/call-text-next-action')
   callTextNextAction(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: CallTextNextActionDto) {
-    return this.service.callTextNextAction(user, id, dto.type, dto.at);
+    return this.service.callTextNextAction(user, id, dto.type, dto.at, dto.time);
   }
 
   // ---- Check-in ----
@@ -285,8 +291,8 @@ export class VisitController {
   }
 
   @Patch('plans/:id/workflow/next-action')
-  setNextAction(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { type: string; at?: string }) {
-    return this.workflowSvc.setNextAction(user, id, body?.type, body?.at);
+  setNextAction(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { type: string; at?: string; time?: string }) {
+    return this.workflowSvc.setNextAction(user, id, body?.type, body?.at, body?.time);
   }
 
   /**
@@ -328,8 +334,11 @@ export class VisitController {
       this.service.getPlanById(result.visitPlanId).then(async (plan) => {
         if (!plan) return;
         const ag = await this.prisma.agency.findUnique({ where: { id: plan.agencyId }, select: { automationPaused: true } });
-        // 1. Auto-create follow-up task (always, even if paused)
-        this.taskService.autoCreateAfterVisit(plan.id, plan.employeeId, plan.agencyId).catch(() => {});
+        // 1. Auto-create follow-up task (always, even if paused) - unless the report already set a
+        // follow-up with its own task (2026-12-08): two tasks for one follow-up
+        if (!(await this.service.hasFollowUp(plan.id))) {
+          this.taskService.autoCreateAfterVisit(plan.id, plan.employeeId, plan.agencyId).catch(() => {});
+        }
         // 2. LINE thank-you — skip if automation paused
         if (!ag?.automationPaused) {
           this.service.sendThankYouReminder(plan.id, plan.employeeId, plan.agencyId, this.line).catch(() => {});

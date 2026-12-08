@@ -34,6 +34,9 @@ export default function LeadConversationsTab({ leadId }: { leadId: string }) {
             color={c.status === 'open' ? 'success' : 'default'} variant="outlined" />
         ))}
       </Stack>
+      {data.total > data.messages.length && (
+        <Typography variant="body2" color="text.secondary" mb={1}>The newest {data.messages.length.toLocaleString('en-US')} of {data.total.toLocaleString('en-US')} messages.</Typography>
+      )}
       <Stack spacing={0.75} sx={{ maxHeight: 480, overflowY: 'auto' }}>
         {data.messages.map((m) => (
           <Box key={m.id} sx={{ alignSelf: m.traffic === 'outgoing' ? 'flex-end' : 'flex-start', maxWidth: '85%',

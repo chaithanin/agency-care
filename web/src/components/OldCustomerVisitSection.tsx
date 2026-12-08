@@ -39,6 +39,10 @@ export default function OldCustomerVisitSection(p: {
   onResponsible: (v: UserOpt | null) => void;
   date: string;
   onDate: (v: string) => void;
+  /** HH:MM. Needed when this save finishes the report (2026-12-08): the follow-up rings then. */
+  time: string;
+  onTime: (v: string) => void;
+  timeRequired: boolean;
   status: string;
   onStatus: (v: string) => void;
   userOpts: UserOpt[];
@@ -213,6 +217,10 @@ export default function OldCustomerVisitSection(p: {
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
                 <TextField
                   label="Follow-up Date *" type="date" value={p.date} onChange={(e) => p.onDate(e.target.value)}
+                  fullWidth size="small" InputLabelProps={{ shrink: true }}
+                />
+                <TextField
+                  label={p.timeRequired ? 'Follow-up Time *' : 'Follow-up Time'} type="time" value={p.time} onChange={(e) => p.onTime(e.target.value)}
                   fullWidth size="small" InputLabelProps={{ shrink: true }}
                 />
                 <TextField

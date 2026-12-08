@@ -4,10 +4,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { ADMIN_ROLES, can } from '../common/role-access';
 import { bangkokToday, businessDayStart, dayRangeFilter } from '../common/day-range';
-import { CALL_TEXT_TEMPLATE, callTextWhere, notCallTextWhere } from '../common/reporting-metrics';
+import { CALL_TEXT_TEMPLATE, callTextWhere, completedActivityWhere, notCallTextWhere } from '../common/reporting-metrics';
 import { reportOnlyType } from '../common/report-types';
 import { connectedCallWhere } from '../calling/agency-phone-match.rules';
 import { callTextNoun } from '../common/call-or-text';
+import { officeVisitWrittenContains, searchWords } from '../common/written-report';
 import type { RequestUser } from '../common/current-user.decorator';
 
 /**
@@ -202,7 +203,8 @@ export class MeetingLogService {
           ...(keys.lt ? { lt: businessDayStart(keys.lt) } : {}),
         }
       : undefined;
-    const search = (q.search ?? '').trim();
+    const words = searchWords(q.search);
+    const found = words.length ? await this.searchIds(words) : null;
     const scope = await this.scopeFor(user);
     const take = MEETING_LOG_CAP + 1;
 
@@ -216,11 +218,14 @@ export class MeetingLogService {
         { coSaleIds: { hasSome: scope.userIds } },
       ] });
     }
-    if (search) {
+    for (const w of words) {
+      const has = { contains: w, mode: 'insensitive' as const };
       apptAnd.push({ OR: [
-        { agency: { name: { contains: search, mode: 'insensitive' } } },
-        { customerName: { contains: search, mode: 'insensitive' } },
-        { contactPerson: { contains: search, mode: 'insensitive' } },
+        { agency: { name: has } },
+        { customerName: has },
+        { contactPerson: has },
+        { sale: { name: has } },
+        { report: { is: { OR: [{ topics: has }, { result: has }, { nextAction: has }, { purpose: has }, { attendees: has }] } } },
       ] });
     }
     const apptWhere: Prisma.AppointmentWhereInput = {
@@ -232,23 +237,28 @@ export class MeetingLogService {
 
     const planAnd: Prisma.VisitPlanWhereInput[] = [];
     const planKinds: MeetingLogType[] = (['site_visit', 'call_text'] as MeetingLogType[]).filter(want);
-    if (planKinds.length === 1) planAnd.push(planKinds[0] === 'call_text' ? callTextWhere() : notCallTextWhere());
+    // every plan that was made, written up or not: both halves and the whole use the one rule
+    planAnd.push(planKinds.length === 1 ? (planKinds[0] === 'call_text' ? callTextWhere() : notCallTextWhere()) : completedActivityWhere());
     if (!scope.all) {
       planAnd.push({ OR: [
         { employeeId: { in: scope.employeeIds } },
         { attendees: { some: { employeeId: { in: scope.employeeIds } } } },
       ] });
     }
-    if (search) {
+    for (const w of words) {
+      const has = { contains: w, mode: 'insensitive' as const };
       planAnd.push({ OR: [
-        { agency: { name: { contains: search, mode: 'insensitive' } } },
-        { agency: { code: { contains: search, mode: 'insensitive' } } },
+        { agency: { name: has } },
+        { agency: { code: has } },
+        { employee: { name: has } },
+        // only the boxes the row shows, so a match can always be seen on it
+        { report: { is: { OR: [{ summary: has }, { conversation: has }, { problems: has }, { actionPlan: has }] } } },
+        { report: { is: null }, id: { in: found!.plans(w) } },
       ] });
     }
     const planWhere: Prisma.VisitPlanWhereInput = {
-      status: 'done',
       ...(keys ? { planDate: keys } : {}),
-      ...(planAnd.length ? { AND: planAnd } : {}),
+      AND: planAnd,
     };
     // A reader with no employee record has no visit plans; an empty `in` says so without a query.
     const plansVisible = scope.all || scope.employeeIds.length > 0;
@@ -264,19 +274,16 @@ export class MeetingLogService {
         { closerId: { in: scope.userIds } },
       ] });
     }
-    // office_visits and call_history have no agency relation, so the agency name is matched to ids first.
-    const searchAgencyIds = search
-      ? (await this.db.agency.findMany({
-          where: { name: { contains: search, mode: 'insensitive' } },
-          select: { id: true },
-          take: 1000,
-        })).map((a) => a.id)
-      : [];
-    if (search) {
+    for (const w of words) {
+      const has = { contains: w, mode: 'insensitive' as const };
+      const agencyIds = found!.agencies(w);
+      const userIds = found!.users(w);
       officeAnd.push({ OR: [
-        { customerName: { contains: search, mode: 'insensitive' } },
-        { newAgencyName: { contains: search, mode: 'insensitive' } },
-        ...(searchAgencyIds.length ? [{ agencyId: { in: searchAgencyIds } }] : []),
+        { customerName: has },
+        { newAgencyName: has },
+        ...officeVisitWrittenContains(w),
+        ...(agencyIds.length ? [{ agencyId: { in: agencyIds } }] : []),
+        ...(userIds.length ? [{ saleId: { in: userIds } }, { saleIds: { hasSome: userIds } }] : []),
       ] });
     }
     const officeWhere: Prisma.OfficeVisitWhereInput = {
@@ -294,10 +301,16 @@ export class MeetingLogService {
         { createdById: { in: scope.userIds } },
       ] });
     }
-    if (search) {
+    for (const w of words) {
+      const has = { contains: w, mode: 'insensitive' as const };
+      const agencyIds = found!.agencies(w);
+      const employeeIds = found!.employees(w);
       callAnd.push({ OR: [
-        { contactName: { contains: search, mode: 'insensitive' } },
-        ...(searchAgencyIds.length ? [{ agencyId: { in: searchAgencyIds } }] : []),
+        { contactName: has },
+        { summary: has },
+        { followUp: has },
+        ...(agencyIds.length ? [{ agencyId: { in: agencyIds } }] : []),
+        ...(employeeIds.length ? [{ employeeId: { in: employeeIds } }] : []),
       ] });
     }
     const callWhere: Prisma.CallHistoryWhereInput = {
@@ -342,7 +355,7 @@ export class MeetingLogService {
               attendees: { select: { employee: { select: { name: true } } } },
               report: {
                 select: {
-                  purposes: true, summary: true, conversation: true, actionPlan: true, recipientName: true,
+                  purposes: true, summary: true, conversation: true, problems: true, actionPlan: true, recipientName: true,
                   interestLevel: true, nextVisitDate: true,
                 },
               },
@@ -432,6 +445,43 @@ export class MeetingLogService {
     };
   }
 
+  /**
+   * The search runs in the database, every word in a name or in what was written about the meeting
+   * (2026-12-08). `office_visits` and `call_history` have no agency or staff relation and a
+   * conversation log no plan relation, so those names and words are matched to ids first.
+   */
+  private async searchIds(words: string[]) {
+    const pick = {
+      where: { OR: words.map((w) => ({ name: { contains: w, mode: 'insensitive' as const } })) },
+      select: { id: true, name: true },
+      take: 2000,
+    };
+    const [agencies, users, employees, logs] = await Promise.all([
+      this.db.agency.findMany(pick),
+      this.db.user.findMany(pick),
+      this.db.employee.findMany(pick),
+      this.db.conversationLog.findMany({
+        where: {
+          visitPlanId: { not: null },
+          OR: words.flatMap((w) => ['topic', 'details', 'result', 'nextAction'].map((f) => ({ [f]: { contains: w, mode: 'insensitive' as const } }))),
+        },
+        select: { visitPlanId: true, topic: true, details: true, result: true, nextAction: true },
+        orderBy: { createdAt: 'desc' },
+        take: 2000,
+      }),
+    ]);
+    const ids = (rows: Array<{ id: string; name: string | null }>) => (w: string) =>
+      rows.filter((r) => (r.name ?? '').toLowerCase().includes(w)).map((r) => r.id);
+    return {
+      agencies: ids(agencies),
+      users: ids(users),
+      employees: ids(employees),
+      plans: (w: string) => logs
+        .filter((l) => [l.topic, l.details, l.result, l.nextAction].some((t) => (t ?? '').toLowerCase().includes(w)))
+        .map((l) => l.visitPlanId as string),
+    };
+  }
+
   private fromAppointment(a: any): MeetingLogRow {
     const r = a.report ?? {};
     const showroom = a.apptType === 'showroom' || a.apptType === 'marina_office';
@@ -485,7 +535,9 @@ export class MeetingLogService {
       sale: { name: p.employee?.name ?? null, userId: null, employeeId: p.employee?.id ?? null },
       attendees: list([contact, r?.recipientName, ...(p.attendees ?? []).map((x: any) => x.employee?.name)]),
       purpose: list(purposes.map(humanize)) ?? humanize(p.actionType) ?? (r ? null : blank(log?.topic)),
-      discussion: r ? blank(r.summary) : blank(log?.details),
+      discussion: r
+        ? (blank(r.problems) ? list([r.summary, `Problems: ${r.problems}`], '\n') : blank(r.summary))
+        : blank(log?.details),
       // The report form labels `conversation` "Result / Next Action"; `summary` is the discussion.
       result: (r ? blank(r.conversation) : blank(log?.result)) ?? humanize(p.outcome),
       nextAction: humanize(p.nextActionType) ?? (r ? blank(r.actionPlan) : blank(log?.nextAction)),

@@ -57,7 +57,7 @@ function matches(row: Row, where?: Row): boolean {
       if ('not' in v) return row[k] !== v.not;
       return true;
     }
-    return row[k] === v;
+    return (row[k] ?? null) === (v ?? null); // a column never set is null, as in the database
   });
 }
 

@@ -395,7 +395,7 @@ export default function SalesAgencyListPage() {
                   <TableSortLabel active={sortKey === 'closedValue'} direction={sortKey === 'closedValue' ? sortDir : 'desc'}
                     onClick={() => toggleSort('closedValue')}>Sold</TableSortLabel>
                 </TableCell>
-                <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }} />
+                <TableCell align="right" sx={{ width: '1px', whiteSpace: 'nowrap' }} />
               </TableRow>
             </TableHead>
             <TableBody>

@@ -20,7 +20,7 @@ export const VISIT_TYPE_LABEL: Record<VisitType, string> = {
   old_customer: 'Old Customer',
   orientation: 'Orientation',
   new_agency: 'New Agency',
-  agency_visit: 'Agency Visit',
+  agency_visit: 'Agency Visits Us',
   site_visit: 'Site Visit',
   customer_visit: 'Customer Visit',
   other: 'Other',
@@ -104,6 +104,8 @@ export interface VisitRecord {
   photos: VisitPhoto[];
   photoCount: number;
   bookingId?: string | null;
+  /** What was written about it, in one text (api/src/common/written-report.ts). */
+  written?: string | null;
 }
 
 export interface LastVisit {

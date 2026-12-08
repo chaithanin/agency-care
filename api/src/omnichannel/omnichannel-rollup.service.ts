@@ -20,6 +20,9 @@ export const bkkDate = (col: string) => `date((${col} AT TIME ZONE 'UTC') AT TIM
 /** Written on every stored row, so rows from before the change are found and rebuilt. */
 export const DAY_BASIS = BUSINESS_TIME_ZONE;
 
+/** Rows per INSERT, 15 parameters each. */
+const INSERT_ROWS = 1000;
+
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00.000Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 /**
@@ -76,6 +79,8 @@ export class OmnichannelRollupService implements OnApplicationBootstrap {
 
   /**
    * 30 days, unless a stored row was bucketed on another day basis — then the whole history, once.
+   * Also the whole history when messages older than that have come in since the last rollup
+   * (2026-12-08: the sync now reads every contact's history, not only the newest 50 messages).
    *
    * Checked here, inside the leased hourly job, and not at boot: a canary boots against the
    * production database and must not rewrite it. After the cutover the first tick heals the table;
@@ -85,7 +90,12 @@ export class OmnichannelRollupService implements OnApplicationBootstrap {
     const stale = await this.prisma.$queryRawUnsafe<{ n: number }[]>(
       `SELECT count(*)::int n FROM "omnichannel_daily_stats" WHERE "day_basis" IS DISTINCT FROM $1`, DAY_BASIS,
     ).catch(() => [{ n: 0 }]);
-    return (stale[0]?.n ?? 0) > 0 ? RETENTION_MONTHS * 31 : 30;
+    if ((stale[0]?.n ?? 0) > 0) return RETENTION_MONTHS * 31;
+    const older = await this.prisma.$queryRawUnsafe<{ found: boolean }[]>(
+      `SELECT EXISTS (SELECT 1 FROM "respondio_messages" m WHERE m."sent_at" < now() - interval '29 days'
+          AND m."synced_at" > (SELECT max("computed_at") FROM "omnichannel_daily_stats") - interval '10 minutes') AS found`,
+    ).catch(() => [{ found: false }]);
+    return older[0]?.found ? RETENTION_MONTHS * 31 : 30;
   }
 
   /**
@@ -144,9 +154,10 @@ paired AS (
   SELECT i.contact_id,
          i.channel,
          i.sent_at AS in_at,
-         (SELECT min(o.sent_at) FROM base o
+         -- the table itself, by its index: the list above would be read whole once per message
+         (SELECT min(o.sent_at) FROM "respondio_messages" o
            WHERE o.contact_id = i.contact_id AND o.traffic = 'outgoing' AND o.sent_at > i.sent_at) AS out_at,
-         (SELECT max(o2.sent_at) FROM base o2
+         (SELECT max(o2.sent_at) FROM "respondio_messages" o2
            WHERE o2.contact_id = i.contact_id AND o2.traffic = 'outgoing' AND o2.sent_at < i.sent_at) AS prev_out
     FROM base i
    WHERE i.traffic = 'incoming'
@@ -266,9 +277,12 @@ SELECT k.d AS stat_date, k.channel,
       totals.set(key, t);
     }
 
-    const values: string[] = [];
-    const params: unknown[] = [];
+    // Several statements of at most INSERT_ROWS: one for 13 months of every channel would carry more
+    // parameters than the database accepts.
+    const parts: { values: string[]; params: unknown[] }[] = [];
     const push = (r: Row, channel: string | null) => {
+      if (!parts.length || parts[parts.length - 1].values.length >= INSERT_ROWS) parts.push({ values: [], params: [] });
+      const { values, params } = parts[parts.length - 1];
       const i = params.length;
       values.push(`($${i + 1}::date,$${i + 2},NULL,$${i + 3}::int,$${i + 4}::int,0,` +
         `$${i + 5}::int,$${i + 6}::int,$${i + 7}::int,$${i + 8}::int,0,0,` +
@@ -299,11 +313,11 @@ SELECT k.d AS stat_date, k.channel,
         : `DELETE FROM "omnichannel_daily_stats" WHERE "contact_type" IS NULL AND "stat_date" BETWEEN $2::date AND $1::date`,
       ...(full ? [toDay] : [toDay, fromDay]),
     );
-    if (!values.length) {
+    if (!parts.length) {
       await clear;
       return 0;
     }
-    const insert = this.prisma.$executeRawUnsafe(`
+    const inserts = parts.map(({ values, params }) => this.prisma.$executeRawUnsafe(`
       INSERT INTO "omnichannel_daily_stats"
         ("stat_date","channel","contact_type","new_contacts","conversations_opened","conversations_resolved",
          "first_response_sum_sec","first_response_count","response_sum_sec","response_count",
@@ -326,10 +340,10 @@ SELECT k.d AS stat_date, k.channel,
         "messages_in" = EXCLUDED."messages_in",
         "messages_out" = EXCLUDED."messages_out",
         "computed_at" = NOW(),
-        "day_basis" = EXCLUDED."day_basis"`, ...params);
-    await this.prisma.$transaction([clear, insert]);
+        "day_basis" = EXCLUDED."day_basis"`, ...params));
+    await this.prisma.$transaction([clear, ...inserts]);
 
-    return values.length;
+    return parts.reduce((n, p) => n + p.values.length, 0);
   }
 
   /** ตัดข้อมูลเก่าเกิน RETENTION_MONTHS ทิ้ง — ตารางจะได้ไม่โตไม่มีที่สิ้นสุด */

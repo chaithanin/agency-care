@@ -5090,20 +5090,29 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       // (อีเมล 1,670 แถวเก็บตัวจดหมายไว้ที่ payload->>'message') หน้าเว็บจึงขึ้น "[message]" เปล่า ๆ
       // payload ที่ซิงก์มาก่อนหน้านี้ = ก้อน m.message ชั้นใน ส่วนที่ซิงก์หลังแก้ = envelope เต็ม
       // จึงอ่านเผื่อทั้งสองรูปแบบ แล้วเติมเฉพาะแถวที่ยังว่าง — รันซ้ำได้ ไม่ทับของที่ถูกอยู่แล้ว
+      // Only rows that get a value (2026-12-08): a picture has no text, and with the whole history here
+      // every start would write every such row again.
       `ALTER TABLE "respondio_messages" ADD COLUMN IF NOT EXISTS "subject" TEXT`,
       `UPDATE "respondio_messages"
           SET "type" = coalesce("payload"::jsonb->'message'->>'type', "payload"::jsonb->>'type')
-        WHERE "type" IS NULL AND "payload" IS NOT NULL`,
+        WHERE "type" IS NULL AND "payload" IS NOT NULL
+          AND coalesce("payload"::jsonb->'message'->>'type', "payload"::jsonb->>'type') IS NOT NULL`,
       `UPDATE "respondio_messages"
           SET "subject" = coalesce("payload"::jsonb->'message'->>'subject', "payload"::jsonb->>'subject')
-        WHERE "subject" IS NULL AND "payload" IS NOT NULL`,
+        WHERE "subject" IS NULL AND "payload" IS NOT NULL
+          AND coalesce("payload"::jsonb->'message'->>'subject', "payload"::jsonb->>'subject') IS NOT NULL`,
       `UPDATE "respondio_messages"
           SET "text" = coalesce(
                 "payload"::jsonb->'message'->>'text',
                 "payload"::jsonb->'message'->>'message',
                 "payload"::jsonb->>'text',
                 "payload"::jsonb->>'message')
-        WHERE "text" IS NULL AND "payload" IS NOT NULL`,
+        WHERE "text" IS NULL AND "payload" IS NOT NULL
+          AND coalesce(
+                "payload"::jsonb->'message'->>'text',
+                "payload"::jsonb->'message'->>'message',
+                "payload"::jsonb->>'text',
+                "payload"::jsonb->>'message') IS NOT NULL`,
       // status เคยถูก String() ทับจาก array → เก็บคำว่า "[object Object]" ไว้ ล้างทิ้ง
       `UPDATE "respondio_messages" SET "status" = NULL WHERE "status" LIKE '%[object Object]%'`,
       `CREATE INDEX IF NOT EXISTS "respondio_messages_sent_at_idx" ON "respondio_messages"("sent_at")`,
@@ -5292,6 +5301,13 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         "finished_at" TIMESTAMP(3), "ok" BOOLEAN NOT NULL DEFAULT false, "fetched" INTEGER NOT NULL DEFAULT 0, "error" TEXT
       )`,
       `CREATE INDEX IF NOT EXISTS "respondio_sync_runs_resource_started_at_idx" ON "respondio_sync_runs"("resource","started_at")`,
+      // The scheduled sync (2026-12-08): how far each contact's messages were read, and what a run did.
+      `ALTER TABLE "respondio_contacts" ADD COLUMN IF NOT EXISTS "blocked" BOOLEAN NOT NULL DEFAULT false`,
+      `ALTER TABLE "respondio_contacts" ADD COLUMN IF NOT EXISTS "messages_through" BIGINT`,
+      `ALTER TABLE "respondio_contacts" ADD COLUMN IF NOT EXISTS "messages_cursor" TEXT`,
+      `ALTER TABLE "respondio_contacts" ADD COLUMN IF NOT EXISTS "messages_newest" BIGINT`,
+      `ALTER TABLE "respondio_contacts" ADD COLUMN IF NOT EXISTS "messages_checked_at" TIMESTAMP(3)`,
+      `ALTER TABLE "respondio_sync_runs" ADD COLUMN IF NOT EXISTS "detail" JSONB`,
     ];
     for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
     this.logger.log('respond.io tables ready');
@@ -6072,5 +6088,90 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "campaign_call_status" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_history_campaign_target_id_idx" ON "call_history"("campaign_target_id")`).catch(() => {});
     this.logger.log('Call campaign tables ready');
+
+    /**
+     * Who may see a task (owner, 2026-12-08: "visible to all manager or only to you and the manager
+     * above you"). One nullable column: every existing task stays visible to every manager. A failure
+     * is logged, because without the column no task can be read at all.
+     * To undo: ALTER TABLE "tasks" DROP COLUMN "private_owner_id" (every task is then seen by managers).
+     */
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "private_owner_id" TEXT`)
+      .then(() => this.logger.log('Task visibility column ready'))
+      .catch((e) => this.logger.error(`Task visibility column: ${(e as Error).message}`));
+
+    /**
+     * Monthly targets of a whole team (2026-12-08: "set up team target or individual target"). A new
+     * table, nothing existing touched; with no row a team's target is the sum of its sellers'.
+     * To undo: DROP TABLE "team_targets".
+     */
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "team_targets" (
+        "id"            TEXT PRIMARY KEY,
+        "team_key"      TEXT NOT NULL,
+        "period"        TEXT NOT NULL,
+        "sales_target"  DOUBLE PRECISION,
+        "visit_target"  INTEGER,
+        "call_target"   INTEGER,
+        "updated_by_id" TEXT,
+        "created_at"    TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+        "updated_at"    TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `).then(() => this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "team_targets_team_key_period_key" ON "team_targets"("team_key", "period")`))
+      .then(() => this.logger.log('Team target table ready'))
+      .catch((e) => this.logger.error(`Team target table: ${(e as Error).message}`));
+
+    /**
+     * A chat on every activity (owner, 2026-12-08: "a communication channel chat on the activities, and it
+     * will show to the staff on his task also"). The task conversation table also takes comments written
+     * on an activity or an office visit: those have no task id and name the record instead. No row changes.
+     * To undo: DELETE FROM "task_comments" WHERE "task_id" IS NULL; then DROP COLUMN "record_type", "record_id".
+     */
+    await this.$executeRawUnsafe(`ALTER TABLE "task_comments" ALTER COLUMN "task_id" DROP NOT NULL`)
+      .then(() => this.$executeRawUnsafe(`ALTER TABLE "task_comments" ADD COLUMN IF NOT EXISTS "record_type" TEXT`))
+      .then(() => this.$executeRawUnsafe(`ALTER TABLE "task_comments" ADD COLUMN IF NOT EXISTS "record_id" TEXT`))
+      .then(() => this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "task_comments_record_type_record_id_created_at_idx" ON "task_comments"("record_type", "record_id", "created_at")`))
+      .then(() => this.logger.log('Record chat columns ready'))
+      .catch((e) => this.logger.error(`Record chat columns: ${(e as Error).message}`));
+
+    /**
+     * The follow-up a seller must set to finish a report, and its ring (owner, 2026-12-08). A new table and
+     * one nullable column: no follow-up from before this has a row, so nothing old can ring.
+     * To undo: DROP TABLE "seller_follow_ups"; ALTER TABLE "office_visits" DROP COLUMN "next_visit_time".
+     */
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "seller_follow_ups" (
+        "id"                TEXT PRIMARY KEY,
+        "origin_type"       TEXT NOT NULL,
+        "origin_id"         TEXT NOT NULL,
+        "root_type"         TEXT NOT NULL,
+        "root_id"           TEXT NOT NULL,
+        "plan_id"           TEXT,
+        "task_id"           TEXT,
+        "follow_up_task_id" TEXT,
+        "employee_id"       TEXT,
+        "user_id"           TEXT,
+        "action"            TEXT,
+        "due_at"            TIMESTAMP(3) NOT NULL,
+        "next_ring_at"      TIMESTAMP(3),
+        "ring_count"        INTEGER NOT NULL DEFAULT 0,
+        "last_rung_at"      TIMESTAMP(3),
+        "answered_at"       TIMESTAMP(3),
+        "closed_at"         TIMESTAMP(3),
+        "created_by_id"     TEXT,
+        "created_at"        TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+        "updated_at"        TIMESTAMP(3) NOT NULL DEFAULT NOW()
+      )
+    `)
+      .then(() => this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "seller_follow_ups_origin_type_origin_id_key" ON "seller_follow_ups"("origin_type", "origin_id")`))
+      .then(() => this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "seller_follow_ups_next_ring_at_idx" ON "seller_follow_ups"("next_ring_at")`))
+      .then(() => this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "seller_follow_ups_user_id_closed_at_idx" ON "seller_follow_ups"("user_id", "closed_at")`))
+      .then(() => this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "seller_follow_ups_plan_id_idx" ON "seller_follow_ups"("plan_id")`))
+      .then(() => this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "seller_follow_ups_task_id_idx" ON "seller_follow_ups"("task_id")`))
+      .then(() => this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "seller_follow_ups_root_type_root_id_idx" ON "seller_follow_ups"("root_type", "root_id")`))
+      .then(() => this.logger.log('Seller follow-up table ready'))
+      .catch((e) => this.logger.error(`Seller follow-up table: ${(e as Error).message}`));
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "next_visit_time" TEXT`)
+      .then(() => this.logger.log('Office visit follow-up time column ready'))
+      .catch((e) => this.logger.error(`Office visit follow-up time column: ${(e as Error).message}`));
   }
 }

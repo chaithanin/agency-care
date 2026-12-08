@@ -43,6 +43,7 @@ const ALLOWED: Record<string, { why: string; mustCheck: string[] }> = {
   'deposits/deposits.service.ts': { why: 'scheduled + the manual follow-up button', mustCheck: ['deposit_followup'] },
   'payments/payments.scheduler.ts': { why: 'scheduled', mustCheck: ['payment_reminder'] },
   'notification/plan-escalation.service.ts': { why: 'scheduled', mustCheck: ['plan_reminder', 'plan_escalation'] },
+  'seller-follow-up/seller-follow-up.service.ts': { why: 'scheduled, gated at the start; a repeated ring goes to the phone without a second bell entry', mustCheck: ["isOn('follow_up_ring')", "createInAppFor('follow_up_ring'", "channelOn('in_app')"] },
   'visit/compliance-reminder.service.ts': { why: 'scheduled', mustCheck: ['visit_no_plan', 'visit_escalate', 'visit_sla'] },
   'visit/visit-workflow.service.ts': { why: 'scheduled', mustCheck: ['visit_overdue_nudge'] },
   'promotion/promotion.service.ts': { why: 'publish = a person; countdown reminders = scheduled', mustCheck: ['promotion_reminders'] },

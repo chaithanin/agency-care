@@ -26,6 +26,9 @@ export const isClosing = (status: string | null | undefined): boolean => CLOSING
 export const CHAT_MESSAGE_SOURCE = 'chat_message';
 export const WA_MESSAGE_SOURCE = 'wa_message';
 
+/** A task made from a message in the chat of an activity, an office visit or a task (record-chat/). */
+export const RECORD_MESSAGE_SOURCE = 'record_message';
+
 /**
  * Tasks made in the Unified Inbox (2026-12-08): from one Facebook, Instagram or LINE message, from a
  * whole chat or several of its messages, and "Remind me". One WhatsApp message keeps WA_MESSAGE_SOURCE,
@@ -52,6 +55,9 @@ export const AGENCY_TEAM_REQUEST_SOURCE = 'agency_team_request';
 export const PLAIN_SOURCES: readonly string[] = [
   CHAT_MESSAGE_SOURCE, WA_MESSAGE_SOURCE, 'meeting_agenda', 'meeting_attend', 'week_plan', AGENCY_TEAM_REQUEST_SOURCE,
   INBOX_MESSAGE_SOURCE, INBOX_CHAT_SOURCE, INBOX_REMINDER_SOURCE,
+  RECORD_MESSAGE_SOURCE,
+  // the task of a follow-up (seller-follow-up/): its activity's report closes it, and so may the seller
+  'seller_follow_up',
 ];
 
 /** A chat task names its conversation as well, so the way back needs no lookup of the message. */

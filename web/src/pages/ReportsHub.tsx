@@ -4,6 +4,7 @@ import KpiPage from './KpiPage';
 import Crm360FlowPage from './Crm360FlowPage';
 import OmnichannelOverviewPage from './OmnichannelOverviewPage';
 import SaleStatusPage from './SaleStatusPage';
+import SellerReportPage from './SellerReportPage';
 import MarketingReportPage from './MarketingReportPage';
 import IncompleteDealsPage from './IncompleteDealsPage';
 import ManagerReportPage from './ManagerReportPage';
@@ -16,6 +17,9 @@ export default function ReportsHub() {
     { key: 'crm360', label: 'CRM 360°', render: () => <Crm360FlowPage /> },
     { key: 'reports', label: 'Reports', render: () => <ReportsPage /> },
     { key: 'kpi', label: 'KPI', render: () => <KpiPage /> },
+    // Seller Report Performance (2026-12-08): what each seller did, kind by kind, from the same records
+    // as KPI. Everyone may open it; a seller sees their own work and a closer their team's.
+    { key: 'seller-report', label: 'Seller Report', render: () => <SellerReportPage /> },
     // Sale Status (owner, 2026-10-26): agencies per salesperson, and what each has booked —
     // CTN, Deal and Mango side by side, with the disagreements flagged.
     { key: 'sale-status', label: 'Sale Status', render: () => <SaleStatusPage /> },

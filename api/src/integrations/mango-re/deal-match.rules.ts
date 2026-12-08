@@ -216,6 +216,17 @@ interface Index {
   /** Bare room number → rows, for the last-resort match inside one project. */
   byRoom: Map<string, MangoRowToMatch[]>;
   rows: MangoRowToMatch[];
+  /** The buildings of each project, found once: a year of sales is matched against every deal near them. */
+  buildings: Map<string, Set<string>>;
+}
+
+function buildingsOf(index: Index, project: unknown): Set<string> {
+  const key = normaliseKey(project);
+  const had = index.buildings.get(key);
+  if (had) return had;
+  const found = new Set(index.rows.filter((r) => projectsAgree(project, r.projectName)).map((r) => buildingKey(r.building)));
+  index.buildings.set(key, found);
+  return found;
 }
 
 function unitKeysOf(r: MangoRowToMatch): string[] {
@@ -253,7 +264,7 @@ export function indexMango(rows: MangoRowToMatch[]): Index {
     }
     for (const room of expandRooms(r.room)) push(byRoom, normaliseKey(room), r);
   }
-  return { byContract, byProjectUnit, byUnit, byRoom, rows };
+  return { byContract, byProjectUnit, byUnit, byRoom, rows, buildings: new Map() };
 }
 
 const NO_MATCH: DealMatch = {
@@ -293,9 +304,7 @@ export function matchDeal(deal: DealToMatch, index: Index, health: MangoHealth):
     // Last resort, and only inside a project Mango knows as ONE building: the bare room number, when
     // that project has exactly one room with it — a single-building project whose building we spell differently ("VTR909"
     // against Mango's "อาคาร A" + "909").
-    const buildings = hasProject
-      ? new Set(index.rows.filter((r) => projectsAgree(deal.projectName, r.projectName)).map((r) => buildingKey(r.building)))
-      : new Set<string>();
+    const buildings = !row && hasProject ? buildingsOf(index, deal.projectName) : new Set<string>();
     // never across buildings: B320 must not take A320's sale because B320 is not in Mango yet
     if (!row && hasProject && buildings.size <= 1) {
       // A single letter in front of the number IS a building ("B320"); one that differs from the

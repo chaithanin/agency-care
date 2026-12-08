@@ -1,6 +1,7 @@
 // Venio-style report — "Sale Activity Report Of [date]" (detailed activity log)
 // Data from /reports/activity-detail
 
+import { KPI_FIGURES } from './kpiFigures';
 import { planTypeLabel } from './reportTypes';
 
 export interface ActivityDetailRow {
@@ -391,30 +392,6 @@ export function openMonthlyLogReport(data: { rows: any[]; subtitle?: string }): 
   });
 }
 
-export function openAgencyPerformanceReport(data: { rows: any[]; from?: string; to?: string }): boolean {
-  const rows = data.rows ?? [];
-  return openStyledReport({
-    title: 'Agency Performance Report',
-    subtitle: data.from && data.to ? `${fmtDate(data.from)} — ${fmtDate(data.to)}` : '',
-    note: `Total ${rows.length} agencies`,
-    columns: [
-      { label: '#', align: 'center', get: (_r, i) => i + 1 },
-      { label: 'Agency', get: (r) => `${r.code} — ${r.name}` },
-      { label: 'Zone', get: (r) => dash(r.zone) },
-      { label: 'Tier', align: 'center', get: (r) => dash(r.tier) },
-      { label: 'Visits', align: 'center', get: (r) => dash(r.visits) },
-      { label: 'Done', align: 'center', get: (r) => dash(r.completed) },
-      { label: '% Done', align: 'center', get: (r) => pctStr(r.completed, r.visits) },
-      { label: 'Reports', align: 'center', get: (r) => dash(r.withReport) },
-      { label: 'Leads', align: 'center', get: (r) => dash(r.leads) },
-      { label: 'Interest', align: 'center', get: (r) => dash(r.avgInterest) },
-      { label: 'Last Visit', align: 'center', get: (r) => (r.lastVisit ? fmtDate(r.lastVisit) : '-') },
-      { label: 'Score', align: 'center', get: (r) => dash(r.score) },
-    ],
-    rows,
-  });
-}
-
 export function openKpiReport(data: { rows: any[]; subtitle?: string }): boolean {
   const rows = data.rows ?? [];
   const salesN = (v: unknown) => { const n = Number(v); return isNaN(n) ? '0' : n.toLocaleString(); };
@@ -424,11 +401,8 @@ export function openKpiReport(data: { rows: any[]; subtitle?: string }): boolean
       { label: 'Seller', get: (r) => `${r.employee?.name ?? '-'}${r.employee?.code ? ` (${r.employee.code})` : ''}` },
       { label: 'Visited (Target)', align: 'center', get: (r) => `${r.visitActual ?? 0}/${r.visitTarget ?? 0} (${r.visitRate ?? 0}%)` },
       { label: 'New Agency (Target)', align: 'center', get: (r) => `${r.newAgencyActual ?? 0}/${r.newAgencyTarget ?? 0} (${r.newAgencyRate ?? 0}%)` },
-      { label: 'Call', align: 'center', get: (r) => dash(r.callCount) },
-      { label: 'Orientation', align: 'center', get: (r) => dash(r.orientationCount) },
-      { label: 'Customer', align: 'center', get: (r) => dash(r.customerCount) },
-      { label: 'Holding', align: 'center', get: (r) => dash(r.holdingCount) },
-      { label: 'Follow-up', align: 'center', get: (r) => dash(r.followupActual ?? r.followupCustomerCount) },
+      ...KPI_FIGURES.map((f) => ({ label: f.label, align: 'center' as const, get: (r: any) => dash(r[f.key]) })),
+      { label: 'Rooms sold', align: 'center', get: (r) => dash(r.soldCount) },
       { label: 'Sales', align: 'right', get: (r) => salesN(r.salesActual) },
       { label: 'Overall', align: 'center', get: (r) => `${r.overallRate ?? 0}%` },
     ],

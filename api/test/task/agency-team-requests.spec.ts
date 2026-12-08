@@ -1,3 +1,4 @@
+import { seenTaskWhere } from '../../src/task/task-private.rules';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
@@ -175,7 +176,10 @@ describe('in Tasks', () => {
     const [t] = await w.svc.list(LEE, {});
     expect(t.teamRequest).toBe(true);
     const { where } = (w.prisma.task.findMany.mock.calls as any[])[0][0];
-    expect(where.AND).toEqual([{ OR: [{ assignedTo: { teamId: 'team-a' } }, { createdById: 'e-lee', AND: [TEAM_REQUEST_WHERE] }] }]);
+    expect(where.AND).toEqual([
+      seenTaskWhere({ userId: 'u-lee', employeeId: 'e-lee', reportIds: [] }), // not a task kept private from them
+      { OR: [{ assignedTo: { teamId: 'team-a' } }, { createdById: 'e-lee', AND: [TEAM_REQUEST_WHERE] }] },
+    ]);
   });
 
   it('on the Management board, with a filter of their own (newest first) and the name of who asked', async () => {
@@ -187,7 +191,7 @@ describe('in Tasks', () => {
       employee: { findMany: async () => [{ ...emp('e-mia'), position: 'sales_manager', jobPosition: null }] },
     };
     const [row] = await new ManagementService(prisma, {} as any, {} as any).list(MIA, 'requests');
-    expect(queries[0].where.AND).toEqual([MGMT_TASKS, TEAM_REQUEST_WHERE]);
+    expect(queries[0].where.AND).toEqual([MGMT_TASKS, seenTaskWhere({ userId: 'u-mia', employeeId: null, reportIds: [] }), TEAM_REQUEST_WHERE]);
     expect(queries[0].orderBy).toEqual([{ createdAt: 'desc' }]);
     expect(row).toMatchObject({ assignedBy: 'Mia', agencyName: 'Siam Agency', teamRequest: true });
   });

@@ -7,6 +7,10 @@ import { planTypeLabel, planTypeWhere } from '../common/report-types';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertInternal, seesEveryDeal } from '../common/deal-visibility';
 import { businessInstants, dayRangeFilter } from '../common/day-range';
+import {
+  PLAN_WRITTEN_SELECT, officeVisitWritten, officeVisitWrittenContains, planWritten, planWrittenContains,
+  readPlanConversations, searchWords,
+} from '../common/written-report';
 
 /**
  * Phase 4 · Visit — one record set for the whole system, READ ONLY.
@@ -52,6 +56,9 @@ export class VisitRecordsService {
 
     assertInternal(user, 'Visits');
     const where: Record<string, unknown> = { deletedAt: null };
+    const words = searchWords(q.search);
+    const found = words.length ? await this.searchWhere(words) : null;
+    const and: object[] = found ? [...found.visits] : [];
     // A salesperson sees the visits they made or were assigned to; managers see everything. The
     // same shape the Office Visits list already uses, so the two never disagree.
     const mine = !seesEveryDeal(user);
@@ -65,7 +72,7 @@ export class VisitRecordsService {
     if (q.visitType) {
       const byType = visitTypeWhere(q.visitType);
       // beside the reader's own `OR`, never in place of it
-      if ('OR' in byType) where.AND = [byType];
+      if ('OR' in byType) and.push(byType);
       else Object.assign(where, byType);
     }
     if (q.agencyId) where.agencyId = q.agencyId;
@@ -73,6 +80,8 @@ export class VisitRecordsService {
     // the Sales filter narrows within what the reader may already see; it never widens it
     if (q.saleId && !mine) where.OR = [{ saleId: q.saleId }, { saleIds: { has: q.saleId } }];
     if (visitRange) where.visitAt = businessInstants(visitRange); // visitAt is a timestamp; planDate below keeps the keys
+
+    if (and.length) where.AND = and;
 
     const visits = officeType ? await this.db.officeVisit.findMany({ where, orderBy: { visitAt: 'desc' }, take }) : [];
 
@@ -92,12 +101,14 @@ export class VisitRecordsService {
             ...(mine && !user.employeeId ? { id: '__none__' } : {}),
             ...(saleEmployees ? { employeeId: { in: saleEmployees } } : {}),
             ...(visitRange ? { planDate: visitRange } : {}),
-            ...(planType ?? {}),
+            AND: [...(planType ? [planType] : []), ...(found?.plans ?? [])],
           },
+          include: { report: PLAN_WRITTEN_SELECT.report },
           orderBy: { planDate: 'desc' },
           take,
-        }).catch(() => [])
+        }).catch((e: Error) => { this.logger.warn(`Plans left out of Visits: ${e.message}`); return []; })
       : [];
+    const talks = await readPlanConversations(this.db, plans.map((p) => p.id), (why) => this.logger.warn(`Conversation logs not read: ${why}`));
 
     const agencyIds = [...new Set([...visits.map((v) => v.agencyId), ...plans.map((p) => p.agencyId)].filter(Boolean))] as string[];
     const userIds = [...new Set(visits.flatMap((v) => [v.saleId, ...(v.saleIds ?? []), v.createdById]).filter(Boolean))] as string[];
@@ -144,6 +155,7 @@ export class VisitRecordsService {
         photos: Array.isArray(v.photos) ? v.photos : [],
         photoCount: Array.isArray(v.photos) ? v.photos.length : 0,
         bookingId: v.bookingId,
+        written: officeVisitWritten(v),
       })),
       ...plans.map((p) => ({
         id: p.id,
@@ -170,15 +182,16 @@ export class VisitRecordsService {
         photos: [] as unknown[],
         photoCount: 0,
         bookingId: null,
+        written: planWritten(p, talks.get(p.id)),
       })),
     ].sort((a, b) => new Date(b.at as Date).getTime() - new Date(a.at as Date).getTime());
 
-    const search = String(q.search ?? '').trim().toLowerCase();
-    const filtered = search
-      ? rows.filter((r) =>
-          `${r.agencyName ?? ''} ${r.customerName ?? ''} ${r.projectName ?? ''} ${r.by ?? ''} ${r.visitNo ?? ''}`
-            .toLowerCase()
-            .includes(search))
+    // The database has narrowed the rows already; this is the exact rule, on the words the list shows.
+    const filtered = words.length
+      ? rows.filter((r) => {
+          const hay = [r.agencyName, r.agentName, r.customerName, r.projectName, r.by, r.visitNo, r.written].filter(Boolean).join(' ').toLowerCase();
+          return words.every((w) => hay.includes(w));
+        })
       : rows;
 
     return {
@@ -189,6 +202,48 @@ export class VisitRecordsService {
         planned: filtered.filter((r) => r.source === 'visit_plan').length,
         withPhotos: filtered.filter((r) => r.photoCount > 0).length,
       },
+    };
+  }
+
+  /**
+   * The search, as conditions on both tables: every word in a name or in what was written (2026-12-08,
+   * "make search box of the activities"). It runs in the database because the list reads only the
+   * newest rows: filtering those afterwards never found a visit further back.
+   * `office_visits` has no relations, so names are matched to ids first.
+   */
+  private async searchWhere(words: string[]) {
+    const any = { OR: words.map((w) => ({ name: { contains: w, mode: 'insensitive' as const } })) };
+    const pick = { where: any, select: { id: true, name: true }, take: 2000 };
+    const [agencies, projects, users, staff, logs] = await Promise.all([
+      this.db.agency.findMany(pick),
+      this.db.project.findMany(pick),
+      this.db.user.findMany(pick),
+      this.db.agencyStaff.findMany(pick),
+      this.db.conversationLog.findMany({
+        where: {
+          visitPlanId: { not: null },
+          OR: words.flatMap((w) => ['topic', 'details', 'customerNeeds', 'result', 'nextAction'].map((f) => ({ [f]: { contains: w, mode: 'insensitive' as const } }))),
+        },
+        select: { visitPlanId: true, topic: true, details: true, customerNeeds: true, result: true, nextAction: true },
+        orderBy: { createdAt: 'desc' },
+        take: 2000,
+      }),
+    ]);
+    const ids = (rows: Array<{ id: string; name: string | null }>, w: string) => rows.filter((r) => (r.name ?? '').toLowerCase().includes(w)).map((r) => r.id);
+    const has = (w: string) => ({ contains: w, mode: 'insensitive' as const });
+    return {
+      visits: words.map((w) => {
+        const people = ids(users, w);
+        return { OR: [
+          { customerName: has(w) }, { visitNo: has(w) }, ...officeVisitWrittenContains(w),
+          { agencyId: { in: ids(agencies, w) } }, { projectId: { in: ids(projects, w) } }, { agencyStaffId: { in: ids(staff, w) } },
+          { saleId: { in: people } }, { saleIds: { hasSome: people } }, { createdById: { in: people } },
+        ] };
+      }),
+      plans: words.map((w) => ({ OR: [
+        { agency: { is: { name: has(w) } } }, { employee: { is: { name: has(w) } } }, ...planWrittenContains(w),
+        { id: { in: logs.filter((l) => [l.topic, l.details, l.customerNeeds, l.result, l.nextAction].some((t) => (t ?? '').toLowerCase().includes(w))).map((l) => l.visitPlanId as string) } },
+      ] })),
     };
   }
 

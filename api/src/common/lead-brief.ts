@@ -1,0 +1,449 @@
+import type { Prisma, PrismaClient } from '@prisma/client';
+import { MEETING_MODE_LABELS, PURPOSE_LABELS } from '../appointment/gallery.rules';
+import { isClosedLeadStatus } from '../customer-lead/lead-status';
+import { noteText } from '../deals/seller-report';
+import { OWNER_MAP } from '../integrations/zoho/zoho-import.rules';
+import { nextPlanOnCalendar } from '../office-visit/next-plan.rules';
+import { RESPONDIO_SOURCE } from '../online-sale/online-queue.rules';
+import { CONTACT_LABEL, type ContactMethod } from '../online-sale/online-sale.rules';
+import { bangkokToday, BUSINESS_TIME_ZONE } from './day-range';
+import { respondIoHidden } from './feature-flags';
+import { isAssignerPosition } from './positions';
+import { MERGED_STAGE } from './report-status-stage';
+import { officeVisitWritten, OFFICE_VISIT_WRITTEN_SELECT, withoutSystemTags } from './written-report';
+import { COMPANY_WIDE_ROLES } from './work-visibility';
+
+/**
+ * What a manager asks about a new lead, in one answer per lead (2026-12-08: "show more information of
+ * each lead: nationality, if we contacted him, time, report of what was discussed, the plan with the
+ * date planned, the pipeline, if it is auto assigned or manual assigned, purpose of the customer").
+ *
+ * The answers are spread over ten tables. The rules that choose between them are the plain functions
+ * at the top; `readLeadBriefs` at the bottom reads a whole list of leads at once, never one by one.
+ *
+ * NOTHING IS GUESSED. What the records do not say is `null` (or `not_recorded`), and the page prints
+ * "Not recorded".
+ */
+
+type Text = string | null | undefined;
+const clean = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
+
+// ─── contacted or not, and when ───────────────────────────────────────────────────────────────
+
+export interface LeadContact { contacted: boolean; firstAt: string | null; lastAt: string | null }
+
+/**
+ * The first and the last time somebody reached the customer: the two stamps the customer page and
+ * Online Sale keep, and the records themselves - a lead whose call was matched later, or who came to
+ * the office, has a record and no first stamp.
+ */
+export function contactOf(times: Array<Date | null | undefined>): LeadContact {
+  const at = times.filter((d): d is Date => !!d && !Number.isNaN(d.getTime())).map((d) => d.getTime());
+  if (!at.length) return { contacted: false, firstAt: null, lastAt: null };
+  return { contacted: true, firstAt: new Date(Math.min(...at)).toISOString(), lastAt: new Date(Math.max(...at)).toISOString() };
+}
+
+/** A call that was answered. One that rang out, or failed, reached nobody. */
+export function callReached(c: { status?: Text; durationSec?: number | null; campaignCallStatus?: Text }): boolean {
+  if (c.status !== 'completed' || c.durationSec === 0) return false;
+  return !['no_answer', 'busy', 'invalid_number'].includes(String(c.campaignCallStatus ?? ''));
+}
+
+// ─── what was discussed ───────────────────────────────────────────────────────────────────────
+
+/** One thing written about the customer: "Phone call", by Osman, on the 7th, and the words. */
+export interface LeadTalk { at: string; how: string; by: string | null; text: string }
+
+/** Entries one lead carries; `discussedTotal` is how many there are. */
+export const LEAD_TALKS_MAX = 5;
+
+/** Newest first, empty ones dropped, and the same words saved in two places shown once. */
+export function talksOf(talks: LeadTalk[]): LeadTalk[] {
+  const seen = new Set<string>();
+  return talks
+    .filter((t) => t.text)
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .filter((t) => { const k = t.text.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+// ─── the next planned step ────────────────────────────────────────────────────────────────────
+
+export type NextStepKind = 'task' | 'appointment' | 'visit' | 'deal_follow_up' | 'follow_up';
+export interface LeadNextStep {
+  kind: NextStepKind;
+  /** The task, appointment, office visit or deal. Empty for a follow-up date kept on the customer. */
+  id: string | null;
+  /** yyyy-mm-dd, Bangkok. */
+  date: string;
+  /** HH:mm, when a time was set. */
+  time: string | null;
+  what: string;
+  who: string | null;
+  /** The day has passed and it is still open. */
+  overdue: boolean;
+  /** How many other open steps this lead has. */
+  others: number;
+}
+export type StepInput = Omit<LeadNextStep, 'overdue' | 'others'>;
+
+/** On the same day a task says more than the bare follow-up date it was made from. */
+const STEP_ORDER: NextStepKind[] = ['task', 'appointment', 'visit', 'deal_follow_up', 'follow_up'];
+
+/** The nearest step from today on; with nothing ahead, the latest one that was missed. */
+export function nextStepOf(steps: StepInput[], today: string): LeadNextStep | null {
+  if (!steps.length) return null;
+  const rank = (s: StepInput) => STEP_ORDER.indexOf(s.kind);
+  const ahead = steps.filter((s) => s.date >= today)
+    .sort((a, b) => a.date.localeCompare(b.date) || rank(a) - rank(b) || (a.time ?? '99').localeCompare(b.time ?? '99'));
+  const late = steps.filter((s) => s.date < today).sort((a, b) => b.date.localeCompare(a.date) || rank(a) - rank(b));
+  const best = ahead[0] ?? late[0];
+  return { ...best, overdue: best.date < today, others: steps.length - 1 };
+}
+
+const clock = new Intl.DateTimeFormat('en-GB', { timeZone: BUSINESS_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/** A follow-up saved as a bare date is midnight, in UTC or in Bangkok: nobody chose that hour. */
+export function stepClock(at: Date): string | null {
+  const t = clock.format(at);
+  return t === '00:00' || t === '07:00' ? null : t;
+}
+
+// ─── the pipeline ─────────────────────────────────────────────────────────────────────────────
+
+export interface LeadDeal { id: string; bookingNo: string; stage: string; others: number }
+export interface StageInfo { label: string; closed: boolean }
+export interface DealRow { id: string; bookingNo: string; status: string; subStatus: string | null; createdAt: Date }
+
+/** "Holding", not "Holding / Reservation", when the deal says which of the two it is. */
+export function stageText(d: Pick<DealRow, 'status' | 'subStatus'>, stages: Map<string, StageInfo>): string {
+  if (d.status === MERGED_STAGE && d.subStatus) return d.subStatus === 'holding' ? 'Holding' : 'Reservation';
+  return stages.get(d.status)?.label ?? d.status.replace(/_/g, ' ');
+}
+
+/** The deal still being worked, the newest of them; a customer whose deals are all closed has the newest. */
+export function dealOf(deals: DealRow[], stages: Map<string, StageInfo>): LeadDeal | null {
+  if (!deals.length) return null;
+  const closed = (d: DealRow) => (stages.get(d.status)?.closed ? 1 : 0);
+  const [best] = [...deals].sort((a, b) => closed(a) - closed(b) || b.createdAt.getTime() - a.createdAt.getTime());
+  return { id: best.id, bookingNo: best.bookingNo, stage: stageText(best, stages), others: deals.length - 1 };
+}
+
+// ─── automatic or by hand ─────────────────────────────────────────────────────────────────────
+
+/**
+ *   nobody        no seller yet
+ *   automatic     the seller came with the lead from Zoho, and no person has changed it since
+ *   by_person     somebody gave it to the seller (the customer page, or Assign in Online Sale)
+ *   registration  a person registered the customer, with this seller; no later change is recorded
+ *   not_recorded  it has a seller and nothing says how
+ */
+export type AssignedHow = 'nobody' | 'automatic' | 'by_person' | 'registration' | 'not_recorded';
+export interface LeadAssigned { how: AssignedHow; by: string | null; at: string | null }
+
+export function assignedOf(x: {
+  owners: Array<{ name: string; code: string | null }>;
+  /** A seller typed as text on an older lead. */
+  ownerName?: Text;
+  dataSource?: Text;
+  /** The owner Zoho had on the record, kept by the import. */
+  zohoOwner?: Text;
+  /** The customer's `create` and `assign` entries of the audit log, oldest first. */
+  log: Array<{ action: string; at: Date; by: string | null; sales?: Text }>;
+}): LeadAssigned {
+  const unknown: LeadAssigned = { how: 'not_recorded', by: null, at: null };
+  if (!x.owners.length) return clean(x.ownerName) ? unknown : { how: 'nobody', by: null, at: null };
+  const given = x.log.filter((l) => l.action === 'assign' && clean(l.sales)).pop();
+  if (given) {
+    // "Osman -> Nicky": the entry explains today's seller only if it ends at today's seller. An agency
+    // upload and an office visit also set one, and write no entry.
+    const last = (given.sales as string).split('→').pop() ?? '';
+    const names = (v: string[]) => v.map((n) => n.trim().toLowerCase()).filter(Boolean).sort().join('|');
+    return names(last.split(',')) === names(x.owners.flatMap((o) => o.name.split(',')))
+      ? { how: 'by_person', by: given.by, at: iso(given.at) } : unknown;
+  }
+  if (x.dataSource === 'zoho_import') {
+    const code = OWNER_MAP[clean(x.zohoOwner)];
+    return code && x.owners.some((o) => o.code === code) ? { how: 'automatic', by: 'Zoho', at: null } : unknown;
+  }
+  // the sync gives it to the person respond.io had assigned
+  if (x.dataSource === RESPONDIO_SOURCE) return { how: 'automatic', by: respondIoHidden() ? null : 'respond.io', at: null };
+  const made = x.log.find((l) => l.action === 'create' && l.by);
+  return made ? { how: 'registration', by: made.by, at: iso(made.at) } : unknown;
+}
+
+// ─── why the customer came ────────────────────────────────────────────────────────────────────
+
+/** Purchase Purpose on the customer form (web CustomerFormDialog). */
+const PURCHASE_PURPOSE: Record<string, string> = {
+  own_stay: 'Own stay', investment: 'Investment', rental_income: 'Rental income', resale: 'Resale', holiday_home: 'Holiday home', other: 'Other',
+};
+
+/** The purchase purpose on the customer, then what they came for at a visit or an appointment, then Zoho's buy or rent. */
+export function purposeOf(x: { qualPurpose?: Text; tokens?: string[]; buyOrRent?: Text }): string | null {
+  const own = clean(x.qualPurpose);
+  const parts = [
+    own && (PURCHASE_PURPOSE[own] ?? own.replace(/_/g, ' ')),
+    ...(x.tokens ?? []).map((t) => PURPOSE_LABELS[t.trim()]),
+    clean(x.buyOrRent),
+  ].filter(Boolean) as string[];
+  return parts.length ? [...new Set(parts)].join(', ') : null;
+}
+
+// ─── who may read it ──────────────────────────────────────────────────────────────────────────
+
+/**
+ * The customer page's own rule (customer-lead.service `assertCustomerRecordAccess`) for a whole list: a
+ * team lead sees every new lead's name on the Dashboard, and the notes only of the customers they may
+ * open.
+ */
+export interface LeadReader { everything: boolean; userId: string | null; employeeId: string | null; teamId: string | null; teamEmployeeIds: string[] }
+export const READS_EVERYTHING: LeadReader = { everything: true, userId: null, employeeId: null, teamId: null, teamEmployeeIds: [] };
+
+export function mayReadLead(
+  r: LeadReader,
+  lead: { ownerIds?: string[] | null; closerIds?: string[] | null; teamId?: string | null },
+  deals: Array<{ saleId?: string | null; closerId?: string | null; createdById?: string | null }> = [],
+): boolean {
+  if (r.everything) return true;
+  const on = [...(lead.ownerIds ?? []), ...(lead.closerIds ?? [])];
+  if (r.employeeId && on.includes(r.employeeId)) return true;
+  if (r.teamId && (lead.teamId === r.teamId || on.some((id) => r.teamEmployeeIds.includes(id)))) return true;
+  return !!r.userId && deals.some((d) => [d.saleId, d.closerId, d.createdById].includes(r.userId));
+}
+
+export async function leadReader(db: Pick<PrismaClient, 'employee'>, user?: { id: string; role?: string | null } | null): Promise<LeadReader> {
+  const none: LeadReader = { everything: false, userId: user?.id ?? null, employeeId: null, teamId: null, teamEmployeeIds: [] };
+  if (!user) return none;
+  if ((COMPANY_WIDE_ROLES as readonly string[]).includes(String(user.role ?? ''))) return { ...none, everything: true };
+  const me = await db.employee.findFirst({ where: { userId: user.id }, select: { id: true, teamId: true, position: true } });
+  if (!me) return none;
+  const team = me.teamId ? await db.employee.findMany({ where: { teamId: me.teamId }, select: { id: true } }) : [];
+  return { ...none, everything: isAssignerPosition(me.position), employeeId: me.id, teamId: me.teamId, teamEmployeeIds: team.map((t) => t.id) };
+}
+
+// ─── the batch reader ─────────────────────────────────────────────────────────────────────────
+
+export interface LeadBrief {
+  nationality: string | null;
+  purpose: string | null;
+  assigned: LeadAssigned;
+  /** True when the viewer may not open this customer: the four below are then empty, not "none". */
+  restricted: boolean;
+  contact: LeadContact | null;
+  /** Newest first, at most LEAD_TALKS_MAX. */
+  discussed: LeadTalk[];
+  discussedTotal: number;
+  next: LeadNextStep | null;
+  deal: LeadDeal | null;
+}
+
+export type LeadBriefDb = Pick<PrismaClient,
+  'customerLead' | 'customerRecord' | 'conversationLog' | 'officeVisit' | 'callHistory' | 'waMessage' | 'appointment'
+  | 'task' | 'booking' | 'dealStage' | 'dealFollowUp' | 'auditLog' | 'employee' | 'user'>;
+
+/** Leads asked for in one round of queries. */
+const LEADS_PER_READ = 2000;
+const OPEN_APPOINTMENT = ['pending', 'confirmed'];
+
+const group = <T>(rows: T[], key: (r: T) => string | null | undefined) => {
+  const out = new Map<string, T[]>();
+  for (const r of rows) { const k = key(r); if (k) out.set(k, [...(out.get(k) ?? []), r]); }
+  return out;
+};
+const names = (rows: Array<{ id: string; name: string }>) => new Map(rows.map((r) => [r.id, r.name]));
+
+/**
+ * The brief of every lead in `leadIds`, by lead id.
+ *
+ * `seenTasks` is `seenBy(prisma, user.id)` (task/task-private.rules.ts): a private task is nobody
+ * else's next step. `reader` is `leadReader(prisma, user)`.
+ *
+ * A failed query THROWS. A brief missing one of its sources would read "Not contacted" or "Not
+ * recorded", which is a statement about the lead; the caller shows its error, or leaves the briefs out
+ * and says so.
+ */
+export async function readLeadBriefs(
+  db: LeadBriefDb, leadIds: string[],
+  opts: { seenTasks: Prisma.TaskWhereInput; reader: LeadReader; today?: string },
+): Promise<Map<string, LeadBrief>> {
+  const out = new Map<string, LeadBrief>();
+  const ids = [...new Set(leadIds)];
+  for (let i = 0; i < ids.length; i += LEADS_PER_READ) {
+    for (const [id, b] of await readChunk(db, ids.slice(i, i + LEADS_PER_READ), opts)) out.set(id, b);
+  }
+  return out;
+}
+
+async function readChunk(
+  db: LeadBriefDb, ids: string[],
+  { seenTasks, reader, today = bangkokToday() }: { seenTasks: Prisma.TaskWhereInput; reader: LeadReader; today?: string },
+): Promise<Map<string, LeadBrief>> {
+  const inLeads = { in: ids };
+  const [leads, records, logs, visits, calls, replies, appts, deals, stages, audit] = await Promise.all([
+    db.customerLead.findMany({
+      where: { id: inLeads },
+      select: {
+        id: true, nationality: true, qualPurpose: true, status: true, ownerIds: true, closerIds: true, ownerName: true, teamId: true,
+        dataSource: true, note: true, createdAt: true, firstContactedAt: true, lastContactedAt: true, nextFollowUpAt: true,
+      },
+    }),
+    db.customerRecord.findMany({
+      where: { customerLeadId: inLeads, kind: { in: ['contact_log', 'conversation', 'note', 'zoho_owner', 'zoho_interest'] } },
+      select: { customerLeadId: true, kind: true, data: true, createdById: true, createdAt: true },
+    }),
+    db.conversationLog.findMany({
+      where: { customerLeadId: inLeads },
+      select: { customerLeadId: true, topic: true, details: true, customerNeeds: true, result: true, nextAction: true, authorId: true, createdAt: true },
+    }),
+    db.officeVisit.findMany({
+      where: { leadId: inLeads, deletedAt: null },
+      select: {
+        id: true, leadId: true, visitAt: true, purpose: true, saleId: true, createdById: true, nextVisitDate: true, nextPlanStatus: true,
+        ...OFFICE_VISIT_WRITTEN_SELECT,
+      },
+    }),
+    db.callHistory.findMany({
+      where: { leadId: inLeads },
+      select: { leadId: true, status: true, durationSec: true, campaignCallStatus: true, startedAt: true, createdAt: true, summary: true, followUp: true, employeeId: true },
+    }),
+    // what we answered; the customer writing to us is not us contacting them
+    db.waMessage.findMany({
+      where: { customerLeadId: inLeads, direction: 'out', OR: [{ status: null }, { status: { not: 'failed' } }] },
+      select: { customerLeadId: true, sentAt: true },
+    }),
+    db.appointment.findMany({
+      where: { leadId: inLeads, deletedAt: null },
+      select: {
+        id: true, leadId: true, apptDate: true, startTime: true, status: true, meetingMode: true, purposes: true, checkInAt: true,
+        sale: { select: { name: true } },
+        report: { select: { topics: true, result: true, nextAction: true, remarks: true, createdById: true, createdAt: true } },
+      },
+    }),
+    db.booking.findMany({
+      where: { leadId: inLeads, deletedAt: null },
+      select: {
+        id: true, leadId: true, bookingNo: true, status: true, subStatus: true, createdAt: true, nextFollowUpAt: true,
+        saleId: true, closerId: true, createdById: true, holdNote: true, holdNoteAt: true, holdNoteById: true,
+      },
+    }),
+    db.dealStage.findMany({ select: { key: true, label: true, isWon: true, isLost: true } }),
+    db.auditLog.findMany({
+      where: { entity: 'customer_lead', entityId: inLeads, action: { in: ['create', 'assign'] } },
+      orderBy: { createdAt: 'asc' },
+      select: { entityId: true, action: true, userId: true, metadata: true, createdAt: true },
+    }),
+  ]);
+  const dealIds = deals.map((d) => d.id);
+  const [tasks, followUps] = await Promise.all([
+    db.task.findMany({
+      where: {
+        AND: [seenTasks, { OR: [{ customerLeadId: inLeads }, ...(dealIds.length ? [{ dealId: { in: dealIds } }] : [])] }],
+        status: { notIn: ['done', 'cancelled'] }, dueDate: { not: null },
+      },
+      select: { id: true, title: true, dueDate: true, dueTime: true, customerLeadId: true, dealId: true, assignedTo: { select: { name: true } } },
+    }),
+    dealIds.length ? db.dealFollowUp.findMany({
+      where: { bookingId: { in: dealIds } }, select: { bookingId: true, channel: true, note: true, byId: true, createdAt: true },
+    }) : [],
+  ]);
+
+  const employeeIds = [...new Set([...leads.flatMap((l) => l.ownerIds), ...calls.map((c) => c.employeeId)].filter(Boolean))] as string[];
+  const userIds = [...new Set([
+    ...records.map((r) => r.createdById), ...logs.map((l) => l.authorId), ...visits.map((v) => v.saleId ?? v.createdById),
+    ...appts.map((a) => a.report?.createdById), ...followUps.map((f) => f.byId), ...audit.map((a) => a.userId),
+    ...deals.flatMap((d) => [d.holdNoteById, d.saleId]),
+  ].filter(Boolean))] as string[];
+  const [employees, users] = await Promise.all([
+    employeeIds.length ? db.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, name: true, code: true } }) : [],
+    userIds.length ? db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+  ]);
+  const employee = new Map(employees.map((e) => [e.id, e]));
+  const user = names(users);
+  const who = (id?: string | null) => (id ? user.get(id) ?? null : null);
+  const stage = new Map(stages.map((s) => [s.key, { label: s.label, closed: s.isWon || s.isLost }]));
+  const leadOfDeal = new Map(deals.map((d) => [d.id, d.leadId as string]));
+  const by = {
+    records: group(records, (r) => r.customerLeadId), logs: group(logs, (l) => l.customerLeadId), visits: group(visits, (v) => v.leadId),
+    calls: group(calls, (c) => c.leadId), replies: group(replies, (w) => w.customerLeadId), appts: group(appts, (a) => a.leadId),
+    deals: group(deals, (d) => d.leadId), audit: group(audit, (a) => a.entityId),
+    // a deal's task belongs to the deal's customer
+    tasks: group(tasks, (t) => t.customerLeadId ?? leadOfDeal.get(t.dealId ?? '')),
+    followUps: group(followUps, (f) => leadOfDeal.get(f.bookingId)),
+  };
+
+  const out = new Map<string, LeadBrief>();
+  for (const l of leads) {
+    const of = <K extends keyof typeof by>(k: K) => (by[k].get(l.id) ?? []) as NonNullable<ReturnType<(typeof by)[K]['get']>>;
+    const data = (kind: string) => of('records').filter((r) => r.kind === kind).map((r) => ({ r, d: (r.data ?? {}) as Record<string, unknown> }));
+    const contactLog = data('contact_log');
+    const reached = of('calls').filter(callReached);
+
+    const brief: LeadBrief = {
+      nationality: clean(l.nationality) || null,
+      purpose: purposeOf({
+        qualPurpose: l.qualPurpose,
+        tokens: [...of('visits').flatMap((v) => String(v.purpose ?? '').split(',')), ...of('appts').flatMap((a) => a.purposes)],
+        buyOrRent: clean(data('zoho_interest')[0]?.d.buyOrRent),
+      }),
+      assigned: assignedOf({
+        owners: l.ownerIds.map((id) => employee.get(id)).filter((e): e is NonNullable<typeof e> => !!e),
+        ownerName: l.ownerName, dataSource: l.dataSource, zohoOwner: clean(data('zoho_owner')[0]?.d.name),
+        log: of('audit').map((a) => ({
+          action: a.action, at: a.createdAt, by: who(a.userId), sales: clean((a.metadata as Record<string, unknown> | null)?.sales),
+        })),
+      }),
+      restricted: true, contact: null, discussed: [], discussedTotal: 0, next: null, deal: null,
+    };
+    out.set(l.id, brief);
+    if (!mayReadLead(reader, l, of('deals'))) continue;
+
+    brief.restricted = false;
+    brief.contact = contactOf([
+      l.firstContactedAt, l.lastContactedAt,
+      ...contactLog.filter((c) => c.d.method !== 'note').map((c) => c.r.createdAt),
+      ...of('logs').map((c) => c.createdAt), ...of('visits').map((v) => v.visitAt).filter((at) => at.getTime() <= Date.now()), // one booked for later reached nobody yet
+      ...reached.map((c) => c.startedAt ?? c.createdAt), ...of('replies').map((w) => w.sentAt), ...of('appts').map((a) => a.checkInAt),
+    ]);
+    const talks = talksOf([
+      ...contactLog.map((c) => ({ at: iso(c.r.createdAt)!, how: CONTACT_LABEL[c.d.method as ContactMethod] ?? 'Contact', by: who(c.r.createdById), text: clean(c.d.note) })),
+      ...[...data('conversation'), ...data('note')].map((c) => ({ at: iso(c.r.createdAt)!, how: clean(c.d.conversationType) || 'Note', by: who(c.r.createdById), text: noteText(c.d) })),
+      ...of('logs').map((c) => ({
+        at: iso(c.createdAt)!, how: 'Conversation', by: who(c.authorId),
+        text: [c.topic, c.details, c.customerNeeds, c.result, c.nextAction].map(withoutSystemTags).filter(Boolean).join(' · '),
+      })),
+      ...of('visits').map((v) => ({ at: iso(v.visitAt)!, how: 'Office visit', by: who(v.saleId ?? v.createdById), text: officeVisitWritten(v) ?? '' })),
+      ...of('calls').map((c) => ({
+        at: iso(c.startedAt ?? c.createdAt)!, how: 'Phone call', by: employee.get(c.employeeId ?? '')?.name ?? null,
+        text: [clean(c.summary), clean(c.followUp) && `Follow-up: ${clean(c.followUp)}`].filter(Boolean).join('\n'),
+      })),
+      ...of('appts').filter((a) => a.report).map((a) => ({
+        at: iso(a.report!.createdAt)!, how: 'Meeting', by: who(a.report!.createdById),
+        text: [a.report!.topics, a.report!.result, a.report!.nextAction, a.report!.remarks].map(clean).filter(Boolean).join(' · '),
+      })),
+      ...of('followUps').map((f) => ({ at: iso(f.createdAt)!, how: f.channel ? `Follow-up, ${f.channel}` : 'Follow-up', by: who(f.byId), text: clean(f.note) })),
+      ...of('deals').filter((d) => d.holdNoteAt).map((d) => ({ at: iso(d.holdNoteAt)!, how: 'On hold', by: who(d.holdNoteById), text: clean(d.holdNote) })),
+      { at: iso(l.createdAt)!, how: 'Registration', by: null, text: clean(l.note) },
+    ]);
+    brief.discussed = talks.slice(0, LEAD_TALKS_MAX);
+    brief.discussedTotal = talks.length;
+    brief.deal = dealOf(of('deals'), stage);
+
+    const followUp = (kind: NextStepKind, id: string | null, at: Date, what: string, person: string | null): StepInput =>
+      ({ kind, id, date: bangkokToday(at), time: stepClock(at), what, who: person });
+    const seller = l.ownerIds.map((id) => employee.get(id)?.name).filter(Boolean).join(', ') || null;
+    brief.next = nextStepOf([
+      ...of('tasks').map((t) => ({ kind: 'task' as const, id: t.id, date: t.dueDate!.toISOString().slice(0, 10), time: t.dueTime, what: t.title, who: t.assignedTo?.name ?? null })),
+      ...of('appts').filter((a) => OPEN_APPOINTMENT.includes(a.status)).map((a) => ({
+        kind: 'appointment' as const, id: a.id, date: a.apptDate.toISOString().slice(0, 10), time: clock.format(a.startTime),
+        what: `Appointment${a.meetingMode ? `: ${(MEETING_MODE_LABELS as Record<string, string>)[a.meetingMode] ?? a.meetingMode}` : ''}`, who: a.sale?.name ?? null,
+      })),
+      ...of('visits').filter((v) => v.nextVisitDate && nextPlanOnCalendar(v) && v.nextPlanStatus !== 'done').map((v) => ({
+        kind: 'visit' as const, id: v.id, date: v.nextVisitDate!.toISOString().slice(0, 10), time: null, what: clean(v.nextAction) || 'Next plan of the office visit', who: who(v.saleId),
+      })),
+      ...of('deals').filter((d) => d.nextFollowUpAt && !stage.get(d.status)?.closed)
+        .map((d) => followUp('deal_follow_up', d.id, d.nextFollowUpAt!, 'Follow up the deal', who(d.saleId))),
+      ...(l.nextFollowUpAt && !isClosedLeadStatus(l.status) ? [followUp('follow_up', null, l.nextFollowUpAt, 'Follow up the customer', seller)] : []),
+    ], today);
+  }
+  return out;
+}

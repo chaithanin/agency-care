@@ -14,6 +14,7 @@ import EmptyState from './EmptyState';
 import LoadError from './LoadError';
 import PersonChip from './PersonChip';
 import StaffName from './StaffName';
+import SearchField, { useTextFilter } from './SearchField';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 
 function StatusChip({ v }: { v: string }) {
@@ -54,12 +55,17 @@ function PeopleField({ label, people, photos }: {
   );
 }
 
+const reportFields = (r: OfficeVisit) => [
+  fmtDate(r.visitAt), r.visitNo, visitTypeText(r), r.saleName, ...(r.saleNames ?? []), r.agencyName, r.note, r.result, r.nextAction, ...(r.discussionTopics ?? []),
+];
+
 /**
  * Customer 360 → "Office Visit Reports" tab. Lists every office-visit report logged for this lead
  * (matched by leadId, company-wide visibility). Click a card → read-only detail. Soft-deleted visits
  * are shown, marked with their delete reason.
  */
 export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
+  const { query, setQuery, filter, active } = useTextFilter<OfficeVisit>(reportFields);
   const [rows, setRows] = useState<OfficeVisit[]>([]);
   const [loading, setLoading] = useState(true);
   const [sel, setSel] = useState<OfficeVisit | null>(null);
@@ -88,11 +94,16 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
     return <EmptyState title="No office-visit reports yet" message="Office visits logged for this customer will appear here." />;
   }
 
+  const shown = filter(rows);
   return (
     <Box>
-      <Typography variant="subtitle2" fontWeight={700} gutterBottom>Office Visit Reports ({rows.length})</Typography>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} sx={{ mb: 1 }}>
+        <Typography variant="subtitle2" fontWeight={700}>Office Visit Reports ({active ? `${shown.length} of ${rows.length}` : rows.length})</Typography>
+        <SearchField value={query} onChange={setQuery} placeholder="Search seller or report" width="min(260px, 100%)" />
+      </Stack>
+      {!shown.length && <EmptyState title={`Nothing matches “${query}”`} message="Try fewer words, or clear the search." />}
       <Stack spacing={1.25}>
-        {rows.map((r) => {
+        {shown.map((r) => {
           const deleted = !!r.deletedAt;
           // Pair each name with the id at the same position so a visit logged for two sellers shows
           // two faces rather than one face and a comma-joined string.

@@ -191,6 +191,18 @@ export function saleRow(t: MangoTransaction, reg: ReturnType<typeof buildRegistr
   };
 }
 
+/**
+ * Whether Mango still says the same about a sale. Compared field by field over what WE read, so a
+ * column the database adds (id, syncedAt) cannot make every row look changed.
+ */
+export function sameSale(stored: MangoSaleRow, fresh: MangoSaleRow): boolean {
+  return (Object.keys(fresh) as (keyof MangoSaleRow)[]).every((k) => {
+    const [a, b] = [stored[k] ?? null, fresh[k] ?? null];
+    if (a instanceof Date || b instanceof Date) return (a ? new Date(a as Date).getTime() : null) === (b ? new Date(b as Date).getTime() : null);
+    return typeof b === 'number' ? num(a) === b : a === b;
+  });
+}
+
 export function dateOf(row: MangoSaleRow, basis: SoldBasis): Date | null {
   return basis === 'contract' ? row.contractDate : basis === 'transfer' ? row.transferDate : row.bookDate;
 }

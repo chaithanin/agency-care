@@ -28,6 +28,7 @@ function matches(row: Row, where: Row | undefined): boolean {
     if (cond instanceof Date) return v instanceof Date && v.getTime() === cond.getTime();
     if (typeof cond === 'object') {
       if ('in' in cond) return (cond.in as unknown[]).includes(v);
+      if ('isNot' in cond) return (v ?? null) !== cond.isNot;
       // SQL `NOT IN`: like `<>`, it never matches a NULL.
       if ('notIn' in cond) return v !== null && v !== undefined && !(cond.notIn as unknown[]).includes(v);
       // SQL `<>`: a NULL is never "not X" - physicalVisitWhere adds its own `IS NULL` branch.
@@ -107,7 +108,8 @@ function productionShaped(extra: Record<string, Row[]> = {}) {
       plan('p2', 'done', null),               // legacy, no template: still a visit (R2)
       plan('p3', 'done', 'call_appointment'),
       plan('p4', 'done', 'call_appointment'),
-      plan('p5', 'pending', 'call_appointment'), // control: not done, not counted
+      plan('p5', 'pending', 'call_appointment'), // control: not made, not counted
+      plan('p7', 'cancelled', 'routine_visit'),  // control
       plan('p6', 'done', 'old_customer'),        // a report without a visit or a call (2026-12-08): neither
     ],
     booking: [
@@ -180,6 +182,20 @@ describe('"We visited them" is split from the calls we made', () => {
     expect(r.visitsWeMade + r.callsWeMade).toBe(4);
     // Since phone calls are added (2026-11-18) the plan half is its own line: still every done plan.
     expect(r.visitsWeMade + r.callsWeMadeBreakdown.callTextActivities).toBe(4);
+  });
+
+  it('a visit checked in or reported is made, before its last step is saved (2026-12-08)', async () => {
+    const r: any = await service(productionShaped({
+      visitPlan: [
+        { ...plan('v1', 'pending', 'routine_visit'), checkin: { id: 'c' } },
+        { ...plan('v2', 'pending', 'routine_visit'), report: { id: 'r' } },
+        plan('v3', 'pending', 'routine_visit'),
+        { ...plan('v4', 'cancelled', 'routine_visit'), checkin: { id: 'c' } },
+        { ...plan('t1', 'pending', 'call_appointment'), communicationType: 'call' },
+      ],
+    })).relationship(MGR, 'ag1');
+    expect(r.visitsWeMade).toBe(2);
+    expect(r.callsWeMadeBreakdown.callTextActivities).toBe(1);
   });
 
   // Moved 2026-11-18 (owner: "Match real phone calls to agencies by phone number"): this pinned

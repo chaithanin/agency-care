@@ -110,6 +110,8 @@ describe('the message a person actually sees', () => {
 
 describe('assignment is refused, before anything is written', () => {
   const svc = SRC('visit', 'visit.service.ts');
+  // the check itself, shared with the follow-up a report ends with (2026-12-08)
+  const guard = SRC('staff-schedule', 'day-off.guard.ts');
 
   it('a single plan is checked', () => {
     expect(svc).toContain('await this.assertNotOnDayOff(dto.employeeId, [new Date(dto.planDate)], employee.name);');
@@ -130,7 +132,7 @@ describe('assignment is refused, before anything is written', () => {
     // Creating eleven of twelve would be a silent gap in a recurring plan - worse than being told
     // to pick different dates.
     expect(svc).toContain('ONE of them being a day off refuses the whole');
-    expect(svc).toContain('throw new BadRequestException(dayOffError(');
+    expect(guard).toContain('throw new BadRequestException(dayOffError(');
   });
 
   it('a bulk create for many agencies is checked too', () => {
@@ -139,7 +141,7 @@ describe('assignment is refused, before anything is written', () => {
   });
 
   it('it asks the database once for the whole set of dates', () => {
-    expect(svc).toContain("where: { employeeId, type: 'day_off', date: { in: keys.map(");
+    expect(guard).toContain("where: { employeeId, type: 'day_off', date: { in: keys.map(");
   });
 
   it('an unreadable schedule does not block real work', () => {
@@ -151,8 +153,8 @@ describe('assignment is refused, before anything is written', () => {
      * before a promise exists, and three existing specs went red on correct intent. A rejected
      * query and an unreachable table are the same thing to a caller.
      */
-    const at = svc.indexOf('private async assertNotOnDayOff');
-    const body = svc.slice(at, at + 1800);
+    expect(svc).toContain('return assertNotOnDayOff(this.prisma, employeeId, dates, employeeName);');
+    const body = guard.slice(guard.indexOf('export async function assertNotOnDayOff'));
     expect(body).toContain('try {');
     expect(body).toContain('} catch {');
     // The guard returns instead of rethrowing: an unreadable schedule means "carry on", not "stop".
@@ -161,8 +163,8 @@ describe('assignment is refused, before anything is written', () => {
   });
 
   it('but a genuine day off still throws - the refusal is outside the guard', () => {
-    const at = svc.indexOf('private async assertNotOnDayOff');
-    const body = svc.slice(at, at + 1800);
+    expect(svc).toContain('return assertNotOnDayOff(this.prisma, employeeId, dates, employeeName);');
+    const body = guard.slice(guard.indexOf('export async function assertNotOnDayOff'));
     const catchAt = body.indexOf('} catch {');
     const throwAt = body.indexOf('throw new BadRequestException(dayOffError(');
     expect(throwAt).toBeGreaterThan(catchAt);

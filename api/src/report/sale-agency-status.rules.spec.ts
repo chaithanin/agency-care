@@ -185,4 +185,23 @@ describe('the summary', () => {
     expect(s).toMatchObject({ rows: 3, agencies: 2, agenciesWithBooking: 1, agenciesWithoutBooking: 1 });
     expect(SALE_AGENCY_BASIS.counting).toMatch(/add up to more than the number of agencies/);
   });
+
+  // 2026-12-08, "not correct data": an agency with a Mango contract was "without", and an agency of
+  // three sellers had its rooms added up three times.
+  it('a sale in any of the three sources is a sale, and each agency is added up once', () => {
+    const rows = buildRows({
+      sellers: [seller('s1', 'Ann'), seller('s2', 'Ben')],
+      agencies: [ag('a1', 'A1', 'Alpha'), ag('a2', 'A2', 'Beta'), ag('a3', 'A3', 'Gamma'), ag('a4', 'A4', 'Delta')],
+      assignments: ['s1', 's2'].flatMap((employeeId) => ['a1', 'a2', 'a3', 'a4'].map((agencyId) => ({ agencyId, employeeId, isActive: true }))),
+      rooms: roomsByAgency([
+        { agencyId: 'a1', project: 'Marina', roomCode: '1', toStatus: 'Booked', occurredAt: '2026-11-01' },
+        { agencyId: 'a4', project: 'Marina', roomCode: '2', toStatus: 'Pending', occurredAt: '2026-11-01' },
+      ]),
+      deals: [deal('a2', { isWon: true, value: 5, units: 1 })],
+      mango: [{ agencyId: 'a3', units: 1, value: 2_000_000, at: '2026-11-02', cancelled: false }],
+    });
+    expect(summaryOf(rows)).toMatchObject({
+      agencies: 4, agenciesWithBooking: 3, agenciesWithoutBooking: 1, roomsBooked: 1, roomsHeld: 1, mangoSales: 1, mangoValue: 2_000_000,
+    });
+  });
 });

@@ -20,6 +20,7 @@ import { PLANNER_ROLES } from '../marketing-center/marketing-plan.rules';
 import { mayManageRecords } from '../common/mgmt-records-access';
 import { AuditService } from '../audit/audit.service';
 import { auditQuietly } from '../audit/audit-changes';
+import { PRIVATE_TASK_SELECT, maySeeTask, taskViewer } from '../task/task-private.rules';
 
 /** Record kinds whose own service decides who counts as management; see `assertRecordAccess`. */
 // `approval_request` (2026-11-18): a request is between its requester, its approver and the people
@@ -67,6 +68,13 @@ export class AttachmentsService {
     @Optional() private readonly audit?: AuditService,
   ) {}
 
+  private async assertTaskSeen(actor: AttachActor, taskId: string) {
+    const task = await this.db.task.findUnique({ where: { id: taskId }, select: PRIVATE_TASK_SELECT });
+    if (task?.privateOwnerId && !maySeeTask(await taskViewer(this.db, actor.userId), task)) {
+      throw new ForbiddenException('This task is private');
+    }
+  }
+
   /**
    * Can this person see the record the file hangs off? Each kind answers for itself; a manager sees
    * everything. A kind with no rule of its own is refused rather than waved through — a new
@@ -83,7 +91,11 @@ export class AttachmentsService {
     // own rule for everybody else, so for them the shortcut is skipped and the rule below decides.
     // Before this a closer could read and attach files on any advertising or material request,
     // while the request itself answered them "not found".
-    if (isAttachManager(actor.role) && !SELF_GOVERNED.includes(entity)) return;
+    if (isAttachManager(actor.role) && !SELF_GOVERNED.includes(entity)) {
+      // ... except a task kept private from this manager: its files are as private as it is
+      if (entity === 'task') await this.assertTaskSeen(actor, entityId);
+      return;
+    }
     // Every rule below compares the actor against an owner column, and several of those columns are
     // nullable. Without an id of their own there is nothing to compare, so they reach nothing.
     if (!actor.userId) throw new ForbiddenException('Sign in again to work with files');

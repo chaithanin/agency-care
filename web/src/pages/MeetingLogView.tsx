@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, TextField, Table, TableHead, TableBody, TableRow, TableCell,
   Chip, Button, InputAdornment, TableContainer, MenuItem, Alert,
@@ -14,6 +14,8 @@ import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import StaffName from '../components/StaffName';
+import WrittenReport from '../components/WrittenReport';
+import { useDebounced } from '../hooks/useDebounced';
 import { useRealtime } from '../realtime/realtime';
 import DateRangeFilter, { presetRange, type DateRange } from '../components/DateRangeFilter';
 
@@ -89,19 +91,22 @@ export default function MeetingLogView() {
   const types = data?.types ?? DEFAULT_TYPES;
   const pg = usePagination(rows, 'meeting-log');
 
+  const asked = useDebounced(search);
+  const latest = useRef(0);
   const load = () => {
+    const ask = ++latest.current; // a slow answer to an earlier search must not replace this one
     setLoading(true); setError(null);
     const params: Record<string, string> = {};
     if (range.from) params.from = range.from;
     if (range.to) params.to = range.to;
-    if (search.trim()) params.search = search.trim();
+    if (asked.trim()) params.search = asked.trim();
     if (type) params.type = type;
     api.get<MeetingLogResponse>('/appointments/meeting-logs', { params })
-      .then((r) => setData(r.data ?? null))
-      .catch((e) => { setData(null); setError(errMsg(e)); })
-      .finally(() => setLoading(false));
+      .then((r) => { if (ask === latest.current) setData(r.data ?? null); })
+      .catch((e) => { if (ask === latest.current) { setData(null); setError(errMsg(e)); } })
+      .finally(() => { if (ask === latest.current) setLoading(false); });
   };
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [range.from, range.to, search, type]);
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [range.from, range.to, asked, type]);
   // real-time: appointments + office visits announce on 'appointments', visit plans and their
   // reports on 'visits' / 'plans' — a meeting recorded on another device appears without a reload
   useRealtime(['appointments', 'visits', 'plans'], load);
@@ -158,8 +163,8 @@ export default function MeetingLogView() {
             {Object.entries(types).map(([k, label]) => <MenuItem key={k} value={k}>{label}</MenuItem>)}
           </TextField>
           <TextField
-            size="small" placeholder="Search agency or customer…" value={search}
-            onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 220 }}
+            size="small" placeholder="Search agency, customer, seller or report…" value={search}
+            onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: { xs: 0, sm: 320 } }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
           />
         </Stack>
@@ -216,12 +221,12 @@ export default function MeetingLogView() {
                     : '—'}
                 </TableCell>
                 <TableCell sx={{ maxWidth: 160 }}>{r.attendees ?? '—'}</TableCell>
-                <TableCell sx={{ maxWidth: 200 }}>
+                <TableCell sx={{ minWidth: 260, maxWidth: 340 }}>
                   {r.purpose ?? '—'}
-                  {r.discussion && <Typography variant="caption" color="text.secondary" display="block">{r.discussion}</Typography>}
+                  {r.discussion && <WrittenReport text={r.discussion} query={search} />}
                 </TableCell>
-                <TableCell sx={{ maxWidth: 220 }}>
-                  {r.result ?? '—'}
+                <TableCell sx={{ minWidth: 200, maxWidth: 300 }}>
+                  <WrittenReport text={r.result} query={search} empty="—" />
                   {r.interest && <Typography variant="caption" color="text.secondary" display="block">Interest: {r.interest}</Typography>}
                 </TableCell>
                 <TableCell sx={{ maxWidth: 200 }}>

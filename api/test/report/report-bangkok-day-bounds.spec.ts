@@ -74,11 +74,14 @@ describe('every timestamp column in the file takes the instant pair', () => {
 
   const TIMESTAMP = ['visitAt', 'doneAt', 'stageChangedAt', 'startedAt', 'occurredAt'];
 
-  it('finds the eighteen converted bounds and no leftovers', () => {
+  it('finds the sixteen converted bounds and no leftovers', () => {
     // 17 from the #327 sweep, +1 on 2026-11-26: the period-snapshot drill-down lists the office
     // visits behind "Customers", bounded by the same `visitAt: tsRange` as the figure itself.
     const converted = [...code.matchAll(/:\s*(tsRange|inRange|businessRange\(from, to\))/g)];
-    expect(converted).toHaveLength(18);
+    // -2 on 2026-12-08: Sale Status bounds its rooms and deals with `businessInstants`, checked below.
+    expect(converted).toHaveLength(16);
+    expect(code).toMatch(/businessInstants\(dayRangeFilter\(/);
+    expect(code).toMatch(/stageChangedAt: instants/);
   });
 
   it('no timestamp column is still bounded by a raw midnight pair', () => {

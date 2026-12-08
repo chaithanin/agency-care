@@ -13,12 +13,16 @@ import VisitTypeChip from './VisitTypeChip';
 import EmptyState from './EmptyState';
 import LoadError from './LoadError';
 import PhotoLightbox, { PhotoPill } from './PhotoLightbox';
+import SearchField, { NoMatchRow, useTextFilter } from './SearchField';
 import { TableSkeletonBlock } from './Skeletons';
+import WrittenReport from './WrittenReport';
 import { formatDate } from '../utils/format';
 
 // Phase 4 — the agency's own visits, from the same record set as the Visits page: office visits
 // with planned visits folded in. No separate tab for Site Visit Report, Visit Summary or Follow-up,
 // because all three read these same records.
+
+const visitFields = (r: VisitRecord) => [formatDate(r.at), r.visitTypeLabel, r.by, r.agentName, r.customerName, r.written, ...r.discussionTopics];
 
 export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
   const { user } = useAuth();
@@ -28,6 +32,9 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [viewing, setViewing] = useState<VisitRecord | null>(null);
+
+  const { query, setQuery, filter } = useTextFilter<VisitRecord>(visitFields);
+  const shown = filter(rows);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -49,9 +56,10 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
 
   return (
     <Box>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} sx={{ mb: 1 }}>
         <Typography variant="subtitle2" fontWeight={700}>Visits</Typography>
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
+          {rows.length > 0 && <SearchField value={query} onChange={setQuery} placeholder="Search person or report" width="min(240px, 100%)" />}
           <Button
             size="small" endIcon={<OpenInNewIcon />} component={RouterLink}
             to={`/visits?agencyId=${agencyId}`}
@@ -83,18 +91,17 @@ export default function AgencyVisitsTab({ agencyId }: { agencyId: string }) {
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((r) => (
+              {!shown.length && <NoMatchRow query={query} cols={5} what="visit" onClear={() => setQuery('')} />}
+              {shown.map((r) => (
                 <TableRow key={`${r.source}-${r.id}`} hover>
                   <TableCell>{formatDate(r.at)}</TableCell>
                   <TableCell>
                     <VisitTypeChip record={r} />
                   </TableCell>
                   <TableCell>{r.by ?? '—'}{r.agentName ? ` · met ${r.agentName}` : ''}</TableCell>
-                  <TableCell sx={{ maxWidth: 280 }}>
-                    <Typography variant="body2" noWrap>
-                      {r.discussionTopics.join(', ') || r.note || '—'}
-                    </Typography>
-                    {r.feedback && <Typography variant="caption" color="text.secondary" noWrap display="block">{r.feedback}</Typography>}
+                  <TableCell sx={{ width: '45%', minWidth: 220 }}>
+                    {r.discussionTopics.length > 0 && <Typography variant="caption" color="text.secondary" display="block">{r.discussionTopics.join(', ')}</Typography>}
+                    {(r.written || !r.discussionTopics.length) && <WrittenReport text={r.written} query={query} empty="—" />}
                   </TableCell>
                   <TableCell><PhotoPill count={r.photoCount} onClick={() => setViewing(r)} /></TableCell>
                 </TableRow>

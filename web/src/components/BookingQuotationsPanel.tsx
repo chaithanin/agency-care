@@ -8,7 +8,9 @@ import RequestQuoteRoundedIcon from '@mui/icons-material/RequestQuoteRounded';
 import { api, errMsg } from '../api/client';
 import LoadError from './LoadError';
 import RecordActions from './RecordActions';
+import SearchField from './SearchField';
 import { formatDate, formatDateTime } from '../utils/format';
+import { textMatches } from '../utils/textMatch';
 
 /**
  * Quotations issued in Booking for a period (owner, 2026-11-26): which agency or customer, which
@@ -51,7 +53,11 @@ export default function BookingQuotationsPanel({ from, to, period, agencyId }: {
     return () => { alive = false; };
   }, [from, to, agencyId, retry]);
 
-  const rows = data?.rows ?? [];
+  const [query, setQuery] = useState('');
+  const all = data?.rows ?? [];
+  const rows = all.filter((q) => textMatches([
+    formatDate(q.createdAt), q.quotationNo, q.agencyName ?? q.agencyRef, q.customer, q.seller, q.project, q.unit, q.status,
+  ], query));
   const cols = '1fr 1.1fr 1.3fr 1.3fr 1.1fr .8fr .9fr';
   return (
     <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
@@ -63,7 +69,7 @@ export default function BookingQuotationsPanel({ from, to, period, agencyId }: {
             {period} · which agency or customer, which seller, which room · click a row to open it
           </Typography>
         </Box>
-        {data?.connected && !data.error && <Chip size="small" label={`${rows.length} quotation${rows.length === 1 ? '' : 's'}`} />}
+        {data?.connected && !data.error && <Chip size="small" label={`${all.length} quotation${all.length === 1 ? '' : 's'}`} />}
       </Stack>
       {!data && !error && <LinearProgress />}
       {error && <Box sx={{ p: 2 }}><LoadError what="the quotations" error={error} compact onRetry={() => setRetry((n) => n + 1)} /></Box>}
@@ -75,8 +81,14 @@ export default function BookingQuotationsPanel({ from, to, period, agencyId }: {
         </Alert>
       )}
       {data?.error && <Alert severity="warning" sx={{ m: 2 }}>Could not read the quotations: {data.error}.</Alert>}
+      {all.length > 1 && (
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ px: 2.25, py: 1 }}>
+          <SearchField value={query} onChange={setQuery} placeholder="Search agency, customer, seller or room" width="min(320px, 100%)" />
+          {query.trim() && <Typography variant="body2" color="text.secondary" role="status">{rows.length} of {all.length}</Typography>}
+        </Stack>
+      )}
       {data?.connected && !data.error && (rows.length === 0 ? (
-        <Typography sx={{ fontSize: 12, color: 'text.secondary', p: 2.25 }}>No quotation was issued in Booking {period}.</Typography>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary', p: 2.25 }}>{all.length ? `No quotation matches “${query}”.` : `No quotation was issued in Booking ${period}.`}</Typography>
       ) : (
         <Box sx={{ overflowX: 'auto' }}>
           <Box sx={{ display: 'grid', gridTemplateColumns: cols, minWidth: 900 }}>

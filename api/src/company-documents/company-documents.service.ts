@@ -5,6 +5,7 @@ import { auditChanges, auditQuietly } from '../audit/audit-changes';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { assertCanManageRecords, mayManageRecords } from '../common/mgmt-records-access';
 import type { RequestUser } from '../common/current-user.decorator';
+import { DocumentQuery, documentWhere } from './document-search';
 
 /**
  * Company Documents on the Management page (owner, 2026-11-30).
@@ -79,23 +80,11 @@ export class CompanyDocumentsService {
     return { canManage: await mayManageRecords(this.prisma, user) };
   }
 
-  async list(_user: RequestUser, q: { category?: string; search?: string }) {
-    const where: Record<string, unknown> = { deletedAt: null };
-    if (q.category) {
-      if (!isDocumentCategory(q.category)) throw new BadRequestException('Unknown category');
-      where.category = q.category;
-    }
-    const search = (q.search ?? '').trim().slice(0, 100);
-    if (search) {
-      where.OR = [
-        { title: { contains: search, mode: 'insensitive' } },
-        { description: { contains: search, mode: 'insensitive' } },
-      ];
-    }
+  async list(_user: RequestUser, q: DocumentQuery) {
+    if (q.category && !isDocumentCategory(q.category)) throw new BadRequestException('Unknown category');
+    const where = await documentWhere(this.prisma, q, DOCUMENT_CATEGORIES);
     const rows = await this.prisma.companyDocument.findMany({
-      where: where as never,
-      orderBy: { createdAt: 'desc' },
-      take: DOC_LIST_CAP + 1,
+      where, orderBy: { createdAt: 'desc' }, take: DOC_LIST_CAP + 1,
     });
     const capped = rows.length > DOC_LIST_CAP;
     const page = rows.slice(0, DOC_LIST_CAP);

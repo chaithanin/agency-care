@@ -6,17 +6,17 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { CatchCron } from '../common/catch-cron';
+import { ReadTally } from '../common/partial-read';
+import { describeError } from '../common/swallow';
 import { businessDay, businessInstants, dayRangeFilter } from '../common/day-range';
 import { isSellingPosition, ASSIGNER_POSITIONS, SELLING_POSITIONS } from '../common/positions';
 import type { RequestUser } from '../common/current-user.decorator';
-import { originOf, originWhere } from '../customer-lead/origin.rules';
-import { CLOSED_LEAD_STATES } from '../customer-lead/lead-status';
+import { CLOSED_LEAD_STATES, isClosedLeadStatus } from '../customer-lead/lead-status';
 import { CustomerLeadService } from '../customer-lead/customer-lead.service';
-import {
-  ESCALATE_AFTER_MINUTES, ONLINE_BASE, QUEUE_VIEWS, QueueView, canUseOnlineSale, responseStats, viewWhere,
-} from './online-sale.rules';
+import { ESCALATE_AFTER_MINUTES, ONLINE_BASE, canUseOnlineSale, responseStats, waitingWords } from './online-sale.rules';
+import { importPileIds, messageContactIds, olderRecordsAdded, queueContext, readKindCounts } from './contact-kind';
+import { onlineOriginOf } from './online-queue.rules';
 
-const PAGE = 50;
 /** The dashboard reads at most this many leads; it says so when it hits it. */
 const SUMMARY_CAP = 20_000;
 /** One assignment message per seller per action, however many leads it carried. */
@@ -25,8 +25,8 @@ export const DUE_EVENT = 'online_lead_response_due';
 export const OVERDUE_EVENT = 'online_lead_overdue';
 
 /**
- * Online Sale, phase 1 (owner, 2026-11-27). The queue of online leads, bulk assignment (the seller
- * is told), the dashboard, and the 15-minute job that reminds about the 1-hour first answer and
+ * Online Sale, phase 1 (owner, 2026-11-27). Bulk assignment (the seller is told; the list itself is
+ * online-queue.service.ts), the dashboard, and the 15-minute job that reminds about the 1-hour first answer and
  * tells managers when it slips. Contacts are recorded by CustomerLeadService.recordContact.
  *
  * Who: managers, admins and super admins by role, Online Sale staff by POSITION — checked here,
@@ -55,52 +55,6 @@ export class OnlineSaleService {
   async access(user: RequestUser) {
     const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { position: true } }).catch(() => null);
     return { allowed: canUseOnlineSale(user, emp?.position) };
-  }
-
-  async queue(user: RequestUser, q: { view?: string; origin?: string; search?: string; page?: string }) {
-    const me = await this.viewer(user);
-    const view: QueueView = (QUEUE_VIEWS as string[]).includes(q.view ?? '') ? (q.view as QueueView) : 'unassigned';
-    const now = new Date();
-    const ctx = { employeeId: me.employeeId, now, endOfToday: businessDay(now).endExclusive };
-    const and: Prisma.CustomerLeadWhereInput[] = [ONLINE_BASE];
-    const origin = originWhere((q.origin ?? '').split(',').filter(Boolean));
-    if (origin) and.push(origin);
-    const s = (q.search ?? '').trim();
-    if (s) and.push({ OR: [
-      { name: { contains: s, mode: 'insensitive' } }, { email: { contains: s, mode: 'insensitive' } },
-      { phone: { contains: s } }, { mobile: { contains: s } }, { source: { contains: s, mode: 'insensitive' } },
-    ] });
-    const base: Prisma.CustomerLeadWhereInput = { AND: and };
-    const page = Math.max(1, Math.min(200, Number(q.page) || 1));
-
-    const [rows, total, counts] = await Promise.all([
-      this.prisma.customerLead.findMany({
-        where: { AND: [base, viewWhere(view, ctx)] },
-        // waiting the longest for a first answer first, then the newest
-        orderBy: [{ responseDueAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }],
-        skip: (page - 1) * PAGE, take: PAGE,
-        select: {
-          id: true, name: true, phone: true, mobile: true, email: true, source: true, onlineChannel: true, dataSource: true,
-          status: true, ownerIds: true, createdAt: true, originalCreatedAt: true, responseDueAt: true, firstContactedAt: true,
-          lastContactedAt: true, nextFollowUpAt: true, interestedIn: true,
-        },
-      }),
-      this.prisma.customerLead.count({ where: { AND: [base, viewWhere(view, ctx)] } }),
-      Promise.all(QUEUE_VIEWS.map((v) => this.prisma.customerLead.count({ where: { AND: [base, viewWhere(v, ctx)] } }))),
-    ]);
-    const ownerIds = [...new Set(rows.flatMap((r) => r.ownerIds ?? []))];
-    const owners = ownerIds.length ? await this.prisma.employee.findMany({ where: { id: { in: ownerIds } }, select: { id: true, name: true } }) : [];
-    const ownerName = new Map(owners.map((o) => [o.id, o.name]));
-    return {
-      view, page, pageSize: PAGE, total,
-      counts: Object.fromEntries(QUEUE_VIEWS.map((v, i) => [v, counts[i]])),
-      items: rows.map((r) => ({
-        ...r,
-        origin: originOf(r.dataSource, r.onlineChannel),
-        owners: (r.ownerIds ?? []).map((id) => ({ id, name: ownerName.get(id) ?? null })),
-        late: !r.firstContactedAt && !!r.responseDueAt && r.responseDueAt.getTime() < now.getTime(),
-      })),
-    };
   }
 
   /** The people a lead may be given to: active sellers (Sales, Closer, Online Sale). */
@@ -150,7 +104,11 @@ export class OnlineSaleService {
     return { assigned: changed.length, unchanged: leads.length - changed.length, seller: { id: seller.id, name: seller.name }, told: told > 0 };
   }
 
-  /** The dashboard: per source and day, the backlog, first-response, and what the leads became. */
+  /**
+   * The dashboard: per source and day, the backlog, first-response, and what the leads became. Leads
+   * and message contacts are counted apart by the same rule as the list (lead-or-message.rules.ts):
+   * the figures at the top level are the LEADS', the `messages` block holds the others.
+   */
   async summary(user: RequestUser, q: { from?: string; to?: string }) {
     await this.viewer(user);
     const now = new Date();
@@ -161,41 +119,54 @@ export class OnlineSaleService {
     // import), not the day it was copied in — or 26 Nov reads as one huge day (review, 2026-11-27).
     const leads = await this.prisma.customerLead.findMany({
       where: { ...ONLINE_BASE, OR: [{ originalCreatedAt: range }, { originalCreatedAt: null, createdAt: range }] },
-      select: { id: true, createdAt: true, originalCreatedAt: true, dataSource: true, onlineChannel: true, responseDueAt: true, firstContactedAt: true, ownerIds: true },
+      select: { id: true, createdAt: true, originalCreatedAt: true, dataSource: true, onlineChannel: true, responseDueAt: true, firstContactedAt: true, ownerIds: true, ownerName: true, status: true },
       take: SUMMARY_CAP,
     });
+    const ctx = await queueContext(this.prisma, null, now);
+    // which of them are messages decides every figure below, so a failure here is an error, not a guess
+    const messageIds = await messageContactIds(this.prisma, { arrived: range }, ctx.pileIds);
+    const reads = new ReadTally(this.logger, 'Online Dashboard');
     const ids = leads.map((l) => l.id);
-    const [viewings, deals, unassignedNow] = await Promise.all([
+    const [viewings, deals, open, olderAdded] = await Promise.all([
       // a cancelled or missed appointment is not a viewing; a cancelled or legacy deal is not a deal
-      ids.length ? this.prisma.appointment.findMany({ where: { leadId: { in: ids }, deletedAt: null, status: { notIn: ['cancelled', 'no_show'] } }, select: { leadId: true }, distinct: ['leadId'] }).catch(() => []) : [],
-      ids.length ? this.prisma.booking.findMany({ where: { leadId: { in: ids }, deletedAt: null, status: { not: 'cancelled' }, NOT: { dataScope: 'legacy' } }, select: { leadId: true }, distinct: ['leadId'] }).catch(() => []) : [],
-      this.prisma.customerLead.count({ where: { AND: [ONLINE_BASE, viewWhere('unassigned', { employeeId: null, now, endOfToday: now })] } }),
+      ids.length ? this.prisma.appointment.findMany({ where: { leadId: { in: ids }, deletedAt: null, status: { notIn: ['cancelled', 'no_show'] } }, select: { leadId: true }, distinct: ['leadId'] }).catch(reads.emptyOn('viewings')) : [],
+      ids.length ? this.prisma.booking.findMany({ where: { leadId: { in: ids }, deletedAt: null, status: { not: 'cancelled' }, NOT: { dataScope: 'legacy' } }, select: { leadId: true }, distinct: ['leadId'] }).catch(reads.emptyOn('deals')) : [],
+      readKindCounts(this.prisma, ctx).catch(reads.nullOn('records without a seller')),
+      olderRecordsAdded(this.prisma, range, ctx.pileIds).catch(reads.nullOn('older records added')),
     ]);
     const viewed = new Set(viewings.map((v) => v.leadId));
     const dealt = new Set(deals.map((d) => d.leadId));
 
-    const byOrigin: Record<string, { leads: number; assigned: number; viewing: number; deal: number }> = {};
-    const byDay: Record<string, Record<string, number>> = {};
-    for (const l of leads) {
-      const o = originOf(l.dataSource, l.onlineChannel);
-      const row = (byOrigin[o] ??= { leads: 0, assigned: 0, viewing: 0, deal: 0 });
-      row.leads++;
-      if (l.ownerIds?.length) row.assigned++;
-      if (viewed.has(l.id)) row.viewing++;
-      if (dealt.has(l.id)) row.deal++;
-      const day = businessDay(l.originalCreatedAt ?? l.createdAt).ymd;
-      (byDay[day] ??= {})[o] = (byDay[day]?.[o] ?? 0) + 1;
-    }
+    const part = (rows: typeof leads) => {
+      const byOrigin: Record<string, { leads: number; assigned: number; viewing: number; deal: number }> = {};
+      const byDay: Record<string, Record<string, number>> = {};
+      for (const l of rows) {
+        const o = onlineOriginOf(l.dataSource, l.onlineChannel, ctx.showRespondIo);
+        const row = (byOrigin[o] ??= { leads: 0, assigned: 0, viewing: 0, deal: 0 });
+        row.leads++;
+        // the same "has a seller" as the No seller yet tab: an owner that is only a name counts
+        if (l.ownerIds?.length || l.ownerName?.trim()) row.assigned++;
+        if (viewed.has(l.id)) row.viewing++;
+        if (dealt.has(l.id)) row.deal++;
+        const day = businessDay(l.originalCreatedAt ?? l.createdAt).ymd;
+        (byDay[day] ??= {})[o] = (byDay[day]?.[o] ?? 0) + 1;
+      }
+      return {
+        // one that was closed without an answer is not waiting for it any more, as in the Overdue tab
+        total: rows.length, response: responseStats(rows.filter((l) => l.firstContactedAt || !isClosedLeadStatus(l.status)), now), byOrigin,
+        byDay: Object.entries(byDay).sort(([a], [b]) => a.localeCompare(b)).map(([day, v]) => ({ day, ...v })),
+      };
+    };
     return {
       from: range.gte, to: (range as { lt?: Date }).lt ?? null,
-      total: leads.length,
       capped: leads.length >= SUMMARY_CAP,
-      unassignedNow,
-      response: responseStats(leads, now),
-      byOrigin,
-      byDay: Object.entries(byDay).sort(([a], [b]) => a.localeCompare(b)).map(([day, v]) => ({ day, ...v })),
+      ...part(leads.filter((l) => !messageIds.has(l.id))),
+      unassignedNow: open ? open.lead.unassigned : null,
       viewing: viewed.size,
       deal: dealt.size,
+      messages: { ...part(leads.filter((l) => messageIds.has(l.id))), unassignedNow: open ? open.message.unassigned : null },
+      olderAdded,
+      ...reads.status,
     };
   }
 
@@ -224,6 +195,14 @@ export class OnlineSaleService {
     });
     let reminded = 0;
     const told = new Set<string>();
+    // A chat that only has a name is not a lead, and the notice says which is which. The notice matters
+    // more than its wording: if the rule cannot be read, all of them are called leads, as before.
+    const messagesAmong = async (ids: string[]) => {
+      try { return await messageContactIds(this.prisma, { ids }, await importPileIds(this.prisma)); } catch (e) {
+        this.logger.warn(`Online Sale reminders: leads and messages not told apart: ${describeError(e)}`);
+        return new Set<string>();
+      }
+    };
     // only people who can act on it: an active employee with an active login (review, 2026-11-27)
     const reachable = async (where: Prisma.EmployeeWhereInput) => this.prisma.employee.findMany({
       where: { ...where, isActive: true, userId: { not: null }, user: { isActive: true } }, select: { id: true, userId: true },
@@ -240,13 +219,15 @@ export class OnlineSaleService {
       if (unowned.length) {
         for (const s of await onlineSaleStaff()) byUser.set(s.userId!, [...(byUser.get(s.userId!) ?? []), ...unowned]);
       }
+      const chats = await messagesAmong(due.map((l) => l.id));
       for (const [userId, list] of byUser) {
+        const w = waitingWords(list, chats);
         const sent = await this.outbox.emit(DUE_EVENT, [userId], {
           // the same leads to the same person always share a ref, so a run repeated after a crash dedups
           refId: `online-due:${refOf(list)}`,
-          title: list.length === 1 ? 'An online lead is waiting for its first answer' : `${list.length} online leads are waiting for their first answer`,
+          title: list.length === 1 ? `${w.one} is waiting for its first answer` : `${w.many} are waiting for their first answer`,
           body: `${list.slice(0, 10).map((l) => `• ${l.name}`).join('\n')}${list.length > 10 ? `\n… and ${list.length - 10} more` : ''}\nThe 1-hour target has come.`,
-          link: '/online-sale?view=overdue',
+          link: w.link,
         });
         reminded += sent;
         if (sent) for (const l of list) told.add(l.id);
@@ -266,11 +247,12 @@ export class OnlineSaleService {
     if (late.length) {
       // managers and Online Sale staff, each once even if they are both
       const to = [...new Set([...(await this.outbox.managerUserIds()), ...(await onlineSaleStaff()).map((e) => e.userId!)])];
+      const w = waitingWords(late, await messagesAmong(late.map((l) => l.id)));
       escalated = await this.outbox.emit(OVERDUE_EVENT, to, {
         refId: `online-overdue:${refOf(late)}`,
-        title: `${late.length} online ${late.length === 1 ? 'lead is' : 'leads are'} still unanswered an hour past the 1-hour target`,
+        title: `${w.many} ${late.length === 1 ? 'is' : 'are'} still unanswered an hour past the 1-hour target`,
         body: `${late.slice(0, 10).map((l) => `• ${l.name}`).join('\n')}${late.length > 10 ? `\n… and ${late.length - 10} more` : ''}`,
-        link: '/online-sale?view=overdue',
+        link: w.link,
       });
       if (escalated) await this.prisma.customerLead.updateMany({ where: { id: { in: late.map((l) => l.id) } }, data: { responseEscalatedAt: now } });
     }

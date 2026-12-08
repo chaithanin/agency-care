@@ -23,7 +23,7 @@ function svc(employeeForUser: Record<string, unknown> | null = { id: 'e-anna', t
       findUnique: jest.fn().mockResolvedValue(employeeForUser),
     },
   };
-  return { svc: new VisitService(db as never, {} as never, {} as never, {} as never, {} as never), visitPlan };
+  return { svc: new VisitService(db as never, {} as never, {} as never, {} as never), visitPlan };
 }
 const whereOf = (visitPlan: any) => visitPlan.findMany.mock.calls[0][0].where;
 
@@ -107,5 +107,37 @@ describe('plans list - several sellers', () => {
     const { svc: s, visitPlan } = svc();
     await s.listPlans(MGR, { employeeIds: ['', 'e1', ''] as string[] });
     expect(whereOf(visitPlan).OR?.[0]).toEqual({ employeeId: 'e1' });
+  });
+});
+
+describe('plans list - the report mark (2026-12-08)', () => {
+  const plan = (over: Record<string, unknown>) => ({
+    id: 'p', planDate: new Date('2026-11-02'), status: 'planned', workflowTemplate: 'routine_visit', communicationType: null,
+    checkin: null, report: null, ...over,
+  });
+
+  it('every row says whether the report is written, missing or not due, by the one rule every report uses', async () => {
+    const { svc: s, visitPlan } = svc();
+    visitPlan.findMany.mockResolvedValue([
+      plan({ id: 'written', status: 'done', report: { id: 'r1', summary: 'Met the owner' } }),
+      plan({ id: 'missed' }),
+      plan({ id: 'later', planDate: new Date('2999-01-01') }),
+      plan({ id: 'moved', status: 'cancelled' }),
+    ]);
+    const rows: any[] = await s.listPlans(MGR, {});
+    expect(rows.map((r) => [r.id, r.reportState])).toEqual([
+      ['written', 'written'], ['missed', 'missing'], ['later', 'waiting'], ['moved', 'cancelled'],
+    ]);
+  });
+
+  it('and what it was planned for, without the letters of the Matrix', async () => {
+    const { svc: s, visitPlan } = svc();
+    visitPlan.findMany.mockResolvedValue([
+      plan({ id: 'chosen', purpose: ['Inform about new project', 'Training'], actionType: 'visit' }),
+      plan({ id: 'earlier', purpose: [], actionType: 'Follow up' }),
+      plan({ id: 'none', purpose: [], actionType: 'visit' }),
+    ]);
+    const rows: any[] = await s.listPlans(MGR, {});
+    expect(rows.map((r) => [r.id, r.about])).toEqual([['chosen', 'Inform about new project, Training'], ['earlier', 'Follow up'], ['none', null]]);
   });
 });

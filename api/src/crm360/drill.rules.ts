@@ -1,3 +1,5 @@
+import type { ReportState } from '../common/activity-progress';
+
 /**
  * The records behind each number on CRM 360° (owner, 2026-11-26: "make this an interactive
  * dashboard that can open the activities that show on the numbers").
@@ -29,7 +31,16 @@ export interface DrillVisit {
   leadId: string | null;
   pic: string;
   purpose: string;
+  /** What was written about the visit (common/written-report.ts), cut at `DRILL_WRITTEN_MAX`. */
+  written: string | null;
+  /** Is the report written, missing or not due yet (common/office-visit-progress.ts). */
+  reportState: ReportState;
+  /** Some of the report is written and a part it needs is still empty. */
+  unfinished: boolean;
 }
+
+/** An all-time range carries thousands of visits in one response; the visit itself has the full text. */
+export const DRILL_WRITTEN_MAX = 1000;
 
 export interface DrillPayload {
   visits: DrillVisit[];
@@ -95,4 +106,5 @@ export const TAG = {
   mode: (group: string, mode: string) => `mode:${group}:${mode}`,
   newAgency: 'newAgency',
   channel: (key: string) => `channel:${key}`,
+  project: (name: string) => `project:${name}`,
 } as const;

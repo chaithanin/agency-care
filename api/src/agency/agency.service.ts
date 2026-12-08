@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
+import { seenBy } from '../task/task-private.rules';
 
 /**
  * The most rows `picker` will return. High enough that nothing is cut at today's ~790 agencies,
@@ -11,6 +12,7 @@ import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
  */
 export const AGENCY_PICKER_MAX = 2000;
 import { ConfigService } from '@nestjs/config';
+import { PLAN_WRITTEN_SELECT, planWritten } from '../common/written-report';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
@@ -1186,7 +1188,7 @@ export class AgencyService {
         where: { agencyId },
         include: {
           employee: { select: { name: true, code: true } },
-          report: { select: { visitType: true, purposes: true, summary: true, interestLevel: true, newLeads: true } },
+          report: { select: { ...PLAN_WRITTEN_SELECT.report.select, visitType: true, purposes: true, interestLevel: true, newLeads: true } },
           checkin: {
             select: {
               checkinAt: true, checkOutAt: true, durationMinutes: true,
@@ -1332,7 +1334,8 @@ export class AgencyService {
           reportType: reported,
           visitType: v.report?.visitType,
           purposes: v.report?.purposes ?? [],
-          summary: v.report?.summary,
+          // everything the seller wrote on it, not the summary box alone (2026-12-08); a plan's own note is no report
+          summary: planWritten({ ...v, note: null }) ?? undefined,
           interestLevel: v.report?.interestLevel,
           newLeads: v.report?.newLeads ?? 0,
           checkinAt: v.checkin?.checkinAt,
@@ -1463,6 +1466,7 @@ export class AgencyService {
 
     // ── Additional sources: appointments, follow-ups, tasks, conversation logs, leads ──
     const visitIds = visits.map((v) => v.id);
+    const seenTasks = await seenBy(this.prisma, user?.id);
     const [appts, followUps, tasks, convLogs, leads] = await Promise.all([
       this.prisma.appointment.findMany({
         where: { agencyId, deletedAt: null }, include: { sale: { select: { name: true } } }, orderBy: { apptDate: 'desc' }, take: 50,
@@ -1471,7 +1475,7 @@ export class AgencyService {
         where: { agencyId }, orderBy: { createdAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
       this.prisma.task.findMany({
-        where: { agencyId }, include: { assignedTo: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 50,
+        where: { agencyId, AND: [seenTasks] }, include: { assignedTo: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
       this.prisma.conversationLog.findMany({
         where: { OR: [{ agencyId }, { visitPlanId: { in: visitIds.length ? visitIds : ['_'] } }] },

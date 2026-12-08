@@ -8,7 +8,7 @@ import { SellerLinkService } from '../../deals/seller-link.service';
 import { MangoClient, mangoConnected, mangoCredentials, mangoMaincodes } from './mango-re.client';
 import {
   MangoSaleRow, MangoTransaction, MangoUnitRow, SoldBasis, basisNote, buildRegistry, bySeller,
-  byProject, isSoldBasis, saleRow, soldIn, totals,
+  byProject, isSoldBasis, saleRow, sameSale, soldIn, totals,
 } from './mango-sales.rules';
 import { dayRangeFilter } from '../../common/day-range';
 
@@ -118,23 +118,33 @@ export class MangoSalesService {
     }
   }
 
-  /** 06:00 Bangkok, after CollectPro's 05:30 — so both read a settled Mango, not each other. */
-  @Cron('0 6 * * *', { timeZone: 'Asia/Bangkok' })
+  /**
+   * 06:00 Bangkok, after CollectPro's 05:30, and four times in the working day. Once a night meant the
+   * day's own sales were never in any report of that day (2026-12-08: "now it is not showing"): a room
+   * cancelled on the 7th first appeared on the 8th.
+   */
+  @Cron('0 6,10,13,16,19 * * *', { timeZone: 'Asia/Bangkok' })
   @CatchCron()
   async nightly() {
     if (!mangoConnected()) return 0;
     if (process.env.MANGO_SYNC_DISABLED === 'true') return 0;
-    const { user, pass } = mangoCredentials();
-    let written = 0;
-    for (const maincode of mangoMaincodes()) {
-      const rows = await this.fetchCompany(maincode, user, pass).catch((e) => {
-        this.logger.error(`Mango ${maincode}: ${(e as Error).message}`);
-        return [] as MangoSaleRow[];
-      });
-      written += await this.store(rows);
+    if (this.running) return 0; // somebody pressed Sync
+    this.running = true;
+    try {
+      const { user, pass } = mangoCredentials();
+      let read = 0;
+      for (const maincode of mangoMaincodes()) {
+        const rows = await this.fetchCompany(maincode, user, pass).catch((e) => {
+          this.logger.error(`Mango ${maincode}: ${(e as Error).message}`);
+          return [] as MangoSaleRow[];
+        });
+        read += await this.store(rows);
+      }
+      this.logger.log(`Mango sales sync: ${read} rows`);
+      return read;
+    } finally {
+      this.running = false;
     }
-    this.logger.log(`Mango sales nightly: ${written} rows`);
-    return written;
   }
 
   private async fetchCompany(maincode: string, user: string, pass: string): Promise<MangoSaleRow[]> {
@@ -161,10 +171,23 @@ export class MangoSalesService {
     return out;
   }
 
+  /**
+   * Writes the rows that are new or have changed, and stamps every row Mango still has with the time
+   * of this read. With five reads a day, writing each unchanged sale again would be thousands of
+   * updates for nothing. Returns how many rows are stored.
+   */
   private async store(rows: MangoSaleRow[]): Promise<number> {
+    if (!rows.length) return 0;
+    const syncedAt = new Date();
+    const codes = [...new Set(rows.map((r) => r.maincode))];
+    const had = new Map((await this.db.mangoSale.findMany({ where: { maincode: { in: codes } } }))
+      .map((r) => [`${r.maincode}|${r.docno}`, r as unknown as MangoSaleRow]));
     let n = 0;
+    const same = new Map<string, string[]>();
     for (const r of rows) {
-      const data = { ...r, syncedAt: new Date() };
+      const old = had.get(`${r.maincode}|${r.docno}`);
+      if (old && sameSale(old, r)) { same.set(r.maincode, [...(same.get(r.maincode) ?? []), r.docno]); continue; }
+      const data = { ...r, syncedAt };
       await this.db.mangoSale.upsert({
         where: { maincode_docno: { maincode: r.maincode, docno: r.docno } },
         create: data,
@@ -172,6 +195,11 @@ export class MangoSalesService {
       }).then(() => { n += 1; }).catch((e) => {
         this.logger.warn(`mango sale ${r.maincode}/${r.docno}: ${(e as Error).message}`);
       });
+    }
+    for (const [maincode, docnos] of same) {
+      for (let i = 0; i < docnos.length; i += 5000) {
+        n += (await this.db.mangoSale.updateMany({ where: { maincode, docno: { in: docnos.slice(i, i + 5000) } }, data: { syncedAt } })).count;
+      }
     }
     return n;
   }

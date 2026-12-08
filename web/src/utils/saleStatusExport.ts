@@ -130,6 +130,8 @@ export interface SaleStatusExportMeta {
   agencyRows: number;
   /** The server's own counting rules, printed rather than restated. */
   basis: string[];
+  /** The period of the figures, as the page shows it. */
+  dates?: string;
 }
 
 /**
@@ -145,5 +147,5 @@ export function saleStatusNotes(meta: SaleStatusExportMeta): string[] {
     ? `FILTERED EXPORT — ${meta.sellers} salespeople, ${meta.agencyRows} matching agencies. `
       + 'Each salesperson row totals only their agencies in this file, NOT their whole book.'
     : `${meta.sellers} salespeople, ${meta.agencyRows} agency rows — no filter applied.`;
-  return [scope, ...meta.basis];
+  return [scope, ...(meta.dates ? [`Period: ${meta.dates}`] : []), ...meta.basis];
 }

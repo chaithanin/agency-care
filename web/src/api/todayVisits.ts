@@ -27,7 +27,8 @@
  * types. The fetch itself stays in the component.
  */
 
-import { planTypeLabel } from '../utils/reportTypes';
+import { planCategoryName } from '../utils/planCategory';
+import type { ReportState } from '../components/ReportMark';
 
 /** A visit plan as `GET /visits/plans?date=` returns it, narrowed to what the card reads. */
 export interface TodayVisitRow {
@@ -43,22 +44,31 @@ export interface TodayVisitRow {
   employee: { id: string; name: string; code: string };
   checkin?: { checkinAt?: string | null; checkOutAt?: string | null } | null;
   report?: { id: string; summary?: string | null } | null;
+  /** What the seller wrote (api/src/common/written-report.ts). */
+  written?: string | null;
+  /** What it was planned for, in words, and what was asked for. */
+  about?: string | null;
+  requestDetails?: string | null;
+  /** The server's one rule for "was it made, is the report written" (api/src/common/activity-progress.ts). */
+  reportState?: ReportState;
+  worked?: boolean;
+  followUpMissing?: boolean;
 }
 
+/** What the figures read: the same fields on this card and on Activity Plan. */
+export type VisitProgressRow = Pick<TodayVisitRow, 'status' | 'report' | 'reportState' | 'worked'>;
+
 /**
- * The four states that PARTITION today's plans — every row is in exactly one, and they sum to the
- * total. `VisitStatus` has eight values; these are the three buckets a reader of a daily card
- * cares about, plus `done`.
- *
- * `rescheduled` and `postponed` sit with `cancelled` rather than with "still to go": a plan moved
- * to another day is not work left in today, and counting it as outstanding would make the card
- * permanently red.
+ * `VisitStatus` in three groups. `rescheduled` and `postponed` sit with `cancelled` rather than with
+ * "still to go": a plan moved to another day is not work left in today, and counting it as
+ * outstanding would make the card permanently red.
  */
 const DONE = ['done'] as const;
 const TO_GO = ['pending', 'waiting_confirmation', 'confirmed', 'on_route'] as const;
 const OFF = ['cancelled', 'rescheduled', 'postponed'] as const;
 
-export type VisitTile = 'done' | 'reported' | 'toGo' | 'off';
+export const VISIT_TILES = ['done', 'reported', 'missing', 'toGo', 'off'] as const;
+export type VisitTile = (typeof VISIT_TILES)[number];
 
 /**
  * Every member of the `VisitStatus` enum, as the three buckets above already name them.
@@ -70,43 +80,32 @@ export type VisitTile = 'done' | 'reported' | 'toGo' | 'off';
  */
 export const VISIT_STATUS_NAMES: readonly string[] = [...TO_GO, ...DONE, ...OFF];
 
-/**
- * The statuses behind each tile, or null where the tile is not a status at all.
- *
- * `reported` is "completed AND has a write-up", which no `where.status` can express — so it is null
- * rather than `DONE`, and a caller building a link has to notice. Used by `visitTileDrillDown` to
- * work out on its own whether `/plans` can represent a tile, instead of a second list saying which.
- */
-export const VISIT_TILE_STATUSES: Record<VisitTile, readonly string[] | null> = {
-  done: DONE,
-  reported: null,
-  toGo: TO_GO,
-  off: OFF,
-};
-
 export const VISIT_TILE_LABEL: Record<VisitTile, string> = {
-  done: 'Completed',
-  reported: 'Written up',
+  done: 'Made',
+  reported: 'Report written',
+  missing: 'Report missing',
   toGo: 'Still to go',
   off: 'Cancelled or moved',
 };
 
-/** Whether a plan has a real write-up, by the same test the pending-reports figure uses. */
-export const hasWriteUp = (r: TodayVisitRow): boolean => !!r.report?.summary?.trim();
+/** The server says so; a page still open from before the rule falls back to the status. */
+const isMade = (r: VisitProgressRow): boolean => r.worked ?? r.status === 'done';
+const isWritten = (r: VisitProgressRow): boolean => (r.reportState ? r.reportState === 'written' : isMade(r) && !!r.report);
 
 /**
- * Which tile a row belongs to, for filtering the table under the figures.
+ * Which tile a row belongs to: the filter of the table under the figures, and of Activity Plan.
  *
- * `reported` deliberately OVERLAPS `done`: it is a sub-count of the completed ones, not a fifth
- * state. The card labels it that way, because a reader who adds all five figures together would
- * otherwise overcount — the failure already documented for `agency-care-capped-lists`.
+ * Made / still to go / cancelled or moved share the day out: every plan is in exactly one. Made is
+ * "it happened" (2026-12-08): a call made without its Next Action is made, although its status still
+ * reads Pending. The two report tiles OVERLAP them and are labelled that way on the card.
  */
-export function visitTileMatches(tile: VisitTile, r: TodayVisitRow): boolean {
+export function visitTileMatches(tile: VisitTile, r: VisitProgressRow): boolean {
   switch (tile) {
-    case 'done': return (DONE as readonly string[]).includes(r.status);
-    case 'reported': return (DONE as readonly string[]).includes(r.status) && hasWriteUp(r);
-    case 'toGo': return (TO_GO as readonly string[]).includes(r.status);
-    case 'off': return (OFF as readonly string[]).includes(r.status);
+    case 'done': return isMade(r);
+    case 'reported': return isWritten(r);
+    case 'missing': return r.reportState ? r.reportState === 'missing' : isMade(r) && !isWritten(r);
+    case 'toGo': return !isMade(r) && (TO_GO as readonly string[]).includes(r.status);
+    case 'off': return !isMade(r) && (OFF as readonly string[]).includes(r.status);
   }
 }
 
@@ -114,6 +113,7 @@ export interface VisitFigures {
   planned: number;
   done: number;
   reported: number;
+  missing: number;
   toGo: number;
   off: number;
   /**
@@ -131,7 +131,7 @@ export interface VisitFigures {
  * tile is a filter over that same array. A summary fetched separately from its list is how a tile
  * reading 3 opens a list of 7 with nothing on screen saying which is right.
  */
-export function visitFigures(rows: TodayVisitRow[]): VisitFigures {
+export function visitFigures(rows: readonly VisitProgressRow[]): VisitFigures {
   const n = (t: VisitTile) => rows.filter((r) => visitTileMatches(t, r)).length;
   const done = n('done');
   const toGo = n('toGo');
@@ -140,6 +140,7 @@ export function visitFigures(rows: TodayVisitRow[]): VisitFigures {
     planned: rows.length,
     done,
     reported: n('reported'),
+    missing: n('missing'),
     toGo,
     off,
     unclassified: rows.length - done - toGo - off,
@@ -155,6 +156,5 @@ export function visitClock(r: TodayVisitRow): string {
   return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 
-/** The Category this plan is filed under, in the words the Activity Report prints. */
-export const visitCategoryLabel = (r: TodayVisitRow): string =>
-  planTypeLabel(r) || 'Visit';
+/** The category in words; an activity with none is a visit. */
+export const visitCategoryLabel = (r: TodayVisitRow): string => planCategoryName(r) || 'Visit';

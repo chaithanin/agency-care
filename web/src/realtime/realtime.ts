@@ -32,6 +32,9 @@ export function connectRealtime() {
   });
   // per-user balloon notification (แสดง toast มุมขวาล่างทุกหน้า)
   socket.on('notify:new', (p: unknown) => dispatch('@notify', p));
+  // a follow-up of this user is due and rings, or was answered on another device (FollowUpRing)
+  socket.on('followup:ring', (p: unknown) => dispatch('@followup:ring', p));
+  socket.on('followup:stop', (p: unknown) => dispatch('@followup:stop', p));
   // "somebody is typing" — a signal, not data: it is dispatched like any other but never stored
   socket.on('chat:typing', (p: unknown) => dispatch('@chat:typing', p));
 }

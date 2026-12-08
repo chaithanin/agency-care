@@ -30,12 +30,12 @@ describe('a task is everybody\'s on it', () => {
   it('the calendar, month view, Sale Plan, Home and insights ask that way', () => {
     const s = read('api', 'src', 'scheduling', 'scheduling.service.ts');
     expect(s.match(/\.\.\.\(employeeId \? onTaskWhere\(employeeId\) : \{\}\)/g) ?? []).toHaveLength(2);
-    expect(s).toContain('where: { dueDate: { gte, lt }, ...onAnyTaskWhere(empIds) },');
+    expect(s).toContain('where: { dueDate: { gte, lt }, AND: [seenTasks], ...onAnyTaskWhere(empIds) },');
     expect(s).toContain('for (const who of peopleOnTask(tk, staffSet)) {');
     expect(s).not.toMatch(/task\.findMany\(\{\s*where: \{ dueDate: \{ gte, lt \}, assignedToId/);
     const h = read('api', 'src', 'home', 'home.service.ts');
     expect(h).toContain('where: { AND: [onTaskWhere(emp.id), overdueTaskWhere(today)] },');
-    expect(read('api', 'src', 'insights', 'insights.service.ts')).toContain('where: { ...onTaskWhere(employeeId), status:');
+    expect(read('api', 'src', 'insights', 'insights.service.ts')).toContain('where: { ...onTaskWhere(employeeId), AND: [seenTasks], status:');
   });
 });
 
@@ -52,7 +52,7 @@ describe('a task under an agency is on the Agency Matrix', () => {
   });
   it('for everybody on it, on its due date, with its agency row, opening the task', () => {
     const m = read('api', 'src', 'agency-matrix', 'agency-matrix.service.ts');
-    expect(m).toContain("where: { ...onTaskWhere(employeeId), agencyId: { not: null }, dueDate: { gte: from, lte: to }, status: { not: 'cancelled' } },");
+    expect(m).toContain("where: { ...onTaskWhere(employeeId), AND: [seenTasks], agencyId: { not: null }, dueDate: { gte: from, lte: to }, status: { not: 'cancelled' } },");
     expect(m).toContain('if (tk.agency && !listed.has(tk.agency.id)) { agencies.push(tk.agency as never); listed.add(tk.agency.id); }');
     expect(m).toContain('id: `tk:${tk.id}`');
     const p = read('web', 'src', 'pages', 'AgencyMatrixPage.tsx');

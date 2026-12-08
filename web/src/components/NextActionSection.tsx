@@ -1,18 +1,9 @@
 import { useState } from 'react';
-import { Divider, Typography, Stack, Chip, TextField, MenuItem, Button, Alert } from '@mui/material';
+import { Alert, Button, Stack } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import type { WorkflowProgress } from './VisitWorkflowPanel';
-import { formatDate } from '../utils/format';
-
-// #routine-visit-redesign — the Next Action options (auto-creates a follow-up task on save).
-// Moved verbatim out of VisitWorkflowPanel so the exact same UI/behaviour can be rendered either
-// inside the shared panel (generic templates) or at the END of the Visit Agency stage content.
-const NEXT_ACTIONS = [
-  { key: 'call_again', label: 'Call Again' }, { key: 'visit_again', label: 'Visit Again' },
-  { key: 'send_promotion', label: 'Send Promotion' }, { key: 'send_price', label: 'Send Price' },
-  { key: 'prepare_contract', label: 'Prepare Contract' }, { key: 'bring_customer', label: 'Bring Customer' },
-  { key: 'training', label: 'Training' }, { key: 'other', label: 'Other' },
-];
+import { useFollowUpForm } from '../hooks/useFollowUpForm';
+import FollowUpFields, { StillMissing } from './FollowUpFields';
 
 /**
  * The original visibility rule, exported so a caller can decide whether to render a surrounding
@@ -23,12 +14,10 @@ export function nextActionVisible(wf: WorkflowProgress | null): boolean {
 }
 
 /**
- * The Next Action section, extracted unchanged from VisitWorkflowPanel. Availability, fields,
- * validation, the PATCH endpoint and the persistence/refresh contract are all identical to the
- * previous inline implementation — this is a render-location extraction only (Option A). The caller
- * decides WHERE it renders (in the panel for generic templates; at the end of RoutineVisitFlow for
- * Visit Agency). The internal gate keeps the original visibility rule: templates whose step list
- * includes 'next_action', and never while still at the Plan stage (or once a next action is set).
+ * The follow-up asked on its own, where there is no report form to ask it in: after "Unable to Check-in",
+ * and on the earlier templates before their check-in. It is the same three answers as in the report form -
+ * next step, day and time - and makes the same activity, task and ring (owner, 2026-12-08). Once set, the
+ * follow-up card of the page shows it.
  */
 export default function NextActionSection({
   wf,
@@ -39,21 +28,21 @@ export default function NextActionSection({
   isSales: boolean;
   onChanged: (wf: WorkflowProgress) => void;
 }) {
-  const [nextType, setNextType] = useState('');
-  const [nextAt, setNextAt] = useState('');
+  const next = useFollowUpForm(null, true);
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
 
-  if (!wf || !nextActionVisible(wf)) return null;
+  if (!wf || !isSales || wf.nextActionType || !nextActionVisible(wf)) return null;
 
-  const saveNext = async () => {
-    if (!nextType || saving) return;
-    setSaving(true);
+  const save = async () => {
+    if (saving || next.missing.length) return;
+    setSaving(true); setErr('');
     try {
-      const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${wf.planId}/workflow/next-action`, { type: nextType, at: nextAt || undefined });
+      const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${wf.planId}/workflow/next-action`, {
+        type: next.value.type, at: next.value.date, time: next.value.time,
+      });
       onChanged(data);
-      setNextType('');
-      setNextAt('');
+      next.reset();
     } catch (e) {
       setErr(errMsg(e));
     } finally {
@@ -62,22 +51,13 @@ export default function NextActionSection({
   };
 
   return (
-    <>
-      <Divider sx={{ my: 1.5 }}><Typography variant="caption" color="text.secondary">Next Action</Typography></Divider>
-      {err && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setErr('')}>{err}</Alert>}
-      {wf.nextActionType ? (
-        <Chip size="small" color="success"
-          label={`${NEXT_ACTIONS.find((n) => n.key === wf.nextActionType)?.label ?? wf.nextActionType}${wf.nextActionAt ? ` · ${formatDate(wf.nextActionAt)}` : ''} — task created`} />
-      ) : isSales ? (
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-          <TextField select size="small" label="Next action" value={nextType} onChange={(e) => setNextType(e.target.value)} sx={{ minWidth: 180 }}>
-            {NEXT_ACTIONS.map((n) => <MenuItem key={n.key} value={n.key}>{n.label}</MenuItem>)}
-          </TextField>
-          <TextField size="small" type="date" label={wf.template === 'routine_visit' ? 'Due date' : 'When'} required={wf.template === 'routine_visit'} value={nextAt} onChange={(e) => setNextAt(e.target.value)} InputLabelProps={{ shrink: true }} />
-          {/* #routine-visit-redesign — Task + Due Date are both required for this template; other templates keep the date optional. */}
-          <Button size="small" variant="contained" onClick={saveNext} disabled={saving || !nextType || (wf.template === 'routine_visit' && !nextAt)}>Save</Button>
-        </Stack>
-      ) : <Typography variant="body2" color="text.secondary">—</Typography>}
-    </>
+    <Stack spacing={1.5} sx={{ mt: 1.5 }}>
+      {err && <Alert severity="error" onClose={() => setErr('')}>{err}</Alert>}
+      <FollowUpFields form={next} />
+      <StillMissing items={next.missing} />
+      <Button variant="contained" sx={{ alignSelf: 'flex-start' }} onClick={save} disabled={saving || next.missing.length > 0}>
+        {saving ? 'Saving...' : 'Save the follow-up'}
+      </Button>
+    </Stack>
   );
 }

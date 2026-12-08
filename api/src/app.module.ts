@@ -90,6 +90,7 @@ import { DealsModule } from './deals/deals.module';
 import { UnitHoldModule } from './deals/unit-hold.module';
 import { Crm360Module } from './crm360/crm360.module';
 import { ManagerReportModule } from './manager-report/manager-report.module';
+import { WorkLedgerModule } from './work-ledger/work-ledger.module';
 import { AcquisitionModule } from './acquisition/acquisition.module';
 import { DepositsModule } from './deposits/deposits.module';
 import { VenioModule } from './venio/venio.module';
@@ -119,6 +120,7 @@ import { LegacyModule } from './legacy/legacy.module';
 import { BookingIntegrationModule } from './integrations/booking/booking-integration.module';
 import { TagModule } from './tag/tag.module';
 import { ChatModule } from './chat/chat.module';
+import { RecordChatModule } from './record-chat/record-chat.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { MarketingReportModule } from './marketing-report/marketing-report.module';
 import { ZohoModule } from './integrations/zoho/zoho.module';
@@ -243,6 +245,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     DealsModule,
     Crm360Module,
     ManagerReportModule,
+    WorkLedgerModule,
     AcquisitionModule,
     DepositsModule,
     VenioModule,
@@ -275,6 +278,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     BookingIntegrationModule,
     TagModule,
     ChatModule,
+    RecordChatModule,
   ],
   controllers: [AppController, CspReportController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

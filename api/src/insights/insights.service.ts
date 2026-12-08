@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { SELLING_POSITIONS } from '../common/positions';
 import { bangkokToday, businessDay, businessDayStart } from '../common/day-range';
 import { isTaskOverdue } from '../task/task-overdue.rules';
+import { seenBy } from '../task/task-private.rules';
 
 const DAY = 86400000;
 
@@ -118,7 +119,7 @@ export class InsightsService {
   }
 
   // รายละเอียด seller คนเดียว — งานวันนี้ + ตารางติดตาม + agency พาลูกค้า
-  async seller(employeeId: string, period?: string) {
+  async seller(employeeId: string, period?: string, viewerId?: string) {
     const now = Date.now();
     const {
       monthKey, monthKeyEnd, monthStart, monthEnd, todayKey, tomorrowKey, todayStart, todayEnd, weekKey, weekStart,
@@ -129,6 +130,7 @@ export class InsightsService {
     });
     if (!emp) return null;
 
+    const seenTasks = await seenBy(this.prisma, viewerId);
     const [leads, tasks, visitsToday, visitsWeek, visitsMonth] = await Promise.all([
       this.prisma.customerLead.findMany({
         select: {
@@ -138,7 +140,7 @@ export class InsightsService {
         },
       }),
       this.prisma.task.findMany({
-        where: { ...onTaskWhere(employeeId), status: { in: ['pending', 'in_progress'] }, dueDate: { lt: tomorrowKey } },
+        where: { ...onTaskWhere(employeeId), AND: [seenTasks], status: { in: ['pending', 'in_progress'] }, dueDate: { lt: tomorrowKey } },
         select: { id: true, title: true, tag: true, dueDate: true, status: true, carryCount: true, agency: { select: { name: true } } },
         orderBy: { dueDate: 'asc' }, take: 100,
       }),

@@ -7,8 +7,9 @@ import {
   MAX_EMPLOYEE_IDS, planQueryFromUrl, planQueryToParams, visitTileDrillDown,
 } from '../../../web/src/api/planQuery';
 import {
-  VISIT_STATUS_NAMES, VISIT_TILE_LABEL, VISIT_TILE_STATUSES, type VisitTile,
+  VISIT_STATUS_NAMES, VISIT_TILES, type VisitTile, visitFigures, visitTileMatches,
 } from '../../../web/src/api/todayVisits';
+import { PLAN_CATEGORIES } from '../../../web/src/utils/planCategory';
 
 /**
  * `/plans` opens the days its URL names, and the Dashboard's visit figures can open out (2026-11-11).
@@ -33,9 +34,8 @@ import {
  *      handed to a Select with no matching option — MUI renders that blank while still filtering.
  *   4. `?tab=` survives a keystroke. `/plans` renders `ActivityPlanPage`, which reads `?tab=office`;
  *      rebuilding the query from scratch would drop it. The pair is the invariant, not either end.
- *   5. An INEXACT drill-down never carries a status, and exactness is derived from the tile's own
- *      bucket — so widening `DONE` turns the link inexact by itself rather than leaving a stale
- *      claim in a comment.
+ *   5. A figure opens as many rows as it counted (2026-12-08). The link carries the figure itself
+ *      (`progress=`), and both pages ask the same `visitTileMatches`.
  *   6. The server's day range stays INCLUSIVE at both ends. The whole drill-down rests on
  *      `from=to=today` meaning that one day; `lte` → `lt` would make every such link empty.
  */
@@ -149,7 +149,7 @@ describe('planQueryFromUrl — status, sellers, search', () => {
 });
 
 describe('planQueryToParams', () => {
-  const base = { from: '2026-11-01', to: '2026-11-11', status: '', actionType: '', employeeIds: [] as string[], search: '' };
+  const base = { from: '2026-11-01', to: '2026-11-11', status: '', actionType: '', employeeIds: [] as string[], category: '', progress: '' as const, search: '' };
 
   it('keeps ?tab= and anything else it does not own', () => {
     const out = planQueryToParams(base, new URLSearchParams('tab=office&open=xyz'));
@@ -165,9 +165,9 @@ describe('planQueryToParams', () => {
   });
 
   it('removes a filter that is cleared, instead of leaving status= in the URL', () => {
-    const was = new URLSearchParams('status=done&search=blue&employeeIds=e1&actionType=visit');
+    const was = new URLSearchParams('status=done&search=blue&employeeIds=e1&actionType=visit&category=we_visit&progress=missing');
     const out = planQueryToParams(base, was);
-    for (const k of ['status', 'search', 'employeeIds', 'actionType']) expect(out.get(k)).toBeNull();
+    for (const k of ['status', 'search', 'employeeIds', 'actionType', 'category', 'progress']) expect(out.get(k)).toBeNull();
     // Control: the same call DOES write them when they are set, so the assertions above are about
     // clearing and not about a function that writes nothing.
     const set = planQueryToParams(
@@ -181,54 +181,52 @@ describe('planQueryToParams', () => {
   });
 
   it('round-trips: what it writes is what it reads back', () => {
-    const q = { from: '2026-02-01', to: '2026-02-28', status: 'on_route', actionType: 'call', employeeIds: ['e9'], search: 'x' };
+    const q = { from: '2026-02-01', to: '2026-02-28', status: 'on_route', actionType: 'call', employeeIds: ['e9'], category: 'we_visit', progress: 'missing' as const, search: 'x' };
     expect(planQueryFromUrl(planQueryToParams(q, new URLSearchParams()), DEF)).toEqual(q);
   });
 });
 
 describe('visitTileDrillDown', () => {
   const DAY = '2026-11-11';
+  const row = (status: string, worked: boolean, reportState: string, extra: object = {}) => ({ status, worked, reportState, ...extra }) as any;
+  /** One of every kind: made and written, made and not written, a call made whose status still reads Pending. */
+  const ROWS = [
+    row('done', true, 'written', { workflowTemplate: 'routine_visit' }),
+    row('done', true, 'missing', { workflowTemplate: 'routine_visit' }),
+    row('pending', true, 'missing', { workflowTemplate: 'call_appointment', communicationType: 'call' }),
+    row('pending', false, 'waiting', { workflowTemplate: 'call_appointment' }),
+    row('confirmed', false, 'missing', { workflowTemplate: 'agency_visits_us' }),
+    row('cancelled', false, 'cancelled', { workflowTemplate: 'routine_visit' }),
+  ];
+  const opened = (href: string) => planQueryFromUrl(href.replace(/^[^?]*/, ''), DEF);
 
   it('opens the whole day when no tile is picked', () => {
     const d = visitTileDrillDown(null, DAY);
     expect(d.href).toBe(`/plans?from=${DAY}&to=${DAY}`);
-    expect(d.exact).toBe(true);
+    expect(d.label).toBe('Open today in Activity Plan');
   });
 
-  it('is exact exactly when the tile is ONE status — derived, not listed', () => {
-    for (const tile of Object.keys(VISIT_TILE_STATUSES) as VisitTile[]) {
-      const statuses = VISIT_TILE_STATUSES[tile];
-      const d = visitTileDrillDown(tile, DAY);
-      expect(d.exact).toBe(statuses?.length === 1);
-    }
-    // Control: the loop saw both answers. Without this, a function hardwired to one of them passes.
-    const answers = (Object.keys(VISIT_TILE_STATUSES) as VisitTile[])
-      .map((t) => visitTileDrillDown(t, DAY).exact);
-    expect(answers).toContain(true);
-    expect(answers).toContain(false);
-  });
-
-  it('carries the status for the one tile that can be expressed', () => {
-    expect(visitTileDrillDown('done', DAY).href).toBe(`/plans?from=${DAY}&to=${DAY}&status=done`);
-    // and the status it carries is a real enum member, so the server will not refuse it
-    expect(planQueryFromUrl(visitTileDrillDown('done', DAY).href.replace(/^[^?]*/, ''), DEF).status)
-      .toBe('done');
-  });
-
-  it('NEVER carries a status when the destination is wider than the figure', () => {
-    for (const tile of ['toGo', 'off', 'reported'] as VisitTile[]) {
-      const d = visitTileDrillDown(tile, DAY);
-      expect(d.exact).toBe(false);
-      expect(d.href).not.toContain('status=');
-      // and it says so, rather than reading like an exact link
-      expect(d.label).toBe('Open all of today in Activity Plan');
+  it('every tile opens exactly the rows it counted: the same day, the same rule', () => {
+    const figures = visitFigures(ROWS);
+    for (const tile of VISIT_TILES) {
+      const q = opened(visitTileDrillDown(tile, DAY).href);
+      expect([q.from, q.to, q.progress]).toEqual([DAY, DAY, tile]);
+      // Activity Plan filters with the progress it read from the URL
+      const listed = ROWS.filter((r) => visitTileMatches(q.progress as VisitTile, r));
+      expect([tile, listed.length]).toEqual([tile, figures[tile]]);
+      expect(listed.length).toBeGreaterThan(0); // control: no 0 = 0
     }
   });
 
-  it('labels reported as the subset it is, so the inexact tooltip reads correctly', () => {
-    // `reported` is "completed AND written up" — not a status, which is why it is null here.
-    expect(VISIT_TILE_STATUSES.reported).toBeNull();
-    expect(VISIT_TILE_LABEL.reported).toBe('Written up');
+  it('never carries a status: "made" is not one status, and a status would hide rows of the figure', () => {
+    for (const tile of VISIT_TILES) expect(visitTileDrillDown(tile, DAY).href).not.toContain('status=');
+  });
+
+  it('takes the category of the card along, and a category nobody knows is dropped', () => {
+    for (const c of PLAN_CATEGORIES) {
+      expect(opened(visitTileDrillDown('done', DAY, c.key).href)).toMatchObject({ category: c.key, progress: 'done' });
+    }
+    expect(planQueryFromUrl('?category=nonsense&progress=nonsense', DEF)).toMatchObject({ category: '', progress: '' });
   });
 });
 
@@ -285,7 +283,7 @@ describe('the screens behind the helpers', () => {
   });
 
   it('the Dashboard card renders the drill-down, not merely imports it', () => {
-    expect(DASH).toContain('visitTileDrillDown(tile, businessToday())');
+    expect(DASH).toContain('visitTileDrillDown(tile, businessToday(), category)');
     expect(DASH).toContain('to={drill.href}');
     expect(DASH).toContain('{drill.label}');
   });

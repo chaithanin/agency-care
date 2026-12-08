@@ -5,11 +5,12 @@
  * new agency").
  *
  * The dropdown offered two values, Visit Agency and Call / Text, so a report about a customer an
- * agency brought had to be filed as a call. The eight types are:
+ * agency brought had to be filed as a call. Later that day she asked for the direction too: "don't put
+ * together call / text ... or we call or call us, text them, text us". The ten types are:
  *
- *   Call, Text                  the Call / Text plan (`call_appointment`), one of the two
+ *   Call Agency, Text Agency    the Call / Text plan (`call_appointment`), one of the two: WE made contact
  *   We Visit the Agency Office  the Visit Agency plan (`routine_visit`) - GPS check-in, photo, check-out
- *   the other five              the REPORT-ONLY types below
+ *   the other seven             the REPORT-ONLY types below, with the agency calling or texting US
  *
  * A report-only type is work that did not happen at the agency's office and was not a call: it has
  * no check-in and no call to record, so its steps are Plan, Report, Next Action. Its key is stored in
@@ -39,7 +40,7 @@ export const REPORT_ONLY_TYPES = {
     kind: 'other', matrix: 'other', category: 'customer_visit', saleKey: 'customer', column: 'customer',
   },
   agency_visits_us: {
-    label: 'Agency Visit',
+    label: 'Agency Visits Us',
     kind: 'visit_us', matrix: 'visit_us', category: 'agency_visit', saleKey: 'visit_us', column: 'other',
   },
   orientation: {
@@ -49,6 +50,16 @@ export const REPORT_ONLY_TYPES = {
   new_agency: {
     label: 'New Agency',
     kind: 'other', matrix: 'other', category: 'agency_visit', saleKey: 'new_agency', column: 'other',
+  },
+  // The agency contacted us. Not `call`: that kind is the calls and texts WE made, which is what the
+  // CALL and TEXT columns, the call target and the Matrix's C count.
+  agency_called_us: {
+    label: 'Agency Called Us',
+    kind: 'other', matrix: 'other', category: 'call_text', saleKey: 'call', column: 'other',
+  },
+  agency_texted_us: {
+    label: 'Agency Texted Us',
+    kind: 'other', matrix: 'other', category: 'call_text', saleKey: 'line', column: 'other',
   },
 } as const;
 
@@ -112,7 +123,7 @@ export function planTypeWhere(type: string): Record<string, unknown> | null {
   return isReportOnlyType(key) ? { workflowTemplate: key } : null;
 }
 
-/** "Call", "Text", "We Visit the Agency Office", "Old Customer" - the words the dropdown uses. */
+/** "Call Agency", "We Visit the Agency Office", "Old Customer" - the words the dropdown uses. */
 export function planTypeLabel(p: {
   workflowTemplate?: string | null; communicationType?: string | null; plannedCommunicationType?: string | null;
 }): string | null {
@@ -121,7 +132,7 @@ export function planTypeLabel(p: {
   if (p.workflowTemplate === 'routine_visit') return 'We Visit the Agency Office';
   if (p.workflowTemplate === 'call_appointment') {
     const said = [p.communicationType, p.plannedCommunicationType].find((v) => v === 'call' || v === 'text');
-    return said === 'call' ? 'Call' : said === 'text' ? 'Text' : 'Call / Text';
+    return said === 'call' ? 'Call Agency' : said === 'text' ? 'Text Agency' : 'Call / Text';
   }
   return null;
 }

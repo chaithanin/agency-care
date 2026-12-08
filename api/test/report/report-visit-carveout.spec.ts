@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { ReportService } from '../../src/report/report.service';
+import { workedWhere } from '../../src/common/activity-progress';
 import { NOT_PHYSICAL_TEMPLATES } from '../../src/common/reporting-metrics';
 
 /**
@@ -8,7 +9,7 @@ import { NOT_PHYSICAL_TEMPLATES } from '../../src/common/reporting-metrics';
  */
 
 function makeReportService(prisma: any): ReportService {
-  return new ReportService(prisma);
+  return new ReportService(prisma, {} as never);
 }
 const MANAGER = { id: 'u1', role: 'manager', activeRole: 'manager' } as any; // roleFilter → {} (no prisma call)
 
@@ -102,10 +103,10 @@ describe('#reporting-R2 report.service — Daily Visit Tracker', () => {
     } as any;
 
     await makeReportService(prisma).dailyTracker(2026, 8, 1);
-    expect(capturedWhere.OR).toEqual([
+    expect(capturedWhere.AND).toEqual([workedWhere(), { OR: [
       { workflowTemplate: { notIn: NOT_PHYSICAL_TEMPLATES } },
       { workflowTemplate: null },
-    ]);
+    ] }]);
     // A completed Call/Text can never satisfy a physical Visit target because it is filtered out here.
   });
 });

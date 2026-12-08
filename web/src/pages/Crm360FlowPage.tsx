@@ -3,8 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Button, useTheme } from '@mui/material';
 import {
   Box, Menu, MenuItem, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent,
-  IconButton, List, ListItemButton, ListItemText, LinearProgress, Tooltip,
-  ToggleButton, ToggleButtonGroup,
+  Chip, IconButton, LinearProgress, Tooltip, ToggleButton, ToggleButtonGroup, useMediaQuery,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
@@ -25,19 +24,67 @@ import { exportCsv } from '../utils/csvExport';
 import { exportTableToPdf } from '../utils/exportPdf';
 import { businessMonth, businessToday, shiftYmd } from '../utils/today';
 import LoadError from '../components/LoadError';
+import SearchField from '../components/SearchField';
+import WrittenReport from '../components/WrittenReport';
+import ReportMark, { reportMarkText, type ReportState } from '../components/ReportMark';
+import TablePager from '../components/TablePager';
+import { usePagination } from '../hooks/usePagination';
+import { textMatches } from '../utils/textMatch';
 import PeriodSnapshot from '../components/PeriodSnapshot';
 import RecordActions from '../components/RecordActions';
+import RecordChat from '../components/RecordChat';
 import BookingQuotationsPanel from '../components/BookingQuotationsPanel';
 import { CardSkeleton } from '../components/Skeletons';
 import { statusLabel } from '../utils/status';
+import { stickyTools } from '../utils/stickyTools';
 import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
 
 // ── PIC·Purpose drill-down: report(s) behind one dashboard row (read-only slim summary, no photos) ──
-// The extra fields come with the tagged drill-down (2026-11-26); the PIC·Purpose rows send only the first four.
 export type PicVisitRef = {
   id: string; date: string; customer: string | null; status: string;
   agency?: string | null; agencyId?: string | null; leadId?: string | null; pic?: string; purpose?: string;
+  /** What was written about the visit, cut at 1,000 characters (api/src/common/written-report.ts). */
+  written?: string | null;
+  /** Is the report written, missing or not due yet (api/src/common/office-visit-progress.ts). */
+  reportState?: ReportState;
+  /** Some of it is written and a part it needs is still empty. */
+  unfinished?: boolean;
 };
+/** Where a search of the visits looks: every text the row shows. */
+const visitText = (v: PicVisitRef) => [
+  v.customer, v.agency, v.pic, v.purpose, statusLabel(v.status), formatDate(v.date), v.written, reportMarkText(v), v.unfinished ? 'report not finished' : '',
+];
+const told = (t?: string | null) => (t && t !== '—' ? t : '');
+
+/** The report mark of an office visit; "not finished" when a part of it is still empty. */
+function VisitMark({ v }: { v: PicVisitRef }) {
+  if (v.unfinished) return <Chip size="small" label="Report not finished" color="warning" variant="outlined" sx={{ fontWeight: 700 }} />;
+  if (v.reportState) return <ReportMark reportState={v.reportState} />;
+  return <Chip size="small" label={statusLabel(v.status)} color={isPending(v) ? 'error' : 'success'} variant="outlined" />;
+}
+
+/**
+ * One visit in the list: who and when on the left, what the seller wrote on the right, where the
+ * manager drew it (2026-12-08). On a phone the report is under the rest.
+ */
+function VisitLine({ v, selected, query, onPick }: { v: PicVisitRef; selected: boolean; query: string; onPick: () => void }) {
+  return (
+    <Box role="button" tabIndex={0} aria-expanded={selected} onClick={onPick}
+      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onPick(); } }}
+      sx={{
+        display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'minmax(0, 2fr) minmax(0, 3fr)' }, columnGap: 3, rowGap: 0.75, px: 1, py: 1.25,
+        borderTop: '1px solid', borderColor: 'divider', cursor: 'pointer', bgcolor: selected ? 'action.selected' : undefined, '&:hover': { bgcolor: 'action.hover' },
+      }}>
+      <Box>
+        <Typography variant="body1" fontWeight={700}>{v.customer ?? '—'}</Typography>
+        <Typography variant="body2">{[formatDate(v.date), told(v.agency)].filter(Boolean).join(' · ')}</Typography>
+        <Typography variant="body2" color="text.secondary">{[told(v.pic), told(v.purpose)].filter(Boolean).join(' · ')}</Typography>
+        <Box sx={{ mt: 0.5 }}><VisitMark v={v} /></Box>
+      </Box>
+      <WrittenReport text={v.written} query={query} lines={4} />
+    </Box>
+  );
+}
 /** Every figure's visits, tagged by the server where it counted them (api/src/crm360/drill.rules.ts). */
 type DrillPayload = { visits: PicVisitRef[]; tags: Record<string, number[]> };
 // completed / total reports in the drill-down modal (completed = the visit's My Day status is 'completed').
@@ -51,10 +98,10 @@ const isPending = (v: PicVisitRef) => v.status !== 'completed';
 function SummaryRow({ label, value }: { label: string; value?: React.ReactNode }) {
   if (value === undefined || value === null || value === '') return null;
   return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 1, py: 0.45, borderTop: '1px solid', borderColor: 'divider' }}>
-      <Typography variant="caption" color="text.secondary">{label}</Typography>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '104px minmax(0, 1fr)', sm: '150px minmax(0, 1fr)' }, gap: 1, py: 0.6, borderTop: '1px solid', borderColor: 'divider' }}>
+      <Typography variant="body2" color="text.secondary">{label}</Typography>
       {/* a div, not a <p>: the Sales row puts person chips (divs) in here */}
-      <Typography component="div" variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{value}</Typography>
+      <Typography component="div" variant="body1" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{value}</Typography>
     </Box>
   );
 }
@@ -66,6 +113,13 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
   const [selId, setSelId] = useState<string | null>(visits.length === 1 ? visits[0].id : null);
   // Calendar view of the reports behind one cell (owner, stage 2).
   const [visitView, setVisitView] = useState<'list' | 'calendar'>('list');
+  const [query, setQuery] = useState('');
+  const [missingOnly, setMissingOnly] = useState(false);
+  const phone = useMediaQuery(useTheme().breakpoints.down('sm'));
+  const missing = visits.filter((x) => x.reportState === 'missing').length;
+  const listed = visits.filter((x) => (!missingOnly || x.reportState === 'missing') && textMatches(visitText(x), query));
+  // "All time" lists thousands of visits
+  const pg = usePagination(listed, 'crm360.visits');
   const [v, setV] = useState<OfficeVisit | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState('');
@@ -76,73 +130,24 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
   // Office-visit sales are resolved through `user.findMany` on the server, so these are user ids.
   const photos = useStaffPhotos();
   useEffect(() => {
-    if (!selId) { setV(null); return; }
+    if (!selId) { setV(null); return undefined; }
+    let current = true; // a slow answer must not unfold under the next report
     setLoading(true);
     setLoadErr('');
-    officeVisitsApi.get(selId).then(setV).catch((e) => { setV(null); setLoadErr(errMsg(e)); }).finally(() => setLoading(false));
+    officeVisitsApi.get(selId)
+      .then((r) => { if (current) setV(r); })
+      .catch((e) => { if (current) { setV(null); setLoadErr(errMsg(e)); } })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
   }, [selId, retry]);
-  return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle sx={{ pr: 6 }}>
-        <Typography sx={{ fontWeight: 700, fontSize: 16 }}>{pic} · {purpose}</Typography>
-        <Typography variant="caption" color="text.secondary">{period} · {visits.length} report{visits.length > 1 ? 's' : ''} · <Box component="span" sx={{ color: qtyColor(visits), fontWeight: 700 }}>{qtyDone(visits)}/{visits.length} completed</Box></Typography>
-        <Tooltip title="Close"><IconButton onClick={onClose} aria-label="Close" sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton></Tooltip>
-      </DialogTitle>
-      <DialogContent dividers>
-        {visits.length > 1 && (
-          <>
-            {/*
-              Calendar view (owner, stage 2). The reports behind one cell each carry a date, and
-              seeing them across the month answers the question a list cannot: whether the work was
-              spread out or bunched into a few days. Clicking a day opens that report, exactly as
-              clicking the row below does.
-            */}
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
-              <ToggleButtonGroup size="small" exclusive value={visitView} onChange={(_, v) => { if (v) setVisitView(v); }}>
-                <ToggleButton value="list" aria-label="List view"><ViewListIcon fontSize="small" /></ToggleButton>
-                <ToggleButton value="calendar" aria-label="Calendar view"><CalendarMonthIcon fontSize="small" /></ToggleButton>
-              </ToggleButtonGroup>
-              <Typography variant="caption" color="text.secondary">
-                {visitView === 'calendar' ? 'The same reports, by day' : `${visits.length} reports`}
-              </Typography>
-            </Stack>
-            {visitView === 'calendar' ? (
-              <Box sx={{ mb: 1 }}>
-                <MonthCalendar
-                  // The cell belongs to one period, so the calendar opens on it rather than today.
-                  month={/^\d{4}-\d{2}/.test(period) ? period.slice(0, 7) : businessMonth()}
-                  onMonthChange={() => undefined}
-                  items={visits.map((vv) => ({
-                    id: vv.id,
-                    date: vv.date,
-                    label: vv.customer ?? 'Report',
-                    sub: statusLabel(vv.status),
-                    color: (isPending(vv) ? 'error' : 'success') as 'error' | 'success',
-                  }))}
-                  onItemClick={(it) => setSelId(it.id)}
-                  dense
-                  emptyHint="No reports fall in this month."
-                />
-              </Box>
-            ) : (
-              <List dense disablePadding sx={{ mb: 1 }}>
-                {visits.map((vv) => (
-                  <ListItemButton key={vv.id} selected={vv.id === selId} onClick={() => setSelId(vv.id)} sx={{ borderRadius: 1 }}>
-                    <ListItemText primary={`${formatDate(vv.date)} · ${vv.customer ?? '—'}${vv.agency ? ` · ${vv.agency}` : ''}`}
-                      secondary={`${isPending(vv) ? `● Pending (${statusLabel(vv.status)})` : `✓ ${statusLabel(vv.status)}`}${vv.pic && vv.pic !== '—' ? ` · ${vv.pic}` : ''}${vv.purpose && vv.purpose !== '—' ? ` · ${vv.purpose}` : ''}`}
-                      primaryTypographyProps={{ fontSize: 13 }}
-                      secondaryTypographyProps={{ fontSize: 11, sx: { color: isPending(vv) ? '#ef4444' : '#16a34a', fontWeight: isPending(vv) ? 700 : 500 } }} />
-                  </ListItemButton>
-                ))}
-              </List>
-            )}
-          </>
-        )}
-        {!selId && visits.length > 1 && <Typography variant="body2" color="text.secondary">Select a report above to view its summary.</Typography>}
-        {loading && <LinearProgress />}
-        {loadErr && !loading && <LoadError what="this report" error={loadErr} compact onRetry={() => setRetry((n) => n + 1)} />}
-        {v && (
-          <Box>
+  /** The report that was opened. In the list it unfolds under its own row, so the reader keeps the place. */
+  const summary = selId && (
+    <Box sx={{ px: 1, pb: 2 }}>
+      {loading && <LinearProgress />}
+      {loadErr && !loading && <LoadError what="this report" error={loadErr} compact onRetry={() => setRetry((n) => n + 1)} />}
+      {v && !loading && (
+        <Stack direction={{ xs: 'column', md: 'row' }} gap={3} alignItems="stretch">
+          <Box sx={{ flex: 3, minWidth: 0 }}>
             <SummaryRow label="Date / Time" value={formatDateTime(v.visitAt)} />
             <SummaryRow label="Customer" value={v.customerName} />
             <SummaryRow label="Type" value={purposeLabel(v.purpose)} />
@@ -185,10 +190,81 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
                 </Button>
               )}
             </Stack>
+            {/* the people of this visit and anybody tagged talk here and are rung (2026-12-08) */}
+            <Box sx={{ mt: 2 }}><RecordChat type="office_visit" id={v.id} /></Box>
           </Box>
+        </Stack>
+      )}
+    </Box>
+  );
+  const inList = visits.length > 1 && visitView === 'list' && pg.pageRows.some((x) => x.id === selId);
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="lg" fullWidth fullScreen={phone}>
+      <DialogTitle component="div" sx={{ pr: 6 }}>
+        <Typography component="h2" variant="h6" fontWeight={700}>{pic} · {purpose}</Typography>
+        <Typography variant="body2" color="text.secondary">{period} · {visits.length} report{visits.length > 1 ? 's' : ''} · <Box component="span" sx={{ color: qtyColor(visits), fontWeight: 700 }}>{qtyDone(visits)}/{visits.length} completed</Box></Typography>
+        <Tooltip title="Close"><IconButton onClick={onClose} aria-label="Close" sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton></Tooltip>
+      </DialogTitle>
+      <DialogContent dividers sx={{ px: { xs: 1.5, sm: 3 } }}>
+        {visits.length > 1 && (
+          <>
+            {/*
+              Calendar view (owner, stage 2). The reports behind one cell each carry a date, and
+              seeing them across the month answers the question a list cannot: whether the work was
+              spread out or bunched into a few days. Clicking a day opens that report, exactly as
+              clicking the row below does.
+            */}
+            <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={stickyTools}>
+              <SearchField value={query} onChange={setQuery} placeholder="Search customer, agency, seller or report" width="min(360px, 100%)" />
+              <ToggleButtonGroup size="small" exclusive value={visitView} onChange={(_, v) => { if (v) setVisitView(v); }}>
+                <ToggleButton value="list" aria-label="List view"><ViewListIcon fontSize="small" /></ToggleButton>
+                <ToggleButton value="calendar" aria-label="Calendar view"><CalendarMonthIcon fontSize="small" /></ToggleButton>
+              </ToggleButtonGroup>
+              {visits.some((x) => x.reportState) && (
+                <Chip label={`Report missing (${missing})`} color={missing ? 'error' : 'default'} variant={missingOnly ? 'filled' : 'outlined'}
+                  aria-pressed={missingOnly} onClick={() => setMissingOnly((m) => !m)} sx={{ fontWeight: 700 }} />
+              )}
+              <Typography variant="body2" color="text.secondary" role="status">
+                {listed.length !== visits.length ? `${listed.length} of ${visits.length} reports` : visitView === 'calendar' ? 'The same reports, by day' : 'Click a report to open it'}
+              </Typography>
+            </Stack>
+            {visitView === 'calendar' ? (
+              <Box sx={{ mb: 1 }}>
+                <MonthCalendar
+                  // The cell belongs to one period, so the calendar opens on it rather than today.
+                  month={/^\d{4}-\d{2}/.test(period) ? period.slice(0, 7) : businessMonth()}
+                  onMonthChange={() => undefined}
+                  items={listed.map((vv) => ({
+                    id: vv.id,
+                    date: vv.date,
+                    label: vv.customer ?? 'Report',
+                    sub: reportMarkText(vv) || statusLabel(vv.status),
+                    color: (isPending(vv) ? 'error' : 'success') as 'error' | 'success',
+                  }))}
+                  onItemClick={(it) => setSelId(it.id)}
+                  dense
+                  emptyHint="No reports fall in this month."
+                />
+              </Box>
+            ) : (
+              <Box sx={{ mb: 1 }}>
+                {!listed.length && <Typography variant="body1" color="text.secondary" sx={{ py: 2 }}>{query.trim() ? `No report matches “${query}”.` : 'No report is missing here.'}</Typography>}
+                {pg.pageRows.map((vv) => (
+                  <Box key={vv.id}>
+                    <VisitLine v={vv} selected={vv.id === selId} query={query} onPick={() => setSelId((id) => (id === vv.id ? null : vv.id))} />
+                    {vv.id === selId && summary}
+                  </Box>
+                ))}
+                <TablePager {...pg.pager} />
+              </Box>
+            )}
+          </>
         )}
+        {visits.length === 1 && <Box sx={{ px: 1, pb: 1 }}><VisitMark v={visits[0]} /></Box>}
+        {!inList && summary}
         {/*
-          Saving reloads the summary above. The list of reports and the figures on the page behind
+          Saving reloads the summary. The list of reports and the figures on the page behind
           keep what they showed when the drill-down opened, as they always have; they are right
           again the next time the page loads its data.
         */}
@@ -382,9 +458,11 @@ function ActivityTable({ kind, rows, empty, onRow }: {
   onRow: (r: { pic: string; purpose: string; visits: PicVisitRef[] }) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const [query, setQuery] = useState('');
   if (rows.length === 0) return <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>{empty}</Typography>;
+  const found = rows.filter((r) => textMatches([r.pic, r.agency, r.agent, r.customerName, r.purpose, r.time, ...r.visits.flatMap(visitText)], query));
   // a multi-day range puts the day in front of the clock, so the column widens with it
-  const timeW = rows.some((r) => (r.time ?? '').length > 5) ? '84px' : '44px';
+  const timeW = rows.some((r) => (r.time ?? '').length > 5) ? '98px' : '48px';
   const mark = (c: 'yes' | 'no' | null | undefined) =>
     c === 'yes' ? <Box component="span" sx={{ color: 'success.main', fontWeight: 700 }}>✓</Box>
     : c === 'no' ? <Box component="span" sx={{ color: 'error.main', fontWeight: 700 }}>✗</Box>
@@ -402,8 +480,10 @@ function ActivityTable({ kind, rows, empty, onRow }: {
   const status = (r: ActivityRowT) => {
     const s = r.status ?? r.visits[0]?.status ?? '';
     const done = s === 'completed';
+    const first = r.visits[0];
+    const why = first?.unfinished ? 'Report not finished' : first ? reportMarkText(first) : '';
     return (
-      <Tooltip title={done ? 'Completed' : `Pending (${statusLabel(s)})`} enterDelay={300} disableInteractive>
+      <Tooltip title={done ? 'Completed' : why || `Pending (${statusLabel(s)})`} enterDelay={300} disableInteractive>
         <Box component="span" sx={{ fontWeight: 700, color: done ? 'success.main' : 'error.main' }}>{done ? '✓' : '●'}</Box>
       </Tooltip>
     );
@@ -428,9 +508,15 @@ function ActivityTable({ kind, rows, empty, onRow }: {
     { label: 'STATUS', w: '46px', align: 'center', cell: status },
   ];
   const grid = cols.map((c) => c.w).join(' ');
-  const shown = showAll ? rows : rows.slice(0, ACTIVITY_LIMIT);
+  const shown = showAll ? found : found.slice(0, ACTIVITY_LIMIT);
   return (
     <Box>
+      {rows.length > 1 && (
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mb: 0.75 }}>
+          <SearchField value={query} onChange={setQuery} placeholder="Search name or report" width="min(260px, 100%)" />
+          {query.trim() && <Typography variant="caption" color="text.secondary" role="status">{found.length} of {rows.length}</Typography>}
+        </Stack>
+      )}
       <Box sx={{ overflowX: 'auto' }}>
         <Box sx={{ minWidth: kind === 'agency' ? 560 : 420 }}>
           <Box sx={{ display: 'grid', gridTemplateColumns: grid, gap: 0.75, fontSize: 9.5, letterSpacing: '.04em', color: 'text.disabled', fontWeight: 700, pb: 0.5, borderBottom: '1px solid', borderColor: 'divider', alignItems: 'end' }}>
@@ -438,15 +524,19 @@ function ActivityTable({ kind, rows, empty, onRow }: {
           </Box>
           {shown.map((r, i) => (
             <Box key={r.id ?? i} onClick={() => r.visits.length && onRow({ pic: r.pic, purpose: r.purpose, visits: r.visits })}
-              sx={{ display: 'grid', gridTemplateColumns: grid, gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
+              sx={{ display: 'grid', gridTemplateColumns: grid, gap: 0.75, fontSize: 13, py: 0.75, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
               {cols.map((c) => <Box key={c.label} sx={{ minWidth: 0, textAlign: c.align ?? 'left' }}>{c.cell(r)}</Box>)}
+              {r.visits.filter((x) => x.written || x.reportState === 'missing').map((x) => (
+                <Box key={x.id} sx={{ gridColumn: '1 / -1' }}>{x.written ? <WrittenReport text={x.written} query={query} lines={2} /> : <VisitMark v={x} />}</Box>
+              ))}
             </Box>
           ))}
         </Box>
       </Box>
-      {rows.length > ACTIVITY_LIMIT && (
+      {!found.length && <Typography sx={{ fontSize: 12, color: 'text.secondary', py: 1 }}>Nothing matches “{query}”.</Typography>}
+      {found.length > ACTIVITY_LIMIT && (
         <Button size="small" onClick={() => setShowAll((v) => !v)} sx={{ mt: 0.5, fontSize: 11, textTransform: 'none' }}>
-          {showAll ? 'Show fewer' : `Show all ${rows.length}`}
+          {showAll ? 'Show fewer' : `Show all ${found.length}`}
         </Button>
       )}
     </Box>
@@ -479,20 +569,32 @@ function NewAgencyTable({ rows, period, onRow }: { rows: ActivityRowT[]; period:
 }
 
 /** Simple detail table with blue header + zebra rows. */
-function DetailTable({ head, rows, cols, minWidth = 460 }: { head: React.ReactNode; cols: { label: string; align?: 'left' | 'center' | 'right'; w: string }[]; rows: (string | React.ReactNode)[][]; minWidth?: number }) {
+function DetailTable({ head, rows: all, names, cols, minWidth = 460 }: {
+  head: React.ReactNode; cols: { label: string; align?: 'left' | 'center' | 'right'; w: string }[]; rows: (string | React.ReactNode)[][];
+  /** The words of each row, in the order of `rows`, for the search box. */
+  names: string[]; minWidth?: number;
+}) {
   const t = useTheme();
+  const [query, setQuery] = useState('');
+  const rows = all.filter((_, i) => textMatches([names[i]], query));
   return (
     <Card sx={{ p: 0 }}>
       <Box sx={{ px: 2.25, pt: 1.75, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'center', gap: 1 }}>{head}</Box>
+      {all.length > 1 && (
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ px: 2.25, py: 1 }}>
+          <SearchField value={query} onChange={setQuery} placeholder="Search agency" width="min(240px, 100%)" />
+          {query.trim() && <Typography variant="body2" color="text.secondary" role="status">{rows.length} of {all.length}</Typography>}
+        </Stack>
+      )}
       <Box sx={{ overflowX: 'auto' }}>
         <Box sx={{ display: 'grid', gridTemplateColumns: cols.map((c) => c.w).join(' '), minWidth }}>
           {cols.map((c) => (
-            <Box key={c.label} sx={{ bgcolor: 'primary.main', color: '#fff', fontSize: 10.5, fontWeight: 700, lineHeight: 1.3, px: 1.25, py: 1.1, textAlign: c.align ?? 'left' }}>{c.label}</Box>
+            <Box key={c.label} sx={{ bgcolor: 'primary.main', color: '#fff', fontSize: 12, fontWeight: 700, lineHeight: 1.3, px: 1.25, py: 1.1, textAlign: c.align ?? 'left' }}>{c.label}</Box>
           ))}
           {rows.map((r, ri) => r.map((cell, ci) => {
             const mono = cols[ci].align && cols[ci].align !== 'left';
             return (
-              <Box key={`${ri}-${ci}`} sx={{ fontSize: 11.5, px: 1.25, py: 1.25, borderBottom: ri < rows.length - 1 ? '1px solid' : 0, borderColor: 'divider', textAlign: cols[ci].align ?? 'left', bgcolor: ri % 2 ? alpha(t.palette.text.primary, 0.02) : undefined, fontFamily: mono ? 'ui-monospace,Menlo,monospace' : undefined, fontWeight: mono ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{cell}</Box>
+              <Box key={`${ri}-${ci}`} sx={{ fontSize: 13, px: 1.25, py: 1.25, borderBottom: ri < rows.length - 1 ? '1px solid' : 0, borderColor: 'divider', textAlign: cols[ci].align ?? 'left', bgcolor: ri % 2 ? alpha(t.palette.text.primary, 0.02) : undefined, fontFamily: mono ? 'ui-monospace,Menlo,monospace' : undefined, fontWeight: mono ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{cell}</Box>
             );
           }))}
         </Box>
@@ -529,10 +631,15 @@ function HoldingTable({ rows, total, filter, onClear }: { rows: HoldingRowT[]; t
   const t = useTheme();
   const [sel, setSel] = useState<HoldingRowT | null>(null);
   const photos = useStaffPhotos();
-  const shown = rows.filter((r) => !filter
+  const [query, setQuery] = useState('');
+  const picked = rows.filter((r) => !filter
     || ((!filter.side || (filter.side === 'holding' ? r.side !== 'reservation' : r.side === 'reservation'))
       && (!filter.source || r.source === filter.source)
       && (!filter.kind || r.kind === filter.kind)));
+  const shown = picked.filter((r) => textMatches([
+    r.status, r.agency, r.agent, r.customer, r.project, r.room, r.roomType, r.sale, r.closer, r.bookingNo, r.since && formatDateTime(r.since),
+    formatMoneyShort(r.value), r.roomsGone?.length ? `room gone ${r.roomsGone.join(' ')}` : '',
+  ], query));
   const cols = ['Status', 'Agency', 'Agent', 'Customer', 'Project', 'Room', 'Type', 'Sales', 'Closer', 'On hold since', 'Value'];
   const tpl = '.9fr 1.4fr 1fr 1.3fr 1.1fr .6fr .8fr .9fr .9fr 1.15fr .8fr';
   return (
@@ -540,27 +647,29 @@ function HoldingTable({ rows, total, filter, onClear }: { rows: HoldingRowT[]; t
       <Box sx={{ px: 2.25, pt: 1.75, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
         <Box sx={{ flex: 1, minWidth: 200 }}>
           <Typography sx={{ fontSize: 13, fontWeight: 700 }}>Holding / Reservation — detail</Typography>
-          <Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.4 }}>Deals in the bucket now, largest value first · click a row to open the deal or add a task</Typography>
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.4 }}>Deals in the bucket now, largest value first · click a row to open the deal or add a task</Typography>
         </Box>
+        {rows.length > 1 && <SearchField value={query} onChange={setQuery} placeholder="Search customer, agency, room or seller" width="min(300px, 100%)" />}
+        {query.trim() && <Typography variant="body2" color="text.secondary" role="status">{shown.length} of {picked.length}</Typography>}
         {filter && (
           <Box component="span" onClick={onClear} role="button" tabIndex={0}
             sx={{ fontSize: 11, fontWeight: 700, color: 'primary.main', bgcolor: alpha(t.palette.primary.main, 0.1), borderRadius: 999, px: 1.25, py: 0.4, cursor: 'pointer' }}>
-            {filter.label} · {shown.length} ✕
+            {filter.label} · {picked.length} ✕
           </Box>
         )}
         <CountPill>{total} total</CountPill>
       </Box>
       {shown.length === 0 ? (
-        <Typography sx={{ fontSize: 12, color: 'text.secondary', p: 2.25 }}>No deal is on hold{filter ? ' under this filter' : ''}.</Typography>
+        <Typography sx={{ fontSize: 14, color: 'text.secondary', p: 2.25 }}>{query.trim() && picked.length ? `No deal matches “${query}”.` : `No deal is on hold${filter ? ' under this filter' : ''}.`}</Typography>
       ) : (
         <Box sx={{ overflowX: 'auto' }}>
           <Box sx={{ display: 'grid', gridTemplateColumns: tpl, minWidth: 1180 }}>
             {cols.map((c, i) => (
-              <Box key={c} sx={{ bgcolor: 'primary.main', color: '#fff', fontSize: 10.5, fontWeight: 700, px: 1.25, py: 1.1, textAlign: i === cols.length - 1 ? 'right' : 'left' }}>{c}</Box>
+              <Box key={c} sx={{ bgcolor: 'primary.main', color: '#fff', fontSize: 12, fontWeight: 700, px: 1.25, py: 1.1, textAlign: i === cols.length - 1 ? 'right' : 'left' }}>{c}</Box>
             ))}
             {shown.map((r, ri) => {
               const bg = ri % 2 ? alpha(t.palette.text.primary, 0.02) : undefined;
-              const cell = { fontSize: 11.5, px: 1.25, py: 1.1, borderBottom: '1px solid', borderColor: 'divider', bgcolor: bg, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', cursor: 'pointer' } as const;
+              const cell = { fontSize: 13, px: 1.25, py: 1.1, borderBottom: '1px solid', borderColor: 'divider', bgcolor: bg, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', cursor: 'pointer' } as const;
               const open = () => setSel(r);
               return [
                 <Box key={`${r.id}-s`} sx={cell} onClick={open}>
@@ -630,6 +739,8 @@ function HoldingTable({ rows, total, filter, onClear }: { rows: HoldingRowT[]; t
 
 /** The online customers behind one bar of Online Lead Stage. */
 function LeadListModal({ title, leads, onClose }: { title: string; leads: { id: string; name: string; agency: string | null }[]; onClose: () => void }) {
+  const [query, setQuery] = useState('');
+  const shown = leads.filter((l) => textMatches([l.name, l.agency], query));
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ pr: 6 }}>
@@ -638,10 +749,15 @@ function LeadListModal({ title, leads, onClose }: { title: string; leads: { id: 
         <Tooltip title="Close"><IconButton onClick={onClose} aria-label="Close" sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton></Tooltip>
       </DialogTitle>
       <DialogContent dividers>
-        {leads.map((l) => (
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" mb={1}>
+          <SearchField value={query} onChange={setQuery} placeholder="Search customer or agency" width="min(300px, 100%)" />
+          {query.trim() && <Typography variant="body2" color="text.secondary" role="status">{shown.length} of {leads.length}</Typography>}
+        </Stack>
+        {!shown.length && <Typography variant="body2" color="text.secondary">{query.trim() ? `No customer matches “${query}”.` : 'No customer at this stage.'}</Typography>}
+        {shown.map((l) => (
           <Box key={l.id} sx={{ py: 1, borderTop: '1px solid', borderColor: 'divider' }}>
-            <Typography variant="body2" fontWeight={700}>{l.name}</Typography>
-            {l.agency && <Typography variant="caption" color="text.secondary">{l.agency}</Typography>}
+            <Typography variant="body1" fontWeight={700}>{l.name}</Typography>
+            {l.agency && <Typography variant="body2" color="text.secondary">{l.agency}</Typography>}
             <Box sx={{ mt: 0.75 }}>
               <RecordActions r={{ link: `/customers/${l.id}`, openLabel: 'Open customer', leadId: l.id, customerName: l.name }} />
             </Box>
@@ -1153,6 +1269,7 @@ export default function Crm360FlowPage() {
               head={<Box><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Agency visits by name</Typography></Box>}
               cols={[{ label: 'Agency Name', w: '1.3fr' }, { label: 'Come with customer', align: 'center', w: '.85fr' }, { label: 'Come without customer', align: 'center', w: '.85fr' }]}
               rows={agencyVisitsRows}
+              names={(data?.agencyVisits ?? []).map((a) => a.name)}
             />
             <NewAgencyTable rows={data?.newAgencyBranch?.picPurpose ?? []} period={periodShort} onRow={setPicModal} />
           </Stack>

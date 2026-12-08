@@ -248,8 +248,9 @@ describe('wired', () => {
     }
     expect(c.indexOf("@Get('agenda-topics')")).toBeLessThan(c.indexOf("@Get(':id')"));
     const mod = read('api', 'src', 'meetings', 'meetings.module.ts');
-    expect(mod).toContain('providers: [MeetingsService, MeetingRemindersService],');
-    expect(mod).toContain('imports: [NotificationModule],');
+    // the reminders are provided and can notify; the feed of Company News came later (2026-12-08)
+    expect(mod).toContain('providers: [MeetingsService, MeetingRemindersService, MeetingFeedService],');
+    expect(mod).toContain('imports: [NotificationModule, AttachmentsModule],');
     const jobs = read('api', 'src', 'meetings', 'meeting-reminders.service.ts');
     expect(jobs).toContain("@Cron('0 9 * * 5', { timeZone: 'Asia/Bangkok' })\n  @CatchCron()");
     expect(jobs).toContain("@Cron('0 10 * * 6', { timeZone: 'Asia/Bangkok' })\n  @CatchCron()");

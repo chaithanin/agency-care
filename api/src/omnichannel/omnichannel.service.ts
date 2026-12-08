@@ -4,8 +4,10 @@ import { BUSINESS_TIME_ZONE, businessDayStart } from '../common/day-range';
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { STAGE_TO_BUCKET } from '../common/report-status-stage';
 import {
-  CHANNEL_CATALOGUE, CHANNEL_LABEL, NON_LEAD_LIFECYCLES, SLA_BUCKETS, avg,
+  CHANNEL_CATALOGUE, CHANNEL_LABEL, SLA_BUCKETS, avg,
 } from './omnichannel.constants';
+import { kindOfSource } from '../respondio/respondio-channel.rules';
+import { isCustomerStage } from '../respondio/respondio.constants';
 
 export interface OmniRange { from: string; to: string; channel?: string }
 
@@ -195,12 +197,17 @@ export class OmnichannelService {
     const seen = new Map(rows.map((x) => [x.channel, x]));
     const connectedSources = new Set(connected.map((c) => c.source).filter(Boolean) as string[]);
 
+    // The workspace may call a channel something longer ("whatsapp_cloud"). The row then stands for that
+    // one, or WhatsApp would read "Not connected" above a second row that has its messages.
+    const named = new Set([...connectedSources, ...seen.keys()]);
+    const realKey = (key: string) => (named.has(key) ? key : [...named].sort().find((s) => kindOfSource(s)?.key === key) ?? key);
     const out = CHANNEL_CATALOGUE.map((c) => {
-      const x = seen.get(c.key);
+      const key = realKey(c.key);
+      const x = seen.get(key);
       return {
-        key: c.key,
+        key,
         label: c.label,
-        connected: connectedSources.has(c.key),
+        connected: connectedSources.has(key),
         messagesIn: x?.msg_in ?? 0,
         messagesOut: x?.msg_out ?? 0,
         conversations: x?.opened ?? 0,
@@ -212,7 +219,7 @@ export class OmnichannelService {
     for (const [key, x] of seen) {
       if (out.some((o) => o.key === key)) continue;
       out.push({
-        key, label: CHANNEL_LABEL[key] ?? key, connected: connectedSources.has(key),
+        key, label: CHANNEL_LABEL[key] ?? kindOfSource(key)?.label ?? key, connected: connectedSources.has(key),
         messagesIn: x.msg_in, messagesOut: x.msg_out, conversations: x.opened,
         avgFirstResponseSec: avg(x.frs, x.frc),
       });
@@ -312,7 +319,7 @@ export class OmnichannelService {
         unreachable,
       },
       lifecycles: lifecycles
-        .map((l) => ({ value: l.lifecycle ?? '(none)', count: l._count._all, counted: !NON_LEAD_LIFECYCLES.includes(l.lifecycle ?? '') }))
+        .map((l) => ({ value: l.lifecycle ?? '(none)', count: l._count._all, counted: isCustomerStage(l.lifecycle) }))
         .sort((a, b) => b.count - a.count),
     };
   }

@@ -180,7 +180,7 @@ export const PAGE_RULES: PageRule[] = [
   // Or a module whose writes are not audited yet (see the PR's follow-up list); the drawer then
   // opens on "All activity".
   {
-    re: /^\/(?:$|home|dashboard|modern-dashboard|my-day|kpi|analytics|reports|site-visit-report|visit-summary-report|seller-performance|staff-calendar|scheduling|route|team|chat|notifications|notification-center|notification-settings|notification-role-defaults|profile|settings|daily-compliance-settings|ai-center|ai-risk|ai-forecast|ai-health|audit|venio|venio-insights|broadcast|workflow-board|workflows|blueprint|docs|ctn-delivery|line-checker|line-rich-menu|line-connection|line-link|line|login)(?:\/|$)/,
+    re: /^\/(?:$|home|dashboard|modern-dashboard|my-day|kpi|analytics|reports|site-visit-report|visit-summary-report|seller-performance|staff-calendar|scheduling|route|team|chat|record-chat|notifications|notification-center|notification-settings|notification-role-defaults|profile|settings|daily-compliance-settings|ai-center|ai-risk|ai-forecast|ai-health|audit|venio|venio-insights|broadcast|workflow-board|workflows|blueprint|docs|ctn-delivery|line-checker|line-rich-menu|line-connection|line-link|line|login)(?:\/|$)/,
     label: '',
     entities: NONE,
   },

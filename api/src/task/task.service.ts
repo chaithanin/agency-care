@@ -27,11 +27,18 @@ import { bangkokTime } from './task-repeat.rules';
 import { bangkokToday } from '../common/day-range';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 import { LinkedTaskService } from '../task-link/linked-task.service';
-import type { CHAT_MESSAGE_SOURCE, INBOX_CHAT_SOURCE, INBOX_MESSAGE_SOURCE, INBOX_REMINDER_SOURCE, WA_MESSAGE_SOURCE } from '../task-link/task-link.rules';
+import type {
+  CHAT_MESSAGE_SOURCE, INBOX_CHAT_SOURCE, INBOX_MESSAGE_SOURCE, INBOX_REMINDER_SOURCE, RECORD_MESSAGE_SOURCE, WA_MESSAGE_SOURCE,
+} from '../task-link/task-link.rules';
+import { FOLLOW_UP_SOURCE } from '../seller-follow-up/seller-follow-up.rules';
+import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
 import { isAboveSales } from '../common/role-access';
 import {
   TaskActor, allowedStatuses, canChangeTask, fieldRefusal, managedIn, mayOpenTask, statusChangeRefusal,
 } from './task-edit.rules';
+import {
+  TaskViewer, auditTitle, deletedTaskRecord, maySeeTask, privateChoice, privateOwnerAfter, privateOwnerFor, seenTaskWhere, taskViewer, visibilityOf,
+} from './task-private.rules';
 
 /**
  * May this person see this task? The list's rule (`list`), for one task. Management is decided by
@@ -52,7 +59,8 @@ export interface OwnedOrigin { dealId?: string; sourceType?: string; sourceId?: 
 
 /** The message a task is made from. Whoever calls has checked that the person may read it. */
 export interface MessageOrigin {
-  sourceType: typeof CHAT_MESSAGE_SOURCE | typeof WA_MESSAGE_SOURCE | typeof INBOX_MESSAGE_SOURCE | typeof INBOX_CHAT_SOURCE | typeof INBOX_REMINDER_SOURCE;
+  sourceType: typeof CHAT_MESSAGE_SOURCE | typeof WA_MESSAGE_SOURCE | typeof RECORD_MESSAGE_SOURCE
+    | typeof INBOX_MESSAGE_SOURCE | typeof INBOX_CHAT_SOURCE | typeof INBOX_REMINDER_SOURCE;
   sourceId: string;
   /** The customer who wrote it, for a WhatsApp message. */
   customerLeadId?: string | null;
@@ -76,6 +84,8 @@ export class TaskService {
     private readonly helpLink?: HelpTaskLinkService,
     // a task opened FOR a record (an approval request, ...) - task-link/linked-task.service.ts
     private readonly linked?: LinkedTaskService,
+    // the follow-up of a report: its task and its activity share one day and time (seller-follow-up/)
+    private readonly followUps?: SellerFollowUpService,
   ) {}
 
   /**
@@ -176,6 +186,7 @@ export class TaskService {
       type: dto.type ?? 'manual',
       assignedToId,
       assigneeIds,
+      privateOwnerId: await privateOwnerFor(this.prisma, user, dto.visibility, { tag: dto.tag, sourceType: owned.sourceType }),
       agencyId: dto.agencyId,
       visitPlanId: dto.visitPlanId,
       createdById: callerEmp.id,
@@ -235,7 +246,7 @@ export class TaskService {
     }
     await this.audit.log(user.id, 'create', 'task', undefined, {
       after: {
-        title: baseData.title,
+        title: auditTitle(baseData),
         tag: baseData.tag ?? undefined,
         assignedTo: assignedToId,
         dueDate: dates[0] ? dates[0].toISOString().slice(0, 10) : undefined,
@@ -327,9 +338,10 @@ export class TaskService {
    * management, the people on it, whoever sent it, and the team leader of somebody on it.
    */
   async teamRequests(user: RequestUser) {
+    const seen = seenTaskWhere(await taskViewer(this.prisma, user.id));
     const [rows, me] = await Promise.all([
       this.prisma.task.findMany({
-        where: TEAM_REQUEST_WHERE,
+        where: { AND: [TEAM_REQUEST_WHERE, seen] },
         orderBy: { createdAt: 'desc' },
         take: 2000,
         include: {
@@ -381,12 +393,13 @@ export class TaskService {
     try {
       const rows = await this.prisma.task.findMany({
         where: { sourceType, sourceId: { in: sourceIds } },
-        select: { id: true, status: true, sourceId: true, assignedToId: true, assigneeIds: true, createdById: true },
+        select: { id: true, status: true, sourceId: true, assignedToId: true, assigneeIds: true, createdById: true, privateOwnerId: true },
       });
       if (!rows.length) return out;
       const me = await this.prisma.user.findUnique({ where: { id: user.id }, select: { id: true, role: true, employee: { select: { id: true } } } });
+      const viewer = await this.viewerFor(user, rows);
       for (const t of rows) {
-        if (t.sourceId) out.set(t.sourceId, { id: t.id, status: t.status, canOpen: !!me && mayOpenTask(me, me.employee?.id ?? null, t) });
+        if (t.sourceId) out.set(t.sourceId, { id: t.id, status: t.status, canOpen: !!me && maySeeTask(viewer, t) && mayOpenTask(me, me.employee?.id ?? null, t) });
       }
     } catch (e) {
       this.logger.warn(`Tasks of messages: ${(e as Error).message}`);
@@ -405,15 +418,17 @@ export class TaskService {
   }
 
   private async shortList(user: { id: string }, where: Prisma.TaskWhereInput, take: number) {
-    const rows = await this.prisma.task.findMany({
+    const all = await this.prisma.task.findMany({
       where,
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
       take,
       select: {
         id: true, title: true, status: true, dueDate: true, dueTime: true, priority: true, createdAt: true,
-        assignedToId: true, assigneeIds: true, createdById: true,
+        assignedToId: true, assigneeIds: true, createdById: true, privateOwnerId: true,
       },
     });
+    const viewer = await this.viewerFor(user, all);
+    const rows = all.filter((t) => maySeeTask(viewer, t));
     if (!rows.length) return [];
     const ids = [...new Set(rows.flatMap((t) => [t.assignedToId, ...t.assigneeIds]))];
     const [people, me] = await Promise.all([
@@ -424,11 +439,28 @@ export class TaskService {
     const closed = (s: string) => (s === 'done' || s === 'cancelled' ? 1 : 0);
     return rows
       .sort((a, b) => closed(a.status) - closed(b.status)) // stable: the due-date order stays within each half
-      .map(({ assignedToId, assigneeIds, createdById, ...t }) => ({
+      .map(({ assignedToId, assigneeIds, createdById, privateOwnerId, ...t }) => ({
         ...t,
+        visibility: visibilityOf({ privateOwnerId }),
         people: [...new Set([assignedToId, ...assigneeIds])].map((id) => name.get(id)).filter(Boolean) as string[],
         canOpen: !!me && mayOpenTask(me, me.employee?.id ?? null, { assignedToId, assigneeIds, createdById }),
       }));
+  }
+
+  /** Who is looking, read only when one of these tasks is private: most are not. */
+  private async viewerFor(user: { id: string }, tasks: { privateOwnerId?: string | null }[]): Promise<TaskViewer> {
+    return taskViewer(this.prisma, tasks.some((t) => t.privateOwnerId) ? user.id : null);
+  }
+
+  /** A task kept private from this person is answered like one that does not exist. */
+  private async assertSeen(user: { id: string }, task: Parameters<typeof maySeeTask>[1]) {
+    if (!maySeeTask(await this.viewerFor(user, [task]), task)) throw new NotFoundException('Task not found');
+  }
+
+  /** What the task forms offer under "Who can see it", for this person. */
+  async visibilityChoice(user: RequestUser) {
+    const { allowed, manager, note } = await privateChoice(this.prisma, user);
+    return { allowed, manager, note };
   }
 
   async list(user: RequestUser, params: {
@@ -442,7 +474,7 @@ export class TaskService {
       OR: [{ assignedToId: empId }, { assigneeIds: { has: empId } }],
     });
     // เก็บเงื่อนไขเป็น AND — ถ้าเขียน where.OR ทับกัน ขอบเขตสิทธิ์จะถูกล้างโดยตัวกรอง
-    const and: Prisma.TaskWhereInput[] = [];
+    const and: Prisma.TaskWhereInput[] = [seenTaskWhere(await taskViewer(this.prisma, user.id))];
 
     // RBAC ใช้ role จริง (ไม่ใช่ activeRole) — manager/super_admin/admin เห็นทุก task เสมอ
     if (user.role === 'sales') {
@@ -488,7 +520,7 @@ export class TaskService {
     const decides = (await this.linked?.closableBy(rows, user).catch(() => null)) ?? new Set<string>();
     return rows.map((t) => {
       const canEdit = canChangeTask(user, me, t);
-      return { ...t, canEdit, allowedStatuses: canEdit ? allowedStatuses(t, { mayDecide: decides.has(t.id) }) : [], managedIn: managedIn(t), teamRequest: isTeamRequestTask(t) };
+      return { ...t, canEdit, allowedStatuses: canEdit ? allowedStatuses(t, { mayDecide: decides.has(t.id) }) : [], managedIn: managedIn(t), teamRequest: isTeamRequestTask(t), visibility: visibilityOf(t) };
     });
   }
 
@@ -508,6 +540,7 @@ export class TaskService {
       },
     });
     if (!task) throw new NotFoundException('Task not found');
+    await this.assertSeen(user, task);
     if (user.role === 'sales' || user.role === 'closer') {
       const emp = await this.callerEmployee(user.id);
       if (!canSeeTask(user.role, { id: emp.id, teamId: emp.teamId ?? null }, task)) throw new NotFoundException('Task not found');
@@ -535,6 +568,7 @@ export class TaskService {
       include: { assignedTo: { select: { teamId: true } } },
     });
     if (!task) throw new NotFoundException('Task not found');
+    await this.assertSeen(user, task);
     if (!canChangeTask(user, await this.actor(user), task)) {
       throw new ForbiddenException('You can change a task only if you are on it, created it, or manage it');
     }
@@ -552,6 +586,7 @@ export class TaskService {
       tag: dto.tag,
     });
     if (fieldWhy) throw new ForbiddenException(fieldWhy);
+    const privateOwnerId = await privateOwnerAfter(this.prisma, user, dto.visibility, task);
     // A task opened FOR a record (an approval request, ...) is closed by that record's own rule:
     // closing it decides the record, through the record's own service, which closes the task itself.
     // Anybody that rule does not allow (for an approval: anyone but the approver) is refused here,
@@ -587,10 +622,14 @@ export class TaskService {
     if (dto.tag !== undefined) data.tag = dto.tag;
     if (dto.reason !== undefined && !viaRecord) data.reason = dto.reason.trim();
     if (dto.customerName !== undefined) data.customerName = dto.customerName;
+    if (privateOwnerId !== undefined) data.privateOwnerId = privateOwnerId;
     if (dto.dueTime !== undefined) data.dueTime = dto.dueTime || null;
-    // a new time or a new day is a new moment to be rung at
-    if ((dto.dueTime !== undefined && (dto.dueTime || null) !== (task.dueTime ?? null)) || data.dueDate) data.timeRemindedAt = null;
+    // a new time or a new day is a new moment to be rung at - a follow-up has its own ring and is moved below
+    const isFollowUp = task.sourceType === FOLLOW_UP_SOURCE;
+    const newTime = dto.dueTime !== undefined && (dto.dueTime || null) !== (task.dueTime ?? null);
+    if ((newTime || data.dueDate) && !isFollowUp) data.timeRemindedAt = null;
     const updated = await this.prisma.task.update({ where: { id }, data });
+    if (isFollowUp && (newTime || (dto.dueDate !== undefined && dueDateChanged(task.dueDate, dto.dueDate)))) await this.followUps?.moveFromTask(updated);
     // A task opened for a help request moves its request (help-request/help-task-link.rules.ts).
     if (nextStatus) {
       await this.helpLink?.onTaskStatus(updated, user).catch((e) => this.logger.warn(`help request sync: ${(e as Error).message}`));
@@ -617,8 +656,9 @@ export class TaskService {
     // read as "changed everything". Same shape as every other edit: { changes, before, after }.
     const day = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : null);
     const diff = auditChanges(
-      { ...task, dueDate: day(task.dueDate), assigneeIds: task.assigneeIds ?? [] },
+      { ...task, dueDate: day(task.dueDate), assigneeIds: task.assigneeIds ?? [], visibility: visibilityOf(task) },
       {
+        visibility: privateOwnerId !== undefined ? visibilityOf({ privateOwnerId }) : undefined,
         title: dto.title, description: dto.description, priority: dto.priority, tag: dto.tag,
         reason: dto.reason, customerName: dto.customerName,
         dueDate: dto.dueDate !== undefined ? day(dto.dueDate) : undefined,
@@ -680,7 +720,9 @@ export class TaskService {
       }
     }
     if (refused.length) {
-      const titles = await this.prisma.task.findMany({ where: { id: { in: refused.map((r) => r.id) } }, select: { id: true, title: true } });
+      const titles = await this.prisma.task.findMany({
+        where: { id: { in: refused.map((r) => r.id) }, AND: [seenTaskWhere(await taskViewer(this.prisma, user.id))] }, select: { id: true, title: true },
+      });
       const byId = new Map(titles.map((x) => [x.id, x.title]));
       for (const r of refused) r.title = byId.get(r.id) ?? null;
     }
@@ -690,13 +732,14 @@ export class TaskService {
   async delete(user: RequestUser, id: string) {
     const task = await this.prisma.task.findUnique({ where: { id } });
     if (!task) throw new NotFoundException('Task not found');
+    await this.assertSeen(user, task);
     if (user.activeRole === 'sales') {
       const emp = await this.callerEmployee(user.id);
       if (task.assignedToId !== emp.id && !(task.assigneeIds ?? []).includes(emp.id)) throw new ForbiddenException('This is not your task');
       if (task.type !== 'manual') throw new ForbiddenException('Only Manual Tasks can be deleted');
     }
     const deleted = await this.prisma.task.delete({ where: { id } });
-    await this.audit.log(user.id, 'delete', 'task', id, { before: { title: task.title } });
+    await this.audit.log(user.id, 'delete', 'task', id, deletedTaskRecord(task));
     return deleted;
   }
 
@@ -710,6 +753,7 @@ export class TaskService {
       const emp = await this.callerEmployee(user.id);
       where = emp.teamId ? { assignedTo: { teamId: emp.teamId } } : { assignedToId: emp.id };
     }
+    where = { AND: [where, seenTaskWhere(await taskViewer(this.prisma, user.id))] }; // as the list counts them
 
     // `overdue` is the one definition (task-overdue.rules.ts), not the stored status, which the
     // roll-over clears every night - so it overlaps pending / in progress, and `total` is still the

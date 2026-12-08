@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { KpiService } from '../../src/kpi/kpi.service';
+import { BLANK } from '../../src/work-ledger/work-ledger.rules';
 import { SchedulingService } from '../../src/scheduling/scheduling.service';
 
 /**
@@ -16,6 +17,9 @@ const PERIOD = '2026-12';
 
 type Row = Record<string, any>;
 
+/** What the seller did in the month, as the work ledger gives it (work-ledger.rules.ts). */
+const SIX_VISITS = Array.from({ length: 6 }, (_, i) => ({ ...BLANK, id: `plan:${i}`, recordId: `${i}`, source: 'plan' as const, kinds: ['visit_agency' as const], date: '2026-12-02', people: [EMP] }));
+
 /** Prisma skips a key whose value is undefined; so does this. */
 const put = (row: Row, data: Row) => { for (const [k, v] of Object.entries(data)) if (v !== undefined) row[k] = v; return row; };
 
@@ -29,9 +33,7 @@ function setup(start: { plan?: Row; kpi?: Row } = {}) {
 
   const prisma: any = {
     employee: { findUnique: async () => ({ id: EMP }) },
-    visitPlan: { count: async () => 6 },
     task: { count: async () => 0 },
-    salesActivity: { aggregate: async () => ({ _sum: { amount: 0 } }) },
     agency: { count: async () => 1 },
     monthlyPlan: {
       findUnique: async ({ where, select }: any) => {
@@ -62,7 +64,7 @@ function setup(start: { plan?: Row; kpi?: Row } = {}) {
   };
   const scheduling: SchedulingService = Object.assign(Object.create(SchedulingService.prototype), { prisma });
   return {
-    kpi: new KpiService(prisma),
+    kpi: new KpiService(prisma, { load: async () => ({ items: SIX_VISITS, people: [{ id: EMP }] }) } as never),
     /** Scheduling > Monthly Targets, the figures as the page sends them. */
     savePlan: (visit: number, newAgency: number) => scheduling.upsertTarget(EMP, 2026, 12, visit, newAgency),
     row: () => kpis.get(`${EMP}|${PERIOD}`),

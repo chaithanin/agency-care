@@ -1,10 +1,11 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { progressOf } from '../../src/common/activity-progress';
 // The rule itself, imported and run. `todayVisits.ts` imports nothing but types precisely so this
 // is possible — the api jest config cannot load anything reaching `web/src/api/client.ts`, which
 // reads `import.meta.env`.
 import {
-  TodayVisitRow, VISIT_TILE_LABEL, VisitTile, visitFigures, visitTileMatches,
+  TodayVisitRow, VISIT_TILES, VISIT_TILE_LABEL, VisitTile, visitFigures, visitTileMatches,
 } from '../../../web/src/api/todayVisits';
 
 /**
@@ -26,8 +27,8 @@ import {
  *   1. The figures and the rows behind them are ONE computation over ONE array. The card can be
  *      clicked honestly only because of that; a summary fetched separately from its list is how a
  *      tile reading 3 opens a list of 7 with nothing on screen saying which is right.
- *   2. The four buckets PARTITION the day, and `reported` is explicitly a subset — so a reader who
- *      adds the figures up is not silently overcounting.
+ *   2. Made, still to go and cancelled-or-moved PARTITION the day; the two report figures overlap
+ *      them and are labelled that way, so a reader who adds the figures up is not silently overcounting.
  *   3. An unrecognised `VisitStatus` surfaces instead of being absorbed. The enum has eight values
  *      and can gain a ninth without this card hearing about it.
  *   4. The card heading no longer claims to be appointments alone, and the visits block is really
@@ -50,24 +51,28 @@ const plan = (id: string, status: string, extra: Partial<TodayVisitRow> = {}): T
   ...extra,
 });
 
+/** As `GET /visits/plans` sends it: the progress fields come from the server's one rule. */
+const sent = (r: TodayVisitRow): TodayVisitRow => ({ ...r, ...progressOf({ ...r, planDate: new Date(r.planDate) }, '2026-11-10') });
+
 /** A day with every bucket occupied, so no equality below can hold at 0 = 0. */
 const DAY: TodayVisitRow[] = [
   plan('done-written', 'done', { report: { id: 'r1', summary: 'Walked the B tower units' } }),
-  plan('done-blank', 'done', { report: { id: 'r2', summary: '   ' } }),
   plan('done-noreport', 'done'),
+  // the call was made and the status never moved on: made, with its report missing
+  plan('called', 'pending', { workflowTemplate: 'call_appointment', communicationType: 'call', communicationAt: '2026-11-10T03:00:00.000Z' }),
   plan('waiting', 'pending'),
   plan('confirmed', 'confirmed'),
   plan('cancelled', 'cancelled'),
   plan('moved', 'rescheduled'),
-];
+].map(sent);
 
-const TILES: VisitTile[] = ['done', 'reported', 'toGo', 'off'];
+const TILES = VISIT_TILES;
 
 describe('Dashboard → Today → the visits block', () => {
   describe('the figures and the rows are one computation', () => {
     it('CONTROL — the fixture occupies every bucket, so the equalities mean something', () => {
       const f = visitFigures(DAY);
-      for (const n of [f.planned, f.done, f.reported, f.toGo, f.off]) expect(n).toBeGreaterThan(0);
+      for (const n of [f.planned, f.done, f.reported, f.missing, f.toGo, f.off]) expect(n).toBeGreaterThan(0);
     });
 
     it('Planned is the number of rows the table shows — not a separate count', () => {
@@ -76,20 +81,19 @@ describe('Dashboard → Today → the visits block', () => {
 
     it('every tile equals the number of rows that tile reveals', () => {
       const f = visitFigures(DAY);
-      const byTile: Record<VisitTile, number> = { done: f.done, reported: f.reported, toGo: f.toGo, off: f.off };
       for (const t of TILES) {
-        expect(DAY.filter((r) => visitTileMatches(t, r)).length).toBe(byTile[t]);
+        expect(DAY.filter((r) => visitTileMatches(t, r)).length).toBe(f[t]);
       }
     });
 
     it('and still does on an empty day', () => {
       const f = visitFigures([]);
-      expect([f.planned, f.done, f.reported, f.toGo, f.off, f.unclassified]).toEqual([0, 0, 0, 0, 0, 0]);
+      expect([f.planned, f.done, f.reported, f.missing, f.toGo, f.off, f.unclassified]).toEqual([0, 0, 0, 0, 0, 0, 0]);
     });
   });
 
   describe('the buckets partition the day, and the subset is really a subset', () => {
-    it('Completed + Still to go + Cancelled-or-moved adds up to Planned', () => {
+    it('Made + Still to go + Cancelled-or-moved adds up to Planned', () => {
       const f = visitFigures(DAY);
       expect(f.done + f.toGo + f.off).toBe(f.planned);
       expect(f.unclassified).toBe(0);
@@ -102,21 +106,26 @@ describe('Dashboard → Today → the visits block', () => {
       }
     });
 
-    it('Written up counts only COMPLETED rows that have a non-blank summary', () => {
-      const f = visitFigures(DAY);
-      // Three rows are `done`; one has a real summary, one has whitespace, one has no report.
-      expect(f.done).toBe(3);
-      expect(f.reported).toBe(1);
-      expect(DAY.filter((r) => visitTileMatches('reported', r)).map((r) => r.id)).toEqual(['done-written']);
+    it('Made means it happened; the report is counted on its own (2026-12-08)', () => {
+      const ids = (t: VisitTile) => DAY.filter((r) => visitTileMatches(t, r)).map((r) => r.id);
+      expect(ids('done')).toEqual(['done-written', 'done-noreport', 'called']);
+      expect(ids('reported')).toEqual(['done-written']);
+      expect(ids('missing')).toEqual(['done-noreport', 'called']);
     });
 
-    it('CONTROL — a write-up on a row that is NOT completed is not counted', () => {
-      // Otherwise "Written up" would stop being a subset of "Completed" and the hint on the card
-      // would be a lie the arithmetic could not catch.
-      const rows = [plan('early', 'confirmed', { report: { id: 'r9', summary: 'Notes taken ahead of the visit' } })];
-      const f = visitFigures(rows);
-      expect(f.reported).toBe(0);
-      expect(f.toGo).toBe(1);
+    it('every made activity is in exactly one of the two report figures', () => {
+      const f = visitFigures(DAY);
+      expect(f.reported + f.missing).toBe(f.done);
+    });
+
+    it('CONTROL - a plan of today that was not made yet has no missing report', () => {
+      const [early] = [plan('early', 'confirmed')].map(sent);
+      expect(visitFigures([early])).toMatchObject({ toGo: 1, reported: 0, missing: 0 });
+    });
+
+    it('a page still open from before the rule falls back to the status and the report', () => {
+      const rows = [plan('a', 'done', { report: { id: 'r' } }), plan('b', 'done'), plan('c', 'pending')];
+      expect(visitFigures(rows)).toMatchObject({ done: 2, reported: 1, missing: 1, toGo: 1, unclassified: 0 });
     });
   });
 
