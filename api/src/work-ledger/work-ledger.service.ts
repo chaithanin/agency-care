@@ -340,6 +340,8 @@ export class WorkLedgerService {
       ...i,
       agency: (i.agencyId && agencies.get(i.agencyId)?.name) || i.agencyText,
       agencyCode: (i.agencyId && agencies.get(i.agencyId)?.code) || null,
+      /** The kinds in words, so every page names them the same way. */
+      what: i.kinds.map((k) => WORK_KIND_INFO[k].label),
       sellers: i.people.map((p) => person.get(p)).filter((p): p is Person => !!p).map((p) => ({ id: p.id, name: p.name, photoUrl: photoOf(p) })),
     }));
   }

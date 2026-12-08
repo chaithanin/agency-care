@@ -290,13 +290,13 @@ export class KpiService {
     const { start, endExclusive } = this.monthRange(period);
     const monthAt = businessInstantRange({ gte: start, lt: endExclusive });
 
-    if (type in KPI_FIGURES) {
+    if (type in KPI_FIGURES || type === 'report_missing') {
       // the very items the figure counted, with what the seller wrote
-      const kinds = KPI_FIGURES[type as keyof typeof KPI_FIGURES] as readonly WorkKind[]
+      const kinds = KPI_FIGURES[type as keyof typeof KPI_FIGURES] as readonly WorkKind[] | undefined
       const ledger = await this.ledger.load({ from: `${period}-01`, to: monthEndOf(`${period}-01`) }, true)
-      const mine = ledger.items.filter((i) => i.people.includes(employeeId) && i.kinds.some((k) => kinds.includes(k))).sort(newestFirst)
+      const mine = ledger.items.filter((i) => i.people.includes(employeeId) && (kinds ? i.kinds.some((k) => kinds.includes(k)) : i.reportState === 'missing')).sort(newestFirst)
       return (await this.ledger.describe(mine, ledger)).map((r) => ({
-        date: r.date, agency: r.agency ?? r.customer ?? '', code: r.agencyCode ?? '', detail: r.written ?? '', status: r.kinds[0],
+        date: r.date, agency: r.agency ?? r.customer ?? '', code: r.agencyCode ?? '', detail: r.written ?? '', status: r.kinds[0], what: r.what.join(' · '),
         customer: r.agency ? r.customer : null, project: r.project, room: r.room, size: r.size, value: r.value,
         reportState: r.reportState, source: r.source, recordId: r.recordId, bookingId: r.bookingId, leadId: r.leadId, agencyId: r.agencyId,
       }))

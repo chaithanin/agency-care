@@ -30,7 +30,7 @@ const ITEMS: WorkItem[] = [
 
 function setup(visitPlan: any = {}) {
   const load = jest.fn().mockResolvedValue({ items: ITEMS, people: [{ id: 'e1' }, { id: 'e2' }] });
-  const describe = jest.fn(async (rows: WorkItem[]) => rows.map((r) => ({ ...r, agency: r.agencyId ? 'Siam Homes' : null, agencyCode: null, sellers: [] })));
+  const describe = jest.fn(async (rows: WorkItem[]) => rows.map((r) => ({ ...r, what: r.kinds, agency: r.agencyId ? 'Siam Homes' : null, agencyCode: null, sellers: [] })));
   const prisma: any = {
     kpiTarget: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn(async ({ create }: any) => ({ ...create, employee: { name: 'A' } })) },
     monthlyPlan: { findUnique: jest.fn().mockResolvedValue(null) },

@@ -106,7 +106,9 @@ describe('the page says what it is counting', () => {
 
   it('the disagreement column exists — it is the point of the report', () => {
     expect(PAGE).toMatch(/r\.disagreement\.length === 0/);
-    expect(PAGE).toMatch(/value="disagree"/);
+    // the choices of the filter, and what each card opens, are one list since 2026-12-08
+    expect(PAGE).toMatch(/Object\.entries\(SALE_FILTERS\)/);
+    expect(PAGE).toMatch(/showRows\('disagree'\)/);
   });
 
   it('it is a tab on Reports, beside the others', () => {

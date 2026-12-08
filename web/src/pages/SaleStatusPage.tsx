@@ -1,7 +1,7 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
-  Box, Button, Chip, Collapse, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell,
+  Box, Button, Chip, Collapse, IconButton, Link, MenuItem, Paper, Stack, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
@@ -14,14 +14,20 @@ import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import TablePager from '../components/TablePager';
 import ResponsiveFilters from '../components/ResponsiveFilters';
+import SearchField from '../components/SearchField';
+import IncompleteNotice from '../components/IncompleteNotice';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
-import { formatDate, formatMoneyShort } from '../utils/format';
-import { groupBySeller } from '../utils/saleStatusGroups';
+import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
+import { groupBySeller, hasSale, SALE_FILTERS } from '../utils/saleStatusGroups';
+import { textMatches } from '../utils/textMatch';
+import { businessToday } from '../utils/today';
 import { buildSaleStatusRows, saleStatusNotes, SALE_STATUS_HEADERS } from '../utils/saleStatusExport';
 import { exportSaleStatusPdf } from '../utils/exportSaleStatusPdf';
 import { exportCsv } from '../utils/csvExport';
 import StaffName from '../components/StaffName';
+import { useAuth } from '../auth/AuthContext';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 /**
  * Sale Status — agencies per salesperson, and what each has booked (owner, 2026-10-26).
@@ -47,6 +53,11 @@ import StaffName from '../components/StaffName';
  * describes their matching agencies and not their whole book. The page says so while a filter is
  * active, because a parent total that disagrees with its own visible children is the bug this
  * codebase keeps meeting.
+ *
+ * ── Live rooms, and dates (2026-12-08: "not correct data, need to sync, search by dates or years") ──
+ *
+ * The rooms came from status messages the Booking system never sent, so the page said nobody had a
+ * booking. They are now read from Booking itself, and the period is the reader's: a year, or From / To.
  */
 
 type MatchRow = {
@@ -64,11 +75,21 @@ type Resp = {
   summary: {
     sellers: number; agencies: number; rows: number;
     agenciesWithBooking: number; agenciesWithoutBooking: number;
-    roomsBooked: number; disagreements: number;
+    roomsBooked: number; roomsHeld: number; mangoSales: number; mangoValue: number; disagreements: number;
   };
   basis: { counting: string; sources: string; booked: string; transfer: string };
   mangoAvailable: boolean;
+  sources: {
+    booking: { connected: boolean; error: string | null; readAt: string | null };
+    mangoSyncedAt: string | null;
+    /** Every Mango sale of the period, with the ones that belong to no agency in the rows. */
+    mangoSold?: number;
+  };
+  incomplete: boolean; missing: string[];
 };
+
+/** This year and the five before it. */
+const YEARS = Array.from({ length: 6 }, (_, i) => String(Number(businessToday().slice(0, 4)) - i));
 
 /**
  * A summary figure that opens its rows (owner, 2026-11-26: "make this dashboard interactive — when I
@@ -109,6 +130,9 @@ const PARENT_COLS = 11;
 
 export default function SaleStatusPage() {
   const nav = useNavigate();
+  const { user } = useAuth();
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [data, setData] = useState<Resp | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -118,14 +142,21 @@ export default function SaleStatusPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [open, setOpen] = useState<Record<string, boolean>>({});
 
+  const asked = useRef(0);
   const load = useCallback(() => {
+    if (from && to && from > to) return; // a typed date can pass the picker's limits: wait for a real range
+    const mine = ++asked.current;        // a year chosen after another answers for itself, whichever arrives first
     setLoading(true); setErr(null);
-    api.get<Resp>('/reports/sale-agency-status')
-      .then((r) => setData(r.data))
-      .catch((e) => setErr(errMsg(e)))
-      .finally(() => setLoading(false));
-  }, []);
+    api.get<Resp>('/reports/sale-agency-status', { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } })
+      .then((r) => { if (mine === asked.current) setData(r.data); })
+      .catch((e) => { if (mine === asked.current) setErr(errMsg(e)); })
+      .finally(() => { if (mine === asked.current) setLoading(false); });
+  }, [from, to]);
   useEffect(() => { load(); }, [load]);
+  const year = !from && !to ? 'all' : YEARS.find((y) => from === `${y}-01-01` && to === `${y}-12-31`) ?? 'custom';
+  const pickYear = (y: string) => {
+    if (y === 'all') { setFrom(''); setTo(''); } else if (y !== 'custom') { setFrom(`${y}-01-01`); setTo(`${y}-12-31`); }
+  };
 
   const rows = data?.rows ?? [];
   const sellers = useMemo(() => [...new Set(rows.map((r) => r.saleName))].sort(), [rows]);
@@ -133,14 +164,11 @@ export default function SaleStatusPage() {
   const filtered = useMemo(() => rows.filter((r) => {
     if (saleFilter && r.saleName !== saleFilter) return false;
     if (statusFilter && r.agencyStatus !== statusFilter) return false;
-    if (bookingFilter === 'with' && r.ctn.booked === 0) return false;
-    if (bookingFilter === 'without' && r.ctn.booked > 0) return false;
-    if (bookingFilter === 'disagree' && r.disagreement.length === 0) return false;
-    if (q.trim()) {
-      const hay = `${r.agencyName} ${r.agencyCode} ${r.saleName}`.toLowerCase();
-      if (!hay.includes(q.trim().toLowerCase())) return false;
-    }
-    return true;
+    if (bookingFilter && !SALE_FILTERS[bookingFilter].test(r)) return false;
+    return textMatches([
+      r.agencyName, r.agencyCode, r.saleName, r.agencyStatus, r.ctn.latestStatus, r.deal.latestStage, hasSale(r) ? 'with sale' : 'no sale',
+      ...r.disagreement, ...[r.ctn.latestAt, r.deal.latestAt, r.mango.latestAt].map((d) => d && formatDate(d)),
+    ], q);
   }), [rows, saleFilter, statusFilter, bookingFilter, q]);
 
   const groups = useMemo(() => groupBySeller(filtered), [filtered]);
@@ -167,6 +195,7 @@ export default function SaleStatusPage() {
     sellers: groups.length,
     agencyRows: filtered.length,
     basis: data ? [data.basis.counting, data.basis.sources, data.basis.booked, data.basis.transfer] : [],
+    dates: from || to ? `${from ? formatDate(from) : 'the start'} – ${to ? formatDate(to) : 'today'}` : 'all dates',
   });
   const onExportPdf = () => {
     if (!groups.length) return;
@@ -183,9 +212,7 @@ export default function SaleStatusPage() {
   /** A summary card: set the filter that yields its rows, open every seller they belong to, show the table. */
   const showRows = (booking: string) => {
     setQ(''); setSaleFilter(''); setStatusFilter(''); setBookingFilter(booking);
-    const ids = new Set(rows.filter((r) =>
-      booking === 'with' ? r.ctn.booked > 0 : booking === 'without' ? r.ctn.booked === 0
-        : booking === 'disagree' ? r.disagreement.length > 0 : true).map((r) => r.saleId));
+    const ids = new Set(rows.filter((r) => !booking || SALE_FILTERS[booking].test(r)).map((r) => r.saleId));
     setOpen(Object.fromEntries([...ids].map((id) => [id, booking !== ''])));
     pg.pager.onPageChange(null, 0);
     setTimeout(() => document.getElementById('sale-status-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
@@ -194,25 +221,44 @@ export default function SaleStatusPage() {
   const openDeals = (agencyId: string) => nav(`/deals?agencyId=${encodeURIComponent(agencyId)}`);
   const openTab = (agencyId: string, tab: string) => nav(`/agencies/${agencyId}?tab=${encodeURIComponent(tab)}`);
 
-  if (err) return <LoadError what="the sale status report" error={err} onRetry={load} />;
-
   return (
     <Box>
-      {data && (
-        <Stack direction="row" gap={1.5} flexWrap="wrap" useFlexGap mb={2}>
+      {data && !err && (
+        // the figures of the dates before stay up, faded, until the new ones have loaded
+        <Stack direction="row" sx={{ opacity: loading ? 0.5 : 1 }} gap={1.5} flexWrap="wrap" useFlexGap mb={2}>
           <Card label="Salespeople" value={String(data.summary.sellers)} onClick={() => showRows('')} active={!hasFilter} />
           {/* distinct, and it says so — the rows below are more when an agency has several sellers */}
           <Card label="Agencies" value={String(data.summary.agencies)} sub={`${data.summary.rows} rows — an agency can have several sellers`}
             onClick={() => showRows('')} />
-          <Card label="With a booking" value={String(data.summary.agenciesWithBooking)} sub="a room Booked in CTN"
+          <Card label="With a sale" value={String(data.summary.agenciesWithBooking)} sub="in Booking, our deals or Mango"
             onClick={() => showRows('with')} active={bookingFilter === 'with'} />
-          <Card label="Without" value={String(data.summary.agenciesWithoutBooking)}
+          <Card label="Without a sale" value={String(data.summary.agenciesWithoutBooking)}
             onClick={() => showRows('without')} active={bookingFilter === 'without'} />
-          <Card label="Rooms booked" value={String(data.summary.roomsBooked)} sub="the agencies they were booked through"
-            onClick={() => showRows('with')} />
+          <Card label="Rooms booked" value={String(data.summary.roomsBooked)} sub="in Booking, through these agencies"
+            onClick={() => showRows('booked')} active={bookingFilter === 'booked'} />
+          <Card label="On hold or reserved" value={String(data.summary.roomsHeld)} sub="in Booking now, not sold yet"
+            onClick={() => showRows('held')} active={bookingFilter === 'held'} />
+          <Card label="Sold in Mango" value={String(data.summary.mangoSales)} sub={formatMoneyShort(data.summary.mangoValue)}
+            onClick={() => showRows('mango')} active={bookingFilter === 'mango'} />
           <Card label="Disagreements" value={String(data.summary.disagreements)} sub="the three sources differ" warn={data.summary.disagreements > 0}
             onClick={() => showRows('disagree')} active={bookingFilter === 'disagree'} />
         </Stack>
+      )}
+
+      {!err && data?.incomplete && <IncompleteNotice missing={data.missing} onReload={load} />}
+      {data && (
+        <Typography variant="body2" color="text.secondary" mb={1.5}>
+          {data.sources.booking.error ? <Box component="span" color="error.main">Booking could not be read, so its rooms may be missing. </Box>
+            : !data.sources.booking.connected ? 'The Booking system is not connected, so its rooms are not shown. '
+              : `Booking read ${formatDateTime(data.sources.booking.readAt)}. `}
+          {data.sources.mangoSyncedAt && `Mango read ${formatDateTime(data.sources.mangoSyncedAt)}. `}
+          {can(user, ADMIN_ROLES) && (data.sources.mangoSold ?? 0) > data.summary.mangoSales && (
+            <>
+              Mango has {data.sources.mangoSold} sales in these dates; {(data.sources.mangoSold ?? 0) - data.summary.mangoSales} of them belong to no agency in this list.{' '}
+              <Link component={RouterLink} to="/bookings/sold">See every sale</Link>
+            </>
+          )}
+        </Typography>
       )}
 
       {data && !data.mangoAvailable && (
@@ -227,8 +273,16 @@ export default function SaleStatusPage() {
 
       <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, mb: 2 }}>
         <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
-          <TextField size="small" value={q} onChange={(e) => setQ(e.target.value)}
-            placeholder="Search — agency or salesperson" sx={{ flex: 1, minWidth: { xs: '100%', sm: 240 } }} />
+          <SearchField value={q} onChange={setQ} placeholder="Search agency, salesperson, status or date" width="min(320px, 100%)" />
+          <TextField select size="small" label="Year" value={year} onChange={(e) => pickYear(e.target.value)} sx={{ minWidth: 130 }}>
+            <MenuItem value="all">All years</MenuItem>
+            {YEARS.map((y) => <MenuItem key={y} value={y}>{y}</MenuItem>)}
+            {year === 'custom' && <MenuItem value="custom">Chosen dates</MenuItem>}
+          </TextField>
+          <TextField size="small" type="date" label="From" value={from} onChange={(e) => setFrom(e.target.value)}
+            InputLabelProps={{ shrink: true }} inputProps={{ max: to || undefined }} sx={{ width: 150 }} />
+          <TextField size="small" type="date" label="To" value={to} onChange={(e) => setTo(e.target.value)}
+            InputLabelProps={{ shrink: true }} inputProps={{ min: from || undefined }} sx={{ width: 150 }} />
           <ResponsiveFilters activeCount={[saleFilter, bookingFilter, statusFilter].filter(Boolean).length} onClear={clear}>
             <Stack direction="row" gap={1} flexWrap="wrap" sx={{ display: { xs: 'flex', md: 'contents' } }}>
               <TextField select size="small" label="Salesperson" value={saleFilter}
@@ -236,12 +290,10 @@ export default function SaleStatusPage() {
                 <MenuItem value="">All</MenuItem>
                 {sellers.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
               </TextField>
-              <TextField select size="small" label="Booking" value={bookingFilter}
+              <TextField select size="small" label="Sale" value={bookingFilter}
                 onChange={(e) => setBookingFilter(e.target.value)} sx={{ minWidth: 170 }}>
                 <MenuItem value="">All</MenuItem>
-                <MenuItem value="with">Has a booked room</MenuItem>
-                <MenuItem value="without">No booked room</MenuItem>
-                <MenuItem value="disagree">Sources disagree</MenuItem>
+                {Object.entries(SALE_FILTERS).map(([key, f]) => <MenuItem key={key} value={key}>{f.label}</MenuItem>)}
               </TextField>
               <TextField select size="small" label="Agency status" value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)} sx={{ minWidth: 140 }}>
@@ -253,6 +305,8 @@ export default function SaleStatusPage() {
         </Stack>
       </Paper>
 
+      {err ? <LoadError what="the sale status report" error={err} onRetry={load} /> : (
+      <>
       <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} mb={1}>
         <Typography variant="caption" color="text.secondary">
           {hasFilter
@@ -282,7 +336,7 @@ export default function SaleStatusPage() {
               <TableCell>Salesperson</TableCell>
               <TableCell align="center">Agencies</TableCell>
               <TableCell>Statuses</TableCell>
-              <TableCell align="center">With a booking</TableCell>
+              <TableCell align="center">With a sale</TableCell>
               <TableCell align="center">Deals</TableCell>
               <TableCell align="center">Won</TableCell>
               <TableCell align="right">Deal value</TableCell>
@@ -453,6 +507,8 @@ export default function SaleStatusPage() {
         )}
         <TablePager {...pg.pager} />
       </TableContainer>
+      </>
+      )}
 
       {data && (
         <Paper variant="outlined" sx={{ p: 1.5, mt: 2, borderRadius: 2 }}>

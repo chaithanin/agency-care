@@ -1,6 +1,7 @@
 // Venio-style report — "Sale Activity Report Of [date]" (detailed activity log)
 // Data from /reports/activity-detail
 
+import { KPI_FIGURES } from './kpiFigures';
 import { planTypeLabel } from './reportTypes';
 
 export interface ActivityDetailRow {
@@ -424,11 +425,8 @@ export function openKpiReport(data: { rows: any[]; subtitle?: string }): boolean
       { label: 'Seller', get: (r) => `${r.employee?.name ?? '-'}${r.employee?.code ? ` (${r.employee.code})` : ''}` },
       { label: 'Visited (Target)', align: 'center', get: (r) => `${r.visitActual ?? 0}/${r.visitTarget ?? 0} (${r.visitRate ?? 0}%)` },
       { label: 'New Agency (Target)', align: 'center', get: (r) => `${r.newAgencyActual ?? 0}/${r.newAgencyTarget ?? 0} (${r.newAgencyRate ?? 0}%)` },
-      { label: 'Call', align: 'center', get: (r) => dash(r.callCount) },
-      { label: 'Orientation', align: 'center', get: (r) => dash(r.orientationCount) },
-      { label: 'Customer', align: 'center', get: (r) => dash(r.customerCount) },
-      { label: 'Holding', align: 'center', get: (r) => dash(r.holdingCount) },
-      { label: 'Follow-up', align: 'center', get: (r) => dash(r.followupActual ?? r.followupCustomerCount) },
+      ...KPI_FIGURES.map((f) => ({ label: f.label, align: 'center' as const, get: (r: any) => dash(r[f.key]) })),
+      { label: 'Rooms sold', align: 'center', get: (r) => dash(r.soldCount) },
       { label: 'Sales', align: 'right', get: (r) => salesN(r.salesActual) },
       { label: 'Overall', align: 'center', get: (r) => `${r.overallRate ?? 0}%` },
     ],
