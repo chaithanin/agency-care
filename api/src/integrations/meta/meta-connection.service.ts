@@ -8,6 +8,7 @@ import {
   cleanLabel, grantedPermissions, graphError, initialAdAccount, isTokenError, pagesFrom, tokenShapeError,
   businessesFrom, whatsappAccountsFrom, whatsappNumbersFrom, datasetsFrom,
 } from './meta.rules';
+import { minutesToRegainAccess } from './meta-lead-reads.rules';
 
 const PROVIDER = 'meta';
 const GRAPH = 'https://graph.facebook.com';
@@ -51,22 +52,27 @@ export class MetaConnectionService {
     // the token travels in the header, so it never sits in a URL that a proxy or error might print
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) });
     const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    return { status: res.status, ok: res.ok && !(body && 'error' in body), body };
+    const ok = res.ok && !(body && 'error' in body);
+    // on a refusal Meta may say in a header how long to stay away
+    const waitMinutes = ok ? null : minutesToRegainAccess(res.headers?.get?.('x-business-use-case-usage'));
+    return { status: res.status, ok, body, waitMinutes };
   }
 
-  /** Every page of a list edge. Capped, so a misbehaving cursor cannot loop forever. */
-  private async getAll(path: string, token: string, params: Record<string, string>) {
+  /** Every page of a list edge. Capped, so a misbehaving cursor cannot loop forever; `more` says the cap cut it. */
+  private async getAll(path: string, token: string, params: Record<string, string>, maxPages = 20) {
     const rows: Record<string, unknown>[] = [];
     let after: string | undefined;
-    for (let page = 0; page < 20; page += 1) {
+    for (let page = 0; page < maxPages; page += 1) {
       const r = await this.get(path, token, { ...params, ...(after ? { after } : {}) });
-      if (!r.ok) return { ok: false as const, rows, error: graphError(r.status, r.body) };
-      rows.push(...(((r.body?.data as Record<string, unknown>[] | undefined) ?? [])));
+      if (!r.ok) return { ok: false as const, rows, more: true, error: { ...graphError(r.status, r.body), waitMinutes: r.waitMinutes } };
+      // an answer cut off on the way is not an empty list: what it left out would look as if it were gone
+      if (!Array.isArray(r.body?.data)) return { ok: false as const, rows, more: true, error: { code: null, message: 'Meta’s answer could not be read', waitMinutes: null } };
+      rows.push(...(r.body.data as Record<string, unknown>[]));
       const paging = r.body?.paging as { cursors?: { after?: string }; next?: string } | undefined;
       after = paging?.next ? paging.cursors?.after : undefined;
       if (!after) break;
     }
-    return { ok: true as const, rows, error: null };
+    return { ok: true as const, rows, more: !!after, error: null };
   }
 
   private async row() {
@@ -332,8 +338,8 @@ export class MetaConnectionService {
   }
 
   /** Every page of a list edge, with whichever token the caller holds. */
-  async readAll(token: string, path: string, params: Record<string, string>) {
-    return this.getAll(path, token, params);
+  async readAll(token: string, path: string, params: Record<string, string>, maxPages?: number) {
+    return this.getAll(path, token, params, maxPages);
   }
 
   /**

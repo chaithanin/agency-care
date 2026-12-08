@@ -80,7 +80,7 @@ describe('the owner’s choices, route by route', () => {
       expect((ZohoController.prototype as any)[h]).toBeDefined();
       expect(managerIn(rolesOf(ZohoController, h))).toBe(false);
     }
-    for (const h of ['saveToken', 'discover', 'updateAsset', 'readLeads', 'disconnect']) {
+    for (const h of ['saveToken', 'discover', 'updateAsset', 'startReceiving', 'stopReceiving', 'readLeads', 'disconnect']) {
       expect((MetaController.prototype as any)[h]).toBeDefined();
       expect(managerIn(rolesOf(MetaController, h))).toBe(false);
     }

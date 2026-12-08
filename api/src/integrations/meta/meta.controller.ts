@@ -5,6 +5,7 @@ import { CreateTaskDto } from '../../task/dto/task.dto';
 import { MetaConnectionService } from './meta-connection.service';
 import { MetaLeadsService } from './meta-leads.service';
 import { MetaWhatsAppService } from './meta-whatsapp.service';
+import { MetaReceivingService } from './meta-receiving.service';
 
 /**
  * Settings → Integrations → Meta (owner, 2026-11-26). Marketing and managers see the state and the
@@ -16,6 +17,7 @@ export class MetaController {
     private readonly meta: MetaConnectionService,
     private readonly leads: MetaLeadsService,
     private readonly whatsapp: MetaWhatsAppService,
+    private readonly receiving: MetaReceivingService,
   ) {}
 
   @Roles('admin', 'super_admin', 'manager', 'marketing')
@@ -53,6 +55,26 @@ export class MetaController {
   @Patch('assets/:id')
   updateAsset(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { enabled?: unknown; label?: unknown }) {
     return this.meta.updateAsset(user.id, id, body);
+  }
+
+  /** Which WhatsApp accounts and Pages send their messages here, as Meta has it now (2026-12-08). */
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  @Get('receiving')
+  receivingStatus() {
+    return this.receiving.status();
+  }
+
+  /** Link one to the app, or take the link away. These two change something at Meta. */
+  @Roles('admin', 'super_admin')
+  @Post('receiving/:id')
+  startReceiving(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.receiving.start(user.id, id);
+  }
+
+  @Roles('admin', 'super_admin')
+  @Delete('receiving/:id')
+  stopReceiving(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.receiving.stop(user.id, id);
   }
 
   /** Lead Ads leads as they arrived, and what each became (phase 2). */

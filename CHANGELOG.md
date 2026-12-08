@@ -12,8 +12,8 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   a Zoho CRM webhook has been seen to arrive), were refused with 401 although the secret was right.
 - The log says whether a refused call had a wrong secret or none, and how its body was labelled.
 - **Settings → Zoho CRM**: the steps for Zoho follow its current screens (Body → Form-Data, "Repeat this
-  workflow every time a record is edited"). No call from Zoho had arrived up to 2026-12-08: the webhook and
-  the rule still have to be made in Zoho.
+  workflow whenever a lead is edited"). The webhook and the rule were made in Zoho on 2026-12-08; until
+  then Zoho had never called.
 
 ## Unreleased — Your Performance This Week opens
 

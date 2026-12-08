@@ -229,8 +229,8 @@ function WebhookSetup({ w }: { w: NonNullable<SyncState['webhook']> }) {
               named <b>secret</b> = the webhook secret (ask the server administrator; it is never shown in Agency Care). Leave Header empty.
             </Typography>
             <Typography component="li" variant="caption">
-              Setup → Automation → <b>Workflow Rules</b> → Create Rule on Leads, a record action → <b>Create or Edit</b>, tick
-              <b>Repeat this workflow every time a record is edited</b>, all leads, instant action: the webhook above.
+              Setup → Automation → <b>Workflow Rules</b> → Create Rule on Leads, Record action → <b>Create or Edit</b>, tick
+              <b>Repeat this workflow whenever a lead is edited</b>, All Leads, Instant Actions → Webhook: the one above.
             </Typography>
             <Typography component="li" variant="caption">
               Contacts too (optional): a second webhook and rule on Contacts, with <b>id</b> = Contacts → <b>Contact Id</b> and one more
