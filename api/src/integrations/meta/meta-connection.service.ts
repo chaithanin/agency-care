@@ -61,7 +61,9 @@ export class MetaConnectionService {
     for (let page = 0; page < 20; page += 1) {
       const r = await this.get(path, token, { ...params, ...(after ? { after } : {}) });
       if (!r.ok) return { ok: false as const, rows, error: graphError(r.status, r.body) };
-      rows.push(...(((r.body?.data as Record<string, unknown>[] | undefined) ?? [])));
+      // an answer cut off on the way is not an empty list: what it left out would look as if it were gone
+      if (!Array.isArray(r.body?.data)) return { ok: false as const, rows, error: { code: null, message: 'Meta’s answer could not be read' } };
+      rows.push(...(r.body.data as Record<string, unknown>[]));
       const paging = r.body?.paging as { cursors?: { after?: string }; next?: string } | undefined;
       after = paging?.next ? paging.cursors?.after : undefined;
       if (!after) break;
