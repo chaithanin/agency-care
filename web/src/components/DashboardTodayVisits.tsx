@@ -15,6 +15,7 @@ import { useRealtime } from '../realtime/realtime';
 import EmptyState from './EmptyState';
 import LoadError from './LoadError';
 import StaffName from './StaffName';
+import WrittenReport from './WrittenReport';
 
 /**
  * Dashboard → Today → the visit plans half (2026-11-10).
@@ -73,7 +74,7 @@ export default function DashboardTodayVisits({ search = '' }: { search?: string 
   const items = useMemo(() => (rows ?? []).filter((r) => {
     if (tile && !visitTileMatches(tile, r)) return false;
     if (!words.length) return true;
-    const hay = `${r.agency.name} ${r.agency.code} ${r.employee.name} ${visitCategoryLabel(r)}`.toLowerCase();
+    const hay = `${r.agency.name} ${r.agency.code} ${r.employee.name} ${visitCategoryLabel(r)} ${r.written ?? ''}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   }), [rows, tile, search]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -163,10 +164,9 @@ export default function DashboardTodayVisits({ search = '' }: { search?: string 
                       <TableCell>{visitCategoryLabel(r)}</TableCell>
                       <TableCell><StaffName name={r.employee.name} employeeId={r.employee.id} /></TableCell>
                       <TableCell><Chip size="small" label={r.status.replace(/_/g, ' ')} sx={{ fontWeight: 600 }} /></TableCell>
-                      <TableCell>
-                        {hasWriteUp(r)
-                          ? <Chip size="small" label="Written up" sx={{ bgcolor: '#dcfce7', color: '#166534', fontWeight: 700 }} />
-                          : <Typography component="span" sx={{ fontSize: 12, color: 'text.secondary' }}>—</Typography>}
+                      <TableCell sx={{ width: '38%' }}>
+                        {hasWriteUp(r) && <Chip size="small" label="Written up" sx={{ bgcolor: '#dcfce7', color: '#166534', fontWeight: 700, mb: r.written ? 0.5 : 0 }} />}
+                        {(r.written || !hasWriteUp(r)) && <WrittenReport text={r.written} query={search} lines={2} empty="—" />}
                       </TableCell>
                     </TableRow>
                   ))}

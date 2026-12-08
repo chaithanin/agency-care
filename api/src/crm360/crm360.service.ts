@@ -10,12 +10,13 @@ import {
   DirectLane, KindTally, MEETING_MODES, ModeTally, countKind, directLaneOf, emptyKind, emptyModes,
   kindKeyOf, meetingModeOf, withAppointment,
 } from './crm360.lanes';
-import { DrillTags, DrillVisit, TAG } from './drill.rules';
+import { OFFICE_VISIT_WRITTEN_SELECT, officeVisitWritten, shortWritten } from '../common/written-report';
+import { DRILL_WRITTEN_MAX, DrillTags, DrillVisit, TAG } from './drill.rules';
 import {
   HOLDING_DEAL_SELECT, HOLDING_STAGE_KEYS, HoldingRow, holdingRow, holdingSummary, sortHoldingRows,
 } from '../deals/holding-bucket.rules';
 import { loadHoldingExtras } from '../deals/holding-extras';
-import { buildDemand } from './demand';
+import { buildDemand, projectsOf } from './demand';
 import { ActivityRow, agentOf, sortActivityRows, visitTimeLabel } from './activity-rows';
 import { openDeals, openStageKeys } from './opportunities';
 import { splitValues } from '../deals/deal-kind';
@@ -134,7 +135,7 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true, appointmentId: true, meetingMode: true, location: true, leadId: true, agencyStaffId: true },
+      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true, appointmentId: true, meetingMode: true, location: true, leadId: true, agencyStaffId: true, ...OFFICE_VISIT_WRITTEN_SELECT },
       take: 5000,
     }).catch(reads.emptyOn('office visits'));
 
@@ -198,6 +199,7 @@ export class Crm360Service {
           leadId: v.leadId ?? null,
           pic: names.length ? names.join(', ') : '—',
           purpose: labels.length ? labels.join(', ') : '—',
+          written: shortWritten(officeVisitWritten(v), DRILL_WRITTEN_MAX),
         };
         refs.set(v.id, r);
       }
@@ -435,6 +437,7 @@ export class Crm360Service {
     // The categories, their bar order and the "Not specified" bucket all live in ./demand now, so the
     // legend reads the same list the bars are indexed by instead of a second copy of it.
     const demand = buildDemand(visits);
+    for (const v of visits) for (const name of projectsOf(v)) drill.tag(ref(v), TAG.project(name));
 
     // discussion insight — the categorised Purpose-of-Visit chips actually selected (label counts)
     const purposeChipCount = new Map<string, number>();
@@ -504,7 +507,7 @@ export class Crm360Service {
         // the whole purpose-SET (sorted), as before
         purpose: labels.length ? [...new Set(labels)].sort().join(', ') : '—',
         count: 1,
-        visits: [{ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status }],
+        visits: [{ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status, written: ref(v).written }],
       };
     };
     type ABRow = ActivityRow & { customer: 'yes' | 'no' | null };

@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service'
 import { physicalVisitWhere, callTextWhere, completedActivityWhere } from '../common/reporting-metrics'
 import { businessInstantRange, monthRangeUTC } from '../common/day-range';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
+import { PLAN_WRITTEN_SELECT, planWritten, readPlanConversations } from '../common/written-report';
 import { TARGET_KEYS, cleanTarget } from '../manager-report/manager-report.rules';
 
 @Injectable()
@@ -290,10 +291,11 @@ export class KpiService {
       // null preserved), matching the carved Visited count above.
       const rows = await this.prisma.visitPlan.findMany({
         where: { employeeId, planDate: { gte: startDate, lt: endExclusive }, ...physicalVisitWhere() },
-        include: { agency: { select: { code: true, name: true } }, report: { select: { summary: true } } },
+        include: { agency: { select: { code: true, name: true } }, report: PLAN_WRITTEN_SELECT.report },
         orderBy: { planDate: 'desc' }, take: 500,
       })
-      return rows.map(r => ({ date: r.planDate, agency: r.agency?.name ?? '', code: r.agency?.code ?? '', detail: r.report?.summary ?? r.note ?? '', status: r.status }))
+      const talks = await readPlanConversations(this.prisma, rows.map((r) => r.id));
+      return rows.map(r => ({ date: r.planDate, agency: r.agency?.name ?? '', code: r.agency?.code ?? '', detail: planWritten(r, talks.get(r.id)) ?? '', status: r.status }))
     }
     if (type === 'newAgency') {
       const rows = await this.prisma.agency.findMany({

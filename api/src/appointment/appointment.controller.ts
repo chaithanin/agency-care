@@ -13,6 +13,7 @@ import {
   activityCategoryKeys, activityCategoryOf, appointmentCategory, appointmentCategoryWhere, planCategory, planCategoryWhere,
 } from './activity-category';
 import { REPORT_ONLY_KEYS, isReportOnlyType } from '../common/report-types';
+import { planWrittenContains, searchWords } from '../common/written-report';
 import {
   appointmentStatusWhere, overdueBefore, overviewStatusOf, planIsOverdue, planStatusWhere,
 } from './overview-filters';
@@ -688,7 +689,7 @@ export class AppointmentController {
     userId: string,
     isAdmin: boolean,
     o: {
-      saleId?: string; saleIds?: string[]; employeeId?: string; employeeIds?: string[]; search?: string; status?: string; agencyId?: string;
+      saleId?: string; saleIds?: string[]; employeeId?: string; employeeIds?: string[]; search?: string; searchReports?: boolean; status?: string; agencyId?: string;
       fromBound?: Date; toBound?: Date; workflowTemplate?: string | { in: string[] };
     },
   ): { where: any; planStatusValid: boolean } {
@@ -706,7 +707,18 @@ export class AppointmentController {
     // list of ids can never widen who you may see. It exists so that an export matches the screen
     // when several sellers are picked, instead of quietly returning everyone.
     if (o.employeeIds?.length) and.push({ employeeId: { in: o.employeeIds } });
-    if (o.search) and.push({ agency: { name: { contains: o.search, mode: 'insensitive' } } });
+    if (o.search && !o.searchReports) and.push({ agency: { name: { contains: o.search, mode: 'insensitive' } } });
+    // The Activity Plan export searches what its page searches - names and what the seller wrote, every
+    // word - or the file would hold other rows than the list it was exported from (2026-12-08).
+    if (o.searchReports) {
+      for (const w of searchWords(o.search)) {
+        const has = { contains: w, mode: 'insensitive' as const };
+        and.push({ OR: [
+          { agency: { name: has } }, { agency: { code: has } }, { agency: { phone: has } },
+          { employee: { name: has } }, { employee: { code: has } }, { actionType: has }, ...planWrittenContains(w),
+        ] });
+      }
+    }
     if (o.status && planStatusValid) where.status = o.status;
     if (o.agencyId) where.agencyId = o.agencyId;
     if (o.workflowTemplate) where.workflowTemplate = o.workflowTemplate;
@@ -755,7 +767,7 @@ export class AppointmentController {
     const { where, planStatusValid } = this.buildGuidedPlanWhere(userId, isAdmin, {
       saleId, employeeId,
       employeeIds: (employeeIds ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 20),
-      search, status, agencyId, fromBound, toBound, workflowTemplate,
+      search, searchReports: true, status, agencyId, fromBound, toBound, workflowTemplate,
     });
     // An Appointment-only status (e.g. completed/no_show) can never match a guided VisitPlan → no rows.
     if (!planStatusValid) return { from, to, rows: [] as any[] };

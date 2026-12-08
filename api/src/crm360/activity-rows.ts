@@ -14,7 +14,7 @@ import { BUSINESS_TIME_ZONE } from '../common/day-range';
  */
 
 /** The slim visit the drill-down modal opens (unchanged shape). */
-export type PicVisit = { id: string; date: Date; customer: string | null; status: string };
+export type PicVisit = { id: string; date: Date; customer: string | null; status: string; written?: string | null };
 
 export type ActivityRow = {
   id: string;

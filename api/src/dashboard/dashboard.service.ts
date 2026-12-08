@@ -1,8 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { bangkokToday, businessDay, businessInstants, dayRangeFilter } from '../common/day-range';
 import { SELLING_POSITIONS } from '../common/positions';
+import { planTypeLabel } from '../common/report-types';
+import { PLAN_WRITTEN_SELECT, planWritten, readPlanConversations } from '../common/written-report';
 import { loadHoldingExtras } from '../deals/holding-extras';
 import { deadlineState } from '../deals/hold-follow-up.rules';
 import {
@@ -20,6 +22,8 @@ const HOLDING_WHERE = { deletedAt: null, OR: [{ status: MERGED_STAGE, subStatus:
 
 @Injectable()
 export class DashboardService {
+  private readonly logger = new Logger(DashboardService.name);
+
   constructor(private prisma: PrismaService) {}
 
   // ภาพรวมของวัน (default = วันนี้)
@@ -335,22 +339,33 @@ export class DashboardService {
       where: { planDate: { gte: weekStart, lte: dayKey }, ...(filtered ? { employeeId: { in: empIds } } : {}) },
       orderBy: { planDate: 'desc' },
       select: {
-        id: true, planDate: true, status: true, outcome: true, outcomeNote: true, checkinSkippedReason: true, callNote: true,
-        agency: { select: { code: true, name: true } }, employee: { select: { name: true } }, report: { select: { id: true } },
+        id: true, planDate: true, status: true, outcome: true,
+        workflowTemplate: true, communicationType: true, plannedCommunicationType: true,
+        agency: { select: { code: true, name: true } }, employee: { select: { name: true } },
+        ...PLAN_WRITTEN_SELECT,
       },
     });
     const isVisited = (p: { status: string; outcome: string | null }) => p.status === 'done' && !(p.outcome && NON_SUCCESS_OUTCOMES.includes(p.outcome));
     const isUnable = (p: { status: string; outcome: string | null }) => p.status === 'cancelled' || (p.status === 'done' && !!p.outcome && NON_SUCCESS_OUTCOMES.includes(p.outcome));
-    const map = (p: (typeof rows)[number]) => ({
-      id: p.id, date: p.planDate.toISOString().slice(0, 10),
-      agency: `${p.agency?.code ?? ''} ${p.agency?.name ?? ''}`.trim(), seller: p.employee?.name ?? '',
-      status: p.status, reportComplete: !!p.report,
-      reason: p.status === 'cancelled' ? (p.checkinSkippedReason || p.callNote || 'Cancelled') : (p.outcome ? `${p.outcome}${p.outcomeNote ? ` — ${p.outcomeNote}` : ''}` : ''),
-    });
     let list = rows;
     if (bucket === 'visited') list = rows.filter(isVisited);
     else if (bucket === 'unable') list = rows.filter(isUnable);
-    return list.map(map);
+    const talks = await this.conversations(list);
+    return list.map((p) => ({
+      id: p.id, date: p.planDate.toISOString().slice(0, 10),
+      agency: `${p.agency?.code ?? ''} ${p.agency?.name ?? ''}`.trim(), seller: p.employee?.name ?? '',
+      status: p.status, reportComplete: !!p.report,
+      type: planTypeLabel(p) ?? 'Visit',
+      outcome: p.outcome ?? null,
+      reason: p.status === 'cancelled' ? (p.checkinSkippedReason || p.callNote || 'Cancelled') : (p.outcome ? `${p.outcome}${p.outcomeNote ? ` — ${p.outcomeNote}` : ''}` : ''),
+      // what the seller wrote (2026-12-08): the list said "Completed" and nothing of the report itself
+      written: planWritten(p, talks.get(p.id)),
+    }));
+  }
+
+  /** The conversation logs of these plans; a failed read leaves them out and says so in the log. */
+  private conversations(plans: Array<{ id: string }>) {
+    return readPlanConversations(this.prisma, plans.map((p) => p.id), (why) => this.logger.warn(`Conversation logs not read: ${why}`));
   }
 
   /**
@@ -382,11 +397,12 @@ export class DashboardService {
         id: true, planDate: true, planTime: true, status: true, outcome: true,
         workflowTemplate: true, actionType: true, communicationType: true, plannedCommunicationType: true,
         agency: { select: { id: true, code: true, name: true } },
-        report: { select: { id: true, summary: true } },
+        ...PLAN_WRITTEN_SELECT,
       },
     });
-    return rows
-      .filter((p) => isPlannedPlan(p) && sellerActivityBucket(p) === (bucket as SellerActivityBucket))
+    const listed = rows.filter((p) => isPlannedPlan(p) && sellerActivityBucket(p) === (bucket as SellerActivityBucket));
+    const talks = await this.conversations(listed);
+    return listed
       .map((p) => ({
         id: p.id,
         date: p.planDate.toISOString().slice(0, 10),
@@ -398,6 +414,7 @@ export class DashboardService {
         done: isDonePlan(p),
         reportComplete: !!p.report,
         summary: p.report?.summary ?? null,
+        written: planWritten(p, talks.get(p.id)),
       }));
   }
 
@@ -435,14 +452,15 @@ export class DashboardService {
 
   // ── Report summary behind one plan (drill: click a plan → what the sales input) ──
   async planReport(planId: string) {
-    return this.prisma.visitPlan.findUnique({
+    const plan = await this.prisma.visitPlan.findUnique({
       where: { id: planId },
       select: {
-        id: true, planDate: true, status: true, actionType: true,
+        id: true, planDate: true, status: true, actionType: true, outcomeNote: true, callNote: true, checkinSkippedReason: true,
         agency: { select: { code: true, name: true } }, employee: { select: { name: true } },
         report: { select: { purposes: true, visitType: true, summary: true, conversation: true, problems: true, actionPlan: true, interestLevel: true, newLeads: true, nextVisitDate: true, recipientName: true } },
       },
     });
+    return plan && { ...plan, conversationLog: (await this.conversations([plan])).get(plan.id) ?? null };
   }
 
   // ── New Lead Registered drill (range-driven + scoped) — matches the overview newLeads.total count ──

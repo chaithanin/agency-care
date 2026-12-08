@@ -10,6 +10,8 @@ import { formatDateTime } from '../../utils/format';
 import { WEEK_FIGURES, type WeekFigure } from '../../utils/weekFigures';
 import EmptyState from '../EmptyState';
 import LoadError from '../LoadError';
+import SearchField from '../SearchField';
+import { textMatches } from '../../utils/textMatch';
 
 interface Row { id: string; title: string; detail: string; who: string; at: string; link: string | null }
 interface Answer { figure: WeekFigure; everyone: boolean; total: number; rows: Row[] }
@@ -23,10 +25,11 @@ export default function WeekFigureDialog({ figure, onClose }: { figure: WeekFigu
   const [data, setData] = useState<Answer | null>(null);
   const [err, setErr] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [query, setQuery] = useState('');
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   useEffect(() => {
-    setData(null); setErr('');
+    setData(null); setErr(''); setQuery('');
     if (!figure) return undefined;
     let current = true; // a slow answer must not land under another figure's title
     api.get<Answer>(`/home/performance-week/${figure}`)
@@ -36,6 +39,7 @@ export default function WeekFigureDialog({ figure, onClose }: { figure: WeekFigu
   }, [figure, attempt]);
 
   if (!figure) return null;
+  const shown = (data?.rows ?? []).filter((r) => textMatches([r.title, r.detail, r.who, formatDateTime(r.at)], query));
   const meta = WEEK_FIGURES[figure];
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
@@ -58,7 +62,12 @@ export default function WeekFigureDialog({ figure, onClose }: { figure: WeekFigu
           : data.rows.length === 0 ? <EmptyState title={`No ${meta.what} in the last 7 days`} />
           : (
             <List disablePadding>
-              {data.rows.map((r) => {
+              <ListItem divider>
+                <SearchField value={query} onChange={setQuery} placeholder="Search name or report" width="min(280px, 100%)" />
+                {query.trim() && <Typography variant="caption" color="text.secondary" role="status" sx={{ ml: 1 }}>{shown.length} of {data.rows.length}</Typography>}
+              </ListItem>
+              {!shown.length && <ListItem><Typography variant="body2" color="text.secondary">Nothing matches “{query}”.</Typography></ListItem>}
+              {shown.map((r) => {
                 const text = (
                   <ListItemText
                     primary={r.title}
@@ -67,7 +76,8 @@ export default function WeekFigureDialog({ figure, onClose }: { figure: WeekFigu
                       <>
                         {r.detail && (
                           <Typography component="span" variant="body2" color="text.primary"
-                            sx={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>
+                            // a search shows the whole text, so the words it matched are on the screen
+                            sx={{ display: query.trim() ? 'block' : '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>
                             {r.detail}
                           </Typography>
                         )}

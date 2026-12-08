@@ -102,10 +102,9 @@ describe('#all-appointments-report — reportExport', () => {
 
   it('search composes as a separate AND clause and never replaces ownership', async () => {
     const db = makeDb(); await run(make(db), SELF, 'sales', { ...RANGE, search: 'Rival' });
-    expect(whereOf(db).AND).toEqual([
-      { employee: { userId: SELF } },
-      { agency: { name: { contains: 'Rival', mode: 'insensitive' } } },
-    ]);
+    // since 2026-12-08 the search reads names and the seller's report, as the page does
+    expect(whereOf(db).AND).toEqual([{ employee: { userId: SELF } }, { OR: expect.any(Array) }]);
+    expect(whereOf(db).AND[1].OR).toContainEqual({ agency: { name: { contains: 'rival', mode: 'insensitive' } } });
   });
 
   it('a non-admin using the Seller filter for ANOTHER user only intersects their own scope (cannot escape ownership)', async () => {

@@ -49,6 +49,8 @@ import DeltaChip from '../components/DeltaChip';
 import { shiftPeriod, type CompareMode } from '../utils/comparePeriod';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
+import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
+import WrittenReport from '../components/WrittenReport';
 import PeriodSnapshot from '../components/PeriodSnapshot';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoney } from '../utils/format';
@@ -264,6 +266,10 @@ function SalesKpiView({ kpi }: { kpi: EmployeeKpi }) {
 
 // ─── Admin / team table ───────────────────────────────────────────────────────
 
+/** A record behind a KPI figure; `detail` is what the seller wrote, or the task's title. */
+interface DrillRow { date: string; agency: string; code: string; detail: string; status: string }
+const drillFields = (d: DrillRow) => [d.agency, d.code, d.detail, formatDate(d.date)];
+
 function TeamKpiTable({
   rows,
   searchQ,
@@ -286,7 +292,9 @@ function TeamKpiTable({
   const isMobile = useMediaQuery('(max-width:600px)');
   // Drill-down modal (click a number → view the actual records)
   const [drill, setDrill] = useState<{ name: string; label: string } | null>(null);
-  const [drillRows, setDrillRows] = useState<{ date: string; agency: string; code: string; detail: string; status: string }[]>([]);
+  const [drillRows, setDrillRows] = useState<DrillRow[]>([]);
+  const drillSearch = useTextFilter<DrillRow>(drillFields);
+  const drillShown = drillSearch.filter(drillRows);
   // Calendar view of the records behind a KPI figure (owner, stage 2).
   const [drillView, setDrillView] = useState<'list' | 'calendar'>('list');
   const [drillLoading, setDrillLoading] = useState(false);
@@ -294,10 +302,10 @@ function TeamKpiTable({
   const [drillArgs, setDrillArgs] = useState<{ r: TeamKpiRow; type: string; label: string } | null>(null);
   const openDrill = async (r: TeamKpiRow, type: string, label: string) => {
     if (!r.employeeId || !r.period) return;
-    setDrill({ name: r.employee?.name ?? '', label }); setDrillRows([]); setDrillLoading(true); setDrillError('');
+    setDrill({ name: r.employee?.name ?? '', label }); setDrillRows([]); setDrillLoading(true); setDrillError(''); drillSearch.setQuery('');
     setDrillArgs({ r, type, label });
     try {
-      const { data } = await api.get<typeof drillRows>(`/kpi/employee/${r.employeeId}/activities`, { params: { period: r.period, type } });
+      const { data } = await api.get<DrillRow[]>(`/kpi/employee/${r.employeeId}/activities`, { params: { period: r.period, type } });
       setDrillRows(data ?? []);
     } catch (e) { setDrillRows([]); setDrillError(errMsg(e)); }
     setDrillLoading(false);
@@ -481,8 +489,9 @@ function TeamKpiTable({
                 <ToggleButton value="calendar" aria-label="Calendar view"><CalendarMonthIcon fontSize="small" /></ToggleButton>
               </ToggleButtonGroup>
               <Typography variant="caption" color="text.secondary">
-                {drillView === 'calendar' ? 'The same records, by day' : `${drillRows.length} records`}
+                {drillView === 'calendar' ? 'The same records, by day' : drillSearch.active ? `${drillShown.length} of ${drillRows.length} records` : `${drillRows.length} records`}
               </Typography>
+              <SearchField value={drillSearch.query} onChange={drillSearch.setQuery} placeholder="Search agency or report" width="min(240px, 100%)" />
             </Stack>
 
             {drillView === 'calendar' ? (
@@ -490,7 +499,7 @@ function TeamKpiTable({
                 // The figure belongs to one month, so the calendar opens on it rather than today.
                 month={drillArgs?.r.period ?? businessMonth()}
                 onMonthChange={() => undefined}
-                items={drillRows.map((d, i) => ({
+                items={drillShown.map((d, i) => ({
                   id: `${d.date}-${i}`,
                   date: d.date,
                   label: d.agency || d.code || 'Record',
@@ -505,11 +514,12 @@ function TeamKpiTable({
                 <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Agency</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
                 <TableBody>
                   {drillLoading && <TableSkeleton rows={5} cols={3} />}
-                  {drillRows.map((d, i) => (
+                  {!drillLoading && drillRows.length > 0 && !drillShown.length && <NoMatchRow query={drillSearch.query} cols={3} what="record" onClear={() => drillSearch.setQuery('')} />}
+                  {drillShown.map((d, i) => (
                     <TableRow key={i}>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(d.date)}</TableCell>
                       <TableCell>{d.agency} <Typography component="span" variant="caption" color="text.secondary">{d.code}</Typography></TableCell>
-                      <TableCell>{d.detail || '—'}</TableCell>
+                      <TableCell sx={{ width: '55%' }}><WrittenReport text={d.detail} query={drillSearch.query} empty="—" /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

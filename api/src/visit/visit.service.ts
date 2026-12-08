@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { isPlanExemptPosition, isSupportManagerPosition, FIELD_VISIT_POSITIONS } from '../common/positions';
 import { overdueDays } from '../common/overdue-plan';
+import { PLAN_WRITTEN_SELECT, planWritten, readPlanConversations } from '../common/written-report';
 import { checkCallOrText } from '../common/call-or-text';
 import { REPORT_ONLY_KEYS, isReportOnlyType, reportVisitType } from '../common/report-types';
 import { RequestUser } from '../common/current-user.decorator';
@@ -459,13 +460,15 @@ export class VisitService {
         // #activity-report-time — checkOutAt joins the selection so the list can show the real
         // window, not just when someone arrived.
         checkin: { select: { id: true, checkinAt: true, checkOutAt: true, withinRadius: true, distanceMeters: true } },
-        report: { select: { id: true, summary: true } },
+        report: PLAN_WRITTEN_SELECT.report,
       },
     });
+    const talks = await readPlanConversations(this.prisma, rows.map((r) => r.id));
     // How late each one is, worked out here rather than in the browser so the rows and the tile
     // above them cannot drift apart. 0 = not late, or settled.
     const now = new Date();
-    return rows.map((r) => ({ ...r, overdueDays: overdueDays(r, now) }));
+    // `written`: what the seller wrote, in one text, for the list and its search box (2026-12-08)
+    return rows.map((r) => ({ ...r, overdueDays: overdueDays(r, now), written: planWritten(r, talks.get(r.id)) }));
   }
 
   async getPlan(user: RequestUser, id: string) {
@@ -1235,7 +1238,7 @@ export class VisitService {
     }));
     if (f.q) {
       const q = f.q.toLowerCase();
-      rows = rows.filter((r) => [r.agency, r.sales, r.conversationSummary, r.contact, r.purpose].some((v) => (v ?? '').toLowerCase().includes(q)));
+      rows = rows.filter((r) => [r.agency, r.sales, r.conversationSummary, r.conversation, r.contact, r.purpose].some((v) => (v ?? '').toLowerCase().includes(q)));
     }
     return { total: rows.length, rows };
   }

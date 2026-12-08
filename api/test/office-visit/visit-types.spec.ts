@@ -117,7 +117,7 @@ describe('the combined list', () => {
     const d = db();
     await new VisitRecordsService(d as never).list(MGR, { visitType: 'call' });
     expect(d.officeVisit.findMany).not.toHaveBeenCalled();
-    expect(d.visitPlan.findMany.mock.calls[0][0].where).toMatchObject({ workflowTemplate: 'call_appointment' });
+    expect(d.visitPlan.findMany.mock.calls[0][0].where).toMatchObject({ AND: [{ workflowTemplate: 'call_appointment' }] });
   });
 
   it('Old Customer asks both, and a salesperson still sees only their own', async () => {
@@ -126,7 +126,7 @@ describe('the combined list', () => {
     const where = d.officeVisit.findMany.mock.calls[0][0].where;
     expect(where.OR).toEqual([{ saleId: 'u1' }, { saleIds: { has: 'u1' } }, { createdById: 'u1' }]);
     expect(where.AND).toEqual([visitTypeWhere('old_customer')]);
-    expect(d.visitPlan.findMany.mock.calls[0][0].where).toMatchObject({ employeeId: 'e1', workflowTemplate: 'old_customer' });
+    expect(d.visitPlan.findMany.mock.calls[0][0].where).toMatchObject({ employeeId: 'e1', AND: [{ workflowTemplate: 'old_customer' }] });
   });
 
   it('an earlier type filters the column it is stored in', async () => {

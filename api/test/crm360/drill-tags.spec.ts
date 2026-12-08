@@ -16,13 +16,13 @@ const at = (h: number) => new Date(Date.UTC(2026, 10, 26, h));
 
 const VISITS = [
   // agency, with appointment, brought a NEW customer, Marina Office
-  { id: 'v1', agencyId: 'ag1', saleId: 'u9', saleIds: [], purpose: 'agency_appointment,meet_management', customerName: 'A', customerKind: 'new', broughtCustomer: 'yes', visitAt: at(2), status: 'completed', interestedProjects: [], interestedQuota: null, onlineChannel: null, newAgencyName: null, appointmentId: null, meetingMode: 'marina_office', location: null, leadId: 'l1' },
+  { id: 'v1', agencyId: 'ag1', saleId: 'u9', saleIds: [], purpose: 'agency_appointment,meet_management', customerName: 'A', customerKind: 'new', broughtCustomer: 'yes', visitAt: at(2), status: 'completed', interestedProjects: ['Marina', 'Marina '], interestedQuota: null, onlineChannel: null, newAgencyName: null, appointmentId: null, meetingMode: 'marina_office', location: null, leadId: 'l1' },
   // agency, without appointment, no customer
-  { id: 'v2', agencyId: 'ag1', saleId: 'u9', saleIds: [], purpose: 'agency_no_appointment,orientation', customerName: 'B', customerKind: null, broughtCustomer: 'no', visitAt: at(3), status: 'pending', interestedProjects: [], interestedQuota: null, onlineChannel: null, newAgencyName: null, appointmentId: null, meetingMode: 'marina_office', location: null, leadId: null },
+  { id: 'v2', agencyId: 'ag1', saleId: 'u9', saleIds: [], purpose: 'agency_no_appointment,orientation', customerName: 'B', customerKind: null, broughtCustomer: 'no', visitAt: at(3), status: 'pending', interestedProjects: ['Marina', 'Love It'], interestedQuota: null, onlineChannel: null, newAgencyName: null, appointmentId: null, meetingMode: 'marina_office', location: null, leadId: null },
   // agency, without appointment, answer not recorded
   { id: 'v3', agencyId: 'ag2', saleId: 'u9', saleIds: [], purpose: 'agency_no_appointment', customerName: 'C', customerKind: null, broughtCustomer: null, visitAt: at(4), status: 'completed', interestedProjects: [], interestedQuota: null, onlineChannel: null, newAgencyName: null, appointmentId: null, meetingMode: 'online_meeting', location: null, leadId: null },
   // walk-in, existing customer
-  { id: 'v4', agencyId: null, saleId: 'u9', saleIds: [], purpose: 'old_customer,payment_condo', customerName: 'D', customerKind: 'existing', broughtCustomer: null, visitAt: at(5), status: 'completed', interestedProjects: [], interestedQuota: null, onlineChannel: null, newAgencyName: null, appointmentId: null, meetingMode: 'marina_office', location: null, leadId: 'l4' },
+  { id: 'v4', agencyId: null, saleId: 'u9', saleIds: [], purpose: 'old_customer,payment_condo', customerName: 'D', customerKind: 'existing', broughtCustomer: null, visitAt: at(5), status: 'completed', interestedProjects: ['Love It'], interestedQuota: null, onlineChannel: null, newAgencyName: null, appointmentId: null, meetingMode: 'marina_office', location: null, leadId: 'l4' },
   // online, facebook, new
   { id: 'v5', agencyId: null, saleId: 'u9', saleIds: [], purpose: 'online,buy_condo', customerName: 'E', customerKind: 'new', broughtCustomer: null, visitAt: at(6), status: 'completed', interestedProjects: [], interestedQuota: null, onlineChannel: 'facebook', newAgencyName: null, appointmentId: null, meetingMode: 'online_meeting', location: null, leadId: null },
   // a new agency — kept out of every flow figure, in its own table
@@ -98,6 +98,12 @@ describe('every figure opens exactly the visits it counted', () => {
     for (const [label, count] of out.discussion) expect(n(TAG.purpose(label))).toBe(count);
     for (const c of out.onlineChannels.items) expect(n(TAG.channel(c.key))).toBe(c.count);
     expect(n(TAG.channel('facebook'))).toBe(1);
+  });
+
+  it('each project shown opens the visits that named it', () => {
+    // 'Marina' written twice on one visit is one visit
+    expect(out.demand.projects.map((p: any) => [p.name, p.total])).toEqual([['Marina', 2], ['Love It', 2]]);
+    for (const p of out.demand.projects) expect([p.name, n(TAG.project(p.name))]).toEqual([p.name, p.total]);
   });
 
   it('each listed visit carries what the list shows and what its buttons need', () => {

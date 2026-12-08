@@ -10,6 +10,7 @@ import {
   physicalVisitWhere, isPhysicalVisitDone, isCallTextDone, isVisitAgencyDone, CALL_TEXT_TEMPLATE,
 } from '../common/reporting-metrics';
 import { reportOnlyType } from '../common/report-types';
+import { OFFICE_VISIT_WRITTEN_SELECT, PLAN_WRITTEN_SELECT, officeVisitWritten, planWritten, withoutSystemTags } from '../common/written-report';
 import {
   SALES_LIST_BASIS, bySeller, salesListRow, salesListTotals, sortSalesList,
 } from './sales-list.rules';
@@ -479,7 +480,7 @@ export class ReportService {
         employee: { select: { id: true, name: true } },
         agency: { select: { name: true, managerName: true, phone: true } },
         // every block shown on the Site Visit page must reach the report
-        report: { select: { summary: true, actionPlan: true, problems: true, interestLevel: true, purposes: true, newLeads: true, visitType: true, nextVisitDate: true } },
+        report: { select: { summary: true, conversation: true, actionPlan: true, problems: true, interestLevel: true, purposes: true, newLeads: true, visitType: true, nextVisitDate: true } },
         checkin: {
           select: {
             contactName: true, contactPosition: true, contactPhone: true, checkinAt: true, checkOutAt: true,
@@ -540,8 +541,7 @@ export class ReportService {
     }
 
     // Remove internal tags so the Note column shows real content
-    const cleanNote = (n?: string | null) =>
-      (n ?? '').replace(/\[matrix\]/gi, '').replace(/\[AssignmentPlan:[^\]]*\]/gi, '').replace(/AI auto-plan/gi, '').trim();
+    const cleanNote = withoutSystemTags;
 
     const visitRows: Row[] = plans.map((p) => {
       const ck = p.checkin as any;
@@ -549,7 +549,8 @@ export class ReportService {
       const photoCount = (ck?._count?.photos ?? 0) + ((p as any)._count?.workPhotos ?? 0);
 
       // Every Site Visit block → the report: report → conversation log → check-in facts
-      const reportParts = [p.report?.summary, p.report?.actionPlan, p.report?.problems].filter(Boolean);
+      // `conversation` is the form's required "Result / Next Action"; it was missing here until 2026-12-08
+      const reportParts = [p.report?.summary, p.report?.conversation, p.report?.actionPlan, p.report?.problems].filter(Boolean);
       const convParts = conv
         ? [conv.topic && `Talk: ${conv.topic}`, conv.details, conv.customerNeeds && `Needs: ${conv.customerNeeds}`,
            conv.result && `Result: ${conv.result}`, conv.nextAction && `Next: ${conv.nextAction}`].filter(Boolean)
@@ -637,7 +638,7 @@ export class ReportService {
         contactName: o.customerName ?? '',
         phone: o.customerPhone ?? '',
         note: o.note ?? '',
-        activityReport: [o.result, o.nextAction && `Next: ${o.nextAction}`, photoCount ? `${photoCount} photo(s)` : '']
+        activityReport: [o.result, o.nextAction && `Next: ${o.nextAction}`, o.feedback && `Feedback: ${o.feedback}`, photoCount ? `${photoCount} photo(s)` : '']
           .filter(Boolean).join(' · '),
         status: o.status,
         tags: [],
@@ -981,7 +982,7 @@ export class ReportService {
       where: { employeeId, planDate: { gte: start, lte: end }, ...physicalVisitWhere() },
       include: {
         agency: { select: { id: true, name: true, code: true, zone: true } },
-        report: { select: { visitType: true, purposes: true, summary: true, interestLevel: true, newLeads: true } },
+        report: { select: { ...PLAN_WRITTEN_SELECT.report.select, visitType: true, purposes: true, interestLevel: true, newLeads: true } },
         checkin: { select: { checkinAt: true, checkOutAt: true, durationMinutes: true, distanceMeters: true } },
       },
       orderBy: { planDate: 'asc' },
@@ -1002,7 +1003,7 @@ export class ReportService {
         zone: p.agency?.zone ?? null,
         visitType: p.report?.visitType ?? null,
         purposes: p.report?.purposes ?? [],
-        summary: p.report?.summary ?? null,
+        summary: planWritten(p),
         interestLevel: p.report?.interestLevel ?? null,
         newLeads: p.report?.newLeads ?? 0,
         checkinAt: p.checkin?.checkinAt ?? null,
@@ -1715,6 +1716,7 @@ export class ReportService {
       select: {
         id: true, visitAt: true, leadId: true, customerName: true, customerPhone: true, customerKind: true,
         agencyId: true, broughtCustomer: true, saleId: true, purpose: true, status: true,
+        ...OFFICE_VISIT_WRITTEN_SELECT,
       },
       orderBy: { visitAt: 'desc' },
     });
@@ -1729,13 +1731,16 @@ export class ReportService {
     const people = new Map<string, Record<string, unknown>>();
     visits.forEach((v, i) => {
       const key = customerIdentity(v, i);
+      // what was written on each of the person's visits, newest first: the row is the person
+      const text = officeVisitWritten(v);
+      const report = text ? [{ id: v.id, date: v.visitAt, text }] : [];
       const seen = people.get(key);
-      if (seen) { seen.visits = (seen.visits as number) + 1; return; }
+      if (seen) { seen.visits = (seen.visits as number) + 1; (seen.reports as typeof report).push(...report); return; }
       people.set(key, {
         id: v.id, date: v.visitAt, customer: v.customerName, leadId: v.leadId,
         kind: v.customerKind ?? null, agencyId: v.agencyId, agency: v.agencyId ? aName.get(v.agencyId) ?? null : null,
         brought: v.agencyId && v.broughtCustomer === 'yes', seller: v.saleId ? uName.get(v.saleId) ?? null : null,
-        status: v.status, visits: 1, link: `/office-visits?open=${v.id}`,
+        status: v.status, visits: 1, reports: report, link: `/office-visits?open=${v.id}`,
       });
     });
     return { figure, basis: PERIOD_SNAPSHOT_BASIS.customers, customers: [...people.values()] };

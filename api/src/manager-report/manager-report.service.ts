@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { ReadTally } from '../common/partial-read';
+import { planTypeLabel } from '../common/report-types';
+import { PLAN_WRITTEN_SELECT, planWritten, readPlanConversations } from '../common/written-report';
 import { bangkokToday, businessInstants, dayRangeFilter, isDayString } from '../common/day-range';
 import { SELLING_POSITIONS } from '../common/positions';
 import { sumMoney } from '../common/money';
@@ -34,9 +36,30 @@ const PLAN_SELECT = {
   workflowTemplate: true, actionType: true, communicationType: true, plannedCommunicationType: true,
   employee: { select: { name: true } },
   agency: { select: { id: true, code: true, name: true } },
-  report: { select: { id: true, summary: true, recipientName: true } },
+  ...PLAN_WRITTEN_SELECT,
+  report: { select: { ...PLAN_WRITTEN_SELECT.report.select, recipientName: true } },
   checkin: { select: { checkinAt: true, photos: { select: { url: true }, take: 8 }, _count: { select: { photos: true } } } },
 } as const;
+
+type PlanPayload = Prisma.VisitPlanGetPayload<{ select: typeof PLAN_SELECT }>;
+/** A plan as every list of the report shows it, with what the seller wrote. */
+const planRowOf = (p: PlanPayload, talks: Map<string, string>, name?: string) => ({
+  id: p.id,
+  date: p.planDate.toISOString().slice(0, 10),
+  time: p.planTime ?? null,
+  employeeId: p.employeeId,
+  seller: p.employee?.name ?? name ?? '—',
+  agencyId: p.agency?.id ?? null,
+  agency: `${p.agency?.code ?? ''} ${p.agency?.name ?? ''}`.trim() || '—',
+  type: planTypeLabel(p),
+  status: p.status,
+  outcome: p.outcome ?? null,
+  done: isDonePlan(p),
+  reportComplete: !!p.report,
+  summary: p.report?.summary ?? null,
+  written: planWritten(p, talks.get(p.id)),
+  recipient: p.report?.recipientName ?? null,
+});
 
 /** Rows a list on the page carries. The figure above a list is counted by the database, never from it. */
 const LIST_ROWS = 300;
@@ -60,7 +83,7 @@ const COUNTING = {
 
 const CALL_SELECT = {
   id: true, createdAt: true, startedAt: true, employeeId: true, contactName: true, toNumber: true, fromNumber: true,
-  direction: true, status: true, durationSec: true, leadId: true, agencyId: true, campaignId: true,
+  direction: true, status: true, durationSec: true, leadId: true, agencyId: true, campaignId: true, summary: true, followUp: true,
 } as const;
 type CallLogRow = Prisma.CallHistoryGetPayload<{ select: typeof CALL_SELECT }>;
 
@@ -74,6 +97,19 @@ const CALL_KIND_WHERE: Record<CallLogKind, Prisma.CallHistoryWhereInput> = {
 };
 /** Rows one page of the phone log carries. */
 const CALL_LOG_PAGE = 100;
+const LEAD_PAGE = 100;
+
+/** An online lead as the report counts and lists it; the total, a channel and a seller use the one rule. */
+const onlineLeadWhere = (instants: { gte: Date; lt: Date }, employeeId?: string) => ({
+  createdAt: instants, dataScope: { not: 'legacy' }, leadType: 'online', ...(employeeId ? { ownerIds: { has: employeeId } } : {}),
+});
+/** A channel as the report names it; a lead saved without one is "unspecified". */
+const channelName = (v: string | null | undefined) => (v ?? '').trim() || 'unspecified';
+const LEAD_SELECT = { id: true, name: true, onlineChannel: true, createdAt: true, ownerIds: true } as const;
+const leadRow = (l: { id: string; name: string; onlineChannel: string | null; createdAt: Date; ownerIds: string[] }, empName: Map<string, string>) => ({
+  id: l.id, name: l.name, channel: l.onlineChannel ?? null, at: l.createdAt.toISOString(),
+  owners: l.ownerIds.map((id) => empName.get(id)).filter(Boolean) as string[],
+});
 
 export type ManagerReportQuery = { from?: string; to?: string; employeeId?: string };
 
@@ -134,6 +170,50 @@ export class ManagerReportService {
     return { kind, total, skip, rows: await this.describeCalls(rows, new ReadTally(this.logger, 'Manager Report call log')) };
   }
 
+  /**
+   * The plans behind a seller's "Visits vs target" or "Calls vs target": the whole month, by the two
+   * rules the figures are counted with in `report` below.
+   */
+  async monthPlans(q: { period?: string; employeeId?: string; kind?: string }) {
+    const period = q.period?.trim() || bangkokToday().slice(0, 7);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new BadRequestException('The month must be yyyy-mm.');
+    if (!q.employeeId) throw new BadRequestException('Say whose visits or calls to list.');
+    if (q.kind !== 'visits' && q.kind !== 'calls') throw new BadRequestException('Ask for visits or calls.');
+    const counts = q.kind === 'visits' ? isPhysicalVisitDone : (p: PlanPayload) => isPlannedPlan(p) && isDonePlan(p) && sellerActivityBucket(p) === 'call';
+    const keys = dayRangeFilter(`${period}-01`, monthEndOf(`${period}-01`), 'The month') as { gte: Date; lt: Date };
+    const plans = (await this.prisma.visitPlan.findMany({
+      where: { planDate: keys, employeeId: q.employeeId }, select: PLAN_SELECT, orderBy: [{ planDate: 'desc' }, { planTime: 'desc' }], take: READ_GUARD,
+    })).filter(counts);
+    const talks = await readPlanConversations(this.prisma, plans.map((p) => p.id), (why) => this.logger.warn(`Conversation logs not read: ${why}`));
+    return { period, kind: q.kind, rows: plans.map((p) => planRowOf(p, talks)) };
+  }
+
+  /**
+   * The online leads behind one channel, or of one seller, newest first, a page at a time
+   * (2026-12-08: "if we click the number it need to open up"). Counted with the report's own rule; the
+   * report carries only the newest leads of all channels together.
+   */
+  async onlineLeads(q: ManagerReportQuery & { channel?: string; skip?: string }) {
+    const skip = Math.max(0, Math.floor(Number(q.skip ?? 0)) || 0);
+    const channel = q.channel?.trim();
+    const base = onlineLeadWhere(this.rangeOf(q).instants, q.employeeId);
+    let where: Prisma.CustomerLeadWhereInput = base;
+    if (channel) {
+      // the report names a channel after trimming it, so ask which stored values carry that name
+      const groups = await this.prisma.customerLead.groupBy({ by: ['onlineChannel'], where: base, _count: { _all: true } });
+      const stored = groups.map((g) => g.onlineChannel).filter((v) => channelName(v) === channel);
+      where = { ...base, OR: [{ onlineChannel: { in: stored.filter((v): v is string => v !== null) } }, ...(stored.includes(null) ? [{ onlineChannel: null }] : [])] };
+    }
+    const [total, leads] = await Promise.all([
+      this.prisma.customerLead.count({ where }),
+      this.prisma.customerLead.findMany({ where, select: LEAD_SELECT, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip, take: LEAD_PAGE }),
+    ]);
+    const ownerIds = [...new Set(leads.flatMap((l) => l.ownerIds))];
+    const owners = ownerIds.length ? await this.prisma.employee.findMany({ where: { id: { in: ownerIds } }, select: { id: true, name: true } }) : [];
+    const name = new Map(owners.map((e) => [e.id, e.name]));
+    return { total, skip, rows: leads.map((l) => leadRow(l, name)) };
+  }
+
   /** The calls as the page shows them: who called, whom, and how it ended. */
   private async describeCalls(rows: CallLogRow[], reads: ReadTally) {
     const idsOf = (pick: (c: CallLogRow) => string | null) => [...new Set(rows.map(pick).filter(Boolean))] as string[];
@@ -158,6 +238,7 @@ export class ManagerReportService {
       leadId: c.leadId ?? null,
       agencyId: c.agencyId ?? null,
       campaign: !!c.campaignId,
+      written: [c.summary?.trim(), c.followUp?.trim() && `Follow-up: ${c.followUp.trim()}`].filter(Boolean).join('\n') || null,
     }));
   }
 
@@ -182,7 +263,7 @@ export class ManagerReportService {
     // Each list below is capped, so each figure is a count of its own (2026-12-07: November showed
     // 1,000 calls of 3,005 because the total was the length of the list).
     const callWhere = { startedAt: instants, ...(scopeEmp ? { employeeId: scopeEmp } : {}) };
-    const leadWhere = { createdAt: instants, dataScope: { not: 'legacy' }, leadType: 'online', ...(one ? { ownerIds: { has: one.id } } : {}) };
+    const leadWhere = onlineLeadWhere(instants, one?.id);
     const photoWhere = { kind: 'photo', createdAt: instants, ...(one ? { createdById: one.userId ?? '__none__' } : {}) };
     const mangoOn = mangoConnected();
     const [callGroups, leadGroups, leadOwners, photoGroups, mangoRows, sellerNames] = await Promise.all([
@@ -207,7 +288,7 @@ export class ManagerReportService {
       }).catch(reads.emptyOn('the call log')),
       this.prisma.customerLead.findMany({
         where: leadWhere,
-        select: { id: true, name: true, onlineChannel: true, createdAt: true, ownerIds: true },
+        select: LEAD_SELECT,
         orderBy: { createdAt: 'desc' }, take: LIST_ROWS,
       }).catch(reads.emptyOn('online leads')),
       this.prisma.metaAdInsight.findMany({
@@ -265,19 +346,8 @@ export class ManagerReportService {
 
     // ── agency visits, calls and texts: the Seller Performance split, row by row ──────────────
     type PlanRow = (typeof plans)[number];
-    const planRow = (p: PlanRow) => ({
-      id: p.id,
-      date: p.planDate.toISOString().slice(0, 10),
-      time: p.planTime ?? null,
-      employeeId: p.employeeId,
-      seller: p.employee?.name ?? empName.get(p.employeeId) ?? '—',
-      agencyId: p.agency?.id ?? null,
-      agency: `${p.agency?.code ?? ''} ${p.agency?.name ?? ''}`.trim() || '—',
-      status: p.status,
-      done: isDonePlan(p),
-      summary: p.report?.summary ?? null,
-      recipient: p.report?.recipientName ?? null,
-    });
+    const talks = await readPlanConversations(this.prisma, plans.map((p) => p.id), reads.emptyOn('the conversation logs'));
+    const planRow = (p: PlanRow) => planRowOf(p, talks, empName.get(p.employeeId));
     const doneIn = (bucket: SellerActivityBucket) => plans.filter((p) => isPlannedPlan(p) && isDonePlan(p) && sellerActivityBucket(p) === bucket);
     const plannedIn = (bucket: SellerActivityBucket) => plans.filter((p) => isPlannedPlan(p) && sellerActivityBucket(p) === bucket);
     // "planned" counts the done ones as well, so its list is the done rows plus these
@@ -297,6 +367,8 @@ export class ManagerReportService {
       bySeller: [...bySellerVisits.values()].sort((a, b) => b.count - a.count).map((r) => ({ employeeId: r.employeeId, seller: r.seller, count: r.count, agencies: r.agencies.size })),
       rows: weVisitDone.map(planRow).reverse(),
       notDoneRows: notDoneIn('weVisit'),
+      /** The agency came to us: the "Visit us" figure of the sellers' table. */
+      visitUsRows: doneIn('visitUs').map(planRow).reverse(),
     };
 
     const callsDone = doneIn('call');
@@ -351,16 +423,13 @@ export class ManagerReportService {
     // ── online leads ──────────────────────────────────────────────────────────────────────────
     const channelCount = new Map<string, number>();
     for (const g of leadGroups) {
-      const k = (g.onlineChannel ?? '').trim() || 'unspecified';
+      const k = channelName(g.onlineChannel);
       channelCount.set(k, (channelCount.get(k) ?? 0) + g._count._all);
     }
     const onlineLeads = {
       total: leadGroups.reduce((n, g) => n + g._count._all, 0),
       byChannel: [...channelCount.entries()].sort((a, b) => b[1] - a[1]).map(([key, count]) => ({ key, count })),
-      rows: leads.map((l) => ({
-        id: l.id, name: l.name, channel: l.onlineChannel ?? null, at: l.createdAt.toISOString(),
-        owners: l.ownerIds.map((id) => empName.get(id)).filter(Boolean) as string[],
-      })),
+      rows: leads.map((l) => leadRow(l, empName)),
     };
 
     // ── marketing: totals and days from campaign rows (as the Marketing Report), ads from ad rows ──

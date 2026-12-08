@@ -104,6 +104,8 @@ export interface VisitRecord {
   photos: VisitPhoto[];
   photoCount: number;
   bookingId?: string | null;
+  /** What was written about it, in one text (api/src/common/written-report.ts). */
+  written?: string | null;
 }
 
 export interface LastVisit {

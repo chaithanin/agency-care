@@ -7,7 +7,10 @@ import { api, errMsg } from '../api/client';
 import LoadError from './LoadError';
 import EmptyState from './EmptyState';
 import RecordActions from './RecordActions';
+import SearchField from './SearchField';
+import WrittenReport from './WrittenReport';
 import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
+import { textMatches } from '../utils/textMatch';
 
 /**
  * What is behind a figure on the report strip (owner, 2026-11-26).
@@ -28,6 +31,8 @@ interface CustomerRow {
   id: string; date: string; customer: string | null; leadId: string | null; kind: string | null;
   agencyId: string | null; agency: string | null; brought: boolean; seller: string | null;
   status: string; visits: number; link: string;
+  /** What was written on each of the person's visits, newest first. */
+  reports?: { id: string; date: string; text: string }[];
 }
 interface SoldRow {
   id: string; date: string | null; project: string | null; building: string | null; room: string | null;
@@ -73,10 +78,11 @@ export default function PeriodSnapshotDrill({ figure, from, to, onClose }: {
   const [rows, setRows] = useState<Rows | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [query, setQuery] = useState('');
 
   useEffect(() => {
     let alive = true;
-    setRows(null); setError('');
+    setRows(null); setError(''); setQuery('');
     api.get<Rows>('/reports/period-snapshot/rows', { params: { figure, from, to } })
       .then((r) => { if (alive) setRows(r.data); })
       .catch((e) => { if (alive) setError(errMsg(e)); });
@@ -85,6 +91,12 @@ export default function PeriodSnapshotDrill({ figure, from, to, onClose }: {
 
   const period = from === to ? formatDate(from) : `${formatDate(from)} – ${formatDate(to)}`;
   const count = rows ? (rows.customers?.length ?? (rows.sold?.length || rows.deals?.length) ?? rows.holding?.length ?? 0) : 0;
+
+  const customers = (rows?.customers ?? []).filter((c) => textMatches([c.customer, c.agency, c.seller, formatDate(c.date), ...(c.reports ?? []).map((x) => x.text)], query));
+  const sold = (rows?.sold ?? []).filter((s) => textMatches([s.project, s.building, s.room, s.roomType, s.customer, s.seller, s.company, s.bookNumber, s.contractNumber], query));
+  const deals = (rows?.deals ?? []).filter((d) => textMatches([d.customer, d.project, d.room], query));
+  const holding = (rows?.holding ?? []).filter((h) => textMatches([h.customer, h.status, h.project, h.room, h.roomType, h.agency, h.agent, h.sale, h.closer, h.bookingNo], query));
+  const found = figure === 'customers' ? customers.length : figure === 'holding' ? holding.length : sold.length || deals.length;
 
   return (
     <Dialog open onClose={onClose} maxWidth="md" fullWidth>
@@ -99,10 +111,18 @@ export default function PeriodSnapshotDrill({ figure, from, to, onClose }: {
         {!rows && !error && <LinearProgress />}
         {error && <LoadError what="this list" error={error} compact onRetry={() => setRetry((n) => n + 1)} />}
         {rows && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>{rows.basis}</Typography>}
+        {count > 0 && (
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mb: 1 }}>
+            <SearchField value={query} onChange={setQuery} width="min(380px, 100%)"
+              placeholder={figure === 'customers' ? 'Search customer, agency, seller or report' : 'Search customer, project, room or seller'} />
+            {query.trim() && <Typography variant="caption" color="text.secondary" role="status">{found} of {count}</Typography>}
+          </Stack>
+        )}
+        {count > 0 && found === 0 && <EmptyState title={`Nothing matches “${query}”`} message="Try fewer words, or clear the search." />}
 
         {rows?.customers && (rows.customers.length === 0
           ? <EmptyState title="No customers in this period" message="Nobody was recorded as visiting in these dates." />
-          : rows.customers.map((c) => (
+          : customers.map((c) => (
             <Item key={c.id}
               title={c.customer || '—'}
               right={<><Typography variant="caption" fontWeight={600}>{formatDateTime(c.date)}</Typography>{c.visits > 1 && <Line>{c.visits} visits</Line>}</>}
@@ -113,12 +133,18 @@ export default function PeriodSnapshotDrill({ figure, from, to, onClose }: {
               </Stack>
               {c.agency && <Line>Agency: {c.agency}</Line>}
               {c.seller && <Line>Sales: {c.seller}</Line>}
+              {(c.reports ?? []).map((x) => (
+                <Box key={x.id} sx={{ mt: 0.75 }}>
+                  {c.visits > 1 && <Line>{formatDateTime(x.date)}</Line>}
+                  <WrittenReport text={x.text} query={query} />
+                </Box>
+              ))}
             </Item>
           )))}
 
         {rows?.sold && rows.source === 'mango' && (rows.sold.length === 0
           ? <EmptyState title="No rooms sold in this period" message="Mango has no booking in these dates (cancelled ones are not counted)." />
-          : rows.sold.map((s) => (
+          : sold.map((s) => (
             <Item key={s.id}
               title={`${s.project ?? '—'} · ${[s.building, s.room].filter(Boolean).join(' ') || '—'}`}
               right={<><Typography variant="body2" fontWeight={700}>{formatMoneyShort(s.value)}</Typography><Line>{s.date ? formatDate(s.date) : 'no book date'}</Line></>}>
@@ -127,7 +153,7 @@ export default function PeriodSnapshotDrill({ figure, from, to, onClose }: {
               <Line>{s.company} · Booking {s.bookNumber ?? '—'}{s.contractNumber ? ` · Contract ${s.contractNumber}` : ''}{s.roomType ? ` · ${s.roomType}` : ''}</Line>
             </Item>
           )))}
-        {rows?.deals && rows.source === 'agency_care' && rows.deals.map((d) => (
+        {rows?.deals && rows.source === 'agency_care' && deals.map((d) => (
           <Item key={d.id} title={d.customer || '—'} right={<Line>{d.date ? formatDate(d.date) : ''}</Line>}
             actions={<RecordActions r={{ link: d.link, openLabel: 'Open deal', dealId: d.id, customerName: d.customer }} />}>
             <Line>{[d.project, d.room].filter(Boolean).join(' · ')}</Line>
@@ -136,7 +162,7 @@ export default function PeriodSnapshotDrill({ figure, from, to, onClose }: {
 
         {rows?.holding && (rows.holding.length === 0
           ? <EmptyState title="Nothing on hold" message="No deal is in the Holding / Reservation column right now." />
-          : rows.holding.map((h) => (
+          : holding.map((h) => (
             <Item key={h.id}
               title={<>{h.customer} <Chip size="small" label={h.status} sx={{ ml: 0.5, height: 18, fontSize: 10 }} /></>}
               right={<><Typography variant="body2" fontWeight={700}>{formatMoneyShort(h.value)}</Typography><Line>{h.since ? `since ${formatDateTime(h.since)}` : ''}</Line></>}

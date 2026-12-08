@@ -43,6 +43,8 @@ export interface TodayVisitRow {
   employee: { id: string; name: string; code: string };
   checkin?: { checkinAt?: string | null; checkOutAt?: string | null } | null;
   report?: { id: string; summary?: string | null } | null;
+  /** What the seller wrote (api/src/common/written-report.ts). */
+  written?: string | null;
 }
 
 /**

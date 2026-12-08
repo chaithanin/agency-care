@@ -46,6 +46,7 @@ import ResponsiveFilters, { countActive } from '../components/ResponsiveFilters'
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import { isAboveSales } from '../auth/roleAccess';
+import WrittenReport from '../components/WrittenReport';
 import StaffName from '../components/StaffName';
 import { REPORT_TYPES, planReportType, planCategoryLabel, reportTypeByKey } from '../utils/reportTypes';
 
@@ -81,6 +82,8 @@ interface Plan {
   report?: { id: string; summary?: string | null } | null;
   /** Whole days past the plan date, worked out by the server. 0 = not late, or already settled. */
   overdueDays?: number;
+  /** What the seller wrote, in one text (api/src/common/written-report.ts). */
+  written?: string | null;
 }
 
 /**
@@ -224,7 +227,7 @@ export default function PlansPage() {
   const sWords = searchText.toLowerCase().split(/\s+/).filter(Boolean);
   const filteredPlans = plans.filter((p) => {
     if (!sWords.length) return true;
-    const hay = [p.agency?.name, p.agency?.code, p.agency?.phone, p.employee?.name, p.employee?.code, (p as { note?: string }).note, (p as { actionType?: string }).actionType, (p as { status?: string }).status].filter(Boolean).join(' ').toLowerCase();
+    const hay = [p.agency?.name, p.agency?.code, p.agency?.phone, p.employee?.name, p.employee?.code, (p as { note?: string }).note, p.written, (p as { actionType?: string }).actionType, (p as { status?: string }).status].filter(Boolean).join(' ').toLowerCase();
     return sWords.every((w) => hay.includes(w));
   });
   const pg = usePagination(filteredPlans, 'plans');
@@ -646,7 +649,7 @@ export default function PlansPage() {
           onClear={() => { setSearchText(''); setFilterEmployees([]); setFilterAction(''); setFilterStatus(''); }}
         >
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
-          <TextField size="small" placeholder="Search (multiple words) — agency/seller/note/status" value={searchText}
+          <TextField size="small" placeholder="Search (multiple words) — agency/seller/report/status" value={searchText}
             onChange={(e) => setSearchText(e.target.value)} sx={{ minWidth: 280, flexGrow: 1 }} />
           <TextField size="small" type="date" label={t('pl.dateFrom')} value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
@@ -790,8 +793,9 @@ export default function PlansPage() {
                         label={CALL_RESULTS.find((r) => r.value === p.callConfirmResult)?.label ?? p.callConfirmResult}
                         color={statusColor(p.callConfirmResult)} />
                     )}
-                    {p.report && <Chip size="small" label="✓" color="success" />}
+                    {p.report && <Chip size="small" label="✓ Report" color="success" />}
                   </Stack>
+                  {p.written && <WrittenReport text={p.written} query={searchText} />}
                   {p.requestDetails && (
                     <Typography variant="caption" color="text.secondary">{t('pl.requestDetails')}: {p.requestDetails}</Typography>
                   )}
@@ -833,6 +837,7 @@ export default function PlansPage() {
               <TableCell>{t('pl.phone')}</TableCell>
               {isManager && <TableCell>{t('c.seller')}</TableCell>}
               <TableCell>Category</TableCell>
+              <TableCell>Report</TableCell>
               <TableCell>Purpose</TableCell>
               <TableCell>Customer Type</TableCell>
               <TableCell>{t('pl.priority')}</TableCell>
@@ -840,7 +845,6 @@ export default function PlansPage() {
               <TableCell>{t('c.status')}</TableCell>
               <TableCell>Call</TableCell>
               <TableCell>Check-in</TableCell>
-              <TableCell>Report</TableCell>
               <TableCell align="right">Actions</TableCell>
             </TableRow>
           </TableHead>
@@ -910,6 +914,13 @@ export default function PlansPage() {
                     <Typography variant="caption" color="text.disabled">—</Typography>
                   )}
                 </TableCell>
+                {/* beside the category, not last: the table is wider than the screen (2026-12-08) */}
+                <TableCell>
+                  <Stack direction="row" spacing={0.75} alignItems="flex-start" sx={{ minWidth: p.written ? 240 : 0, maxWidth: 360 }}>
+                    {p.report && <Chip size="small" label="✓" color="success" aria-label="Report written" />}
+                    {(p.written || !p.report) && <WrittenReport text={p.written} query={searchText} empty="—" />}
+                  </Stack>
+                </TableCell>
                 <TableCell sx={{ maxWidth: 220 }}>
                   {p.actionType ? (
                     <Chip size="small" label={actionLabel(p.actionType)} variant="outlined" sx={{ height: 'auto', '& .MuiChip-label': { whiteSpace: 'normal', py: 0.3 } }} />
@@ -956,13 +967,6 @@ export default function PlansPage() {
                 </TableCell>
                 <TableCell>
                   {p.checkin ? `${p.checkin.distanceMeters}m` : '—'}
-                </TableCell>
-                <TableCell>
-                  {p.report ? (
-                    <Tooltip title={p.report.summary ?? ''}>
-                      <Chip size="small" label="✓" color="success" />
-                    </Tooltip>
-                  ) : '—'}
                 </TableCell>
                 <TableCell align="right">
                   <Stack direction="row" spacing={0.5} justifyContent="flex-end">

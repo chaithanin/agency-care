@@ -490,7 +490,7 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
                     <Chip size="small" variant="outlined" label={`${ev.metadata.duration} ${t('ag.minutes')}`} />
                   )}
                   {ev.metadata.summary && (
-                    <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
+                    <Typography variant="caption" color="text.secondary" display="block" mt={0.5} sx={{ whiteSpace: 'pre-line' }}>
                       {ev.metadata.summary}
                     </Typography>
                   )}

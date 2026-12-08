@@ -25,6 +25,9 @@ import { exportCsv } from '../utils/csvExport';
 import { exportTableToPdf } from '../utils/exportPdf';
 import { businessMonth, businessToday, shiftYmd } from '../utils/today';
 import LoadError from '../components/LoadError';
+import SearchField from '../components/SearchField';
+import WrittenReport from '../components/WrittenReport';
+import { textMatches } from '../utils/textMatch';
 import PeriodSnapshot from '../components/PeriodSnapshot';
 import RecordActions from '../components/RecordActions';
 import BookingQuotationsPanel from '../components/BookingQuotationsPanel';
@@ -37,7 +40,11 @@ import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
 export type PicVisitRef = {
   id: string; date: string; customer: string | null; status: string;
   agency?: string | null; agencyId?: string | null; leadId?: string | null; pic?: string; purpose?: string;
+  /** What was written about the visit, cut at 1,000 characters (api/src/common/written-report.ts). */
+  written?: string | null;
 };
+/** Where a search of the visits looks. */
+const visitText = (v: PicVisitRef) => [v.customer, v.agency, v.pic, v.purpose, statusLabel(v.status), formatDate(v.date), v.written];
 /** Every figure's visits, tagged by the server where it counted them (api/src/crm360/drill.rules.ts). */
 type DrillPayload = { visits: PicVisitRef[]; tags: Record<string, number[]> };
 // completed / total reports in the drill-down modal (completed = the visit's My Day status is 'completed').
@@ -66,6 +73,8 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
   const [selId, setSelId] = useState<string | null>(visits.length === 1 ? visits[0].id : null);
   // Calendar view of the reports behind one cell (owner, stage 2).
   const [visitView, setVisitView] = useState<'list' | 'calendar'>('list');
+  const [query, setQuery] = useState('');
+  const listed = visits.filter((x) => textMatches(visitText(x), query));
   const [v, setV] = useState<OfficeVisit | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState('');
@@ -103,16 +112,17 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
                 <ToggleButton value="calendar" aria-label="Calendar view"><CalendarMonthIcon fontSize="small" /></ToggleButton>
               </ToggleButtonGroup>
               <Typography variant="caption" color="text.secondary">
-                {visitView === 'calendar' ? 'The same reports, by day' : `${visits.length} reports`}
+                {query.trim() ? `${listed.length} of ${visits.length} reports` : visitView === 'calendar' ? 'The same reports, by day' : `${visits.length} reports`}
               </Typography>
             </Stack>
+            <Box sx={{ mb: 1 }}><SearchField value={query} onChange={setQuery} placeholder="Search customer, agency, seller or report" width="min(360px, 100%)" /></Box>
             {visitView === 'calendar' ? (
               <Box sx={{ mb: 1 }}>
                 <MonthCalendar
                   // The cell belongs to one period, so the calendar opens on it rather than today.
                   month={/^\d{4}-\d{2}/.test(period) ? period.slice(0, 7) : businessMonth()}
                   onMonthChange={() => undefined}
-                  items={visits.map((vv) => ({
+                  items={listed.map((vv) => ({
                     id: vv.id,
                     date: vv.date,
                     label: vv.customer ?? 'Report',
@@ -126,12 +136,14 @@ export function PicVisitModal({ pic, purpose, period, visits, onClose }: {
               </Box>
             ) : (
               <List dense disablePadding sx={{ mb: 1 }}>
-                {visits.map((vv) => (
-                  <ListItemButton key={vv.id} selected={vv.id === selId} onClick={() => setSelId(vv.id)} sx={{ borderRadius: 1 }}>
+                {!listed.length && <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>No report matches “{query}”.</Typography>}
+                {listed.map((vv) => (
+                  <ListItemButton key={vv.id} selected={vv.id === selId} onClick={() => setSelId(vv.id)} sx={{ borderRadius: 1, flexDirection: 'column', alignItems: 'flex-start' }}>
                     <ListItemText primary={`${formatDate(vv.date)} · ${vv.customer ?? '—'}${vv.agency ? ` · ${vv.agency}` : ''}`}
                       secondary={`${isPending(vv) ? `● Pending (${statusLabel(vv.status)})` : `✓ ${statusLabel(vv.status)}`}${vv.pic && vv.pic !== '—' ? ` · ${vv.pic}` : ''}${vv.purpose && vv.purpose !== '—' ? ` · ${vv.purpose}` : ''}`}
                       primaryTypographyProps={{ fontSize: 13 }}
                       secondaryTypographyProps={{ fontSize: 11, sx: { color: isPending(vv) ? '#ef4444' : '#16a34a', fontWeight: isPending(vv) ? 700 : 500 } }} />
+                    {vv.written && <Box sx={{ mt: 0.25, mb: 0.75, width: '100%' }}><WrittenReport text={vv.written} query={query} lines={2} /></Box>}
                   </ListItemButton>
                 ))}
               </List>
@@ -382,7 +394,9 @@ function ActivityTable({ kind, rows, empty, onRow }: {
   onRow: (r: { pic: string; purpose: string; visits: PicVisitRef[] }) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const [query, setQuery] = useState('');
   if (rows.length === 0) return <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>{empty}</Typography>;
+  const found = rows.filter((r) => textMatches([r.pic, r.agency, r.agent, r.customerName, r.purpose, r.time, ...r.visits.map((x) => x.written)], query));
   // a multi-day range puts the day in front of the clock, so the column widens with it
   const timeW = rows.some((r) => (r.time ?? '').length > 5) ? '84px' : '44px';
   const mark = (c: 'yes' | 'no' | null | undefined) =>
@@ -428,9 +442,15 @@ function ActivityTable({ kind, rows, empty, onRow }: {
     { label: 'STATUS', w: '46px', align: 'center', cell: status },
   ];
   const grid = cols.map((c) => c.w).join(' ');
-  const shown = showAll ? rows : rows.slice(0, ACTIVITY_LIMIT);
+  const shown = showAll ? found : found.slice(0, ACTIVITY_LIMIT);
   return (
     <Box>
+      {rows.length > 1 && (
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mb: 0.75 }}>
+          <SearchField value={query} onChange={setQuery} placeholder="Search name or report" width="min(260px, 100%)" />
+          {query.trim() && <Typography variant="caption" color="text.secondary" role="status">{found.length} of {rows.length}</Typography>}
+        </Stack>
+      )}
       <Box sx={{ overflowX: 'auto' }}>
         <Box sx={{ minWidth: kind === 'agency' ? 560 : 420 }}>
           <Box sx={{ display: 'grid', gridTemplateColumns: grid, gap: 0.75, fontSize: 9.5, letterSpacing: '.04em', color: 'text.disabled', fontWeight: 700, pb: 0.5, borderBottom: '1px solid', borderColor: 'divider', alignItems: 'end' }}>
@@ -440,13 +460,17 @@ function ActivityTable({ kind, rows, empty, onRow }: {
             <Box key={r.id ?? i} onClick={() => r.visits.length && onRow({ pic: r.pic, purpose: r.purpose, visits: r.visits })}
               sx={{ display: 'grid', gridTemplateColumns: grid, gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
               {cols.map((c) => <Box key={c.label} sx={{ minWidth: 0, textAlign: c.align ?? 'left' }}>{c.cell(r)}</Box>)}
+              {r.visits.filter((x) => x.written).map((x) => (
+                <Box key={x.id} sx={{ gridColumn: '1 / -1' }}><WrittenReport text={x.written} query={query} lines={2} fontSize={12} /></Box>
+              ))}
             </Box>
           ))}
         </Box>
       </Box>
-      {rows.length > ACTIVITY_LIMIT && (
+      {!found.length && <Typography sx={{ fontSize: 12, color: 'text.secondary', py: 1 }}>Nothing matches “{query}”.</Typography>}
+      {found.length > ACTIVITY_LIMIT && (
         <Button size="small" onClick={() => setShowAll((v) => !v)} sx={{ mt: 0.5, fontSize: 11, textTransform: 'none' }}>
-          {showAll ? 'Show fewer' : `Show all ${rows.length}`}
+          {showAll ? 'Show fewer' : `Show all ${found.length}`}
         </Button>
       )}
     </Box>

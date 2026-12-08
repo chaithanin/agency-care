@@ -45,6 +45,24 @@ export class ManagerReportController {
     return this.service.callLog({ from, to, employeeId: employeeId?.trim() || undefined, kind, skip });
   }
 
+  /** The online leads of one channel or one seller, a page at a time with `?skip=`. */
+  @Get('online-leads')
+  onlineLeads(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('employeeId') employeeId?: string,
+    @Query('channel') channel?: string,
+    @Query('skip') skip?: string,
+  ) {
+    return this.service.onlineLeads({ from, to, employeeId: employeeId?.trim() || undefined, channel, skip });
+  }
+
+  /** One seller's visits or calls of a month, as counted against the target: `?kind=visits|calls&period=yyyy-mm`. */
+  @Get('month-plans')
+  monthPlans(@Query('period') period?: string, @Query('employeeId') employeeId?: string, @Query('kind') kind?: string) {
+    return this.service.monthPlans({ period, employeeId: employeeId?.trim() || undefined, kind });
+  }
+
   @Get('targets')
   targets(@Query('period') period?: string) {
     return this.service.targets(period?.trim() || bangkokToday().slice(0, 7));

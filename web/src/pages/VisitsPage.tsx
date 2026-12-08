@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Box, Button, Grid, InputAdornment, ListSubheader, MenuItem, Paper, Stack, Table, TableBody, TableCell,
@@ -16,9 +16,12 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import PhotoLightbox, { PhotoPill } from '../components/PhotoLightbox';
 import TablePager from '../components/TablePager';
+import WrittenReport from '../components/WrittenReport';
+import { useDebounced } from '../hooks/useDebounced';
 import { TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import { formatDate } from '../utils/format';
+import { phoneCards } from '../utils/phoneCards';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 import { REPORT_TYPES } from '../utils/reportTypes';
 
@@ -56,11 +59,14 @@ export default function VisitsPage() {
 
   const pg = usePagination(rows, 'visits');
 
+  const asked = useDebounced(search);
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const ask = ++latest.current; // a slow answer to an earlier search must not replace this one
     setLoading(true);
     try {
       const out = await visitsApi.list({
-        search: search || undefined,
+        search: asked || undefined,
         visitType: visitType || undefined,
         saleId: saleId || undefined,
         agencyId: agencyId || undefined,
@@ -68,15 +74,16 @@ export default function VisitsPage() {
         from: from || undefined,
         to: to || undefined,
       });
+      if (ask !== latest.current) return;
       setRows(out.rows);
       setCounts(out.counts);
       setError('');
     } catch (e) {
-      setError(errMsg(e));
+      if (ask === latest.current) setError(errMsg(e));
     } finally {
-      setLoading(false);
+      if (ask === latest.current) setLoading(false);
     }
-  }, [search, visitType, saleId, agencyId, projectId, from, to]);
+  }, [asked, visitType, saleId, agencyId, projectId, from, to]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -134,10 +141,10 @@ export default function VisitsPage() {
 
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ mb: 1.5, flexWrap: 'wrap', gap: 1 }}>
         <TextField
-          size="small" placeholder="Agency, customer or project" value={search}
+          size="small" placeholder="Agency, customer, seller or report" value={search}
           onChange={(e) => { setSearch(e.target.value); pg.setPage(0); }}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }}
-          sx={{ minWidth: 240 }}
+          sx={{ minWidth: { xs: 0, md: 320 } }}
         />
         <TextField select size="small" label="Visit type" value={visitType} sx={{ minWidth: 210 }}
           onChange={(e) => { setVisitType(e.target.value); pg.setPage(0); }}
@@ -180,10 +187,10 @@ export default function VisitsPage() {
       ) : loading ? (
         <TableSkeletonBlock rows={6} cols={6} />
       ) : !rows.length ? (
-        <EmptyState title="No visits in this range" message="Widen the dates, or add the visit you have just made." onCreate={() => setAdding(true)} createLabel="Add Visit" />
+        <EmptyState title={asked.trim() ? `No visit matches "${asked.trim()}"` : 'No visits in this range'} message={asked.trim() ? 'Every word must be in a name or in what was written. Try fewer words.' : 'Widen the dates, or add the visit you have just made.'} onCreate={() => setAdding(true)} createLabel="Add Visit" />
       ) : (
         <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-          <Table size="small">
+          <Table size="small" sx={(t) => ({ minWidth: 980, '& td': { verticalAlign: 'top' }, [t.breakpoints.down('sm')]: phoneCards(4, 7) })}>
             <TableHead>
               <TableRow>
                 <TableCell>Date</TableCell>
@@ -192,13 +199,14 @@ export default function VisitsPage() {
                 <TableCell>Agency</TableCell>
                 <TableCell>Customer</TableCell>
                 <TableCell>Project</TableCell>
+                <TableCell sx={{ width: '32%', minWidth: 220 }}>What was written</TableCell>
                 <TableCell>Photos</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {pg.pageRows.map((r) => (
                 <TableRow key={`${r.source}-${r.id}`} hover>
-                  <TableCell>{formatDate(r.at)}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(r.at)}</TableCell>
                   <TableCell>
                     <VisitTypeChip record={r} />
                   </TableCell>
@@ -206,6 +214,7 @@ export default function VisitsPage() {
                   <TableCell>{r.agencyName ?? '—'}{r.agentName ? ` · ${r.agentName}` : ''}</TableCell>
                   <TableCell>{r.customerName ?? '—'}</TableCell>
                   <TableCell>{r.projectName ?? '—'}{r.unitNo ? ` · ${r.unitNo}` : ''}</TableCell>
+                  <TableCell><WrittenReport text={r.written} query={search} empty="—" /></TableCell>
                   <TableCell><PhotoPill count={r.photoCount} onClick={() => setViewing(r)} /></TableCell>
                 </TableRow>
               ))}

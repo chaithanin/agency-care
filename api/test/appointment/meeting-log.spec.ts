@@ -353,6 +353,27 @@ describe('Meeting Log — type filter and search', () => {
     });
     expect(ids(await service.list(manager, { ...oneDay, search: 'sunrise' }))).toEqual(['appointment:a1', 'office_visit:o1', 'office_visit:o2', 'visit_plan:p1']);
   });
+
+  // 2026-12-08: "we need to see the report of the seller text ... make search box of the activities"
+  it('search matches what was written on every source, and who wrote it; every word must be found', async () => {
+    const report = (o: object) => ({ purposes: [], summary: null, conversation: null, problems: null, actionPlan: null, recipientName: null, interestLevel: null, nextVisitDate: null, ...o });
+    const { service } = svc({
+      appointment: [appt('a1', { report: { ...appt('x').report, result: 'Wants a sea view' } }), appt('a2')],
+      visitPlan: [
+        plan('p1', { report: report({ problems: 'No sea view left' }) }), plan('p2'),
+        plan('p3', { report: null }), plan('p4', { report: report({ summary: 'sea only' }) }),
+      ],
+      officeVisit: [office('o1', { feedback: 'Sea VIEW please' }), office('o2')],
+      conversationLog: [{ visitPlanId: 'p3', topic: 'Sea view units', details: null, result: null, nextAction: null, createdAt: bkk('2026-11-17T15:00') }],
+      user: [{ id: 'u1', name: 'Seller One' }],
+    });
+    const found = ['appointment:a1', 'office_visit:o1', 'visit_plan:p1', 'visit_plan:p3'];
+    expect(ids(await service.list(manager, { ...oneDay, search: 'view sea' }))).toEqual(found);
+    expect(ids(await service.list(manager, { ...oneDay, search: 'seller one sea view' }))).toEqual(found);
+    // the matched words are on the row: "Problems" had no place in the log before
+    const out = await service.list(manager, { ...oneDay, search: 'no sea' });
+    expect(out.rows.map((r) => r.discussion)).toEqual(['Problems: No sea view left']);
+  });
 });
 
 describe('Meeting Log — empty sources and the cap', () => {

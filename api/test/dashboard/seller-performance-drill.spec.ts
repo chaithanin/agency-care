@@ -210,7 +210,8 @@ describe('the routes and the page', () => {
     expect(PAGE).toContain('new URLSearchParams({ employeeId: s.id, bucket, from, to })');
     expect(PAGE).toContain('/dashboard/seller-plans?');
     expect(PAGE).toContain('/dashboard/seller-agencies?');
-    expect(PAGE).toContain('onClick={() => openReport(r.id)}');
+    const drill = PAGE.slice(PAGE.indexOf('<Dialog open={!!sellerDrill}'), PAGE.indexOf('<Dialog open={!!report}'));
+    expect(drill).toContain('onOpen={(r) => openReport(r.id)}');
   });
 
   it('the report modal is rendered after the drill, so it opens on top of it', () => {
