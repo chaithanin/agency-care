@@ -65,13 +65,20 @@ describe('an unknown flag shows the feature, never hides it', () => {
   });
 });
 
-describe('the switch is actually set on deploy', () => {
-  it('in deploy.ps1\'s own ENV_VARS, not by hand', () => {
-    // `--set-env-vars` REPLACES the whole set, so a var set with a one-off `services update` is
-    // dropped by the next deploy — which is exactly how GCS_PRIVATE_BUCKET went missing once
-    const deploy = read('deploy.ps1');
-    expect(deploy).toMatch(/\$ENV_VARS \+= ",RESPONDIO_HIDDEN=true"/);
-    expect(deploy).toMatch(/To show respond\.io again, delete this line/);
+describe('the switches are set in deploy.ps1, not by hand', () => {
+  // `--set-env-vars` REPLACES the whole set, so a var set with a one-off `services update` is
+  // dropped by the next deploy — which is exactly how GCS_PRIVATE_BUCKET went missing once
+  const deploy = read('deploy.ps1');
+  const set = deploy.split('\n').filter((l) => /^\s*\$ENV_VARS\b/.test(l)).join('\n');
+
+  it('respond.io is shown (asked for on 2026-12-08), and the file says how to hide it again', () => {
+    expect(set).not.toContain('RESPONDIO_HIDDEN');
+    expect(deploy).toMatch(/To hide it again, add\s+# ",RESPONDIO_HIDDEN=true" to ENV_VARS here and deploy/);
+  });
+
+  it('making leads from it is a switch of its own, and the file says how to turn it off', () => {
+    expect(set).toContain('$ENV_VARS += ",RESPONDIO_CREATE_LEADS=true"');
+    expect(deploy).toMatch(/To turn it off, delete the line\s+# and deploy/);
   });
 });
 

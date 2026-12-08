@@ -160,7 +160,7 @@ export function wordSql(word: string, p: Params, showRespondIo: boolean): string
   ];
   // the stage in respond.io and the person it is assigned to there, as the row shows them
   if (showRespondIo) {
-    or.push(`l."id" IN (SELECT x.lead_id FROM (${customerInRespondIoSql()}) x LEFT JOIN "employees" e ON e."id" = x.employee_id WHERE concat_ws(E'\n', x.stage, e."name", e."nickname") ILIKE ${like})`);
+    or.push(`l."id" IN (SELECT x.lead_id FROM (${customerInRespondIoSql()}) x LEFT JOIN "employees" e ON e."id" = x.employee_id WHERE concat_ws(E'\\n', x.stage, e."name", e."nickname") ILIKE ${like})`);
   }
   const num = phoneDigits(word);
   if (num) {

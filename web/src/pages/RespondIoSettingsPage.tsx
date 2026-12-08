@@ -23,9 +23,13 @@ function runWords(d: RioRunDetail | null, fetched: number): string {
     `${num(d.contacts)} contacts read`, `${num(d.messages)} new or changed messages`,
     d.joined ? `${num(d.joined)} joined to a customer` : '', d.created ? `${num(d.created)} new leads` : '',
     d.answered ? `${num(d.answered)} first answers found` : '', d.several ? `${num(d.several)} match more than one customer (join them in Conversations)` : '',
-    d.failed ? `${num(d.failed)} refused by respond.io` : '', d.unread ? `the history of ${num(d.unread)} contacts still to read` : '',
+    d.given ? `${num(d.given)} got the seller assigned in respond.io` : '',
+    d.failed ? `the messages of ${num(d.failed)} contacts refused by respond.io` : '', d.unread ? `the history of ${num(d.unread)} contacts still to read` : '',
   ].filter(Boolean).join(' · ');
 }
+
+/** Stages somebody added or renamed in respond.io. Their contacts are kept as messages until Agency Care knows the name. */
+const newStages = (d: RioRunDetail | null | undefined) => (d?.unknownStages ?? []).map((s) => `${s.name} (${num(s.contacts)})`).join(', ');
 
 /** One server setting: what it is called, how it stands, and what it does. */
 function Setting({ name, state, on, children }: { name: string; state: string; on: boolean; children: ReactNode }) {
@@ -100,6 +104,11 @@ export default function RespondIoSettingsPage() {
               {!last ? 'Not read yet.' : !last.finishedAt ? `Reading since ${fmt(last.at)}.`
                 : last.ok ? `Last read ${fmt(last.at)}: ${runWords(last.detail, last.fetched)}.` : `The read of ${fmt(last.at)} failed: ${last.error ?? 'no reason given'}.`}
             </Typography>
+            {newStages(last?.detail) && (
+              <Alert severity="warning" sx={{ mt: 1.5 }}>
+                respond.io has stages that Agency Care does not know: {newStages(last?.detail)}. Their contacts are kept as messages and do not become leads.
+              </Alert>
+            )}
           </>
         )}
       </Paper>
@@ -116,12 +125,14 @@ export default function RespondIoSettingsPage() {
             The key Agency Care reads respond.io with. Without it nothing is read. It is kept as a server secret and never shown here.
           </Setting>
           <Setting name="RESPONDIO_CREATE_LEADS" on={status.createsLeads} state={status.createsLeads ? 'On' : 'Off'}>
-            Set to <code>true</code> to make a new online lead from a contact that no customer matches. Only when the contact has a phone number or an e-mail and its lifecycle
-            in respond.io is a lead stage (not Cold Lead), and never for a blocked contact, an agency or a colleague. The lead has the date the customer first wrote and no
-            seller. The first runs also bring older leads, with their own dates and without the 1-hour target. Off: contacts are only joined to customers who exist.
+            Set to <code>true</code> to make a new online lead from a contact that no customer matches. Only when the contact has a phone number or an e-mail and its stage
+            in respond.io is one of: {status.customerStages.join(', ')}. Never for a blocked contact, an agency or a colleague, and only after its messages have been read. The
+            lead has the date the customer first wrote, the project its channel names, and the seller respond.io has assigned, if that e-mail is one of our sellers. The first
+            runs also bring older leads, with their own dates; nobody is reminded about a conversation that began before this was switched on. Off: contacts are only joined to
+            customers who exist.
           </Setting>
           <Setting name="RESPONDIO_WEBHOOK_KEYS" on={status.webhook} state={status.webhook ? 'Set' : 'Not set'}>
-            Optional: new messages arrive at once instead of within {status.everyMinutes} minutes. In respond.io add a webhook for each of these events: new incoming message,
+            Optional, and not needed for the sync: with it new messages arrive as they are written instead of within {status.everyMinutes} minutes. In respond.io add a webhook for each of these events: new incoming message,
             new outgoing message, new contact, contact updated, contact lifecycle updated. The address is <code>{`${window.location.origin}/api/respondio/webhook`}</code>. Put
             the signing keys here, separated by commas. A request that is not signed with one of them is refused.
           </Setting>

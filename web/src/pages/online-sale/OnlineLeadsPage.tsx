@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Stack,
+  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Paper, Stack,
   Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
@@ -32,6 +32,8 @@ import { FILTERS, SECTIONS, SORTS, VIEWS, anyFilter, askedOf, originButtons, wit
 interface Queue {
   kind: Kind; view: View; page: number; pageSize: number; total: number; byKind: Record<Kind, Record<View, number>>;
   incomplete: boolean; missing: string[]; items: LeadItem[];
+  /** People in respond.io who are nobody's customer: in neither list. Null for those who cannot open Conversations. */
+  respondIoOnly: number | null;
 }
 interface Seller { id: string; name: string; position: string; canBeTold: boolean }
 interface Holder { key: string; employeeId: string | null; name: string; left: boolean; records: number }
@@ -125,6 +127,9 @@ export default function OnlineLeadsPage() {
       </ToggleButtonGroup>
       <Typography variant="body2" color="text.secondary" mb={1.5} maxWidth="90ch">
         {section.about} A new one is answered within 1 hour (09:00–18:00); its seller is reminded when the hour comes, and managers are told an hour later.
+        {ask.kind === 'message' && !!data?.respondIoOnly && (
+          <> {data.respondIoOnly.toLocaleString('en-US')} more people wrote in respond.io and are not customers: <Link component={RouterLink} to="/conversations">read them in Conversations</Link>.</>
+        )}
       </Typography>
 
       <Tabs value={ask.view} onChange={(_, v) => change({ view: v })} variant="scrollable" scrollButtons="auto" sx={{ mb: 1.5 }}>

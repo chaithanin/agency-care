@@ -5,6 +5,7 @@ import { RespondIoClient } from './respondio.client';
 import { RespondIoSyncService } from './respondio-sync.service';
 import { SYNC_EVERY_MINUTES, createsLeads, syncDisabled } from './respondio-sync.rules';
 import { signingKeys } from './respondio-webhook.rules';
+import { LIFECYCLE_MAP } from './respondio.constants';
 
 /** The newest messages a conversation opens with. All of them are stored; `total` says how many. */
 const SHOWN = 500;
@@ -27,7 +28,7 @@ export class RespondIoService {
       messages: await count('messages', this.prisma.respondIoMessage.count()),
       unread: await count('contacts still to read', this.prisma.respondIoContact.count({ where: { messagesThrough: null } })),
       // which switches are on, never what is in them
-      everyMinutes: SYNC_EVERY_MINUTES, syncDisabled: syncDisabled(), createsLeads: createsLeads(), webhook: signingKeys().length > 0,
+      everyMinutes: SYNC_EVERY_MINUTES, syncDisabled: syncDisabled(), createsLeads: createsLeads(), webhook: signingKeys().length > 0, customerStages: Object.keys(LIFECYCLE_MAP),
       lastSync: last
         ? { at: last.startedAt, finishedAt: last.finishedAt, ok: last.ok, fetched: last.fetched, error: last.error, detail: last.detail }
         : null,

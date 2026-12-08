@@ -46,7 +46,7 @@ export const INTERESTED_PROJECTS = [
   'City Garden Pattaya', 'City Garden Pratumnak', 'City Garden Tower', 'City Garden Tropicana', 'Harmonia', 'Harmonia City Garden', 'Impress Villa',
   'Love It', 'Lumina Luxury Pool Villa', 'Marina Golden Bay', 'Olympus City Garden', 'Paradise Ocean View', 'The Cloud',
 ];
-const PLATFORM_WORDS = /(facebook|messenger|fb|instagram|ig|line|oa|official|account|whatsapp|business|platform|api|tik ?tok|messaging|website|web|chat|e-?mail|gmail|outlook|microsoft|365|page)/gi;
+const PLATFORM_WORDS = /\b(facebook|messenger|fb|instagram|ig|line|oa|official|account|whatsapp|business|platform|api|tik ?tok|messaging|website|web|chat|e-?mail|gmail|outlook|microsoft|365|page)\b/gi;
 
 /**
  * "Facebook Messenger (Harmonia City Garden)" is about that project. Only a whole name counts, in

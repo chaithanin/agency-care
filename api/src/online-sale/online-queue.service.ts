@@ -2,7 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReadTally } from '../common/partial-read';
 import type { RequestUser } from '../common/current-user.decorator';
+import { can } from '../common/role-access';
 import { OnlineSaleService } from './online-sale.service';
+import { ONLINE_SALE_ROLES } from './online-sale.rules';
 import { queueContext } from './contact-kind';
 import { readLastContacts, type LastContact } from './last-contact';
 import { respondIoHidden } from '../common/feature-flags';
@@ -59,13 +61,17 @@ export class OnlineQueueService {
     }), []) : [];
     const contacts = await reads.of('the last contacts', readLastContacts(this.prisma, rows, f.words, now, ctx.showRespondIo), new Map<string, LastContact>());
 
+    // people who wrote in respond.io and are nobody's customer: not in either list, so the page says where they are (managers open Conversations)
+    const respondIoOnly = f.kind === 'message' && ctx.showRespondIo && can(user, ONLINE_SALE_ROLES)
+      ? await reads.of('respond.io contacts', this.prisma.respondIoContact.count({ where: { OR: [{ link: null }, { link: { is: { customerLeadId: null } } }] } }), null) : null;
+
     const owner = new Map(owners.map((o) => [o.id, o]));
     const recordOf = (id: string, kind: string) => (campaigns.find((c) => c.customerLeadId === id && c.kind === kind)?.data ?? {}) as Record<string, unknown>;
     const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
     return {
       kind: f.kind, view: f.view, sort: f.sort, page: f.page, pageSize: f.pageSize,
       total: byKind[f.kind][f.view],
-      counts: byKind[f.kind], byKind,
+      counts: byKind[f.kind], byKind, respondIoOnly,
       ...reads.status,
       items: rows.map((r) => {
         const from = recordOf(r.id, 'attribution');

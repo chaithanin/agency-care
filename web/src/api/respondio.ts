@@ -12,11 +12,14 @@ export interface RioStatus {
   syncDisabled: boolean;
   createsLeads: boolean;
   webhook: boolean;
+  /** The respond.io stages whose contacts can become leads. */
+  customerStages: string[];
   lastSync: { at: string; finishedAt: string | null; ok: boolean; fetched: number; error: string | null; detail: RioRunDetail | null } | null;
 }
 /** What one sync did; null on runs from before 8 December 2026. */
 export interface RioRunDetail {
   trigger: 'cron' | 'manual'; contacts: number; changed: number; read: number; messages: number; joined: number; created: number; several: number; answered: number; unread: number; failed: number;
+  creates: boolean; given: number; unknownStages: { name: string; contacts: number }[];
 }
 export interface RioContact {
   id: number; name: string; phone: string | null; email: string | null;

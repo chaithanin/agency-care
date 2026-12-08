@@ -74,7 +74,7 @@ export class RespondIoSyncService {
     try {
       const alive = await this.prisma.respondIoSyncRun.findFirst({ where: { finishedAt: null, startedAt: { gt: new Date(Date.now() - RUN_DEAD_MS) } }, select: { id: true } });
       if (alive) return null;
-      runId = (await this.prisma.respondIoSyncRun.create({ data: { resource: 'all', detail: detail as never }, select: { id: true } })).id;
+      runId = (await this.prisma.respondIoSyncRun.create({ data: { resource: 'all', startedAt: new Date(), detail: detail as never }, select: { id: true } })).id;
       const until = Date.now() + budgetMs;
       let error: string | undefined;
       const step = async (work: () => Promise<void>) => {

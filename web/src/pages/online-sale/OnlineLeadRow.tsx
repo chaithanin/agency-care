@@ -1,5 +1,5 @@
 import { Link as RouterLink } from 'react-router-dom';
-import { Button, Checkbox, Chip, Stack, TableCell, TableRow, Typography } from '@mui/material';
+import { Box, Button, Checkbox, Chip, Stack, TableCell, TableRow, Typography } from '@mui/material';
 import StaffName from '../../components/StaffName';
 import WrittenReport from '../../components/WrittenReport';
 import { formatDate, formatDateTime } from '../../utils/format';
@@ -11,6 +11,8 @@ export interface LeadItem {
   origin: string; source: string | null; campaign: string | null; leadForm: string | null; project: string | null; status: string;
   arrivedAt: string; addedAt: string | null; responseDueAt: string | null; firstContactedAt: string | null; nextFollowUpAt: string | null; late: boolean;
   owners: { id: string; name: string | null; left: boolean }[]; ownerName: string | null;
+  /** What respond.io says, when the customer is joined to a contact there. `seller` is set only when it is somebody else than the owners. */
+  respondIo: { stage: string | null; seller: { id: string; name: string } | null } | null;
   last: { contact: Omit<Entry, 'text'> | null; words: Entry | null; found: Entry | null } | null;
 }
 
@@ -27,16 +29,17 @@ function AnswerChip({ it }: { it: LeadItem }) {
 }
 
 function Sellers({ it }: { it: LeadItem }) {
-  if (it.owners.length) {
-    return (
-      <Stack gap={0.5}>
-        {it.owners.map((o) => <StaffName key={o.id} employeeId={o.id} name={o.name ?? 'Unknown seller'} size={28} sub={o.left ? 'Has left' : undefined} />)}
-      </Stack>
-    );
-  }
-  // an old record can hold only the name: the face is found when exactly one person has it
-  if (it.ownerName?.trim()) return <StaffName name={it.ownerName} size={28} sub="Name on the record only" />;
-  return <Chip size="small" variant="outlined" color="warning" label="No seller yet" />;
+  const there = it.respondIo?.seller;
+  const here = it.owners.length > 0 || !!it.ownerName?.trim();
+  return (
+    <Stack gap={0.5} alignItems="flex-start">
+      {it.owners.map((o) => <StaffName key={o.id} employeeId={o.id} name={o.name ?? 'Unknown seller'} size={28} sub={o.left ? 'Has left' : undefined} />)}
+      {/* an old record can hold only the name: the face is found when exactly one person has it */}
+      {!it.owners.length && here && <StaffName name={it.ownerName!} size={28} sub="Name on the record only" />}
+      {there && <StaffName employeeId={there.id} name={there.name} size={28} sub={here ? 'In respond.io' : 'In respond.io, not assigned here'} />}
+      {!here && !there && <Chip size="small" variant="outlined" color="warning" label="No seller yet" />}
+    </Stack>
+  );
 }
 
 /** When and how the customer was last contacted, and the words of the last contact or report. */
@@ -85,9 +88,13 @@ export default function OnlineLeadRow({ it, query, picked, onPick, onContacted }
       <TableCell sx={{ maxWidth: 180 }}>
         <Chip size="small" label={originLabel(it.origin)} />
         {from && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere', mt: 0.25 }}>{from}</Typography>}
+        {it.respondIo?.stage && <Typography variant="body2" sx={{ overflowWrap: 'anywhere', mt: 0.25 }}>respond.io stage: <b>{it.respondIo.stage}</b></Typography>}
       </TableCell>
       <TableCell>
-        <Typography variant="body2" noWrap>{formatDateTime(it.arrivedAt)}</Typography>
+        <Typography variant="body2" noWrap>
+          {/* a phone shows cards without the table's head */}
+          <Box component="span" sx={{ display: { sm: 'none' } }}>Arrived </Box>{formatDateTime(it.arrivedAt)}
+        </Typography>
         {it.addedAt && <Typography variant="body2" color="text.secondary">Added here {formatDate(it.addedAt)}</Typography>}
         <AnswerChip it={it} />
       </TableCell>
