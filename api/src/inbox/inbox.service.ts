@@ -19,14 +19,17 @@ import { generate } from '../assistant/gemini-call';
 import { geminiModel } from '../common/gemini-model';
 import { isSellingPosition, SELLING_POSITIONS } from '../common/positions';
 import { bangkokToday, businessDay, businessInstants, dayRangeFilter, monthRangeUTC, parseDayUTC } from '../common/day-range';
+import { respondIoHidden } from '../common/feature-flags';
 import type { RequestUser } from '../common/current-user.decorator';
 import { InboxIntakeService } from './inbox-intake.service';
 import { InboxFileService } from './inbox-file.service';
+import { InboxRespondIoService } from './inbox-respondio.service';
+import { isRespondIoFileUrl, respondIoChannelId } from './inbox-respondio.rules';
 import type { InboxTaskDto } from './inbox.dto';
 import {
-  CHANNEL_LABEL, CONTACT_TYPES, DRAFT_RULES, RINGS, FILE_LIMIT, FOLLOW_UPS, FollowUpFilter, InboxChannel, InboxState, STATES, VISIBLE, assignedWhere,
-  attachedMime, channelWhere, cleanLabels, clip, cutText, draftPrompt, fileKind, fileNameOf, followUpInstant, followUpOf, followUpRange, followUpWhere, hasFile, isWorked,
-  lifecycleWhere, likeText, phonePart, replyState, ringsAt, staleWhere, stateWhere, waFileKind, waitingOn,
+  CHANNEL_LABEL, CONTACT_TYPES, DRAFT_RULES, RINGS, FILE_LIMIT, FOLLOW_UPS, FROM_RESPONDIO, FollowUpFilter, InboxChannel, InboxState, NOT_FROM_RESPONDIO, RESPONDIO_ACCOUNT, STATES, assignedWhere,
+  attachedMime, channelWhere, cleanLabels, clip, cutText, draftPrompt, fileKind, fileNameOf, followUpInstant, followUpOf, followUpRange, followUpWhere, hasFile, isRespondIo, isWorked,
+  lifecycleWhere, likeText, phonePart, replyState, ringsAt, staleWhere, stateWhere, visible, waFileKind, waitingOn,
 } from './inbox.rules';
 
 const PAGE = 50;
@@ -47,11 +50,17 @@ export interface ListQuery {
   channel?: string; state?: string; followUp?: string; contact?: string; stage?: string; label?: string; assignee?: string;
   from?: string; to?: string; search?: string; page?: string;
 }
-interface Line { id: string; direction: string; type: string; text: string | null; sentAt: Date; status: string | null; sentById: string | null; raw: unknown }
+/** `by`: who wrote it, when that is not one of our own logins. */
+interface Line { id: string; direction: string; type: string; text: string | null; sentAt: Date; status: string | null; sentById: string | null; by?: string | null; raw: unknown }
+
+/** A WhatsApp number of our own: there the contact's id is their number. */
+export const isOwnWhatsApp = (chat: { channel: string; accountId: string }) => chat.channel === 'whatsapp' && !isRespondIo(chat);
+const lineHasFile = (chat: { channel: string; accountId: string }, l: Pick<Line, 'type' | 'raw'>) =>
+  (isRespondIo(chat) ? isRespondIoFileUrl((l.raw as { url?: unknown } | null)?.url) : hasFile(chat.channel, l.type));
 
 /** The customer's own name first; a chat without one is called what the channel calls them. */
-export function nameOf(chat: Pick<Chat, 'channel' | 'contactId' | 'name'> & { customer?: { name: string } | null }): string {
-  return chat.customer?.name || chat.name || (chat.channel === 'whatsapp' ? `+${chat.contactId}` : `${CHANNEL_LABEL[chat.channel as InboxChannel] ?? chat.channel} contact`);
+export function nameOf(chat: Pick<Chat, 'channel' | 'accountId' | 'contactId' | 'name'> & { customer?: { name: string } | null }): string {
+  return chat.customer?.name || chat.name || (isOwnWhatsApp(chat) ? `+${chat.contactId}` : `${CHANNEL_LABEL[chat.channel as InboxChannel] ?? chat.channel} contact`);
 }
 
 /** A follow-up is a day; the time it is stored with only keeps it from being late that morning. */
@@ -85,6 +94,7 @@ export class InboxService {
     private readonly dm: MetaMessagingService,
     private readonly intake: InboxIntakeService,
     private readonly files: InboxFileService,
+    private readonly rio: InboxRespondIoService,
   ) {}
 
   // ─── the page ──────────────────────────────────────────────────────────────────────────────
@@ -92,6 +102,7 @@ export class InboxService {
   /** What the page needs once: the channels and whether each works, the people, the labels in use. */
   async setup(user: RequestUser) {
     const me = await this.online.viewer(user);
+    await this.rio.catchUp(); // a channel gets its tab with its first chat
     const [channels, people, labels] = await Promise.all([this.channels(), this.people(), this.labels()]);
     return { me, channels, people: people.map(({ userId, ...p }) => p), labels, ai: this.aiOn };
   }
@@ -101,38 +112,53 @@ export class InboxService {
     return rows.map((r) => r.label);
   }
 
-  /** One tab per WhatsApp number, one for each other channel, with what is missing where it does not work. */
+  /**
+   * One tab per WhatsApp number, one for each other channel, with what is missing where it does not work.
+   * `connected` is our own connection, the one we can answer on. `respondIo`: the tab has chats from
+   * respond.io, which arrive without it. A channel only respond.io has gets its tab with its first chat.
+   */
   async channels() {
-    const [assets, scopes, used] = await Promise.all([
+    const [assets, scopes, used, accounts] = await Promise.all([
       this.prisma.metaAsset.findMany({ where: { kind: { in: ['whatsapp_number', 'page', 'instagram'] } }, select: { kind: true, metaId: true, name: true, label: true, enabled: true, visible: true }, orderBy: { name: 'asc' } }),
       this.meta.grantedScopes(),
-      this.prisma.inboxConversation.groupBy({ by: ['accountId'], where: { ...VISIBLE, channel: 'whatsapp' } }),
+      this.prisma.inboxConversation.groupBy({ by: ['channel', 'accountId'], where: { ...visible(), OR: [{ channel: 'whatsapp' }, FROM_RESPONDIO] } }),
+      this.rio.accounts(),
     ]);
+    const there = used.filter(isRespondIo);
+    const respondIo = (channel: string) => there.some((u) => u.channel === channel);
     const live = (kind: string) => assets.filter((a) => a.kind === kind && a.enabled && a.visible);
     // a number that was switched off keeps its tab while it has chats
-    const numbers = [...new Set([...live('whatsapp_number').map((a) => a.metaId), ...used.map((u) => u.accountId)])];
+    const numbers = [...new Set([...live('whatsapp_number').map((a) => a.metaId), ...used.filter((u) => !isRespondIo(u)).map((u) => u.accountId)])];
+    const theirs = there.filter((u) => u.channel === 'whatsapp').map((u) => ({
+      key: `whatsapp:${u.accountId}`, channel: 'whatsapp', label: accounts.get(respondIoChannelId(u.accountId))?.label ?? 'WhatsApp (respond.io)', connected: false, repliesOn: false, respondIo: true, note: null,
+    })).sort((a, b) => a.label.localeCompare(b.label));
     const whatsapp = numbers.map((id) => {
       const a = assets.find((x) => x.kind === 'whatsapp_number' && x.metaId === id);
       const connected = !!a?.enabled && !!a.visible;
       return {
-        key: `whatsapp:${id}`, channel: 'whatsapp', label: numbers.length > 1 ? `WhatsApp ${a?.label || a?.name || id}` : 'WhatsApp',
-        connected, repliesOn: this.wa.repliesEnabled, note: connected ? null : 'This number is switched off in Settings, Meta.',
+        key: `whatsapp:${id}`, channel: 'whatsapp', label: numbers.length + theirs.length > 1 ? `WhatsApp ${a?.label || a?.name || id}` : 'WhatsApp',
+        connected, repliesOn: this.wa.repliesEnabled, respondIo: false, note: connected ? null : 'This number is switched off in Settings, Meta.',
       };
     });
     const social = (channel: 'facebook' | 'instagram', kind: string, scope: string) => {
       const on = live(kind).length > 0;
       const connected = on && scopes.includes(scope);
       return {
-        key: channel, channel, label: CHANNEL_LABEL[channel], connected, repliesOn: this.dm.repliesEnabled,
+        key: channel, channel, label: CHANNEL_LABEL[channel], connected, repliesOn: this.dm.repliesEnabled, respondIo: respondIo(channel),
         note: connected ? null : on ? `Meta has not given us the permission ${scope} yet.` : `No ${CHANNEL_LABEL[channel]} account is switched on in Settings, Meta.`,
       };
     };
     return [
-      ...(whatsapp.length ? whatsapp : [{ key: 'whatsapp', channel: 'whatsapp', label: 'WhatsApp', connected: false, repliesOn: false, note: 'No WhatsApp number is switched on in Settings, Meta.' }]),
+      ...(whatsapp.length || theirs.length ? [...whatsapp, ...theirs]
+        : [{ key: 'whatsapp', channel: 'whatsapp', label: 'WhatsApp', connected: false, repliesOn: false, respondIo: false, note: 'No WhatsApp number is switched on in Settings, Meta.' }]),
       social('facebook', 'page', 'pages_messaging'),
       social('instagram', 'instagram', 'instagram_manage_messages'),
-      { key: 'line', channel: 'line', label: 'LINE', connected: this.line.enabled, repliesOn: this.line.enabled, note: this.line.enabled ? null : 'The LINE account is not connected on the server.' },
-      { key: 'email', channel: 'email', label: 'Email', connected: false, repliesOn: false, note: 'Agency Care does not receive email yet.' },
+      { key: 'line', channel: 'line', label: 'LINE', connected: this.line.enabled, repliesOn: this.line.enabled, respondIo: respondIo('line'), note: this.line.enabled ? null : 'The LINE account is not connected on the server.' },
+      ...(['tiktok', 'telegram', 'webchat', 'other'] as const).filter(respondIo).map((c) => ({ key: c, channel: c, label: CHANNEL_LABEL[c], connected: false, repliesOn: false, respondIo: true, note: null })),
+      {
+        key: 'email', channel: 'email', label: 'Email', connected: false, repliesOn: false, respondIo: false,
+        note: accounts.size && !respondIoHidden() ? 'Email does not come into the Inbox. Managers find the mail that reaches respond.io under Conversations.' : 'Agency Care does not receive email yet.',
+      },
     ];
   }
 
@@ -151,9 +177,10 @@ export class InboxService {
 
   /** Bring the list up to date before it is read. A problem here is logged; the list still opens. */
   private async refresh(now: Date) {
+    await this.rio.catchUp(now);
     try {
       await this.intake.catchUpWhatsApp(now);
-      const stale = await this.prisma.inboxConversation.findMany({ where: { ...VISIBLE, ...staleWhere(now) }, select: { id: true, name: true, channel: true, contactId: true, customer: { select: { name: true } } }, take: 500 });
+      const stale = await this.prisma.inboxConversation.findMany({ where: { ...visible(), ...staleWhere(now) }, select: { id: true, name: true, channel: true, accountId: true, contactId: true, customer: { select: { name: true } } }, take: 500 });
       if (!stale.length) return;
       for (const s of stale) {
         // asked again in the write: a message may have come in since, or another page may have done it
@@ -167,10 +194,12 @@ export class InboxService {
 
   /** Chats with a message sent in these days, or with these words in one. */
   private async chatsByMessage(f: { gte?: Date; lt?: Date; text?: string }): Promise<string[]> {
-    const of = (table: 'm' | 'w') => {
+    const of = (table: 'm' | 'w' | 'r') => {
       const col = (name: string) => Prisma.raw(`${table}."${name}"`);
       return Prisma.join([
-        f.text ? Prisma.sql`${col('text')} ILIKE ${likeText(f.text)}` : Prisma.sql`${col('direction')} <> 'note'`,
+        // first, so that the long text of an e-mail is never looked through
+        ...(table === 'r' ? [Prisma.sql`r."type" IS DISTINCT FROM 'email'`] : []),
+        f.text ? Prisma.sql`${col('text')} ILIKE ${likeText(f.text)}` : table === 'r' ? Prisma.sql`r."traffic" IN ('incoming', 'outgoing')` : Prisma.sql`${col('direction')} <> 'note'`,
         ...(f.gte ? [Prisma.sql`${col('sent_at')} >= ${f.gte}`] : []),
         ...(f.lt ? [Prisma.sql`${col('sent_at')} < ${f.lt}`] : []),
       ], ' AND ');
@@ -180,19 +209,24 @@ export class InboxService {
       UNION
       SELECT c."id" FROM "wa_messages" w
         JOIN "inbox_conversations" c ON c."channel" = 'whatsapp' AND c."account_id" = w."phone_number_id" AND c."contact_id" = w."wa_id"
-       WHERE ${of('w')}`);
+       WHERE ${of('w')}
+      UNION
+      SELECT c."id" FROM "respondio_messages" r
+        JOIN "inbox_conversations" c ON c."account_id" = ${RESPONDIO_ACCOUNT}::text || r."channel_id" AND c."contact_id" = r."contact_id"::text
+       WHERE ${of('r')}`);
     return rows.map((r) => r.id);
   }
 
   private async searchWhere(s: string): Promise<Where> {
     const has = { contains: s, mode: 'insensitive' as const };
     const digits = phonePart(s);
-    const [byWords, labels] = await Promise.all([this.chatsByMessage({ text: s }), this.labels()]);
+    const [byWords, labels, theirs] = await Promise.all([this.chatsByMessage({ text: s }), this.labels(), this.rio.contactsWith(s, digits)]);
     const matching = labels.filter((l) => l.toLowerCase().includes(s.toLowerCase()));
     return { OR: [
       { name: has }, { id: { in: byWords } }, ...(matching.length ? [{ labels: { hasSome: matching } }] : []),
       { customer: { is: { OR: [{ name: has }, { email: has }, { phone: { contains: s } }, { mobile: { contains: s } }, ...(digits ? [{ phone: { contains: digits } }, { mobile: { contains: digits } }] : [])] } } },
-      ...(digits ? [{ channel: 'whatsapp', contactId: { contains: digits } }] : []),
+      ...(digits ? [{ channel: 'whatsapp', contactId: { contains: digits }, ...NOT_FROM_RESPONDIO }] : []),
+      ...(theirs.length ? [{ ...FROM_RESPONDIO, contactId: { in: theirs } }] : []),
     ] };
   }
 
@@ -204,7 +238,8 @@ export class InboxService {
     const state = (STATES as readonly string[]).includes(q.state ?? '') ? (q.state as InboxState) : null;
     const followUp = (FOLLOW_UPS as readonly string[]).includes(q.followUp ?? '') ? (q.followUp as FollowUpFilter) : null;
     const inChannel: Where[] = channel ? [channel] : [];
-    const BLOCKED: Where = { deletedAt: null, blockedAt: { not: null } };
+    const VISIBLE = visible();
+    const BLOCKED: Where = { ...VISIBLE, blockedAt: { not: null } };
 
     const and: Where[] = [state === 'blocked' ? BLOCKED : VISIBLE, ...inChannel];
     if (state) and.push(stateWhere(state));
@@ -223,19 +258,20 @@ export class InboxService {
     const where: Where = { AND: and };
     const page = Math.max(1, Math.min(1000, Math.floor(Number(q.page)) || 1));
     const count = (w: Where, base: Where = VISIBLE) => this.prisma.inboxConversation.count({ where: { AND: [base, ...inChannel, w] } });
-    const [rows, total, states, followUps, by] = await Promise.all([
+    const [rows, total, states, followUps, by, respondIo] = await Promise.all([
       this.prisma.inboxConversation.findMany({ where, include: { customer: CUSTOMER }, orderBy: [{ lastAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * PAGE, take: PAGE }),
       this.prisma.inboxConversation.count({ where }),
       Promise.all(STATES.map((s) => count(stateWhere(s), s === 'blocked' ? BLOCKED : VISIBLE))),
       Promise.all(FOLLOW_UPS.map((f) => count(followUpWhere(followUpRange(f, now))))),
       this.prisma.inboxConversation.groupBy({ by: ['channel', 'accountId'], where: VISIBLE, _count: { _all: true } }),
+      this.rio.reading(),
     ]);
     const channels: Record<string, number> = {};
     for (const b of by) {
       for (const key of ['all', b.channel, ...(b.channel === 'whatsapp' ? [`whatsapp:${b.accountId}`] : [])]) channels[key] = (channels[key] ?? 0) + b._count._all;
     }
     return {
-      page, pageSize: PAGE, total,
+      page, pageSize: PAGE, total, respondIo,
       counts: {
         channels, states: Object.fromEntries(STATES.map((s, i) => [s, states[i]])), followUps: Object.fromEntries(FOLLOW_UPS.map((f, i) => [f, followUps[i]])),
       },
@@ -248,19 +284,26 @@ export class InboxService {
     const ids = chats.map((c) => c.id);
     const staffIds = [...new Set(chats.flatMap((c) => [c.assigneeId, ...(c.customer?.ownerIds ?? [])]).filter((x): x is string => !!x))];
     const agencyIds = [...new Set(chats.map((c) => c.agencyId).filter((x): x is string => !!x))];
-    const [staff, agencies, links] = await Promise.all([
+    const fromThere = chats.some(isRespondIo);
+    const [staff, agencies, links, accounts, contacts] = await Promise.all([
       staffIds.length ? this.prisma.employee.findMany({ where: { id: { in: staffIds } }, select: { id: true, name: true } }) : [],
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
       ids.length ? this.prisma.inboxTaskLink.findMany({ where: { conversationId: { in: ids } }, select: { taskId: true, conversationId: true }, orderBy: { createdAt: 'desc' }, take: 1000 }) : [],
+      fromThere ? this.rio.accounts() : null,
+      this.rio.contacts(chats),
     ]);
     const tasks = new Map((await this.tasks.byIds(user, [...new Set(links.map((l) => l.taskId))])).map((t) => [t.id, t]));
     const staffName = new Map(staff.map((e) => [e.id, e.name]));
     const agencyName = new Map(agencies.map((a) => [a.id, a.name]));
     return chats.map((c) => {
       const holder = c.assigneeId ?? c.customer?.ownerIds.find((id) => staffName.has(id)) ?? null;
+      const there = isRespondIo(c) ? contacts.get(c.contactId) : null;
       const made = [...new Set(links.filter((l) => l.conversationId === c.id).map((l) => l.taskId))].map((id) => tasks.get(id)).filter((t): t is NonNullable<typeof t> => !!t);
       return {
-        id: c.id, channel: c.channel, accountId: c.accountId, name: nameOf(c), contact: c.channel === 'whatsapp' ? `+${c.contactId}` : c.customer?.phone || c.customer?.mobile || null,
+        id: c.id, channel: c.channel, accountId: c.accountId, name: nameOf(c),
+        contact: isOwnWhatsApp(c) ? `+${c.contactId}` : c.customer?.phone || c.customer?.mobile || there?.phone || there?.email || null,
+        // which of our Pages, numbers or accounts they wrote to
+        account: isRespondIo(c) ? accounts?.get(respondIoChannelId(c.accountId))?.name ?? null : null,
         pictureUrl: c.pictureUrl, contactType: c.contactType,
         customer: c.customer ? { id: c.customer.id, name: c.customer.name, stage: isWorked(c.customer) ? c.customer.primaryType : 'closed' } : null,
         agency: c.agencyId ? { id: c.agencyId, name: agencyName.get(c.agencyId) ?? null } : null,
@@ -277,7 +320,7 @@ export class InboxService {
   async chat(user: RequestUser, id: string): Promise<Chat> {
     await this.online.viewer(user);
     const chat = await this.prisma.inboxConversation.findUnique({ where: { id }, include: { customer: CUSTOMER } });
-    if (!chat || chat.deletedAt) throw new NotFoundException('This chat is not here any more');
+    if (!chat || chat.deletedAt || (isRespondIo(chat) && respondIoHidden())) throw new NotFoundException('This chat is not here any more');
     return chat;
   }
 
@@ -285,11 +328,12 @@ export class InboxService {
   private async lines(chat: Pick<Chat, 'id' | 'channel' | 'accountId' | 'contactId'>, ids?: string[]): Promise<Line[]> {
     const pick = ids ? { id: { in: ids } } : {};
     const select = { id: true, direction: true, type: true, text: true, sentAt: true, status: true, sentById: true, raw: true } as const;
-    const [own, wa] = await Promise.all([
+    const [own, wa, theirs] = await Promise.all([
       this.prisma.inboxMessage.findMany({ where: { conversationId: chat.id, ...pick }, orderBy: { sentAt: 'desc' }, take: THREAD + 1, select }),
-      chat.channel === 'whatsapp' ? this.prisma.waMessage.findMany({ where: { phoneNumberId: chat.accountId, waId: chat.contactId, ...pick }, orderBy: { sentAt: 'desc' }, take: THREAD + 1, select }) : [],
+      isOwnWhatsApp(chat) ? this.prisma.waMessage.findMany({ where: { phoneNumberId: chat.accountId, waId: chat.contactId, ...pick }, orderBy: { sentAt: 'desc' }, take: THREAD + 1, select }) : [],
+      this.rio.lines(chat, THREAD + 1, ids),
     ]);
-    return [...own, ...wa].sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime() || (a.id < b.id ? -1 : 1));
+    return ([...own, ...wa, ...theirs] as Line[]).sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime() || (a.id < b.id ? -1 : 1));
   }
 
   async open(user: RequestUser, id: string) {
@@ -302,7 +346,7 @@ export class InboxService {
     ]);
     const lines = all.slice(-THREAD);
     const userIds = [...new Set(lines.map((l) => l.sentById).filter((x): x is string => !!x))];
-    const waIds = chat.channel === 'whatsapp' ? lines.filter((l) => l.direction !== 'note').map((l) => l.id) : [];
+    const waIds = isOwnWhatsApp(chat) ? lines.filter((l) => l.direction !== 'note').map((l) => l.id) : [];
     const withFiles = lines.filter((l) => l.type !== 'text').map((l) => l.id);
     const [users, stored, tasks, waTasks] = await Promise.all([
       userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, employee: { select: { name: true } } } }) : [],
@@ -315,22 +359,23 @@ export class InboxService {
     const fileOf = new Map(stored.map((f) => [f.messageId, f]));
     const taskOf = new Map(tasks.map((t) => [t.id, t]));
     const channel = channels.find((c) => c.key === (chat.channel === 'whatsapp' ? `whatsapp:${chat.accountId}` : chat.channel)) ?? { connected: false, repliesOn: false, label: chat.channel };
+    const accountLabel = isRespondIo(chat) ? (await this.rio.accounts()).get(respondIoChannelId(chat.accountId))?.label ?? 'respond.io' : channel.label;
     return {
       chat: {
-        ...item, accountLabel: channel.label, phone: chat.customer?.phone ?? chat.customer?.mobile ?? null, email: chat.customer?.email ?? null, interest: interestOf(chat),
+        ...item, accountLabel, phone: chat.customer?.phone ?? chat.customer?.mobile ?? null, email: chat.customer?.email ?? null, interest: interestOf(chat),
       },
       reply: {
         ...replyState(chat, channel, new Date()),
-        files: chat.channel === 'whatsapp', templates: chat.channel === 'whatsapp' && channel.connected && channel.repliesOn && !chat.blockedAt,
+        files: isOwnWhatsApp(chat), templates: isOwnWhatsApp(chat) && channel.connected && channel.repliesOn && !chat.blockedAt,
         max: chat.channel === 'whatsapp' ? 4096 : chat.channel === 'line' ? 5000 : 1000,
       },
       more: all.length > THREAD,
-      messages: lines.map(({ raw, sentById, ...l }) => {
+      messages: lines.map(({ raw, sentById, by: named, ...l }) => {
         const f = fileOf.get(l.id);
         const made = links.filter((k) => k.messageId === l.id).map((k) => taskOf.get(k.taskId)).find((t) => !!t);
         return {
-          ...l, by: sentById ? by.get(sentById) ?? null : null,
-          file: f || (l.direction !== 'note' && hasFile(chat.channel, l.type)) ? { kind: fileKind(l.type, f?.mime), name: f?.name ?? fileNameOf(l.type, raw, f?.mime, l.sentAt) } : null,
+          ...l, by: sentById ? by.get(sentById) ?? null : named ?? null,
+          file: f || (l.direction !== 'note' && lineHasFile(chat, { type: l.type, raw })) ? { kind: fileKind(l.type, f?.mime), name: f?.name ?? fileNameOf(l.type, raw, f?.mime, l.sentAt) } : null,
           task: made ? { id: made.id, status: made.status, canOpen: made.canOpen } : waTasks.get(l.id) ?? null,
         };
       }),
@@ -493,13 +538,15 @@ export class InboxService {
     return { ok: true, id: row.id };
   }
 
-  private assertNotBlocked(chat: Chat) {
+  /** Nothing is sent to a blocked contact, and nothing to respond.io. */
+  private assertCanWrite(chat: Chat) {
+    if (isRespondIo(chat)) throw new BadRequestException('This chat is in respond.io. Answer it there');
     if (chat.blockedAt) throw new BadRequestException('This contact is blocked. Unblock them to write to them');
   }
 
   async send(user: RequestUser, id: string, text: unknown) {
     const chat = await this.chat(user, id);
-    this.assertNotBlocked(chat);
+    this.assertCanWrite(chat);
     if (chat.channel === 'whatsapp') {
       await this.wa.reply(user.id, chat.contactId, text, chat.accountId); // keeps it, and brings the chat up to date
       return { ok: true };
@@ -535,7 +582,7 @@ export class InboxService {
 
   async sendFile(user: RequestUser, id: string, file: { buffer: Buffer; originalname: string; mimetype: string } | undefined, caption: unknown) {
     const chat = await this.chat(user, id);
-    this.assertNotBlocked(chat);
+    this.assertCanWrite(chat);
     if (chat.channel !== 'whatsapp') throw new BadRequestException('Files can be sent on WhatsApp only');
     if (!file?.buffer?.length) throw new BadRequestException('Choose a file');
     const kind = waFileKind(file.mimetype);
@@ -554,13 +601,13 @@ export class InboxService {
 
   async templates(user: RequestUser, id: string) {
     const chat = await this.chat(user, id);
-    if (chat.channel !== 'whatsapp') throw new BadRequestException('Templates are for WhatsApp only');
+    if (!isOwnWhatsApp(chat)) throw new BadRequestException('Templates are for WhatsApp only');
     return this.wa.templates(chat.accountId);
   }
 
   async sendTemplate(user: RequestUser, id: string, body: { name?: unknown; language?: unknown; values?: unknown }) {
     const chat = await this.chat(user, id);
-    this.assertNotBlocked(chat);
+    this.assertCanWrite(chat);
     if (chat.channel !== 'whatsapp') throw new BadRequestException('Templates are for WhatsApp only');
     await this.wa.sendTemplate(user.id, chat.contactId, chat.accountId, body ?? {});
     return { ok: true };
@@ -571,7 +618,7 @@ export class InboxService {
     const chat = await this.chat(user, id);
     const [line] = await this.lines(chat, [messageId]);
     const stored = line && line.direction !== 'note'
-      ? await this.files.of({ ...line, channel: chat.channel }).catch((e) => { this.logger.warn(`Inbox file: ${(e as Error).message}`); return null; })
+      ? await this.files.of({ ...line, channel: chat.channel, accountId: chat.accountId }).catch((e) => { this.logger.warn(`Inbox file: ${(e as Error).message}`); return null; })
       : null;
     if (!stored) throw new NotFoundException('This file is no longer available');
     return this.files.read(stored);
@@ -603,7 +650,7 @@ export class InboxService {
     const picked = ids.length ? await this.lines(chat, ids) : [];
     if (picked.length !== ids.length) throw new NotFoundException('One of these messages is not in this chat');
     const one = picked.length === 1 ? picked[0] : null;
-    const sourceType = !one ? INBOX_CHAT_SOURCE : chat.channel === 'whatsapp' && one.direction !== 'note' ? WA_MESSAGE_SOURCE : INBOX_MESSAGE_SOURCE;
+    const sourceType = !one ? INBOX_CHAT_SOURCE : isOwnWhatsApp(chat) && one.direction !== 'note' ? WA_MESSAGE_SOURCE : INBOX_MESSAGE_SOURCE;
     const made = await this.tasks.createFromMessage(
       user, { ...task, agencyId: task.agencyId ?? chat.agencyId ?? undefined },
       { sourceType, sourceId: one?.id ?? `${chat.id}:${randomUUID()}`, customerLeadId: chat.customerLeadId },
@@ -620,8 +667,8 @@ export class InboxService {
   /** The same stored file, named on the task: removing it from the task does not remove it from the chat. */
   private async attach(user: RequestUser, chat: Chat, taskId: string, lines: Line[]): Promise<number> {
     let missing = 0;
-    for (const l of lines.filter((x) => x.direction !== 'note' && x.type !== 'sticker' && hasFile(chat.channel, x.type)).slice(0, 10)) {
-      const f = await this.files.of({ ...l, channel: chat.channel }).catch(() => null);
+    for (const l of lines.filter((x) => x.direction !== 'note' && x.type !== 'sticker' && lineHasFile(chat, x)).slice(0, 10)) {
+      const f = await this.files.of({ ...l, channel: chat.channel, accountId: chat.accountId }).catch(() => null);
       if (!f) { missing += 1; continue; }
       await this.prisma.attachment.create({ data: { entity: 'task', entityId: taskId, path: f.path, name: f.name ?? 'file', contentType: attachedMime(f.mime), size: f.size ?? 0, uploadedById: user.id } });
     }
@@ -656,7 +703,7 @@ export class InboxService {
     if (!m) throw new BadRequestException('Choose a month');
     const week = 7 * 86_400_000;
     const range = businessInstants({ gte: new Date(m.start.getTime() - week), lt: new Date(m.endExclusive.getTime() + week) })!;
-    const rows = await this.prisma.inboxConversation.findMany({ where: { AND: [VISIBLE, followUpWhere(range)] }, include: { customer: CUSTOMER }, orderBy: { lastAt: 'desc' }, take: 2000 });
+    const rows = await this.prisma.inboxConversation.findMany({ where: { AND: [visible(), followUpWhere(range)] }, include: { customer: CUSTOMER }, orderBy: { lastAt: 'desc' }, take: 2000 });
     const today = bangkokToday();
     return (await this.describe(user, rows)).map((c) => ({
       id: c.id, name: c.name, channel: c.channel, on: c.followUpOn!, overdue: c.followUpOn! < today, assignee: c.assignee?.name ?? null, lastText: c.lastText, status: c.status,

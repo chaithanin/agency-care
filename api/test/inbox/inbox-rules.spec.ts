@@ -50,7 +50,7 @@ describe('what a new message does to its chat', () => {
 describe('whether a reply can go out', () => {
   const on = { connected: true, repliesOn: true };
   const now = at('2026-12-08T10:00');
-  const c = (x: object) => ({ channel: 'whatsapp', blockedAt: null, lastInAt: at('2026-12-07T10:01'), ...x });
+  const c = (x: object) => ({ channel: 'whatsapp', accountId: '155', blockedAt: null, lastInAt: at('2026-12-07T10:01'), ...x });
 
   it('WhatsApp, Facebook and Instagram: 24 hours from their last message. LINE: always', () => {
     expect(replyState(c({}), on, now)).toEqual({ can: true, why: null, until: at('2026-12-08T10:01') });
@@ -63,6 +63,7 @@ describe('whether a reply can go out', () => {
     expect(replyState(c({ blockedAt: now }), { connected: false, repliesOn: false }, now).why).toBe('blocked');
     expect(replyState(c({}), { connected: false, repliesOn: false }, now).why).toBe('not_connected');
     expect(replyState(c({}), { connected: true, repliesOn: false }, now).why).toBe('off');
+    expect(replyState(c({ accountId: 'respondio:5' }), on, now)).toEqual({ can: false, why: 'respondio', until: null });
   });
 });
 

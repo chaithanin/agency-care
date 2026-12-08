@@ -82,7 +82,7 @@ describe('files people send', () => {
   it('a link to anywhere else is never fetched, and what could run as a page is only a download', async () => {
     const w = world();
     const fetch = jest.spyOn(global, 'fetch').mockImplementation(async () => body(10, 'text/html'));
-    const file = (id: string, url: string) => ({ id, channel: 'facebook', type: 'file', sentAt: new Date(), raw: { attachments: [{ payload: { url } }] } });
+    const file = (id: string, url: string) => ({ id, channel: 'facebook', accountId: PAGE, type: 'file', sentAt: new Date(), raw: { attachments: [{ payload: { url } }] } });
     expect(await w.files.of(file('a', 'https://169.254.169.254/latest/meta-data'))).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
     const kept = await w.files.of(file('b', 'https://scontent.fbcdn.net/page.html'));
@@ -92,7 +92,7 @@ describe('files people send', () => {
   it('LINE: with our token, by a numeric id only', async () => {
     const w = world();
     const fetch = jest.spyOn(global, 'fetch').mockImplementation(async () => body(10));
-    const m = (id: string, raw: unknown) => ({ id, channel: 'line', type: 'image', sentAt: ago(1), raw });
+    const m = (id: string, raw: unknown) => ({ id, channel: 'line', accountId: 'line', type: 'image', sentAt: ago(1), raw });
     expect(await w.files.of(m('x', { id: '../../v2/bot/info' }))).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
     await w.files.of(m('y', { id: '123' }));

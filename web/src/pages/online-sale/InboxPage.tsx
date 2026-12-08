@@ -17,8 +17,8 @@ import InboxHistoryDialog from './inbox/InboxHistoryDialog';
 
 /**
  * Online Sale → Unified Inbox (owner, 2026-12-08, from their own document). Every chat with customers,
- * agencies and our staff in one place: WhatsApp, Facebook, Instagram and LINE. Answer them, give them
- * to somebody, set a follow-up, and make a message into a task.
+ * agencies and our staff in one place: WhatsApp, Facebook, Instagram, LINE, and what is in respond.io.
+ * Answer them, give them to somebody, set a follow-up, and make a message into a task.
  *
  * What is open is in the address (view, chat, filters), so a link from a notification lands on the
  * right chat and the browser's Back works.
@@ -63,7 +63,7 @@ export default function InboxPage() {
 
       {error && <LoadError what="the inbox" error={error} onRetry={loadSetup} />}
       {!setup && !error && <Skeleton variant="rounded" height={480} aria-label="Loading the inbox" />}
-      {setup && view === 'list' && <ListView setup={setup} onLabelsChanged={loadSetup} />}
+      {setup && view === 'list' && <ListView setup={setup} onSetupChanged={loadSetup} />}
       {setup && view === 'pipeline' && <PipelineView onOpenChat={openChat} />}
       {setup && view === 'calendar' && <FollowUpCalendar onOpenChat={openChat} />}
       {history && <InboxHistoryDialog onClose={() => setHistory(false)} />}

@@ -3,6 +3,8 @@
  * real services and the real filters. It reads `where` the way Postgres would: a comparison with an empty
  * field is never true. An operator it does not know is an error, not a match.
  */
+import { ALL_CHATS_SQL, ASSIGNED_HERE_SQL, CHATS_OF_CONTACTS_SQL, CONTACTS_SINCE_SQL } from '../../src/inbox/inbox-respondio.rules';
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
 type Relation = { table: string; from: string; to: string; many?: boolean };
@@ -34,12 +36,23 @@ const DEFAULTS: Record<string, () => Row> = {
   task: () => ({ status: 'pending', priority: 'medium', description: null, dueDate: null, dueTime: null, assigneeIds: [], agencyId: null, customerLeadId: null, sourceType: null, sourceId: null }),
   employee: () => ({ isActive: true, position: null, userId: null, lineUserId: null }),
   user: () => ({ isActive: true }),
+  respondIoContact: () => ({
+    firstName: null, lastName: null, phone: null, email: null, profilePic: null, lifecycle: null, status: 'open', assigneeId: null, blocked: false, syncedAt: new Date(), messagesCheckedAt: null,
+  }),
+  respondIoMessage: () => ({ channelId: null, traffic: 'incoming', type: 'text', text: null, payload: null, status: null, sentAt: null }),
+  respondIoChannel: () => ({ name: null, source: null }),
+  respondIoContactChannel: () => ({ name: null, source: null }),
+  respondIoUser: () => ({ firstName: null, lastName: null, email: null }),
+  respondIoContactLink: () => ({ customerLeadId: null, agencyId: null, linkedAt: new Date() }),
+  respondIoSyncRun: () => ({ resource: 'all', ok: false, finishedAt: null, detail: null }),
 };
 
-const num = (v: unknown) => (v instanceof Date ? v.getTime() : v);
+// by its name: a copy made by structuredClone has the Date of another world under jest
+const isDate = (v: unknown): v is Date => Object.prototype.toString.call(v) === '[object Date]';
+const num = (v: unknown) => (isDate(v) ? v.getTime() : v);
 const same = (a: unknown, b: unknown) => num(a) === num(b);
 const empty = (v: unknown) => v === null || v === undefined;
-const isFilter = (v: unknown): v is Row => !!v && typeof v === 'object' && !(v instanceof Date) && !Array.isArray(v);
+const isFilter = (v: unknown): v is Row => !!v && typeof v === 'object' && !isDate(v) && !Array.isArray(v);
 
 export class MemoryDb {
   readonly rows: Record<string, Row[]> = {};
@@ -105,6 +118,7 @@ export class MemoryDb {
         case 'lte': return !empty(have) && num(have)! <= num(v)!;
         case 'gt': return !empty(have) && num(have)! > num(v)!;
         case 'gte': return !empty(have) && num(have)! >= num(v)!;
+        case 'startsWith': return !empty(have) && low(have).startsWith(low(v));
         case 'contains': return !empty(have) && low(have).includes(low(v));
         case 'has': return (have ?? []).includes(v);
         case 'hasSome': return (v as unknown[]).some((x) => (have ?? []).includes(x));
@@ -158,7 +172,8 @@ export class MemoryDb {
         let count = 0;
         for (const d of a.data) {
           if (a.skipDuplicates && d.id && all().some((r) => r.id === d.id)) continue;
-          this.insert(table, d); count += 1;
+          try { this.insert(table, d); } catch (e) { if (a.skipDuplicates && (e as { code?: string }).code === 'P2002') continue; throw e; }
+          count += 1;
         }
         return { count };
       },
@@ -197,6 +212,36 @@ export class MemoryDb {
     return left.length;
   };
 
+  /** An answer by one of our people, in respond.io or on the phone or Page itself (RESPONDIO_ANSWER_SQL). */
+  private answered = (m: Row) => m.traffic === 'outgoing' && m.status !== 'failed' && ['user', 'echo'].includes(String(m.payload?.sender?.source ?? '').toLowerCase());
+
+  /** respond.io's chats (inbox-respondio.rules.ts). The statements themselves were run on Postgres; this says the same in code. */
+  $queryRawUnsafe = async (sql: string, ...p: any[]): Promise<Row[]> => {
+    const link = (id: number) => this.rows.respondIoContactLink.find((k) => k.respondIoContactId === id);
+    if (sql === CONTACTS_SINCE_SQL) return this.rows.respondIoContact.filter((c) => c.messagesCheckedAt >= p[0] || c.syncedAt >= p[0] || (link(c.id)?.linkedAt ?? 0) >= p[0] || this.rows.respondIoMessage.some((m) => m.contactId === c.id && m.sentAt >= p[0])).map((c) => ({ id: c.id }));
+    if (sql === ASSIGNED_HERE_SQL) return this.rows.auditLog.filter((a) => a.entity === 'inbox_conversation' && p[0].includes(a.entityId) && a.metadata?.changes?.includes('assigned to')).map((a) => ({ id: a.entityId }));
+    if (sql !== ALL_CHATS_SQL && sql !== CHATS_OF_CONTACTS_SQL) throw new Error('The memory database does not know this query');
+    const groups = new Map<string, Row[]>();
+    for (const m of this.rows.respondIoMessage) {
+      if (m.type === 'email' || !p[0].includes(m.channelId) || !m.sentAt || (p[1] && !p[1].includes(m.contactId)) || (m.traffic !== 'incoming' && !this.answered(m))) continue;
+      groups.set(`${m.contactId}/${m.channelId}`, [...(groups.get(`${m.contactId}/${m.channelId}`) ?? []), m]);
+    }
+    return [...groups.values()].map((all) => {
+      const last = [...all].sort((a, b) => b.sentAt - a.sentAt || (a.id < b.id ? 1 : -1))[0];
+      const c = this.rows.respondIoContact.find((x) => x.id === last.contactId)!;
+      const customer = this.rows.customerLead.find((l) => l.id === link(c.id)?.customerLeadId);
+      const address = this.rows.respondIoUser.find((u) => u.id === c.assigneeId)?.email?.trim().toLowerCase();
+      const login = address && this.rows.user.find((u) => u.email?.toLowerCase() === address);
+      return {
+        contact_id: c.id, channel_id: last.channelId, last_in_at: all.filter((m) => m.traffic === 'incoming').map((m) => m.sentAt).sort((a, b) => b - a)[0] ?? null,
+        last_at: last.sentAt, traffic: last.traffic, text: last.text, message: last.payload?.message ?? null,
+        first_name: c.firstName, last_name: c.lastName, phone: c.phone, email: c.email, profile_pic: c.profilePic, status: c.status, lifecycle: c.lifecycle, blocked: c.blocked,
+        employee_id: (login && this.rows.employee.find((e) => e.userId === login.id && e.isActive)?.id) || null, agency_id: this.rows.agency.find((a) => a.id === link(c.id)?.agencyId)?.id ?? null,
+        customer_id: customer?.id ?? null, follow_up_at: customer?.nextFollowUpAt ?? null, has_seller: customer ? customer.ownerIds.length > 0 || !!customer.ownerName : null,
+      };
+    });
+  };
+
   /** The Inbox's two queries written in SQL: the labels in use, and the chats by what was said in them. */
   $queryRaw = async (first: any): Promise<Row[]> => {
     const text: string = (Array.isArray(first) ? first : first.strings).join('?');
@@ -204,7 +249,8 @@ export class MemoryDb {
       return [...new Set(this.rows.inboxConversation.filter((c) => !c.deletedAt).flatMap((c) => c.labels as string[]))].sort().map((label) => ({ label }));
     }
     if (!text.includes('"inbox_messages" m') || !text.includes('"wa_messages" w')) throw new Error('The memory database does not know this query');
-    const values: any[] = first.values.slice(0, first.values.length / 2); // the same conditions, once for each table
+    const account = first.values.indexOf('respondio:'); // the same conditions, once for each table
+    const values: any[] = first.values.slice(0, account / 2);
     const like = text.includes('ILIKE') ? String(values.shift()).slice(1, -1).replace(/\\(.)/g, '$1').toLowerCase() : null;
     const gte = text.includes('>=') ? (values.shift() as Date) : null;
     const lt = /[^<]< \?/.test(text) ? (values.shift() as Date) : null;
@@ -212,6 +258,10 @@ export class MemoryDb {
     const ids = new Set<string>(this.rows.inboxMessage.filter(hit).map((m) => m.conversationId));
     for (const w of this.rows.waMessage.filter(hit)) {
       const c = this.rows.inboxConversation.find((x) => x.channel === 'whatsapp' && x.accountId === w.phoneNumberId && x.contactId === w.waId);
+      if (c) ids.add(c.id);
+    }
+    for (const r of this.rows.respondIoMessage.filter((m) => m.type !== 'email' && hit(m))) {
+      const c = this.rows.inboxConversation.find((x) => x.accountId === `respondio:${r.channelId}` && x.contactId === String(r.contactId));
       if (c) ids.add(c.id);
     }
     return [...ids].map((id) => ({ id }));

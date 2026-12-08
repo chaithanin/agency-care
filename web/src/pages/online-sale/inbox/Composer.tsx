@@ -169,7 +169,7 @@ export default function Composer({ open, setup, away, onSent }: { open: OpenChat
   return (
     <Box sx={{ borderTop: '1px solid', borderColor: 'divider', p: 1.25, display: away ? 'none' : undefined }}>
       {notice && (
-        <Alert severity="warning" sx={{ mb: 1, alignItems: 'center' }} action={reply.templates ? <Button color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }} onClick={() => setTemplates(true)}>Send a template</Button> : undefined}>{notice}</Alert>
+        <Alert severity={reply.why === 'respondio' ? 'info' : 'warning'} sx={{ mb: 1, alignItems: 'center' }} action={reply.templates ? <Button color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }} onClick={() => setTemplates(true)}>Send a template</Button> : undefined}>{notice}</Alert>
       )}
       {error && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setError('')}>{error}</Alert>}
       {withFile && (
@@ -182,7 +182,7 @@ export default function Composer({ open, setup, away, onSent }: { open: OpenChat
       )}
       <Box sx={note ? { '& .MuiInputBase-root.MuiOutlinedInput-root': { bgcolor: (t) => (t.palette.mode === 'dark' ? 'rgba(255,193,7,0.16)' : '#FFF4CC') } } : undefined}>
         <TextField fullWidth multiline minRows={2} maxRows={8} size="small" value={text} disabled={closed} inputRef={box} onChange={(e) => write(e.target.value)}
-          placeholder={note ? 'Write a note. Only our team sees it' : closed ? `Replies on ${channel} are closed` : withFile ? 'Add words to the file, if you want' : `Reply on ${channel}`}
+          placeholder={note ? 'Write a note. Only our team sees it' : closed ? (reply.why === 'respondio' ? 'Answered in respond.io' : `Replies on ${channel} are closed`) : withFile ? 'Add words to the file, if you want' : `Reply on ${channel}`}
           inputProps={{ 'aria-label': note ? 'Note for the team' : `Reply on ${channel}` }}
           onKeyDown={(e) => {
             // on a phone Enter is the only way to start a new line

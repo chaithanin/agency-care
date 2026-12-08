@@ -4369,8 +4369,8 @@ model WaMessage {
 // ============================================================
 model InboxConversation {
   id             String    @id @default(cuid())
-  channel        String // whatsapp | facebook | instagram | line
-  accountId      String    @map("account_id") // our side: a WhatsApp number id, a Page, an Instagram account, 'line'
+  channel        String // whatsapp | facebook | instagram | line; only from respond.io: tiktok | telegram | webchat | other
+  accountId      String    @map("account_id") // our side: a WhatsApp number id, a Page, an Instagram account, 'line', or 'respondio:<channel id>'
   contactId      String    @map("contact_id") // their side, as the channel names them
   name           String?
   pictureUrl     String?   @map("picture_url")

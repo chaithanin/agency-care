@@ -2,27 +2,35 @@ import type { Prisma } from '@prisma/client';
 import { CLOSED_LEAD_STATES } from '../customer-lead/lead-status';
 import { WORK_END_HOUR } from '../online-sale/online-sale.rules';
 import { businessDay, parseDayUTC } from '../common/day-range';
+import { respondIoHidden } from '../common/feature-flags';
 
 /**
  * Unified Inbox (owner, 2026-12-08: "add a new function following this document, named Unified
  * Inbox, inside Online Sale"). One page for every chat with customers, agencies and our own people:
- * WhatsApp, Facebook, Instagram and LINE. No I/O here.
+ * WhatsApp, Facebook, Instagram and LINE, and whatever else writes to us through respond.io. No I/O here.
  *
  * Two dates and a name are NOT kept twice. A chat with a customer uses the customer's own next
  * follow-up, so the Online Leads queue and its reminders agree with the Inbox; and a chat nobody was
  * given belongs to the customer's seller.
  */
 
-export const INBOX_CHANNELS = ['whatsapp', 'facebook', 'instagram', 'line'] as const;
+export const INBOX_CHANNELS = ['whatsapp', 'facebook', 'instagram', 'line', 'tiktok', 'telegram', 'webchat', 'other'] as const;
 export type InboxChannel = (typeof INBOX_CHANNELS)[number];
 export const isInboxChannel = (v: unknown): v is InboxChannel => INBOX_CHANNELS.includes(v as InboxChannel);
 
 export const CHANNEL_LABEL: Record<InboxChannel, string> = {
-  whatsapp: 'WhatsApp', facebook: 'Facebook', instagram: 'Instagram', line: 'LINE',
+  whatsapp: 'WhatsApp', facebook: 'Facebook', instagram: 'Instagram', line: 'LINE', tiktok: 'TikTok', telegram: 'Telegram', webchat: 'Website chat', other: 'Other',
 };
 
 /** LINE has one official account, so its chats share one account id. */
 export const LINE_ACCOUNT = 'line';
+
+/**
+ * A chat held in respond.io has the account `respondio:<channel id>` and respond.io's contact id as its
+ * contact: never a phone number, also on WhatsApp. It is read here and answered there.
+ */
+export const RESPONDIO_ACCOUNT = 'respondio:';
+export const isRespondIo = (chat: { accountId: string }): boolean => chat.accountId.startsWith(RESPONDIO_ACCOUNT);
 
 export const CONTACT_TYPES = ['customer', 'agency', 'staff', 'unknown'] as const;
 export type ContactType = (typeof CONTACT_TYPES)[number];
@@ -81,8 +89,12 @@ export const LIFECYCLE = ['lead', 'prospect', 'customer', 'closed'] as const;
 
 type Where = Prisma.InboxConversationWhereInput;
 
+export const FROM_RESPONDIO: Where = { accountId: { startsWith: RESPONDIO_ACCOUNT } };
+export const NOT_FROM_RESPONDIO: Where = { NOT: FROM_RESPONDIO };
+/** Nothing of respond.io is shown while it is hidden (RESPONDIO_HIDDEN), here as on every page. */
+export const shownWhere = (): Where => (respondIoHidden() ? NOT_FROM_RESPONDIO : {});
 /** Every list starts from here: not deleted, not blocked. */
-export const VISIBLE: Where = { deletedAt: null, blockedAt: null };
+export const visible = (): Where => ({ deletedAt: null, blockedAt: null, ...shownWhere() });
 
 /** The same "no seller" as the Online Leads queue: no owner, and no owner's name typed in either. */
 const NO_SELLER: Prisma.CustomerLeadWhereInput = { ownerIds: { isEmpty: true }, OR: [{ ownerName: null }, { ownerName: '' }] };
@@ -177,16 +189,18 @@ export const likeText = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`;
 
 // ─── answering ───────────────────────────────────────────────────────────────────────────────
 
-export type ReplyBlock = 'blocked' | 'off' | 'not_connected' | 'window';
+export type ReplyBlock = 'blocked' | 'respondio' | 'off' | 'not_connected' | 'window';
 export const REPLY_HOURS = 24;
 
 /**
  * Whether a reply can go out now, and if not, why. WhatsApp, Facebook and Instagram take a free
- * answer only within 24 hours of the person's last message; LINE has no such limit.
+ * answer only within 24 hours of the person's last message; LINE has no such limit. A chat from
+ * respond.io is answered there.
  */
-export function replyState(chat: { channel: string; blockedAt: Date | null; lastInAt: Date | null }, channel: { connected: boolean; repliesOn: boolean }, now: Date):
+export function replyState(chat: { channel: string; accountId: string; blockedAt: Date | null; lastInAt: Date | null }, channel: { connected: boolean; repliesOn: boolean }, now: Date):
   { can: boolean; why: ReplyBlock | null; until: Date | null } {
   const until = chat.channel === 'line' || !chat.lastInAt ? null : new Date(chat.lastInAt.getTime() + REPLY_HOURS * 3600_000);
+  if (isRespondIo(chat)) return { can: false, why: chat.blockedAt ? 'blocked' : 'respondio', until: null };
   const why: ReplyBlock | null = chat.blockedAt ? 'blocked'
     : !channel.connected ? 'not_connected'
     : !channel.repliesOn ? 'off'

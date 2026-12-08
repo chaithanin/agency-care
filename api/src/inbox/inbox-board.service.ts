@@ -7,8 +7,9 @@ import { ONLINE_BASE, ONLINE_SALE_ROLES } from '../online-sale/online-sale.rules
 import { can } from '../common/role-access';
 import type { RequestUser } from '../common/current-user.decorator';
 import { InboxIntakeService } from './inbox-intake.service';
-import { CUSTOMER, InboxService, dayOf, nameOf } from './inbox.service';
-import { DEFAULT_PIPELINE, DEFAULT_PIPELINE_ID, VISIBLE, cleanPipeline, followUpOf, phonePart, stagesOf, subjectKeyOf } from './inbox.rules';
+import { InboxRespondIoService } from './inbox-respondio.service';
+import { CUSTOMER, InboxService, dayOf, isOwnWhatsApp, nameOf } from './inbox.service';
+import { DEFAULT_PIPELINE, DEFAULT_PIPELINE_ID, FROM_RESPONDIO, NOT_FROM_RESPONDIO, cleanPipeline, followUpOf, isRespondIo, phonePart, shownWhere, stagesOf, subjectKeyOf, visible } from './inbox.rules';
 
 /** A board shows this many people; it says so when there are more. */
 const CARDS = 1000;
@@ -25,6 +26,7 @@ export class InboxBoardService {
     private readonly online: OnlineSaleService,
     private readonly inbox: InboxService,
     private readonly intake: InboxIntakeService,
+    private readonly rio: InboxRespondIoService,
   ) {}
 
   private shape(p: InboxPipeline) { return { id: p.id, name: p.name, stages: stagesOf(p.stages) }; }
@@ -113,7 +115,7 @@ export class InboxBoardService {
     const chatIds = cards.map((c) => c.conversationId).filter((x): x is string => !!x);
     const [customers, chats] = await Promise.all([
       customerIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: customerIds } }, ...CUSTOMER }) : [],
-      cards.length ? this.prisma.inboxConversation.findMany({ where: { deletedAt: null, OR: [{ id: { in: chatIds } }, { customerLeadId: { in: customerIds } }] }, include: { customer: CUSTOMER }, orderBy: { lastAt: 'desc' } }) : [],
+      cards.length ? this.prisma.inboxConversation.findMany({ where: { deletedAt: null, ...shownWhere(), OR: [{ id: { in: chatIds } }, { customerLeadId: { in: customerIds } }] }, include: { customer: CUSTOMER }, orderBy: { lastAt: 'desc' } }) : [],
     ]);
     const customerOf = new Map(customers.map((c) => [c.id, c]));
     const who = (card: InboxCard) => {
@@ -167,15 +169,22 @@ export class InboxBoardService {
     const phone = [{ phone: { contains: s } }, { mobile: { contains: s } }, ...(digits ? [{ phone: { contains: digits } }, { mobile: { contains: digits } }] : [])];
     const wanted: Prisma.CustomerLeadWhereInput = { dataScope: { not: 'legacy' }, OR: [{ name: has }, { email: has }, ...phone] };
     const select = { id: true, name: true, phone: true, mobile: true, email: true };
+    const theirs = await this.rio.contactsWith(s, digits);
     const [found, writing, chats] = await Promise.all([
       this.prisma.customerLead.findMany({ where: { AND: [wanted, ...(scope ? [scope] : [])] }, select, orderBy: { updatedAt: 'desc' }, take: 20 }),
-      scope ? this.prisma.inboxConversation.findMany({ where: { ...VISIBLE, customer: { is: wanted } }, select: { customer: { select } }, orderBy: { lastAt: 'desc' }, take: 20 }) : [],
-      this.prisma.inboxConversation.findMany({ where: { ...VISIBLE, customer: { is: null }, OR: [{ name: has }, ...(digits ? [{ channel: 'whatsapp', contactId: { contains: digits } }] : [])] }, orderBy: { lastAt: 'desc' }, take: 20 }),
+      scope ? this.prisma.inboxConversation.findMany({ where: { ...visible(), customer: { is: wanted } }, select: { customer: { select } }, orderBy: { lastAt: 'desc' }, take: 20 }) : [],
+      this.prisma.inboxConversation.findMany({
+        where: { ...visible(), customer: { is: null }, OR: [
+          { name: has }, ...(digits ? [{ channel: 'whatsapp', contactId: { contains: digits }, ...NOT_FROM_RESPONDIO }] : []), ...(theirs.length ? [{ ...FROM_RESPONDIO, contactId: { in: theirs } }] : []),
+        ] }, orderBy: { lastAt: 'desc' }, take: 20,
+      }),
     ]);
+    const contacts = await this.rio.contacts(chats);
+    const detail = (c: (typeof chats)[number]) => { const there = isRespondIo(c) ? contacts.get(c.contactId) : null; return isOwnWhatsApp(c) ? `+${c.contactId}` : there?.phone || there?.email || null; };
     const customers = new Map([...found, ...writing.flatMap((c) => (c.customer ? [c.customer] : []))].map((c) => [c.id, c]));
     return [
       ...[...customers.values()].slice(0, 20).map((c) => ({ customerId: c.id, chatId: null, name: c.name, detail: c.phone || c.mobile || c.email || null, channel: null })),
-      ...chats.map((c) => ({ customerId: null, chatId: c.id, name: nameOf(c), detail: c.channel === 'whatsapp' ? `+${c.contactId}` : null, channel: c.channel })),
+      ...chats.map((c) => ({ customerId: null, chatId: c.id, name: nameOf(c), detail: detail(c), channel: c.channel })),
     ];
   }
 
@@ -189,7 +198,7 @@ export class InboxBoardService {
     const customerId = typeof body?.customerId === 'string' ? body.customerId : chat?.customerLeadId ?? null;
     const customer = customerId ? await this.prisma.customerLead.findUnique({ where: { id: customerId }, ...CUSTOMER }) : null;
     if (!customer && !chat) throw new BadRequestException('Choose a person');
-    const theirChats = customer ? await this.prisma.inboxConversation.findMany({ where: { customerLeadId: customer.id }, select: { id: true, deletedAt: true, blockedAt: true } }) : [];
+    const theirChats = customer ? await this.prisma.inboxConversation.findMany({ where: { customerLeadId: customer.id, ...shownWhere() }, select: { id: true, deletedAt: true, blockedAt: true } }) : [];
     if (customer && scope && !theirChats.some((c) => !c.deletedAt && !c.blockedAt) && !(await this.prisma.customerLead.findFirst({ where: { AND: [{ id: customer.id }, scope] }, select: { id: true } }))) {
       throw new BadRequestException('Choose a person');
     }

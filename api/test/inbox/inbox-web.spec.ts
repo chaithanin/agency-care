@@ -1,9 +1,9 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  fillTemplate, findIn, firstOnOrAfter, listTime, monthWeeks, reminderChoices, replyNotice, shiftMonth, stateOf, taskFromChat, timeline, wordsOf, STATES, FOLLOW_UPS, STAGES, CONTACTS, RINGS,
+  fillTemplate, findIn, arrives, firstOnOrAfter, listTime, monthWeeks, reminderChoices, replyNotice, respondIoNote, shiftMonth, stateOf, taskFromChat, timeline, withoutTab, wordsOf, STATES, FOLLOW_UPS, STAGES, CONTACTS, RINGS, CHANNEL_NAME,
 } from '../../../web/src/utils/inbox';
-import { CONTACT_TYPES, FOLLOW_UPS as SERVER_FOLLOW_UPS, LIFECYCLE, RINGS as SERVER_RINGS, STATES as SERVER_STATES, waFileKind } from '../../src/inbox/inbox.rules';
+import { CHANNEL_LABEL, CONTACT_TYPES, FOLLOW_UPS as SERVER_FOLLOW_UPS, INBOX_CHANNELS, LIFECYCLE, RINGS as SERVER_RINGS, STATES as SERVER_STATES, waFileKind } from '../../src/inbox/inbox.rules';
 
 /** Unified Inbox (owner, 2026-12-08): what the page works out by itself, and that it is wired in. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -17,6 +17,8 @@ describe('the page and the server use the same words', () => {
     expect(FOLLOW_UPS.map((s) => s.key)).toEqual([...SERVER_FOLLOW_UPS]);
     expect(STAGES.map(([k]) => k)).toEqual([...LIFECYCLE]);
     expect(CONTACTS.map(([k]) => k)).toEqual([...CONTACT_TYPES]);
+    expect(Object.keys(CHANNEL_NAME)).toEqual([...INBOX_CHANNELS, 'email']);
+    expect(INBOX_CHANNELS.filter((c) => !CHANNEL_NAME[c].startsWith(CHANNEL_LABEL[c]))).toEqual([]);
   });
   it('every file the box offers to attach is one WhatsApp takes', () => {
     const accept = /const ACCEPT = '([^']+)'/.exec(web('pages', 'online-sale', 'inbox', 'Composer.tsx'))![1].split(',');
@@ -54,8 +56,26 @@ describe('the chat', () => {
     expect(replyNotice(r(null), 'line')).toBeNull();
     expect(replyNotice(r('window'), 'whatsapp')).toContain('approved template');
     expect(replyNotice(r('window'), 'instagram')).toContain('until they write again');
+    expect(replyNotice(r('respondio'), 'whatsapp')).toContain('Answer the customer there');
     const now = bkk('2026-12-08T09:00');
     expect([listTime('2026-12-08T01:05:00Z', now), listTime('2026-12-07T16:59:00Z', now), listTime('2026-12-01T05:00:00Z', now), listTime('2025-12-01T05:00:00Z', now)]).toEqual(['08:05', 'Yesterday', '1 Dec', '1 Dec 2025']);
+  });
+});
+
+describe('chats from respond.io', () => {
+  it('a tab that gets them is not called "not connected"', () => {
+    expect([arrives({ connected: false, respondIo: true }), arrives({ connected: true, respondIo: false }), arrives({ connected: false, respondIo: false })]).toEqual([true, true, false]);
+  });
+  it('a channel whose first chat came after the tabs were read is noticed; the sums are not channels', () => {
+    const tab = (key: string, x: object = {}) => ({ key, connected: false, respondIo: false, ...x }) as any;
+    const tabs = [tab('whatsapp:1', { connected: true }), tab('facebook', { respondIo: true }), tab('instagram')];
+    expect(withoutTab(tabs, { all: 9, whatsapp: 3, 'whatsapp:1': 2, 'whatsapp:respondio:5': 1, facebook: 2, instagram: 1, tiktok: 3, line: 0 })).toEqual(['instagram', 'tiktok', 'whatsapp:respondio:5']);
+    expect(web('pages', 'online-sale', 'inbox', 'ListView.tsx')).toContain('withoutTab(setup.channels, data.counts.channels)');
+  });
+  it('the page says when it last read them, and what is still to come', () => {
+    expect(respondIoNote(null)).toBeNull();
+    expect(respondIoNote({ readAt: '2020-01-02T03:00:00Z', unread: 0 })).toBe('Chats from respond.io arrive every 15 minutes. Last read: 2 Jan 2020.');
+    expect(respondIoNote({ readAt: '2020-01-02T03:00:00Z', unread: 2279 })).toContain('Older chats are still coming in: 2,279 contacts to go.');
   });
 });
 
