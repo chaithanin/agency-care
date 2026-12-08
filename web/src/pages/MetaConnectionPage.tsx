@@ -11,14 +11,16 @@ import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
 import { formatDateTime } from '../utils/format';
+import MetaReceivingPanel from './MetaReceivingPanel';
 
 /**
  * Settings → Integrations → Meta (owner, 2026-11-26: Meta Ads Management Center phases 1 and 2
  * approved; the existing app and system user in the GTG marketing 2021 portfolio).
  *
  * An administrator generates a system-user token in Meta Business Settings and pastes it here. The
- * server checks it with Meta, stores it encrypted and never sends it back. Phase 1 only reads:
- * nothing here can change a campaign, a Page or a budget at Meta.
+ * server checks it with Meta, stores it encrypted and never sends it back. The only thing this page
+ * changes at Meta is which accounts send their messages here (Receive messages, 2026-12-08); nothing
+ * here can change a campaign, a Page or a budget.
  */
 interface Status {
   configured: boolean;
@@ -143,7 +145,8 @@ export default function MetaConnectionPage() {
       <PageBreadcrumbs items={[{ label: 'Settings', to: '/settings' }, { label: 'Meta' }]} />
       <Typography variant="h5" fontWeight={700} mb={0.5}>Meta (Facebook, Instagram, WhatsApp)</Typography>
       <Typography variant="body2" color="text.secondary" mb={2}>
-        Read only. Agency Care reads ad accounts, campaigns and results; it cannot change anything at Meta from here.
+        Agency Care reads ad accounts, campaigns and results. The only thing you can change at Meta from this page is which accounts
+        send their messages here.
       </Typography>
 
       {!data.configured && (
@@ -200,7 +203,7 @@ export default function MetaConnectionPage() {
         )}
         {c && !!c.writePermissions.length && (
           <Alert severity="warning" sx={{ mb: 1.5 }}>
-            This token could also change things at Meta ({c.writePermissions.join(', ')}). Agency Care does not use those permissions in phase 1.
+            This token can also change things at Meta ({c.writePermissions.join(', ')}).
           </Alert>
         )}
 
@@ -229,6 +232,8 @@ export default function MetaConnectionPage() {
           </Stack>
         )}
       </Paper>
+
+      {c && assets.some((a) => a.kind === 'whatsapp_business' || a.kind === 'page') && <MetaReceivingPanel key={c.connectedAt ?? ''} assets={assets} isAdmin={isAdmin} />}
 
       {KINDS.map(({ kind, title, note }) => {
         const rows = byKind[kind] ?? [];
