@@ -5,6 +5,7 @@ import { buildIndex } from '../../src/integrations/zoho/zoho-import.rules';
 import { MetaLeadsService } from '../../src/integrations/meta/meta-leads.service';
 import { MetaWebhookController } from '../../src/integrations/meta/meta-webhook.controller';
 import { answersOf, contactOf, decide, leadgenChanges, signatureValid } from '../../src/integrations/meta/meta-leads.rules';
+import { leadReadTables } from './lead-reads-db';
 
 /**
  * Lead Ads → Online Lead (2026-11-26, Meta Ads Management Center phase 2). A lead becomes an
@@ -76,8 +77,8 @@ function setup() {
         if (e) Object.assign(e, data);
         return { count: e ? 1 : 0 };
       },
-      findFirst: async () => null,
     },
+    ...leadReadTables().prisma,
     metaAsset: { findMany: async () => [{ metaId: '101', name: 'Harmonia City Garden', kind: 'page', enabled: true, visible: true }] },
   };
   const reads: { path: string; params: any }[] = [];
@@ -119,7 +120,7 @@ describe('taking leads in', () => {
     const { svc, customers } = setup();
     await svc.poll(null);
     const n = customers.length;
-    const again = await svc.poll(null);
+    const again = await svc.poll('u1', 30); // read back over the same days
     expect(again).toMatchObject({ read: 2, created: 0, linked: 0 });
     expect(customers).toHaveLength(n);
   });
