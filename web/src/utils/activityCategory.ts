@@ -11,7 +11,7 @@
  * `sources` says which kinds of item can be in a category. The Overview and All Appointments hold
  * appointments and visit plans only; office visits, next plans and tasks are on the Calendar alone,
  * so their categories are shown there as "Calendar only" rather than offered as a filter that
- * would always answer zero.
+ * would always answer zero. (Customer Visit is also a plan reported as Old Customer, 2026-12-08.)
  *
  * This module imports nothing, so a test can load it.
  */
@@ -30,7 +30,7 @@ export const ACTIVITY_CATEGORIES = [
   { key: 'contract', label: 'Contract', sources: ['appointment'], color: '#DC2626' },
   { key: 'marketing', label: 'Marketing', sources: ['appointment'], color: '#7C3AED' },
   { key: 'follow_up', label: 'Follow-up', sources: ['appointment'], color: '#EA580C' },
-  { key: 'customer_visit', label: 'Customer Visit', sources: ['office_visit'], color: '#0EA5E9' },
+  { key: 'customer_visit', label: 'Customer Visit', sources: ['office_visit', 'site_visit'], color: '#0EA5E9' },
   { key: 'customer_next_plan', label: 'Customer Next Plan', sources: ['next_plan'], color: '#0D9488' },
   { key: 'task', label: 'Task', sources: ['task'], color: '#64748B' },
 ] as const satisfies readonly { key: string; label: string; sources: readonly ActivitySource[]; color: string }[];

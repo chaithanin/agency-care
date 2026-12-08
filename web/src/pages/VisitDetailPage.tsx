@@ -63,12 +63,14 @@ import { statusColor, statusLabel } from '../utils/status';
 import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import ReasonDialog from '../components/ReasonDialog';
 import Attachments from '../components/Attachments';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { can } from '../auth/roleAccess';
 import StaffName from '../components/StaffName';
 import CallOrTextChoice from '../components/CallOrTextChoice';
 import { preselectCallOrText, type CallOrText } from '../utils/callOrText';
+import { isReportOnly, planTypeLabel } from '../utils/reportTypes';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 const fmtClock = (d: string) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -106,6 +108,7 @@ interface Plan {
   workPhotos?: WorkPhoto[];
   outcome?: string | null;
   nextActionType?: string | null;
+  nextActionAt?: string | null;
   checkinSkippedReason?: string | null;
   communicationType?: string | null;
   /** Call or text chosen when the plan was made (2026-11-30). What was recorded above wins. */
@@ -183,6 +186,15 @@ export default function VisitDetailPage() {
   const bumpWf = () => setWfRefreshKey((k) => k + 1);
   const isRoutineVisit = wf?.template === 'routine_visit';
   const isCallText = wf?.template === 'call_appointment'; // #call-text-redesign — user-facing "Call / Text"
+  // New Customer by Agency, Old Customer, Agency Visit, Orientation, New Agency (owner, 2026-12-08):
+  // the report and the next action are the whole work - no check-in, no call, no Complete button.
+  const reportOnly = isReportOnly(wf?.template);
+  // A changed type can change what the plan itself says (call or text), so both are read again.
+  const onTypeChanged = (next: WorkflowProgress) => {
+    const changed = !!wf && (wf.template !== next.template || wf.callOrText !== next.callOrText);
+    setWf(next);
+    if (changed) load();
+  };
   // #call-text-redesign — Call / Text has its own bespoke UI (no generic stepper / GPS / photos), so
   // fetch the workflow progress directly here (the generic panel is hidden for this template below).
   const loadWf = () => api.get<WorkflowProgress>(`/visits/plans/${id}/workflow`).then((r) => setWf(r.data)).catch(() => {});
@@ -379,7 +391,7 @@ export default function VisitDetailPage() {
               {/* #routine-visit-redesign — this shortcut bypasses the staged workflow (Plan/Check-in/
                   Activity/Check-out/Report/Next Action); hidden for Routine Visit (backend also blocks
                   it — see VisitService.updateStatus()). Unaffected for every other template. */}
-              {plan.status !== 'done' && !isRoutineVisit && !isCallText && (
+              {plan.status !== 'done' && !isRoutineVisit && !isCallText && !reportOnly && (
                 <Tooltip title={reportBlocked ? `Missing: ${planRpt?.missing.join(', ')}` : ''}>
                   <span>
                     <Button variant="contained" size="small" color={reportBlocked ? 'inherit' : 'success'}
@@ -399,7 +411,7 @@ export default function VisitDetailPage() {
 
       {/* FR07 — said on the page, not only in the button's tooltip: a tooltip does not open on a
           phone, which is where this work is actually done. */}
-      {isSales && plan.status !== 'done' && !isRoutineVisit && !isCallText && reportBlocked && (
+      {isSales && plan.status !== 'done' && !isRoutineVisit && !isCallText && !reportOnly && reportBlocked && (
         <Alert severity="warning" icon={false} sx={{ mb: 2 }}>
           <Typography fontWeight={700} fontSize={14} sx={{ mb: 0.5 }}>Report required before Complete</Typography>
           <Stack spacing={0.25}>
@@ -416,7 +428,7 @@ export default function VisitDetailPage() {
       {/* Guided workflow: stepper + checklist + outcome + next action.
           #call-text-redesign — hidden for Call / Text, which renders its own 4-stage UI below. */}
       {!isCallText && (
-        <VisitWorkflowPanel planId={plan.id} isSales={isSales} onChanged={setWf} refreshKey={wfRefreshKey} />
+        <VisitWorkflowPanel planId={plan.id} isSales={isSales} onChanged={onTypeChanged} refreshKey={wfRefreshKey} />
       )}
 
       {/* Read-only recap of everything entered so far — persists across stages so a completed section's
@@ -430,7 +442,7 @@ export default function VisitDetailPage() {
           <Paper sx={{ p: 2, mb: 2 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
               <Typography variant="h6" fontWeight={700}>Workflow</Typography>
-              <WorkflowTemplateSelector wf={wf} isSales={isSales} onChanged={setWf} />
+              <WorkflowTemplateSelector wf={wf} isSales={isSales} onChanged={onTypeChanged} />
             </Stack>
           </Paper>
           {/* #my-day-progress-persist — Call / Text keeps the progress bar visible (it hides the generic panel). */}
@@ -439,6 +451,8 @@ export default function VisitDetailPage() {
         </>
       ) : isRoutineVisit ? (
         <RoutineVisitFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} salesName={plan.employee.name} agencyName={plan.agency.name} />
+      ) : reportOnly ? (
+        <ReportOnlyFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} />
       ) : !plan.checkin ? (
         isSales ? (
           <Paper sx={{ p: 3, mb: 2, textAlign: 'center' }}>
@@ -1375,6 +1389,114 @@ function RoutineVisitReportSection({
 }
 
 // ============================================================
+// Report-only types (owner, 2026-12-08): New Customer by Agency, Old Customer, Agency Visit,
+// Orientation, New Agency. Plan -> Report -> Next Action. Nothing to check in to and no call to record;
+// the plan is finished by the server when the report and the next action are both in.
+// ============================================================
+
+function ReportOnlyFlow({
+  plan, wf, isSales, reload, bumpWf,
+}: { plan: Plan; wf: WorkflowProgress | null; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  const { t } = useT();
+  const type = planTypeLabel({ workflowTemplate: wf?.template });
+  const [who, setWho] = useState(plan.report?.recipientName ?? '');
+  const [summary, setSummary] = useState(plan.report?.summary ?? '');
+  const [result, setResult] = useState(plan.report?.conversation ?? '');
+  const [problems, setProblems] = useState(plan.report?.problems ?? '');
+  const [actionPlan, setActionPlan] = useState(plan.report?.actionPlan ?? '');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const [reportSavedOpen, setReportSavedOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+
+  const dirty = JSON.stringify([who, summary, result, problems, actionPlan]) !== JSON.stringify([
+    plan.report?.recipientName ?? '', plan.report?.summary ?? '', plan.report?.conversation ?? '',
+    plan.report?.problems ?? '', plan.report?.actionPlan ?? '',
+  ]);
+  useUnsavedGuard(isSales && dirty, { page: true });
+
+  const ready = !!summary.trim() && !!result.trim();
+  const reportDone = !!wf?.steps.find((s) => s.key === 'report')?.done;
+  const customer = wf?.template === 'new_customer_by_agency' || wf?.template === 'old_customer';
+  // A call or text whose type was corrected keeps the name it was saved with: the person we contacted, not the customer.
+  const whoLabel = plan.communicationType ? 'Person we called or texted' : customer ? 'Customer name' : 'Person met';
+
+  const saveReport = async () => {
+    setSaving(true); setErr('');
+    try {
+      await api.post(`/visits/plans/${plan.id}/report`, {
+        purposes: plan.report?.purposes ?? [],
+        recipientName: who, summary, conversation: result, problems, actionPlan,
+      });
+      await reload(); bumpWf();
+      setReportSavedOpen(true);
+    } catch (e: unknown) {
+      const data = (e as { response?: { data?: { code?: string; message?: string } } })?.response?.data;
+      setErr(data?.code === 'REPORT_INCOMPLETE' && data.message ? data.message : errMsg(e));
+    } finally { setSaving(false); }
+  };
+
+  const cancelPlan = async (reason: string) => {
+    setCancelOpen(false); setErr('');
+    try { await api.post(`/visits/plans/${plan.id}/cancel-plan`, { reason }); await reload(); bumpWf(); }
+    catch (e) { setErr(errMsg(e)); }
+  };
+
+  if (plan.status === 'cancelled') {
+    return (
+      <Alert severity="error" sx={{ mb: 2 }}>
+        This {type} was cancelled{plan.checkinSkippedReason ? ` — reason: "${plan.checkinSkippedReason}"` : ''}. The record is kept for history.
+      </Alert>
+    );
+  }
+
+  return (
+    <>
+      <Paper sx={{ p: 2, mb: 2 }}>
+        <ReportSavedDialog open={reportSavedOpen} onClose={() => setReportSavedOpen(false)} />
+        <Typography variant="h6" fontWeight={700} mb={1.5}>{type} Report</Typography>
+        {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+        <Stack spacing={2}>
+          <TextField label={whoLabel} value={who} onChange={(e) => setWho(e.target.value)} disabled={!isSales} />
+          <TextField label="Discussion / Summary *" placeholder="What happened and what was discussed"
+            multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
+          <TextField label="Result / Next Action *" placeholder="What came of it"
+            multiline minRows={2} value={result} onChange={(e) => setResult(e.target.value)} disabled={!isSales} />
+          <TextField label={t('vd.problems')} placeholder="What went wrong, or what you need help with"
+            multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
+          <TextField label={t('vd.nextPlan')} placeholder="What you plan to do next"
+            multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
+          {isSales && (
+            <Button variant="contained" onClick={saveReport} disabled={!ready || saving}>{saving ? 'Saving...' : 'Save Report'}</Button>
+          )}
+          {/* the server refuses to cancel work that was already recorded, so it is offered before that only */}
+          {isSales && plan.status !== 'done' && !reportDone && !plan.checkin && !plan.communicationType && (
+            <Button color="error" size="small" sx={{ alignSelf: 'center' }} onClick={() => { setErr(''); setCancelOpen(true); }}>Cancel Plan</Button>
+          )}
+        </Stack>
+      </Paper>
+
+      {nextActionVisible(wf) && (reportDone || !!wf?.nextActionType) && (
+        <Paper sx={{ p: 2, mb: 2 }}>
+          <NextActionSection wf={wf} isSales={isSales} onChanged={() => { void reload(); bumpWf(); }} />
+        </Paper>
+      )}
+
+      <ReasonDialog
+        open={cancelOpen}
+        title="Cancel this plan?"
+        label="Cancellation reason"
+        description="The record is kept and marked Cancelled."
+        required
+        confirmLabel="Cancel Plan"
+        onCancel={() => setCancelOpen(false)}
+        onConfirm={cancelPlan}
+      />
+    </>
+  );
+}
+
+// ============================================================
 // #call-text-redesign — Call / Text workflow: Plan → Call / Text → Report → Next Action.
 // No GPS / check-in / check-out / photos. Its own bespoke UI (the generic panel is hidden above).
 // ============================================================
@@ -1598,6 +1720,10 @@ function CallTextNextAction({
   const [err, setErr] = useState('');
 
   const ready = !!type && !!at;
+  // A finished plan takes no second next action ("This plan is already finalized"), so it shows the
+  // one it has instead of a form that can only fail.
+  const finished = plan.status === 'done';
+  const saved = CT_NEXT_ACTIONS.find((n) => n.key === plan.nextActionType)?.label ?? plan.nextActionType;
   const save = async () => {
     if (!ready) return;
     setSaving(true); setErr('');
@@ -1616,7 +1742,11 @@ function CallTextNextAction({
         </Alert>
       )}
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
-      {isSales ? (
+      {finished ? (
+        saved
+          ? <Chip size="small" color="success" label={`${saved}${plan.nextActionAt ? ` · ${formatDate(plan.nextActionAt)}` : ''} — task created`} />
+          : <Typography variant="body2" color="text.secondary">No next action was recorded.</Typography>
+      ) : isSales ? (
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
           <TextField select size="small" label="Task" value={type} onChange={(e) => setType(e.target.value)} sx={{ minWidth: 180 }}>
             {CT_NEXT_ACTIONS.map((n) => <MenuItem key={n.key} value={n.key}>{n.label}</MenuItem>)}

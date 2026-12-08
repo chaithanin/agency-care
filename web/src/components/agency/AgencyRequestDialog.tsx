@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert, Autocomplete, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
 import { api, errMsg } from '../../api/client';
+import { teamRequestsApi, type TeamRequestSent } from '../../api/teamRequests';
 import { toast } from '../toast';
 import PendingAttachments from '../PendingAttachments';
 import { TASK_TYPES } from '../../utils/taskTypes';
@@ -13,10 +14,12 @@ import { TASK_TYPES } from '../../utils/taskTypes';
  * notification and task ... schedule"). Decision: a "New request" button that assigns several people.
  *
  * Each person gets a task of their own — not one task shared between them — so each can finish
- * theirs and the list shows who has not. It goes through the ordinary `POST /tasks`, so the
- * assignment notification (in-app and LINE, per the notification switches) is the one every task
- * already sends, and who may assign whom is the server's existing rule: a seller can assign only
- * themselves, and the refusal says so.
+ * theirs and the list shows who has not. The server makes them the way it makes every task, so the
+ * assignment notification (in-app and LINE, per the notification switches) is the usual one, and who
+ * may assign whom is its existing rule: a seller can assign only themselves, and the refusal says so.
+ *
+ * Until 2026-12-08 the page made those tasks itself and nothing said they were one request, so it
+ * vanished on Send. Now they carry its id, and TeamRequestsList shows it.
  *
  * Pictures and files (requested 2026-12-03): chosen on the form, then attached to EACH person's
  * task once it exists - a task is already something a file can hang off (`task` in
@@ -32,7 +35,8 @@ export default function AgencyRequestDialog({ open, onClose, agency, onCreated }
   onClose: () => void;
   /** Preset when opened from an agency's row; otherwise the dialog asks for one. */
   agency?: { id: string; name: string } | null;
-  onCreated?: () => void;
+  /** Somebody was reached: show the list the request is now in. */
+  onCreated: () => void;
 }) {
   const [agencies, setAgencies] = useState<AgencyOption[]>([]);
   const [picked, setPicked] = useState<AgencyOption | null>(null);
@@ -46,12 +50,14 @@ export default function AgencyRequestDialog({ open, onClose, agency, onCreated }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [files, setFiles] = useState<File[]>([]);
+  const requestId = useRef('');
 
   useEffect(() => {
     if (!open) return;
     setPicked(agency ? { id: agency.id, name: agency.name } : null);
     setPeople([]); setTitle(''); setDetails(''); setTag('other'); setDue(''); setPriority('medium'); setError('');
     setFiles([]);
+    requestId.current = crypto.randomUUID();
     api.get<EmpOption[]>('/employees/options').then((r) => setEmployees(r.data ?? [])).catch(() => setEmployees([]));
     if (!agency) api.get<{ items: AgencyOption[] }>('/agencies/picker').then((r) => setAgencies(r.data?.items ?? [])).catch(() => setAgencies([]));
   }, [open, agency]);
@@ -62,61 +68,54 @@ export default function AgencyRequestDialog({ open, onClose, agency, onCreated }
   const send = async () => {
     if (!valid || !target) return;
     setSaving(true); setError('');
-    const failed: string[] = [];
-    let firstError = '';
-    // Files that did not reach at least one of the tasks, by name, and why the first one failed.
+    let sent: TeamRequestSent;
+    try {
+      sent = await teamRequestsApi.send({
+        requestId: requestId.current,
+        agencyId: target.id,
+        title: title.trim(),
+        description: details.trim() || undefined,
+        tag,
+        priority,
+        dueDate: due || undefined,
+        assigneeIds: people.map((p) => p.id),
+      });
+    } catch (e) {
+      setError(errMsg(e));
+      setSaving(false);
+      return;
+    }
+    // The tasks exist, so the pictures have something to hang off. A failed file never undoes a task:
+    // the person has it and was notified, and the file is reported below.
     const filesFailed = new Set<string>();
     let fileError = '';
-    // one at a time, so a refusal names the person it was about
-    for (const p of people) {
-      try {
-        const res = await api.post('/tasks', {
-          title: title.trim(),
-          description: details.trim() || undefined,
-          tag,
-          priority,
-          dueDate: due || undefined,
-          agencyId: target.id,
-          assignedToId: p.id,
-        });
-        // The task exists, so the pictures have something to hang off. A failed file never undoes
-        // the task: the person has it and was notified, and the file is reported below.
-        const taskId = (res.data as { id?: string } | undefined)?.id;
-        for (const f of files) {
-          try {
-            if (!taskId) throw new Error('the task was created without an id');
-            const fd = new FormData();
-            fd.append('file', f);
-            await api.post(`/attachments/task/${taskId}`, fd);
-          } catch (e) {
-            filesFailed.add(f.name);
-            if (!fileError) fileError = errMsg(e);
-          }
+    for (const task of sent.tasks) {
+      for (const f of files) {
+        try {
+          const fd = new FormData();
+          fd.append('file', f);
+          await api.post(`/attachments/task/${task.id}`, fd);
+        } catch (e) {
+          filesFailed.add(f.name);
+          if (!fileError) fileError = errMsg(e);
         }
-      } catch (e) {
-        failed.push(p.name);
-        if (!firstError) firstError = errMsg(e);
       }
     }
     setSaving(false);
-    const sent = people.length - failed.length;
-    if (sent) {
-      const withFiles = files.length && !filesFailed.size
-        ? `, with ${files.length} ${files.length === 1 ? 'file' : 'files'} attached`
-        : '';
-      toast.success(`Request sent to ${sent} ${sent === 1 ? 'person' : 'people'} — each has a task and a notification${withFiles}`);
-      if (filesFailed.size) {
-        toast.error(`Could not attach ${[...filesFailed].join(', ')}: ${fileError}. Open the task to attach it again.`);
-      }
-      onCreated?.();
+    const reached = sent.tasks.length;
+    const withFiles = files.length && !filesFailed.size
+      ? `, with ${files.length} ${files.length === 1 ? 'file' : 'files'} attached`
+      : '';
+    toast.success(`Request sent to ${reached} ${reached === 1 ? 'person' : 'people'} — each has a task and a notification${withFiles}`);
+    if (filesFailed.size) {
+      toast.error(`Could not attach ${[...filesFailed].join(', ')}: ${fileError}. Open the task to attach it again.`);
     }
-    if (failed.length) {
-      // keep only the people it did not reach, so pressing Send again does not duplicate the others
-      setPeople((ps) => ps.filter((p) => failed.includes(p.name)));
-      setError(`Not sent to ${failed.join(', ')}: ${firstError}`);
-    } else {
-      onClose();
-    }
+    onCreated();
+    if (!sent.failed.length) { onClose(); return; }
+    // keep only the people it did not reach: pressing Send again adds them to the same request
+    const missed = people.filter((p) => sent.failed.some((f) => f.employeeId === p.id));
+    setPeople(missed);
+    setError(`Not sent to ${missed.map((p) => p.name).join(', ')}: ${sent.failed[0].error}`);
   };
 
   return (

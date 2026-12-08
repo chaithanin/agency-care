@@ -33,6 +33,18 @@ export class ManagerReportController {
     return this.service.report(user, { from, to, employeeId: employeeId?.trim() || undefined });
   }
 
+  /** The calls behind one phone-log figure: `?kind=all|outbound|missed`, a page at a time with `?skip=`. */
+  @Get('call-log')
+  callLog(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('employeeId') employeeId?: string,
+    @Query('kind') kind?: string,
+    @Query('skip') skip?: string,
+  ) {
+    return this.service.callLog({ from, to, employeeId: employeeId?.trim() || undefined, kind, skip });
+  }
+
   @Get('targets')
   targets(@Query('period') period?: string) {
     return this.service.targets(period?.trim() || bangkokToday().slice(0, 7));

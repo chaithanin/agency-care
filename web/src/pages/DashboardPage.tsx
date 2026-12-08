@@ -20,6 +20,7 @@ import DrillDown from '../components/DrillDown';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import { businessDaysAgo, businessToday } from '../utils/today';
+import HoldFollowUpDialog, { DEADLINE_COLOR, deadlineText, type HoldDealInfo, type HoldSummary } from '../components/holding/HoldFollowUpDialog';
 import CountUp from '../components/ui/CountUp';
 
 /** How the counting numbers on this page read. They take the raw value, not a formatted string. */
@@ -162,7 +163,11 @@ function LeadThumb({ recordId, more, onOpen }: { recordId: string; more: number;
     </Stack>
   );
 }
-interface HoldingRow { id: string; bookingNo: string; customer: string; phone: string; agency: string; project: string; unit: string; value: number | null; bookingFee: number | null; quota: string; bookingDate: string; sales: string; closer: string }
+interface HoldingRow {
+  id: string; bookingNo: string; customer: string; phone: string; agency: string; project: string; unit: string; value: number | null; bookingFee: number | null; quota: string; bookingDate: string; sales: string; closer: string;
+  /** The hold: the day it began, the day it ends (null = never set), and where it stands against that. */
+  holdFrom: string; holdTo: string | null; daysHeld: number; state: HoldSummary['state']; days: number | null;
+}
 interface PlanRow { id: string; date: string; agency: string; seller: string; status: string; reportComplete: boolean; reason: string }
 interface PlanReport {
   id: string; planDate: string; status: string; actionType?: string | null;
@@ -172,6 +177,10 @@ interface PlanReport {
 
 const todayStr = () => businessToday();
 const fmtDate = (s: string) => formatDate(s);
+/** "5 days overdue", "Finishes today", "3 days left" - the hold against its finish date. */
+const holdOverdueText = (r: Pick<HoldingRow, 'state' | 'days'>) => (
+  r.state === 'overdue' ? deadlineText(r).replace(/ over$/, ' overdue') : r.state === 'today' ? 'Finishes today' : deadlineText(r)
+);
 const fmtShort = (s: string) => formatDate(s, { day: '2-digit', month: 'short' });
 
 /** Title whose leading word tracks the selected date range. */
@@ -220,8 +229,9 @@ export default function DashboardPage() {
   /** The Photo Evidence viewer for one lead: its photo record ids and which one is showing. */
   const [nlPhotos, setNlPhotos] = useState<{ name: string; ids: string[]; i: number } | null>(null);
   // Holding drill (list + inline detail)
-  const [holdDrill, setHoldDrill] = useState<{ rows: HoldingRow[]; loading: boolean } | null>(null);
+  const [holdDrill, setHoldDrill] = useState<{ rows: HoldingRow[]; loading: boolean; error?: string } | null>(null);
   const [holdInfo, setHoldInfo] = useState<HoldingRow | null>(null);
+  const [holdFollow, setHoldFollow] = useState<HoldDealInfo | null>(null);
   // Activity breakdown drill
   const [actDrill, setActDrill] = useState(false);
   // Seller Performance drill (2026-12-03) - the plans behind a cell, or the agencies behind a row
@@ -290,11 +300,23 @@ export default function DashboardPage() {
     try { const r = await api.get<NewLeadRow[]>(`/dashboard/new-leads?${q()}`); setNlDrill({ rows: r.data ?? [], loading: false }); }
     catch { setNlDrill({ rows: [], loading: false }); }
   };
-  const openHolding = async () => {
-    setHoldDrill({ rows: [], loading: true });
+  const loadHolding = async () => {
+    setHoldDrill((d) => ({ rows: d?.rows ?? [], loading: true }));
     try { const r = await api.get<HoldingRow[]>(`/dashboard/holding?${scopeQ()}`); setHoldDrill({ rows: r.data ?? [], loading: false }); }
-    catch { setHoldDrill({ rows: [], loading: false }); }
+    catch (e) { setHoldDrill((d) => ({ rows: d?.rows ?? [], loading: false, error: errMsg(e) })); }
   };
+  const openHolding = () => { setHoldDrill(null); void loadHolding(); };
+  // The hold's own dialog: its finish date, why it is still on hold, the follow-ups. Same one as Holding / Reservation.
+  const openFollowUp = (r: HoldingRow) => setHoldFollow({ id: r.id, bookingNo: r.bookingNo, customer: r.customer, project: r.project || '—', room: r.unit || '—', agency: r.agency || '—' });
+
+  const holdCount = useMemo(() => {
+    const rows = holdDrill?.rows ?? [];
+    return {
+      overdue: rows.filter((r) => r.state === 'overdue').length,
+      soon: rows.filter((r) => r.state === 'soon' || r.state === 'today').length,
+      none: rows.filter((r) => r.state === 'none').length,
+    };
+  }, [holdDrill]);
 
   const nl = ov?.newLeads;
   const breakdown = nl ? [
@@ -346,7 +368,7 @@ export default function DashboardPage() {
             <Grid item xs={12} sm={6} md={4}>
               <Card variant="outlined" onClick={openNewLeads} sx={{ borderTop: '3px solid #4F46E5', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
                 <CardContent sx={{ py: 1.75 }}>
-                  <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>New Lead Registered</Typography>
+                  <Typography variant="body1" fontWeight={600} color="text.secondary" sx={{ fontSize: 16 }}>New Customer Registered</Typography>
                   <Typography variant="h4" fontWeight={800} sx={{ color: '#4F46E5', lineHeight: 1.1 }}>
                     <CountUp value={nl?.total ?? 0} format={int} index={0} />
                   </Typography>
@@ -485,7 +507,8 @@ export default function DashboardPage() {
           </Paper>
 
           {/* Seller table + attendance (boxes 6 / 7) */}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '2fr 1fr' }, gap: 2 }}>
+          {/* minmax(0, ...): the seller table scrolls in its own box; with a plain 1fr it made the whole page wider than a phone */}
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: '2fr 1fr' }, gap: 2 }}>
             <Paper sx={{ p: 2 }}>
               <Stack direction="row" alignItems="center" gap={1} mb={1}>
                 <Groups fontSize="small" color="primary" />
@@ -758,7 +781,7 @@ export default function DashboardPage() {
 
       {/* ── New Lead Registered drill: list ── */}
       <Dialog open={!!nlDrill} onClose={() => setNlDrill(null)} maxWidth="lg" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>New Leads Registered ({nlDrill?.rows.length ?? 0})<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography></Typography><Tooltip title="Close"><IconButton onClick={() => setNlDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>New Customers Registered ({nlDrill?.rows.length ?? 0})<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography></Typography><Tooltip title="Close"><IconButton onClick={() => setNlDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
         <DialogContent dividers sx={{ overflowX: 'auto' }}>
           {nlDrill?.loading && <LinearProgress sx={{ mb: 1 }} />}
           <Table size="small" stickyHeader>
@@ -780,10 +803,10 @@ export default function DashboardPage() {
                   </TableCell>
                 </TableRow>
               ))}
-              {!nlDrill?.loading && (nlDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ color: 'text.secondary', py: 3 }}>No new leads in this range</TableCell></TableRow>}
+              {!nlDrill?.loading && (nlDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ color: 'text.secondary', py: 3 }}>No new customers in this range</TableCell></TableRow>}
             </TableBody>
           </Table>
-          <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>Click a lead to see its details, or a photo to enlarge it.</Typography>
+          <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>Click a customer to see the details, or a photo to enlarge it.</Typography>
         </DialogContent>
       </Dialog>
 
@@ -818,7 +841,7 @@ export default function DashboardPage() {
 
       {/* ── New Lead inline info modal ── */}
       <Dialog open={!!nlInfo} onClose={() => setNlInfo(null)} maxWidth="xs" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Lead Details</Typography><Tooltip title="Close"><IconButton onClick={() => setNlInfo(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Customer Details</Typography><Tooltip title="Close"><IconButton onClick={() => setNlInfo(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
         <DialogContent dividers>
           {nlInfo && (
             <Stack spacing={1.25}>
@@ -843,33 +866,62 @@ export default function DashboardPage() {
                   </Stack>
                 </Box>
               )}
-              <Button component={Link} to={`/customers/${nlInfo.id}`} variant="outlined" size="small" sx={{ alignSelf: 'flex-start', mt: 0.5 }}>→ Open full lead</Button>
+              <Button component={Link} to={`/customers/${nlInfo.id}`} variant="outlined" size="small" sx={{ alignSelf: 'flex-start', mt: 0.5 }}>→ Open the customer page</Button>
             </Stack>
           )}
         </DialogContent>
       </Dialog>
 
       {/* ── Holding drill: list ── */}
-      <Dialog open={!!holdDrill} onClose={() => setHoldDrill(null)} maxWidth="md" fullWidth>
+      <Dialog open={!!holdDrill} onClose={() => setHoldDrill(null)} maxWidth="lg" fullWidth>
         <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Holding Deals ({holdDrill?.rows.length ?? 0})<LivePill /></Typography><Tooltip title="Close"><IconButton onClick={() => setHoldDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
         <DialogContent dividers sx={{ overflowX: 'auto' }}>
           {holdDrill?.loading && <LinearProgress sx={{ mb: 1 }} />}
+          {holdDrill?.error && <LoadError what="the holding deals" error={holdDrill.error} compact onRetry={() => void loadHolding()} />}
+          {!!holdDrill?.rows.length && (
+            <Stack direction="row" gap={1} flexWrap="wrap" mb={1.5}>
+              <Chip size="small" color={holdCount.overdue ? 'error' : 'default'} label={`${holdCount.overdue} overdue`} />
+              <Chip size="small" color={holdCount.soon ? 'warning' : 'default'} label={`${holdCount.soon} finish within 3 days`} />
+              <Chip size="small" variant="outlined" label={`${holdCount.none} with no finish date`} />
+            </Stack>
+          )}
           <Table size="small" stickyHeader>
-            <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}><TableCell>Customer</TableCell><TableCell>Agency</TableCell><TableCell>Project</TableCell><TableCell align="right">Value</TableCell><TableCell>Sales</TableCell></TableRow></TableHead>
+            <TableHead>
+              <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                <TableCell>Customer</TableCell><TableCell>Agency</TableCell><TableCell>Holding date</TableCell><TableCell>Project</TableCell>
+                <TableCell>Holding finish</TableCell><TableCell align="right">Value</TableCell><TableCell>Sales</TableCell><TableCell>Overdue</TableCell>
+              </TableRow>
+            </TableHead>
             <TableBody>
               {(holdDrill?.rows ?? []).map((r) => (
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setHoldInfo(r)}>
                   <TableCell sx={{ fontWeight: 600 }}>{r.customer}</TableCell>
                   <TableCell><Typography variant="caption">{r.agency || '—'}</Typography></TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    <Typography variant="body2">{fmtDate(r.holdFrom)}</Typography>
+                    <Typography variant="caption" color="text.secondary">{r.daysHeld === 0 ? 'since today' : `${r.daysHeld} day${r.daysHeld === 1 ? '' : 's'} on hold`}</Typography>
+                  </TableCell>
                   <TableCell><Typography variant="caption">{r.project || '—'}</Typography></TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    {r.holdTo
+                      ? <Typography variant="body2">{fmtDate(r.holdTo)}</Typography>
+                      : <Button size="small" sx={{ ml: -0.75 }} onClick={(e) => { e.stopPropagation(); openFollowUp(r); }}>Set finish date</Button>}
+                  </TableCell>
                   <TableCell align="right"><Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatMoney(r.value)}</Typography></TableCell>
                   <TableCell><Typography variant="caption">{r.sales || '—'}</Typography></TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    {r.state === 'none'
+                      ? <Typography variant="caption" color="text.secondary">No finish date</Typography>
+                      : <Chip size="small" color={DEADLINE_COLOR[r.state]} variant={r.state === 'ok' ? 'outlined' : 'filled'} label={holdOverdueText(r)} sx={{ fontWeight: 700 }} />}
+                  </TableCell>
                 </TableRow>
               ))}
-              {!holdDrill?.loading && (holdDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ color: 'text.secondary', py: 3 }}>No holding deals</TableCell></TableRow>}
+              {!holdDrill?.loading && !holdDrill?.error && (holdDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={8} align="center" sx={{ color: 'text.secondary', py: 3 }}>No holding deals</TableCell></TableRow>}
             </TableBody>
           </Table>
-          <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>Click a deal to see its details.</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
+            Holding date = the day the deal went on hold. Holding finish = the deal&apos;s expiry date. Click a deal to see its details.
+          </Typography>
         </DialogContent>
       </Dialog>
 
@@ -889,14 +941,20 @@ export default function DashboardPage() {
                 ['Quota', holdInfo.quota],
                 ['Stage', 'Holding'],
                 ['Booking Date', holdInfo.bookingDate ? fmtDate(holdInfo.bookingDate) : ''],
+                ['Holding date', `${fmtDate(holdInfo.holdFrom)} · ${holdInfo.daysHeld} day${holdInfo.daysHeld === 1 ? '' : 's'} on hold`],
+                ['Holding finish', holdInfo.holdTo ? `${fmtDate(holdInfo.holdTo)} · ${holdOverdueText(holdInfo)}` : 'Not set'],
               ] as [string, string][]).filter(([, v]) => v && v.trim()).map(([lab, v]) => (
                 <Box key={lab}><Typography variant="caption" color="text.secondary" fontWeight={700} display="block">{lab}</Typography><Typography variant="body2">{v}</Typography></Box>
               ))}
-              <Button component={Link} to={`/deals?q=${encodeURIComponent(holdInfo.bookingNo)}`} variant="outlined" size="small" sx={{ alignSelf: 'flex-start', mt: 0.5 }}>→ View on Lead Status board</Button>
+              <Stack direction="row" gap={1} flexWrap="wrap" mt={0.5}>
+                <Button variant="contained" size="small" onClick={() => { const r = holdInfo; setHoldInfo(null); openFollowUp(r); }}>{holdInfo.holdTo ? 'Follow up' : 'Set finish date'}</Button>
+                <Button component={Link} to={`/deals?q=${encodeURIComponent(holdInfo.bookingNo)}`} variant="outlined" size="small">→ Open the deal</Button>
+              </Stack>
             </Stack>
           )}
         </DialogContent>
       </Dialog>
+      <HoldFollowUpDialog deal={holdFollow} onClose={() => setHoldFollow(null)} onChanged={() => void loadHolding()} />
 
       {/* ── Activity breakdown drill ── */}
       <Dialog open={actDrill} onClose={() => setActDrill(false)} maxWidth="xs" fullWidth>

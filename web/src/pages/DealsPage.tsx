@@ -121,6 +121,12 @@ type Deal = {
   createdAt?: string | null;
   /** The latest visit — the deal's own, else the customer's: its photos and report. */
   latestVisit?: { id: string; at: string; photos: string[]; report: string | null; completed: boolean } | null;
+  /** The newest thing a seller wrote about this deal or its customer, wherever it was written (2026-12-08). */
+  sellerReport?: { kind: SellerReportKind; text: string; at: string; by: string | null } | null;
+};
+type SellerReportKind = 'visit' | 'follow_up' | 'hold' | 'note' | 'conversation';
+const REPORT_KIND_LABEL: Record<SellerReportKind, string> = {
+  visit: 'Visit report', follow_up: 'Follow-up', hold: 'Why on hold', note: 'Note', conversation: 'Conversation',
 };
 type StaffOpt = { id: string; name: string; position?: string | null; phone?: string | null };
 type Column = {
@@ -149,6 +155,8 @@ type DealsMeta = {
 type AgencyOpt = { id: string; name: string; code?: string | null };
 
 const money = (n: number) => formatMoneyShort(n);
+/** Some imported customers carry the WORD "null" as their nationality or budget; that is a blank. */
+const real = (v?: string | null) => (v && !/^\s*(null|undefined)?\s*$/i.test(v) ? v : null);
 
 /**
  * "Missing info" used to mean two fields on the customer while the label said "missing info".
@@ -175,9 +183,9 @@ const fmtDateTime = (iso: string) => formatDate(iso, { day: '2-digit', month: 's
 const MAX_NAME_CHIPS = 3;
 type Person = { id: string; name: string };
 
-/** Everyone who appears as a Sales or Closer anywhere on the board — to build its short names from. */
-const boardPeople = (deals: Pick<Deal, 'assignedSales' | 'assignedClosers'>[]) =>
-  deals.flatMap((d) => [...(d.assignedSales ?? []), ...(d.assignedClosers ?? [])].map((p) => p.name));
+/** Everyone who appears on the board as a Sales, a Closer or the writer of a report — to build its short names from. */
+const boardPeople = (deals: Pick<Deal, 'assignedSales' | 'assignedClosers' | 'sellerReport'>[]) =>
+  deals.flatMap((d) => [...[...(d.assignedSales ?? []), ...(d.assignedClosers ?? [])].map((p) => p.name), d.sellerReport?.by]);
 
 function AssigneeStack({ sales, closers, names }: { sales?: Person[]; closers?: Person[]; names?: Map<string, string> }) {
   // Faces by NAME only: these ids are the lead's Employee ids, or the deal's User id when the lead
@@ -214,12 +222,68 @@ function AssigneeStack({ sales, closers, names }: { sales?: Person[]; closers?: 
             color={p.role === 'sale' ? 'primary' : 'success'}
             avatar={<Avatar src={staffPhotoFor(photos, { name: p.name })} alt="">{initialsOf(p.name)}</Avatar>}
             label={shortName(names, p.name)}
-            sx={{ height: 18, fontSize: 10, fontWeight: 600, maxWidth: 110 }}
+            sx={{ height: 36, borderRadius: 5, fontSize: 12, fontWeight: 600, maxWidth: 150, '& .MuiChip-avatar': { width: 32, height: 32, fontSize: 12, ml: 0.25 } }}
           />
         ))}
-        {more > 0 && <Chip size="small" variant="outlined" label={`+${more}`} sx={{ height: 18, fontSize: 10 }} />}
+        {more > 0 && <Chip size="small" variant="outlined" label={`+${more}`} sx={{ height: 36, borderRadius: 5, fontSize: 12 }} />}
       </Box>
     </Tooltip>
+  );
+}
+
+/**
+ * The right side of a board card (2026-12-08: "in all pipeline please show the seller report here,
+ * it need to be visible and also photo of seller face need to be bigger"): whose deal it is, by face,
+ * and the last thing a seller wrote about it. It says so when nobody has written anything, because a
+ * quiet card and an unreported one look the same otherwise.
+ */
+function SellerPanel({ deal, names }: { deal: Deal; names?: Map<string, string> }) {
+  const photos = useStaffPhotos();
+  const people = [
+    ...(deal.assignedSales ?? []).map((p) => ({ ...p, role: 'Sales' as const })),
+    ...(deal.assignedClosers ?? []).map((p) => ({ ...p, role: 'Closer' as const })),
+  ];
+  const shown = people.slice(0, MAX_NAME_CHIPS);
+  const r = deal.sellerReport;
+  return (
+    <Box sx={{ p: 1, borderRadius: 1, bgcolor: 'action.hover', minWidth: 0 }}>
+      {people.length === 0
+        ? <Typography fontSize={12} color="text.secondary">No seller assigned</Typography>
+        : (
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+            {shown.map((p) => (
+              <Tooltip key={`${p.role}-${p.id}`} title={`${p.role}: ${p.name}`}>
+                <Box sx={{ width: 56, textAlign: 'center' }}>
+                  <Avatar src={staffPhotoFor(photos, { name: p.name })} alt={p.name}
+                    sx={{ width: 52, height: 52, mx: 'auto', fontSize: 18, border: '2px solid', borderColor: p.role === 'Sales' ? 'primary.main' : 'success.main' }}>
+                    {initialsOf(p.name)}
+                  </Avatar>
+                  <Typography fontSize={11} fontWeight={700} noWrap sx={{ mt: 0.25 }}>{shortName(names, p.name)}</Typography>
+                </Box>
+              </Tooltip>
+            ))}
+            {people.length > shown.length && (
+              <Tooltip title={people.slice(shown.length).map((p) => `${p.role}: ${p.name}`).join(', ')}>
+                <Typography fontSize={12} fontWeight={700} color="text.secondary" sx={{ alignSelf: 'center' }}>+{people.length - shown.length}</Typography>
+              </Tooltip>
+            )}
+          </Box>
+        )}
+      <Typography fontSize={12} fontWeight={800} sx={{ mt: 1 }}>Seller report</Typography>
+      {r ? (
+        <>
+          <Typography fontSize={12.5} title={r.text}
+            sx={{ mt: 0.25, lineHeight: 1.4, wordBreak: 'break-word', display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+            {r.text}
+          </Typography>
+          <Typography fontSize={11} color="text.secondary" sx={{ mt: 0.25 }}>
+            {REPORT_KIND_LABEL[r.kind] ?? 'Report'}{r.by ? ` by ${shortName(names, r.by)}` : ''} · {fmtDateTime(r.at)}
+          </Typography>
+        </>
+      ) : (
+        <Typography fontSize={12} color="text.secondary" sx={{ mt: 0.25 }}>No report yet. Open the deal to write one.</Typography>
+      )}
+    </Box>
   );
 }
 
@@ -635,7 +699,9 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
               {board.columns.map((col) => (
                 <Droppable key={col.key} droppableId={col.key}>
                   {(provided, snapshot) => (
-                    <Box ref={provided.innerRef} {...provided.droppableProps} sx={{ minWidth: 250, flexShrink: 0 }}>
+                    <Box ref={provided.innerRef} {...provided.droppableProps} 
+                      // a set width: the column used to grow to its longest agency name, so cards were wide and half empty
+                      sx={{ width: col.deals.length ? { xs: 290, sm: 440 } : 250, flexShrink: 0 }}>
                       <Box sx={{ bgcolor: col.color, color: '#fff', px: 1.5, py: 0.75, borderRadius: '8px 8px 0 0' }}>
                         <Stack direction="row" alignItems="center" spacing={0.5}>
                           <Typography fontWeight={700} fontSize={13} noWrap>{col.label}</Typography>
@@ -677,7 +743,11 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                   '&:hover': { borderColor: 'primary.main' },
                                 }}
                               >
-                                <CardContent sx={{ p: 1.25, '&:last-child': { pb: 1.25 } }}>
+                                <CardContent sx={{
+                                  p: 1.25, '&:last-child': { pb: 1.25 },
+                                  display: 'grid', gap: 1.25, alignItems: 'start', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'minmax(0, 1fr) 200px' },
+                                }}>
+                                 <Box sx={{ minWidth: 0 }}>
                                   <Typography fontWeight={600} fontSize={13} noWrap>
                                     {d.lead?.name || d.customerName || d.dealName || d.bookingNo || '(no name)'}
                                   </Typography>
@@ -710,10 +780,10 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                       {d.isRepeat && <Chip size="small" label="🔁 Repeat" color="info" variant="outlined" sx={{ height: 18, fontSize: 10 }} />}
                                       {/* From the linked customer. A budget typed before the ranges existed is
                                           shown as typed, dashed, until someone picks a range. */}
-                                      {d.nationality && (
+                                      {real(d.nationality) && (
                                         <Chip size="small" label={d.nationality} variant="outlined" sx={{ height: 18, fontSize: 10, maxWidth: 110 }} />
                                       )}
-                                      {d.budget && (
+                                      {real(d.budget) && (
                                         <Tooltip title={isBudgetBand(d.budget) ? 'Budget' : 'Budget as typed — open the deal to pick a range'}>
                                           <Chip size="small" label={`฿ ${d.budget}`} variant="outlined"
                                             sx={{ height: 18, fontSize: 10, maxWidth: 110, ...(isBudgetBand(d.budget) ? {} : { borderStyle: 'dashed', color: 'text.secondary' }) }} />
@@ -740,8 +810,6 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                       sx={{ height: 18, fontSize: 10, flex: 'none' }} />
                                   </Stack>
                                   <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.75 }}>
-                                    <AssigneeStack sales={d.assignedSales} closers={d.assignedClosers} names={names} />
-                                    <Box sx={{ flex: 1 }} />
                                     <Chip size="small" label={`${d.unitCount} u`} sx={{ height: 18, fontSize: 10 }} />
                                     {d.value > 0 && (
                                       <Typography fontSize={11} fontWeight={700} color="text.secondary">{money(d.value)}</Typography>
@@ -763,7 +831,8 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                       {d.latestVisit.photos.length > 0 && (
                                         <Box sx={{ mt: 0.5 }}><PhotoStrip photos={d.latestVisit.photos} size={40} limit={3} label={d.customerName ?? 'Visit'} /></Box>
                                       )}
-                                      {d.latestVisit.report && (
+                                      {/* the visit's own words, unless they are the seller report beside it */}
+                                      {d.latestVisit.report && d.sellerReport?.kind !== 'visit' && (
                                         <Typography fontSize={10.5} color="text.primary" sx={{ mt: 0.25, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                                           {d.latestVisit.report}
                                         </Typography>
@@ -791,6 +860,8 @@ export default function DealsPage({ pipeline = 'sales' }: { pipeline?: 'sales' |
                                       </Stack>
                                     </Tooltip>
                                   )}
+                                 </Box>
+                                 <SellerPanel deal={d} names={names} />
                                 </CardContent>
                               </Card>
                             )}
@@ -986,6 +1057,7 @@ const DEAL_COLS: ColumnDef[] = [
   { key: 'agency', label: 'Agency' },
   { key: 'agent', label: 'Agency salesperson' },
   { key: 'owner', label: 'Owner' },
+  { key: 'sellerReport', label: 'Seller report' },
   { key: 'units', label: 'Units' },
   { key: 'value', label: 'Value' },
   { key: 'leadStatus', label: 'Lead status' },
@@ -1095,11 +1167,24 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
       case 'agent':
         return <TableCell key={key}><Typography fontSize={12} noWrap color={d.agentName ? 'text.primary' : 'text.disabled'}>{d.agentName || '—'}</Typography></TableCell>;
       case 'nationality':
-        return <TableCell key={key}><Typography fontSize={12} noWrap color={d.nationality ? 'text.primary' : 'text.disabled'}>{d.nationality || '—'}</Typography></TableCell>;
+        return <TableCell key={key}><Typography fontSize={12} noWrap color={real(d.nationality) ? 'text.primary' : 'text.disabled'}>{real(d.nationality) || '—'}</Typography></TableCell>;
       case 'budget':
-        return <TableCell key={key} sx={{ maxWidth: 140 }}><Typography fontSize={12} noWrap color={d.budget ? 'text.primary' : 'text.disabled'} title={d.budget ?? undefined}>{d.budget || '—'}</Typography></TableCell>;
+        return <TableCell key={key} sx={{ maxWidth: 140 }}><Typography fontSize={12} noWrap color={real(d.budget) ? 'text.primary' : 'text.disabled'} title={real(d.budget) ?? undefined}>{real(d.budget) || '—'}</Typography></TableCell>;
       case 'owner':
         return <TableCell key={key}><AssigneeStack sales={d.assignedSales} closers={d.assignedClosers} names={names} /></TableCell>;
+      case 'sellerReport':
+        return (
+          <TableCell key={key} sx={{ minWidth: 240, maxWidth: 320 }}>
+            {d.sellerReport ? (
+              <>
+                <Typography fontSize={12.5} title={d.sellerReport.text} sx={{ wordBreak: 'break-word', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{d.sellerReport.text}</Typography>
+                <Typography fontSize={11} color="text.secondary">
+                  {REPORT_KIND_LABEL[d.sellerReport.kind] ?? 'Report'}{d.sellerReport.by ? ` by ${shortName(names, d.sellerReport.by)}` : ''} · {fmtDateTime(d.sellerReport.at)}
+                </Typography>
+              </>
+            ) : <Typography fontSize={12} color="text.secondary">No report yet</Typography>}
+          </TableCell>
+        );
       case 'units':
         return <TableCell key={key} align="right">{d.unitCount}</TableCell>;
       case 'value':

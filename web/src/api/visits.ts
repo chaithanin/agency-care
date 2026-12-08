@@ -5,17 +5,28 @@ import { api } from './client';
  * Read-only: the existing /office-visits endpoints still own writing a visit.
  */
 
-export const VISIT_TYPES = ['agency_visit', 'site_visit', 'customer_visit', 'other'] as const;
+/** The types stored on an office visit. Add Visit offers the first five; the last three are earlier ones. */
+export const VISIT_TYPES = [
+  'new_customer_by_agency', 'old_customer', 'agency_visit', 'orientation', 'new_agency',
+  'site_visit', 'customer_visit', 'other',
+] as const;
 export type VisitType = (typeof VISIT_TYPES)[number];
 
+/** Types Add Visit offered until 2026-12-08. No longer offered; the visits that have them keep them. */
+export const EARLIER_VISIT_TYPES: readonly VisitType[] = ['site_visit', 'customer_visit', 'other'];
+
 export const VISIT_TYPE_LABEL: Record<VisitType, string> = {
+  new_customer_by_agency: 'New Customer by Agency',
+  old_customer: 'Old Customer',
+  orientation: 'Orientation',
+  new_agency: 'New Agency',
   agency_visit: 'Agency Visit',
   site_visit: 'Site Visit',
   customer_visit: 'Customer Visit',
   other: 'Other',
 };
 
-export type VisitField = 'agencyId' | 'agencyStaffId' | 'customerName' | 'projectId' | 'unitNo' | 'discussionTopics';
+export type VisitField = 'agencyId' | 'agencyStaffId' | 'customerName' | 'projectId' | 'unitNo' | 'discussionTopics' | 'newAgencyName';
 
 export const FIELD_LABEL: Record<VisitField, string> = {
   agencyId: 'Agency',
@@ -24,6 +35,7 @@ export const FIELD_LABEL: Record<VisitField, string> = {
   projectId: 'Project',
   unitNo: 'Unit',
   discussionTopics: 'Discussion topic',
+  newAgencyName: 'New agency name',
 };
 
 /**
@@ -32,6 +44,10 @@ export const FIELD_LABEL: Record<VisitField, string> = {
  * always agree. The server applies it again regardless; this copy is for the person, not for safety.
  */
 export const TYPE_RULES: Record<VisitType, { required: VisitField[]; hidden: VisitField[] }> = {
+  new_customer_by_agency: { required: ['agencyId', 'customerName'], hidden: [] },
+  old_customer: { required: ['customerName'], hidden: [] },
+  orientation: { required: ['agencyId'], hidden: ['customerName', 'unitNo'] },
+  new_agency: { required: ['newAgencyName'], hidden: ['customerName', 'unitNo'] },
   agency_visit: { required: ['agencyId'], hidden: ['customerName', 'unitNo'] },
   site_visit: { required: ['customerName', 'projectId'], hidden: ['agencyStaffId'] },
   customer_visit: { required: ['customerName'], hidden: ['unitNo'] },

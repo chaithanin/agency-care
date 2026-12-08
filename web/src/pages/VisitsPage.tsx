@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Box, Button, Chip, Grid, InputAdornment, MenuItem, Paper, Stack, Table, TableBody, TableCell,
+  Box, Button, Grid, InputAdornment, ListSubheader, MenuItem, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import { api, errMsg } from '../api/client';
-import { VISIT_TYPES, VISIT_TYPE_LABEL, visitsApi, type VisitRecord } from '../api/visits';
+import { EARLIER_VISIT_TYPES, VISIT_TYPE_LABEL, visitsApi, type VisitRecord } from '../api/visits';
 import { useAuth } from '../auth/AuthContext';
 import AddVisitDialog from '../components/AddVisitDialog';
+import VisitTypeChip from '../components/VisitTypeChip';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import PhotoLightbox, { PhotoPill } from '../components/PhotoLightbox';
@@ -19,6 +20,7 @@ import { TableSkeletonBlock } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import { formatDate } from '../utils/format';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
+import { REPORT_TYPES } from '../utils/reportTypes';
 
 // Phase 4 — Visits: one record set for the whole system.
 //
@@ -109,7 +111,7 @@ export default function VisitsPage() {
         <Box>
           <Typography variant="h5" fontWeight={800}>Visits</Typography>
           <Typography variant="body2" color="text.secondary">
-            Office visits with planned agency visits folded in. The Site Visit and Visit Summary reports are unchanged.
+            Office visits, with the agency visits, calls and texts of Activity Plan beside them.
           </Typography>
         </Box>
         <Stack direction="row" spacing={1}>
@@ -137,11 +139,13 @@ export default function VisitsPage() {
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }}
           sx={{ minWidth: 240 }}
         />
-        <TextField select size="small" label="Visit type" value={visitType} sx={{ minWidth: 150 }}
+        <TextField select size="small" label="Visit type" value={visitType} sx={{ minWidth: 210 }}
           onChange={(e) => { setVisitType(e.target.value); pg.setPage(0); }}
         >
           <MenuItem value="">All</MenuItem>
-          {VISIT_TYPES.map((t) => <MenuItem key={t} value={t}>{VISIT_TYPE_LABEL[t]}</MenuItem>)}
+          {REPORT_TYPES.map((t) => <MenuItem key={t.key} value={t.key}>{t.label}</MenuItem>)}
+          <ListSubheader>Earlier types</ListSubheader>
+          {EARLIER_VISIT_TYPES.map((t) => <MenuItem key={t} value={t}>{VISIT_TYPE_LABEL[t]}</MenuItem>)}
         </TextField>
         <TextField select size="small" label="Sales person" value={saleId} sx={{ minWidth: 150 }}
           onChange={(e) => { setSaleId(e.target.value); pg.setPage(0); }}
@@ -178,7 +182,7 @@ export default function VisitsPage() {
       ) : !rows.length ? (
         <EmptyState title="No visits in this range" message="Widen the dates, or add the visit you have just made." onCreate={() => setAdding(true)} createLabel="Add Visit" />
       ) : (
-        <Paper variant="outlined">
+        <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -196,12 +200,7 @@ export default function VisitsPage() {
                 <TableRow key={`${r.source}-${r.id}`} hover>
                   <TableCell>{formatDate(r.at)}</TableCell>
                   <TableCell>
-                    <Chip
-                      size="small"
-                      variant={r.source === 'visit_plan' ? 'outlined' : 'filled'}
-                      color={r.source === 'visit_plan' ? 'default' : 'primary'}
-                      label={r.source === 'visit_plan' ? `${r.status} visit` : r.visitTypeLabel}
-                    />
+                    <VisitTypeChip record={r} />
                   </TableCell>
                   <TableCell>{r.by ?? '—'}</TableCell>
                   <TableCell>{r.agencyName ?? '—'}{r.agentName ? ` · ${r.agentName}` : ''}</TableCell>

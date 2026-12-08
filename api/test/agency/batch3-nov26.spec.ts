@@ -96,13 +96,15 @@ describe('activity history from every page (#8)', () => {
 describe('agency requests to several people (#12)', () => {
   const dialog = web('components', 'agency', 'AgencyRequestDialog.tsx');
 
-  it('one task per person, through the ordinary task route that notifies the assignee', () => {
-    expect(dialog).toMatch(/for \(const p of people\) \{[\s\S]{0,120}api\.post\('\/tasks', \{[\s\S]{0,260}assignedToId: p\.id,/);
+  it('one task per person, made like every task, which notifies the assignee', () => {
+    // the server makes them since 2026-12-08, so they can be listed as one request: task/agency-team-requests.spec.ts
+    expect(dialog).toMatch(/teamRequestsApi\.send\(\{[\s\S]{0,320}assigneeIds: people\.map\(\(p\) => p\.id\),/);
+    expect(api('task', 'task.service.ts')).toMatch(/for \(const employeeId of ids\) \{[\s\S]{0,600}await this\.create\(user, \{/);
     expect(api('task', 'task.service.ts')).toMatch(/await this\.notifyAssignment\(created, assigneeIds, callerEmp\.id\);/);
   });
 
   it('a partial failure keeps only the people it did not reach, so Send again does not duplicate', () => {
-    expect(dialog).toMatch(/setPeople\(\(ps\) => ps\.filter\(\(p\) => failed\.includes\(p\.name\)\)\)/);
+    expect(dialog).toMatch(/const missed = people\.filter\(\(p\) => sent\.failed\.some\(\(f\) => f\.employeeId === p\.id\)\);\s*setPeople\(missed\);/);
   });
 
   it('on the page, and on every row', () => {

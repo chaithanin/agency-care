@@ -1,3 +1,6 @@
+import type { TeamRequest } from '../api/teamRequests';
+import { teamRequestStatusLabel } from './teamRequests';
+
 /**
  * Agency Requests - the one page for everything asked for on an agency's behalf. Pure, so it can
  * be tested (asked for 2026-11-18: "so we can add up here all requests for agency for monitoring").
@@ -8,8 +11,8 @@
  * wrong tab.
  */
 
-export type RequestTab = 'all' | 'advertising' | 'materials' | 'support';
-export type RequestKind = 'advertising' | 'materials' | 'support';
+export type RequestTab = 'all' | 'team' | 'advertising' | 'materials' | 'support';
+export type RequestKind = 'team' | 'advertising' | 'materials' | 'support';
 
 /**
  * General Request Support (owner, 2026-12-05: "Add another topic data here as General request
@@ -21,12 +24,15 @@ export const SUPPORT_CATEGORY = 'general_support';
 
 export const REQUEST_TABS: { key: RequestTab; label: string }[] = [
   { key: 'all', label: 'All' },
+  // "New request" on Agency Approvals (owner, 2026-12-08): asked of staff, done when each has finished theirs
+  { key: 'team', label: 'Team Requests' },
   { key: 'advertising', label: 'Advertising Support' },
   { key: 'materials', label: 'Marketing Materials' },
   { key: 'support', label: 'General Request Support' },
 ];
 
 export const KIND_LABEL: Record<RequestKind, string> = {
+  team: 'Team request',
   advertising: 'Advertising',
   materials: 'Materials',
   support: 'General support',
@@ -44,7 +50,7 @@ export function tabForPath(pathname: string, search = ''): RequestTab {
   if (path === '/material-requests' || path.startsWith('/material-requests/')) return 'materials';
   if (path.startsWith('/advertising/')) return 'advertising';
   const asked = new URLSearchParams(search).get('tab');
-  if (asked === 'advertising' || asked === 'materials' || asked === 'support') return asked;
+  if (asked === 'team' || asked === 'advertising' || asked === 'materials' || asked === 'support') return asked;
   return 'all';
 }
 
@@ -53,6 +59,7 @@ export function pathForTab(tab: RequestTab): string {
   if (tab === 'materials') return '/material-requests';
   if (tab === 'advertising') return '/advertising?tab=advertising';
   if (tab === 'support') return '/advertising?tab=support';
+  if (tab === 'team') return '/advertising?tab=team';
   return '/advertising';
 }
 
@@ -61,6 +68,8 @@ export function pathForTab(tab: RequestTab): string {
  * Requests page - where it is accepted, worked and closed.
  */
 export function pathForRequest(kind: RequestKind, id: string): string {
+  // its own tab, showing that request: who is on it, and each person's task
+  if (kind === 'team') return `/advertising?tab=team&request=${encodeURIComponent(id)}`;
   if (kind === 'support') return `/help-requests?id=${encodeURIComponent(id)}`;
   return kind === 'materials' ? `/material-requests/${id}` : `/advertising/${id}`;
 }
@@ -75,10 +84,11 @@ export function materialStageTone(stage: string): string {
 const ADVERTISING_DONE = ['completed', 'rejected'];
 const MATERIALS_DONE = ['delivered', 'rejected', 'cancelled'];
 const SUPPORT_DONE = ['completed', 'cancelled', 'rejected'];
+const TEAM_DONE = ['done', 'cancelled'];
 
 /** Is somebody still expected to do something about this request? */
 export function isOpenRequest(kind: RequestKind, stage: string): boolean {
-  const done = kind === 'materials' ? MATERIALS_DONE : kind === 'support' ? SUPPORT_DONE : ADVERTISING_DONE;
+  const done = { team: TEAM_DONE, materials: MATERIALS_DONE, support: SUPPORT_DONE, advertising: ADVERTISING_DONE }[kind];
   return !done.includes(stage);
 }
 
@@ -148,7 +158,7 @@ export interface AnyRequestRow {
 }
 
 /** Every list as one, newest first. */
-export function mergeRequests(ads: AdvertisingListRow[], materials: MaterialListRow[], support: SupportListRow[] = []): AnyRequestRow[] {
+export function mergeRequests(ads: AdvertisingListRow[], materials: MaterialListRow[], support: SupportListRow[] = [], team: TeamRequest[] = []): AnyRequestRow[] {
   const rows: AnyRequestRow[] = [
     ...ads.map((r): AnyRequestRow => ({
       key: `advertising:${r.id}`, kind: 'advertising', id: r.id, requestNo: r.requestNo,
@@ -168,6 +178,12 @@ export function mergeRequests(ads: AdvertisingListRow[], materials: MaterialList
       what: r.subject ?? '', stage: r.status, stageLabel: supportStatusLabel(r.status),
       fileCount: Array.isArray(r.attachments) ? r.attachments.length : 0, createdAt: r.createdAt,
       open: isOpenRequest('support', r.status),
+    })),
+    ...team.map((r): AnyRequestRow => ({
+      key: `team:${r.id}`, kind: 'team', id: r.id, requestNo: '', // these are not numbered
+      agencyName: r.agency?.name ?? '', agencyCode: r.agency?.code ?? '',
+      what: r.title, stage: r.status, stageLabel: teamRequestStatusLabel(r),
+      fileCount: r.fileCount, createdAt: r.createdAt, open: isOpenRequest('team', r.status),
     })),
   ];
   // ISO timestamps sort as text. Ties broken by key so the order does not shuffle between loads.

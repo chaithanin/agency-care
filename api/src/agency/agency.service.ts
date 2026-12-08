@@ -39,7 +39,8 @@ import { agencyRateChanges, canSetAgencyRate, readAgencyRateInput, RateChangeRow
 import { splitValues } from '../deals/deal-kind';
 import { sumMoney } from '../common/money';
 import { AGENCY_AWAITING_APPROVAL, assertAwaitingDecision, withoutApprovalStatus } from './agency-approval.rules';
-import { callTextWhere, physicalVisitWhere } from '../common/reporting-metrics';
+import { callTextWhere, notReportOnlyWhere, physicalVisitWhere } from '../common/reporting-metrics';
+import { reportOnlyType } from '../common/report-types';
 import {
   ATTENDED_APPOINTMENT_STATUSES, PHONE_CALLS_BASIS, officeVisitsOfAgencyWhere, phoneCallsWeMadeWhere, theyVisitedUsCount,
   unpricedOpenDeals,
@@ -365,14 +366,14 @@ export class AgencyService {
           include: { employee: { select: { id: true, name: true, code: true } } },
         },
         visitPlans: {
-          where: { status: 'done' },
+          where: { status: 'done', ...notReportOnlyWhere() },
           orderBy: { planDate: 'desc' },
           take: 1,
           select: { planDate: true },
         },
         _count: {
           select: {
-            visitPlans: { where: { status: 'done' } },
+            visitPlans: { where: { status: 'done', ...notReportOnlyWhere() } },
             tasks: { where: { tag: 'call', status: 'done' } },
             appointments: true,
           },
@@ -475,7 +476,7 @@ export class AgencyService {
     const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
     const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
     const visitsThisMonth = await this.prisma.visitPlan.count({
-      where: { agencyId: id, status: 'done', planDate: { gte: monthStart, lt: nextMonth } },
+      where: { agencyId: id, status: 'done', planDate: { gte: monthStart, lt: nextMonth }, ...notReportOnlyWhere() },
     }).catch(() => 0);
     return { ...agency, visitsThisMonth };
   }
@@ -1309,7 +1310,8 @@ export class AgencyService {
         done: '✅ Done', cancelled: '❌ Cancelled', pending: '📅 Pending',
         on_route: '🚗 On route', waiting_confirmation: '⏳ Awaiting confirmation', postponed: '📌 Postponed',
       };
-      const typeLabel = v.report?.visitType === 'agency_brings_client' ? 'Agency brings client' : 'Visit agency';
+      const reported = reportOnlyType(v.workflowTemplate)?.label ?? null; // an orientation is not a visit we made (2026-12-08)
+      const typeLabel = reported ?? (v.report?.visitType === 'agency_brings_client' ? 'Agency brings client' : 'Visit agency');
       /**
        * The visit's pictures (owner, 2026-10-05). A visit can carry two sets that were taken in
        * different ways — work photos, which need no check-in, and the check-in photos themselves —
@@ -1327,6 +1329,7 @@ export class AgencyService {
         description: `${statusLabel[v.status] ?? v.status} — ${typeLabel}${photos.length ? ` · 📷 ${photos.length}` : ''}`,
         metadata: {
           status: v.status,
+          reportType: reported,
           visitType: v.report?.visitType,
           purposes: v.report?.purposes ?? [],
           summary: v.report?.summary,

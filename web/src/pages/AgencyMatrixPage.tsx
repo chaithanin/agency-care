@@ -246,7 +246,9 @@ export default function AgencyMatrixPage() {
     }
     // #call-text-redesign — a 'call' cell is navigable only when it's backed by a Call/Text workflow
     // plan (the backend attaches visitPlanId only in that case; direct call_followup cells stay null).
-    if (mk?.visitPlanId && mk.status !== 'cancelled' && (type === 'plan' || type === 'visit' || type === 'call')) {
+    // A plan reported as Agency Visit, Old Customer, Orientation ... (2026-12-08) carries its id on a
+    // U / B / O cell, so whenever the server gives one, that is the report to open.
+    if (mk?.visitPlanId && mk.status !== 'cancelled') {
       nav(`/visits/${mk.visitPlanId}`);
       return;
     }

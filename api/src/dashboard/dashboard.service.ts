@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MERGED_STAGE } from '../common/report-status-stage';
-import { businessDay, businessInstants, dayRangeFilter } from '../common/day-range';
+import { bangkokToday, businessDay, businessInstants, dayRangeFilter } from '../common/day-range';
 import { SELLING_POSITIONS } from '../common/positions';
+import { loadHoldingExtras } from '../deals/holding-extras';
+import { deadlineState } from '../deals/hold-follow-up.rules';
 import {
   SELLER_ACTIVITY_BUCKETS, addToSplit, emptySplit, isDonePlan, isPlannedPlan, sellerActivityBucket,
   type SellerActivityBucket, type SellerActivitySplit,
@@ -12,8 +14,9 @@ import {
 const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancelled_by_agency', 'cannot_contact'];
 
 // Phase 1: Holding is the merged stage plus its sub status. Old rows that were never
-// remapped still answer to status 'holding', so both are matched.
-const HOLDING_WHERE = { OR: [{ status: MERGED_STAGE, subStatus: 'holding' }, { status: 'holding' }] };
+// remapped still answer to status 'holding', so both are matched. A deleted deal is not on hold:
+// the board and CRM 360 never showed it, this card counted it (2026-12-08).
+const HOLDING_WHERE = { deletedAt: null, OR: [{ status: MERGED_STAGE, subStatus: 'holding' }, { status: 'holding' }] };
 
 @Injectable()
 export class DashboardService {
@@ -509,6 +512,9 @@ export class DashboardService {
   }
 
   // ── Holding drill (live + scoped) — matches the overview holdings count (Booking.status='holding') ──
+  // Each row says when the hold began, when it ends and how far past that it is (2026-12-08: "add
+  // holding date, holding date finish, and add how many days is overdue"). The rule is the Holding
+  // page's: began = the day it entered the column, from the stage history; ends = the deal's expiry.
   async holdingList(team?: string, seller?: string) {
     const { userIds, filtered } = await this.scope(team, seller);
     const scopeUser = filtered ? { in: userIds } : undefined;
@@ -519,25 +525,42 @@ export class DashboardService {
         id: true, bookingNo: true, dealName: true, customerName: true, customerPhone: true,
         agencyId: true, projectName: true, roomType: true, unit: true, building: true, floor: true,
         sellingPrice: true, bookingFee: true, quotaCategory: true, bookingDate: true, saleId: true, closerId: true,
+        expireDate: true, stageChangedAt: true, createdAt: true, projectId: true, unitIds: true, unitId: true,
       },
     });
     const agencyIds = [...new Set(rows.map((r) => r.agencyId).filter(Boolean) as string[])];
     const userIdSet = [...new Set(rows.flatMap((r) => [r.saleId, r.closerId]).filter(Boolean) as string[])];
-    const [agencies, users] = await Promise.all([
+    const [agencies, users, extras] = await Promise.all([
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, code: true, name: true } }) : Promise.resolve([] as { id: string; code: string; name: string }[]),
       userIdSet.length ? this.prisma.user.findMany({ where: { id: { in: userIdSet } }, select: { id: true, name: true } }) : Promise.resolve([] as { id: string; name: string }[]),
+      loadHoldingExtras(this.prisma as never, rows),
     ]);
     const agMap = new Map(agencies.map((a) => [a.id, `${a.code ? a.code + ' ' : ''}${a.name}`.trim()]));
     const uMap = new Map(users.map((u) => [u.id, u.name]));
-    const unitStr = (r: (typeof rows)[number]) => [r.roomType, [r.building, r.floor, r.unit].filter(Boolean).join('/')].filter(Boolean).join(' · ');
-    return rows.map((r) => ({
-      id: r.id, bookingNo: r.bookingNo,
-      customer: r.customerName || r.dealName || r.bookingNo, phone: r.customerPhone || '',
-      agency: r.agencyId ? (agMap.get(r.agencyId) || '') : '',
-      project: r.projectName || '', unit: unitStr(r),
-      value: r.sellingPrice ?? null, bookingFee: r.bookingFee ?? null,
-      quota: r.quotaCategory || '', bookingDate: r.bookingDate ? r.bookingDate.toISOString().slice(0, 10) : '',
-      sales: r.saleId ? (uMap.get(r.saleId) || '') : '', closer: r.closerId ? (uMap.get(r.closerId) || '') : '',
-    }));
+    const today = bangkokToday();
+    const out = rows.map((r) => {
+      // the rooms picked with the unit picker; the text columns stay empty for those deals
+      const units = [...new Set([r.unitId, ...(r.unitIds ?? [])].filter(Boolean) as string[])]
+        .map((id) => extras.unit.get(id)).filter((u): u is NonNullable<typeof u> => !!u);
+      const typedRoom = [r.building, r.floor, r.unit].filter(Boolean).join('/');
+      const since = bangkokToday(extras.enteredAt.get(r.id) ?? r.stageChangedAt ?? r.createdAt);
+      const finish = r.expireDate ? r.expireDate.toISOString().slice(0, 10) : null;
+      return {
+        id: r.id, bookingNo: r.bookingNo,
+        customer: r.customerName || r.dealName || r.bookingNo, phone: r.customerPhone || '',
+        agency: r.agencyId ? (agMap.get(r.agencyId) || '') : '',
+        project: r.projectName || (r.projectId ? extras.project.get(r.projectId) : '') || units[0]?.project || '',
+        unit: [r.roomType, typedRoom || units.map((u) => u.room).join(', ')].filter(Boolean).join(' · '),
+        value: r.sellingPrice ?? null, bookingFee: r.bookingFee ?? null,
+        quota: r.quotaCategory || '', bookingDate: r.bookingDate ? r.bookingDate.toISOString().slice(0, 10) : '',
+        sales: r.saleId ? (uMap.get(r.saleId) || '') : '', closer: r.closerId ? (uMap.get(r.closerId) || '') : '',
+        holdFrom: since,
+        holdTo: finish,
+        daysHeld: Math.max(0, Math.round((Date.parse(today) - Date.parse(since)) / 86_400_000)),
+        ...deadlineState(finish, today),
+      };
+    });
+    // the most overdue first, then the nearest finish; a hold with no finish date goes last, oldest first
+    return out.sort((a, b) => (a.days ?? Infinity) === (b.days ?? Infinity) ? b.daysHeld - a.daysHeld : (a.days ?? Infinity) - (b.days ?? Infinity));
   }
 }

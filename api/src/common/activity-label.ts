@@ -12,6 +12,8 @@
  * back to the second, and only then calls something a site visit.
  */
 
+import { reportOnlyType } from './report-types';
+
 /** The Matrix legend, which is the vocabulary people already read on screen. */
 export const ACTIVITY_LABEL = {
   plan: 'Plan',
@@ -62,6 +64,9 @@ export function activityKindOf(plan?: {
 } | null): ActivityKind {
   const tpl = (plan?.workflowTemplate ?? '').trim().toLowerCase();
   if (tpl && BY_TEMPLATE[tpl]) return BY_TEMPLATE[tpl];
+  // A report type with no visit and no call (2026-12-08): it says which kind it counts as.
+  const own = reportOnlyType(tpl);
+  if (own) return own.kind;
   const act = (plan?.actionType ?? '').trim().toLowerCase();
   if (act && BY_ACTION[act]) return BY_ACTION[act];
   return 'visit';
@@ -72,7 +77,8 @@ export function activityLabel(plan?: {
   workflowTemplate?: string | null;
   actionType?: string | null;
 } | null): string {
-  return ACTIVITY_LABEL[activityKindOf(plan)];
+  // A report type is named as the person filed it - "Old Customer", not the "Other" it counts as.
+  return reportOnlyType((plan?.workflowTemplate ?? '').trim().toLowerCase())?.label ?? ACTIVITY_LABEL[activityKindOf(plan)];
 }
 
 /** The words shown as the title of the report itself. */

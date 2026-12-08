@@ -69,6 +69,7 @@ import { ADMIN_ROLES, can, isAboveSales } from '../auth/roleAccess';
 // server reads the permanent role alone. See the note in auth/visitScope.ts.
 import { seesOnlyOwnVisits } from '../auth/visitScope';
 import ScopeNotice from '../components/ScopeNotice';
+import { TEMPLATE_FILTERS, isReportOnly, planTypeLabel } from '../utils/reportTypes';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface DashboardSummary {
@@ -92,6 +93,7 @@ interface ReportRow {
   workflowTemplate?: string | null;
   checkinSkippedReason?: string | null;
   communicationType?: string | null;
+  plannedCommunicationType?: string | null;
   communicationPlatform?: string | null;
   communicationPlatformOther?: string | null;
   conversationLogs?: { id: string; topic?: string; details?: string; result?: string; nextAction?: string; authorId?: string; authorName?: string; createdAt: string }[];
@@ -157,11 +159,7 @@ const activityLabel = (a?: string | null) => ACTIVITY_LABEL[normAction(a)] ?? (a
 // with no workflowTemplate (legacy My Day / Matrix rows, appointment-sourced rows, or any other
 // template not yet in R1 scope) intentionally return '' — the template is NEVER inferred from
 // actionType/visitType/purposes. The existing Activity column continues to carry the legacy vocabulary.
-const TEMPLATE_LABEL: Record<string, string> = {
-  routine_visit: 'Visit Agency',
-  call_appointment: 'Call / Text',
-};
-const templateLabel = (tpl?: string | null) => (tpl ? (TEMPLATE_LABEL[tpl] ?? '') : '');
+// Since 2026-12-08 the names are the eight types of report (utils/reportTypes.ts), Call and Text apart.
 /** เฉพาะงานที่ต้องไปหน้างานเท่านั้นที่ต้องเช็คอิน — call / visit_us / bring_customer ไม่เกี่ยว */
 const expectsCheckin = (a?: string | null) => ['visit', 'site visit', 'visit agency office'].includes(normAction(a));
 // #note-summary-redesign — the legacy `[matrix]` placeholder historically meant "blank Matrix note".
@@ -203,7 +201,7 @@ function exportCsv(rows: ReportRow[]) {
   };
   const header = [
     'Date', 'Agency Code', 'Agency Name', 'Zone', 'Province', 'Level', 'Sale (Owner)', 'Closer',
-    'Activity', 'Template', 'Purpose', 'Visit Type',
+    'Activity', 'Type of Report', 'Purpose', 'Visit Type',
     'Status', 'Check-in Time', 'Check-out Time', 'Duration (min)', 'Within Radius',
     'Photos Count', 'Leads', 'Interest Level', 'Summary',
   ].join(',');
@@ -219,7 +217,7 @@ function exportCsv(rows: ReportRow[]) {
       escape(r.employee.name),
       escape(r.closer?.name),
       escape(r.actionType),
-      escape(templateLabel(r.workflowTemplate)),
+      escape(planTypeLabel(r)),
       escape((r.report?.purposes ?? []).join(' / ')),
       escape(r.report?.visitType),
       escape(r.status),
@@ -589,7 +587,7 @@ export default function SiteVisitReportPage() {
   // Searchable text only - a photo count or a GPS radius is not something anyone types.
   const { query, setQuery, filter, active: searching } = useTextFilter<ReportRow>(
     (r) => [r.agency.code, r.agency.name, r.agency.zone, r.agency.province, r.employee.name,
-      r.employee.code, r.closer?.name, r.status, r.actionType, r.workflowTemplate,
+      r.employee.code, r.closer?.name, r.status, r.actionType, planTypeLabel(r),
       r.report?.visitType, r.report?.summary, r.note, r.callNote, r.outcome],
   );
   const shown = filter(rows);
@@ -865,12 +863,11 @@ export default function SiteVisitReportPage() {
                   carry no template. */}
               <Grid item xs={12} sm={6} md={3}>
                 <FormControl fullWidth size="small">
-                  <InputLabel>Template</InputLabel>
-                  <Select value={filters.workflowTemplate} label="Template"
+                  <InputLabel>Type of report</InputLabel>
+                  <Select value={filters.workflowTemplate} label="Type of report"
                     onChange={(e) => setFilters((f) => ({ ...f, workflowTemplate: e.target.value }))}>
                     <MenuItem value="">{t('svr.all')}</MenuItem>
-                    <MenuItem value="routine_visit">Visit Agency</MenuItem>
-                    <MenuItem value="call_appointment">Call / Text</MenuItem>
+                    {TEMPLATE_FILTERS.map((f) => <MenuItem key={f.value} value={f.value}>{f.label}</MenuItem>)}
                   </Select>
                 </FormControl>
               </Grid>
@@ -955,8 +952,8 @@ export default function SiteVisitReportPage() {
                           photoUrl={r.closer ? photos.byEmployee[r.closer.id] : undefined} />
                       </Stack>
                     )}
-                    {templateLabel(r.workflowTemplate) && (
-                      <Chip size="small" color="primary" variant="outlined" label={templateLabel(r.workflowTemplate)} sx={{ alignSelf: 'flex-start' }} />
+                    {planTypeLabel(r) && (
+                      <Chip size="small" color="primary" variant="outlined" label={planTypeLabel(r)} sx={{ alignSelf: 'flex-start' }} />
                     )}
                     {r.checkin && (
                       <Typography variant="caption" color="text.secondary">
@@ -1034,7 +1031,7 @@ export default function SiteVisitReportPage() {
               )}
               {pg.pageRows.map((r) => {
                 const photoCount = (r.checkin?.photos.length ?? 0) + r.workPhotos.length;
-                const needsCheckin = expectsCheckin(r.actionType);
+                const needsCheckin = expectsCheckin(r.actionType) && !isReportOnly(r.workflowTemplate);
                 const rowNote = rowSummary(r); // อย่าตั้งชื่อ summary — ชนกับ state ของ dashboard
                 return (
                   <TableRow key={r.id} hover>
@@ -1064,8 +1061,8 @@ export default function SiteVisitReportPage() {
                       <Chip size="small" variant="outlined" label={activityLabel(r.actionType)} />
                     </TableCell>
                     <TableCell>
-                      {templateLabel(r.workflowTemplate)
-                        ? <Chip size="small" color="primary" variant="outlined" label={templateLabel(r.workflowTemplate)} />
+                      {planTypeLabel(r)
+                        ? <Chip size="small" color="primary" variant="outlined" label={planTypeLabel(r)} />
                         : <Typography variant="caption" color="text.disabled">—</Typography>}
                     </TableCell>
                     <TableCell>

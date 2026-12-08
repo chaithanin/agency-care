@@ -18,10 +18,11 @@ import { MATERIAL_STAGES, proofRefusal } from '../../src/material-request/materi
 const WEB = (...p: string[]) => readFileSync(join(__dirname, '../../../web/src', ...p), 'utf8');
 
 describe('the tab is the URL', () => {
-  it('four tabs, in this order', () => {
+  it('five tabs, in this order', () => {
     // 2026-12-05: General Request Support added ("Add another topic data here as General request support")
     expect(REQUEST_TABS.map((t) => [t.key, t.label])).toEqual([
-      ['all', 'All'], ['advertising', 'Advertising Support'], ['materials', 'Marketing Materials'],
+      // 2026-12-08: the requests sent to staff from Agency Approvals ("show the request ... also in agency request")
+      ['all', 'All'], ['team', 'Team Requests'], ['advertising', 'Advertising Support'], ['materials', 'Marketing Materials'],
       ['support', 'General Request Support'],
     ]);
   });
@@ -124,7 +125,7 @@ describe('both kinds as one list', () => {
   });
 
   it('a kind has a short name for the Type column', () => {
-    expect(KIND_LABEL).toEqual({ advertising: 'Advertising', materials: 'Materials', support: 'General support' });
+    expect(KIND_LABEL).toEqual({ team: 'Team request', advertising: 'Advertising', materials: 'Materials', support: 'General support' });
   });
 });
 

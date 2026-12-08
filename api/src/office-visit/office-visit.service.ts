@@ -7,7 +7,7 @@ import { AuditService } from '../audit/audit.service';
 import { WorkflowService } from '../automation/automation.service';
 import { NotificationService } from '../notification/notification.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
-import { applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
+import { answersChangedType, applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
 import { normaliseNextPlanStatus } from './next-plan.rules';
 import { ambiguityMessage, dealToSync, syncAuditNote } from './deal-sync.rules';
 import { UnitHoldService } from '../deals/unit-hold.service';
@@ -56,6 +56,9 @@ export type PurchasedUnitView = {
 };
 
 const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
+
+/** `customerName` is required in the database; a visit without a customer stores this. */
+const NO_CUSTOMER_NAME = 'Walk-in customer';
 
 export const VISIT_PURPOSES = ['walk_in', 'appointment', 'payment', 'document', 'inspection', 'other'] as const;
 export const VISIT_LOCATIONS = ['office', 'project', 'branch'] as const;
@@ -517,7 +520,7 @@ export class OfficeVisitService {
       data: {
         visitNo,
         visitAt: dto.visitAt ? new Date(dto.visitAt) : new Date(),
-        customerName: dto.customerName || 'Walk-in customer',
+        customerName: dto.customerName || NO_CUSTOMER_NAME,
         customerPhone: dto.customerPhone || null,
         leadId: dto.leadId || null,
         agencyId: dto.agencyId || null,
@@ -563,7 +566,10 @@ export class OfficeVisitService {
     // Office Visit Type "Old Customer" → auto create/update a Lead in Lead Status, assigned to the Sales owner.
     const entryType = String(created.purpose ?? '').split(',')[0]?.trim();
     if (entryType === 'old_customer') {
-      const saleEmp = created.saleId
+      // Add Visit (it sends a type) links the customer it can recognise by PHONE and stops there: it
+      // has never moved a lead to another salesperson, and a first name alone is not the same person.
+      const fromAddVisit = !!visitType;
+      const saleEmp = created.saleId && !fromAddVisit
         ? await this.db.employee.findFirst({ where: { userId: created.saleId }, select: { id: true } }).catch(() => null)
         : null;
       let leadId = created.leadId ?? null;
@@ -575,7 +581,7 @@ export class OfficeVisitService {
         const nameNorm = String(created.customerName ?? '').trim();
         const or: Record<string, unknown>[] = [];
         if (tail) or.push({ phone: { contains: tail } }, { mobile: { contains: tail } });
-        if (nameNorm) or.push({ name: { equals: nameNorm, mode: 'insensitive' } });
+        if (nameNorm && !fromAddVisit) or.push({ name: { equals: nameNorm, mode: 'insensitive' } });
         if (or.length) {
           const lead = await this.db.customerLead.findFirst({
             where: { OR: or },
@@ -810,6 +816,14 @@ export class OfficeVisitService {
     // Phase 4 — switching the type must CLEAR the fields the new type hides, even though the form
     // has already stopped showing them. Otherwise a Site Visit keeps the agency of the Agency Visit
     // it used to be: invisible on screen, perfectly visible in every report that groups by agency.
+    //
+    // An edit that names no type comes from the Office Visit form, which has none: there the type
+    // follows the answers (2026-12-08, `answersChangedType`), and what was typed is kept - a name
+    // entered on that form must not be cleared for being hidden on another one.
+    const typeSent = data.visitType !== undefined;
+    if (!typeSent && answersChangedType(row, {
+      purpose: effPurpose as string | null, customerKind: eff('customerKind') as string | null, broughtCustomer: eff('broughtCustomer') as string | null,
+    })) data.visitType = null;
     const effType = data.visitType !== undefined ? data.visitType : row.visitType;
     let clearPatch: Record<string, null> = {};
     let cleared: string[] = [];
@@ -818,8 +832,15 @@ export class OfficeVisitService {
       const typed = applyTypeRules(effType, merged);
       const problem = missingFieldsError(effType, typed.missing);
       if (problem) throw new BadRequestException(problem);
-      clearPatch = typed.patch;
-      cleared = typed.cleared;
+      if (typeSent) {
+        clearPatch = typed.patch;
+        cleared = typed.cleared;
+      }
+      // the name is required in the database: a type without a customer stores what create stores
+      if ('customerName' in clearPatch) {
+        delete clearPatch.customerName;
+        data.customerName = NO_CUSTOMER_NAME;
+      }
     }
 
     const updated = await this.db.officeVisit.update({

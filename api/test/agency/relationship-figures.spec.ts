@@ -28,6 +28,8 @@ function matches(row: Row, where: Row | undefined): boolean {
     if (cond instanceof Date) return v instanceof Date && v.getTime() === cond.getTime();
     if (typeof cond === 'object') {
       if ('in' in cond) return (cond.in as unknown[]).includes(v);
+      // SQL `NOT IN`: like `<>`, it never matches a NULL.
+      if ('notIn' in cond) return v !== null && v !== undefined && !(cond.notIn as unknown[]).includes(v);
       // SQL `<>`: a NULL is never "not X" - physicalVisitWhere adds its own `IS NULL` branch.
       if ('not' in cond) return v !== null && v !== undefined && v !== cond.not;
       return matches(v ?? {}, cond);
@@ -106,6 +108,7 @@ function productionShaped(extra: Record<string, Row[]> = {}) {
       plan('p3', 'done', 'call_appointment'),
       plan('p4', 'done', 'call_appointment'),
       plan('p5', 'pending', 'call_appointment'), // control: not done, not counted
+      plan('p6', 'done', 'old_customer'),        // a report without a visit or a call (2026-12-08): neither
     ],
     booking: [
       deal('b1', 'booking', { sellingPrice: 5_000_000, discount: 200_000 }),
@@ -173,7 +176,7 @@ describe('"We visited them" is split from the calls we made', () => {
     const r: any = await service(productionShaped()).relationship(MGR, 'ag1');
     expect(r.visitsWeMade).toBe(2); // routine_visit + legacy null
     expect(r.callsWeMade).toBe(2);  // done call_appointment; the pending one is not a call made
-    // Control: the old single figure (every done plan) is fully accounted for - nothing dropped.
+    // Control: every done visit and every done Call / Text is accounted for - nothing dropped.
     expect(r.visitsWeMade + r.callsWeMade).toBe(4);
     // Since phone calls are added (2026-11-18) the plan half is its own line: still every done plan.
     expect(r.visitsWeMade + r.callsWeMadeBreakdown.callTextActivities).toBe(4);

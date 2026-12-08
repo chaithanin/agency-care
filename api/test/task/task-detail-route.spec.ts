@@ -64,6 +64,8 @@ describe('GET /tasks/:id', () => {
     const at = c.indexOf("@Get(':id')");
     expect(at).toBeGreaterThan(c.indexOf("@Get('summary')"));
     expect(at).toBeGreaterThan(c.indexOf("@Get('reminder-preview')"));
+    expect(c).toContain("@Get('team-requests')");
+    expect(at).toBeGreaterThan(c.indexOf("@Get('team-requests')"));
   });
 
   it('the Activity panel asks this route for a task', () => {

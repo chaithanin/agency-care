@@ -23,13 +23,15 @@ import { VisitWorkflowService } from '../../src/visit/visit-workflow.service';
 const STEPS_DONE = { steps: [{ key: 'plan', done: true }, { key: 'report', done: true }] };
 const STEPS_FRESH = { steps: [{ key: 'plan', done: false }, { key: 'report', done: false }] };
 
-function make(plan: any = { id: 'vp-1', workflowTemplate: 'call_appointment' }) {
+function make(plan: any = { id: 'vp-1', employeeId: 'e1', workflowTemplate: 'call_appointment' }) {
   const audit = { log: jest.fn() };
   const prisma = {
     visitPlan: {
       findUnique: jest.fn().mockResolvedValue(plan),
       update: jest.fn().mockResolvedValue({ ...plan, workflowTemplate: 'routine_visit' }),
     },
+    visitReport: { findUnique: jest.fn().mockResolvedValue(null) },
+    employee: { findUnique: jest.fn().mockResolvedValue({ id: 'e1' }) },
   } as any;
   const svc = new VisitWorkflowService(prisma, audit as any, { emitChange: jest.fn() } as any, {} as any, {} as any);
   // progress() and settleAndProgress() each do their own wide read; neither is what is under test.
@@ -52,6 +54,13 @@ describe('a salesperson may correct a Category only before the work starts', () 
     const { svc, prisma } = make();
     (svc as any).progress = jest.fn().mockResolvedValue(STEPS_DONE);
     await expect(svc.setTemplate(user('sales'), 'vp-1', 'routine_visit')).rejects.toThrow(/ask a manager/i);
+    expect(prisma.visitPlan.update).not.toHaveBeenCalled();
+  });
+
+  it('and only on their own plan', async () => {
+    const { svc, prisma } = make({ id: 'vp-1', employeeId: 'somebody-else', workflowTemplate: 'call_appointment' });
+    (svc as any).progress = jest.fn().mockResolvedValue(STEPS_FRESH);
+    await expect(svc.setTemplate(user('sales'), 'vp-1', 'routine_visit')).rejects.toThrow(/not your task/i);
     expect(prisma.visitPlan.update).not.toHaveBeenCalled();
   });
 });

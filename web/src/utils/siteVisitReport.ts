@@ -1,6 +1,7 @@
 // Site Visit Report as a PDF-style document (not a screenshot)
 
 import { businessToday } from './today';
+import { planTypeLabel } from './reportTypes';
 
 export interface SiteVisitReportRow {
   planDate: string;
@@ -17,6 +18,8 @@ export interface SiteVisitReportRow {
   workPhotos?: { id: string }[];
   // #reporting-R1 — the ACTUAL VisitPlan.workflowTemplate value (already in the /visits/report payload).
   workflowTemplate?: string | null;
+  communicationType?: string | null;
+  plannedCommunicationType?: string | null;
   // เนื้อหางานจริง — report ละเอียดสุด ถ้าไม่มีก็ note ที่ sale พิมพ์ไว้
   note?: string | null;
   callNote?: string | null;
@@ -34,11 +37,7 @@ const rowSummary = (r: SiteVisitReportRow) =>
 // #reporting-R1 — Manager-facing names for the two currently redesigned guided workflows (mirrors
 // SiteVisitReportPage). Keys on the ACTUAL workflowTemplate value; legacy/other/appointment rows
 // (no workflowTemplate) render blank — never inferred from actionType.
-const TEMPLATE_LABEL: Record<string, string> = {
-  routine_visit: 'Visit Agency',
-  call_appointment: 'Call / Text',
-};
-const templateLabel = (tpl?: string | null) => (tpl ? (TEMPLATE_LABEL[tpl] ?? '') : '');
+// Since 2026-12-08: the eight types of report, from utils/reportTypes.ts.
 
 const statusTH: Record<string, string> = {
   pending: 'Pending', waiting_confirmation: 'Awaiting confirmation', confirmed: 'Confirmed',
@@ -77,7 +76,7 @@ export function openSiteVisitReport(rows: SiteVisitReportRow[], subtitle: string
       <td style="${col}">${esc(r.agency.name)}</td>
       <td style="${col}">${esc(r.employee.name)}</td>
       <td style="${col}">${esc(r.closer?.name ?? '—')}</td>
-      <td style="${col}">${esc(templateLabel(r.workflowTemplate) || '—')}</td>
+      <td style="${col}">${esc(planTypeLabel(r) || '—')}</td>
       <td style="${col}text-align:center">${esc(statusTH[r.status] ?? r.status)}</td>
       <td style="${col}text-align:center">${fmtTime(r.checkin?.checkinAt)}</td>
       <td style="${col}text-align:center">${r.checkin?.durationMinutes != null ? r.checkin.durationMinutes + ' min' : '—'}</td>

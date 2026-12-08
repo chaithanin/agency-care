@@ -20,6 +20,7 @@ import { statusColor, statusLabel } from '../utils/status';
 import { formatMoneyShort } from '../utils/format';
 import { businessToday } from '../utils/today';
 import { exportAgencyListPdf } from '../utils/exportAgencyPdf';
+import { RowNoCell, RowNoHead, RowNoText } from '../components/RowNo';
 import AddAgencyDialog from '../components/AddAgencyDialog';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 import AgencyQuickActions from '../components/agency/AgencyQuickActions';
@@ -211,6 +212,7 @@ export default function SalesAgencyListPage() {
   }, [filtered, sortKey, sortDir, activity]);
 
   const pg = usePagination(sorted, 'sales-agency-list');
+  const firstNo = pg.pager.page * pg.pager.rowsPerPage + 1;
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -321,10 +323,11 @@ export default function SalesAgencyListPage() {
       ) : isMobile ? (
         /* mobile: cards */
         <Stack gap={1.25}>
-          {pg.pageRows.map((a) => (
+          {pg.pageRows.map((a, i) => (
             <Paper key={a.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1}>
-                <Box sx={{ minWidth: 0 }}>
+                <RowNoText n={firstNo + i} />
+                <Box sx={{ minWidth: 0, flex: 1 }}>
                   <Typography fontWeight={700} noWrap sx={{ cursor: 'pointer', color: 'primary.main' }} onClick={() => setEditFor(a)}>{a.name}</Typography>
                   <Typography variant="caption" color="text.secondary">{a.code}{a.province ? ` · ${a.province}` : ''}</Typography>
                 </Box>
@@ -364,6 +367,7 @@ export default function SalesAgencyListPage() {
           <Table size="small" stickyHeader>
             <TableHead>
               <TableRow>
+                <RowNoHead />
                 <TableCell sortDirection={sortKey === 'code' ? sortDir : false}>
                   <TableSortLabel active={sortKey === 'code'} direction={sortKey === 'code' ? sortDir : 'asc'} onClick={() => toggleSort('code')}>Code</TableSortLabel>
                 </TableCell>
@@ -395,8 +399,9 @@ export default function SalesAgencyListPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {pg.pageRows.map((a) => (
+              {pg.pageRows.map((a, i) => (
                 <TableRow key={a.id} hover>
+                  <RowNoCell n={firstNo + i} />
                   <TableCell>{a.code}</TableCell>
                   <TableCell>
                     <Typography variant="body2" fontWeight={700} noWrap sx={{ cursor: 'pointer', color: 'primary.main' }} onClick={() => setEditFor(a)}>{a.name}</Typography>

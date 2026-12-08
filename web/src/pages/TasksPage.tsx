@@ -70,6 +70,8 @@ interface Task {
   allowedStatuses?: TaskStatus[];
   /** Set when another module runs this task's status: Management (approval flow), a help request, or an approval request. */
   managedIn?: 'management' | 'help_request' | 'approval_request' | 'purchase_request' | 'expense_claim' | 'leave_request' | 'agency_request' | null;
+  /** Part of a request about an agency sent to staff (Agency Approvals, "New request"). */
+  teamRequest?: boolean;
   tag?: string | null;
   reason?: string | null;
   carryCount?: number;
@@ -207,6 +209,8 @@ export default function TasksPage() {
   const [filterFrom, setFilterFrom] = useState('');
   const [filterTo, setFilterTo] = useState('');
   const [filterAgency, setFilterAgency] = useState('');
+  // Agency requests only (owner, 2026-12-08). One without a due date is at the end of a long list.
+  const [filterRequests, setFilterRequests] = useState(false);
 
   // ─── Create dialog ────────────────────────────────────────────────────────
   const [createOpen, setCreateOpen] = useState(false);
@@ -284,14 +288,16 @@ export default function TasksPage() {
   // Open work first (owner, 2026-11-30). The list is by due date across every status, so months-old
   // Done and Cancelled rows filled the first pages and the 795 Pending tasks sat behind them. The
   // sort is stable: inside each group the server's due-date order is kept.
+  const requestCount = tasks.filter((tk) => tk.teamRequest && isOpen(tk.status)).length;
   const filtered = tasks.filter((tk) => {
+    if (filterRequests && !tk.teamRequest) return false;
     if (filterAgency && !tk.agency?.name.toLowerCase().includes(filterAgency.toLowerCase())) return false;
     return true;
   }).sort((a, b) => Number(!isOpen(a.status)) - Number(!isOpen(b.status)));
-  const hasFilters = !!(filterAgency || filterCustomer || filterEmployee || filterTag || filterFrom || filterTo || filterStatus);
+  const hasFilters = !!(filterAgency || filterCustomer || filterEmployee || filterTag || filterFrom || filterTo || filterStatus || filterRequests);
   const clearFilters = () => {
     setFilterAgency(''); setFilterCustomer(''); setFilterEmployee('');
-    setFilterTag(''); setFilterFrom(''); setFilterTo(''); setFilterStatus('');
+    setFilterTag(''); setFilterFrom(''); setFilterTo(''); setFilterStatus(''); setFilterRequests(false);
   };
   const taskPg = usePagination(filtered, 'tasks.list');
   const followupPg = usePagination(followups, 'tasks.followups');
@@ -564,6 +570,9 @@ export default function TasksPage() {
                 onChange={(e) => setFilterFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
               <TextField size="small" type="date" label={t('pl.dateTo')} value={filterTo}
                 onChange={(e) => setFilterTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+              <Chip label={requestCount ? `Agency requests (${requestCount})` : 'Agency requests'} onClick={() => setFilterRequests((v) => !v)}
+                aria-pressed={filterRequests} color={filterRequests ? 'primary' : 'default'} variant={filterRequests ? 'filled' : 'outlined'}
+                sx={{ alignSelf: 'center' }} />
               {hasFilters && (
                 <Button size="small" onClick={clearFilters}>
                   {t('task.clearFilters')}
@@ -643,7 +652,8 @@ export default function TasksPage() {
             )}
             {!loadError && taskPg.pageRows.map((tk) => (
               <Paper key={tk.id} sx={{ p: 2, opacity: tk.status === 'done' ? 0.6 : 1 }}>
-                <Stack direction="row" alignItems="flex-start" spacing={1.5}>
+                {/* on a phone the buttons go under the task: beside it they left the title and labels no room */}
+                <Stack direction="row" alignItems="flex-start" spacing={1.5} sx={{ flexWrap: { xs: 'wrap', sm: 'nowrap' } }}>
                   {/* a tick only where Done or Cancel is open to this person - see bulkEligible */}
                   {eligibleAll.length > 0 && (
                     bulkEligible(tk)
@@ -676,6 +686,7 @@ export default function TasksPage() {
                           'aria-haspopup': 'menu' as const,
                         } : {})} />
                       <Chip size="small" label={t(`tk.${tk.type}`)} variant="outlined" />
+                      {tk.teamRequest && <Chip size="small" label="Agency request" color="secondary" variant="outlined" />}
                       {tk.tag && <Chip size="small" label={taskTypeLabel(tk.tag)} variant="outlined" color="info" />}
                       {/* one definition of overdue: carried days + days past the due date (utils/taskOverdue.ts) */}
                       {(() => {
@@ -705,7 +716,7 @@ export default function TasksPage() {
                       )}
                     </Stack>
                   </Box>
-                  <Stack direction="row" spacing={0.5}>
+                  <Stack direction="row" spacing={0.5} sx={{ width: { xs: '100%', sm: 'auto' }, justifyContent: 'flex-end' }}>
                     {canEditRow(tk) && (
                       <Tooltip title={t('tk.editTooltip')}>
                         <IconButton size="small" aria-label={t('tk.editTooltip')} onClick={() => openEdit(tk)}><EditIcon fontSize="small" /></IconButton>

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { TASK_TEXT } from './task-texts';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
@@ -7,12 +7,15 @@ import { NotificationGate } from '../notification-gate/notification-gate.service
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
-import { BULK_TASK_MAX, CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import { BULK_TASK_MAX, CreateTaskDto, CreateTeamRequestDto, UpdateTaskDto } from './dto/task.dto';
 import { pickClientOrigins } from './task-origin.rules';
 import {
   dueChangeBody, dueChangeRecipients, dueChangeTitle, dueDateChanged,
 } from './due-change.rules';
 import { carryAfterRedate, overdueTaskWhere, taskDaysOverdue } from './task-overdue.rules';
+import {
+  AGENCY_TEAM_REQUEST_SOURCE, TEAM_REQUEST_WHERE, groupTeamRequests, isTeamRequestTask, teamRequestProgress, teamRequestSource,
+} from './agency-team-request.rules';
 import { WorkflowService } from '../workflow/workflow.service';
 import { AuditService } from '../audit/audit.service';
 import { auditChanges, auditQuietly } from '../audit/audit-changes';
@@ -272,6 +275,102 @@ export class TaskService {
   }
 
   /**
+   * Send a request about an agency to several people (agency-team-request.rules.ts). Each gets a task
+   * of their own through `create`, so who may assign whom, the notification and the History are those
+   * of every task. One person failing does not stop the others: the answer names who was not reached.
+   *
+   * Safe to send twice: a person who already has their task of this request gets no second one.
+   */
+  async createTeamRequest(user: RequestUser, dto: CreateTeamRequestDto) {
+    const title = dto.title.trim();
+    if (!title) throw new BadRequestException('Say what you are asking for');
+    const me = await this.callerEmployee(user.id);
+    const ids = [...new Set(dto.assigneeIds)];
+    const [agency, staff, sent] = await Promise.all([
+      this.prisma.agency.findUnique({ where: { id: dto.agencyId }, select: { id: true } }),
+      this.prisma.employee.findMany({ where: { id: { in: ids }, isActive: true }, select: { id: true } }),
+      this.prisma.task.findMany({
+        where: { sourceType: AGENCY_TEAM_REQUEST_SOURCE, sourceId: { startsWith: `${dto.requestId}:` } },
+        select: { id: true, sourceId: true, createdById: true },
+      }),
+    ]);
+    if (!agency) throw new NotFoundException('Agency not found');
+    if (sent.some((t) => t.createdById !== me.id)) throw new ConflictException('This request belongs to somebody else');
+
+    const tasks: { id: string; employeeId: string }[] = [];
+    const failed: { employeeId: string; error: string }[] = [];
+    let firstError: unknown;
+    for (const employeeId of ids) {
+      const source = teamRequestSource(dto.requestId, employeeId);
+      const already = sent.find((t) => t.sourceId === source.sourceId);
+      if (already) { tasks.push({ id: already.id, employeeId }); continue; }
+      try {
+        if (!staff.some((e) => e.id === employeeId)) throw new BadRequestException('This person is no longer active');
+        const task = await this.create(user, {
+          title, description: dto.description?.trim() || undefined, tag: dto.tag, priority: dto.priority,
+          dueDate: dto.dueDate, agencyId: agency.id, assignedToId: employeeId,
+        }, source);
+        tasks.push({ id: (task as { id: string }).id, employeeId });
+      } catch (e) {
+        firstError ??= e;
+        if (!(e instanceof HttpException)) this.logger.warn(`Agency request ${dto.requestId}: ${(e as Error)?.message ?? e}`);
+        failed.push({ employeeId, error: e instanceof HttpException ? e.message : 'The task could not be created' });
+      }
+    }
+    if (!tasks.length) throw firstError;
+    return { id: dto.requestId, tasks, failed };
+  }
+
+  /**
+   * Every request about an agency that this person may see, newest first, with where it stands and
+   * who has done theirs. Seen by whoever may change one of its tasks (task-edit.rules.ts):
+   * management, the people on it, whoever sent it, and the team leader of somebody on it.
+   */
+  async teamRequests(user: RequestUser) {
+    const [rows, me] = await Promise.all([
+      this.prisma.task.findMany({
+        where: TEAM_REQUEST_WHERE,
+        orderBy: { createdAt: 'desc' },
+        take: 2000,
+        include: {
+          assignedTo: { select: { id: true, name: true, teamId: true } },
+          agency: { select: { id: true, name: true, code: true } },
+        },
+      }),
+      this.actor(user),
+    ]);
+    const groups = groupTeamRequests(rows).filter((g) => g.tasks.some((t) => canChangeTask(user, me, t)));
+    if (!groups.length) return [];
+    const tasks = groups.flatMap((g) => g.tasks);
+    const staffIds = [...new Set(tasks.flatMap((t) => [t.createdById, ...t.assigneeIds]).filter(Boolean) as string[])];
+    const [staff, files] = await Promise.all([
+      // `createdById` is an employee id here, a user id on tasks made elsewhere: look for either
+      this.prisma.employee.findMany({ where: { OR: [{ id: { in: staffIds } }, { userId: { in: staffIds } }] }, select: { id: true, userId: true, name: true } }),
+      this.prisma.attachment.groupBy({ by: ['entityId'], where: { entity: 'task', entityId: { in: tasks.map((t) => t.id) } }, _count: { _all: true } }),
+    ]);
+    const nameOf = new Map(staff.flatMap((e) => [[e.id, e.name], [e.userId, e.name]] as [string | null, string][]));
+    const filesOf = new Map(files.map((f) => [f.entityId, f._count._all]));
+    const today = bangkokToday();
+    return groups.map((g) => {
+      const first = g.tasks[0];
+      return {
+        id: g.id, title: first.title, details: first.description, tag: first.tag, priority: first.priority,
+        agency: first.agency, createdAt: first.createdAt,
+        askedBy: (first.createdById && nameOf.get(first.createdById)) || null,
+        ...teamRequestProgress(g.tasks, today),
+        // the same files are attached to each person's task, so they are counted once
+        fileCount: Math.max(...g.tasks.map((t) => filesOf.get(t.id) ?? 0)),
+        people: g.tasks.map((t) => ({
+          taskId: t.id, status: t.status, doneAt: t.doneAt, reason: t.status === 'cancelled' ? t.reason : null,
+          overdueDays: taskDaysOverdue(t, today),
+          name: [t.assignedTo.name, ...t.assigneeIds.filter((id) => id !== t.assignedToId).map((id) => nameOf.get(id))].filter(Boolean).join(', '),
+          canOpen: mayOpenTask(user, me.employeeId, t),
+        })),
+      };
+    });
+  }
+
+  /**
    * The tasks made from these messages, by source id, for a chat to show on each message. Never
    * fails the conversation it is drawn on. `canOpen` says whether this person may open the task's
    * page: everybody in a chat sees that a line became a task, but only the people on it open it.
@@ -342,8 +441,9 @@ export class TaskService {
       and.push(involves(emp.id));
     } else if (user.role === 'closer') {
       const emp = await this.callerEmployee(user.id);
-      if (emp.teamId) where.assignedTo = { teamId: emp.teamId };
-      else and.push(involves(emp.id));
+      // and the requests this team leader sent to people outside the team (owner, 2026-12-08)
+      const asked: Prisma.TaskWhereInput = { createdById: emp.id, AND: [TEAM_REQUEST_WHERE] };
+      and.push({ OR: [emp.teamId ? { assignedTo: { teamId: emp.teamId } } : involves(emp.id), asked] });
     }
 
     // `?status=overdue` (the Overdue counter on this page links here) means the one definition of
@@ -379,7 +479,7 @@ export class TaskService {
     const decides = (await this.linked?.closableBy(rows, user).catch(() => null)) ?? new Set<string>();
     return rows.map((t) => {
       const canEdit = canChangeTask(user, me, t);
-      return { ...t, canEdit, allowedStatuses: canEdit ? allowedStatuses(t, { mayDecide: decides.has(t.id) }) : [], managedIn: managedIn(t) };
+      return { ...t, canEdit, allowedStatuses: canEdit ? allowedStatuses(t, { mayDecide: decides.has(t.id) }) : [], managedIn: managedIn(t), teamRequest: isTeamRequestTask(t) };
     });
   }
 

@@ -22,7 +22,7 @@ import { WorkVisibilityService } from '../common/work-visibility';
 import {
   appointmentIsFor, buildCalendarDays, type AppointmentRow, type CalendarDayRow,
 } from './calendar-merge.rules';
-import { MGMT_TAGS } from '../management/management.service';
+import { MGMT_TASKS } from '../management/management.service';
 import { taskDaysOverdue } from '../task/task-overdue.rules';
 import {
   managementTasksWhere, meetingsWhere, orderTasks, showsManagementWork, viewerMayReadTasks,
@@ -458,7 +458,7 @@ export class SchedulingService {
     const [tasks, meetings] = await Promise.all([
       readTasks
         ? this.prisma.task.findMany({
-            where: managementTasksWhere(emp.id, MGMT_TAGS, lastDay, doneIn),
+            where: managementTasksWhere(emp.id, MGMT_TASKS, lastDay, doneIn),
             select: { id: true, title: true, status: true, priority: true, dueDate: true, carryCount: true, customerName: true, projectName: true },
             take: 100,
           }).catch(failed('tasks'))

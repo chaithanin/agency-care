@@ -27,6 +27,8 @@
  * types. The fetch itself stays in the component.
  */
 
+import { planTypeLabel } from '../utils/reportTypes';
+
 /** A visit plan as `GET /visits/plans?date=` returns it, narrowed to what the card reads. */
 export interface TodayVisitRow {
   id: string;
@@ -34,6 +36,8 @@ export interface TodayVisitRow {
   planTime?: string | null;
   status: string;
   workflowTemplate?: string | null;
+  communicationType?: string | null;
+  plannedCommunicationType?: string | null;
   communicationAt?: string | null;
   agency: { id: string; code: string; name: string };
   employee: { id: string; name: string; code: string };
@@ -153,6 +157,4 @@ export function visitClock(r: TodayVisitRow): string {
 
 /** The Category this plan is filed under, in the words the Activity Report prints. */
 export const visitCategoryLabel = (r: TodayVisitRow): string =>
-  r.workflowTemplate === 'call_appointment' ? 'Call / Text'
-    : r.workflowTemplate === 'routine_visit' ? 'Visit Agency'
-    : 'Visit';
+  planTypeLabel(r) || 'Visit';

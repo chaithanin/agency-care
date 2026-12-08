@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards, Optional } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
+import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { VenioService } from '../venio/venio.service';
 import { BulkCalculateDto, CreateAgencyScoreDto, UpdateAgencyScoreDto } from './agency-scores.dto';
 import { AuditService } from '../audit/audit.service';
@@ -60,7 +61,7 @@ export class AgencyScoresController {
       const monthStart = new Date(Date.UTC(year, month - 1, 1));
       const monthEnd = new Date(Date.UTC(year, month, 1));
       const visitCount = await this.db.visitPlan.count({
-        where: { agencyId: agency.id, planDate: { gte: monthStart, lt: monthEnd } },
+        where: { agencyId: agency.id, planDate: { gte: monthStart, lt: monthEnd }, ...notReportOnlyWhere() },
       });
       const visitScore = Math.min(100, visitCount * 10);
       const overallScore = visitScore;
@@ -115,7 +116,7 @@ export class AgencyScoresController {
         where: { isActive: true },
         select: { agencyId: true, employee: { select: { name: true, code: true, position: true } } },
       }),
-      this.db.visitPlan.groupBy({ by: ['agencyId'], _count: { _all: true } }),
+      this.db.visitPlan.groupBy({ by: ['agencyId'], where: notReportOnlyWhere(), _count: { _all: true } }),
       this.db.appointment.groupBy({ by: ['agencyId'], where: { deletedAt: null }, _count: { _all: true } }),
       this.db.agencyCommission.groupBy({ by: ['agencyId'], _sum: { amount: true } }),
       this.db.visitReport.findMany({ where: { OR: [{ newLeads: { gt: 0 } }, { visitType: 'agency_brings_client' }] }, select: { newLeads: true, visitType: true, visitPlan: { select: { agencyId: true } } } }),

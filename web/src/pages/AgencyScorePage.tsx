@@ -8,6 +8,7 @@ import {
 import { Refresh, Stars, TrendingUp, Search, Groups } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import AgencyCard from '../components/AgencyCard';
+import { RowNoCell, RowNoHead } from '../components/RowNo';
 import EmptyState from '../components/EmptyState';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import LoadError from '../components/LoadError';
@@ -177,18 +178,20 @@ export default function AgencyScorePage() {
             {loadError ? <Box px={2}><LoadError what="the agency report" error={loadError} onRetry={load} /></Box> : (
               <Table id="agency-score-table" size="small">
                 <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
+                  <RowNoHead />
                   {['Agency', 'Nationality', 'Seller (Assigned)', 'Agency Manager', 'We Visited', 'They Visited', 'Customers Brought', 'Projects', 'Paid Ads', 'Commission', 'Venio Deals', 'Last Report'].map(h =>
                     <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>)}
                 </TableRow></TableHead>
                 <TableBody>
-                  {loading ? <TableSkeleton cols={12} /> : filtered.length === 0 ? (
-                    <TableRow><TableCell colSpan={12} sx={{ p: 0 }}>
+                  {loading ? <TableSkeleton cols={13} /> : filtered.length === 0 ? (
+                    <TableRow><TableCell colSpan={13} sx={{ p: 0 }}>
                       {report.length === 0
                         ? <EmptyState title="No agency data yet" message="The report fills in as agencies are added and visits, reports and deals are recorded." />
                         : <EmptyState title="No matching agencies" message="Try fewer words or clear the search box." />}
                     </TableCell></TableRow>
-                  ) : filtered.slice(0, 500).map((r) => (
+                  ) : filtered.slice(0, 500).map((r, i) => (
                     <TableRow key={r.id} hover>
+                      <RowNoCell n={i + 1} />
                       <TableCell sx={{ maxWidth: 200 }}>
                         <Typography variant="body2" fontWeight={700} noWrap onClick={() => setCardFor(r.id)}
                           sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>{r.name}</Typography>
@@ -250,18 +253,19 @@ export default function AgencyScorePage() {
                 <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                   {(tab === 'leaderboard'
                     ? ['#', 'Agency', 'Level', 'Visits', 'Sales', 'Growth', 'Risk', 'Total', 'Grade']
-                    : ['Agency', 'Level', 'Month', 'Visits', 'Sales', 'Growth', 'Risk', 'Total', 'Grade', 'Notes']
+                    : ['No.', 'Agency', 'Level', 'Month', 'Visits', 'Sales', 'Growth', 'Risk', 'Total', 'Grade', 'Notes']
                   ).map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
                 </TableRow></TableHead>
                 <TableBody>
-                  {loading ? <TableSkeleton cols={tab === 'leaderboard' ? 9 : 10} /> : (tab === 'leaderboard' ? leaderboard : scores).length === 0 ? (
-                    <TableRow><TableCell colSpan={10} sx={{ p: 0 }}>
+                  {loading ? <TableSkeleton cols={tab === 'leaderboard' ? 9 : 11} /> : (tab === 'leaderboard' ? leaderboard : scores).length === 0 ? (
+                    <TableRow><TableCell colSpan={11} sx={{ p: 0 }}>
                       <EmptyState title="No scores for this month yet" message="Run AI Calculate to score every agency for the selected month."
                         onCreate={calcLoading ? undefined : calcBulk} createLabel="AI Calculate" />
                     </TableCell></TableRow>
                   ) :(tab === 'leaderboard' ? leaderboard : scores).map((s, idx) => (
                     <TableRow key={s.id} hover>
                       {tab === 'leaderboard' && <TableCell><Typography fontWeight={700}>#{idx + 1}</Typography></TableCell>}
+                      {tab === 'list' && <RowNoCell n={idx + 1} />}
                       <TableCell><Typography variant="body2" fontWeight={700}>{s.agency.name}</Typography><Typography variant="caption" color="text.secondary">{s.agency.code}</Typography></TableCell>
                       <TableCell><Chip label={s.agency.level ?? '—'} size="small" /></TableCell>
                       {tab === 'list' && <TableCell>{formatDate(new Date(s.year, s.month - 1, 1), { month: 'short', year: 'numeric' })}</TableCell>}

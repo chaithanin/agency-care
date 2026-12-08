@@ -26,6 +26,7 @@
  */
 import { activityKindOf, ACTIVITY_LABEL } from '../common/activity-label';
 import { callTextLabel, callTextNoun, callTextState } from '../common/call-or-text';
+import { planTypeLabel, reportOnlyType } from '../common/report-types';
 import { labelFromKey, prettyValue } from './pretty-value';
 
 /** The plan fields these rules read. A query selecting fewer silently falls back to "Call / Text". */
@@ -59,7 +60,9 @@ export function feedKindOf(plan?: FeedPlan | null): { kind: string; label: strin
   if (k === 'call') {
     return { kind: callTextState(plan).kind, label: callTextLabel(plan), noun: callTextNoun(plan) };
   }
-  return { kind: k, label: ACTIVITY_LABEL[k], noun: ACTIVITY_LABEL[k] };
+  // A report type is named as it was filed (2026-12-08): "Old Customer", not "Other".
+  const own = reportOnlyType(plan?.workflowTemplate)?.label;
+  return { kind: k, label: own ?? ACTIVITY_LABEL[k], noun: own ?? ACTIVITY_LABEL[k] };
 }
 
 /** "LINE", or the free text a person typed for "Others"; null when nothing was recorded. */
@@ -169,8 +172,12 @@ export function planChange(
       return { key: 'next', text: `Next action: ${t ? labelFromKey(t) : 'none'}${day ? `, due ${day}` : ''}` };
     }
     case 'workflowTemplate': {
-      const to = feedKindOf({ workflowTemplate: str(m.workflowTemplate) }).label;
-      const from = str(m.previousTemplate) ? feedKindOf({ workflowTemplate: str(m.previousTemplate) }).label : null;
+      // Call and Text are one template and two types, so a correction between them says which.
+      const words = (tpl: string | null, said: string | null) => (tpl === 'call_appointment' && said
+        ? planTypeLabel({ workflowTemplate: tpl, communicationType: said })!
+        : feedKindOf({ workflowTemplate: tpl }).label);
+      const to = words(str(m.workflowTemplate), str(m.callOrText));
+      const from = str(m.previousTemplate) ? words(str(m.previousTemplate), str(m.previousCallOrText)) : null;
       return { key: 'template', text: from && from !== to ? `Changed the type from ${from} to ${to}` : `Set the type to ${to}` };
     }
     case 'status': {

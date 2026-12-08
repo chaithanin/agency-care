@@ -17,6 +17,8 @@
  *   visit plan              workflowTemplate (PLAN_TEMPLATE_CATEGORY); a plan with no known
  *                           template goes by actionType (call / line / bring_customer / event,
  *                           case-insensitive); anything else -> agency_visit
+ *                           a report type with no visit and no call (2026-12-08) says its own
+ *                           category in common/report-types.ts: Old Customer -> customer_visit
  *   office visit            customer_visit       (calendar only)
  *   next plan               customer_next_plan   (calendar only)
  *   task                    task                 (calendar only)
@@ -31,8 +33,9 @@
  * The web keeps the keys and labels in web/src/utils/activityCategory.ts (the api cannot import
  * from web, nor web from api); the same spec checks that the two lists are identical.
  *
- * This module imports nothing, so a test can load it.
+ * This module imports only the table of report types, so a test can load it.
  */
+import { REPORT_ONLY_KEYS, REPORT_ONLY_TYPES } from '../common/report-types';
 
 export type ActivitySource = 'appointment' | 'site_visit' | 'office_visit' | 'task' | 'next_plan';
 
@@ -48,7 +51,7 @@ export const ACTIVITY_CATEGORIES = [
   { key: 'contract', label: 'Contract', sources: ['appointment'] },
   { key: 'marketing', label: 'Marketing', sources: ['appointment'] },
   { key: 'follow_up', label: 'Follow-up', sources: ['appointment'] },
-  { key: 'customer_visit', label: 'Customer Visit', sources: ['office_visit'] },
+  { key: 'customer_visit', label: 'Customer Visit', sources: ['office_visit', 'site_visit'] },
   { key: 'customer_next_plan', label: 'Customer Next Plan', sources: ['next_plan'] },
   { key: 'task', label: 'Task', sources: ['task'] },
 ] as const satisfies readonly { key: string; label: string; sources: readonly ActivitySource[] }[];
@@ -102,6 +105,7 @@ export const PLAN_TEMPLATE_CATEGORY: Record<string, ActivityCategory> = {
   onboarding: 'agency_visit',
   visit_us: 'agency_visit',
   other: 'agency_visit',
+  ...Object.fromEntries(REPORT_ONLY_KEYS.map((k) => [k, REPORT_ONLY_TYPES[k].category])),
 };
 
 /** Visit plans with no known template: by actionType, compared case-insensitively. Unlisted -> agency_visit. */

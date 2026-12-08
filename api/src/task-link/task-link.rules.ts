@@ -26,6 +26,9 @@ export const isClosing = (status: string | null | undefined): boolean => CLOSING
 export const CHAT_MESSAGE_SOURCE = 'chat_message';
 export const WA_MESSAGE_SOURCE = 'wa_message';
 
+/** One person's task of a request about an agency (task/agency-team-request.rules.ts). */
+export const AGENCY_TEAM_REQUEST_SOURCE = 'agency_team_request';
+
 /**
  * Sources that only say where a task came from (owner, 2026-12-07: "make a message into a task").
  * Nothing is decided by closing such a task, so it closes like any other: there is no record whose
@@ -35,7 +38,7 @@ export const WA_MESSAGE_SOURCE = 'wa_message';
  * approving it: an unknown source is refused (see LinkedTaskService.beforeTaskStatus).
  */
 export const PLAIN_SOURCES: readonly string[] = [
-  CHAT_MESSAGE_SOURCE, WA_MESSAGE_SOURCE, 'meeting_agenda', 'meeting_attend', 'week_plan',
+  CHAT_MESSAGE_SOURCE, WA_MESSAGE_SOURCE, 'meeting_agenda', 'meeting_attend', 'week_plan', AGENCY_TEAM_REQUEST_SOURCE,
 ];
 
 /** A chat task names its conversation as well, so the way back needs no lookup of the message. */

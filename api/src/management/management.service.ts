@@ -9,7 +9,7 @@ import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { ChatOrigin, originOf } from '../task/task-origin.rules';
 import { chatMessageOf } from '../task-link/task-link.rules';
-import { TaskStatus } from '@prisma/client';
+import { Prisma, TaskStatus } from '@prisma/client';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 import { HELP_TASK_TAG } from '../help-request/help-task-link.rules';
 import { LinkedTaskService } from '../task-link/linked-task.service';
@@ -20,6 +20,7 @@ import { EXPENSE_TASK_TAG } from '../expenses/expense-task-link.rules';
 import { LEAVE_TASK_TAG } from '../leave/leave-task-link.rules';
 import { carryAfterRedate, isTaskOverdue, overdueTaskWhere, taskDaysOverdue } from '../task/task-overdue.rules';
 import { allowedStatuses, canChangeTask, mayOpenTask } from '../task/task-edit.rules';
+import { TEAM_REQUEST_WHERE, isTeamRequestTask } from '../task/agency-team-request.rules';
 import { describeTaskEvent, followUpCount, waitingForReply } from './task-conversation.rules';
 import { TASK_CATEGORIES } from './task-categories';
 import { describeRepeat, normaliseTime, repeatDates, type RepeatRule } from '../task/task-repeat.rules';
@@ -46,13 +47,19 @@ const dueTodayWhere = (today: Date) => ({ status: { in: OPEN.filter((x) => x !==
 // Help requests are on it too (owner, 2026-11-30: "if someone makes a help request, it needs to show
 // also in management task") - each one opens a task tagged HELP_TASK_TAG. So are general approval
 // requests ("every time someone requests approval it needs to be copied to management task").
-// Exported for My Day (2026-12-04), which lists a manager's tasks by the same tags as this board.
 export const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup', HELP_TASK_TAG, APPROVAL_TASK_TAG, PR_TASK_TAG,
   EXPENSE_TASK_TAG, // a submitted expense claim (owner, 2026-11-30)
   LEAVE_TASK_TAG, // a new leave request (owner, 2026-11-30)
   AGENCY_REQUEST_TASK_TAG, // a submitted advertising or material request (owner, 2026-11-30)
 ];
-const MGMT_TAG_FILTER = { tag: { in: MGMT_TAGS } } as const;
+/**
+ * The tasks on the board: those tags, and requests about an agency sent to staff (owner, 2026-12-08:
+ * "need to show the request in tasks"). Those keep the type their sender chose, so they are known by
+ * their source, not by a tag. One `AND` entry, so a caller's own `OR` can sit beside it.
+ * Exported for My Day and the Manager Report, which show the same tasks as this board.
+ */
+export const MGMT_TASKS = { OR: [{ tag: { in: MGMT_TAGS } }, TEAM_REQUEST_WHERE] } satisfies Prisma.TaskWhereInput;
+const ON_BOARD = { AND: [MGMT_TASKS] };
 
 /**
  * Everyone responsible for a task (owner, 2026-11-30: "add another person - a few people on the same
@@ -140,18 +147,18 @@ export class ManagementService {
     const notClosed = { status: { in: OPEN } };
 
     const [todayCount, dueSoon, overdue, awaiting] = await Promise.all([
-      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...dueTodayWhere(today) } }),
-      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...notClosed, dueDate: { gt: today, lte: in2 } } }),
+      this.prisma.task.count({ where: { ...ON_BOARD, ...dueTodayWhere(today) } }),
+      this.prisma.task.count({ where: { ...ON_BOARD, ...notClosed, dueDate: { gt: today, lte: in2 } } }),
       // the one definition of overdue - the Team cards and the list behind this number use it too
-      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...overdueTaskWhere(today) } }),
-      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, status: 'submitted' } }),
+      this.prisma.task.count({ where: { ...ON_BOARD, ...overdueTaskWhere(today) } }),
+      this.prisma.task.count({ where: { ...ON_BOARD, status: 'submitted' } }),
     ]);
 
     // งานที่ต้องจัดการด่วน = เกินกำหนด + รออนุมัติ
     // Rolled tasks all sit on today's date, so the due date no longer says which is latest: read a
     // wider set and put the most days overdue first.
     const urgentRaw = await this.prisma.task.findMany({
-      where: { ...MGMT_TAG_FILTER, OR: [overdueTaskWhere(today), { status: 'submitted' }] },
+      where: { ...ON_BOARD, OR: [overdueTaskWhere(today), { status: 'submitted' }] },
       include: { assignedTo: { select: { name: true } } },
       orderBy: [{ dueDate: 'asc' }],
       take: 200,
@@ -177,6 +184,8 @@ export class ManagementService {
       assignedByPosition: t.createdById ? (creators?.pos.get(t.createdById) ?? null) : null,
       dueDate: t.dueDate,
       projectName: t.projectName, unitNo: t.unitNo, customerName: t.customerName,
+      agencyName: t.agency?.name ?? null,
+      teamRequest: isTeamRequestTask(t),
       overdueDays: overdueDays > 0 ? overdueDays : 0,
       submittedAt: t.submittedAt,
     };
@@ -199,7 +208,8 @@ export class ManagementService {
     }
   }
 
-  // ดึงชื่อ + ตำแหน่ง ของผู้ assign (createdById = user id) แบบ batch
+  // ดึงชื่อ + ตำแหน่ง ของผู้ assign แบบ batch. `createdById` is a user id on tasks assigned here and an
+  // EMPLOYEE id on tasks made through /tasks (agency requests), so both are looked up.
   private async loadCreators(createdByIds: (string | null | undefined)[]) {
     const ids = [...new Set(createdByIds.filter(Boolean))] as string[];
     const name = new Map<string, string>();
@@ -207,10 +217,14 @@ export class ManagementService {
     if (!ids.length) return { name, pos };
     const [users, emps] = await Promise.all([
       this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
-      this.prisma.employee.findMany({ where: { userId: { in: ids } }, select: { userId: true, position: true, jobPosition: { select: { name: true } } } }),
+      this.prisma.employee.findMany({ where: { OR: [{ userId: { in: ids } }, { id: { in: ids } }] }, select: { id: true, name: true, userId: true, position: true, jobPosition: { select: { name: true } } } }),
     ]);
     for (const u of users) name.set(u.id, u.name);
-    for (const e of emps) if (e.userId) pos.set(e.userId, e.jobPosition?.name ?? this.posLabel(e.position) ?? '');
+    for (const e of emps) {
+      const position = e.jobPosition?.name ?? this.posLabel(e.position) ?? '';
+      if (e.userId) pos.set(e.userId, position);
+      if (ids.includes(e.id)) { name.set(e.id, e.name); pos.set(e.id, position); }
+    }
     return { name, pos };
   }
 
@@ -238,7 +252,7 @@ export class ManagementService {
     const ids = emps.map((e) => e.id);
     const [tasks, leaves] = await Promise.all([
       this.prisma.task.findMany({
-        where: { ...MGMT_TAG_FILTER, status: { in: OPEN }, OR: [{ assignedToId: { in: ids } }, { assigneeIds: { hasSome: ids } }] },
+        where: { ...ON_BOARD, status: { in: OPEN }, OR: [{ assignedToId: { in: ids } }, { assigneeIds: { hasSome: ids } }] },
         select: { assignedToId: true, assigneeIds: true, status: true, dueDate: true, carryCount: true },
       }),
       this.prisma.leaveRequest.findMany({
@@ -267,9 +281,9 @@ export class ManagementService {
   // ── 3. Task list ─────────────────────────────────────────────────────────
   async list(user: RequestUser, filter = 'all', search = '', employeeId = '') {
     const today = this.today();
-    // Option A — the Management task list is scoped to manager-assigned tasks (see MGMT_TAGS).
-    const where: any = { ...MGMT_TAG_FILTER };
-    const and: any[] = [];
+    // Option A — the Management task list is scoped to manager-assigned tasks (see MGMT_TASKS).
+    const where: any = {};
+    const and: any[] = [MGMT_TASKS];
     if (!this.isManager(user)) {
       const empId = await this.myEmployeeId(user);
       and.push(empId ? onTask(empId) : { assignedToId: '__none__' });
@@ -287,21 +301,26 @@ export class ManagementService {
     else if (filter === 'awaiting') where.status = 'submitted';
     else if (filter === 'done') where.status = 'done';
     else where.status = { notIn: ['cancelled'] };
-    if (and.length) where.AND = and;
+    // requests about an agency sent to staff (Agency Approvals, "New request"), whatever their type
+    if (filter === 'requests') and.push(TEAM_REQUEST_WHERE);
+    where.AND = and;
 
     if (search.trim()) {
       const q = search.trim();
       where.OR = [
         { title: { contains: q, mode: 'insensitive' } },
         { customerName: { contains: q, mode: 'insensitive' } },
+        { agency: { name: { contains: q, mode: 'insensitive' } } },
         { projectName: { contains: q, mode: 'insensitive' } },
         { unitNo: { contains: q, mode: 'insensitive' } },
         { assignedTo: { name: { contains: q, mode: 'insensitive' } } },
       ];
     }
     const rows = await this.prisma.task.findMany({
-      where, include: { assignedTo: { select: { name: true, position: true, jobPosition: { select: { name: true } } } } },
-      orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }], take: 300,
+      where,
+      include: { assignedTo: { select: { name: true, position: true, jobPosition: { select: { name: true } } } }, agency: { select: { name: true } } },
+      // requests newest first: the one just sent may have no due date, which sorts last
+      orderBy: filter === 'requests' ? [{ createdAt: 'desc' }] : [{ dueDate: 'asc' }, { createdAt: 'desc' }], take: 300,
     });
     const creators = await this.loadCreators(rows.map((r) => r.createdById));
     const shaped = rows.map((t) => this.shape(t, today, creators));
@@ -316,7 +335,7 @@ export class ManagementService {
     const today = this.today();
     const rows = await this.prisma.task.findMany({
       where: { ...onTask(empId), status: { in: OPEN } },
-      include: { assignedTo: { select: { name: true, position: true, jobPosition: { select: { name: true } } } } },
+      include: { assignedTo: { select: { name: true, position: true, jobPosition: { select: { name: true } } } }, agency: { select: { name: true } } },
       take: 300,
     });
     const creators = await this.loadCreators(rows.map((r) => r.createdById));

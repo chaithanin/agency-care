@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { notReportOnlyWhere } from '../common/reporting-metrics';
 
 @Injectable()
 export class AgencyScoreService {
@@ -26,6 +27,7 @@ export class AgencyScoreService {
           agencyId,
           status: 'done',
           planDate: { gte: new Date(Date.now() - 30 * 86400000) },
+          ...notReportOnlyWhere(),
         },
       }),
       this.prisma.visitPlan.count({
@@ -33,6 +35,7 @@ export class AgencyScoreService {
           agencyId,
           status: 'done',
           planDate: { gte: new Date(Date.now() - 90 * 86400000) },
+          ...notReportOnlyWhere(),
         },
       }),
       this.prisma.visitReport

@@ -9,6 +9,7 @@ import { AGENCY_FILES_OMIT } from '../common/agency-bulk-omit';
 import {
   physicalVisitWhere, isPhysicalVisitDone, isCallTextDone, isVisitAgencyDone, CALL_TEXT_TEMPLATE,
 } from '../common/reporting-metrics';
+import { reportOnlyType } from '../common/report-types';
 import {
   SALES_LIST_BASIS, bySeller, salesListRow, salesListTotals, sortSalesList,
 } from './sales-list.rules';
@@ -209,8 +210,11 @@ export class ReportService {
     // แปลง actionType (เก็บได้ทั้ง key เช่น 'visit_agency' และ label เช่น 'Visit Agency Office')
     // → หมวดมาตรฐาน 1 ใน 9 คอลัมน์รายงาน
     const canonPlanKey = (
-      at: string | null | undefined, vt: string | null | undefined, hasTrain: boolean,
+      at: string | null | undefined, vt: string | null | undefined, hasTrain: boolean, tpl?: string | null,
     ): keyof Pick<EmpRow, 'visit_agency' | 'agency_brings_client' | 'training' | 'other' | 'call' | 'orientation' | 'customer' | 'holding' | 'followupCustomer'> => {
+      // a report type chosen on the report says its own column (2026-12-08, common/report-types.ts)
+      const own = reportOnlyType(tpl);
+      if (own) return own.column;
       if (vt === 'agency_brings_client') return 'agency_brings_client';
       if (hasTrain) return 'training';
       if (vt === 'visit_agency') return 'visit_agency';
@@ -254,7 +258,8 @@ export class ReportService {
         // physical visitedSuccessfully / agencyClosed split. `completed`/Completion % are untouched.
         if (p.workflowTemplate === CALL_TEXT_TEMPLATE) {
           row.callText++;
-        } else {
+        } else if (!reportOnlyType(p.workflowTemplate)) {
+          // a report type without a visit (2026-12-08) is neither: it is in its own column below
           if (isVisitAgencyDone(p)) row.visitAgency++;
           if (p.outcome === 'agency_closed') row.agencyClosed++;
           else row.visitedSuccessfully++;
@@ -271,7 +276,7 @@ export class ReportService {
 
       // จัดหมวดกิจกรรม: report.visitType/purposes เป็นหลัก, ไม่มีรายงาน → actionType (รองรับทั้ง key + label)
       const hasTrain = (p.report?.purposes ?? []).includes('training');
-      row[canonPlanKey(p.actionType, p.report?.visitType, hasTrain)]++;
+      row[canonPlanKey(p.actionType, p.report?.visitType, hasTrain, p.workflowTemplate)]++;
     }
 
     // รวม sales/closer ที่ active ทุกคน (แม้ 0 กิจกรรม) — sale ที่เพิ่งสร้าง/ยังไม่มีงานก็โผล่ในรายงาน
@@ -420,7 +425,7 @@ export class ReportService {
     const breakMap = new Map<string, BreakRow>();
     for (const p of plans) {
       const hasTrain = (p.report?.purposes ?? []).includes('training');
-      const key = canonPlanKey(p.actionType, p.report?.visitType, hasTrain);
+      const key = canonPlanKey(p.actionType, p.report?.visitType, hasTrain, p.workflowTemplate);
       if (!breakMap.has(key)) {
         breakMap.set(key, { key, label: (ACT_LABEL as Record<string, string>)[key] ?? key, planned: 0, completed: 0, pending: 0, cancelled: 0, missed: 0 });
       }
@@ -575,7 +580,7 @@ export class ReportService {
         createdAt: p.createdAt.toISOString(),
         activityDate: p.planDate.toISOString(),
         employeeName: p.employee?.name ?? '',
-        keyActivity: p.actionType ?? 'visit',
+        keyActivity: reportOnlyType(p.workflowTemplate)?.label ?? p.actionType ?? 'visit',
         subject: p.requestDetails ?? '',
         customer: p.agency?.name ?? '',
         contactName: ck?.contactName || p.agency?.managerName || '',

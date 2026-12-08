@@ -128,9 +128,13 @@ describe('the printed columns', () => {
     expect(cell('Customer Type', { customerType: null })).toBe('—');
   });
 
-  it('Category still reads from workflowTemplate, unchanged', () => {
-    expect(cell('Category', { workflowTemplate: 'routine_visit' })).toBe('Visit Agency');
-    expect(cell('Category', { workflowTemplate: 'call_appointment' })).toBe('Call / Text');
+  // Moved 2026-12-08: the Category is the type of report, in the owner's words, Call and Text apart.
+  it('Category is the type of report', () => {
+    expect(cell('Category', { workflowTemplate: 'routine_visit' })).toBe('We Visit the Agency Office');
+    expect(cell('Category', { workflowTemplate: 'call_appointment' })).toBe('Call / Text'); // nobody said which
+    expect(cell('Category', { workflowTemplate: 'call_appointment', communicationType: 'text' })).toBe('Text');
+    expect(cell('Category', { workflowTemplate: 'old_customer' })).toBe('Old Customer');
+    expect(cell('Category', { workflowTemplate: null })).toBe('—');
   });
 
   it('the short time columns do not wrap — "10:05 – 11:20" split over two lines is unreadable', () => {

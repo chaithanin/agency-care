@@ -5,6 +5,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
+import { RowNoCell, RowNoHead } from '../components/RowNo';
 import { api, errMsg } from '../api/client';
 import { toast } from '../components/toast';
 import { TableSkeletonBlock } from '../components/Skeletons';
@@ -351,11 +352,12 @@ export default function MangoCommissionPage() {
               <Paper variant="outlined" sx={{ overflowX: 'auto', mb: 2 }}>
                 <Table size="small">
                   <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
-                    <TableCell>Agency</TableCell><TableCell align="right">Commission</TableCell><TableCell align="right">Lines</TableCell><TableCell>Last</TableCell>
+                    <RowNoHead /><TableCell>Agency</TableCell><TableCell align="right">Commission</TableCell><TableCell align="right">Lines</TableCell><TableCell>Last</TableCell>
                   </TableRow></TableHead>
                   <TableBody>
-                    {daily.agencies.map((a) => (
+                    {daily.agencies.map((a, i) => (
                       <TableRow key={a.agencyId} hover>
+                        <RowNoCell n={i + 1} />
                         <TableCell>
                           <Link component={RouterLink} to={`/agencies/${a.agencyId}?tab=Commission`} underline="hover">{a.name}</Link>
                           <Typography variant="caption" color="text.secondary" display="block">{a.code}{a.agents.length ? ` · Mango: ${a.agents.join(', ')}` : ''}</Typography>
@@ -376,8 +378,9 @@ export default function MangoCommissionPage() {
                   <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
                     <Table size="small">
                       <TableBody>
-                        {daily.notLinked.map((a) => (
+                        {daily.notLinked.map((a, i) => (
                           <TableRow key={`${a.agentCode}:${a.name}`}>
+                            <RowNoCell n={i + 1} />
                             <TableCell>{a.name}{a.agentCode ? <Typography variant="caption" color="text.secondary" display="block">{a.agentCode}</Typography> : null}</TableCell>
                             <TableCell><Typography variant="caption" color="warning.main">{a.why}</Typography></TableCell>
                             <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(a.total)}</TableCell>

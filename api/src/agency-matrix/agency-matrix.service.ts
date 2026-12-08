@@ -9,6 +9,8 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { bangkokToday, requireDayUTC } from '../common/day-range';
 import { checkCallOrText } from '../common/call-or-text';
+import { REPORT_ONLY_KEYS, REPORT_ONLY_TYPES, reportOnlyType } from '../common/report-types';
+import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
@@ -276,11 +278,13 @@ export class AgencyMatrixService {
     // a plain direct-recorded call (call_followup) keeps its existing dialog behavior, untouched.
     const navPlanIdByKey = new Map<string, string>();
     for (const vp of vps) {
-      const type = this.visitActionToMatrix(vp.actionType, vp.status);
+      // a report type with no visit and no call says its own letter (2026-12-08)
+      const own = reportOnlyType(vp.workflowTemplate);
+      const type = own?.matrix ?? this.visitActionToMatrix(vp.actionType, vp.status);
       const dstr = ymd(vp.planDate);
       const key = `${vp.agencyId}|${dstr}|${type}`;
       const isCallText = vp.workflowTemplate === 'call_appointment';
-      const navigable = type === 'plan' || type === 'visit' || (type === 'call' && isCallText);
+      const navigable = type === 'plan' || type === 'visit' || (type === 'call' && isCallText) || !!own;
       if (navigable && !navPlanIdByKey.has(key)) navPlanIdByKey.set(key, vp.id);
       // #call-text-redesign — suppress the PREMATURE C cell for a pending Call/Text plan (its P cell
       // represents it until the whole workflow completes; the C ✓ appears only once status=done).
@@ -307,12 +311,17 @@ export class AgencyMatrixService {
     const isVisitFamilyAction = (a: string | null | undefined) =>
       !['call', 'visit_us', 'bring_customer', 'other'].includes(a ?? '');
     const visitFamilyByAgencyDate = new Map<string, { id: string; createdAt: number }>();
+    // A plan whose type was changed to a report-only type keeps its P mark (2026-12-08): with no visit
+    // that day, that is the plan the P cell was made for, and the cell still opens it.
+    const retypedByAgencyDate = new Map<string, { id: string; createdAt: number }>();
     for (const vp of vps) {
-      if (!isVisitFamilyAction(vp.actionType)) continue;
+      const retyped = !!reportOnlyType(vp.workflowTemplate);
+      if (!retyped && !isVisitFamilyAction(vp.actionType)) continue;
+      const into = retyped ? retypedByAgencyDate : visitFamilyByAgencyDate;
       const k = `${vp.agencyId}|${ymd(vp.planDate)}`;
       const createdAt = (vp.createdAt as Date | null)?.getTime() ?? 0;
-      const prev = visitFamilyByAgencyDate.get(k);
-      if (!prev || createdAt < prev.createdAt) visitFamilyByAgencyDate.set(k, { id: vp.id, createdAt });
+      const prev = into.get(k);
+      if (!prev || createdAt < prev.createdAt) into.set(k, { id: vp.id, createdAt });
     }
 
     // Link explicit plan/visit/call marks back to their VisitPlan (synthetic cells already carry it).
@@ -326,6 +335,9 @@ export class AgencyMatrixService {
       // (genuinely legacy marks keep opening the legacy dialog — never /visits/undefined).
       if (!c.visitPlanId && (c.activityType === 'plan' || c.activityType === 'visit')) {
         c.visitPlanId = visitFamilyByAgencyDate.get(`${c.agencyId}|${c.date}`)?.id ?? null;
+      }
+      if (!c.visitPlanId && c.activityType === 'plan') {
+        c.visitPlanId = retypedByAgencyDate.get(`${c.agencyId}|${c.date}`)?.id ?? null;
       }
     }
 
@@ -671,13 +683,13 @@ export class AgencyMatrixService {
       // Broadened match (see matchByCanonicalActionType) so a free-text/blank-purpose visit
       // plan reverts too, not just one whose actionType is the literal string 'visit'.
       await this.prisma.visitPlan.updateMany({
-        where: { agencyId, employeeId, planDate: date, ...this.matchByCanonicalActionType('visit'), status: 'done' as never },
+        where: { agencyId, employeeId, planDate: date, ...this.matchByCanonicalActionType('visit'), AND: [notReportOnlyWhere()], status: 'done' as never },
         data: { status: 'pending' as never },
       });
     } else {
       // call / visit_us มี actionType ของตัวเอง → cancel ได้เลย (matrix ไม่แสดง cancelled)
       await this.prisma.visitPlan.updateMany({
-        where: { agencyId, employeeId, planDate: date, ...this.matchByCanonicalActionType(type) },
+        where: { agencyId, employeeId, planDate: date, ...this.matchByCanonicalActionType(type), AND: [notReportOnlyWhere()] },
         data: { status: 'cancelled' as never },
       });
     }
@@ -775,6 +787,7 @@ export class AgencyMatrixService {
         where: {
           agencyId, employeeId, planDate: date,
           ...this.matchByCanonicalActionType('visit'),
+          AND: [notReportOnlyWhere()],
           status: { in: ['pending', 'waiting_confirmation', 'confirmed', 'on_route'] as never },
         },
         orderBy: { createdAt: 'asc' },
@@ -855,6 +868,8 @@ export class AgencyMatrixService {
       where: {
         agencyId, employeeId, planDate: date,
         ...this.matchByCanonicalActionType(actionType),
+        // a report-only plan (2026-12-08) is finished by its report, never by a Matrix mark
+        AND: [notReportOnlyWhere()],
         // #call-text-redesign — a Call / Text creation must ONLY ever match/reuse an existing
         // Call / Text plan, never touch or convert a direct-recorded call_followup plan (which also
         // has actionType='call'). This keeps call_followup's behavior fully isolated (§15).
@@ -887,6 +902,19 @@ export class AgencyMatrixService {
         },
       });
       return existing.id;
+    }
+    // The day already has a report of this letter (an agency that came to us, a customer it brought):
+    // the mark belongs to it. Its status is its own report's, and a second plan would count twice.
+    if (actionType !== 'visit' && actionType !== 'call') {
+      const reported = await this.prisma.visitPlan.findFirst({
+        where: {
+          agencyId, employeeId, planDate: date, actionType, status: { not: 'cancelled' as never },
+          workflowTemplate: { in: REPORT_ONLY_KEYS.filter((k) => REPORT_ONLY_TYPES[k].matrix === actionType) },
+        },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      });
+      if (reported) return reported.id;
     }
     const created = await this.prisma.visitPlan.create({
       data: { agencyId, employeeId, planDate: date, actionType, status: vstatus as never, note: markNote ?? null, requestDetails, callNote, purpose: purpose ?? [], workflowTemplate: workflowTemplate ?? null, plannedCommunicationType: plannedCommunicationType ?? null },

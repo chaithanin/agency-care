@@ -12,10 +12,11 @@ import { StorageService, UploadFile } from '../storage/storage.service';
 import { isPlanExemptPosition, isSupportManagerPosition, FIELD_VISIT_POSITIONS } from '../common/positions';
 import { overdueDays } from '../common/overdue-plan';
 import { checkCallOrText } from '../common/call-or-text';
+import { REPORT_ONLY_KEYS, isReportOnlyType, reportVisitType } from '../common/report-types';
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
-import { templateFor, NEXT_ACTIONS, platformsFor, settleTerminalStatus, isReportGatedTemplate, requiresOutcome } from './visit-workflow.service';
+import { templateFor, NEXT_ACTIONS, platformsFor, settleTerminalStatus, isReportGatedTemplate, requiresOutcome, hasShortReport } from './visit-workflow.service';
 import { dayKey, dayOffError, dayOffIndex, isOffOn } from '../staff-schedule/day-off.rules';
 import { normalisePlanItems, spreadPlan, validDay } from './plan-spread.rules';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
@@ -902,7 +903,7 @@ export class VisitService {
     // "Result / Next Action" field. Every other template keeps the original 4-item gate unchanged.
     // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for both guided
     // templates; "Conversation" is relabeled "Result / Next Action". Every other template unchanged.
-    const guided = ['routine_visit', 'call_appointment'].includes(templateFor(plan));
+    const guided = hasShortReport(plan);
     // Photo (กล้อง) + GPS (โลเคชั่น) ไม่บังคับแล้ว — เหลือเฉพาะฟิลด์เนื้อหา
     const items = [
       { key: 'summary', label: 'Meeting Summary', ok: !!plan.report?.summary?.trim() },
@@ -963,7 +964,7 @@ export class VisitService {
     const pending: { planId: string; agency: string; planDate: Date; missing: string[] }[] = [];
     for (const p of plans) {
       const missing: string[] = [];
-      const guided = ['routine_visit', 'call_appointment'].includes(templateFor(p));
+      const guided = hasShortReport(p);
       if (!p.report?.summary?.trim()) missing.push('Meeting Summary');
       if (!p.report?.conversation?.trim() && !(convMap.get(p.id) ?? 0)) missing.push(guided ? 'Result / Next Action' : 'Conversation');
       // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for the guided
@@ -1080,7 +1081,7 @@ export class VisitService {
       // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for the
       // guided templates; not required here.
       !!p.report?.summary?.trim() && !!p.nextActionType
-      && (['routine_visit', 'call_appointment'].includes(templateFor(p)) || !!p.outcome);
+      && (hasShortReport(p) || !!p.outcome);
     return {
       plans,
       visited,
@@ -1158,7 +1159,7 @@ export class VisitService {
       missing: [
         !p.report?.summary?.trim() ? 'Meeting Summary' : null,
         !p.nextActionType ? 'Next Action' : null,
-        !['routine_visit', 'call_appointment'].includes(templateFor(p)) && !p.outcome ? 'Result' : null,
+        !hasShortReport(p) && !p.outcome ? 'Result' : null,
       ].filter(Boolean) as string[],
     }));
   }
@@ -1596,7 +1597,8 @@ export class VisitService {
     // at checkout. Discussion/Summary and "Result / Next Action" (stored in the existing
     // `conversation` column, relabeled on the frontend) are the two mandatory fields. Other
     // templates are unaffected — they keep the checkout-time gate (see checkout() above).
-    if (templateFor(plan) === 'routine_visit') {
+    // The report-only types (2026-12-08) are the same short report, with nobody's name required.
+    if (templateFor(plan) === 'routine_visit' || isReportOnlyType(templateFor(plan))) {
       const missing: string[] = [];
       if (!dto.summary?.trim()) missing.push('Discussion / Summary');
       if (!dto.conversation?.trim()) missing.push('Result / Next Action');
@@ -1617,7 +1619,7 @@ export class VisitService {
     }
     const data = {
       purposes: dto.purposes,
-      visitType: dto.visitType,
+      visitType: isReportOnlyType(templateFor(plan)) ? reportVisitType(templateFor(plan), plan.report?.visitType) : dto.visitType,
       summary: dto.summary,
       conversation: dto.conversation,
       problems: dto.problems,
@@ -1709,7 +1711,8 @@ export class VisitService {
     // visitType / purposes / text labels / regex inference. Only the two R1-supported templates are
     // honored; any other value (incl. legacy/other templates not yet in scope) is ignored and behaves
     // as "All", so a stray query param can never silently drop or reinterpret historical records.
-    const REPORT_TEMPLATE_FILTERS = new Set(['routine_visit', 'call_appointment']);
+    // The report-only types (2026-12-08) are values of the same column, so they filter the same way.
+    const REPORT_TEMPLATE_FILTERS = new Set<string>(['routine_visit', 'call_appointment', ...REPORT_ONLY_KEYS]);
     const templateFilter =
       params.workflowTemplate && REPORT_TEMPLATE_FILTERS.has(params.workflowTemplate)
         ? params.workflowTemplate

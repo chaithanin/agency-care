@@ -13,6 +13,7 @@ import GroupsIcon from '@mui/icons-material/Groups';
 import HandshakeIcon from '@mui/icons-material/Handshake';
 import StorefrontIcon from '@mui/icons-material/Storefront';
 import { api, errMsg } from '../api/client';
+import { RowNoText } from '../components/RowNo';
 import EmptyState from '../components/EmptyState';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import LoadError from '../components/LoadError';
@@ -58,6 +59,8 @@ interface Lead {
   contacts?: ContactEntry[];
   appointments?: ApptEntry[];
   siteVisits?: SiteVisitEntry[];
+  /** List rows only: the newest contact note or site visit report (2026-12-08). */
+  latestReport?: { kind: string; text: string; at: string } | null;
   marketingItems?: MarketingEntry[];
   onboardingChecklist?: Record<string, boolean>;
   qualHasOffice?: boolean;
@@ -543,7 +546,7 @@ function PipelineView({ leads, onSelect, onRefresh }: { leads: Lead[]; onSelect:
                     ref={provided.innerRef}
                     {...provided.droppableProps}
                     sx={{
-                      minWidth: 220,
+                      width: 290,
                       flexShrink: 0,
                       bgcolor: snapshot.isDraggingOver ? 'action.hover' : 'transparent',
                       borderRadius: '8px',
@@ -580,9 +583,21 @@ function PipelineView({ leads, onSelect, onRefresh }: { leads: Lead[]; onSelect:
                                 {lead.province && <Typography fontSize={11} color="text.secondary">{lead.province}</Typography>}
                                 <Stack direction="row" spacing={0.5} mt={0.5} alignItems="center">
                                   <Chip label={statusLabel(lead.status)} size="small" color={statusColor(lead.status)} sx={{ fontSize: 10, height: 18 }} />
-                                  {/* AgencyLead.assignedTo is an Employee relation - an EMPLOYEE id. */}
-                                  {lead.assignedTo && <Typography fontSize={11} color="text.secondary" component="span" sx={{ minWidth: 0 }}><StaffName name={lead.assignedTo.name} employeeId={lead.assignedTo.id} inline variant="inherit" size={16} /></Typography>}
                                 </Stack>
+                                {/* Whose agency it is, by face, and the last thing they wrote (2026-12-08). */}
+                                <Box sx={{ mt: 0.75, p: 1, borderRadius: 1, bgcolor: 'action.hover' }}>
+                                  {/* AgencyLead.assignedTo is an Employee relation - an EMPLOYEE id. */}
+                                  {lead.assignedTo
+                                    ? <StaffName name={lead.assignedTo.name} employeeId={lead.assignedTo.id} size={48} />
+                                    : <Typography fontSize={12} color="text.secondary">No seller assigned</Typography>}
+                                  <Typography fontSize={12} fontWeight={800} sx={{ mt: 0.75 }}>Seller report</Typography>
+                                  {lead.latestReport ? (
+                                    <>
+                                      <Typography fontSize={12.5} title={lead.latestReport.text} sx={{ lineHeight: 1.4, wordBreak: 'break-word', display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{lead.latestReport.text}</Typography>
+                                      <Typography fontSize={11} color="text.secondary">{lead.latestReport.kind === 'visit' ? 'Site visit' : 'Contact'} · {fmtDate(lead.latestReport.at)}</Typography>
+                                    </>
+                                  ) : <Typography fontSize={12} color="text.secondary">No report yet</Typography>}
+                                </Box>
                                 <Typography fontSize={11} color="text.disabled" mt={0.25}>{fmtDate(lead.createdAt)}</Typography>
                               </CardContent>
                             </Card>
@@ -629,7 +644,7 @@ function ListView({ leads, onSelect, filtered, onClear, onCreate }: {
           onCreate={onCreate} createLabel="New Lead" />
       ))}
       <Stack spacing={1}>
-        {leads.map(lead => (
+        {leads.map((lead, i) => (
           <Card
             key={lead.id}
             variant="outlined"
@@ -639,8 +654,13 @@ function ListView({ leads, onSelect, filtered, onClear, onCreate }: {
             <CardContent sx={{ py: '10px !important' }}>
               <Grid container alignItems="center" spacing={1}>
                 <Grid item xs={12} sm={4}>
-                  <Typography fontWeight={700}>{lead.agencyName}</Typography>
-                  <Typography variant="body2" color="text.secondary">{lead.contactPerson} · {lead.phone}</Typography>
+                  <Stack direction="row" spacing={1}>
+                    <RowNoText n={i + 1} />
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography fontWeight={700}>{lead.agencyName}</Typography>
+                      <Typography variant="body2" color="text.secondary">{lead.contactPerson} · {lead.phone}</Typography>
+                    </Box>
+                  </Stack>
                 </Grid>
                 <Grid item xs={6} sm={2}>
                   <Typography variant="caption" color="text.secondary">Province</Typography>

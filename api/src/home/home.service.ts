@@ -12,6 +12,7 @@ import {
 import { labelFromKey, prettyValue } from './pretty-value';
 import { bangkokDay, capitalise, feedKindOf, foldFeed, matrixFeedEntry, planChange, reportHeadline, shortDay } from './feed-describe.rules';
 import { SELLING_POSITIONS } from '../common/positions';
+import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { NotificationService } from '../notification/notification.service';
 import { overdueTaskWhere } from '../task/task-overdue.rules';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -449,7 +450,7 @@ export class HomeService {
   async summary(userId: string) {
     const emp = await this.resolveEmployee(userId);
     const [visit, newLeads, wonDeals, completedOrder, totalCase, sentQuotation] = await Promise.all([
-      emp ? this.prisma.visitPlan.count({ where: { employeeId: emp.id, status: 'done' } }) : 0,
+      emp ? this.prisma.visitPlan.count({ where: { employeeId: emp.id, status: 'done', ...notReportOnlyWhere() } }) : 0,
       this.prisma.customerLead.count({ where: { primaryType: 'lead' } }),
       this.prisma.customerRecord.count({ where: { kind: 'deal', status: 'Won' } }),
       this.prisma.customerRecord.count({ where: { kind: 'sales_order', status: 'Created' } }),
@@ -555,7 +556,7 @@ export class HomeService {
       }),
       this.prisma.visitPlan.groupBy({
         by: ['employeeId'],
-        where: { employeeId: { in: empIds }, status: 'done', ...within('planDate') },
+        where: { employeeId: { in: empIds }, status: 'done', ...within('planDate'), ...notReportOnlyWhere() },
         _count: { _all: true },
       }),
       this.prisma.appointment.groupBy({

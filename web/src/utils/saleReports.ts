@@ -1,6 +1,8 @@
 // Venio-style report — "Sale Activity Report Of [date]" (detailed activity log)
 // Data from /reports/activity-detail
 
+import { planTypeLabel } from './reportTypes';
+
 export interface ActivityDetailRow {
   createdAt: string;
   activityDate: string;
@@ -315,7 +317,7 @@ export function openStyledReport(opts: {
   return true;
 }
 
-// ── Management Activity Report (Visit Agency & Call / Text) ──
+// ── Management Activity Report (every type of report, utils/reportTypes.ts) ──
 // The exact 11-column set the All Appointments page used to export. Now shared by the Activity Plan
 // "Routine Visits, Calls & Text" tab so its PDF and CSV are byte-for-byte the same report.
 const RV_NEXT_ACTION_LABELS: Record<string, string> = {
@@ -327,7 +329,6 @@ const RV_VISIT_STATUS_LABELS: Record<string, string> = {
   on_route: 'On Route', done: 'Done', postponed: 'Postponed', cancelled: 'Cancelled',
 };
 const rvDate = (v?: string | null) => (v ? new Date(v).toLocaleDateString('en-GB') : '—');
-const rvCat = (w?: string | null) => (w === 'routine_visit' ? 'Visit Agency' : w === 'call_appointment' ? 'Call / Text' : '—');
 
 // #activity-report-time (owner, 2026-10-30: "+ ADD Time") — clock time, 24h, local.
 const rvClock = (v?: string | null) => {
@@ -349,7 +350,7 @@ const rvActual = (from?: string | null, to?: string | null) => {
   const b = rvClock(to);
   return b && b !== a ? `${a} – ${b}` : a;
 };
-export const ACTIVITY_REPORT_TITLE = 'Management Activity Report — Visit Agency & Call / Text';
+export const ACTIVITY_REPORT_TITLE = 'Management Activity Report';
 export function activityReportColumns(): RptCol[] {
   return [
     { label: 'Date', get: (x) => rvDate(x.date) },
@@ -359,7 +360,7 @@ export function activityReportColumns(): RptCol[] {
     { label: 'Actual', align: 'center', nowrap: true, get: (x) => rvActual(x.actualFrom, x.actualTo) },
     { label: 'Salesperson', get: (x) => x.salesperson ?? '—' },
     { label: 'Agency', get: (x) => (x.agency ? `${x.agency.name}${x.agency.code ? ` (${x.agency.code})` : ''}` : '—') },
-    { label: 'Category', get: (x) => rvCat(x.workflowTemplate) },
+    { label: 'Category', get: (x) => planTypeLabel(x) || '—' },
     { label: 'Customer Type', get: (x) => x.customerType ?? '—' },
     { label: 'Plan Note', get: (x) => x.planNote ?? '—' },
     { label: 'Discussion', get: (x) => x.discussion ?? '—' },
