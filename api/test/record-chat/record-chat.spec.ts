@@ -25,7 +25,7 @@ function chatWorld(tables: Record<string, Row[]> = {}) {
   for (const u of w.t.user) u.employee = w.t.employee.find((e) => e.userId === u.id) ?? null;
   const told: Array<{ to: string; key: string; title: string; body: string; type: string; link: string; ring?: string }> = [];
   const notify = { createInAppFor: jest.fn(async (key: string, to: string, title: string, body: string, type: string, link: string, push?: Row) => { told.push({ to, key, title, body, type, link, ring: push?.ring }); return { id: 'n' }; }) } as any;
-  const management = new ManagementService(w.db as any, notify, {} as any, undefined, undefined, w.audit as any, w.svc);
+  const management = new ManagementService(w.db as any, notify, {} as any, undefined, undefined, w.audit as any, w.svc, w.realtime as any);
   const tasks = new TaskService(w.db as any, {} as any, {} as any, w.audit as any, {} as any, notify, w.gate as any, undefined, undefined, w.svc);
   const chat = new RecordChatService(w.db as any, w.audit as any, w.realtime as any, notify, management, tasks, w.svc);
   const texts = async (who: any, type: string, id: string) => (await chat.read(who, type, id)).messages.map((m) => m.body);
@@ -82,6 +82,8 @@ describe('an activity and the task made from it are ONE conversation', () => {
     const w = chatWorld({ task: [task('t1', { visitPlanId: 'p1' })] });
     await w.management.remind(MGR, 't1', 'Any news?');
     expect(await w.texts(ANNA, 'visit_plan', 'p1')).toEqual(['Any news?']);
+    // and show at once on an activity page that is open
+    expect(w.realtime.emitChange).toHaveBeenCalledWith('record_chat', { rootType: 'visit_plan', rootId: 'p1' });
   });
 
   it('two activities do not share one', async () => {

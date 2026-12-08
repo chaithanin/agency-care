@@ -29,6 +29,7 @@ import { conversationOfTask, type TaskForChat } from '../record-chat/conversatio
 import { keptAs, linesOf, type Conversation } from '../record-chat/record-chat.rules';
 import { FOLLOW_UP_SOURCE } from '../seller-follow-up/seller-follow-up.rules';
 import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 // The categories live in their own file so the task rules can read them without importing this
 // service (and this service can use the task rules): see task-categories.ts.
@@ -103,6 +104,8 @@ export class ManagementService {
     @Optional() private audit?: AuditService,
     // the follow-up of a report: its task and its activity share one day and time (seller-follow-up/)
     private followUps?: SellerFollowUpService,
+    // a line written here shows at once on the chats that are open (record-chat/)
+    @Optional() private realtime?: RealtimeGateway,
   ) {}
 
   /** Fire-and-forget into the shared audit log; never fails the action it describes. */
@@ -652,12 +655,13 @@ export class ManagementService {
         .createInAppFor('task_mention', userId, `📣 ${user.name ?? 'Somebody'} needs your answer on a task`, `${t.title} — ${preview}`, 'task_mention', link)
         .catch(() => {});
     }
-    // `task_remind` rings on the receiving screen like a phone; an ordinary comment only beeps.
+    // both ring on the receiving screen (owner, 2026-12-08: "every time someone comments ... ring")
     for (const userId of audience) {
       await this.notify
         .createInAppFor('task_nudge', userId, title, `${t.title} — ${preview}`, opts.reminder ? 'task_remind' : 'task_comment', link)
         .catch(() => {});
     }
+    this.realtime?.emitChange('record_chat', { rootType: talk.type, rootId: talk.id });
     return { ...created, authorName: user.name ?? null, mine: true, notified: audience.size + mentionIds.length };
   }
 
