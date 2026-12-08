@@ -21,26 +21,39 @@ export interface FollowUpView {
   state: FollowUpState;
   planId: string | null;
   taskId: string | null;
+  /** The record whose report set it: 'visit_plan' or 'office_visit'. */
+  originType: string;
+  originId: string;
 }
+
+/** GET /visits/plans/:id/follow-up. `next`: set by this activity's report. `of`: what this activity itself is. */
+export interface PlanFollowUps { next: FollowUpView | null; of: FollowUpView | null }
 
 /** What the form holds and sends. */
 export interface FollowUpForm { type: string; date: string; time: string }
 
+/** An activity still running, whose report must end with a follow-up. Same list as LIVE_STATUSES on the server. */
+export const OPEN_PLAN_STATUSES: readonly string[] = ['pending', 'waiting_confirmation', 'confirmed', 'on_route'];
+
 export const tomorrow = (now: Date = new Date()) => shiftYmd(businessToday(now), 1);
 
-/** A new form: tomorrow, and the time left open because it has to be chosen. */
-export const newFollowUp = (now: Date = new Date()): FollowUpForm => ({ type: '', date: tomorrow(now), time: '' });
+/**
+ * The form as it was saved, or a new one: tomorrow, with the time left open because it has to be chosen. On
+ * an activity that was finished without a follow-up none is needed, so nothing is filled in for it.
+ */
+export function followUpFormOf(saved: FollowUpView | null | undefined, required: boolean, now: Date = new Date()): FollowUpForm {
+  if (saved) return { type: saved.action ?? 'other', date: saved.date, time: saved.time };
+  return { type: '', date: required ? tomorrow(now) : '', time: '' };
+}
 
-/** The form as it was saved, or a new one. */
-export const followUpFormOf = (saved: FollowUpView | null | undefined, now: Date = new Date()): FollowUpForm =>
-  (saved ? { type: saved.action ?? 'other', date: saved.date, time: saved.time } : newFollowUp(now));
+export const isBlank = (f: FollowUpForm) => !f.type && !f.date && !f.time;
 
 const same = (f: FollowUpForm, saved?: FollowUpView | null) =>
   !!saved && f.type === (saved.action ?? 'other') && f.date === saved.date && f.time === saved.time;
 
 /** Still to fill in, in the words of the form's labels. An unchanged saved follow-up is complete, whatever its date. */
-export function followUpMissing(f: FollowUpForm, saved?: FollowUpView | null, now: Date = new Date()): string[] {
-  if (same(f, saved)) return [];
+export function followUpMissing(f: FollowUpForm, saved: FollowUpView | null | undefined, required: boolean, now: Date = new Date()): string[] {
+  if (same(f, saved) || (!required && isBlank(f))) return [];
   return [
     ...(NEXT_ACTION_LABELS[f.type] ? [] : ['Next step']),
     ...(f.date && f.date > businessToday(now) ? [] : ['Follow-up date (from tomorrow)']),
