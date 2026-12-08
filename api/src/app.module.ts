@@ -123,6 +123,7 @@ import { AssistantModule } from './assistant/assistant.module';
 import { MarketingReportModule } from './marketing-report/marketing-report.module';
 import { ZohoModule } from './integrations/zoho/zoho.module';
 import { OnlineSaleModule } from './online-sale/online-sale.module';
+import { InboxModule } from './inbox/inbox.module';
 import { MetaModule } from './integrations/meta/meta.module';
 import { MarketingCenterModule } from './marketing-center/marketing-center.module';
 import { SocialCenterModule } from './social-center/social-center.module';
@@ -263,6 +264,7 @@ import { SocialCenterModule } from './social-center/social-center.module';
     MarketingReportModule,
     ZohoModule,
     OnlineSaleModule,
+    InboxModule,
     MetaModule,
     MarketingCenterModule,
     SocialCenterModule,

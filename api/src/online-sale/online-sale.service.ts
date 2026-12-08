@@ -44,7 +44,8 @@ export class OnlineSaleService {
     private readonly customers: CustomerLeadService,
   ) {}
 
-  private async viewer(user: RequestUser) {
+  /** Refuses anybody who may not use Online Sale. The Unified Inbox asks it too. */
+  async viewer(user: RequestUser) {
     const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true, position: true, name: true } }).catch(() => null);
     if (!canUseOnlineSale(user, emp?.position)) throw new ForbiddenException('Online Sale is for Online Sale staff and managers');
     return { employeeId: emp?.id ?? null, name: emp?.name ?? null };

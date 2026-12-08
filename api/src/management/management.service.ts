@@ -8,7 +8,8 @@ import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/n
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { ChatOrigin, originOf } from '../task/task-origin.rules';
-import { chatMessageOf } from '../task-link/task-link.rules';
+import { INBOX_SOURCES, chatMessageOf } from '../task-link/task-link.rules';
+import { canUseOnlineSale } from '../online-sale/online-sale.rules';
 import { Prisma, TaskStatus } from '@prisma/client';
 import { HelpTaskLinkService } from '../help-request/help-task-link.service';
 import { HELP_TASK_TAG } from '../help-request/help-task-link.rules';
@@ -405,13 +406,23 @@ export class ManagementService {
    * Somebody given the task from outside it gets the text in the task's details, not a link that
    * would be refused.
    */
-  private async chatOrigin(user: RequestUser, t: { sourceType?: string | null; sourceId?: string | null }): Promise<ChatOrigin | null> {
+  private async chatOrigin(user: RequestUser, t: { id?: string; sourceType?: string | null; sourceId?: string | null }): Promise<ChatOrigin | null> {
     const from = chatMessageOf(t);
-    if (!from) return null;
+    if (!from) return this.inboxOrigin(user, t);
     const inIt = await soft(() => this.prisma.chatMember.count({
       where: { conversationId: from.conversationId, userId: user.id, leftAt: null, conversation: { archivedAt: null } },
     }), 0);
     return inIt ? { kind: 'message', id: from.messageId, path: `/chat/${from.conversationId}`, label: 'Chat message' } : null;
+  }
+
+  /** The Unified Inbox chat a task was made from, for the people who can open the Inbox. */
+  private async inboxOrigin(user: RequestUser, t: { id?: string; sourceType?: string | null }): Promise<ChatOrigin | null> {
+    if (!t.id || !INBOX_SOURCES.includes(t.sourceType ?? '')) return null;
+    const link = await soft(() => this.prisma.inboxTaskLink.findFirst({ where: { taskId: t.id }, select: { conversationId: true, messageId: true } }), null);
+    if (!link) return null;
+    const emp = await soft(() => this.prisma.employee.findFirst({ where: { userId: user.id }, select: { position: true } }), null);
+    if (!canUseOnlineSale(user, emp?.position)) return null;
+    return { kind: 'message', id: link.messageId ?? link.conversationId, path: `/online-sale/inbox?chat=${link.conversationId}${link.messageId ? `&message=${link.messageId}` : ''}`, label: 'Unified Inbox' };
   }
 
   // ── 4. Assign ────────────────────────────────────────────────────────────

@@ -74,6 +74,48 @@ export function nextStatus(current: string | null | undefined, incoming: string)
   return (RANK[incoming] ?? 0) >= (RANK[current ?? ''] ?? 0) ? incoming : (current as string);
 }
 
+// ─── templates (Unified Inbox, 2026-12-08) ───────────────────────────────────────────────────
+
+/** An approved message with blanks. `fields` names each blank: its number, or its own name. */
+export interface WaTemplate { name: string; language: string; category: string; body: string; footer: string | null; fields: string[]; named: boolean }
+
+const BLANK = /\{\{\s*([a-z0-9_]+)\s*\}\}/gi;
+
+/**
+ * The templates a person can fill in here: approved, with a body, and no blanks anywhere else. One
+ * with a picture or a document at the top, or a link to complete, is left out: it needs more than words.
+ */
+export function templatesFrom(rows: Record<string, unknown>[]): WaTemplate[] {
+  const out: WaTemplate[] = [];
+  for (const r of rows) {
+    const parts = Array.isArray(r.components) ? (r.components as Record<string, any>[]) : [];
+    const part = (t: string) => parts.find((c) => String(c?.type).toUpperCase() === t);
+    const body = s(part('BODY')?.text);
+    const name = s(r.name);
+    const language = s(r.language);
+    const header = part('HEADER');
+    const open = (v: unknown) => typeof v === 'string' && new RegExp(BLANK.source, 'i').test(v);
+    if (r.status !== 'APPROVED' || !body || !name || !language) continue;
+    if (header && (String(header.format).toUpperCase() !== 'TEXT' || open(header.text))) continue;
+    if ((part('BUTTONS')?.buttons as Record<string, unknown>[] | undefined)?.some((b) => open(b.url) || String(b.type).toUpperCase() === 'COPY_CODE' || String(b.type).toUpperCase() === 'OTP')) continue;
+    const fields = [...new Set([...body.matchAll(BLANK)].map((m) => m[1]))];
+    const named = fields.some((f) => !/^\d+$/.test(f));
+    out.push({ name, language, category: s(r.category) ?? '', body, footer: s(part('FOOTER')?.text), fields: named ? fields : fields.sort((a, b) => Number(a) - Number(b)), named });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name) || a.language.localeCompare(b.language));
+}
+
+export function templateText(t: WaTemplate, values: string[]): string {
+  return t.body.replace(BLANK, (all, f: string) => values[t.fields.indexOf(f)] ?? all);
+}
+
+export function templateBody(t: WaTemplate, values: string[]) {
+  return {
+    name: t.name, language: { code: t.language },
+    ...(t.fields.length ? { components: [{ type: 'body', parameters: t.fields.map((f, i) => ({ type: 'text', ...(t.named ? { parameter_name: f } : {}), text: values[i] })) }] } : {}),
+  };
+}
+
 export const externalIdOfWa = (waId: string) => `meta:wa:${waId}`;
 
 /** The Online Lead a new WhatsApp sender becomes: unassigned, no follow-up date, nobody messaged. */

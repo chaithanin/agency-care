@@ -10,6 +10,8 @@ export const ORIGINS = [
   { key: 'fb_lead_ads', label: 'Facebook Lead Ads' },
   { key: 'ig_lead_ads', label: 'Instagram Lead Ads' },
   { key: 'whatsapp', label: 'WhatsApp' },
+  { key: 'fb_message', label: 'Facebook message' },
+  { key: 'ig_message', label: 'Instagram message' },
   { key: 'venio', label: 'Venio' },
   { key: 'excel', label: 'Excel import' },
   { key: 'mango', label: 'Mango sales report' },
@@ -23,6 +25,7 @@ export function originOf(dataSource: string | null | undefined, onlineChannel: s
     case 'zoho_import': return 'zoho';
     case 'meta_lead_ads': return onlineChannel === 'instagram' ? 'ig_lead_ads' : 'fb_lead_ads';
     case 'meta_whatsapp': return 'whatsapp';
+    case 'meta_message': return onlineChannel === 'instagram' ? 'ig_message' : 'fb_message';
     case 'venio_import': return 'venio';
     case 'excel_import': return 'excel';
     case 'mango_sales_report': return 'mango';

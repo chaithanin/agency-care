@@ -3,10 +3,11 @@ import type { Request, Response } from 'express';
 import { Public } from '../../auth/guards';
 import { MetaLeadsService } from './meta-leads.service';
 import { MetaWhatsAppService } from './meta-whatsapp.service';
+import { MetaMessagingService } from './meta-messaging.service';
 import { leadgenChanges, signatureValid } from './meta-leads.rules';
 
 /**
- * Meta's webhook for Lead Ads (2026-11-26, phase 2). Public, because Meta calls it — so every POST
+ * Meta's webhook for Lead Ads, WhatsApp, and Facebook / Instagram messages (2026-11-26, phase 2). Public, because Meta calls it — so every POST
  * must carry Meta's signature over the exact bytes received, made with the app secret. Without
  * META_APP_SECRET nothing is accepted. Without META_WEBHOOK_VERIFY_TOKEN Meta cannot subscribe it;
  * leads then still arrive by the 15-minute read.
@@ -17,7 +18,7 @@ import { leadgenChanges, signatureValid } from './meta-leads.rules';
 export class MetaWebhookController {
   private readonly logger = new Logger(MetaWebhookController.name);
 
-  constructor(private readonly leads: MetaLeadsService, private readonly whatsapp?: MetaWhatsAppService) {}
+  constructor(private readonly leads: MetaLeadsService, private readonly whatsapp?: MetaWhatsAppService, private readonly messages?: MetaMessagingService) {}
 
   @Public()
   @Get('webhook')
@@ -50,6 +51,10 @@ export class MetaWebhookController {
     if (isWhatsApp && this.whatsapp) {
       const body = req.body;
       setImmediate(() => this.whatsapp!.fromWebhook(body).catch((e) => this.logger.error(`Meta webhook (WhatsApp): ${(e as Error).message}`)));
+    } else if (this.messages) {
+      // Facebook and Instagram messages (Unified Inbox, 2026-12-08); a body with none is ignored there
+      const body = req.body;
+      setImmediate(() => this.messages!.fromWebhook(body).catch((e) => this.logger.error(`Meta webhook (messages): ${(e as Error).message}`)));
     }
     return undefined;
   }

@@ -2757,6 +2757,8 @@ model CustomerLead {
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
+  inboxChats InboxConversation[] // Unified Inbox; a plain id in the database, no foreign key
+
   @@index([primaryType, status])
   @@index([nextFollowUpAt])
   @@index([lastContactedAt])
@@ -4293,6 +4295,120 @@ model WaMessage {
   @@index([waId, sentAt])
   @@index([customerLeadId])
   @@map("wa_messages")
+}
+
+// ============================================================
+// Unified Inbox (owner, 2026-12-08) - Online Sale. One row per chat, whichever channel it is on.
+// WhatsApp messages stay in wa_messages, where the customer's page and the WhatsApp Inbox read them;
+// inbox_messages holds the other channels' messages and the team's notes on any chat.
+// ============================================================
+model InboxConversation {
+  id             String    @id @default(cuid())
+  channel        String // whatsapp | facebook | instagram | line
+  accountId      String    @map("account_id") // our side: a WhatsApp number id, a Page, an Instagram account, 'line'
+  contactId      String    @map("contact_id") // their side, as the channel names them
+  name           String?
+  pictureUrl     String?   @map("picture_url")
+  contactType    String    @default("unknown") @map("contact_type") // customer | agency | staff | unknown
+  customerLeadId String?   @map("customer_lead_id")
+  agencyId       String?   @map("agency_id")
+  employeeId     String?   @map("employee_id") // a LINE chat with one of our own people
+  // Given to somebody here. Empty = the customer's own seller, when there is one.
+  assigneeId     String?   @map("assignee_id") // Employee
+  status         String    @default("open") // open | resolved
+  resolvedAt     DateTime? @map("resolved_at")
+  resolvedById   String?   @map("resolved_by_id") // User; empty = no message for 7 days
+  reopenedAt     DateTime? @map("reopened_at")
+  // Only for a chat with no customer. With one, the date is the customer's own next_follow_up_at.
+  followUpAt     DateTime? @map("follow_up_at")
+  labels         String[]  @default([])
+  blockedAt      DateTime? @map("blocked_at")
+  deletedAt      DateTime? @map("deleted_at")
+  lastAt         DateTime  @map("last_at")
+  lastInAt       DateTime? @map("last_in_at")
+  lastText       String?   @map("last_text")
+  lastDirection  String    @default("in") @map("last_direction") // in | out
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  customer CustomerLead? @relation(fields: [customerLeadId], references: [id], onDelete: SetNull)
+
+  @@unique([channel, accountId, contactId])
+  @@index([lastAt])
+  @@index([customerLeadId])
+  @@index([assigneeId])
+  @@map("inbox_conversations")
+}
+
+model InboxMessage {
+  id             String   @id @default(cuid())
+  conversationId String   @map("conversation_id")
+  externalId     String?  @unique @map("external_id") // the channel's own message id; empty on a note
+  direction      String // in | out | note
+  type           String   @default("text")
+  text           String?
+  sentAt         DateTime @map("sent_at")
+  status         String? // out: sent | delivered | read | failed
+  sentById       String?  @map("sent_by_id") // User
+  raw            Json?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([conversationId, sentAt])
+  @@map("inbox_messages")
+}
+
+// The file of a message (either table), once it is in our own private storage.
+model InboxFile {
+  messageId String   @id @map("message_id")
+  path      String
+  mime      String
+  name      String?
+  size      Int?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("inbox_files")
+}
+
+// A task made from a chat, and the messages it was made from. messageId empty = the whole chat.
+model InboxTaskLink {
+  id             String   @id @default(cuid())
+  taskId         String   @map("task_id")
+  conversationId String   @map("conversation_id")
+  messageId      String?  @map("message_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([conversationId])
+  @@index([taskId])
+  @@map("inbox_task_links")
+}
+
+// The Inbox's own boards. `stages` is [{ id, name }] in order.
+model InboxPipeline {
+  id          String   @id @default(cuid())
+  name        String
+  stages      Json
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("inbox_pipelines")
+}
+
+// One person on a board: a customer, or a chat that has no customer. Once on each board.
+model InboxCard {
+  id             String   @id @default(cuid())
+  pipelineId     String   @map("pipeline_id")
+  subjectKey     String   @map("subject_key") // customer:<id> | chat:<id>
+  customerLeadId String?  @map("customer_lead_id")
+  conversationId String?  @map("conversation_id")
+  stageId        String   @map("stage_id")
+  stageAt        DateTime @default(now()) @map("stage_at")
+  createdById    String?  @map("created_by_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@unique([pipelineId, subjectKey])
+  @@map("inbox_cards")
 }
 
 model SocialOauthState {

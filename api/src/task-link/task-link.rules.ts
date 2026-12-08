@@ -26,6 +26,18 @@ export const isClosing = (status: string | null | undefined): boolean => CLOSING
 export const CHAT_MESSAGE_SOURCE = 'chat_message';
 export const WA_MESSAGE_SOURCE = 'wa_message';
 
+/**
+ * Tasks made in the Unified Inbox (2026-12-08): from one Facebook, Instagram or LINE message, from a
+ * whole chat or several of its messages, and "Remind me". One WhatsApp message keeps WA_MESSAGE_SOURCE,
+ * so the customer's page and the WhatsApp Inbox show the same task on it. inbox_task_links says which
+ * messages each came from.
+ */
+export const INBOX_MESSAGE_SOURCE = 'inbox_message';
+export const INBOX_CHAT_SOURCE = 'inbox_chat';
+export const INBOX_REMINDER_SOURCE = 'inbox_reminder';
+/** Sources whose task may have come from the Inbox. Only inbox_task_links says it did. */
+export const INBOX_SOURCES: readonly string[] = [WA_MESSAGE_SOURCE, INBOX_MESSAGE_SOURCE, INBOX_CHAT_SOURCE, INBOX_REMINDER_SOURCE];
+
 /** One person's task of a request about an agency (task/agency-team-request.rules.ts). */
 export const AGENCY_TEAM_REQUEST_SOURCE = 'agency_team_request';
 
@@ -39,6 +51,7 @@ export const AGENCY_TEAM_REQUEST_SOURCE = 'agency_team_request';
  */
 export const PLAIN_SOURCES: readonly string[] = [
   CHAT_MESSAGE_SOURCE, WA_MESSAGE_SOURCE, 'meeting_agenda', 'meeting_attend', 'week_plan', AGENCY_TEAM_REQUEST_SOURCE,
+  INBOX_MESSAGE_SOURCE, INBOX_CHAT_SOURCE, INBOX_REMINDER_SOURCE,
 ];
 
 /** A chat task names its conversation as well, so the way back needs no lookup of the message. */
