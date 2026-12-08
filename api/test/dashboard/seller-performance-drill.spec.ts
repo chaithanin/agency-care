@@ -212,13 +212,13 @@ describe('the routes and the page', () => {
     expect(PAGE).toContain('new URLSearchParams({ employeeId: s.id, bucket, from, to })');
     expect(PAGE).toContain('/dashboard/seller-plans?');
     expect(PAGE).toContain('/dashboard/seller-agencies?');
-    const drill = PAGE.slice(PAGE.indexOf('<Dialog open={!!sellerDrill}'), PAGE.indexOf('<Dialog open={!!report}'));
+    const drill = PAGE.slice(PAGE.indexOf('<ListDialog open={!!sellerDrill}'), PAGE.indexOf('<ListDialog open={!!report}'));
     expect(drill).toContain('onOpen={(r) => openReport(r.id)}');
   });
 
   it('the report modal is rendered after the drill, so it opens on top of it', () => {
-    const drill = PAGE.indexOf('<Dialog open={!!sellerDrill}');
-    const report = PAGE.indexOf('<Dialog open={!!report}');
+    const drill = PAGE.indexOf('<ListDialog open={!!sellerDrill}');
+    const report = PAGE.indexOf('<ListDialog open={!!report}');
     expect(drill).toBeGreaterThan(-1);
     expect(report).toBeGreaterThan(drill);
   });

@@ -23,6 +23,7 @@ import { normalisePlanItems, spreadPlan, validDay } from './plan-spread.rules';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager } from './visit-access';
 import { progressOf } from '../common/activity-progress';
+import { planPurpose } from '../dashboard/plan-rows.rules';
 import { bangkokToday, businessDay, dayRangeFilter } from '../common/day-range';
 import { NOT_PRIVATE } from '../task/task-private.rules';
 
@@ -470,9 +471,9 @@ export class VisitService {
     // above them cannot drift apart. 0 = not late, or settled.
     const now = new Date();
     // `written`: what the seller wrote, in one text, for the list and its search box (2026-12-08)
-    // `progressOf`: the report mark, the same one every report shows
+    // `about`: what it was planned for, in words; `progressOf`: the report mark every report shows
     const today = bangkokToday(now);
-    return rows.map((r) => ({ ...r, overdueDays: overdueDays(r, now), written: planWritten(r, talks.get(r.id)), ...progressOf(r, today) }));
+    return rows.map((r) => ({ ...r, overdueDays: overdueDays(r, now), written: planWritten(r, talks.get(r.id)), about: planPurpose(r), ...progressOf(r, today) }));
   }
 
   async getPlan(user: RequestUser, id: string) {

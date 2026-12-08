@@ -11,13 +11,14 @@ import { queryWords } from '../utils/textMatch';
  * when something really is cut off. While a search is on, a text that holds one of the words opens by
  * itself: a row that matched on words nobody can see looks like a wrong result.
  */
-export default function WrittenReport({ text, lines = 3, query = '', empty = 'Nothing written yet', fontSize = 13 }: {
+export default function WrittenReport({ text, lines = 3, query = '', empty = 'Nothing written yet', fontSize = '1rem' }: {
   text?: string | null;
   lines?: number;
   /** The search above the list. */
   query?: string;
   empty?: string;
-  fontSize?: number;
+  /** The report is what the row is read for, so it has the size of body text (2026-12-08). */
+  fontSize?: number | string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -51,7 +52,7 @@ export default function WrittenReport({ text, lines = 3, query = '', empty = 'No
         // the row itself opens the record, so this click must stay here
         <Link component="button" type="button" underline="hover" aria-expanded={open}
           onClick={(e) => { e.stopPropagation(); e.preventDefault(); setOpen((o) => !o); }}
-          sx={{ fontSize: 12, fontWeight: 600, py: 0.25 }}>
+          sx={{ fontSize: 14, fontWeight: 600, py: 0.25 }}>
           {open ? 'Show less' : 'Show more'}
         </Link>
       )}

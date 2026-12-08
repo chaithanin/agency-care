@@ -788,6 +788,7 @@ export class AppointmentController {
     });
 
     const rows = (plans as any[]).map((p) => ({
+      id: p.id,                                           // not printed: Activity Plan exports the rows it shows
       date: p.planDate,                                   // Date — scheduled/activity date (planDate)
       // #activity-report-time (owner: "+ ADD Time") — the scheduled time, and the real one.
       // They are two columns, not one, because a plan at 10:00 that ran at 14:20 is the fact the

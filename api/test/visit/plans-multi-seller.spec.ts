@@ -129,4 +129,15 @@ describe('plans list - the report mark (2026-12-08)', () => {
       ['written', 'written'], ['missed', 'missing'], ['later', 'waiting'], ['moved', 'cancelled'],
     ]);
   });
+
+  it('and what it was planned for, without the letters of the Matrix', async () => {
+    const { svc: s, visitPlan } = svc();
+    visitPlan.findMany.mockResolvedValue([
+      plan({ id: 'chosen', purpose: ['Inform about new project', 'Training'], actionType: 'visit' }),
+      plan({ id: 'earlier', purpose: [], actionType: 'Follow up' }),
+      plan({ id: 'none', purpose: [], actionType: 'visit' }),
+    ]);
+    const rows: any[] = await s.listPlans(MGR, {});
+    expect(rows.map((r) => [r.id, r.about])).toEqual([['chosen', 'Inform about new project, Training'], ['earlier', 'Follow up'], ['none', null]]);
+  });
 });
