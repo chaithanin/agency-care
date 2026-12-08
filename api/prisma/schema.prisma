@@ -955,6 +955,9 @@ model Task {
   rejectReason       String?      @map("reject_reason") // เหตุผลตอนส่งกลับให้แก้ไข
   projectName        String?      @map("project_name")
   unitNo             String?      @map("unit_no")
+  // Who may see it (owner, 2026-12-08). Null: every manager, as always. Set: only this EMPLOYEE, the
+  // person they report to, and the people on the task. See task/task-private.rules.ts.
+  privateOwnerId     String?      @map("private_owner_id")
   createdAt          DateTime     @default(now()) @map("created_at")
   updatedAt          DateTime     @updatedAt @map("updated_at")
 

@@ -59,6 +59,8 @@ export function dueText(dueDate?: string | null, overdueDays = 0): string {
  * not offer them a button that lands on "not found".
  */
 export const MENU: { to: string; label: string; everyone?: boolean }[] = [
+  // Owner, 2026-12-08: the first box on the row. Everybody has one: the page shows their own tasks.
+  { to: '/management/my-tasks', label: 'My task plan', everyone: true },
   { to: '/management', label: 'Home' },
   { to: '/management/tasks', label: 'All tasks' },
   { to: '/management/team', label: 'Team' },

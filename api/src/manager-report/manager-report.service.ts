@@ -9,6 +9,7 @@ import { sumMoney } from '../common/money';
 import { Crm360Service } from '../crm360/crm360.service';
 import { ManagementService, MGMT_TASKS, peopleOn } from '../management/management.service';
 import { CLOSED_TASK_STATUSES, isTaskOverdue, overdueTaskWhere } from '../task/task-overdue.rules';
+import { seenBy } from '../task/task-private.rules';
 import {
   SELLER_ACTIVITY_BUCKETS, SellerActivityBucket, SellerActivitySplit, addToSplit, emptySplit, isDonePlan, isPlannedPlan,
   sellerActivityBucket,
@@ -184,6 +185,8 @@ export class ManagerReportService {
     const callWhere = { startedAt: instants, ...(scopeEmp ? { employeeId: scopeEmp } : {}) };
     const leadWhere = { createdAt: instants, dataScope: { not: 'legacy' }, leadType: 'online', ...(one ? { ownerIds: { has: one.id } } : {}) };
     const photoWhere = { kind: 'photo', createdAt: instants, ...(one ? { createdById: one.userId ?? '__none__' } : {}) };
+    // the task figures open lists that leave out what is kept private from this person, so they do too
+    const seenTasks = await seenBy(this.prisma, user.id);
     const mangoOn = mangoConnected();
     const [callGroups, leadGroups, leadOwners, photoGroups, mangoRows, sellerNames] = await Promise.all([
       this.prisma.callHistory.groupBy({ by: ['employeeId', 'direction', 'status'], where: callWhere, _count: { _all: true } }).catch(reads.emptyOn('the call log')),
@@ -241,10 +244,10 @@ export class ManagerReportService {
       }).catch(reads.emptyOn("the month's visits and calls")),
       this.prisma.leadStatusHistory.findMany({ where: { changedAt: monthInstants }, select: { bookingId: true, newStage: true, newSubStatus: true, changedAt: true }, take: READ_GUARD })
         .catch(reads.emptyOn("the month's closed deals")),
-      this.mgmtCounts(one?.id, today).catch(reads.nullOn('management tasks')),
-      one ? Promise.resolve([]) : this.management.team().catch(reads.emptyOn('the management team')),
+      this.mgmtCounts(one?.id, today, seenTasks).catch(reads.nullOn('management tasks')),
+      one ? Promise.resolve([]) : this.management.team(seenTasks).catch(reads.emptyOn('the management team')),
       this.prisma.task.findMany({
-        where: { AND: [MGMT_TASKS], status: { notIn: [...CLOSED_TASK_STATUSES] as never }, OR: [{ assignedToId: { in: personIds } }, { assigneeIds: { hasSome: personIds } }] },
+        where: { AND: [MGMT_TASKS, seenTasks], status: { notIn: [...CLOSED_TASK_STATUSES] as never }, OR: [{ assignedToId: { in: personIds } }, { assigneeIds: { hasSome: personIds } }] },
         select: { assignedToId: true, assigneeIds: true, status: true, dueDate: true, carryCount: true },
         take: READ_GUARD,
       }).catch(reads.emptyOn("the sellers' tasks")),
@@ -645,8 +648,8 @@ export class ManagerReportService {
   }
 
   /** The Management board's own four numbers: open, overdue, waiting, awaiting approval. */
-  private async mgmtCounts(employeeId: string | undefined, today: string) {
-    const base = { AND: [MGMT_TASKS], ...(employeeId ? { OR: [{ assignedToId: employeeId }, { assigneeIds: { has: employeeId } }] } : {}) };
+  private async mgmtCounts(employeeId: string | undefined, today: string, seen: Prisma.TaskWhereInput) {
+    const base = { AND: [MGMT_TASKS, seen], ...(employeeId ? { OR: [{ assignedToId: employeeId }, { assigneeIds: { has: employeeId } }] } : {}) };
     const open = { status: { notIn: [...CLOSED_TASK_STATUSES] as never } };
     const [openN, overdue, waiting, awaiting] = await Promise.all([
       this.prisma.task.count({ where: { ...base, ...open } }),

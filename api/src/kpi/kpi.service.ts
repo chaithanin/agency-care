@@ -4,6 +4,7 @@ import { physicalVisitWhere, callTextWhere, completedActivityWhere } from '../co
 import { businessInstantRange, monthRangeUTC } from '../common/day-range';
 import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { TARGET_KEYS, cleanTarget } from '../manager-report/manager-report.rules';
+import { maySeeTask, taskViewer } from '../task/task-private.rules';
 
 @Injectable()
 export class KpiService {
@@ -277,7 +278,7 @@ export class KpiService {
   }
 
   // Drill-down: รายการกิจกรรมจริงเบื้องหลังตัวเลข KPI (คลิกตัวเลข → ดู records)
-  async getActivities(employeeId: string, period: string, type: string) {
+  async getActivities(employeeId: string, period: string, type: string, viewerId?: string) {
     // Half-open and UTC, from the shared helper: `lte` on the old midnight end date dropped every
     // task and agency recorded after midnight on the last day of the month out of that month.
     const { start: startDate, endExclusive } = this.monthRange(period);
@@ -318,7 +319,11 @@ export class KpiService {
         include: { agency: { select: { code: true, name: true } } },
         orderBy: { doneAt: 'desc' }, take: 500,
       })
-      return rows.map(r => ({ date: r.doneAt, agency: r.agency?.name ?? '', code: r.agency?.code ?? '', detail: r.title, status: 'done' }))
+      // Kept in the list, so it still adds up to the figure that opened it, but without its words.
+      const viewer = await taskViewer(this.prisma, rows.some(r => r.privateOwnerId) ? viewerId : null)
+      return rows.map(r => maySeeTask(viewer, r)
+        ? { date: r.doneAt, agency: r.agency?.name ?? '', code: r.agency?.code ?? '', detail: r.title, status: 'done' }
+        : { date: r.doneAt, agency: '', code: '', detail: 'Private task', status: 'done' })
     }
     return []
   }

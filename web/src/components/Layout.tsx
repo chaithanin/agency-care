@@ -454,7 +454,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/my-visits', label: 'Office Visits Summary', icon: <SummarizeRoundedIcon /> },
-    { to: '/management/my-tasks', label: 'My Tasks', icon: <AssignmentRoundedIcon /> },
+    { to: '/management/my-tasks', label: 'My Task Plan', icon: <AssignmentRoundedIcon /> },
     { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
     { to: '/agencies', label: 'Agency List', icon: <StorefrontRoundedIcon /> },
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },

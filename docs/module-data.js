@@ -16,7 +16,7 @@ const GROUPS = [
     ['Home', '/home', 'Your team\'s activity feed - notes, tasks, deals and visits - filtered by type, by search words or by date, over Today, 7 days or This month. <b>Your Performance This Week</b> counts the last 7 days; click a figure for the list behind it, and a row to open the record. General Note, New Customer and Deal are everyone&apos;s for managers and admins and your own for anybody else; Activity and Task are always your own.', ''],
     ['Employee Chat', '/chat', 'Internal staff messaging — direct and group conversations, search across both people and messages, and an in-app notification for each new message. The people list shows every active internal account; agency accounts are excluded.', ''],
     ['Dashboard', '/dashboard', 'Four sections: Daily Activity Compliance, Plan vs Actual, Seller Performance and Who&apos;s Working Today. <b>Live now</b> is a current snapshot and is deliberately not affected by the date range above it.', ''],
-    ['Management', '/management', 'The management queue in four tabs: Due today, Due soon (within 2 days), Overdue, and Waiting for approval. Requests about an agency sent to staff (Agency Approvals, <b>New request</b>) are on it too; <b>All tasks</b> has a filter for them, Agency requests.', 'Managers only'],
+    ['Management', '/management', 'The management queue in four tabs: Due today, Due soon (within 2 days), Overdue, and Waiting for approval. Requests about an agency sent to staff (Agency Approvals, <b>New request</b>) are on it too; <b>All tasks</b> has a filter for them, Agency requests, and a view of its own, <b>Sellers\u2019 tasks</b>: each person\u2019s total, pending, overdue and completed tasks for today, yesterday, this week, a month or any two dates, with a search by name; every number opens its list. A task its owner keeps private is shown only to the people on it, whoever made it, and the manager above the owner.', 'Managers only'],
     ['Company News', '/news', 'Company announcements, with comments. The author, or an Admin, can edit an announcement and add or remove its files after it is published, without sending it again.', ''],
     ['Rules &amp; Regulations', '/regulations', 'The company rule book.', ''],
   ]],
@@ -136,7 +136,7 @@ const GROUPS = [
 const OTHER = [
   ['Sales menu', [
     ['Office Visits Summary', '/my-visits', 'A seller\u2019s own office visits, summarised.'],
-    ['My Tasks', '/management/my-tasks', 'The seller\u2019s own task list, each row offering the one action its status calls for — Start working, Open and continue, or See the task.'],
+    ['My Task Plan', '/management/my-tasks', 'Your own tasks by day: overdue, today, tomorrow, later this week and after. <b>Add to my plan</b> writes a task for yourself and asks who can see it: all managers, or only you and the manager above you. Each row offers the one action its status calls for — Start working, Open and continue, or See the task.'],
     ['Agency List', '/agencies', 'The agency list as a seller sees it.'],
     ['Price List', '/price-list', 'Same page as Master Data › Price List.'],
     ['Promotion', '/promotions', 'Same page as Master Data › Promotions.'],

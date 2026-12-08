@@ -13,6 +13,8 @@ import LoadError from '../../components/LoadError';
 import { ListSkeleton } from '../../components/Skeletons';
 import { usePagination } from '../../hooks/usePagination';
 import TablePager from '../../components/TablePager';
+import { PrivateTaskChip } from '../../components/task/TaskVisibility';
+import StaffTasks from './StaffTasks';
 
 const NO_TASKS: Task[] = [];
 
@@ -24,10 +26,14 @@ interface Task {
   agencyName?: string | null;
   /** Part of a request about an agency sent to staff. */
   teamRequest?: boolean;
+  visibility?: string;
 }
 
 const FILTERS = [
-  { k: 'all', l: 'All tasks' }, { k: 'today', l: 'Today' }, { k: 'overdue', l: 'Overdue' },
+  { k: 'all', l: 'All tasks' },
+  // every task of each seller, whichever page made it, by period (owner, 2026-12-08) - StaffTasks.tsx
+  { k: 'sellers', l: "Sellers' tasks" },
+  { k: 'today', l: 'Today' }, { k: 'overdue', l: 'Overdue' },
   { k: 'waiting', l: 'Waiting for information' }, { k: 'open', l: 'Still open' },
   { k: 'awaiting', l: 'Waiting for approval' }, { k: 'done', l: 'Completed' },
   { k: 'requests', l: 'Agency requests' },
@@ -42,10 +48,12 @@ export default function ManagementTasks() {
   const [search, setSearch] = useState('');
   const [rows, setRows] = useState<Task[] | null>(null);
   const [open, setOpen] = useState(false);
+  const [assigned, setAssigned] = useState(0);
   const nav = useNavigate();
   const [loadError, setLoadError] = useState('');
 
   const load = useCallback(() => {
+    if (filter === 'sellers') return; // that view reads its own
     setRows(null); setLoadError('');
     api.get<Task[]>('/management/tasks', { params: { filter, search, ...(employee ? { employeeId: employee } : {}) } })
       .then((r) => setRows(r.data)).catch((e) => { setRows([]); setLoadError(errMsg(e)); });
@@ -75,6 +83,7 @@ export default function ManagementTasks() {
         ))}
       </Grid>
 
+      {filter === 'sellers' ? <StaffTasks key={assigned} /> : (<>
       {employee && (
         <Chip color="primary" sx={{ mb: 2, fontSize: 17, height: 40, px: 1 }}
           label={`Tasks of ${who || 'one person'}`}
@@ -109,6 +118,7 @@ export default function ManagementTasks() {
                     <Typography sx={{ fontSize: 16 }} color="text.secondary">
                       {[t.teamRequest ? 'Agency request' : '', t.agencyName, t.projectName, t.unitNo, t.customerName].filter(Boolean).join(' · ') || '—'}
                     </Typography>
+                    <PrivateTaskChip visibility={t.visibility} />
                   </Grid>
                   <Grid item xs={6} md={2}>
                     <Typography sx={{ fontSize: 15 }} color="text.secondary">Responsible</Typography>
@@ -139,8 +149,9 @@ export default function ManagementTasks() {
           <TablePager {...pg.pager} />
         </Stack>
       )}
+      </>)}
 
-      <AssignTaskWizard open={open} onClose={() => setOpen(false)} onDone={load} />
+      <AssignTaskWizard open={open} onClose={() => setOpen(false)} onDone={() => { load(); setAssigned((n) => n + 1); }} />
     </Box>
   );
 }

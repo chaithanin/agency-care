@@ -22,6 +22,7 @@ import { normalisePlanItems, spreadPlan, validDay } from './plan-spread.rules';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager } from './visit-access';
 import { businessDay, dayRangeFilter } from '../common/day-range';
+import { NOT_PRIVATE } from '../task/task-private.rules';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -1775,7 +1776,7 @@ export class VisitService {
         },
         report: true,
         workPhotos: { select: { id: true, url: true, caption: true, takenAt: true } },
-        tasks: { where: { status: { not: 'done' } }, select: { id: true, title: true, dueDate: true } },
+        tasks: { where: { status: { not: 'done' }, ...NOT_PRIVATE }, select: { id: true, title: true, dueDate: true } },
         posmTransactions: {
           select: {
             id: true, quantity: true,

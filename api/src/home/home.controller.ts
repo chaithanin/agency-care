@@ -18,8 +18,8 @@ export class HomeController {
 
   /** รายละเอียดของรายการใน Activity Feed — เปิดเป็น popup ตอนคลิก */
   @Get('feed/:id')
-  feedDetail(@Param('id') id: string) {
-    return this.svc.feedDetail(id);
+  feedDetail(@Param('id') id: string, @CurrentUser('id') userId?: string) {
+    return this.svc.feedDetail(id, userId);
   }
 
   /** The comments on one feed item, oldest first. */

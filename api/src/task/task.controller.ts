@@ -32,6 +32,12 @@ export class TaskController {
     return this.service.summary(user);
   }
 
+  /** Whether this person may keep a task between them and the manager above them, and who that is. */
+  @Get('visibility')
+  visibility(@CurrentUser() user: RequestUser) {
+    return this.service.visibilityChoice(user);
+  }
+
   /**
    * Requests about an agency sent to staff (owner, 2026-12-08): every one this person may see, with
    * who has done theirs. No role list: the service shows each person their own. Declared before the

@@ -21,6 +21,7 @@ import { LEAVE_TASK_TAG } from '../leave/leave-task-link.rules';
 import { carryAfterRedate, isTaskOverdue, overdueTaskWhere, taskDaysOverdue } from '../task/task-overdue.rules';
 import { allowedStatuses, canChangeTask, mayOpenTask } from '../task/task-edit.rules';
 import { TEAM_REQUEST_WHERE, isTeamRequestTask } from '../task/agency-team-request.rules';
+import { NOT_PRIVATE, maySeeTask, maySetVisibility, cannotBePrivate, privateOwnerFor, seenBy, taskViewer, visibilityOf } from '../task/task-private.rules';
 import { describeTaskEvent, followUpCount, waitingForReply } from './task-conversation.rules';
 import { TASK_CATEGORIES } from './task-categories';
 import { describeRepeat, normaliseTime, repeatDates, type RepeatRule } from '../task/task-repeat.rules';
@@ -59,7 +60,8 @@ export const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'follo
  * Exported for My Day and the Manager Report, which show the same tasks as this board.
  */
 export const MGMT_TASKS = { OR: [{ tag: { in: MGMT_TAGS } }, TEAM_REQUEST_WHERE] } satisfies Prisma.TaskWhereInput;
-const ON_BOARD = { AND: [MGMT_TASKS] };
+/** The board as one person sees it: without the tasks kept private from them (task-private.rules.ts). */
+const boardOf = (seen: Prisma.TaskWhereInput) => ({ AND: [MGMT_TASKS, seen] });
 
 /**
  * Everyone responsible for a task (owner, 2026-11-30: "add another person - a few people on the same
@@ -75,6 +77,8 @@ export function peopleOn(t: { assignedToId?: string | null; assigneeIds?: string
  * built without that table) a missing delegate, which throws before a `.catch` could see it.
  */
 const soft = <T>(run: () => Promise<T>, fallback: T): Promise<T> => Promise.resolve().then(run).catch(() => fallback);
+
+const PRIVATE_MESSAGE = 'This task is private to the person who made it and the manager above them';
 
 /** A task is someone's when they are the lead OR one of the people on it. */
 const onTask = (empId: string) => ({ OR: [{ assignedToId: empId }, { assigneeIds: { has: empId } }] });
@@ -141,8 +145,10 @@ export class ManagementService {
   }
 
   // ── 1. Dashboard ─────────────────────────────────────────────────────────
-  async dashboard() {
+  async dashboard(user?: RequestUser) {
     const today = this.today();
+    const seen = await seenBy(this.prisma, user?.id);
+    const ON_BOARD = boardOf(seen);
     const in2 = this.addDays(today, 2);
     const notClosed = { status: { in: OPEN } };
 
@@ -167,7 +173,7 @@ export class ManagementService {
       .sort((a, b) => b.overdueDays - a.overdueDays)
       .slice(0, 12);
 
-    return { date: today.toISOString().slice(0, 10), kpi: { today: todayCount, dueSoon, overdue, awaiting }, urgent, team: await this.team() };
+    return { date: today.toISOString().slice(0, 10), kpi: { today: todayCount, dueSoon, overdue, awaiting }, urgent, team: await this.team(seen) };
   }
 
   private shape(t: any, today: Date, creators?: { name: Map<string, string>; pos: Map<string, string> }) {
@@ -175,6 +181,7 @@ export class ManagementService {
     const overdueDays = taskDaysOverdue(t, today);
     return {
       id: t.id, title: t.title, status: t.status, priority: t.priority,
+      visibility: visibilityOf(t),
       assignee: t.assignedTo?.name ?? null,
       // the lead plus everyone else on a shared task - the list shows "Lead +2"
       assigneeCount: peopleOn(t).length,
@@ -229,7 +236,10 @@ export class ManagementService {
   }
 
   // ── 2. Team workload ─────────────────────────────────────────────────────
-  async team() {
+  async teamFor(user: RequestUser) { return this.team(await seenBy(this.prisma, user.id)); }
+
+  /** `seen`: the tasks the person looking may see; without it, the ones that are not private. */
+  async team(seen: Prisma.TaskWhereInput = NOT_PRIVATE) {
     const today = this.today();
     // Management board = คนจากแผนก Management เท่านั้น (ไม่รวมทีม Sales)
     // departmentId ยังไม่ถูกตั้งในข้อมูลเดิม → รองรับทั้ง department=Management และตำแหน่งระดับบริหาร
@@ -252,7 +262,7 @@ export class ManagementService {
     const ids = emps.map((e) => e.id);
     const [tasks, leaves] = await Promise.all([
       this.prisma.task.findMany({
-        where: { ...ON_BOARD, status: { in: OPEN }, OR: [{ assignedToId: { in: ids } }, { assigneeIds: { hasSome: ids } }] },
+        where: { ...boardOf(seen), status: { in: OPEN }, OR: [{ assignedToId: { in: ids } }, { assigneeIds: { hasSome: ids } }] },
         select: { assignedToId: true, assigneeIds: true, status: true, dueDate: true, carryCount: true },
       }),
       this.prisma.leaveRequest.findMany({
@@ -283,7 +293,7 @@ export class ManagementService {
     const today = this.today();
     // Option A — the Management task list is scoped to manager-assigned tasks (see MGMT_TASKS).
     const where: any = {};
-    const and: any[] = [MGMT_TASKS];
+    const and: any[] = [MGMT_TASKS, await seenBy(this.prisma, user.id)];
     if (!this.isManager(user)) {
       const empId = await this.myEmployeeId(user);
       and.push(empId ? onTask(empId) : { assignedToId: '__none__' });
@@ -326,6 +336,20 @@ export class ManagementService {
     const shaped = rows.map((t) => this.shape(t, today, creators));
     // the overdue list: most days late first (rolled tasks all share today's date)
     return filter === 'overdue' ? shaped.sort((a, b) => b.overdueDays - a.overdueDays) : shaped;
+  }
+
+  /** These tasks as the lists show them, in the order given. The caller has checked who may see them. */
+  async rowsById(ids: string[]) {
+    if (!ids.length) return [];
+    const rows = await this.prisma.task.findMany({
+      where: { id: { in: ids } },
+      include: { assignedTo: { select: { name: true, position: true, jobPosition: { select: { name: true } } } }, agency: { select: { name: true } } },
+    });
+    const creators = await this.loadCreators(rows.map((r) => r.createdById));
+    const today = this.today();
+    const at = new Map(ids.map((id, i) => [id, i]));
+    return rows.sort((a, b) => at.get(a.id)! - at.get(b.id)!)
+      .map((t) => ({ ...this.shape(t, today, creators), doneAt: t.doneAt, reason: t.reason }));
   }
 
   /** งานของฉัน — เรียงตามสเปก: เกินกำหนด → เร่งด่วน → วันนี้ → พรุ่งนี้ → อื่น ๆ */
@@ -382,6 +406,7 @@ export class ManagementService {
       // what this person may do from the task page: edit its details, and move it to which status
       // (the Tasks module's own rules - task-edit.rules.ts - so both pages refuse the same things)
       canEdit: canChangeTask(user, await this.actorOf(user), t as never),
+      ...(await this.visibilityFor(user, t)),
       nextStatuses: allowedStatuses(t as never),
       description: t.description, checklist: (t.checklist as any) ?? [], report: (t.report as any) ?? null, agencyName: t.agency?.name ?? null,
       assigneeId: t.assignedTo?.id,
@@ -397,6 +422,21 @@ export class ManagementService {
       // the record this task was opened for (an approval request, ...), and whether the person
       // looking may decide it from here
       source: (await this.linked?.describe(t, user)) ?? null,
+    };
+  }
+
+  /** Who sees the task, in words for its page: whose it is kept for, and whether this person may change it. */
+  private async visibilityFor(user: RequestUser, t: Parameters<typeof maySetVisibility>[1] & Parameters<typeof cannotBePrivate>[0]) {
+    const ownerId = t.privateOwnerId;
+    const [viewer, owner] = await Promise.all([
+      taskViewer(this.prisma, user.id),
+      ownerId
+        ? soft(() => this.prisma.employee.findUnique({ where: { id: ownerId }, select: { name: true, reportsTo: { select: { name: true } } } }), null)
+        : null,
+    ]);
+    return {
+      privateTo: ownerId ? [owner?.name, owner?.reportsTo?.name].filter(Boolean) as string[] : [],
+      canSetVisibility: maySetVisibility(viewer, t) && !cannotBePrivate(t),
     };
   }
 
@@ -425,6 +465,8 @@ export class ManagementService {
     dueTime?: string;
     /** Repeats: one task per day it falls on, from dueDate (task/task-repeat.rules.ts). */
     repeat?: RepeatRule | null;
+    /** 'private': only the assigner, the manager above them and the people on it (task/task-private.rules.ts). */
+    visibility?: string;
   }) {
     if (!this.isManager(user) && (user.role ?? user.activeRole) !== 'closer') {
       // Agency Support, Agency Support Manager and Businessman (by position) may assign - Businessman is
@@ -457,6 +499,7 @@ export class ManagementService {
     }
     const data = {
       title, description,
+      privateOwnerId: await privateOwnerFor(this.prisma, user, dto.visibility),
       assignedToId: dto.assignedToId, assigneeIds: ids,
       priority: (['urgent', 'high', 'medium'].includes(dto.priority ?? '') ? dto.priority : 'medium') as never,
       status: 'pending' as const, type: 'manual' as const, tag: cat.key,
@@ -495,10 +538,19 @@ export class ManagementService {
   }
 
   // ── 5. Work flow ─────────────────────────────────────────────────────────
-  private async load(id: string) {
+  /**
+   * The task an action is about. One kept private from this person is refused here, before the
+   * action's own rule: those let management through (task/task-private.rules.ts).
+   */
+  private async load(user: RequestUser, id: string) {
     const t = await this.prisma.task.findUnique({ where: { id } });
     if (!t) throw new NotFoundException('Task not found');
+    if (!(await this.seesPrivate(user, t))) throw new ForbiddenException(PRIVATE_MESSAGE);
     return t;
+  }
+
+  private async seesPrivate(user: RequestUser, t: Parameters<typeof maySeeTask>[1]) {
+    return !t.privateOwnerId || maySeeTask(await taskViewer(this.prisma, user.id), t);
   }
 
   /**
@@ -703,16 +755,20 @@ export class ManagementService {
 
   private async assertTaskAccess(
     user: RequestUser,
-    task: { id?: string; assignedToId?: string | null; assigneeIds?: string[] | null; createdById?: string | null },
+    task: { id?: string; assignedToId?: string | null; assigneeIds?: string[] | null; createdById?: string | null; privateOwnerId?: string | null },
     action: 'view' | 'act',
   ) {
-    if (this.isManager(user)) return;
+    const seen = await this.seesPrivate(user, task);
+    if (seen && this.isManager(user)) return;
+    // the manager above them may be a team leader, whom the role rule does not let in
+    if (seen && task.privateOwnerId && action === 'view') return;
     const empId = await this.myEmployeeId(user);
     const assignees = ((task.assigneeIds && task.assigneeIds.length ? task.assigneeIds : [task.assignedToId]) ?? [])
       .filter(Boolean) as string[];
     if (empId && assignees.includes(empId)) return;
     // whoever made it, by either id: the Tasks page and the Add task dialog write an employee id
-    if (action === 'view' && mayOpenTask(user, empId, task)) return;
+    if (seen && action === 'view' && mayOpenTask(user, empId, task)) return;
+    if (seen && action === 'view' && await this.leadsTheirTeam(user, task.assignedToId)) return;
     // Named with @ in the conversation: asked a question, so they may read the task and answer it
     // (comments are written under 'view'). Not 'act' - being asked is not being given the work.
     if (action === 'view' && task.id) {
@@ -720,13 +776,24 @@ export class ManagementService {
       const asked = await soft(() => this.prisma.taskComment.count({ where: { taskId, mentionIds: { has: user.id } } }), 0);
       if (asked > 0) return;
     }
+    if (!seen) throw new ForbiddenException(PRIVATE_MESSAGE);
     throw new ForbiddenException(
       action === 'view' ? 'You do not have access to this task' : 'You can only act on tasks assigned to you',
     );
   }
 
+  /** A team leader reads their team's tasks here, as on the Tasks page (TaskService.get). */
+  private async leadsTheirTeam(user: RequestUser, assignedToId?: string | null): Promise<boolean> {
+    if (user.role !== 'closer' || !assignedToId) return false;
+    const [me, lead] = await Promise.all([
+      this.actorOf(user),
+      soft(() => this.prisma.employee.findUnique({ where: { id: assignedToId }, select: { teamId: true } }), null),
+    ]);
+    return !!me.teamId && lead?.teamId === me.teamId;
+  }
+
   async start(user: RequestUser, id: string) {
-    const t = await this.load(id);
+    const t = await this.load(user, id);
     await this.assertTaskAccess(user, t, 'act');
     const handled = await this.viaRecord(t, 'in_progress', user);
     if (handled) return handled;
@@ -736,7 +803,7 @@ export class ManagementService {
   }
 
   async setWaiting(user: RequestUser, id: string, reason?: string) {
-    const t = await this.load(id);
+    const t = await this.load(user, id);
     await this.assertTaskAccess(user, t, 'act');
     const handled = await this.viaRecord(t, 'waiting', user, reason);
     if (handled) return handled;
@@ -749,7 +816,7 @@ export class ManagementService {
 
   /** Sales บันทึกรายงานการทำงาน (ก่อน submit) */
   async saveReport(user: RequestUser, id: string, report: Record<string, unknown>) {
-    const t = await this.load(id);
+    const t = await this.load(user, id);
     await this.assertTaskAccess(user, t, 'act');
     const cur = (t.report as Record<string, unknown>) ?? {};
     const updated = await this.prisma.task.update({ where: { id }, data: { report: { ...cur, ...report } as never } });
@@ -758,7 +825,7 @@ export class ManagementService {
   }
 
   async submit(user: RequestUser, id: string) {
-    const t = await this.load(id);
+    const t = await this.load(user, id);
     await this.assertTaskAccess(user, t, 'act');
     // Step 3 — บังคับข้อมูลก่อนส่งตรวจ (คุณภาพงาน)
     const r = (t.report as Record<string, any>) ?? {};
@@ -774,7 +841,7 @@ export class ManagementService {
     const updated = await this.prisma.task.update({ where: { id }, data: { status: 'submitted', submittedAt: new Date() } });
     this.audited(user, 'update', t, { before: { status: t.status }, after: { title: t.title, status: 'submitted' }, changes: ['status'] });
     // แจ้ง Management ว่ามีงานรออนุมัติ
-    const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
+    const mgrs = await this.approversOf(t);
     const who = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { name: true } });
     for (const m of mgrs) {
       await this.notify.createInAppFor('management_task_flow', m.id, '🟣 Task waiting for approval',
@@ -783,10 +850,24 @@ export class ManagementService {
     return this.synced(updated, user);
   }
 
+  /**
+   * The logins told that a task waits for approval: every manager - or, for a private one, whoever
+   * keeps it private and the manager above them.
+   */
+  private async approversOf(t: { privateOwnerId?: string | null }): Promise<{ id: string }[]> {
+    if (!t.privateOwnerId) {
+      return this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
+    }
+    const owner = await this.prisma.employee.findUnique({
+      where: { id: t.privateOwnerId }, select: { userId: true, reportsTo: { select: { userId: true } } },
+    });
+    return [...new Set([owner?.userId, owner?.reportsTo?.userId].filter(Boolean) as string[])].map((id) => ({ id }));
+  }
+
   async approve(user: RequestUser, id: string) {
     // A task opened for an approval request is approved by that request's APPROVER (who need not be
     // Management), and by nobody else - not even Management (owner, 2026-11-30).
-    const t = await this.load(id);
+    const t = await this.load(user, id);
     const handled = await this.viaRecord(t, 'done', user);
     if (handled) return handled;
     if (!this.isManager(user)) throw new ForbiddenException('Only Management can approve');
@@ -809,7 +890,7 @@ export class ManagementService {
    */
   async decideRecord(user: RequestUser, id: string, action: string, note?: string) {
     if (action !== 'approve' && action !== 'reject') throw new BadRequestException('action must be approve or reject');
-    const t = await this.load(id);
+    const t = await this.load(user, id);
     if (!t.sourceType || !t.sourceId) throw new BadRequestException('This task was not opened for a request');
     const handled = await this.viaRecord(t, action === 'approve' ? 'done' : 'cancelled', user, note?.trim() || undefined);
     if (!handled) throw new BadRequestException('Nothing to decide on this task');
@@ -849,6 +930,7 @@ export class ManagementService {
         customerName: t.customerName ?? null,
         projectName: t.projectName ?? null,
         unitNo: t.unitNo ?? null,
+        privateOwnerId: t.privateOwnerId ?? null, // the follow-up of a private task is private too
         createdById: approver.id,
       },
     });
@@ -865,7 +947,7 @@ export class ManagementService {
     if (!reason?.trim()) throw new BadRequestException('Please give a reason so the team knows what to fix');
     // On a task opened for an approval request, "reject" rejects the request - its approver only -
     // and the task is cancelled with it, rather than sent back for revision (owner, 2026-11-30).
-    const t = await this.load(id);
+    const t = await this.load(user, id);
     const handled = await this.viaRecord(t, 'cancelled', user, reason.trim());
     if (handled) return handled;
     if (!this.isManager(user)) throw new ForbiddenException('Only Management can send a task back');
@@ -880,7 +962,7 @@ export class ManagementService {
   }
 
   async toggleChecklist(user: RequestUser, id: string, index: number) {
-    const t = await this.load(id);
+    const t = await this.load(user, id);
     await this.assertTaskAccess(user, t, 'act');
     const list = Array.isArray(t.checklist) ? [...(t.checklist as any[])] : [];
     if (!list[index]) throw new BadRequestException('Checklist item not found');
@@ -893,7 +975,7 @@ export class ManagementService {
   /** เปลี่ยนผู้รับผิดชอบ / วันกำหนดเสร็จ (Management) */
   async reassign(user: RequestUser, id: string, dto: { assignedToId?: string; dueDate?: string; assigneeIds?: string[] }) {
     if (!this.isManager(user)) throw new ForbiddenException('Only Management can change this');
-    const t = await this.load(id);
+    const t = await this.load(user, id);
     const data: any = {};
     // A new lead replaces the old lead only; the others on the task stay. `assigneeIds`, when sent,
     // is the whole list of everybody else.
