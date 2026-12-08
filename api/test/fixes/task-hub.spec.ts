@@ -200,16 +200,18 @@ describe('wired in', () => {
   });
 
   it('the conversation names people with @ and sends them', () => {
-    const c = read('web', 'src', 'components', 'TaskComments.tsx');
-    expect(c).toContain('{ body, mentions: mentionsIn(body) }');
+    // 2026-12-08: the task's conversation is the chat every record has
+    expect(read('web', 'src', 'components', 'TaskComments.tsx')).toContain('<RecordChat type="task" id={taskId}');
+    const c = read('web', 'src', 'components', 'RecordChat.tsx');
+    expect(c).toContain('{ body, mentions: mentionsIn(body, picked) }');
     expect(c).toContain("api.get<Person[]>('/users/options')");
   });
 
   it('a task given to you, a reminder or an @ rings like a phone until answered', () => {
     const t = read('web', 'src', 'components', 'NotificationToaster.tsx');
-    // 2026-12-05: being put on a meeting rings too (meetings-agenda.spec)
-    expect(t).toContain("new Set(['task_assigned', 'task_remind', 'task_mention', 'meeting_tagged'])");
-    expect(t).toContain('for (const f of [440, 480])');
+    // 2026-12-05: being put on a meeting rings too (meetings-agenda.spec); 2026-12-08: so does every comment
+    expect(t).toContain("new Set(['record_chat', 'task_comment', 'task_assigned', 'task_remind', 'task_mention', 'meeting_tagged'])");
+    expect(read('web', 'src', 'utils', 'ringTone.ts')).toContain('for (const f of [440, 480])');
     expect(t).toContain('live.set(key, ringLikeAPhone());');
     // a ringing card does not hide itself
     expect(t).toMatch(/if \(rings\) \{\s*live\.set\(key, ringLikeAPhone\(\)\);\s*\} else \{\s*beep\(\);\s*setTimeout\(\(\) => remove\(key\), AUTO_HIDE_MS\);/);

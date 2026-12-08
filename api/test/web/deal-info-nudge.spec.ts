@@ -143,6 +143,7 @@ describe('the three-day grace', () => {
 describe('the service worker already vibrates', () => {
   it('so no new client work was needed for the buzz', () => {
     const sw = fs.readFileSync(repo('web', 'public', 'sw.js'), 'utf8');
-    expect(sw).toMatch(/vibrate: \[/);
+    // 2026-12-08: a due follow-up and a chat have their own pattern; everything else keeps the buzz
+    expect(sw).toMatch(/vibrate: PATTERNS\[data\.ring\] \|\| \[200, 100, 200, 100, 200\]/);
   });
 });
