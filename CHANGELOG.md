@@ -5,6 +5,16 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Zoho webhook reads what Zoho really sends
+
+- The Zoho webhook (`POST /api/integrations/zoho/webhook`) reads its fields from form-data, form-encoded
+  or JSON, whatever the request is labelled. Before, form-data, and JSON labelled as a form (which is how
+  a Zoho CRM webhook has been seen to arrive), were refused with 401 although the secret was right.
+- The log says whether a refused call had a wrong secret or none, and how its body was labelled.
+- **Settings → Zoho CRM**: the steps for Zoho follow its current screens (Body → Form-Data, "Repeat this
+  workflow whenever a lead is edited"). The webhook and the rule were made in Zoho on 2026-12-08; until
+  then Zoho had never called.
+
 ## Unreleased — Your Performance This Week opens
 
 - **Home > Your Performance This Week**: every figure opens the list it counts (last 7 days), and every

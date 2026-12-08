@@ -129,7 +129,7 @@ const GROUPS = [
     ['Audit', '/audit', 'What people did: logins, edits and approvals, filterable by action, entity and date.', 'Admin only'],
     ['Notifications', '/notification-settings', 'One switch per event per channel - System, LINE and Email - for yourself. <b>Follow-up Ringing</b> and <b>Chat on an Activity</b> are two of them. Administrators, super admins and managers choose their own; everyone else sees what they receive.', ''],
     ['Notifications by Role', '/notification-role-defaults', 'What every holder of a role receives by default, one row per event. A person who has chosen for themselves keeps their choice; everybody else follows this page, and a row with no default of its own follows the setting the event ships with. Administrators and super admins only.', ''],
-    ['Settings', '/settings', 'Employees, Users &amp; Permissions and Social Media Connections, plus the housekeeping lists: imported seller names, deals belonging to people who have left, and deals the board does not show.', ''],
+    ['Settings', '/settings', 'Employees, Users &amp; Permissions and Social Media Connections, plus the housekeeping lists: imported seller names, deals belonging to people who have left, and deals the board does not show. Zoho CRM (managers and administrators): the read-only connection, the import, the 30-minute sync, and the address and steps for the Zoho webhook that brings a new or edited Zoho lead within seconds.', ''],
   ]],
 ];
 

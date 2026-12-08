@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'crypto';
+import { text, type RequestHandler } from 'express';
 import type { ZohoModule } from './zoho-import.rules';
 
 /**
@@ -40,6 +41,32 @@ export function secretFrom(headers: Record<string, unknown>, body: unknown): str
   if (typeof fromHeader === 'string' && fromHeader.trim()) return fromHeader;
   const b = body && typeof body === 'object' ? (body as Record<string, unknown>).secret : undefined;
   return typeof b === 'string' && b.trim() ? b : null;
+}
+
+/**
+ * Zoho's documentation does not say how it labels a webhook's body, and its label cannot be trusted:
+ * the one request captured from Zoho CRM (its community, "Webhook body contains JSON despite selecting
+ * Form-Data") is JSON sent as application/x-www-form-urlencoded. The app's own parsers would turn that
+ * into nonsense keys, and text/plain into nothing, so a correct secret was answered 401. On this one
+ * path, then, the body is taken as text whatever its label, and `readWebhookBody` looks at what it is.
+ * multipart/form-data is left alone: the route's own interceptor reads it. Installed in main.ts BEFORE
+ * the general parsers; the cap is small because the endpoint is public.
+ */
+export const zohoWebhookText = (): RequestHandler => text({
+  type: (req) => !/^multipart\//i.test(String(req.headers['content-type'] ?? '').trim()),
+  limit: '64kb',
+});
+
+/** The webhook's fields: JSON or form-encoded text by its content, or an already parsed object. Unreadable: none. */
+export function readWebhookBody(body: unknown): Record<string, unknown> {
+  if (typeof body !== 'string') return body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  const s = body.trim();
+  if (!s.startsWith('{')) return Object.fromEntries(new URLSearchParams(s));
+  try {
+    return JSON.parse(s) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
 }
 
 export type WebhookTarget = { module: ZohoModule; id: string };
