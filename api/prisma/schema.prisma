@@ -4275,6 +4275,42 @@ model MetaLeadEvent {
   @@map("meta_lead_events")
 }
 
+/// How far the Lead Ads forms of one Page were read, and how long it is left alone after Meta refused
+/// (2026-12-08, error 80005: too many calls). One row per Page that was ever read.
+model MetaLeadPage {
+  pageId    String    @id @map("page_id")
+  readFrom  DateTime  @map("read_from") // where a form without a mark of its own starts
+  listedAt  DateTime? @map("listed_at") // when its forms were last listed
+  refusals  Int       @default(0) // in a row; the wait grows with it
+  retryAt   DateTime? @map("retry_at") // no calls for this Page before then
+  error     String? // why the Page was not read; null once it is read again
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@map("meta_lead_pages")
+}
+
+/// One lead form and how far it was read (2026-12-08). `readThrough` is the mark: every lead made
+/// before it was taken in, so the next read starts there however long ago that is.
+model MetaLeadForm {
+  formId         String    @id @map("form_id")
+  pageId         String    @map("page_id")
+  name           String?
+  status         String? // ACTIVE | ARCHIVED | DRAFT | DELETED
+  listed         Boolean   @default(true) // false = not in the Page's last listing
+  metaCreatedAt  DateTime? @map("meta_created_at")
+  leadsCount     Int?      @map("leads_count") // Meta's count in the last listing
+  leadsCountRead Int?      @map("leads_count_read") // that count when the form was last read
+  lastLeadAt     DateTime? @map("last_lead_at")
+  readThrough    DateTime? @map("read_through")
+  readAt         DateTime? @map("read_at") // the last read that worked
+  failedAt       DateTime? @map("failed_at") // since then, a failure of this form alone
+  error          String?
+  firstSeenAt    DateTime  @default(now()) @map("first_seen_at")
+
+  @@index([pageId])
+  @@map("meta_lead_forms")
+}
+
 /// WhatsApp messages on an enabled business number (2026-11-26, Meta Ads Management Center phase 2).
 /// `wamid` is Meta's message id and unique, so a webhook Meta retries is a no-op.
 model WaMessage {

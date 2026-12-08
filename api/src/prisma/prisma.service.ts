@@ -476,6 +476,57 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   /**
+   * How far each Lead Ads form was read (2026-12-08, Meta error 80005). Additive only.
+   * To undo: DROP TABLE "meta_lead_forms"; DROP TABLE "meta_lead_pages";
+   *
+   * The Pages enabled when the table is first filled were being refused since 27 Nov 2026, 18:38 UTC;
+   * the last run before that read every form. Their reading starts there, so the refused time is read
+   * back once. A Page enabled later starts 7 days back, as before.
+   */
+  private async ensureMetaLeadReads() {
+    const run = (sql: string, what: string) => this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`${what}: ${(e as Error).message}`));
+    await run(
+      `CREATE TABLE IF NOT EXISTS "meta_lead_pages" (
+         "page_id" TEXT PRIMARY KEY,
+         "read_from" TIMESTAMPTZ NOT NULL,
+         "listed_at" TIMESTAMPTZ,
+         "refusals" INTEGER NOT NULL DEFAULT 0,
+         "retry_at" TIMESTAMPTZ,
+         "error" TEXT,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'meta_lead_pages table',
+    );
+    await run(
+      `CREATE TABLE IF NOT EXISTS "meta_lead_forms" (
+         "form_id" TEXT PRIMARY KEY,
+         "page_id" TEXT NOT NULL,
+         "name" TEXT,
+         "status" TEXT,
+         "listed" BOOLEAN NOT NULL DEFAULT true,
+         "meta_created_at" TIMESTAMPTZ,
+         "leads_count" INTEGER,
+         "leads_count_read" INTEGER,
+         "last_lead_at" TIMESTAMPTZ,
+         "read_through" TIMESTAMPTZ,
+         "read_at" TIMESTAMPTZ,
+         "failed_at" TIMESTAMPTZ,
+         "error" TEXT,
+         "first_seen_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      'meta_lead_forms table',
+    );
+    await run('CREATE INDEX IF NOT EXISTS "meta_lead_forms_page_id_idx" ON "meta_lead_forms"("page_id")', 'meta_lead_forms index');
+    await run(
+      `INSERT INTO "meta_lead_pages" ("page_id", "read_from")
+       SELECT "meta_id", TIMESTAMPTZ '2026-11-27 18:00:00+00' FROM "meta_assets"
+        WHERE "kind" = 'page' AND "enabled" AND "created_at" < TIMESTAMPTZ '2026-11-28 00:00:00+00'
+          AND NOT EXISTS (SELECT 1 FROM "meta_lead_pages")
+       ON CONFLICT ("page_id") DO NOTHING`,
+      'meta_lead_pages first rows',
+    );
+    this.logger.log('Meta lead reads tables ready');
+  }
+
+  /**
    * WhatsApp messages on an enabled business number (2026-11-26, Meta Ads Management Center phase 2).
    * Additive only. To undo: DROP TABLE "wa_messages";
    */
@@ -987,6 +1038,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureMetaAssets();
     await this.ensureMetaAdObjects();
     await this.ensureMetaLeadEvents();
+    await this.ensureMetaLeadReads();
     await this.ensureWaMessages();
     await this.ensureInbox();
     await this.ensureMarketingPlan();
