@@ -29,10 +29,10 @@ export class VenioController {
     return this.svc.fetchExpenses(from, to);
   }
 
-  // รายการ Deal จาก Venio (live)
+  // รายการ Deal จาก Venio (live) — a manager reads all; anyone else the deals of their own agencies (2026-12-10)
   @Get('deals')
-  deals() {
-    return this.svc.fetchDeals();
+  deals(@CurrentUser() user: RequestUser) {
+    return this.svc.dealsFor(user);
   }
 
   // auto-probe — หา endpoint conversation/activity จริงของ Venio (docx 77)

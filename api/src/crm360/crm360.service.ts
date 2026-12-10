@@ -22,6 +22,8 @@ import { ActivityRow, agentOf, sortActivityRows, visitTimeLabel } from './activi
 import { openDeals, openStageKeys } from './opportunities';
 import { splitValues } from '../deals/deal-kind';
 import { sumMoney } from '../common/money';
+import { CustomerSightService, leadSightWhere } from '../common/customer-sight';
+import { dealSightWhere, officeVisitSightWhere, sightIds, sightService } from '../common/sight-ids';
 
 /**
  * The Purpose-of-Visit chips, as the words people picked. Stored on a visit as tokens, so every place
@@ -91,6 +93,11 @@ export class Crm360Service {
   private readonly logger = new Logger(Crm360Service.name);
   constructor(private prisma: PrismaService) {}
 
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= sightService(this.prisma));
+  }
+
   private topN<T>(entries: [string, number][], n: number): [string, number][] {
     return [...entries].sort((a, b) => b[1] - a[1]).slice(0, n);
   }
@@ -101,7 +108,16 @@ export class Crm360Service {
     // into an empty list, which became a zero on screen and in the PDF and CSV exports, under
     // a page header that says every figure on it is live.
     const reads = new ReadTally(this.logger, 'CRM 360');
-    void user; // manager-level dashboard; RBAC scoping can be added with the report endpoints later
+    // The caller's sight (owner, 2026-12-10 — common/customer-sight.ts). A manager reads the whole
+    // company, as before. Anyone else reads the visits, deals and customers in their own sight: their
+    // own work, their customers and agencies, their team's if they lead one, and those of their deals.
+    // It used to read every office visit, customer and deal in the company for anybody signed in, with
+    // the customers' and agencies' names on every row. The header filters still apply, on top.
+    const sight = await this.sight.sightFor(user);
+    const ids = await sightIds(this.prisma, sight);
+    const visitsInSight = officeVisitSightWhere(ids);
+    const dealsInSight = dealSightWhere(ids);
+    const leadsInSight = leadSightWhere(sight);
     // "All time" (explicit preset) → unbounded window over all history. Otherwise default to today.
     const allTime = f.all === '1' || f.all === 'true';
     const fromStr = allTime ? '' : (f.dateFrom || bangkokToday());
@@ -138,6 +154,7 @@ export class Crm360Service {
     const ovWhere: Record<string, unknown> = { visitAt: instants, deletedAt: null };
     if (f.agencyId) ovWhere.agencyId = f.agencyId;
     if (f.ownerId) ovWhere.saleId = f.ownerId;
+    if (visitsInSight) ovWhere.AND = [visitsInSight];
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
       select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true, appointmentId: true, meetingMode: true, location: true, leadId: true, agencyStaffId: true, ...OFFICE_VISIT_WRITTEN_SELECT },
@@ -278,6 +295,7 @@ export class Crm360Service {
 
     // ── bookings (deals) in range ───────────────────────────────────────────
     const and: Record<string, unknown>[] = [{ OR: [{ bookingDate: range }, { stageChangedAt: instants }] }];
+    if (dealsInSight) and.push(dealsInSight);
     if (f.project) and.push({ OR: [{ projectName: f.project }, { interestedProjects: { has: f.project } }] });
     const bWhere: Record<string, unknown> = { deletedAt: null, dataScope: { not: 'legacy' }, AND: and };
     if (f.agencyId) bWhere.agencyId = f.agencyId;
@@ -332,6 +350,7 @@ export class Crm360Service {
       scopeEmpIds.push(...te.map((e) => e.id));
     }
     if (scopeEmpIds.length) leadWhere.ownerIds = { hasSome: scopeEmpIds };
+    if (leadsInSight) leadWhere.AND = [leadsInSight];
 
     const snapLeads = await this.prisma.customerLead.findMany({
       where: leadWhere,
@@ -376,7 +395,7 @@ export class Crm360Service {
     // deal with no linked customer (2 of the 8 on the board that day) and counted customers marked
     // "holding" who had no deal. The bucket is decided in deals/holding-bucket.rules.ts, which the
     // report strip reads too, so the two can no longer disagree.
-    const hrAnd: Record<string, unknown>[] = [];
+    const hrAnd: Record<string, unknown>[] = dealsInSight ? [dealsInSight] : [];
     if (f.project) hrAnd.push({ OR: [{ projectName: f.project }, { interestedProjects: { has: f.project } }] });
     if (f.ownerId) hrAnd.push({ OR: [{ saleId: f.ownerId }, { closerId: f.ownerId }] });
     if (teamUserIds) hrAnd.push({ OR: [{ saleId: { in: [...teamUserIds] } }, { closerId: { in: [...teamUserIds] } }] });

@@ -17,10 +17,10 @@ export class AutomationController {
     return this.wf.dashboard(user);
   }
 
-  /** timeline ของ lead/deal (WF10) — append-only */
+  /** timeline ของ lead/deal (WF10) — append-only; a lead or deal in the caller's sight (2026-12-10) */
   @Get('timeline')
-  timeline(@Query('entity') entity: string, @Query('id') id: string) {
-    return this.wf.listTimeline(entity || 'lead', id);
+  timeline(@CurrentUser() user: RequestUser, @Query('entity') entity: string, @Query('id') id: string) {
+    return this.wf.listTimeline(entity || 'lead', id, user);
   }
 
   /** workflow events log (WF13 audit foundation) — manager+ */
