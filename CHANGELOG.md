@@ -51,11 +51,18 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 
 ## Unreleased — Activity Calendar: the Overview shows everything written
 
-- **Activity Calendar → Overview**: each row shows the date and time (or "No time set"), the kind of activity,
-  the agency code, the contact and phone, and everything written on it: purpose, plan notes, requests, the
-  report (result, next action, remarks, problems, action plan, interest), outcome and next date.
-- The seller's, Closer's and booker's photos are larger, each with its label. The Sales and Closer filters no
-  longer write their label over the chosen name.
+- **Activity Calendar → Overview**: each row shows the date and the time. That is the planned time, or, for an
+  activity planned without one, when it was done (Called / Texted / Checked in / Arrived), with the check-in,
+  check-out and call times under it.
+- Each row has two sections. **Plan** holds the purpose, call or text, request, note and any cancel reason.
+  **Report** holds who it was done with, summary, conversation, problems, interest, outcome, next plan, next
+  action and next date, with when the report was written. If nothing has been reported, the row says **No
+  report yet** (in amber on a finished activity), and a chip beside the status shows ✓ Report or No report.
+- The agency code, contact and phone are shown. The seller's, Closer's and booker's photos are larger, each
+  with its label. The Sales and Closer filters no longer write their label over the chosen name.
+- **Back keeps your place**: the Overview dates and filters, the calendar's day and view, and the All
+  Appointments filters are kept in the page address. Opening an activity and pressing Back shows the same dates
+  again, and a copied link opens on them.
 
 ## Unreleased — Leads board: search finds the seller, and the cards say more
 

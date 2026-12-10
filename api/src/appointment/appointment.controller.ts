@@ -224,7 +224,7 @@ export class AppointmentController {
           closer: { select: { id: true, name: true } },
           createdBy: { select: { id: true, name: true } },
           // The meeting report, shown in full on the Overview list (owner, 2026-12-10).
-          report: { select: { purpose: true, attendees: true, result: true, nextAction: true, remarks: true, nextApptDate: true } },
+          report: { select: { purpose: true, attendees: true, result: true, nextAction: true, remarks: true, nextApptDate: true, createdAt: true } },
         },
       }),
       // Site-visit plans for today ("+ Add Plan") — reflected on this dashboard too.
@@ -243,7 +243,10 @@ export class AppointmentController {
           employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
           // What was written about the activity (owner, 2026-12-10: "add full data of this
           // activities texts and information" on the Overview list) - the report's own text.
-          report: { select: { summary: true, conversation: true, problems: true, actionPlan: true, interestLevel: true, nextVisitDate: true } },
+          report: { select: { summary: true, conversation: true, problems: true, actionPlan: true, interestLevel: true, nextVisitDate: true, recipientName: true, createdAt: true } },
+          // When it was done (owner, 2026-12-10: "add time of activities"): a plan with no planned
+          // time still has the moment the seller checked in or made the call.
+          checkin: { select: { checkinAt: true, checkOutAt: true } },
         },
       }).catch(() => [] as any[]),
     ]);
@@ -269,7 +272,14 @@ export class AppointmentController {
       planPurposes: Array.isArray(p.purpose) ? p.purpose : [],
       requestDetails: p.requestDetails ?? null,
       priority: p.priority ?? null,
-      communicationType: p.communicationType ?? p.plannedCommunicationType ?? null,
+      // What was RECORDED (the call or text happened) and what was PLANNED are kept apart: the
+      // Overview shows the plan and the report as two sections.
+      communicationType: p.communicationType ?? null,
+      plannedCommunicationType: p.plannedCommunicationType ?? null,
+      communicationPlatform: p.communicationPlatform === 'Others' ? (p.communicationPlatformOther || 'Other') : (p.communicationPlatform ?? null),
+      communicationAt: p.communicationAt ?? null,
+      checkInAt: p.checkin?.checkinAt ?? null,
+      checkOutAt: p.checkin?.checkOutAt ?? null,
       outcome: p.outcome ?? null,
       outcomeNote: p.outcomeNote ?? null,
       cancelNote: p.checkinSkippedReason ?? null,

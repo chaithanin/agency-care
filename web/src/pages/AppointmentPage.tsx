@@ -87,6 +87,10 @@ function fmtTime(isoStr?: string) {
 function toBKKDate(d: Date) {
   return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
 }
+/** A YYYY-MM-DD kept in the address, or '' (anything else is not a day and is not used). */
+function dayParam(v: string | null): string { return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; }
+/** A comma list kept in the address, as ids. */
+function listParam(v: string | null): string[] { return (v ?? '').split(',').map((x) => x.trim()).filter(Boolean); }
 // Category (owner, 2026-11-18): ONE list for the whole page - utils/activityCategory.ts. The server
 // decides each item's category and sends it as `category`; the two-entry workflow list that used to
 // live here (Visit Agency / Call / Text) is two of its entries.
@@ -120,40 +124,85 @@ function humanKey(k?: string | null) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 /**
- * Everything written about one Overview item, label by label, in the order it happened: what was
- * planned, what was said, what came of it, what is next. Empty fields are left out rather than
- * shown as dashes, so a short item stays short.
+ * Everything written about one Overview item, as two sections (owner, 2026-12-10: "show report, and
+ * activities plan"): what was PLANNED, then what the REPORT says came of it. Empty fields are left
+ * out rather than shown as dashes, so a short item stays short. `reportAt` is when the report was
+ * written; `reported` is false when nothing has been reported yet, which the row says in words.
  */
-function overviewDetailLines(a: Appointment): Array<[string, string]> {
-  const out: Array<[string, string]> = [];
-  const add = (label: string, v?: string | null) => { const t = (v ?? '').trim(); if (t) out.push([label, t]); };
+type DetailLine = [string, string];
+function overviewSections(a: Appointment): { plan: DetailLine[]; report: DetailLine[]; reported: boolean; reportAt: string } {
+  const plan: DetailLine[] = [];
+  const report: DetailLine[] = [];
+  const add = (to: DetailLine[], label: string, v?: string | null) => { const t = (v ?? '').trim(); if (t) to.push([label, t]); };
   const day = (v?: string | null) => (v ? formatDate(v) : '');
   if (a.sourceType === 'site_visit') {
-    add('Purpose', (a.planPurposes ?? []).map(humanKey).join(', '));
-    add('Call / text', humanKey(a.communicationType));
-    add('Request', a.requestDetails);
-    add('Note', a.planNote);
+    add(plan, 'Purpose', (a.planPurposes ?? []).map(humanKey).join(', '));
+    add(plan, 'Call / text', humanKey(a.plannedCommunicationType));
+    add(plan, 'Request', a.requestDetails);
+    add(plan, 'Note', a.planNote);
+    add(plan, 'Cancel reason', a.cancelNote);
     const r = a.planReport;
-    add('Summary', r?.summary);
-    add('Conversation', r?.conversation);
-    add('Problems', r?.problems);
-    add('Interest', humanKey(r?.interestLevel));
-    add('Outcome', [humanKey(a.outcome), a.outcomeNote].filter(Boolean).join(' - '));
-    add('Next plan', r?.actionPlan);
-    add('Next action', [humanKey(a.nextActionType), day(a.nextActionAt)].filter(Boolean).join(' · '));
-    add('Next visit', day(r?.nextVisitDate));
-    add('Cancel reason', a.cancelNote);
-  } else {
-    add('Purpose', a.purpose || a.report?.purpose);
-    add('Notes', a.notes);
-    add('Attendees', a.report?.attendees);
-    add('Result', a.report?.result);
-    add('Next action', a.report?.nextAction);
-    add('Next appointment', day(a.report?.nextApptDate));
-    add('Remarks', a.report?.remarks);
-    add('Cancel reason', a.cancelReason);
+    add(report, 'Done by', [humanKey(a.communicationType), a.communicationPlatform].filter(Boolean).join(' · '));
+    add(report, 'Spoke with', r?.recipientName);
+    add(report, 'Summary', r?.summary);
+    add(report, 'Conversation', r?.conversation);
+    add(report, 'Problems', r?.problems);
+    add(report, 'Interest', humanKey(r?.interestLevel));
+    add(report, 'Outcome', [humanKey(a.outcome), a.outcomeNote].filter(Boolean).join(' - '));
+    add(report, 'Next plan', r?.actionPlan);
+    add(report, 'Next action', [humanKey(a.nextActionType), day(a.nextActionAt)].filter(Boolean).join(' · '));
+    add(report, 'Next visit', day(r?.nextVisitDate));
+    return { plan, report, reported: !!r || report.length > 0, reportAt: r?.createdAt ? formatDateTime(r.createdAt) : '' };
   }
-  return out;
+  add(plan, 'Purpose', a.purpose);
+  add(plan, 'Notes', a.notes);
+  add(plan, 'Cancel reason', a.cancelReason);
+  const r = a.report;
+  if (r?.purpose && r.purpose !== a.purpose) add(report, 'Purpose', r.purpose);
+  add(report, 'Attendees', r?.attendees);
+  add(report, 'Result', r?.result);
+  add(report, 'Next action', r?.nextAction);
+  add(report, 'Next appointment', day(r?.nextApptDate));
+  add(report, 'Remarks', r?.remarks);
+  return { plan, report, reported: !!r, reportAt: r?.createdAt ? formatDateTime(r.createdAt) : '' };
+}
+/** One section of an Overview row - "Plan" or "Report" - as label / text pairs, or a line saying it is empty. */
+function OverviewSection({ title, lines, empty, warn }: { title: string; lines: DetailLine[]; empty: string; warn?: boolean }) {
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: 0.4 }}>{title}</Typography>
+      {lines.length ? (
+        <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'max-content 1fr' }, columnGap: 1.5, rowGap: 0.25 }}>
+          {lines.map(([label, text]) => (
+            <Box key={label} sx={{ display: 'contents' }}>
+              <Typography component="dt" variant="body2" color="text.secondary" fontWeight={600}>{label}</Typography>
+              <Typography component="dd" variant="body2" sx={{ m: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</Typography>
+            </Box>
+          ))}
+        </Box>
+      ) : (
+        <Typography variant="body2" color={warn ? 'warning.main' : 'text.disabled'} fontWeight={warn ? 600 : 400}>{empty}</Typography>
+      )}
+    </Box>
+  );
+}
+/**
+ * The times of one Overview item (owner, 2026-12-10: "add time of activities"). `main` is the time it
+ * was planned for; an item planned without one shows when it was done instead (the call, the check-in
+ * or the arrival), so every worked item has a time. `done` is that moment, said in words.
+ */
+function overviewTimes(a: Appointment): { main: string; mainLabel: string; end: string; done: string } {
+  const isPlan = a.sourceType === 'site_visit';
+  const planned = isPlan ? (a.planTime ?? '') : fmtTime(a.startTime);
+  const end = isPlan ? '' : fmtTime(a.endTime);
+  const doneParts: string[] = [];
+  if (isPlan && a.communicationAt) doneParts.push(`${a.communicationType === 'text' ? 'Texted' : 'Called'} ${fmtTime(a.communicationAt)}`);
+  if (a.checkInAt) doneParts.push(`${isPlan ? 'In' : 'Arrived'} ${fmtTime(a.checkInAt)}`);
+  if (a.checkOutAt) doneParts.push(`Out ${fmtTime(a.checkOutAt)}`);
+  if (planned) return { main: planned, mainLabel: 'Planned', end, done: doneParts.join(' · ') };
+  const first = isPlan && a.communicationAt ? fmtTime(a.communicationAt) : a.checkInAt ? fmtTime(a.checkInAt) : '';
+  if (first) return { main: first, mainLabel: isPlan && a.communicationAt ? (a.communicationType === 'text' ? 'Texted' : 'Called') : (isPlan ? 'Checked in' : 'Arrived'), end: '', done: doneParts.slice(1).join(' · ') };
+  return { main: '', mainLabel: '', end: '', done: '' };
 }
 const GALLERY_MODES = ['marina_office', 'online_meeting', 'project_visit'];
 // `sale.id` is a User id on an appointment, but on a merged site-visit row whose employee has no
@@ -246,12 +295,13 @@ interface Appointment {
   purpose?: string; participantIds?: string[]; notes?: string;
   checkInAt?: string; checkOutAt?: string; cancelReason?: string;
   receptionName?: string; meetingRoomActual?: string;
-  report?: { purpose?: string; attendees?: string; result?: string; nextAction?: string; topics?: string; promotions?: string; projects?: string; newLeads?: number; salesOpportunity?: string; interestScore?: number; nextApptDate?: string; remarks?: string };
+  report?: { purpose?: string; attendees?: string; result?: string; nextAction?: string; topics?: string; promotions?: string; projects?: string; newLeads?: number; salesOpportunity?: string; interestScore?: number; nextApptDate?: string; remarks?: string; createdAt?: string };
   // ── a visit plan merged into the Overview (sourceType 'site_visit') - the plan's own words ──
   planTime?: string | null; planNote?: string | null; planPurposes?: string[]; requestDetails?: string | null;
   priority?: string | null; communicationType?: string | null; outcome?: string | null; outcomeNote?: string | null;
+  plannedCommunicationType?: string | null; communicationPlatform?: string | null; communicationAt?: string | null;
   cancelNote?: string | null; nextActionType?: string | null; nextActionAt?: string | null;
-  planReport?: { summary?: string | null; conversation?: string | null; problems?: string | null; actionPlan?: string | null; interestLevel?: string | null; nextVisitDate?: string | null } | null;
+  planReport?: { summary?: string | null; conversation?: string | null; problems?: string | null; actionPlan?: string | null; interestLevel?: string | null; nextVisitDate?: string | null; recipientName?: string | null; createdAt?: string | null } | null;
 }
 interface DashboardData {
   total: number; confirmed: number; pending: number; cancelled: number;
@@ -308,22 +358,26 @@ export default function AppointmentPage() {
   // ?date=YYYY-MM-DD opens the calendar on that day: a planned step on a lead links to its own day
   const linkedDay = /^\d{4}-\d{2}-\d{2}$/.test(searchParams.get('date') ?? '') ? new Date(`${searchParams.get('date')}T12:00:00`) : null;
   const openDay = linkedDay && !Number.isNaN(linkedDay.getTime()) ? linkedDay : null;
-  const [calMode, setCalMode] = useState<'month' | 'week' | 'day'>(openDay ? 'day' : 'month');
+  // ?cal= keeps the calendar's mode across a visit to another page and Back (owner, 2026-12-10:
+  // "when we click on activities and go back need to show same date we was before").
+  const linkedMode = (['month', 'week', 'day'] as const).find((m) => m === searchParams.get('cal'));
+  const [calMode, setCalMode] = useState<'month' | 'week' | 'day'>(linkedMode ?? (openDay ? 'day' : 'month'));
   const [curDate, setCurDate] = useState(openDay ?? new Date());
 
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   // Which overview figure is filtering the list under it - 'all' is none (see overviewBuckets.ts).
-  const [overviewFilter, setOverviewFilter] = useState<OverviewFilter>('all');
+  const [overviewFilter, setOverviewFilter] = useState<OverviewFilter>(() =>
+    (['confirmed', 'pending', 'completed', 'no_show', 'cancelled', 'overdue'] as const).find((f) => f === searchParams.get('ovFig')) ?? 'all');
   // Overview search (owner, 2026-11-18: "by day, by sales"). Blank dates = the period the
   // Calendar tab is showing, as before; a date typed here overrides it for the overview only.
-  const [ovFrom, setOvFrom] = useState('');
-  const [ovTo, setOvTo] = useState('');
-  const [ovSellers, setOvSellers] = useState<string[]>([]);
+  const [ovFrom, setOvFrom] = useState(() => dayParam(searchParams.get('ovFrom')));
+  const [ovTo, setOvTo] = useState(() => dayParam(searchParams.get('ovTo')));
+  const [ovSellers, setOvSellers] = useState<string[]>(() => listParam(searchParams.get('ovSales')));
   // ... and by closer, category and status (same day). All four are applied by the SERVER to every
   // figure and to the list, so a clicked figure still lists exactly as many rows as it shows.
-  const [ovClosers, setOvClosers] = useState<string[]>([]);
-  const [ovCategories, setOvCategories] = useState<string[]>([]);
-  const [ovStatus, setOvStatus] = useState('');
+  const [ovClosers, setOvClosers] = useState<string[]>(() => listParam(searchParams.get('ovClosers')));
+  const [ovCategories, setOvCategories] = useState<string[]>(() => listParam(searchParams.get('ovCats')));
+  const [ovStatus, setOvStatus] = useState(() => searchParams.get('ovStatus') ?? '');
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [appts, setAppts] = useState<Appointment[]>([]);
   const [apptTotal, setApptTotal] = useState(0);
@@ -440,18 +494,47 @@ export default function AppointmentPage() {
   const openCreate = () => setGalleryNewOpen(true);
   const openReportForm = (next: typeof reportForm) => { setReportForm(next); setReportInitial(next); setReportOpen(true); };
 
-  const [filterStatus, setFilterStatus] = useState('');
-  const [filterSearch, setFilterSearch] = useState('');
-  // Default = today (Thai timezone) so the page doesn't show everything on open
-  const [filterFrom, setFilterFrom] = useState(() => toBKKDate(new Date()));
-  const [filterTo, setFilterTo] = useState(() => toBKKDate(new Date()));
+  const [filterStatus, setFilterStatus] = useState(() => searchParams.get('status') ?? '');
+  const [filterSearch, setFilterSearch] = useState(() => searchParams.get('q') ?? '');
+  // Default = today (Thai timezone) so the page doesn't show everything on open. A date kept in the
+  // address (even a cleared one, `from=`) wins, so Back shows the list that was left.
+  const [filterFrom, setFilterFrom] = useState(() => (searchParams.has('from') ? dayParam(searchParams.get('from')) : toBKKDate(new Date())));
+  const [filterTo, setFilterTo] = useState(() => (searchParams.has('to') ? dayParam(searchParams.get('to')) : toBKKDate(new Date())));
   // Several sellers at once (owner, 2026-10-02 - stage 2). An empty list means everyone, exactly
   // as the single empty value did, so an unfiltered page behaves as before.
-  const [filterSellers, setFilterSellers] = useState<string[]>([]);
-  const [filterAgency, setFilterAgency] = useState('');
+  const [filterSellers, setFilterSellers] = useState<string[]>(() => listParam(searchParams.get('sales')));
+  const [filterAgency, setFilterAgency] = useState(() => searchParams.get('agency') ?? '');
   // Several categories at once, from the page's one list (utils/activityCategory.ts). Empty = all.
-  const [filterCategories, setFilterCategories] = useState<string[]>([]);
+  const [filterCategories, setFilterCategories] = useState<string[]>(() => listParam(searchParams.get('cats')));
   const [listPage, setListPage] = useState(0); // #all-appointments — 0-based page for server pagination
+
+  /**
+   * The dates and filters live in the address too (owner, 2026-12-10: "when we click on activities
+   * and go back need to show same date we was before"). Opening a plan goes to its own page; Back
+   * comes here again and the state above is read back from these keys. Replaced, never pushed, so a
+   * date picked here is not a step of its own in Back. A key at its default is left out.
+   */
+  useEffect(() => {
+    const today = toBKKDate(new Date());
+    // `date` alone opens the day view (a lead's planned step links that way), so a kept day always
+    // carries its mode with it.
+    const keepDay = toBKKDate(curDate) !== today || calMode !== 'month';
+    const keep: Record<string, string | null> = {
+      cal: keepDay ? calMode : null,
+      date: keepDay ? toBKKDate(curDate) : null,
+      ovFrom: ovFrom || null, ovTo: ovTo || null,
+      ovSales: ovSellers.join(',') || null, ovClosers: ovClosers.join(',') || null,
+      ovCats: ovCategories.join(',') || null, ovStatus: ovStatus || null,
+      ovFig: overviewFilter !== 'all' ? overviewFilter : null,
+      from: filterFrom !== today ? filterFrom : null, to: filterTo !== today ? filterTo : null,
+      status: filterStatus || null, q: filterSearch || null, sales: filterSellers.join(',') || null,
+      agency: filterAgency || null, cats: filterCategories.join(',') || null,
+    };
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(keep)) { if (v === null) next.delete(k); else next.set(k, v); }
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
+  }, [calMode, curDate, ovFrom, ovTo, ovSellers, ovClosers, ovCategories, ovStatus, overviewFilter,
+    filterFrom, filterTo, filterStatus, filterSearch, filterSellers, filterAgency, filterCategories, searchParams, setSearchParams]);
 
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
@@ -1036,18 +1119,19 @@ export default function AppointmentPage() {
                       // and make the profile picture bigger". Every line written about the activity
                       // is shown in full (no clipping), and the people are shown with their faces.
                       const isPlan = a.sourceType === 'site_visit';
-                      const start = isPlan ? (a.planTime ?? '') : fmtTime(a.startTime);
-                      const end = isPlan ? '' : fmtTime(a.endTime);
+                      const t = overviewTimes(a);
                       const phone = a.contactPhone || a.agency?.phone;
-                      const lines = overviewDetailLines(a);
+                      const sec = overviewSections(a);
                       return (
                       <Box key={a.id} display="flex" gap={2} alignItems="flex-start"
                         sx={{ p: 1.5, border: '1px solid #E2E8F0', borderRadius: 1, cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }}
                         onClick={() => openRow(a)}>
                         <Box sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', borderRadius: 1, px: 1.5, py: 0.75, minWidth: 96, textAlign: 'center', flexShrink: 0 }}>
                           <Typography variant="caption" display="block" fontWeight={600}>{a.apptDate ? formatDate(a.apptDate) : ''}</Typography>
-                          <Typography variant="body2" fontWeight={700}>{start || 'No time set'}</Typography>
-                          {end && <Typography variant="caption">{end}</Typography>}
+                          {t.mainLabel && <Typography variant="caption" display="block" sx={{ opacity: 0.9 }}>{t.mainLabel}</Typography>}
+                          <Typography variant="body1" fontWeight={800} lineHeight={1.2}>{t.main || 'No time set'}</Typography>
+                          {t.end && <Typography variant="caption" display="block">to {t.end}</Typography>}
+                          {t.done && <Typography variant="caption" display="block" fontWeight={600}>{t.done}</Typography>}
                         </Box>
                         <Box flex={1} minWidth={0}>
                           <Typography fontWeight={700}>{apptWho(a)}{a.agency?.code ? ` (${a.agency.code})` : ''}</Typography>
@@ -1063,18 +1147,19 @@ export default function AppointmentPage() {
                             {a.closer && <StaffName name={a.closer.name} userId={a.closer.id} size={40} sub="Closer" bold />}
                             {a.createdBy && a.createdBy.id !== a.sale?.id && <StaffName name={a.createdBy.name} userId={a.createdBy.id} size={40} sub="Booked by" />}
                           </Stack>
-                          {lines.length > 0 && (
-                            <Box component="dl" sx={{ m: 0, mt: 1, display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'max-content 1fr' }, columnGap: 1.5, rowGap: 0.25 }}>
-                              {lines.map(([label, text]) => (
-                                <Box key={label} sx={{ display: 'contents' }}>
-                                  <Typography component="dt" variant="body2" color="text.secondary" fontWeight={600}>{label}</Typography>
-                                  <Typography component="dd" variant="body2" sx={{ m: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</Typography>
-                                </Box>
-                              ))}
-                            </Box>
-                          )}
+                          <OverviewSection title="Plan" lines={sec.plan} empty="Nothing written on the plan" />
+                          <OverviewSection
+                            title={sec.reported ? `Report${sec.reportAt ? ` · written ${sec.reportAt}` : ''}` : 'Report'}
+                            lines={sec.report}
+                            empty={sec.reported ? 'Reported, nothing written' : 'No report yet'}
+                            warn={!sec.reported && ['done', 'completed'].includes(a.status)}
+                          />
                         </Box>
-                        <RowStatus a={a} />
+                        <Stack alignItems="flex-end" spacing={0.75} sx={{ flexShrink: 0 }}>
+                          <RowStatus a={a} />
+                          <Chip size="small" variant="outlined" color={sec.reported ? 'success' : 'default'}
+                            label={sec.reported ? '✓ Report' : 'No report'} />
+                        </Stack>
                         {canDeleteAppt && a.sourceType !== 'site_visit' && (
                           <Tooltip title="Delete appointment">
                             <IconButton size="small" color="error" aria-label="Delete appointment"
