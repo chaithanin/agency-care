@@ -75,7 +75,7 @@ describe('through the services', () => {
       ...PEOPLE.employee.map((e) => (e.id === 'e-sal' ? { ...e, teamId: 't1' } : e)),
       { id: 'e-cls', name: 'Chai Closer', userId: 'u-cls', position: 'closer', teamId: 't1' }, { id: 'e-oth', name: 'Oth Other', userId: 'u-oth', position: 'sales' },
     ],
-    team: [{ id: 't1', name: 'Team One', leaderId: 'e-cls' }],
+    team: [{ id: 't1', name: 'Team One', leaderId: 'e-cls', isActive: true }],
     agency: [{ id: 'ag1', name: 'Siam One' }, { id: 'ag2', name: 'Siam Two' }, { id: 'ag3', name: 'Siam Three' }, { id: 'ag4', name: 'Siam Four' }],
     agencyAssignment: [
       { agencyId: 'ag1', employeeId: 'e-sal' }, { agencyId: 'ag2', employeeId: 'e-oth' }, { agencyId: 'ag4', employeeId: 'e-sal', isActive: false },

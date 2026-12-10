@@ -27,6 +27,7 @@ import EmailIcon from '@mui/icons-material/Email';
 import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import PeopleAltIcon from '@mui/icons-material/PeopleAlt';
 import { api, errMsg } from '../api/client';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { leadRegistration } from '../utils/leadRegistration';
 import { businessMonth } from '../utils/today';
 import MonthCalendar from '../components/MonthCalendar';
@@ -136,7 +137,7 @@ export default function CustomerManagementPage() {
   // Owner, 2026-12-10: a seller sees their own customers and agencies, those of the deals they are
   // on, and a team leader their team — the server decides. "My team" / "In Company" mean nothing
   // more for them, so they choose between their own and everything they may see.
-  const seesCompany = ['manager', 'super_admin', 'admin'].includes(_role) || ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
+  const seesCompany = can(user, ADMIN_ROLES);
   const [sp, setSp] = useSearchParams();
   const navigate = useNavigate();
   // Virtual rows sourced from Agencies use an "ag:" id — route them to the agency profile
