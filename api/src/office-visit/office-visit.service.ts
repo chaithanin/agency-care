@@ -21,7 +21,7 @@ import { sightService } from '../common/sight-ids';
 import { assertCanSeeDeal, assertInternal, seesEveryDeal, visibleDealOr } from '../common/deal-visibility';
 import {
   OLD_CUSTOMER_PURPOSE_KEYS, PURCHASE_STATUS_LABEL, interestedOnly, isOldCustomerVisit, oldCustomerPatch, purchaseStatusOf,
-  purchasedDealWhere, purchasedUnitLabel, reportComplete as reportIsComplete, searchWords,
+  purchasedDealWhere, purchasedUnitLabel, reportComplete as reportIsComplete, reportMissing, searchWords,
 } from './old-customer.rules';
 
 /** The deal fields a purchased unit is read from - the picker and the report use the same ones. */
@@ -473,6 +473,8 @@ export class OfficeVisitService {
         closerSource: closerId ? source : null,
         // Which report this row belongs in — decided once, on the server, from the entry token.
         activityScope: activityScope(r.purpose),
+        // Why a visit is still Pending, in words; empty once Completed (old-customer.rules reportMissing).
+        pendingFor: reportMissing(r, OfficeVisitService.ENTRY_KEYS),
         // The deal this visit was about, for the link on the row. Null when the customer has
         // several and the visit names none; `dealAmbiguous` says how many, so the report can say
         // why there is no link instead of looking broken.

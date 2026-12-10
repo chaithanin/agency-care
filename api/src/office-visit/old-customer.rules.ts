@@ -164,6 +164,39 @@ export function reportComplete(
   return generic.length >= 1 && hasNote && !!text(v.result);
 }
 
+/**
+ * What a visit that is not Completed still lacks, in words - so the list says WHY it is pending
+ * (owner, 2026-12-10: "Lennie already made the report but it still shows as pending").
+ *
+ * Same fields as `reportComplete`. When every one of them is written and the visit is still open,
+ * what it lacks is its follow-up: since 2026-12-08 the save that finishes a report also needs the
+ * follow-up day and time (visit-follow-up.rules.ts), unless an old customer answered "No follow-up".
+ * A visit already Completed lacks nothing.
+ */
+export function reportMissing(
+  v: {
+    status?: string | null; purpose?: string | null; customerKind?: string | null; customerPurposes?: unknown;
+    note?: string | null; result?: string | null; followUpRequired?: boolean | null;
+  },
+  entryKeys: readonly string[],
+): string[] {
+  if (v.status === 'completed') return [];
+  const generic = String(v.purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+    .filter((t) => !entryKeys.includes(t));
+  const out: string[] = [];
+  if (isOldCustomerVisit(v)) {
+    const own = Array.isArray(v.customerPurposes) ? v.customerPurposes.filter((k) => !!text(k)) : [];
+    if (!own.length && !generic.length) out.push('purpose');
+    if (!text(v.note)) out.push('visit report');
+  } else {
+    if (!generic.length) out.push('purpose');
+    if (!text(v.note)) out.push('visit report');
+    if (!text(v.result)) out.push('result');
+  }
+  if (!out.length) out.push(isOldCustomerVisit(v) && v.followUpRequired === false ? 'save again to finish' : 'follow-up date and time');
+  return out;
+}
+
 // ── The purchased unit ───────────────────────────────────────────────────────
 
 export type PurchaseStatus = 'purchased' | 'reserved';
