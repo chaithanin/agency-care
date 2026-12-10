@@ -335,6 +335,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
       // renamed: the board is the lead funnel, and a closed deal is a sold deal
       { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
+      // Management › All tasks for the sales team (owner, 2026-12-10); whose tasks: the server's rule
+      { to: '/management/sales-tasks', label: 'Sales Team Tasks', icon: <AssignmentRoundedIcon /> },
       // Booking (owner, 2026-11-20): Bookings, Holding and Sold Deals are ONE entry and one page with
       // three tabs (BookingHubPage). /holdings and /closed-deals still answer and hand over to the tab.
       { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
@@ -457,6 +459,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/my-visits', label: 'Office Visits Summary', icon: <SummarizeRoundedIcon /> },
     { to: '/management/my-tasks', label: 'My Task Plan', icon: <AssignmentRoundedIcon /> },
+    // a seller sees their own tasks there (owner, 2026-12-10). Read-only, support and agency logins share
+    // this menu and are not on the sales team, so they are not offered it.
+    { to: '/management/sales-tasks', label: 'Sales Team Tasks', icon: <AssignmentRoundedIcon />, hidden: !can(user, ['sales']) },
     { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
     { to: '/agencies', label: 'Agency List', icon: <StorefrontRoundedIcon /> },
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },

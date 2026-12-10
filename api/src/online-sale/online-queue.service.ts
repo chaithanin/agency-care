@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReadTally } from '../common/partial-read';
 import type { RequestUser } from '../common/current-user.decorator';
@@ -7,9 +7,13 @@ import { OnlineSaleService } from './online-sale.service';
 import { ONLINE_SALE_ROLES } from './online-sale.rules';
 import { queueContext } from './contact-kind';
 import { readLastContacts, type LastContact } from './last-contact';
+import { HISTORY_MAX, historySql, journeySql, shapeHistory, shapeJourney, type JourneyRow } from './lead-journey';
+import { READS_EVERYTHING, readLeadBriefs, type LeadBrief } from '../common/lead-brief';
+import { bangkokToday } from '../common/day-range';
+import { seenBy } from '../task/task-private.rules';
 import { respondIoHidden } from '../common/feature-flags';
 import { customerInRespondIoSql } from '../respondio/respondio-store';
-import { NO_SELLER_SQL, ONLINE_SQL, QueueQuery, SELLER_NAME_PREFIX, addedAtOf, onlineOriginOf, queueFilters, queueSql, readCounts } from './online-queue.rules';
+import { NO_SELLER_SQL, ONLINE_SQL, QueueQuery, ARRIVED_SQL, SELLER_NAME_PREFIX, addedAtOf, onlineOriginOf, queueFilters, queueSql, readCounts } from './online-queue.rules';
 
 /** Copied in more than a day after the customer wrote: the list says when it was added. */
 const ADDED_LATER_MS = 24 * 3600_000;
@@ -17,8 +21,9 @@ const ADDED_LATER_MS = 24 * 3600_000;
 /**
  * Online Leads, the list (2026-12-08): leads and message contacts in two sections, searched by any
  * word, by the day they arrived and by seller, with the last contact and its words in every row.
- * Six reads for a page whatever its size: the list itself, the rows, respond.io's stages, the sellers,
- * where they came from, and the last contacts. Who may read it: OnlineSaleService.viewer, the same as every route here.
+ * Eight reads for a page whatever its size: the list itself, the rows, respond.io's stages, the sellers,
+ * where they came from, the last contacts, the lead briefs (next plan, how the seller was given) and the
+ * count of contacts with the appointments (lead-journey.ts). Who may read it: OnlineSaleService.viewer, the same as every route here.
  */
 @Injectable()
 export class OnlineQueueService {
@@ -60,6 +65,13 @@ export class OnlineQueueService {
       orderBy: { createdAt: 'desc' }, select: { customerLeadId: true, kind: true, data: true },
     }), []) : [];
     const contacts = await reads.of('the last contacts', readLastContacts(this.prisma, rows, f.words, now, ctx.showRespondIo), new Map<string, LastContact>());
+    // the next plan and how the seller was given, as the Manager Report shows them. Everybody who may open
+    // this list already reads the last words of every lead on it, so the brief keeps nothing back here;
+    // a task marked private is still nobody else's next step.
+    const briefs = ids.length ? await reads.of('the next plans', (async () => readLeadBriefs(this.prisma, ids, { seenTasks: await seenBy(this.prisma, user.id), reader: READS_EVERYTHING }))(), new Map<string, LeadBrief>()) : new Map<string, LeadBrief>();
+    const journeyQuery = journeySql(ids, now, bangkokToday(now), ctx.showRespondIo);
+    const journeys = ids.length ? await reads.of('the contact counts and appointments', this.prisma.$queryRawUnsafe<JourneyRow[]>(journeyQuery.sql, ...journeyQuery.params), null) : [];
+    const journeyOf = new Map((journeys ?? []).map((j) => [j.lead_id, j]));
 
     // people who wrote in respond.io and are nobody's customer: not in either list, so the page says where they are (managers open Conversations)
     const respondIoOnly = f.kind === 'message' && ctx.showRespondIo && can(user, ONLINE_SALE_ROLES)
@@ -92,9 +104,29 @@ export class OnlineQueueService {
           addedAt: addedAt.getTime() - arrivedAt.getTime() > ADDED_LATER_MS ? addedAt : null,
           late: !r.firstContactedAt && !!r.responseDueAt && r.responseDueAt.getTime() < now.getTime(),
           last: contacts.get(r.id) ?? null,
+          next: briefs.get(r.id)?.next ?? null,
+          // not read is not "never contacted": the notice above the list names what is missing
+          journey: journeys ? shapeJourney(journeyOf.get(r.id), { arrivedAt, hasSeller: r.ownerIds.length > 0 || !!r.ownerName?.trim() }, briefs.get(r.id)?.assigned ?? null, now) : null,
         };
       }),
     };
+  }
+
+  /**
+   * One customer of this list, from the moment they wrote: every contact, chat day, appointment and change
+   * of seller, newest first (2026-12-10). The same people may read it as may read the list.
+   */
+  async history(user: RequestUser, id: string) {
+    await this.online.viewer(user);
+    const [lead] = await this.prisma.$queryRawUnsafe<{ arrived: Date; data_source: string | null; online_channel: string | null }[]>(
+      `SELECT ${ARRIVED_SQL} AS arrived, l."data_source", l."online_channel" FROM "customer_leads" l WHERE l."id" = $1 AND ${ONLINE_SQL}`, String(id ?? ''),
+    );
+    if (!lead) throw new NotFoundException('This customer is not on the Online Leads list.');
+    const showRespondIo = !respondIoHidden();
+    const q = historySql(String(id), new Date(), showRespondIo);
+    const rows = await this.prisma.$queryRawUnsafe<Parameters<typeof shapeHistory>[0]>(q.sql, ...q.params);
+    const origin = onlineOriginOf(lead.data_source, lead.online_channel, showRespondIo);
+    return { max: HISTORY_MAX, origin, entries: shapeHistory(rows, { at: new Date(lead.arrived), how: 'The customer wrote to us' }) };
   }
 
   /** Everybody who holds an online record now, for the seller filter: people who left too, and names without an account. */
