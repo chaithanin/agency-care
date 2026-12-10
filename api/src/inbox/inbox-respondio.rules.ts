@@ -159,13 +159,20 @@ export function respondIoText(text: string | null, message: unknown): string {
 
 const fileTypeOf = (m: Record<string, any>): string => (FILE_KINDS.includes(m.attachment?.type) ? m.attachment.type : 'file');
 
+/**
+ * The Amazon S3 bucket respond.io keeps customers' files in. Its messages link there (seen in production on
+ * 10 Dec 2026). Only this one bucket, by its exact name: any other bucket on Amazon could hold anything.
+ */
+const RESPONDIO_BUCKET = 'production--bucket.s3-accelerate.amazonaws.com';
+
 /** respond.io gives a file as a link. Only its own file hosts and Meta's are ever fetched: never an address somebody could choose. */
 export function isRespondIoFileUrl(url: unknown): url is string {
   if (isMetaFileUrl(url)) return true;
   if (typeof url !== 'string') return false;
   try {
     const u = new URL(url);
-    return u.protocol === 'https:' && !u.port && !u.username && /(^|\.)(respond\.io|chatapi\.net)$/.test(u.hostname);
+    if (u.protocol !== 'https:' || u.port || u.username || u.password) return false;
+    return u.hostname === RESPONDIO_BUCKET || /(^|\.)(respond\.io|chatapi\.net)$/.test(u.hostname);
   } catch { return false; }
 }
 

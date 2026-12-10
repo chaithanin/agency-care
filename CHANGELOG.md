@@ -5,7 +5,12 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
-## Unreleased — respond.io's chats in the Unified Inbox
+## Unreleased — respond.io's pictures in the Unified Inbox
+
+- Pictures and files that respond.io keeps in its Amazon S3 bucket now open in the Inbox's chats. Only that
+  one bucket is read, over HTTPS, without redirects and within the usual size limit. No new setting.
+
+## 2026-12-10 — respond.io's chats in the Unified Inbox (`agency-care-01519-duh`)
 
 - **Online Sale → Unified Inbox** shows the chats customers have with us in respond.io: Facebook, Instagram,
   LINE, WhatsApp, TikTok, Telegram and website chat, each with the Page or account they wrote to. E-mail stays
