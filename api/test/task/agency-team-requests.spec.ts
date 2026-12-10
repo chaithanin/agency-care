@@ -10,7 +10,7 @@ import {
 } from '../../src/task/agency-team-request.rules';
 import { allowedStatuses, managedIn } from '../../src/task/task-edit.rules';
 import { TaskService } from '../../src/task/task.service';
-import { mergeRequests, pathForRequest, pathForTab, tabForPath } from '../../../web/src/utils/agencyRequests';
+import { pathForRequest, pathForTab, tabForPath } from '../../../web/src/utils/agencyRequests';
 import { matchesTeamFilter, openTeamRequests, personStatusLabel, teamRequestFilters, teamRequestStatusLabel } from '../../../web/src/utils/teamRequests';
 
 /**
@@ -44,8 +44,12 @@ function world(rows: Row[] = [], files: Record<string, number> = {}) {
       findFirst: jest.fn(async ({ where }: any) => EMPS.find((e) => e.userId === where.userId) ?? null),
       findMany: jest.fn(async ({ where }: any) => (where.OR
         ? EMPS.filter((e) => where.OR[0].id.in.includes(e.id) || where.OR[1].userId.in.includes(e.userId))
-        : EMPS.filter((e) => where.id.in.includes(e.id) && (where.isActive === undefined || e.isActive === where.isActive)))),
+        : where.teamId // the members of a team somebody leads (common/customer-sight.ts)
+          ? EMPS.filter((e) => where.teamId.in.includes(e.teamId) && e.isActive)
+          : EMPS.filter((e) => where.id.in.includes(e.id) && (where.isActive === undefined || e.isActive === where.isActive)))),
     },
+    // Team.leaderId: Lee is the leader set on team-a (2026-12-10 — the closer role alone opens no team)
+    team: { findMany: jest.fn(async ({ where }: any) => (where.leaderId === 'e-lee' ? [{ id: 'team-a' }] : [])) },
     task: {
       findMany: jest.fn(async ({ where }: any) => (where.sourceId?.startsWith
         ? tasks.filter((t) => t.sourceType === where.sourceType && t.sourceId?.startsWith(where.sourceId.startsWith))
@@ -176,9 +180,16 @@ describe('in Tasks', () => {
     const [t] = await w.svc.list(LEE, {});
     expect(t.teamRequest).toBe(true);
     const { where } = (w.prisma.task.findMany.mock.calls as any[])[0][0];
+    // Since 2026-12-10 the team comes from being its leader (Team.leaderId), through task-sight.ts;
+    // the tasks they are on and the ones they assigned are theirs too, as for every scoped role.
     expect(where.AND).toEqual([
       seenTaskWhere({ userId: 'u-lee', employeeId: 'e-lee', reportIds: [] }), // not a task kept private from them
-      { OR: [{ assignedTo: { teamId: 'team-a' } }, { createdById: 'e-lee', AND: [TEAM_REQUEST_WHERE] }] },
+      { OR: [
+        { assignedToId: 'e-lee' }, { assigneeIds: { has: 'e-lee' } },
+        { assignedTo: { teamId: { in: ['team-a'] } } },
+        { createdById: { in: ['e-lee', 'u-lee'] } },
+        { createdById: 'e-lee', AND: [TEAM_REQUEST_WHERE] },
+      ] },
     ]);
   });
 
@@ -204,16 +215,17 @@ describe('the pages', () => {
     overdueDays: 0, fileCount: 1, createdAt: '2026-12-08T03:00:00Z', people: [], ...extra,
   });
 
-  it('Agency Approvals opens on the requests, and goes back to them after Send', () => {
+  it('a request sent from the Agency Approvals tab lands on Team Requests, beside it (2026-12-10)', () => {
+    // Agency Approvals is a tab of Agency Requests since 2026-12-10; Team Requests is the tab next to it
     const page = web('pages', 'AgencyApprovalsPage.tsx');
-    expect(page).toContain("useState<PageTab>('requests')");
-    expect(page).toContain("onCreated={() => { setTab('requests'); setSends((n) => n + 1); requests.reload(); }}");
+    expect(page).toContain("onCreated={() => nav(pathForTab('team'))}");
   });
 
   it('Agency Requests has them in All and on their own tab, and a row opens its request', () => {
-    const [r] = mergeRequests([], [], [], [row()]);
-    expect(r).toMatchObject({ kind: 'team', what: 'Check the agreement', agencyName: 'Siam Agency', stageLabel: 'In progress · 1 of 3 done', fileCount: 1, open: true });
-    expect(mergeRequests([], [], [], [row({ status: 'done' })])[0].open).toBe(false);
+    // in All through the server's list (api/src/agency-requests, kind `team`) - test/agency-requests
+    const svc = readFileSync(join(__dirname, '../../src/agency-requests/agency-requests.service.ts'), 'utf8');
+    expect(svc).toContain('groupTeamRequests(tasks)');
+    expect(svc).toContain('teamRequestProgress(g.tasks, today)');
     for (const url of [pathForTab('team'), pathForRequest('team', RID)]) {
       const [path, search] = url.split('?');
       expect(tabForPath(path, `?${search}`)).toBe('team');

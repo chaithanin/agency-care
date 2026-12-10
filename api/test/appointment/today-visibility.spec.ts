@@ -19,33 +19,48 @@ import { RequestUser } from '../../src/common/current-user.decorator';
  * shared. The first test below is that invariant, asserted at all three levels.
  */
 
-type Captured = { where?: Record<string, unknown> };
+/*
+ * ── 2026-12-10: the ladder became the customer sight ──────────────────────────
+ *
+ * Owner: "every seller can only see this customer and agency list, only if we add him to deals he
+ * can see and join activities". The levels now come from common/customer-sight.ts through
+ * appointment/appointment-access.ts: management sees every appointment; the leader SET ON a team
+ * (Team.leaderId) sees that team's — the closer role alone no longer does; everybody else their
+ * own, plus the appointments of their customers and agencies. The gallery branch still stays open
+ * at every level, as a slot whose customer is blanked when it is not theirs.
+ */
 
-function serviceFor(level: 'company' | 'team' | 'self', teamScope: string[] | null = null) {
+type Captured = { where?: Record<string, unknown> };
+type Who = 'manager' | 'lead' | 'seller' | 'closer';
+
+function serviceFor(who: Who) {
   const calls: Captured[] = [];
+  const leads = who === 'lead';
   const prisma = {
     appointment: {
       findMany: jest.fn((args: Captured) => { calls.push(args); return Promise.resolve([]); }),
       count: jest.fn((args: Captured) => { calls.push(args); return Promise.resolve(0); }),
     },
+    appointmentEvent: { findMany: jest.fn().mockResolvedValue([]) },
     user: { findMany: jest.fn().mockResolvedValue([]) },
-    employee: { findMany: jest.fn().mockResolvedValue([]) },
+    employee: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      findFirst: jest.fn().mockResolvedValue({ id: 'e-me', teamId: 't1', position: who === 'closer' ? 'closer' : 'sales' }),
+      findMany: jest.fn().mockResolvedValue([{ id: 'e-me', userId: 'u-me' }, { id: 'e-mate', userId: 'u-mate' }]),
+    },
+    team: { findMany: jest.fn().mockResolvedValue(leads ? [{ id: 't1' }] : []) },
+    booking: { findMany: jest.fn().mockResolvedValue([]) },
     agency: { findMany: jest.fn().mockResolvedValue([]) },
     customerLead: { findMany: jest.fn().mockResolvedValue([]) },
-  } as unknown as PrismaService;
-
-  const visibility = {
-    levelFor: jest.fn().mockResolvedValue(level),
-    teamScope: jest.fn().mockResolvedValue(teamScope),
   };
 
   const svc = new GalleryAppointmentService(
-    prisma, null as never, null as never, null as never, visibility as never,
+    prisma as unknown as PrismaService, null as never, null as never, null as never, null as never,
   );
-  return { svc, calls, visibility };
+  const role = who === 'manager' ? 'manager' : who === 'closer' ? 'closer' : 'sales';
+  const user = { id: 'u-me', role, activeRole: role } as unknown as RequestUser;
+  return { svc, calls, prisma, user };
 }
-
-const USER = { id: 'u-me', role: 'sales' } as unknown as RequestUser;
 
 /** The OR-clause the main query was given, or null when it was given none. */
 const orOf = (c: Captured[]): Record<string, unknown>[] | null =>
@@ -55,74 +70,77 @@ const hasBranch = (or: Record<string, unknown>[] | null, key: string) =>
   !!or?.some((b) => Object.prototype.hasOwnProperty.call(b, key));
 
 describe('Dashboard Today — who sees what', () => {
-  it('NEVER narrows the gallery: it stays visible at every level', async () => {
-    // The whole point. Salespeople can see gallery appointments today; this change must not be the
-    // reason they stop. If a later edit drops this branch, that is a removal nobody requested.
-    for (const level of ['team', 'self'] as const) {
-      const { svc, calls } = serviceFor(level, ['u-me', 'u-mate']);
-      await svc.today(USER);
+  it('NEVER drops a gallery slot: it stays listed at every level', async () => {
+    // Salespeople could see gallery appointments; the slot must stay on their Dashboard (blanked
+    // when the customer is not theirs). If a later edit drops this branch, that is a removal
+    // nobody requested.
+    for (const who of ['lead', 'seller', 'closer'] as const) {
+      const { svc, calls, user } = serviceFor(who);
+      await svc.today(user);
       expect(hasBranch(orOf(calls), 'meetingMode')).toBe(true);
     }
   });
 
-  it('company level is given NO restriction at all, not an OR over everybody', async () => {
+  it('management is given NO restriction at all, not an OR over everybody', async () => {
     // A manager seeing everything must not be expressed as a list of every user id in the
     // business: it would be slower, and it would silently shrink the day somebody is added.
-    const { svc, calls } = serviceFor('company');
-    await svc.today(USER);
+    const { svc, calls, user, prisma } = serviceFor('manager');
+    await svc.today(user);
     expect(orOf(calls)).toBeNull();
+    expect(prisma.booking.findMany).not.toHaveBeenCalled(); // nothing read to decide it
   });
 
-  it('team level scopes the non-gallery appointments to the team', async () => {
-    const { svc, calls } = serviceFor('team', ['u-me', 'u-mate']);
-    await svc.today(USER);
+  it('the leader set on a team sees that team\'s appointments', async () => {
+    const { svc, calls, user } = serviceFor('lead');
+    await svc.today(user);
     const or = orOf(calls);
-    for (const key of ['saleId', 'closerId', 'createdById', 'coSaleIds']) {
+    for (const key of ['saleId', 'closerId', 'createdById', 'coSaleIds', 'participantIds']) {
       expect(hasBranch(or, key)).toBe(true);
     }
     expect(JSON.stringify(or)).toContain('u-mate');
   });
 
-  it('self level scopes to this person only', async () => {
-    const { svc, calls } = serviceFor('self');
-    await svc.today(USER);
+  it('a seller sees their own only', async () => {
+    const { svc, calls, user } = serviceFor('seller');
+    await svc.today(user);
     const or = orOf(calls);
     expect(JSON.stringify(or)).toContain('u-me');
     expect(JSON.stringify(or)).not.toContain('u-mate');
   });
 
-  it('a team lead with NO team falls back to own records rather than to everybody', async () => {
-    // `teamScope` returns null for "no team on the employee record" — a configuration fault, not a
-    // team of one. Widening on a fault would hand somebody the whole company by accident.
-    const { svc, calls } = serviceFor('team', null);
-    await svc.today(USER);
+  it('the closer ROLE alone no longer opens the team it belongs to', async () => {
+    // Before 2026-12-10 a closer by role or position saw their team here. Now only the leader set
+    // on the team does — a team exists in this fixture, and the closer is not its leader.
+    const { svc, calls, user } = serviceFor('closer');
+    await svc.today(user);
     const or = orOf(calls);
     expect(or).not.toBeNull();
     expect(JSON.stringify(or)).toContain('u-me');
+    expect(JSON.stringify(or)).not.toContain('u-mate');
   });
 
-  it('CONTROL — the ladder is actually consulted, so these are not all the same query', async () => {
-    const { svc, visibility } = serviceFor('team', ['u-me']);
-    await svc.today(USER);
-    expect(visibility.levelFor).toHaveBeenCalled();
-    const company = serviceFor('company');
-    await company.svc.today(USER);
-    expect(company.visibility.teamScope).not.toHaveBeenCalled(); // no team lookup when unrestricted
+  it('CONTROL — the sight is actually consulted, so these are not all the same query', async () => {
+    const lead = serviceFor('lead');
+    await lead.svc.today(lead.user);
+    expect(lead.prisma.team.findMany).toHaveBeenCalled();
+    const manager = serviceFor('manager');
+    await manager.svc.today(manager.user);
+    expect(manager.prisma.team.findMany).not.toHaveBeenCalled(); // no team lookup when unrestricted
   });
 
   it('CONTROL — the day window and the deleted filter survived the change', async () => {
     // Easy to lose while rewriting the where-clause, and both are silent when lost: a missing
     // apptDate shows every appointment ever, a missing deletedAt resurrects deleted ones.
-    const { svc, calls } = serviceFor('self');
-    await svc.today(USER);
+    const { svc, calls, user } = serviceFor('seller');
+    await svc.today(user);
     const where = calls[0]?.where as Record<string, unknown>;
     expect(where.deletedAt).toBeNull();
     expect(where.apptDate).toBeDefined();
   });
 
   it('CONTROL — the same scoping reaches the 30-day block, so the two cannot disagree', async () => {
-    const { svc, calls } = serviceFor('self');
-    await svc.stats(USER, {});
+    const { svc, calls, user } = serviceFor('seller');
+    await svc.stats(user, {});
     expect(hasBranch(orOf(calls), 'meetingMode')).toBe(true);
     expect(JSON.stringify(orOf(calls))).toContain('u-me');
   });

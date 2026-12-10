@@ -25,6 +25,9 @@ function svc(plan: Record<string, unknown>, employeeForUser: Record<string, unkn
     },
     visitReport: { upsert: jest.fn().mockResolvedValue({ id: 'r1' }) },
     visitAttendee: { deleteMany: jest.fn().mockResolvedValue({}), createMany: jest.fn().mockResolvedValue({}) },
+    // Team.leaderId — read by the shared customer sight when a team lead opens a team member's plan
+    // (2026-12-10). Nobody in these tests leads a team.
+    team: { findMany: jest.fn().mockResolvedValue([]) },
   };
   return {
     s: new VisitService(db as never, {} as never, {} as never, {} as never),

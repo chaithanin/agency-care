@@ -1,4 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { CustomerSightService } from '../common/customer-sight';
+import { WorkVisibilityService, workVisibility } from '../common/work-visibility';
+import { assertDealInSight, assertMayAttach, dealSightWhere } from '../deals/deal-sight';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   QUOTA_BASIS, provenanceOf, quotaTotals, rollUpQuota,
@@ -46,7 +49,38 @@ export class BookingService {
     // A booking IS a deal row, and this page moves its stage three ways (edit, advance, revert).
     // Optional for the same reason as `rates`.
     @Optional() private readonly unitHold?: UnitHoldService,
+    // Who sees which deal (deals/deal-sight.ts). Global in the app; optional for the bare unit tests.
+    @Optional() private sightService?: CustomerSightService,
   ) {}
+
+  private get sight(): CustomerSightService {
+    return (this.sightService ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  /**
+   * The bookings this person may see, for an `AND`; `null` for a manager. A booking IS a deal row, so
+   * this is the deals board's rule (owner, 2026-12-10), not a second one: it was "my saleId or my
+   * createdById" for a seller, and everything for the closer role.
+   */
+  private async bookingsInSight(user: RequestUser): Promise<Record<string, unknown> | null> {
+    return dealSightWhere(this.prisma, await this.sight.sightFor(user));
+  }
+
+  /**
+   * Changing a booking takes the deal's own rule: a manager, or a booking in their sight. These routes
+   * took no user at all, so anyone could set themselves as the seller of any deal and with it see
+   * its customer and agency. `user` is absent only for in-process callers.
+   */
+  private async assertMayChange(user: RequestUser | undefined, id: string) {
+    if (!user || workVisibility(user) === 'company') return null;
+    const b = await this.prisma.booking.findUnique({
+      where: { id }, select: { saleId: true, closerId: true, createdById: true, leadId: true, agencyId: true },
+    });
+    if (!b) throw new NotFoundException('Booking not found');
+    const s = await this.sight.sightFor(user);
+    await assertDealInSight(this.prisma, s, b);
+    return { s, b };
+  }
 
   // ── HR-00047: Price List PDF files (versioned) ──
   async listPriceListFiles(project?: string) {
@@ -92,11 +126,6 @@ export class BookingService {
   /** Booking = Deal ตารางเดียวกัน — แจ้ง channel 'deals' ให้ทั้งสองหน้า refresh */
   private syncDeals(id?: string) { this.realtime.emitChange('deals', id ? { id } : {}); }
 
-  private isManager(user: RequestUser) {
-    const roles = ['manager', 'super_admin', 'admin', 'closer'];
-    return roles.includes(user.role) || roles.includes(user.activeRole);
-  }
-
   private async genBookingNo() {
     const d = new Date();
     const p = (n: number) => String(n).padStart(2, '0');
@@ -124,8 +153,9 @@ export class BookingService {
         ...(to ? { lt: new Date(to.getTime() + 86400000) } : {}),
       };
     }
-    // RBAC: sales เห็นเฉพาะของตัวเอง
-    if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { createdById: user.id }];
+    // The deals board's rule (deals/deal-sight.ts): the closer role no longer sees every booking.
+    const inSight = await this.bookingsInSight(user);
+    if (inSight) where.AND = [inSight];
     // วันเริ่มต้นเดียวกับ Deals (ตั้งใน Deals → Stage Settings)
     const setting = await this.prisma.dealsSetting.findUnique({ where: { id: 'singleton' } }).catch(() => null);
     if (setting?.startDate) {
@@ -155,6 +185,10 @@ export class BookingService {
   }
 
   async create(user: RequestUser, body: Record<string, unknown>) {
+    // A booking puts its agency in the creator's sight, so it must be one already in theirs (owner,
+    // 2026-12-10). The agency picker on this page reads GET /agencies, which offers exactly those.
+    const agencyId = typeof body.agencyId === 'string' ? body.agencyId.trim() : '';
+    if (agencyId) await assertMayAttach(this.prisma, await this.sight.sightFor(user), { agencyId });
     // A unit from the master list is asked about BEFORE anything is written, so a refusal
     // leaves no booking behind and uses no booking number. See `newBookingUnitRefusal`.
     const unitId = typeof body.unitId === 'string' ? body.unitId.trim() : '';
@@ -221,7 +255,8 @@ export class BookingService {
     return b;
   }
 
-  async update(id: string, body: Record<string, unknown>, userId?: string) {
+  async update(id: string, body: Record<string, unknown>, userId?: string, user?: RequestUser) {
+    const may = await this.assertMayChange(user, id);
     // The hand-written delete list this replaced covered id/bookingNo/timestamps/createdById and
     // three display-only fields, and left the provenance columns settable: dataScope,
     // reportEligible, importedByUserId, importBatchId, importedAt. Flipping dataScope off 'legacy'
@@ -234,6 +269,11 @@ export class BookingService {
       'agencyName', 'projectDisplay', 'saleName', // display-only, derived on read
     ]);
     for (const k of ['sellingPrice', 'discount', 'bookingFee', 'deposit']) if (k in data) data[k] = data[k] === '' || data[k] == null ? null : Number(data[k]);
+    // a customer or an agency attached here comes into their sight, so it must be in it already
+    if (may) {
+      const pick = (k: string) => (k in data ? ((data[k] as string) || null) : undefined);
+      await assertMayAttach(this.prisma, may.s, { leadId: pick('leadId'), agencyId: pick('agencyId') }, may.b);
+    }
     // "" ต้องกลายเป็น null ไม่ใช่ปล่อยเป็นสตริงว่าง (Prisma จะ error: Expected ISO-8601 DateTime)
     for (const k of ['bookingDate', 'expireDate']) {
       if (k in data) {
@@ -273,7 +313,8 @@ export class BookingService {
   }
 
   // เลื่อนไปสถานะถัดไปใน workflow
-  async advance(id: string, userId?: string) {
+  async advance(id: string, userId?: string, user?: RequestUser) {
+    await this.assertMayChange(user, id);
     const b = await this.prisma.booking.findUnique({ where: { id }, select: { status: true } });
     if (!b) throw new NotFoundException('Booking not found');
     const STAGES = await this.pipelineStages();
@@ -289,7 +330,8 @@ export class BookingService {
   }
 
   // ถอยกลับไปสถานะก่อนหน้า (เช่น Booking → Reserve) — กรณีติ๊กผิด/ลูกค้าขอกลับขั้นเดิม
-  async revert(id: string, userId?: string) {
+  async revert(id: string, userId?: string, user?: RequestUser) {
+    await this.assertMayChange(user, id);
     const b = await this.prisma.booking.findUnique({ where: { id }, select: { status: true } });
     if (!b) throw new NotFoundException('Booking not found');
     if (b.status === 'cancelled') throw new BadRequestException('This booking is cancelled — reopen it first');
@@ -304,7 +346,8 @@ export class BookingService {
     return updated;
   }
 
-  async cancel(id: string, lostReason?: string, userId?: string) {
+  async cancel(id: string, lostReason?: string, userId?: string, user?: RequestUser) {
+    await this.assertMayChange(user, id);
     // Give the rooms back - except one that was SOLD. See `cancelReleaseWhere`: a sold room is
     // put back on the room itself, by a manager, not by the Cancel button on a booking.
     const released = await this.prisma.unit
@@ -576,7 +619,8 @@ export class BookingService {
 
   async summary(user: RequestUser) {
     const where: Record<string, unknown> = {};
-    if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { createdById: user.id }];
+    const inSight = await this.bookingsInSight(user);
+    if (inSight) where.AND = [inSight];
     const grouped = await this.prisma.booking.groupBy({ by: ['status'], where, _count: { _all: true } });
     const map: Record<string, number> = {};
     for (const g of grouped) map[g.status] = g._count._all;

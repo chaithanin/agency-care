@@ -5,7 +5,7 @@ import { InternalOnlyGuard, InternalSection } from '../common/internal-only.guar
 import { CreateTaskDto } from '../task/dto/task.dto';
 import { RecordChatService } from './record-chat.service';
 
-/** The chat on an activity, an office visit or a task. Who may read it is decided in the service. */
+/** The chat on an activity, an office visit, a task or an onboarding. Who may read it is decided in the service. */
 @Controller('record-chat')
 @UseGuards(InternalOnlyGuard)
 @InternalSection('Staff conversations')
@@ -17,9 +17,16 @@ export class RecordChatController {
     return this.chat.read(user, type, id);
   }
 
+  /** `answered: true` on an onboarding's chat: the seller's reply, and their waiting questions closed with it. */
   @Post(':type/:id')
-  write(@CurrentUser() user: RequestUser, @Param('type') type: string, @Param('id') id: string, @Body() body: { body?: string; mentions?: string[] }) {
-    return this.chat.write(user, type, id, body?.body, body?.mentions);
+  write(@CurrentUser() user: RequestUser, @Param('type') type: string, @Param('id') id: string, @Body() body: { body?: string; mentions?: string[]; answered?: boolean }) {
+    return this.chat.write(user, type, id, body?.body, body?.mentions, body?.answered);
+  }
+
+  /** The seller of an onboarding marks the questions waiting for them answered, once they have replied. */
+  @Post(':type/:id/answered')
+  answered(@CurrentUser() user: RequestUser, @Param('type') type: string, @Param('id') id: string) {
+    return this.chat.answered(user, type, id);
   }
 
   @Post(':type/:id/messages/:lineId/task')

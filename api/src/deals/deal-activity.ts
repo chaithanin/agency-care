@@ -4,6 +4,7 @@ import { officeVisitWritten } from '../common/written-report';
 import type { PrismaService } from '../prisma/prisma.service';
 import { holdingSideOf } from './holding-bucket.rules';
 import { noteText } from './seller-report';
+import { photoUrls } from '../home/feed.rules';
 import { ActivityEntry, Names, boxes, dealLate, describeDealEvent, foldBareEdits, followUpTitle, plainKey } from './deal-activity.rules';
 
 /** Rows of one source. A history longer than this says so on the page. */
@@ -39,7 +40,7 @@ export async function loadDealActivity(
       where: { deletedAt: null, OR: [{ bookingId: d.id }, ...(leadId ? [{ leadId }] : [])] }, orderBy: { visitAt: 'desc' }, take: READ_MAX,
       select: {
         id: true, visitNo: true, visitAt: true, note: true, result: true, feedback: true, problemHelp: true, nextAction: true, nextVisitDate: true,
-        discussionTopics: true, createdById: true, saleId: true,
+        discussionTopics: true, createdById: true, saleId: true, photos: true,
       },
     })),
     read('changes', () => prisma.auditLog.findMany({ where: { entity: 'deal', entityId: d.id }, orderBy: { createdAt: 'desc' }, take: READ_MAX })),
@@ -95,13 +96,22 @@ export async function loadDealActivity(
     (text ? [{ id, type: 'report', title: heading, lines: [], text, at, ...who }] : []);
 
   const entries: ActivityEntry[] = [
-    ...visits.flatMap((v) => report(
-      `visit-${v.id}`, `Office visit${v.visitNo ? ` ${v.visitNo}` : ''}`,
-      boxes([
-        ['', officeVisitWritten(v)], ['Problem / help needed', v.problemHelp], ['Talked about', v.discussionTopics],
-        ['Next visit', v.nextVisitDate ? v.nextVisitDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Bangkok' }) : null],
-      ]), v.visitAt, by(v.saleId ?? v.createdById),
-    )),
+    ...visits.flatMap((v): ActivityEntry[] => {
+      const heading = `Office visit${v.visitNo ? ` ${v.visitNo}` : ''}`;
+      const who = by(v.saleId ?? v.createdById);
+      const written = report(
+        `visit-${v.id}`, heading,
+        boxes([
+          ['', officeVisitWritten(v)], ['Problem / help needed', v.problemHelp], ['Talked about', v.discussionTopics],
+          ['Next visit', v.nextVisitDate ? v.nextVisitDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Bangkok' }) : null],
+        ]), v.visitAt, who,
+      );
+      // the meeting's photos with its report; a visit with photos and nothing written is still shown
+      const photos = photoUrls(v.photos, 6);
+      if (!photos.length) return written;
+      if (written.length) return [{ ...written[0], photos }];
+      return [{ id: `visit-${v.id}`, type: 'record', title: `${heading}: photos`, lines: [], text: null, at: v.visitAt, ...who, photos }];
+    }),
     ...followUps.flatMap((f) => report(`follow-${f.id}`, followUpTitle(f), f.note.trim(), f.createdAt, by(f.byId))),
     ...(d.holdNote && d.holdNoteAt ? report('hold-note', 'Why it is still on hold', d.holdNote.trim(), d.holdNoteAt, by(d.holdNoteById)) : []),
     ...talks.flatMap((t) => report(
@@ -120,8 +130,13 @@ export async function loadDealActivity(
         const written = report(`record-${r.id}`, 'Note on the customer', noteText(data) || null, r.createdAt, who);
         if (written.length) return written;
       }
-      const what = [data.title, data.subject, data.name, data.note, data.detail, data.message].find((x) => typeof x === 'string' && x.trim()) as string | undefined;
       const kind = RECORD_LABEL[r.kind] ?? plainKey(r.kind);
+      // A photo is shown, not named: its file name ('Mr.Dylan-FL-...jpg') told nobody anything.
+      if (r.kind === 'photo') {
+        const caption = [data.caption, data.note].find((x) => typeof x === 'string' && x.trim()) as string | undefined;
+        return [{ id: `record-${r.id}`, type: 'record', title: caption ? `Photo: ${caption.trim().slice(0, 300)}` : 'Photo added', lines: [], text: null, at: r.createdAt, ...who, photoRecordId: r.id }];
+      }
+      const what = [data.title, data.subject, data.name, data.note, data.detail, data.message].find((x) => typeof x === 'string' && x.trim()) as string | undefined;
       return [{ id: `record-${r.id}`, type: 'record', title: what ? `${kind}: ${what.trim().slice(0, 300)}` : `${kind} added`, lines: [], text: null, at: r.createdAt, ...who }];
     }),
     ...logs.flatMap((l): ActivityEntry[] => {

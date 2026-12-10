@@ -1,4 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import type { TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -12,7 +13,12 @@ import { templateFor, WORKFLOW_TEMPLATES } from '../visit/visit-workflow.service
 import { ManagementService } from '../management/management.service';
 import { TaskService } from '../task/task.service';
 import { CreateTaskDto } from '../task/dto/task.dto';
-import { RECORD_MESSAGE_SOURCE } from '../task-link/task-link.rules';
+import { RECORD_MESSAGE_SOURCE, closeTaskData } from '../task-link/task-link.rules';
+import { bangkokToday, parseDayUTC } from '../common/day-range';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
+import {
+  ONBOARDING_TASK_TAG, asksSeller, hasReplied, isOpenTask, questionDescription, questionTitle,
+} from '../agency-onboarding/onboarding-work.rules';
 import { auditTitle } from '../task/task-private.rules';
 import { SellerFollowUpService } from '../seller-follow-up/seller-follow-up.service';
 import { conversationOfPlan, conversationOfTask, recordsOf } from './conversation';
@@ -36,7 +42,14 @@ interface ChatRecord {
   auditTitle: string;
   /** The record's own rule, the one its page uses. */
   mayOpen: (who: Person) => Promise<boolean>;
+  /** An onboarding: its seller, whom every line by somebody else asks something (owner, 2026-12-10). */
+  seller?: { userId: string | null; employeeId: string; name: string | null } | null;
 }
+
+/** A question waiting for the seller of an onboarding: an open task made from a line of its chat. */
+const QUESTION = (agencyId: string) => ({
+  onboardingId: agencyId, tag: ONBOARDING_TASK_TAG, sourceType: RECORD_MESSAGE_SOURCE, status: { notIn: ['done', 'cancelled'] as TaskStatus[] },
+});
 
 const PERSON = { id: true, name: true, role: true, employee: { select: { id: true, position: true } } } as const;
 const day = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Bangkok' });
@@ -53,6 +66,9 @@ export class RecordChatService {
     private readonly management: ManagementService,
     private readonly tasks: TaskService,
     private readonly followUps: SellerFollowUpService,
+    // the onboarding's own rule of who may open it (the shared seller sight); optional for the specs
+    // that construct this service by hand, where an onboarding's chat is then open to nobody
+    @Optional() private readonly onboardings?: AgencyOnboardingService,
   ) {}
 
   // ── The record ─────────────────────────────────────────────────────────────
@@ -60,7 +76,44 @@ export class RecordChatService {
   private async load(type: string, id: string): Promise<ChatRecord> {
     if (!isRecordType(type)) throw new BadRequestException('There is no chat for this kind of record');
     if (type === 'visit_plan') return this.activity(id);
+    if (type === 'agency_onboarding') return this.onboarding(id);
     return type === 'office_visit' ? this.officeVisit(id) : this.task(id);
+  }
+
+  /** An onboarding, by its agency id. Read and written by whoever may open it: the shared seller sight. */
+  private async onboarding(agencyId: string): Promise<ChatRecord> {
+    const row = await this.prisma.agencyOnboardingPhase.findUnique({
+      where: { agencyId }, select: { agencyId: true, employeeId: true, participants: { select: { employeeId: true } } },
+    });
+    if (!row) throw new NotFoundException('Onboarding not found');
+    const ids = [...new Set([row.employeeId, ...(row.participants ?? []).map((p) => p.employeeId)].filter((v): v is string => !!v))];
+    const [agency, staff] = await Promise.all([
+      this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true } }),
+      ids.length ? this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, userId: true } }) : [],
+    ]);
+    const seller = staff.find((e) => e.id === row.employeeId) ?? null;
+    const name = agency?.name ?? 'Agency';
+    return {
+      type: 'agency_onboarding', id: agencyId, title: name, subtitle: ['Onboarding', seller?.name].filter(Boolean).join(' · '),
+      root: { type: 'agency_onboarding', id: agencyId }, owners: staff.map((e) => e.userId), agencyId, visitPlanId: null, auditTitle: name,
+      seller: seller ? { userId: seller.userId, employeeId: seller.id, name: seller.name } : null,
+      mayOpen: async (who) => {
+        if (!this.onboardings) return false;
+        try {
+          await this.onboardings.assertSees({ id: who.id, name: who.name, role: who.role, activeRole: who.role, employeeId: who.employeeId }, agencyId);
+          return true;
+        } catch (e) {
+          if (e instanceof ForbiddenException) return false;
+          throw e;
+        }
+      },
+    };
+  }
+
+  /** The onboarding a record's conversation is about: the onboarding itself, or a question task of it. */
+  private async onboardingOf(rec: ChatRecord): Promise<ChatRecord | null> {
+    if (rec.root.type !== 'agency_onboarding') return null;
+    return rec.type === 'agency_onboarding' ? rec : this.onboarding(rec.root.id).catch(() => null);
   }
 
   private async activity(id: string): Promise<ChatRecord> {
@@ -163,13 +216,15 @@ export class RecordChatService {
       ids.length ? this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [],
       this.tasks.tasksOfMessages(user, RECORD_MESSAGE_SOURCE, rows.map((r) => r.id)),
       // the state of the work itself is for those who may open it; a tag gives the chat only
-      place.how === 'tagged' ? null : this.followUps.forRecord(rec.type, rec.id),
+      place.how === 'tagged' || rec.type === 'agency_onboarding' ? null : this.followUps.forRecord(rec.type, rec.id),
     ]);
     const nameOf = (uid: string) => names.find((n) => n.id === uid)?.name ?? null;
+    const waiting = await this.waiting(rec, user.id, rows);
     return {
       record: { type: rec.type, id: rec.id, title: rec.title, subtitle: rec.subtitle, link: place.how === 'open' ? recordPage(rec.type, rec.id) : null },
       root: rec.root,
       followUp: follow?.of ?? follow?.next ?? null,
+      waiting,
       more: newest.length > PAGE,
       messages: rows.map((r) => ({
         id: r.id, body: r.body, reminder: r.reminder, createdAt: r.createdAt, authorId: r.authorId, authorName: nameOf(r.authorId), mine: r.authorId === user.id,
@@ -178,9 +233,30 @@ export class RecordChatService {
     };
   }
 
+  /**
+   * On an onboarding's conversation: the questions waiting for its seller, and whether the person
+   * reading is that seller and may mark them answered (they have replied to the newest line). Null on
+   * any other conversation.
+   */
+  private async waiting(rec: ChatRecord, viewerId: string, lines: { authorId: string; createdAt: Date }[]) {
+    const onb = await this.onboardingOf(rec);
+    if (!onb) return null;
+    const seller = onb.seller ?? null;
+    const open = await this.prisma.task.findMany({
+      where: QUESTION(onb.id), select: { id: true, title: true, createdAt: true, assignedToId: true }, orderBy: { createdAt: 'asc' }, take: 20,
+    });
+    const mine = !!seller?.userId && seller.userId === viewerId;
+    return {
+      seller: seller ? { userId: seller.userId, name: seller.name } : null,
+      questions: open.map((t) => ({ taskId: t.id, title: t.title, since: t.createdAt })),
+      mine,
+      replied: mine && hasReplied(lines, viewerId),
+    };
+  }
+
   // ── Writing ────────────────────────────────────────────────────────────────
 
-  async write(user: RequestUser, type: string, id: string, body: unknown, mentions: unknown) {
+  async write(user: RequestUser, type: string, id: string, body: unknown, mentions: unknown, answered?: unknown) {
     const text = typeof body === 'string' ? body.trim() : '';
     const problem = textProblem(text);
     if (problem) throw new BadRequestException(problem);
@@ -189,17 +265,84 @@ export class RecordChatService {
     const { rec, me } = await this.enter(user, type, id);
     const tagged = (await this.people(asked)).map((p) => p.id).filter((p) => p !== me.id);
     const line = await this.prisma.taskComment.create({ data: { ...keptAs(rec.root, rec), authorId: me.id, body: text, mentionIds: tagged } });
-    // that something was said, not what: the words live in the conversation
-    void this.audit.log(me.id, 'update', rec.type, rec.id, { title: rec.auditTitle, note: 'commented' });
-    const notified = await this.tell(me, rec, line.id, text, tagged).catch((e) => {
+    // that something was said, not what: the words live in the conversation. On an onboarding it is a
+    // row of its Audit Log and its card's "last activity", so it says so in the log's own words.
+    void this.audit.log(me.id, 'update', rec.type, rec.id, rec.type === 'agency_onboarding'
+      ? { title: rec.auditTitle, note: 'commented', kind: 'changed', field: 'Chat', after: 'Message posted', resets: false }
+      : { title: rec.auditTitle, note: 'commented' });
+    // a line to an onboarding's seller is a task of theirs until they answer it (owner, 2026-12-10)
+    const onb = await this.onboardingOf(rec);
+    const question = onb ? await this.ask(me, onb, line.id, text).catch((e) => {
+      this.logger.warn(`chat of onboarding ${onb.id}: no question task: ${describeError(e)}`);
+      return null;
+    }) : null;
+    const notified = await this.tell(me, rec, line.id, text, tagged, question ? onb?.seller?.userId ?? null : null).catch((e) => {
       this.logger.warn(`chat of ${rec.type} ${rec.id}: nobody was told: ${describeError(e)}`);
       return 0;
     });
+    // "Send and mark answered": the reply is written first, so it is the answer
+    const closed = onb && answered === true ? await this.close(me, onb) : 0;
     this.realtime.emitChange('record_chat', { rootType: rec.root.type, rootId: rec.root.id });
-    return { id: line.id, notified };
+    if (question || closed) this.realtime.emitChange('tasks', { agencyId: onb?.id });
+    return { id: line.id, notified, question, answered: closed };
   }
 
-  private async tell(me: Person, rec: ChatRecord, lineId: string, text: string, tagged: string[]): Promise<number> {
+  /**
+   * A line by somebody other than the seller asks them something: their open question task gets it,
+   * or one is opened, due today, made from this line. Silent: the line itself rings them (`tell`).
+   */
+  private async ask(me: Person, onb: ChatRecord, lineId: string, text: string): Promise<string | null> {
+    const seller = onb.seller;
+    if (!seller || !asksSeller(me.id, seller.userId)) return null;
+    const description = questionDescription(me.name ?? 'Somebody', preview(text, 400));
+    const open = await this.prisma.task.findFirst({ where: { ...QUESTION(onb.id), assignedToId: seller.employeeId }, select: { id: true } });
+    if (open) {
+      await this.prisma.task.update({ where: { id: open.id }, data: { description } });
+      return open.id;
+    }
+    const made = await this.prisma.task.create({
+      data: {
+        title: questionTitle(onb.title), description, status: 'pending', type: 'manual', priority: 'high',
+        tag: ONBOARDING_TASK_TAG, dueDate: parseDayUTC(bangkokToday()) ?? null, checklist: [] as never,
+        assignedToId: seller.employeeId, assigneeIds: [seller.employeeId], agencyId: onb.id, onboardingId: onb.id,
+        createdById: me.employeeId ?? me.id, sourceType: RECORD_MESSAGE_SOURCE, sourceId: lineId,
+      },
+    });
+    return made.id;
+  }
+
+  /** The seller's open questions of this onboarding, closed as answered. Their count. */
+  private async close(me: Person, onb: ChatRecord): Promise<number> {
+    if (!me.employeeId) return 0;
+    const open = await this.prisma.task.findMany({ where: { ...QUESTION(onb.id), assigneeIds: { has: me.employeeId } } });
+    for (const t of open.filter((x) => isOpenTask(x.status))) {
+      await this.prisma.task.update({ where: { id: t.id }, data: closeTaskData('done', t) as never });
+      void this.audit.log(me.id, 'update', 'task', t.id, { title: t.title, note: 'answered in the onboarding chat', after: { status: 'done' } });
+    }
+    return open.length;
+  }
+
+  /**
+   * "Answered" (owner, 2026-12-10: pending "until they reply here and mark it done/answered"). Only the
+   * seller's own questions, and only once they have replied to the newest line said to them.
+   */
+  async answered(user: RequestUser, type: string, id: string) {
+    const { rec, me } = await this.enter(user, type, id);
+    const onb = await this.onboardingOf(rec);
+    if (!onb) throw new BadRequestException('Only the questions of an onboarding are marked answered here');
+    const waiting = me.employeeId ? await this.prisma.task.count({ where: { ...QUESTION(onb.id), assigneeIds: { has: me.employeeId } } }) : 0;
+    if (!waiting) throw new BadRequestException('Nothing here is waiting for your answer');
+    const lines = await this.prisma.taskComment.findMany({
+      where: linesOf(onb.root), orderBy: { createdAt: 'desc' }, take: 100, select: { authorId: true, createdAt: true },
+    });
+    if (!hasReplied(lines, me.id)) throw new BadRequestException('Reply in the chat first, then mark it answered');
+    const closed = await this.close(me, onb);
+    this.realtime.emitChange('record_chat', { rootType: rec.root.type, rootId: rec.root.id });
+    this.realtime.emitChange('tasks', { agencyId: onb.id });
+    return { answered: closed };
+  }
+
+  private async tell(me: Person, rec: ChatRecord, lineId: string, text: string, tagged: string[], askedOf: string | null = null): Promise<number> {
     const onTask = rec.type === 'task' ? rec.id : null;
     const [writers, related, first] = await Promise.all([
       this.prisma.taskComment.findMany({ where: { AND: [linesOf(rec.root, onTask), { id: { not: lineId } }] }, select: { authorId: true }, distinct: ['authorId'], take: 50 }),
@@ -217,7 +360,8 @@ export class RecordChatService {
       const named = to.tagged.includes(p.id);
       // a comment on a task keeps the two switches task comments have always had
       const key = rec.type !== 'task' ? 'record_chat' : named ? 'task_mention' : 'task_nudge';
-      const title = named ? `${who} tagged you: ${rec.title}` : `${who} wrote: ${rec.title}`;
+      // the seller of an onboarding is told it waits for their answer: it is a task of theirs now
+      const title = p.id === askedOf ? `${who} needs your answer: ${rec.title}` : named ? `${who} tagged you: ${rec.title}` : `${who} wrote: ${rec.title}`;
       const sent = await this.notify.createInAppFor(key, p.id, title, preview(text), 'record_chat', `${place.link}#chat`, push).catch((e) => {
         this.logger.warn(`chat of ${rec.type} ${rec.id}: ${p.id} was not told: ${describeError(e)}`);
         return null;

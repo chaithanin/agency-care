@@ -130,6 +130,8 @@ function world(seed: { materials?: Row[]; ads?: Row[]; tasks?: Row[]; employees?
   const prisma: Row = {
     user: table('u', USERS.map((u) => ({ ...u }))),
     employee: table('e', (seed.employees ?? EMPS).map((e) => ({ ...e }))),
+    // Team.leaderId, read by the shared sight that scopes GET /tasks (2026-12-10); nobody leads one here
+    team: table('team', []),
     agency: table('ag', [{ id: 'ag1', name: 'World Class', code: 'C001645', phone: null }]),
     materialRequest: table('mr', (seed.materials ?? []).map((r) => ({ ...r })), {
       stage: 'draft', approvals: [], rejectReason: null, purpose: null, neededBy: null, deliverTo: null, note: null,

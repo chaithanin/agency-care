@@ -29,6 +29,11 @@ import StaffName from './StaffName';
 export type AgencyOption = {
   id: string; code: string | null; name: string;
   alias: string | null; ownerId: string | null; ownerName: string | null;
+  /**
+   * false = somebody else's agency (owner, 2026-12-10): the server sends its id and name only, so
+   * who holds it is unknown here, not "nobody".
+   */
+  inSight?: boolean;
 };
 type EmpOption = { id: string; name: string; code?: string };
 
@@ -105,7 +110,9 @@ export default function NewTransferRequestDialog({
                 <Stack>
                   <Typography variant="body2">{[o.code, o.name].filter(Boolean).join(' · ')}</Typography>
                   <Typography variant="caption" color="text.secondary">
-                    {o.alias ? `${o.alias} — ` : ''}{o.ownerName ? `currently ${o.ownerName}` : 'unassigned'}
+                    {o.inSight === false
+                      ? 'not one of yours'
+                      : <>{o.alias ? `${o.alias} — ` : ''}{o.ownerName ? `currently ${o.ownerName}` : 'unassigned'}</>}
                   </Typography>
                 </Stack>
               </li>
@@ -113,7 +120,7 @@ export default function NewTransferRequestDialog({
             renderInput={(p) => (
               <TextField {...p} label="Agency" required
                 placeholder="Search by name, code, alias or phone"
-                helperText="Every agency is searchable here, not only the ones assigned to you"
+                helperText="Your agencies by name, code, alias or phone; any other agency by its name or code"
                 InputProps={{
                   ...p.InputProps,
                   endAdornment: (<>{agencyLoading ? <CircularProgress size={16} /> : null}{p.InputProps.endAdornment}</>),
@@ -124,9 +131,11 @@ export default function NewTransferRequestDialog({
           {agency && (
             <Alert severity="info" variant="outlined">
               {/* ownerId is the active assignment's Employee id (agency.service `options`) - an EMPLOYEE id. */}
-              Currently held by {agency.ownerName
-                ? <StaffName name={agency.ownerName} employeeId={agency.ownerId} inline variant="inherit" bold size={18} />
-                : <strong>nobody</strong>}
+              {agency.inSight === false
+                ? 'Not one of your agencies, so who holds it is not shown here. The approver sees it.'
+                : <>Currently held by {agency.ownerName
+                  ? <StaffName name={agency.ownerName} employeeId={agency.ownerId} inline variant="inherit" bold size={18} />
+                  : <strong>nobody</strong>}</>}
             </Alert>
           )}
 

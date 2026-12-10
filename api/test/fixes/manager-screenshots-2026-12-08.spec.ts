@@ -150,13 +150,15 @@ describe('Manager Report: a phone figure opens the calls it counted', () => {
     return { svc: new ManagerReportService(prisma as never, {} as never, {} as never, {} as never), findMany, count };
   };
   const DAYS = { from: '2026-12-01', to: '2026-12-08' };
+  // a manager: the whole company's calls (owner, 2026-12-10 - anybody else reads their own or their team's)
+  const BOSS = { id: 'boss', role: 'manager' } as never;
 
   it('the list and its total read one condition, and each kind has its own', async () => {
     for (const [kind, extra] of [
       ['all', {}], ['outbound', { direction: { not: 'inbound' } }], ['missed', { status: { in: [...MISSED_CALL_STATUSES] } }],
     ] as const) {
       const { svc, findMany, count } = make();
-      await svc.callLog({ ...DAYS, kind, employeeId: 'e1' });
+      await svc.callLog(BOSS, { ...DAYS, kind, employeeId: 'e1' });
       const where = count.mock.calls[0][0].where;
       expect(findMany.mock.calls[0][0].where).toEqual(where);
       expect(where).toEqual({ startedAt: expect.anything(), employeeId: 'e1', ...extra });
@@ -165,7 +167,7 @@ describe('Manager Report: a phone figure opens the calls it counted', () => {
 
   it('names who called and whom, and carries the next page', async () => {
     const { svc, findMany } = make([call('c1', { leadId: 'l1' }), call('c2')], 205);
-    const out = await svc.callLog({ ...DAYS, kind: 'missed', skip: '100' });
+    const out = await svc.callLog(BOSS, { ...DAYS, kind: 'missed', skip: '100' });
     expect(out).toMatchObject({ kind: 'missed', total: 205, skip: 100 });
     expect(out.rows.map((r) => [r.seller, r.contact])).toEqual([['Phak', 'Ms. Anna'], ['Phak', '081']]);
     expect(findMany.mock.calls[0][0]).toMatchObject({ skip: 100, take: 100 });
@@ -173,9 +175,9 @@ describe('Manager Report: a phone figure opens the calls it counted', () => {
 
   it('refuses a kind it does not know, and reads a bad page number as the first page', async () => {
     const { svc, findMany } = make();
-    await expect(svc.callLog({ ...DAYS, kind: 'constructor' })).rejects.toThrow(/all, outbound or missed/);
-    await svc.callLog({ ...DAYS, skip: '-5' });
-    await svc.callLog({ ...DAYS, skip: 'abc' });
+    await expect(svc.callLog(BOSS, { ...DAYS, kind: 'constructor' })).rejects.toThrow(/all, outbound or missed/);
+    await svc.callLog(BOSS, { ...DAYS, skip: '-5' });
+    await svc.callLog(BOSS, { ...DAYS, skip: 'abc' });
     expect(findMany.mock.calls.map((c) => c[0].skip)).toEqual([0, 0]);
   });
 });

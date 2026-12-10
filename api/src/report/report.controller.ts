@@ -59,18 +59,20 @@ export class ReportController {
   @Roles('admin', 'closer', 'sales')
   @Get('agency-activity')
   agencyActivity(
+    @CurrentUser() user: RequestUser,
     @Query('from') from: string,
     @Query('to') to: string,
     @Query('employeeId') employeeId?: string,
   ) {
     const today = bangkokToday();
     const firstOfYear = today.slice(0, 4) + '-01-01';
-    return this.service.agencyActivity(from ?? firstOfYear, to ?? today, employeeId);
+    return this.service.agencyActivity(user, from ?? firstOfYear, to ?? today, employeeId);
   }
 
   @Roles('admin', 'closer', 'sales')
   @Get('daily-tracker')
   dailyTracker(
+    @CurrentUser() user: RequestUser,
     @Query('year') year: string,
     @Query('month') month: string,
     @Query('half') half: string,
@@ -79,16 +81,17 @@ export class ReportController {
     const y = year ? Number(year) : now.getFullYear();
     const m = month ? Number(month) : now.getMonth() + 1;
     const h = (half === '2' ? 2 : 1) as 1 | 2;
-    return this.service.dailyTracker(y, m, h);
+    return this.service.dailyTracker(user, y, m, h);
   }
 
   @Roles('admin', 'closer', 'sales')
   @Get('daily-tracker/detail')
   dailyTrackerDetail(
+    @CurrentUser() user: RequestUser,
     @Query('employeeId') employeeId: string,
     @Query('date') date: string,
   ) {
-    return this.service.dailyTrackerDetail(employeeId, date);
+    return this.service.dailyTrackerDetail(user, employeeId, date);
   }
 
   /**
@@ -124,10 +127,10 @@ export class ReportController {
 
   @Roles('admin', 'closer', 'manager', 'sales')
   @Get('agency-contribution')
-  agencyContribution(@Query('from') from?: string, @Query('to') to?: string) {
+  agencyContribution(@CurrentUser() user: RequestUser, @Query('from') from?: string, @Query('to') to?: string) {
     const today = bangkokToday();
     const firstOfMonth = today.slice(0, 8) + '01';
-    return this.service.agencyContribution(dayStringOr(from, firstOfMonth), dayStringOr(to, today));
+    return this.service.agencyContribution(user, dayStringOr(from, firstOfMonth), dayStringOr(to, today));
   }
 
   @Roles('admin', 'closer', 'manager', 'sales')
@@ -156,6 +159,7 @@ export class ReportController {
   @Roles('admin', 'closer')
   @Get('seller-performance-dashboard')
   sellerPerformanceDashboard(
+    @CurrentUser() user: RequestUser,
     @Query('from') from: string,
     @Query('to') to: string,
     @Query('visitTarget') visitTarget?: string,
@@ -171,6 +175,7 @@ export class ReportController {
     // asked for "to 30 Feb" would quietly come back two days wider. This file had three copies of
     // that rule written out by hand.
     return this.service.sellerPerformanceDashboard(
+      user,
       dayStringOr(from, firstOfMonth),
       dayStringOr(to, today),
       visitTarget ? Number(visitTarget) : 2,
@@ -186,9 +191,9 @@ export class ReportController {
    */
   @Roles('admin', 'closer')
   @Get('sales-list')
-  salesList(@Query('from') from?: string, @Query('to') to?: string) {
+  salesList(@CurrentUser() user: RequestUser, @Query('from') from?: string, @Query('to') to?: string) {
     const today = bangkokToday();
     const firstOfMonth = today.slice(0, 8) + '01';
-    return this.service.salesList(dayStringOr(from, firstOfMonth), dayStringOr(to, today));
+    return this.service.salesList(user, dayStringOr(from, firstOfMonth), dayStringOr(to, today));
   }
 }

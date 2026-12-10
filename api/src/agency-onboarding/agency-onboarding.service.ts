@@ -1,8 +1,15 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService, AuditActionType } from '../audit/audit.service';
+import { CatchCron } from '../common/catch-cron';
+import { LinkedTaskService } from '../task-link/linked-task.service';
+import { RECORD_MESSAGE_SOURCE, closeTaskData, isClosing } from '../task-link/task-link.rules';
 import { bangkokToday, businessDayStart, parseDayUTC } from '../common/day-range';
+import { WorkVisibilityService, type EmployeeHolder } from '../common/work-visibility';
+import { CustomerSightService, NOT_YOUR_AGENCY, agencySightWhere, type Sight } from '../common/customer-sight';
+import type { RoleHolder } from '../common/role-access';
 import {
   NEW_AGENCY_STAGES, ONBOARDING_AUTO_TASKS, autoStartSkip, autoTaskPlan, autoTaskTitle, autoTaskWhere, dueDay,
   needsAutoStart, sellerFor, skipStillApplies, transferredOnboardingSeller, unlinkedAutoTaskIds,
@@ -18,6 +25,10 @@ import {
 import {
   ParticipantRow, appearsInHistoryOf, normaliseParticipants, participantCountError,
 } from './onboarding-participants.rules';
+import {
+  ONBOARDING_PLAN_SOURCE, ONBOARDING_TASK_TAG, assignedByOf, eventText, matrixCells, planChecklist, planDescription, planPeople,
+  planStep, planTaskTitle, type AssignRow,
+} from './onboarding-work.rules';
 
 /** entity ที่ใช้ใน audit_logs — ตัวนับ Waiting Agency อ่านจากที่นี่ */
 export const ONBOARDING_ENTITY = 'agency_onboarding';
@@ -37,15 +48,117 @@ const ACTION_OF: Record<EventKind, AuditActionType> = {
 const RESETS: EventKind[] = ['uploaded'];
 
 interface ChecklistState { done: boolean; at?: string; by?: string }
+
+/** The signed-in person a request is for: whose agencies they may see (common/customer-sight.ts). */
+export type OnboardingViewer = RoleHolder & EmployeeHolder;
 type ChecklistMap = Record<string, ChecklistState>;
 
 const str = (v: unknown) => (v === undefined || v === null || String(v).trim() === '' ? null : String(v).trim());
+
+/** The agency fields the mandatory items are worked out from, for many agencies at once. */
+const SUMMARY_AGENCY = {
+  id: true, code: true, name: true, phone: true, email: true, ownerName: true,
+  isNewAgency: true, lastSaleDate: true, lastUnitsSold: true, totalUnitsSold: true,
+  officeType: true, province: true, zone: true, address: true, latitude: true, longitude: true,
+  photos: true, numSalesAgents: true, existingRelationship: true,
+  facebook: true, instagram: true, tiktok: true, linkedin: true, otherSocial: true,
+} as const;
+
+/** A read that is extra to a page: a failure, or a test double without it, gives the fallback, not an error. */
+const extra = <T>(read: () => Promise<T>, fallback: T): Promise<T> => Promise.resolve().then(read).catch(() => fallback);
+
+/** A seller was given an onboarding's plan task: told by the notification service, which registers here. */
+export interface PlanTaskOpened { employeeId: string; agencyId: string; agencyName: string; taskId: string }
+
+/** Someone, as a card shows them: their login (for the face) and their name. */
+export interface CardPerson { userId: string | null; name: string | null }
+
+/** What a card and the detail page show about an onboarding's people and its last event (owner, 2026-12-10). */
+export interface OnboardingPeople {
+  sellerUserId: string | null;
+  assignedBy: (CardPerson & { via: 'onboarding' | 'assignment' | 'started' }) | null;
+  lastEvent: { at: Date; text: string; by: CardPerson | null } | null;
+  /** Questions in the chat the seller has not answered yet (open question tasks). */
+  openQuestions: number;
+}
 
 @Injectable()
 export class AgencyOnboardingService {
   private readonly logger = new Logger(AgencyOnboardingService.name);
 
-  constructor(private prisma: PrismaService, private audit: AuditService) {}
+  constructor(
+    private prisma: PrismaService,
+    private audit: AuditService,
+    // Optional so the specs that construct this service by hand still can.
+    @Optional() private linked?: LinkedTaskService,
+  ) {
+    // The plan task closes with the onboarding, never by hand: see `planTaskHandler`.
+    this.linked?.register(ONBOARDING_PLAN_SOURCE, this.planTaskHandler());
+  }
+
+  private readonly planListeners: Array<(e: PlanTaskOpened) => Promise<unknown>> = [];
+
+  /**
+   * Told whenever a seller is given an onboarding's plan task. The notification service registers here to
+   * ring them: it already depends on this service, so this one cannot depend on it.
+   */
+  onPlanTaskOpened(listener: (e: PlanTaskOpened) => Promise<unknown>) {
+    this.planListeners.push(listener);
+  }
+
+  /** Built here rather than injected, so the specs that construct this service by hand still can. */
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  /**
+   * Which onboardings this person may see (owner, 2026-12-10: "every seller can only see this
+   * customer and agency list"). A manager, super_admin or admin: every one. Anybody else: those of
+   * the agencies in their sight (assigned to them, on a deal of theirs, their team's if they lead
+   * it) and those they run or took part in (`employeeId` / participants - the seller's own
+   * onboardings, kept even after the agency moves on). `null` = no limit.
+   *
+   * This includes Agency Support: the owner's rule names no exception for them. If they must keep
+   * the whole onboarding queue (they verify documents and bank details), that is an owner decision,
+   * made here and in `assertSees`, nowhere else.
+   */
+  private async onboardingScope(s: Sight): Promise<Prisma.AgencyOnboardingPhaseWhereInput | null> {
+    if (s.all) return null;
+    const agencies = await this.prisma.agency.findMany({ where: agencySightWhere(s) ?? {}, select: { id: true } });
+    const or: Prisma.AgencyOnboardingPhaseWhereInput[] = [{ agencyId: { in: agencies.map((a) => a.id) } }];
+    if (s.employeeIds.length) {
+      or.push({ employeeId: { in: s.employeeIds } });
+      or.push({ participants: { some: { employeeId: { in: s.employeeIds } } } });
+    }
+    return { OR: or };
+  }
+
+  /** May this person open this agency's onboarding? The question every `:agencyId` route asks. */
+  async assertSees(viewer: OnboardingViewer, agencyId: string): Promise<void> {
+    const s = await this.sight.sightFor(viewer);
+    if (s.all) return;
+    const where = agencySightWhere(s);
+    const [agency, mine] = await Promise.all([
+      this.prisma.agency.findFirst({ where: { AND: [{ id: agencyId }, where ?? {}] }, select: { id: true } }),
+      s.employeeIds.length
+        ? this.prisma.agencyOnboardingPhase.findFirst({
+            where: {
+              agencyId,
+              OR: [{ employeeId: { in: s.employeeIds } }, { participants: { some: { employeeId: { in: s.employeeIds } } } }],
+            },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+    ]);
+    if (!agency && !mine) throw new ForbiddenException(NOT_YOUR_AGENCY);
+  }
+
+  /** {@link actorOf}, after {@link assertSees} - for every route about one agency's onboarding. */
+  async actorFor(user: OnboardingViewer & { id: string; role?: string; employeeId?: string }, agencyId: string): Promise<OnboardingActor> {
+    await this.assertSees(user, agencyId);
+    return this.actorOf(user);
+  }
 
   // ── actor ────────────────────────────────────────────────────
   /**
@@ -98,6 +211,135 @@ export class AgencyOnboardingService {
          AND "metadata"->>'resets' = 'true'
        GROUP BY "entity_id"`.catch(() => []);
     return new Map(rows.map((r) => [r.entity_id, r.last_at]));
+  }
+
+  /**
+   * The newest audit event of each of these onboardings. A GROUP BY for the times, then those rows
+   * only: Prisma's `distinct` would read every event of every onboarding and drop the rest in memory.
+   */
+  private async newestEvents(agencyIds: string[]) {
+    const newest = await this.prisma.auditLog.groupBy({
+      by: ['entityId'], where: { entity: ONBOARDING_ENTITY, entityId: { in: agencyIds } }, _max: { createdAt: true },
+    });
+    const pairs = newest.flatMap((n) => (n.entityId && n._max.createdAt ? [{ entityId: n.entityId, createdAt: n._max.createdAt }] : []));
+    if (!pairs.length) return [];
+    return this.prisma.auditLog.findMany({
+      where: { entity: ONBOARDING_ENTITY, OR: pairs },
+      select: { userId: true, createdAt: true, entityId: true, metadata: true },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  /**
+   * Who is on each onboarding and what happened last, for the cards and the detail page (owner,
+   * 2026-12-10: the seller's face, the face of whoever assigned them, the last activity and by whom).
+   * A handful of reads for the whole page, whatever its length.
+   */
+  async peopleOf(
+    rows: { agencyId: string; employeeId?: string | null; createdById?: string | null }[],
+  ): Promise<Map<string, OnboardingPeople>> {
+    const out = new Map<string, OnboardingPeople>();
+    if (!rows.length) return out;
+    const ids = rows.map((r) => r.agencyId);
+    const sellerIds = [...new Set(rows.map((r) => r.employeeId).filter((v): v is string => !!v))];
+    const [sellers, assigns, lasts, questions] = await Promise.all([
+      extra(() => this.prisma.employee.findMany({ where: { id: { in: sellerIds } }, select: { id: true, userId: true } }), [] as { id: string; userId: string | null }[]),
+      // what says who put the seller there: the onboarding's own "Assigned Seller" events, and the
+      // agency's assignments (assignment.service / assignment-audit.ts)
+      extra(() => this.prisma.auditLog.findMany({
+        where: { action: 'assign', entityId: { in: ids }, entity: { in: [ONBOARDING_ENTITY, 'agency'] } },
+        select: { userId: true, createdAt: true, entity: true, entityId: true, metadata: true },
+        orderBy: { createdAt: 'desc' }, take: 5000,
+      }), [] as (AssignRow & { entityId: string | null })[]),
+      // the newest event of each onboarding, of any kind: a chat message too
+      extra(() => this.newestEvents(ids), [] as { userId: string | null; createdAt: Date; entityId: string | null; metadata: unknown }[]),
+      extra(() => this.prisma.task.findMany({
+        where: { onboardingId: { in: ids }, tag: ONBOARDING_TASK_TAG, sourceType: RECORD_MESSAGE_SOURCE, status: { notIn: ['done', 'cancelled'] } },
+        select: { onboardingId: true },
+      }), [] as { onboardingId: string | null }[]),
+    ]);
+    const loginOf = new Map(sellers.map((e) => [e.id, e.userId]));
+    const by = new Map<string, ReturnType<typeof assignedByOf>>();
+    const last = new Map<string, (typeof lasts)[number]>();
+    for (const r of rows) {
+      by.set(r.agencyId, assignedByOf(r, assigns.filter((a) => a.entityId === r.agencyId)));
+    }
+    for (const l of lasts) if (l.entityId && !last.has(l.entityId)) last.set(l.entityId, l);
+    const userIds = [...new Set([
+      ...[...by.values()].map((b) => b?.userId), ...[...last.values()].map((l) => l.userId),
+    ].filter((v): v is string => !!v))];
+    const names = await extra(() => this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }), [] as { id: string; name: string | null }[]);
+    const nameOf = (id: string | null | undefined) => (id ? names.find((u) => u.id === id)?.name ?? null : null);
+    for (const r of rows) {
+      const b = by.get(r.agencyId);
+      const l = last.get(r.agencyId);
+      out.set(r.agencyId, {
+        sellerUserId: r.employeeId ? loginOf.get(r.employeeId) ?? null : null,
+        assignedBy: b ? { userId: b.userId, name: nameOf(b.userId), via: b.via } : null,
+        lastEvent: l ? { at: l.createdAt, text: eventText(l.metadata), by: l.userId ? { userId: l.userId, name: nameOf(l.userId) } : null } : null,
+        openQuestions: questions.filter((q) => q.onboardingId === r.agencyId).length,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * A seller's onboardings on their Agency Matrix (owner, 2026-12-10: "what is marked in onboarding needs
+   * to show in the agency matrix page also, as the plan of the seller"). The onboardings they run or take
+   * part in; for each its phase and progress, the days in the window items were done, and today as
+   * planned while it is open. `agencies` are their rows, for an agency the matrix does not list yet.
+   */
+  async onMatrix(employeeId: string, days: string[], today: string = bangkokToday()) {
+    const rows = await this.prisma.agencyOnboardingPhase.findMany({
+      where: { OR: [{ employeeId }, { participants: { some: { employeeId } } }] },
+    });
+    if (!rows.length || !days.length) return { agencies: [], rows: [], cells: [] };
+    const ids = rows.map((r) => r.agencyId);
+    const first = parseDayUTC(days[0]);
+    const last = parseDayUTC(days[days.length - 1]);
+    const [progress, events, agencies] = await Promise.all([
+      this.progressFor(rows),
+      first && last
+        ? this.prisma.auditLog.findMany({
+            where: {
+              entity: ONBOARDING_ENTITY, entityId: { in: ids },
+              createdAt: { gte: businessDayStart(first), lt: businessDayStart(new Date(last.getTime() + 86400000)) },
+            },
+            select: { entityId: true, createdAt: true, metadata: true, user: { select: { name: true } } },
+            orderBy: { createdAt: 'asc' }, take: 3000,
+          })
+        : Promise.resolve([]),
+      this.prisma.agency.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, gradeRelationship: true, isFocus: true, officeType: true },
+      }),
+    ]);
+    const cells = matrixCells(
+      events.map((e) => ({ entityId: e.entityId, createdAt: e.createdAt, metadata: e.metadata, who: e.user?.name ?? null })),
+      rows, days, today, (at) => bangkokToday(at),
+    );
+    return { agencies, rows: progress, cells };
+  }
+
+  /** Phase and progress of some onboardings, worked out as the list works them out. */
+  private async progressFor(rows: { agencyId: string; checklist: Prisma.JsonValue; completedAt: Date | null; employeeId: string | null }[]) {
+    const ids = rows.map((r) => r.agencyId);
+    const [agencies, docs, banks] = await Promise.all([
+      this.prisma.agency.findMany({ where: { id: { in: ids } }, select: SUMMARY_AGENCY }),
+      this.prisma.agencyOnboardingDocument.findMany({ where: { agencyId: { in: ids } }, select: { agencyId: true, docKey: true, status: true } }),
+      this.prisma.agencyOnboardingBank.findMany({ where: { agencyId: { in: ids } }, select: { agencyId: true, accountType: true, accountNumber: true } }),
+    ]);
+    return rows.flatMap((r) => {
+      const agency = agencies.find((a) => a.id === r.agencyId);
+      if (!agency) return [];
+      const summary = this.summaryOf(agency as never, docs.filter((d) => d.agencyId === r.agencyId), banks.find((b) => b.agencyId === r.agencyId) ?? null, this.checklistOf(r));
+      const phase = r.completedAt ? 7 : currentPhase(summary);
+      return [{
+        agencyId: r.agencyId, employeeId: r.employeeId, phase, phaseName: ONBOARDING_PHASES.find((p) => p.no === phase)?.name ?? '',
+        pct: summary.pct, done: summary.done, total: summary.total, completed: !!r.completedAt,
+        nextAction: summary.outstanding[0]?.label ?? 'All mandatory items complete',
+      }];
+    });
   }
 
   // ── loading ──────────────────────────────────────────────────
@@ -161,8 +403,12 @@ export class AgencyOnboardingService {
   async list(
     actor: OnboardingActor,
     opts: { status?: string; sellerId?: string; phase?: string; q?: string; from?: string; to?: string } = {},
+    viewer?: OnboardingViewer,
   ) {
+    // The caller's sight (2026-12-10); the stats below are counted from these rows, so they match.
+    const scoped = viewer ? await this.onboardingScope(await this.sight.sightFor(viewer)) : null;
     const rows = await this.prisma.agencyOnboardingPhase.findMany({
+      ...(scoped ? { where: scoped } : {}),
       orderBy: { updatedAt: 'desc' },
       // FR13 — an onboarding belongs to its primary seller AND to everyone who took part, so the
       // per-person filter below needs both. Without this a participant filtering by their own
@@ -179,16 +425,7 @@ export class AgencyOnboardingService {
     ];
 
     const [agencies, emps, docs, banks, lastMap] = await Promise.all([
-      this.prisma.agency.findMany({
-        where: { id: { in: agencyIds } },
-        select: {
-          id: true, code: true, name: true, phone: true, email: true, ownerName: true,
-          isNewAgency: true, lastSaleDate: true, lastUnitsSold: true, totalUnitsSold: true,
-          officeType: true, province: true, zone: true, address: true, latitude: true, longitude: true,
-          photos: true, numSalesAgents: true, existingRelationship: true,
-          facebook: true, instagram: true, tiktok: true, linkedin: true, otherSocial: true,
-        },
-      }),
+      this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: SUMMARY_AGENCY }),
       this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }),
       this.prisma.agencyOnboardingDocument.findMany({
         where: { agencyId: { in: agencyIds } }, select: { agencyId: true, docKey: true, status: true },
@@ -198,6 +435,7 @@ export class AgencyOnboardingService {
       }),
       this.lastProgressAt(agencyIds),
     ]);
+    const people = await this.peopleOf(rows);
 
     const aMap = new Map(agencies.map((a) => [a.id, a]));
     const eMap = new Map(emps.map((e) => [e.id, e.name]));
@@ -233,6 +471,8 @@ export class AgencyOnboardingService {
         nextAction: summary.outstanding[0]?.label ?? 'All mandatory items complete',
         lastActivityAt: lastMap.get(r.agencyId) ?? null,
         completedAt: r.completedAt,
+        // the card's faces, its last event and the questions waiting for the seller (owner, 2026-12-10)
+        ...(people.get(r.agencyId) ?? { sellerUserId: null, assignedBy: null, lastEvent: null, openQuestions: 0 }),
       }];
     });
 
@@ -285,13 +525,15 @@ export class AgencyOnboardingService {
     return { stats, items, can: capabilities(actor) };
   }
 
-  /** agency ที่ยังไม่มี onboarding — ใช้ในกล่อง Start Onboarding */
-  async startable(q?: string) {
+  /** agency ที่ยังไม่มี onboarding — ใช้ในกล่อง Start Onboarding. The caller's own agencies (2026-12-10). */
+  async startable(q?: string, viewer?: OnboardingViewer) {
     const existing = await this.prisma.agencyOnboardingPhase.findMany({ select: { agencyId: true } });
     const skip = existing.map((e) => e.agencyId);
+    const scoped = viewer ? agencySightWhere(await this.sight.sightFor(viewer)) : null;
     return this.prisma.agency.findMany({
       where: {
         id: { notIn: skip.length ? skip : ['-'] },
+        ...(scoped ? { AND: [scoped] } : {}),
         ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' as const } }, { code: { contains: q, mode: 'insensitive' as const } }] } : {}),
       },
       select: { id: true, code: true, name: true, province: true },
@@ -310,6 +552,13 @@ export class AgencyOnboardingService {
     const status: OnboardingStatus = computeStatus(row?.completedAt, lastMap.get(agencyId) ?? null);
     const seller = row?.employeeId
       ? await this.prisma.employee.findUnique({ where: { id: row.employeeId }, select: { id: true, name: true } })
+      : null;
+    const onCard = row ? (await this.peopleOf([row])).get(agencyId) ?? null : null;
+    const planTask = row
+      ? await extra(() => this.prisma.task.findUnique({
+          where: { sourceType_sourceId: { sourceType: ONBOARDING_PLAN_SOURCE, sourceId: agencyId } },
+          select: { id: true, status: true },
+        }), null)
       : null;
 
     const docMap = new Map(docs.map((d) => [d.docKey, d]));
@@ -330,6 +579,13 @@ export class AgencyOnboardingService {
       lastActivityAt: lastMap.get(agencyId) ?? null,
       completedAt: row?.completedAt ?? null,
       seller,
+      /** The seller's login (their face and the chat), who put them there, the last event, waiting questions. */
+      sellerUserId: onCard?.sellerUserId ?? null,
+      assignedBy: onCard?.assignedBy ?? null,
+      lastEvent: onCard?.lastEvent ?? null,
+      openQuestions: onCard?.openQuestions ?? 0,
+      /** The seller's "Complete the onboarding plan" task (owner, 2026-12-10). */
+      planTask: planTask ?? null,
       /**
        * FR13 - the other sellers who took part. One onboarding, several people; `seller` above is
        * the primary responsible one and is never repeated here.
@@ -585,6 +841,146 @@ export class AgencyOnboardingService {
         })),
       });
     }
+    // and the one task that stands for the whole onboarding (owner, 2026-12-10)
+    await this.syncPlanTask(agencyId).catch((e) => this.logger.warn(`onboarding plan task (${agencyId}): ${(e as Error).message}`));
+  }
+
+  // ── the plan task (owner, 2026-12-10) ───────────────────────────────────────
+  /**
+   * "Every onboarding must show up in the tasks of its seller, so they can follow it and get reminders."
+   * One task per onboarding, "Complete the onboarding plan", held by the seller with the participants
+   * beside them, its checklist the seven phases. Kept in step by every write on this page, by every
+   * change of seller, and once a day for the agency fields edited elsewhere (`syncPlanTasksCron`);
+   * closed when the onboarding is completed. No due date: it is reminded about once a day by the 09:00
+   * onboarding reminder, never by the overdue nags, which would ring every two hours.
+   *
+   * Rules in onboarding-work.rules.ts. Returns what it did.
+   */
+  async syncPlanTask(agencyId: string): Promise<'created' | 'updated' | 'closed' | null> {
+    const row = await this.prisma.agencyOnboardingPhase.findUnique({
+      where: { agencyId }, include: { participants: { select: { employeeId: true } } },
+    });
+    if (!row) return null;
+    const key = { sourceType_sourceId: { sourceType: ONBOARDING_PLAN_SOURCE, sourceId: agencyId } };
+    const task = await this.prisma.task.findUnique({ where: key });
+    const step = planStep(row, task);
+    if (step === 'none') return null;
+    if (step === 'close') {
+      await this.prisma.task.update({ where: { id: task!.id }, data: closeTaskData('done', task!) as never });
+      return 'closed';
+    }
+    const agency = await this.loadAgency(agencyId);
+    const { docs, bank } = await this.loadParts(agencyId);
+    const summary = this.summaryOf(agency, docs, bank, this.checklistOf(row));
+    const seller = row.employeeId as string;
+    const people = planPeople(seller, (row.participants ?? []).map((p) => p.employeeId));
+    const data = {
+      title: planTaskTitle(agency.name),
+      description: planDescription(summary, currentPhase(summary)),
+      checklist: planChecklist(summary.items, false),
+      assignedToId: seller,
+      assigneeIds: people,
+    };
+    if (step === 'create') {
+      let made;
+      try {
+        made = await this.prisma.task.create({
+          data: {
+            ...data, checklist: data.checklist as never, status: 'pending', type: 'auto', priority: 'medium',
+            tag: ONBOARDING_TASK_TAG, agencyId, onboardingId: agencyId, createdById: row.createdById ?? null,
+            sourceType: ONBOARDING_PLAN_SOURCE, sourceId: agencyId,
+          },
+        });
+      } catch (e) {
+        // two writes racing: the unique pair settles it, and the loser has nothing more to do
+        if (await this.prisma.task.findUnique({ where: key }).catch(() => null)) return null;
+        throw e;
+      }
+      await this.planOpened({ employeeId: seller, agencyId, agencyName: agency.name, taskId: made.id });
+      return 'created';
+    }
+    const t = task!;
+    const same = t.title === data.title && t.description === data.description && t.assignedToId === data.assignedToId
+      && JSON.stringify(t.checklist ?? []) === JSON.stringify(data.checklist)
+      && JSON.stringify(t.assigneeIds ?? []) === JSON.stringify(data.assigneeIds);
+    if (same) return null;
+    await this.prisma.task.update({ where: { id: t.id }, data: { ...data, checklist: data.checklist as never } });
+    // a new seller is told, as the first one was
+    if (t.assignedToId !== seller) await this.planOpened({ employeeId: seller, agencyId, agencyName: agency.name, taskId: t.id });
+    return 'updated';
+  }
+
+  private async planOpened(e: PlanTaskOpened) {
+    for (const l of this.planListeners) await l(e).catch((err) => this.logger.warn(`onboarding plan task (${e.agencyId}) not told: ${(err as Error).message}`));
+  }
+
+  /**
+   * Once a day, before the 09:00 reminder: every open onboarding's plan task made or brought up to date
+   * (the agency's own fields are edited on the agency record, not here, and older onboardings have no
+   * task yet), and those of finished ones closed. Changes tasks only - it sends nothing but the "you
+   * have a new onboarding" of a task it creates, which follows the Task Assigned switch.
+   */
+  @Cron('45 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
+  async syncPlanTasksCron() {
+    const r = await this.syncPlanTasks();
+    this.logger.log(`onboarding plan tasks: ${r.created} created, ${r.updated} updated, ${r.closed} closed of ${r.looked}`);
+  }
+
+  async syncPlanTasks() {
+    const [rows, tasks] = await Promise.all([
+      this.prisma.agencyOnboardingPhase.findMany({ select: { agencyId: true, employeeId: true, completedAt: true } }),
+      this.prisma.task.findMany({ where: { sourceType: ONBOARDING_PLAN_SOURCE }, select: { sourceId: true, status: true } }),
+    ]);
+    const taskOf = new Map(tasks.map((t) => [t.sourceId, t]));
+    const out = { looked: 0, created: 0, updated: 0, closed: 0 };
+    for (const r of rows) {
+      if (planStep(r, taskOf.get(r.agencyId) ?? null) === 'none') continue;
+      out.looked++;
+      const did = await this.syncPlanTask(r.agencyId).catch((e) => {
+        this.logger.warn(`onboarding plan task (${r.agencyId}): ${(e as Error).message}`);
+        return null;
+      });
+      if (did) out[did]++;
+    }
+    return out;
+  }
+
+  /**
+   * The plan task belongs to the onboarding (task-link/linked-task.service.ts): it is closed by
+   * completing the onboarding, not from the task page, and the task page links back to it.
+   */
+  private planTaskHandler() {
+    return {
+      beforeTaskStatus: async (task: { sourceId?: string | null }, next: string) => {
+        if (!isClosing(next)) return null;
+        const row = task.sourceId ? await this.prisma.agencyOnboardingPhase.findUnique({ where: { agencyId: task.sourceId }, select: { completedAt: true } }) : null;
+        if (row && !row.completedAt) {
+          throw new ForbiddenException('This task closes by itself when the onboarding is completed. Finish the outstanding items on the Onboarding page.');
+        }
+        return null;
+      },
+      describe: async (task: { sourceId?: string | null }) => {
+        const agencyId = task.sourceId;
+        if (!agencyId) return null;
+        const [row, agency] = await Promise.all([
+          this.prisma.agencyOnboardingPhase.findUnique({ where: { agencyId }, select: { completedAt: true } }),
+          this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true } }),
+        ]);
+        if (!row || !agency) return null;
+        return {
+          type: ONBOARDING_PLAN_SOURCE, id: agencyId, label: 'Onboarding', title: agency.name,
+          status: row.completedAt ? 'completed' : 'in_progress', path: `/onboarding?agency=${agencyId}`, canDecide: false,
+          hint: row.completedAt ? null : 'Closes by itself when the onboarding is completed',
+        };
+      },
+    };
+  }
+
+  /** After a change on the page: the plan task follows, then the page gets the onboarding back. */
+  private async refreshed(actor: OnboardingActor, agencyId: string) {
+    await this.syncPlanTask(agencyId).catch((e) => this.logger.warn(`onboarding plan task (${agencyId}): ${(e as Error).message}`));
+    return this.detail(actor, agencyId);
   }
 
   async start(actor: OnboardingActor, agencyId: string, employeeId?: string) {
@@ -647,7 +1043,7 @@ export class AgencyOnboardingService {
       })),
     ]);
     await this.logEvent(actor, agencyId, 'assigned', 'Participants', String(before), String(clean.length));
-    return this.detail(actor, agencyId);
+    return this.refreshed(actor, agencyId);
   }
 
   /** ติ๊ก/ปลดติ๊ก checklist — หนึ่งในสองเหตุการณ์ที่รีเซ็ตตัวนับ Waiting Agency */
@@ -665,7 +1061,7 @@ export class AgencyOnboardingService {
       where: { agencyId }, data: { checklist: checklist as unknown as Prisma.InputJsonValue },
     });
     await this.logChecklistEvent(actor, agencyId, item.label, done);
-    return this.detail(actor, agencyId);
+    return this.refreshed(actor, agencyId);
   }
 
   /** บันทึกฟอร์มของเฟส — ไม่รีเซ็ตตัวนับ (แก้ข้อความในฟอร์มไม่นับว่าคืบหน้า) */
@@ -709,7 +1105,7 @@ export class AgencyOnboardingService {
     });
     const label = ONBOARDING_DOCS.find((d) => d.key === docKey)?.label ?? docKey;
     await this.logEvent(actor, agencyId, 'uploaded', `Document · ${label}`, before?.status ?? 'Missing', 'Under Review');
-    return this.detail(actor, agencyId);
+    return this.refreshed(actor, agencyId);
   }
 
   /**
@@ -747,7 +1143,7 @@ export class AgencyOnboardingService {
       `Document · ${label}`, doc.status,
       body.status === 'verified' ? 'Verified' : `Rejected${str(body.note) ? ` — ${str(body.note)}` : ''}`,
     );
-    return this.detail(actor, agencyId);
+    return this.refreshed(actor, agencyId);
   }
 
   /** ข้อมูลบัญชีธนาคาร — แก้ได้เฉพาะ System Admin */
@@ -781,7 +1177,7 @@ export class AgencyOnboardingService {
       await this.logEvent(actor, agencyId, 'changed', 'Bank Account Number',
         maskAccount(before?.accountNumber ?? null), maskAccount(data.accountNumber));
     }
-    return this.detail(actor, agencyId);
+    return this.refreshed(actor, agencyId);
   }
 
   /** Agency Support ยืนยันบัญชีได้ แต่แก้เลขบัญชีไม่ได้ */
@@ -796,7 +1192,7 @@ export class AgencyOnboardingService {
       where: { agencyId }, data: { verifiedById: actor.userId, verifiedAt: new Date() },
     });
     await this.logEvent(actor, agencyId, 'verified', 'Bank Information', 'Under Review', 'Verified');
-    return this.detail(actor, agencyId);
+    return this.refreshed(actor, agencyId);
   }
 
   async saveAgreement(
@@ -831,7 +1227,7 @@ export class AgencyOnboardingService {
       await this.logEvent(actor, agencyId, 'changed', 'Agreement Status',
         stageLabel(before?.stage), stageLabel(body.stage));
     }
-    return this.detail(actor, agencyId);
+    return this.refreshed(actor, agencyId);
   }
 
   async verifyAgreement(actor: OnboardingActor, agencyId: string) {
@@ -845,7 +1241,7 @@ export class AgencyOnboardingService {
       where: { agencyId }, data: { stage: 'signed', verifiedById: actor.userId, verifiedAt: new Date() },
     });
     await this.logEvent(actor, agencyId, 'verified', 'Agreement', stageLabel(ag.stage), 'Signed · Verified');
-    return this.detail(actor, agencyId);
+    return this.refreshed(actor, agencyId);
   }
 
   async addActivity(
@@ -909,7 +1305,7 @@ export class AgencyOnboardingService {
       .update({ where: { id: agencyId }, data: { status: 'active', pipelineStage: 'active' } })
       .catch(() => {});
     await this.logEvent(actor, agencyId, 'completed', 'Onboarding', 'In Progress', 'Completed');
-    return this.detail(actor, agencyId);
+    return this.refreshed(actor, agencyId);
   }
 
   /** path ของไฟล์เอกสาร — ใช้ตอนดาวน์โหลด (กันเดา path) */

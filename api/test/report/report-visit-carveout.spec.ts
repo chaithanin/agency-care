@@ -83,7 +83,7 @@ describe('#reporting-R2 report.service — Sales Dashboard', () => {
       user: { findMany: jest.fn().mockResolvedValue([]) },
     } as any;
 
-    const res: any = await makeReportService(prisma).sellerPerformanceDashboard('2026-08-01', '2026-08-31');
+    const res: any = await makeReportService(prisma).sellerPerformanceDashboard(MANAGER, '2026-08-01', '2026-08-31');
     const s = res.sellers.find((x: any) => x.id === 's1');
     expect(s.visits).toBe(2);       // physical: routine + legacy null (Call/Text excluded)
     expect(s.callText).toBe(1);     // separate Call/Text count
@@ -102,7 +102,7 @@ describe('#reporting-R2 report.service — Daily Visit Tracker', () => {
       employee: { findMany: jest.fn().mockResolvedValue([]) },
     } as any;
 
-    await makeReportService(prisma).dailyTracker(2026, 8, 1);
+    await makeReportService(prisma).dailyTracker(MANAGER, 2026, 8, 1);
     expect(capturedWhere.AND).toEqual([workedWhere(), { OR: [
       { workflowTemplate: { notIn: NOT_PHYSICAL_TEMPLATES } },
       { workflowTemplate: null },

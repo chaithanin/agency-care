@@ -66,7 +66,19 @@ describe('#all-appointments — list() (appointments only)', () => {
     const and = apptWhere(db).AND;
     expect(and).toHaveLength(2);
     expect(and[0]).toEqual(OWN); // ownership retained
-    expect(and[1].OR).toEqual(expect.arrayContaining([{ agency: { name: { contains: 'Rival Agency', mode: 'insensitive' } } }]));
+    // 2026-12-10 (owner: "every seller can only see this customer and agency list"): for a
+    // non-manager the agency and customer names match only rows whose customer is theirs — old-form
+    // rows, which ownership already holds to their own, and gallery slots they are on. Otherwise a
+    // search would find another seller's gallery appointment by its customer's name.
+    const [byNo, byIdentity] = and[1].OR;
+    expect(byNo).toEqual({ apptNo: { contains: 'Rival Agency', mode: 'insensitive' } });
+    expect(byIdentity.AND[0].OR).toEqual(expect.arrayContaining([{ meetingMode: null }, { saleId: SELF }]));
+    expect(byIdentity.AND[1].OR).toEqual(expect.arrayContaining([{ agency: { name: { contains: 'Rival Agency', mode: 'insensitive' } } }]));
+  });
+
+  it('AUTH: a manager\'s search matches every name, as before', async () => {
+    const db = makeDb(); await list(make(db), SELF, 'manager', { search: 'Rival Agency' });
+    expect(apptWhere(db).AND[0].OR).toEqual(expect.arrayContaining([{ agency: { name: { contains: 'Rival Agency', mode: 'insensitive' } } }]));
   });
 
   it('AUTH: a non-admin using the Seller filter for ANOTHER user only ever intersects their own scope', async () => {

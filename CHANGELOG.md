@@ -31,6 +31,142 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 - New table `data_notice_acceptances`, created at startup. New routes `GET /api/data-notice/today` and
   `POST /api/data-notice/accept`. No new setting or secret.
 
+## Unreleased — Sellers see their own customers and agencies
+
+- **The rule** (owner, 2026-12-10): managers (manager, admin, super admin) see everything. Everybody else,
+  Closers included, sees the customers and agencies assigned to them, those of the deals they are on, and the
+  team they lead when they are the leader set on the team. Being a Closer no longer opens the whole company,
+  and teammates no longer see each other's customers. Online Sale keeps every online lead, on Online Leads only.
+  One server rule (`common/customer-sight.ts`) decides it everywhere.
+- **Where it applies**: search, CRM 360, the home feed, meeting briefings, lookups, duplicate checks (they still
+  say a number is taken, without showing whose customer it is), notes, LINE contacts, the automation timeline,
+  Venio deals; every agency page and list (an agency of one of your deals opens, but only its seller, the team
+  leader or a manager may change it); deals, bookings, deposits, the dashboard and Manager Report; appointments,
+  gallery appointments, visits, reports and KPI, tasks and the route.
+- **Gallery appointments** stay on the calendar, but another seller's customer shows as "Booked (customer
+  hidden)", with the name, phone and notes blanked and no Edit.
+- **Lead Registration**: a seller chooses between "Me" and "Mine and my deals" instead of "My team" and
+  "In Company".
+- A refusal says why (for example **This agency is not yours**). No new table, column or setting.
+
+## Unreleased — Activity Calendar: the Overview shows everything written
+
+- **Activity Calendar → Overview**: each row shows the date and the time. That is the planned time, or, for an
+  activity planned without one, when it was done (Called / Texted / Checked in / Arrived), with the check-in,
+  check-out and call times under it.
+- Each row has two sections. **Plan** holds the purpose, call or text, request, note and any cancel reason.
+  **Report** holds who it was done with, summary, conversation, problems, interest, outcome, next plan, next
+  action and next date, with when the report was written. If nothing has been reported, the row says **No
+  report yet** (in amber on a finished activity), and a chip beside the status shows ✓ Report or No report.
+- The agency code, contact and phone are shown. The seller's, Closer's and booker's photos are larger, each
+  with its label. The Sales and Closer filters no longer write their label over the chosen name.
+- **Back keeps your place**: the Overview dates and filters, the calendar's day and view, and the All
+  Appointments filters are kept in the page address. Opening an activity and pressing Back shows the same dates
+  again, and a copied link opens on them.
+
+## Unreleased — Leads board: search finds the seller, and the cards say more
+
+- **Search** also matches the seller and the Closer, the agency (name or code) and its salesperson, and the
+  customer's current name, phone and interested projects. A phone typed with spaces is one word.
+- **Show deals by** means one thing per option, on the board and its report: "Any date" is came in, added,
+  moved or worked on. New options: Added to the board and Worked on; "Expected close" is now "Hold ends".
+- **Cards**: Today / Yesterday, "Updated x ago" from real activity, the earliest open follow-up and how late
+  it is, the lead source and the journey. Columns and the list sort by last activity.
+- **Deal window**: journey steps from visits and appointments, a Journey picker, meeting photos as thumbnails
+  in the history, the customer's current name in the title. Activity History on the Online pipeline shows the
+  online team's deals only, and can be searched by customer or deal.
+- New nullable column `bookings.journey_status`, added at start-up.
+
+## Unreleased — Manager Report: tasks done, and what each meeting says
+
+- **Pending tasks** gets **Done in the period**, and the management team table a **Done** column; both open the
+  Tasks page filtered to done.
+- **Meetings** gets a **Topics & notes** column: each topic with who added it (name and photo), then the agenda
+  and minutes; "Nothing written" when there is none. The search reads topics, notes and authors.
+
+## Unreleased — Clear old overdue plans and follow-ups
+
+- **Plans → Clear old overdue…** (managers, admins, super admins): a preview of the plans and lead follow-ups
+  dated more than two months ago (the date can be changed), split by seller, with what is left alone. Nothing
+  changes until it is confirmed.
+- Confirming cancels those plans (the reason is written on them) and empties the lead's next follow-up date.
+  The lead keeps its status and owner. **Undo** puts back the last clear, on rows nobody has changed since.
+- Left alone: online leads, leads owned by Online Sale, Online Sale staff's plans, plans linked to an online
+  lead or for an online customer type, and plans whose work was done (check-in, report, call or text).
+
+## Unreleased — Agency profile: Customers Brought
+
+- **Agency → Customers Brought** (new tab): every customer the agency brought, from its registered leads,
+  office visits where it brought a customer, attended appointments and deals, one row per customer: first
+  brought, last activity, visits, appointments, deals with the furthest stage, units won and value, the lead's
+  state and seller, sources and a link.
+- The same customer is joined by its appointment and visit, its lead, or its phone number; never by name alone,
+  and a number two leads share joins neither.
+- Whoever may open the agency may read it; another seller's customer shows as "Another seller's customer" with
+  its dates only. "Customers brought" under History with us opens this tab.
+
+## Unreleased — Agency: adding a new tag works, and a note in red
+
+- **+ Tag / Edit tags** (agency page and agency card): a new tag is kept however it is entered: the new **Add**
+  button, Enter, or a comma. **Save** also keeps a word still being typed; before, a new word only became a
+  tag on Enter, and Save dropped it without saying so. Cancel puts the tags back as they were.
+- **+ Note** (new, beside the tags): the agency's note, shown in red at the top of the agency page and of its
+  card, with **Edit** and **Remove note**. It is the agency's existing Remark, so no new column. Who may change
+  it is the same as for editing the agency, and the change is in the agency's history.
+
+## Unreleased — Office visits: a Pending visit says what it still needs
+
+- The status of an office visit that is not Completed now says what is missing, for example **Pending:
+  follow-up time**, **Pending: result** or **Pending: save again to finish**, on the list, the cards, the PDF
+  and the export. Since 2026-12-08 the save that finishes a report also needs the follow-up day and time, and a
+  report written without them stayed Pending with no reason shown. The rule and the stored statuses are
+  unchanged.
+
+## Unreleased — Onboarding: who, what last, and a chat with the seller
+
+- **Onboarding cards and detail** show the seller's photo, who assigned it ("Assigned by", or "Started it" for
+  older onboardings), and the last activity with who did it and when.
+- **Message seller** (card) and a **Chat** tab (detail): a message to the seller rings their phone and becomes
+  one pending task, "Answer in the onboarding chat", until the seller replies and it is marked answered. The
+  card shows the count and "Waiting for the seller".
+- The phase header is a grid of tiles that wraps on a phone, each with its state and items done.
+- **Tasks**: each onboarding gives its seller and participants one task, "Complete the onboarding plan", with
+  the seven phases as its checklist; it closes when the onboarding completes. The 09:00 reminder opens the
+  onboarding and rings, at most once a day (behind the existing "focus_agencies" switch).
+- **Agency Matrix**: the agency's row shows the onboarding's phase and percent, a dot on each day items were
+  done, and today as planned while it is open. **Add to plan** on the detail page puts it on the seller's plan.
+- No new table or column.
+
+## Unreleased — Agency Requests and Agency Approvals together
+
+- **Agency Approvals** is now a tab of **Agency Requests**; both menu entries open the same page. Every row,
+  on every tab, shows who asked (name and photo), who must answer (people or a group), how long it has waited
+  (amber past its answer time, red at twice it; a closed one shows how long it took) and its urgency.
+- **Urgency**: the highest of the priority given, the due date (past is urgent, within 2 days high) and the
+  wait against the kind's answer time (support 1 day; approvals, team and materials 2; advertising 3).
+- **History**: Open / Closed / All, dates, and a search that also reads each request's activity. Clicking a row
+  opens its activity, with a link to the request. Approve and Send back stay on the approvals tab.
+- No new table or column.
+
+## Unreleased — Agency Inbox: agency chats in a place of their own
+
+- **Agency → Agency Inbox** (new, decided 2026-12-10): every chat the system knows is with an agency moves
+  out of the Unified Inbox into this page. It works as the Unified Inbox does: List, Pipeline, Calendar,
+  Activity History, reply, notes, tasks, reminders, follow-ups and labels.
+- **Who sees what**: a manager (manager, admin, super admin) sees every agency chat. A seller (Sales or
+  Closer) sees the chats of their own agencies, the same agencies the agency list shows them (assigned to
+  them, their team's for a team lead, or on a deal they are on), and any chat given to them. Somebody with no
+  agency sees an empty list. Sales see it in their menu; Closers and managers under the Agency group.
+- **Online Sale → Unified Inbox** ("Unified Inbox — Online Sales") keeps the chats with customers and
+  everybody else, for Online Sale staff and managers as before. Online Sale staff no longer see agency chats
+  unless the agency is theirs.
+- A chat opened by its link is checked against its own inbox; another seller's agency chat is refused with
+  the reason. **Assigned to** in the Agency Inbox offers the agencies' sellers and managers, and the person
+  given a chat is told with a link to the Agency Inbox.
+- The Pipeline templates are shared by both inboxes and still kept by Online Sale and managers; each inbox
+  shows the cards of its own chats. Activity History shows the lines about each inbox's own chats.
+- No new table, column or setting. After a rollback the agency chats are back in the Unified Inbox.
+
 ## Unreleased — More LINE official accounts, and their groups, in the Unified Inbox
 
 - **Settings → LINE accounts** (managers and administrators) connects LINE official accounts such as GTG

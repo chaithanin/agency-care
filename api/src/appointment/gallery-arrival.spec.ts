@@ -149,6 +149,18 @@ function db(appt = apptRow(), liveVisit: any = null) {
     user: { findMany: jest.fn().mockResolvedValue([]) },
     customerLead: { findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), update: jest.fn().mockResolvedValue({}) },
     project: { findMany: jest.fn().mockResolvedValue([]) },
+    // What the customer sight reads (common/customer-sight.ts, 2026-12-10). The closer c1 is the
+    // leader SET ON team-a, which holds s9; everybody else is a plain seller with no team.
+    employee: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      findFirst: jest.fn().mockImplementation(async ({ where }: any) => (where.userId === 'c1'
+        ? { id: 'e-c1', teamId: 'team-a', position: 'closer' }
+        : { id: 'e-x', teamId: null, position: 'sales' })),
+      findMany: jest.fn().mockResolvedValue([{ id: 'e-s9', userId: 's9' }, { id: 'e-c1', userId: 'c1' }]),
+    },
+    team: { findMany: jest.fn().mockImplementation(async ({ where }: any) => (where.leaderId === 'e-c1' ? [{ id: 'team-a' }] : [])) },
+    booking: { findMany: jest.fn().mockResolvedValue([]) },
+    agency: { findMany: jest.fn().mockResolvedValue([]) },
   };
   m.$transaction = jest.fn().mockImplementation((fn: any) => fn(m));
   return m;
@@ -266,6 +278,9 @@ describe('My Day list', () => {
   it("who may look at someone else's — the shared rule, not a copy of it", async () => {
     // Rewritten 2026-11-02: a closer leads a team and sees it (owner). The old version asserted
     // "only a manager", which is the behaviour that was changed — see common/work-visibility.ts.
+    // Rewritten again 2026-12-10 (owner: "every seller can only see this customer and agency
+    // list"): the team is opened by being the leader SET ON it (Team.leaderId), read through the
+    // shared customer sight, not by the closer role — see the next test.
     const m = db();
     await svc(m).myDay(SALES, 's9');
     expect(m.appointment.findMany.mock.calls[0][0].where.OR[0]).toEqual({ createdById: 'recept' });
@@ -280,6 +295,13 @@ describe('My Day list', () => {
     // and somebody who is not falls back to the closer's own list rather than being shown wrongly
     await svc(m).myDay(CLOSER, 'stranger');
     expect(m.appointment.findMany.mock.calls[3][0].where.OR[0]).toEqual({ createdById: 'c1' });
+  });
+
+  it('a closer who does not LEAD the team gets their own day, whatever their role says (2026-12-10)', async () => {
+    const m = db();
+    m.team.findMany.mockResolvedValue([]);
+    await svc(m).myDay(CLOSER, 's9');
+    expect(m.appointment.findMany.mock.calls[0][0].where.OR[0]).toEqual({ createdById: 'c1' });
   });
 });
 

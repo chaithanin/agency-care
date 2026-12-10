@@ -37,7 +37,19 @@ export interface OnbCaps {
   complete: boolean;
 }
 
-export interface OnbListItem {
+/** Someone as a card shows them: their login (for the face) and name. */
+export interface OnbPerson { userId: string | null; name: string | null }
+
+/** Who put the seller there, the last thing that happened, and questions waiting (2026-12-10). */
+export interface OnbPeople {
+  sellerUserId: string | null;
+  /** via: the onboarding's Assign, the agency's assignment, or (neither recorded) who started it. */
+  assignedBy: (OnbPerson & { via: 'onboarding' | 'assignment' | 'started' }) | null;
+  lastEvent: { at: string; text: string; by: OnbPerson | null } | null;
+  openQuestions: number;
+}
+
+export interface OnbListItem extends OnbPeople {
   id: string;
   agencyId: string;
   agencyName: string;
@@ -105,7 +117,7 @@ export interface OnbParticipant {
   employee: { id: string; name: string; code: string } | null;
 }
 
-export interface OnbDetail {
+export interface OnbDetail extends OnbPeople {
   agency: Record<string, unknown> & { id: string; code: string; name: string };
   started: boolean;
   status: OnbStatus;
@@ -136,6 +148,8 @@ export interface OnbDetail {
   canComplete: boolean;
   can: OnbCaps;
   role: string;
+  /** The seller's "Complete the onboarding plan" task. */
+  planTask: { id: string; status: string } | null;
 }
 
 export interface OnbAuditRow {

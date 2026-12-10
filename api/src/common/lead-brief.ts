@@ -8,10 +8,10 @@ import { RESPONDIO_SOURCE } from '../online-sale/online-queue.rules';
 import { CONTACT_LABEL, type ContactMethod } from '../online-sale/online-sale.rules';
 import { bangkokToday, BUSINESS_TIME_ZONE } from './day-range';
 import { respondIoHidden } from './feature-flags';
-import { isAssignerPosition } from './positions';
 import { MERGED_STAGE } from './report-status-stage';
 import { officeVisitWritten, OFFICE_VISIT_WRITTEN_SELECT, withoutSystemTags } from './written-report';
-import { COMPANY_WIDE_ROLES } from './work-visibility';
+import { WorkVisibilityService } from './work-visibility';
+import { CustomerSightService, leadInSight, type Sight } from './customer-sight';
 
 /**
  * What a manager asks about a new lead, in one answer per lead (2026-12-08: "show more information of
@@ -192,33 +192,38 @@ export function purposeOf(x: { qualPurpose?: Text; tokens?: string[]; buyOrRent?
 // ─── who may read it ──────────────────────────────────────────────────────────────────────────
 
 /**
- * The customer page's own rule (customer-lead.service `assertCustomerRecordAccess`) for a whole list: a
- * team lead sees every new lead's name on the Dashboard, and the notes only of the customers they may
- * open.
+ * Who may read the notes of which lead: the shared sight (owner, 2026-12-10 — common/customer-sight.ts),
+ * for a whole list. A manager reads every lead's; anyone else the customers they sell or close, the
+ * team's only if they are the leader set on it, and the customers of the deals they are on. Everyone
+ * still sees every new lead's NAME on the Dashboard; the notes are what is limited.
+ *
+ * This used to be its own copy of an older rule: every teammate read the team's notes, and Online
+ * Sale read everybody's. Online Sale keeps the whole queue on the Online Leads page only, which
+ * passes `READS_EVERYTHING` itself (online-sale/online-queue.service.ts).
  */
-export interface LeadReader { everything: boolean; userId: string | null; employeeId: string | null; teamId: string | null; teamEmployeeIds: string[] }
-export const READS_EVERYTHING: LeadReader = { everything: true, userId: null, employeeId: null, teamId: null, teamEmployeeIds: [] };
+export interface LeadReader { everything: boolean; sight: Sight | null }
+export const READS_EVERYTHING: LeadReader = { everything: true, sight: { all: true } };
 
 export function mayReadLead(
   r: LeadReader,
-  lead: { ownerIds?: string[] | null; closerIds?: string[] | null; teamId?: string | null },
+  lead: { id: string; ownerIds?: string[] | null; closerIds?: string[] | null; teamId?: string | null },
   deals: Array<{ saleId?: string | null; closerId?: string | null; createdById?: string | null }> = [],
 ): boolean {
   if (r.everything) return true;
-  const on = [...(lead.ownerIds ?? []), ...(lead.closerIds ?? [])];
-  if (r.employeeId && on.includes(r.employeeId)) return true;
-  if (r.teamId && (lead.teamId === r.teamId || on.some((id) => r.teamEmployeeIds.includes(id)))) return true;
-  return !!r.userId && deals.some((d) => [d.saleId, d.closerId, d.createdById].includes(r.userId));
+  if (!r.sight) return false;
+  if (leadInSight(r.sight, lead)) return true;
+  // the deals read with the brief: past the sight's own cap on deals, being on one still opens it
+  const people = r.sight.all ? [] : r.sight.userIds;
+  return deals.some((d) => [d.saleId, d.closerId, d.createdById].some((id) => !!id && people.includes(id)));
 }
 
-export async function leadReader(db: Pick<PrismaClient, 'employee'>, user?: { id: string; role?: string | null } | null): Promise<LeadReader> {
-  const none: LeadReader = { everything: false, userId: user?.id ?? null, employeeId: null, teamId: null, teamEmployeeIds: [] };
-  if (!user) return none;
-  if ((COMPANY_WIDE_ROLES as readonly string[]).includes(String(user.role ?? ''))) return { ...none, everything: true };
-  const me = await db.employee.findFirst({ where: { userId: user.id }, select: { id: true, teamId: true, position: true } });
-  if (!me) return none;
-  const team = me.teamId ? await db.employee.findMany({ where: { teamId: me.teamId }, select: { id: true } }) : [];
-  return { ...none, everything: isAssignerPosition(me.position), employeeId: me.id, teamId: me.teamId, teamEmployeeIds: team.map((t) => t.id) };
+export async function leadReader(
+  db: Pick<PrismaClient, 'employee' | 'team' | 'booking'>,
+  user?: { id: string; role?: string | null; activeRole?: string | null; employeeId?: string | null; name?: string | null } | null,
+): Promise<LeadReader> {
+  if (!user) return { everything: false, sight: null };
+  const sight = await new CustomerSightService(db as never, new WorkVisibilityService(db as never)).sightFor(user);
+  return { everything: sight.all, sight };
 }
 
 // ─── the batch reader ─────────────────────────────────────────────────────────────────────────
