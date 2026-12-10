@@ -27,22 +27,8 @@ export const EDITABLE_STAGES: readonly Stage[] = ['draft', 'revision_requested']
 /** Stock can be handed out in these. */
 export const ISSUABLE_STAGES: readonly Stage[] = ['approved', 'preparing', 'ready', 'partially_issued'];
 
-export const STAGE_LABEL_TH: Record<Stage, string> = {
-  draft: 'ฉบับร่าง',
-  pending_l1: 'รออนุมัติ (ผู้ดูแลเอเจนซี่)',
-  pending_l2: 'รออนุมัติ (การตลาด)',
-  revision_requested: 'ถูกส่งกลับ — กรุณาแก้ไข',
-  approved: 'อนุมัติแล้ว',
-  preparing: 'กำลังเตรียมของ',
-  ready: 'พร้อมรับ/พร้อมจัดส่ง',
-  partially_issued: 'ส่งมอบบางส่วน',
-  issued: 'ส่งมอบแล้ว — รอยืนยันรับ',
-  completed: 'เสร็จสิ้น',
-  rejected: 'ไม่อนุมัติ',
-  cancelled: 'ยกเลิก',
-};
-
-export const STAGE_LABEL_EN: Record<Stage, string> = {
+/** Every word the system shows is English (owner's rule, enforced by test/i18n); the web app translates for display. */
+export const STAGE_LABEL: Record<Stage, string> = {
   draft: 'Draft', pending_l1: 'Waiting for agency manager', pending_l2: 'Waiting for marketing', revision_requested: 'Sent back for changes',
   approved: 'Approved', preparing: 'Preparing', ready: 'Ready', partially_issued: 'Partly handed over', issued: 'Handed over — confirm receipt',
   completed: 'Completed', rejected: 'Rejected', cancelled: 'Cancelled',

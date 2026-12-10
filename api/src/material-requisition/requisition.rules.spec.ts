@@ -1,5 +1,5 @@
 import {
-  CLOSED_STAGES, EDITABLE_STAGES, ISSUABLE_STAGES, MAX_LINES, RESERVING_STAGES, STAGES, STAGE_LABEL_EN, STAGE_LABEL_TH,
+  CLOSED_STAGES, EDITABLE_STAGES, ISSUABLE_STAGES, MAX_LINES, RESERVING_STAGES, STAGES, STAGE_LABEL,
   agencyActions, approvalLevelAt, availabilityOf, canDo, checkIdempotencyKey, checkPortalDraft, draftFingerprint, isStage,
   lineProblem, requestTypeOf, separationProblem, stageAfter, stageAfterIssue, Action, PortalDraftInput, Stage,
 } from './requisition.rules';
@@ -7,8 +7,8 @@ import {
 const good = { projectCode: 'LOVEIT', fulfilmentMethod: 'PICKUP', neededBy: '2026-12-20', purpose: 'Booth', items: [{ materialId: 'm1', qty: 10 }] };
 
 describe('stages', () => {
-  it('every stage has a Thai and an English label, and the lists only name real stages', () => {
-    for (const s of STAGES) { expect(STAGE_LABEL_TH[s]).toBeTruthy(); expect(STAGE_LABEL_EN[s]).toBeTruthy(); }
+  it('every stage has a label, and the lists only name real stages', () => {
+    for (const s of STAGES) expect(STAGE_LABEL[s]).toBeTruthy();
     for (const list of [RESERVING_STAGES, CLOSED_STAGES, EDITABLE_STAGES, ISSUABLE_STAGES]) for (const s of list) expect(isStage(s)).toBe(true);
     expect(isStage('delivered')).toBe(false); // a legacy stage is not a flow-2 stage
     expect(isStage(undefined)).toBe(false);

@@ -7,7 +7,7 @@ import { materialRequestNo } from '../material-request/material-request.rules';
 import { CatalogueRow, LineRow, RequestRow, RequisitionRepo, newId } from './requisition.repo';
 import { fromSatang, paymentStatusOf, priceRequest, toSatang } from './requisition.pricing';
 import {
-  Action, EDITABLE_STAGES, PortalDraftInput, STAGE_LABEL_EN, STAGE_LABEL_TH, Stage, agencyActions, availabilityOf, canDo,
+  Action, EDITABLE_STAGES, PortalDraftInput, STAGE_LABEL, Stage, agencyActions, availabilityOf, canDo,
   checkIdempotencyKey, checkPortalDraft, draftFingerprint, isStage, lineProblem, requestTypeOf,
 } from './requisition.rules';
 
@@ -16,7 +16,7 @@ export const REQUISITION_ENTITY = 'material_requisition';
 export interface PortalActor { userId: string; name: string; bookingUserId: string; agencyId: string; agencyCode: string; agencyName: string }
 
 /** What the agency's own screens may see of a level: the role, never the person. */
-export const LEVEL_LABEL = { 1: 'ผู้ดูแลเอเจนซี่', 2: 'ฝ่ายการตลาด' } as const;
+export const LEVEL_LABEL = { 1: 'Agency manager', 2: 'Marketing' } as const;
 
 interface Built {
   project: { projectId: string; code: string; name: string; warehouseId: string | null };
@@ -142,7 +142,7 @@ export class PortalService {
     const grand = this.repo.satang(r.grandTotal);
     const paidSatang = this.repo.satang(paid[0]?.paid);
     return {
-      id: r.id, requestNo: r.requestNo, stage: r.stage, stageLabel: STAGE_LABEL_TH[stage], stageLabelEn: STAGE_LABEL_EN[stage],
+      id: r.id, requestNo: r.requestNo, stage: r.stage, stageLabel: STAGE_LABEL[stage],
       requestType: r.requestType, project: r.projectCode ? { code: r.projectCode, name: r.projectName } : null,
       fulfilmentMethod: r.fulfilmentMethod, deliveryAddress: r.deliveryAddress, neededBy: r.neededBy, purpose: r.purpose, note: r.note,
       returned: r.stage === 'revision_requested' ? { by: r.returnedLevel === 1 || r.returnedLevel === 2 ? LEVEL_LABEL[r.returnedLevel] : null, note: r.returnedNote } : null,
@@ -167,7 +167,7 @@ export class PortalService {
     return rows.map((r) => {
       const st = isStage(r.stage) ? r.stage : ('draft' as Stage);
       return {
-        id: r.id, requestNo: r.requestNo, stage: r.stage, stageLabel: STAGE_LABEL_TH[st], requestType: r.requestType,
+        id: r.id, requestNo: r.requestNo, stage: r.stage, stageLabel: STAGE_LABEL[st], requestType: r.requestType,
         project: r.projectCode ? { code: r.projectCode, name: r.projectName } : null, neededBy: r.neededBy,
         grandTotal: r.requestType === 'PAID' ? r.grandTotal : null, paymentStatus: r.requestType === 'PAID' ? r.paymentStatus : null,
         actions: agencyActions(r.stage), createdAt: r.createdAt, updatedAt: r.updatedAt,
@@ -246,7 +246,7 @@ export class PortalService {
     const input = checked.value;
     await this.repo.prisma.$transaction(async (tx) => {
       const r = await this.own(actor, id, tx, true);
-      if (!canDo('edit', r.stage)) throw new ConflictException(`A request that is "${STAGE_LABEL_EN[r.stage as Stage] ?? r.stage}" can no longer be edited`);
+      if (!canDo('edit', r.stage)) throw new ConflictException(`A request that is "${STAGE_LABEL[r.stage as Stage] ?? r.stage}" can no longer be edited`);
       const built = await this.build(actor, input, tx);
       const m = this.money(built);
       const done = await tx.$executeRaw`

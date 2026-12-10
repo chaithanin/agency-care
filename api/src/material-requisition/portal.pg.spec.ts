@@ -266,7 +266,7 @@ d('agency portal on PostgreSQL', () => {
       await svc.submit(u1, r.id);
       await exec(`UPDATE material_requests SET stage = 'revision_requested', returned_level = 2, returned_note = 'please add the date' WHERE id = '${r.id}'`);
       const back = await svc.get(u1, r.id);
-      expect(back).toMatchObject({ stage: 'revision_requested', returned: { by: 'ฝ่ายการตลาด', note: 'please add the date' }, actions: ['edit', 'submit', 'cancel'] });
+      expect(back).toMatchObject({ stage: 'revision_requested', returned: { by: 'Marketing', note: 'please add the date' }, actions: ['edit', 'submit', 'cancel'] });
       await svc.update(u1, r.id, draft({ purpose: 'with date' }));
       const again = await svc.submit(u1, r.id);
       expect(again).toMatchObject({ stage: 'pending_l1', returned: null });
@@ -313,8 +313,8 @@ d('agency portal on PostgreSQL', () => {
         ('fx-ap1','${r.id}',1,1,'approve','${FX.staffL1}','Secret Name','internal remark'), ('fx-ap2','${r.id}',1,2,'return','${FX.staffL2}','Other Secret','please add the date')`);
       const v = await svc.get(u1, r.id);
       expect(v.history).toEqual([
-        expect.objectContaining({ level: 1, by: 'ผู้ดูแลเอเจนซี่', action: 'approve', note: null }),
-        expect.objectContaining({ level: 2, by: 'ฝ่ายการตลาด', action: 'return', note: 'please add the date' }),
+        expect.objectContaining({ level: 1, by: 'Agency manager', action: 'approve', note: null }),
+        expect.objectContaining({ level: 2, by: 'Marketing', action: 'return', note: 'please add the date' }),
       ]);
       expect(JSON.stringify(v)).not.toMatch(/Secret|fx-s-|internal remark/);
     });
