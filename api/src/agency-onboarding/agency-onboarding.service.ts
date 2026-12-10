@@ -3,6 +3,9 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService, AuditActionType } from '../audit/audit.service';
 import { bangkokToday, businessDayStart, parseDayUTC } from '../common/day-range';
+import { WorkVisibilityService, type EmployeeHolder } from '../common/work-visibility';
+import { CustomerSightService, NOT_YOUR_AGENCY, agencySightWhere, type Sight } from '../common/customer-sight';
+import type { RoleHolder } from '../common/role-access';
 import {
   NEW_AGENCY_STAGES, ONBOARDING_AUTO_TASKS, autoStartSkip, autoTaskPlan, autoTaskTitle, autoTaskWhere, dueDay,
   needsAutoStart, sellerFor, skipStillApplies, transferredOnboardingSeller, unlinkedAutoTaskIds,
@@ -37,6 +40,9 @@ const ACTION_OF: Record<EventKind, AuditActionType> = {
 const RESETS: EventKind[] = ['uploaded'];
 
 interface ChecklistState { done: boolean; at?: string; by?: string }
+
+/** The signed-in person a request is for: whose agencies they may see (common/customer-sight.ts). */
+export type OnboardingViewer = RoleHolder & EmployeeHolder;
 type ChecklistMap = Record<string, ChecklistState>;
 
 const str = (v: unknown) => (v === undefined || v === null || String(v).trim() === '' ? null : String(v).trim());
@@ -46,6 +52,60 @@ export class AgencyOnboardingService {
   private readonly logger = new Logger(AgencyOnboardingService.name);
 
   constructor(private prisma: PrismaService, private audit: AuditService) {}
+
+  /** Built here rather than injected, so the specs that construct this service by hand still can. */
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  /**
+   * Which onboardings this person may see (owner, 2026-12-10: "every seller can only see this
+   * customer and agency list"). A manager, super_admin or admin: every one. Anybody else: those of
+   * the agencies in their sight (assigned to them, on a deal of theirs, their team's if they lead
+   * it) and those they run or took part in (`employeeId` / participants - the seller's own
+   * onboardings, kept even after the agency moves on). `null` = no limit.
+   *
+   * This includes Agency Support: the owner's rule names no exception for them. If they must keep
+   * the whole onboarding queue (they verify documents and bank details), that is an owner decision,
+   * made here and in `assertSees`, nowhere else.
+   */
+  private async onboardingScope(s: Sight): Promise<Prisma.AgencyOnboardingPhaseWhereInput | null> {
+    if (s.all) return null;
+    const agencies = await this.prisma.agency.findMany({ where: agencySightWhere(s) ?? {}, select: { id: true } });
+    const or: Prisma.AgencyOnboardingPhaseWhereInput[] = [{ agencyId: { in: agencies.map((a) => a.id) } }];
+    if (s.employeeIds.length) {
+      or.push({ employeeId: { in: s.employeeIds } });
+      or.push({ participants: { some: { employeeId: { in: s.employeeIds } } } });
+    }
+    return { OR: or };
+  }
+
+  /** May this person open this agency's onboarding? The question every `:agencyId` route asks. */
+  async assertSees(viewer: OnboardingViewer, agencyId: string): Promise<void> {
+    const s = await this.sight.sightFor(viewer);
+    if (s.all) return;
+    const where = agencySightWhere(s);
+    const [agency, mine] = await Promise.all([
+      this.prisma.agency.findFirst({ where: { AND: [{ id: agencyId }, where ?? {}] }, select: { id: true } }),
+      s.employeeIds.length
+        ? this.prisma.agencyOnboardingPhase.findFirst({
+            where: {
+              agencyId,
+              OR: [{ employeeId: { in: s.employeeIds } }, { participants: { some: { employeeId: { in: s.employeeIds } } } }],
+            },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+    ]);
+    if (!agency && !mine) throw new ForbiddenException(NOT_YOUR_AGENCY);
+  }
+
+  /** {@link actorOf}, after {@link assertSees} - for every route about one agency's onboarding. */
+  async actorFor(user: OnboardingViewer & { id: string; role?: string; employeeId?: string }, agencyId: string): Promise<OnboardingActor> {
+    await this.assertSees(user, agencyId);
+    return this.actorOf(user);
+  }
 
   // ── actor ────────────────────────────────────────────────────
   /**
@@ -161,8 +221,12 @@ export class AgencyOnboardingService {
   async list(
     actor: OnboardingActor,
     opts: { status?: string; sellerId?: string; phase?: string; q?: string; from?: string; to?: string } = {},
+    viewer?: OnboardingViewer,
   ) {
+    // The caller's sight (2026-12-10); the stats below are counted from these rows, so they match.
+    const scoped = viewer ? await this.onboardingScope(await this.sight.sightFor(viewer)) : null;
     const rows = await this.prisma.agencyOnboardingPhase.findMany({
+      ...(scoped ? { where: scoped } : {}),
       orderBy: { updatedAt: 'desc' },
       // FR13 — an onboarding belongs to its primary seller AND to everyone who took part, so the
       // per-person filter below needs both. Without this a participant filtering by their own
@@ -285,13 +349,15 @@ export class AgencyOnboardingService {
     return { stats, items, can: capabilities(actor) };
   }
 
-  /** agency ที่ยังไม่มี onboarding — ใช้ในกล่อง Start Onboarding */
-  async startable(q?: string) {
+  /** agency ที่ยังไม่มี onboarding — ใช้ในกล่อง Start Onboarding. The caller's own agencies (2026-12-10). */
+  async startable(q?: string, viewer?: OnboardingViewer) {
     const existing = await this.prisma.agencyOnboardingPhase.findMany({ select: { agencyId: true } });
     const skip = existing.map((e) => e.agencyId);
+    const scoped = viewer ? agencySightWhere(await this.sight.sightFor(viewer)) : null;
     return this.prisma.agency.findMany({
       where: {
         id: { notIn: skip.length ? skip : ['-'] },
+        ...(scoped ? { AND: [scoped] } : {}),
         ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' as const } }, { code: { contains: q, mode: 'insensitive' as const } }] } : {}),
       },
       select: { id: true, code: true, name: true, province: true },

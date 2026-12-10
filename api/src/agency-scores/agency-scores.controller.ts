@@ -1,6 +1,10 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards, Optional } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/guards';
+import type { Prisma } from '@prisma/client';
+import { CurrentUser, JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
+import { WorkVisibilityService } from '../common/work-visibility';
+import { CustomerSightService, agencySightWhere } from '../common/customer-sight';
+import type { RequestUser } from '../common/current-user.decorator';
 import { notReportOnlyWhere } from '../common/reporting-metrics';
 import { VenioService } from '../venio/venio.service';
 import { BulkCalculateDto, CreateAgencyScoreDto, UpdateAgencyScoreDto } from './agency-scores.dto';
@@ -12,6 +16,19 @@ const SCORE_FIELDS = ['visitScore', 'salesScore', 'growthScore', 'riskScore', 'o
 
 interface ReqUser { user: { id: string } }
 
+/**
+ * Who may change scores: management only (2026-12-10). The writes below had no role check at all,
+ * so any signed-in account could create, edit, delete or recalculate every agency's score.
+ */
+const SCORE_WRITERS = ['manager', 'super_admin', 'admin'] as const;
+
+/**
+ * Agency scores and the agency report.
+ *
+ * Every read is the caller's sight (owner, 2026-12-10: "every seller can only see this customer and
+ * agency list"): a manager reads every agency, anybody else the agencies assigned to them, the
+ * agencies of their deals, and - for the leader set on a team - the team's (common/customer-sight.ts).
+ */
 @Controller('agency-scores')
 @UseGuards(JwtAuthGuard)
 export class AgencyScoresController {
@@ -22,6 +39,18 @@ export class AgencyScoresController {
     @Optional() private readonly audit?: AuditService,
   ) {}
 
+  /** Built here rather than injected, so a test that constructs this controller by hand still can. */
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.db, new WorkVisibilityService(this.db)));
+  }
+
+  /** The agencies in this person's sight, as a `where`; `null` = every agency. */
+  private async scope(user: RequestUser | undefined): Promise<Prisma.AgencyWhereInput | null> {
+    if (!user) return null;
+    return agencySightWhere(await this.sight.sightFor(user));
+  }
+
   /** One History row per staff write. Fire-and-forget: the score is saved whatever the log does. */
   private audited(userId: string | undefined, action: 'create' | 'update' | 'delete', id: string | undefined, meta: Record<string, unknown>) {
     if (!userId) return;
@@ -29,18 +58,21 @@ export class AgencyScoresController {
   }
 
   @Get()
-  findAll(@Query('agencyId') agencyId?: string, @Query('year') year?: string, @Query('month') month?: string) {
+  async findAll(@CurrentUser() user: RequestUser, @Query('agencyId') agencyId?: string, @Query('year') year?: string, @Query('month') month?: string) {
+    const scoped = await this.scope(user);
     return this.db.agencyScore.findMany({
       where: {
         ...(agencyId ? { agencyId } : {}),
         ...(year ? { year: Number(year) } : {}),
         ...(month ? { month: Number(month) } : {}),
+        ...(scoped ? { agency: scoped } : {}),
       },
       include: { agency: { select: { id: true, name: true, code: true } }, createdBy: { select: { id: true, name: true } } },
       orderBy: [{ year: 'desc' }, { month: 'desc' }],
     });
   }
 
+  @Roles(...SCORE_WRITERS)
   @Post()
   async create(@Req() req: ReqUser, @Body() dto: CreateAgencyScoreDto) {
     const row = await this.db.agencyScore.create({ data: { ...dto, createdById: req.user.id } });
@@ -50,6 +82,7 @@ export class AgencyScoresController {
     return row;
   }
 
+  @Roles(...SCORE_WRITERS)
   @Post('bulk-calculate')
   async bulkCalculate(@Req() req: ReqUser, @Body() body: BulkCalculateDto) {
     const { month, year } = body;
@@ -81,6 +114,7 @@ export class AgencyScoresController {
     return { calculated: results.length, results };
   }
 
+  @Roles(...SCORE_WRITERS)
   @Patch(':id')
   async update(@Param('id') id: string, @Body() dto: UpdateAgencyScoreDto, @Req() req?: ReqUser) {
     const before = req?.user?.id ? await this.db.agencyScore.findUnique({ where: { id } }).catch(() => null) : null;
@@ -89,6 +123,7 @@ export class AgencyScoresController {
     return row;
   }
 
+  @Roles(...SCORE_WRITERS)
   @Delete(':id')
   async remove(@Param('id') id: string, @Req() req?: ReqUser) {
     const row = await this.db.agencyScore.delete({ where: { id } });
@@ -100,10 +135,12 @@ export class AgencyScoresController {
 
   // ── รายงานเอเจนซี่แบบรวม (เยี่ยม, พาลูกค้ามา, เซลล์ที่ดูแล, ผู้จัดการ, สัญชาติ, โครงการ, paid ads, คอมมิชชั่น, report ล่าสุด) ──
   @Get('report')
-  async report() {
+  async report(@CurrentUser() user: RequestUser) {
+    // The rows are the caller's sight; the grouped counts below are joined onto those rows only.
+    const scoped = await this.scope(user);
     const [agencies, assignments, visitGroups, apptGroups, commGroups, visitReports, meetingReports, recentReports, dealAgg] = await Promise.all([
       this.db.agency.findMany({
-        where: { status: 'active' },
+        where: scoped ? { AND: [{ status: 'active' }, scoped] } : { status: 'active' },
         select: {
           id: true, code: true, name: true, nationality: true, level: true, tier: true,
           province: true, zone: true, managerName: true, ownerName: true, phone: true,
@@ -177,11 +214,13 @@ export class AgencyScoresController {
   }
 
   @Get('leaderboard')
-  async leaderboard(@Query('year') year?: string, @Query('month') month?: string) {
+  async leaderboard(@CurrentUser() user: RequestUser, @Query('year') year?: string, @Query('month') month?: string) {
+    const scoped = await this.scope(user);
     const scores = await this.db.agencyScore.findMany({
       where: {
         ...(year ? { year: Number(year) } : {}),
         ...(month ? { month: Number(month) } : {}),
+        ...(scoped ? { agency: scoped } : {}),
       },
       include: { agency: { select: { id: true, name: true, code: true, level: true } } },
       orderBy: { overallScore: 'desc' },

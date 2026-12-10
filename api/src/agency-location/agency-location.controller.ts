@@ -2,6 +2,7 @@ import { Controller, Get, Post, Body, Query, Param, UseGuards, Res } from '@nest
 import type { Response } from 'express';
 import { JwtAuthGuard, CurrentUser, Roles } from '../auth/guards';
 import { AgencyLocationService } from './agency-location.service';
+import type { RequestUser } from '../common/current-user.decorator';
 
 @UseGuards(JwtAuthGuard)
 @Controller('agency-locations')
@@ -9,8 +10,11 @@ export class AgencyLocationController {
   constructor(private readonly svc: AgencyLocationService) {}
 
   // ── View (ทุก role ที่ login) ───────────────────────────────────────────────
+  // Every view is the caller's sight (owner, 2026-12-10): a manager every agency, anybody else their
+  // own agencies' addresses and pins. See AgencyLocationService.scopeFor.
   @Get()
   list(
+    @CurrentUser() user: RequestUser,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
     @Query('search') search?: string,
@@ -19,23 +23,23 @@ export class AgencyLocationController {
     @Query('status') status?: string,
     @Query('filter') filter?: string,
   ) {
-    return this.svc.list({ page, pageSize, search, province, zone, status, filter });
+    return this.svc.list({ page, pageSize, search, province, zone, status, filter }, user);
   }
 
   @Get('duplicates')
-  duplicates() {
-    return this.svc.duplicates();
+  duplicates(@CurrentUser() user: RequestUser) {
+    return this.svc.duplicates(user);
   }
 
   /** agency ที่พิกัดน่าสงสัย เรียงตามงานจริง — ใช้ไล่ verify ให้คุ้มแรง */
   @Get('suspicious')
-  suspicious(@Query('limit') limit?: string) {
-    return this.svc.suspicious(limit ? Number(limit) : 100);
+  suspicious(@CurrentUser() user: RequestUser, @Query('limit') limit?: string) {
+    return this.svc.suspicious(limit ? Number(limit) : 100, user);
   }
 
   @Get('history/:id')
-  history(@Param('id') id: string) {
-    return this.svc.history(id);
+  history(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.svc.history(id, user);
   }
 
   @Roles('admin', 'super_admin', 'manager')

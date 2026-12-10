@@ -280,26 +280,29 @@ describe('the gates routed through the rule keep their own fallbacks', () => {
     readFileSync(join(__dirname, '..', '..', ...p), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
-  it('the agency list asks the shared rule and no longer tests role by hand', () => {
+  // Owner, 2026-12-10 ("every seller can only see this customer and agency list, only if we add him
+  // to deals"): the agency list moved from this ladder (closer = whole team, by role) to the shared
+  // sight in common/customer-sight.ts - own assignments, deal agencies, and the team of the leader set
+  // on it. These three tests assert that rule now, not the old one.
+  it('the agency list asks the shared sight and no longer tests role by hand', () => {
     const src = read('src', 'agency', 'agency.service.ts');
-    expect(src).toMatch(/visibility\.levelFor\(/);
-    expect(src).toMatch(/visibility\.teamEmployeeIds\(/);
+    expect(src).toMatch(/agencySightWhere\(await this\.sight\.sightFor\(user\)\)/);
     expect(src).not.toMatch(/role === 'closer'/);
+    expect(src).not.toMatch(/'admin', 'closer'\]\.includes\(role\)/);
   });
 
-  it('and an unplaced closer on that list is LOGGED, since the response has nowhere to say it', () => {
-    // The endpoint answers with a bare array that agency-mobile reads too, so there is no envelope
-    // to carry a reason. A short list with no explanation is the silent failure; the line is what
-    // makes it findable.
-    const src = read('src', 'agency', 'agency.service.ts');
-    expect(src).toMatch(/leads no team/);
+  it('a person with nothing in sight gets an empty list, never the whole table', () => {
+    // No employee record and no deals: an empty `in` matches nothing.
+    const sight = read('src', 'common', 'customer-sight.ts');
+    expect(sight).toMatch(/return or\.length \? \{ OR: or \} : \{ id: \{ in: \[\] \} \};/);
   });
 
   it('neither gate turns "no team" into "sees everybody"', () => {
-    // The direction a visibility bug must never fail in.
-    const agency = read('src', 'agency', 'agency.service.ts');
+    // The direction a visibility bug must never fail in. The agency list is unlimited only for a
+    // manager (`sightFor` answers `{ all: true }` for the company level and nobody else).
+    const sight = read('src', 'common', 'customer-sight.ts');
     const matrix = read('src', 'agency-matrix', 'agency-matrix.service.ts');
-    expect(agency).toMatch(/employeeId: emp\?\.id \?\? '__none__'/);
+    expect(sight).toMatch(/if \(workVisibility\(user\) === 'company'\) return \{ all: true \};/);
     expect(matrix).toMatch(/if \(!scope\) return all\.filter\(\(e\) => e\.id === me\.id\)/);
   });
 });
