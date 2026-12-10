@@ -30,28 +30,28 @@ export class CustomerLeadController {
   async list(@Req() req: ReqUser, @Query() q: any) {
     // Visibility (บังคับฝั่ง server):
     //   manager/super_admin/admin → เห็นทั้งหมด (เลือก scope me/team/company ได้)
-    //   คนอื่น (sales/staff/closer) → เห็นเฉพาะ lead ที่ถูก assign ให้ตัวเอง (ownerIds)
+    //   คนอื่น → ลูกค้าและเอเจนซี่ของตัวเอง, หัวหน้าทีมเห็นของทีม, และของดีลที่ถูกเพิ่มเข้าไป
+    //   (owner, 2026-12-10 — common/customer-sight.ts). ก่อนหน้านี้เห็นแค่ ownerIds และไม่เห็นเอเจนซี่เลย
     const role = req.user.role ?? req.user.activeRole ?? 'sales';
     const isManager = role === 'manager' || role === 'super_admin' || role === 'admin';
     let scope: string | undefined = q.scope;
     let employeeId: string | undefined; let teamId: string | undefined;
+    const sight = isManager ? undefined : await this.svc.sightFor(req.user);
 
-    if (isManager) {
+    if (isManager || q.scope === 'me') {
       if (q.scope === 'me' || q.scope === 'team') {
         const emp = await this.prisma.employee.findFirst({ where: { userId: req.user.id }, select: { id: true, teamId: true } });
-        employeeId = emp?.id; teamId = emp?.teamId ?? undefined;
+        // '__none__' กันกรณีไม่มี employee (เห็นว่าง ปลอดภัยกว่าเห็นทั้งหมด)
+        employeeId = emp?.id ?? '__none__'; teamId = emp?.teamId ?? undefined;
       }
     } else {
-      // เห็นเฉพาะที่ assign ให้ตัวเอง — '__none__' กันกรณีไม่มี employee (เห็นว่าง ปลอดภัยกว่าเห็นทั้งหมด)
-      const emp = await this.prisma.employee.findFirst({ where: { userId: req.user.id }, select: { id: true } });
-      scope = 'me'; employeeId = emp?.id ?? '__none__';
+      // a seller's whole view is their sight; "team" means nothing more for them
+      scope = undefined;
     }
 
-    // non-manager ห้ามใช้ owner filter override (จะ bypass me-scope)
-    const passed = { ...q };
-    if (!isManager) delete passed.owner;
-
-    return this.svc.list({ ...passed, scope, employeeId, teamId, segment: q.segment as Segment });
+    // The owner filter only narrows now: the sight is applied on top of it, so it cannot widen a
+    // seller's view the way it could when 'me' was the only fence.
+    return this.svc.list({ ...q, scope, employeeId, teamId, sight, segment: q.segment as Segment });
   }
 
   // distinct filter option values (Type/Source/Group/Classification/Owner/Tags)
