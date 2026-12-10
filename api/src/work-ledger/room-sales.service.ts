@@ -97,6 +97,11 @@ export class RoomSalesService {
       return { agencyId: hit?.id ?? null, agency: hit?.name ?? ref };
     };
     const again = madeAgain(mango);
+    // the closers of those deals, by name; a closer who has since left still has a name
+    const closerIds = [...new Set([...deals.values()].map((d) => d.closerId).filter(Boolean))] as string[];
+    const closerName = new Map((closerIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: closerIds } }, select: { id: true, name: true } }).catch(reads.emptyOn('the closers of the rooms sold'))
+      : []).map((u) => [u.id, u.name]));
 
     const mangoRow = (r: MangoSaleRow, state: 'sold' | 'cancelled'): RoomRow => {
       const when = state === 'sold' ? r.bookDate : r.cancelDate;
@@ -107,7 +112,9 @@ export class RoomSalesService {
         id: `${r.maincode}:${r.docno}`, state, date: when ? bangkokToday(when) : null,
         project: r.projectName || r.projectCode || '—', room: [r.building, r.room].filter(Boolean).join(' · ') || r.unitCode || '—', building: r.building, roomNo: r.room,
         size: room?.size ?? null, type: r.roomType ?? room?.type ?? null, value: r.netAmount,
-        userId: userOf(r), seller: sellerOf(r), ...(own ?? agencyOf(room?.agency ?? null)),
+        userId: userOf(r), seller: sellerOf(r),
+        closerUserId: deal?.closerId ?? null, closer: deal?.closerId ? closerName.get(deal.closerId) ?? null : null,
+        ...(own ?? agencyOf(room?.agency ?? null)),
         customer: r.customerName, number: r.contractNumber || r.bookNumber || null,
         source: 'mango', bookingId: deal?.id ?? null, url: room?.url ?? null, again: again.has(`${r.maincode}|${r.docno}`), units: 1,
       };
@@ -119,7 +126,7 @@ export class RoomSalesService {
         id, state, date: at && !Number.isNaN(Date.parse(at)) ? bangkokToday(new Date(at)) : null,
         project: r.project, room: [r.building, r.room].filter(Boolean).join(' · '), building: r.building, roomNo: r.room,
         size: r.size ?? known?.size ?? null, type: r.type ?? known?.type ?? null, value: r.price ?? known?.price ?? null,
-        userId, seller: userName.get(userId ?? '') || r.seller || 'No seller on the room', ...agencyOf(r.agency),
+        userId, seller: userName.get(userId ?? '') || r.seller || 'No seller on the room', closerUserId: null, closer: null, ...agencyOf(r.agency),
         customer: null, number: null, source: 'booking', bookingId: null, url: r.url, again: false, units: 1,
       };
     };
@@ -144,13 +151,13 @@ export class RoomSalesService {
    * and looked up together neither would be the only one.
    */
   private async dealsOf(mango: MangoSaleRow[], listed: MangoSaleRow[], reads: ReadTally) {
-    const out = new Map<string, { id: string; agencyId: string | null; agency: string | null }>();
+    const out = new Map<string, { id: string; agencyId: string | null; agency: string | null; closerId: string | null }>();
     if (!listed.length) return out;
     const [stored, projects] = await Promise.all([this.prisma.booking.findMany({
       where: { deletedAt: null, dataScope: { not: 'legacy' } },
       select: {
         id: true, bookingNo: true, projectName: true, projectId: true, interestedProjects: true, unit: true, customerName: true, agencyId: true, agentName: true,
-        dealType: true, sellingPrice: true, discount: true, rentMonthly: true, rentMonths: true,
+        closerId: true, dealType: true, sellingPrice: true, discount: true, rentMonthly: true, rentMonths: true,
       },
       take: READ_GUARD,
     }).catch(reads.emptyOn('the deals of the rooms sold')),
@@ -173,7 +180,7 @@ export class RoomSalesService {
         );
         if (!m.docno) continue;
         const key = `${m.maincode}|${m.docno}`;
-        if (!out.get(key)?.agencyId) out.set(key, { id: d.id, agencyId: d.agencyId, agency: d.agencyId ? names.get(d.agencyId) ?? d.agentName : null });
+        if (!out.get(key)?.agencyId) out.set(key, { id: d.id, agencyId: d.agencyId, agency: d.agencyId ? names.get(d.agencyId) ?? d.agentName : null, closerId: d.closerId ?? null });
       }
     }
     return out;
