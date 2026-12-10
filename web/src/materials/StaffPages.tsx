@@ -26,7 +26,7 @@ function RowsTable({ rows }: { rows: StaffRow[] }) {
           {rows.map((r) => (
             <TableRow key={r.id} hover>
               <TableCell><RouterLink to={`/marketing-requisitions/${r.id}`}>{r.requestNo}</RouterLink></TableCell>
-              <TableCell>{r.agency ?? '—'}</TableCell>
+              <TableCell>{r.agency?.name ?? '—'}</TableCell>
               <TableCell>{r.project?.name ?? r.projectName ?? '—'}</TableCell>
               <TableCell>{r.requestType === 'PAID' ? m('portal.paid') : m('portal.free')}</TableCell>
               <TableCell><Chip size="small" color={stageColor(r.stage)} label={m(r.stageLabel ?? r.stage)} />{r.level ? <Chip size="small" variant="outlined" sx={{ ml: 0.5 }} label={`L${r.level}`} /> : null}</TableCell>
@@ -139,7 +139,7 @@ export function StaffDetailPage() {
         <Typography variant="h5">{r.requestNo}</Typography>
         <Chip color={stageColor(stage)} label={m(r.stageLabel ?? stage)} />
         <Chip variant="outlined" label={r.requestType === 'PAID' ? m('portal.paid') : m('portal.free')} />
-        <Typography color="text.secondary">{r.agency}</Typography>
+        <Typography color="text.secondary">{r.agency?.name}</Typography>
         <Box sx={{ flex: 1 }} />
         <Button component={RouterLink} to="/marketing-requisitions">{m('portal.back')}</Button>
       </Stack>

@@ -26,7 +26,7 @@ export interface PortalRequest extends Omit<PortalRow, 'grandTotal' | 'paymentSt
 }
 export interface DraftBody {
   projectCode: string; fulfilmentMethod: 'PICKUP' | 'DELIVERY' | null; deliveryAddress: string | null; neededBy: string | null;
-  purpose: string | null; note: string | null; lines: { materialId: string; qty: number }[];
+  purpose: string | null; note: string | null; items: { materialId: string; qty: number }[];
 }
 
 const P = '/agency-portal/v1';
@@ -44,7 +44,7 @@ export const portal = {
 // ── staff ───────────────────────────────────────────────────────────────────
 
 export interface StaffRow {
-  id: string; requestNo: string; stage: string; stageLabel?: string; requestType: 'FREE' | 'PAID'; agency: string | null; projectName?: string | null; project?: { code: string; name: string } | null;
+  id: string; requestNo: string; stage: string; stageLabel?: string; requestType: 'FREE' | 'PAID'; agency: { name: string; code: string } | null; projectName?: string | null; project?: { code: string; name: string } | null;
   neededBy: string | null; grandTotal?: string | null; paymentStatus?: string | null; level?: number | null; updatedAt: string; createdAt: string;
 }
 export interface StaffAccess { all: boolean; approver: boolean; finance: boolean; fulfil: boolean; any: boolean }

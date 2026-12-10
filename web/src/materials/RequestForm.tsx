@@ -54,7 +54,7 @@ export default function RequestForm({ existing, onSaved }: { existing?: PortalRe
     const body: DraftBody = {
       projectCode, fulfilmentMethod: method, deliveryAddress: method === 'DELIVERY' ? address.trim() || null : null,
       neededBy: neededBy || null, purpose: purpose.trim() || null, note: note.trim() || null,
-      lines: picked.map((p) => ({ materialId: p.id, qty: p.n })),
+      items: picked.map((p) => ({ materialId: p.id, qty: p.n })),
     };
     try {
       const out = existing ? await portal.update(existing.id, body) : await portal.create(body, key);
