@@ -132,7 +132,8 @@ export class InboxIntakeService {
 
   /**
    * A message somebody wrote to our main LINE account, in their own chat with it. Commands to the bot
-   * and link codes are not conversation and are not kept; a group's messages come through lineEvent.
+   * and link codes are not conversation and are not kept, and neither is anything said in a group or
+   * chat room the main account is in (owner, 2026-12-10).
    * `answeredByUs` says a colleague wrote to this person in the last day, so the bot does not talk over them.
    */
   async lineMessage(event: LineMessageEvent): Promise<{ answeredByUs: boolean }> {
@@ -159,11 +160,16 @@ export class InboxIntakeService {
   }
 
   /**
-   * Everything else LINE tells an account of ours (2026-12-10): what is said in a group or chat room
-   * the account is in, on any account, and what people write to a connected account. Nothing here
-   * answers, and nothing of a connected account goes near the main bot, its binding or LINE Contacts.
+   * What LINE tells a connected account (2026-12-10): what people write to it, and what is said in a
+   * group or chat room it is in. Nothing here answers, and nothing of a connected account goes near the
+   * main bot, its binding or LINE Contacts.
+   *
+   * Never the main account: its people come through lineMessage, and its groups and chat rooms are not
+   * kept in the Inbox at all (owner, 2026-12-10: "do NOT store messages from groups or chat rooms of the
+   * MAIN staff bot").
    */
   async lineEvent(accountId: string, event: LineMessageEvent): Promise<void> {
+    if (isMainLine(accountId)) return;
     const chat = lineChatOf(event.source);
     if (!chat) return;
     const at = new Date(event.timestamp ?? Date.now());
@@ -174,8 +180,7 @@ export class InboxIntakeService {
         else if (event.type === 'message') await this.groupMessage(accountId, chat, event, at);
         return;
       }
-      // the main account's people come through lineMessage, which keeps its bot's commands out
-      if (isMainLine(accountId) || event.type !== 'message' || !event.message?.id) return;
+      if (event.type !== 'message' || !event.message?.id) return;
       const msg = event.message;
       await this.record({
         channel: 'line', accountId, contactId: chat.id, externalId: lineExternalId(accountId, msg.id!), direction: 'in',

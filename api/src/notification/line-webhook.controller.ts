@@ -10,7 +10,7 @@ import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { AgencyLineBotService } from './agency-line-bot.service';
 import { businessDay } from '../common/day-range';
 import { InboxIntakeService } from '../inbox/inbox-intake.service';
-import { MAIN_LINE_ACCOUNT, botMayAnswer } from '../line-account/line-account.rules';
+import { botMayAnswer } from '../line-account/line-account.rules';
 
 interface LineEvent {
   type: string;
@@ -92,13 +92,10 @@ export class LineWebhookController {
   }
 
   private async handleEvent(event: LineEvent) {
-    // A group or a chat room (owner, 2026-12-10): what is said there goes to the Unified Inbox, and the
-    // bot says nothing. It used to answer every line of a group with 'Type "help"', and "status" read a
-    // colleague's task count out to the whole group. Joining and leaving are kept there too.
-    if (!botMayAnswer(event.source)) {
-      await this.inbox?.lineEvent(MAIN_LINE_ACCOUNT, event);
-      return;
-    }
+    // A group or a chat room (owner, 2026-12-10): the bot says nothing there, and nothing of it is kept,
+    // in the Unified Inbox or anywhere else. It used to answer every line of a group with 'Type "help"',
+    // and "status" read a colleague's task count out to the whole group.
+    if (!botMayAnswer(event.source)) return;
 
     const lineUserId = event.source?.userId;
     if (!lineUserId) return;

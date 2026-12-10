@@ -300,31 +300,77 @@ describe('LINE groups', () => {
   });
 });
 
-describe('the main account in a group', () => {
-  const main = () => {
-    const w = world();
+describe('the main account (the staff bot) in a group or chat room', () => {
+  // owner, 2026-12-10: the staff bot says nothing there, and its groups and chat rooms are not kept in the Inbox
+  const main = (seed: Record<string, any[]> = {}) => {
+    const w = world(seed);
     const config = { get: (k: string) => ({ LINE_CHANNEL_ACCESS_TOKEN: 'line-token', LINE_CHANNEL_SECRET: SECRET_A } as Record<string, string>)[k] };
     const none = async () => undefined;
-    const ctrl = new LineWebhookController(config as any, w.db as any, w.line, { onFollow: none, onUnfollow: none } as any, { refreshFor: none } as any, { handles: () => false } as any, w.intake);
-    return { w, handle: (e: object) => (ctrl as any).handleEvent({ replyToken: 'r', ...e }) };
+    const ctrl = new LineWebhookController(config as any, w.db as any, w.line, { onFollow: none, onUnfollow: none } as any, { refreshFor: none } as any, { handles: () => true, reply: async () => 'menu' } as any, w.intake);
+    /** A webhook to /api/line/webhook as LINE sends it, signed with the main secret. */
+    const postMain = async (events: object[]) => {
+      const body = { destination: MAIN_BOT, events: events.map((e) => ({ replyToken: 'r', ...e })) };
+      const raw = Buffer.from(JSON.stringify(body));
+      const res = { code: 200, status(c: number) { this.code = c; return this; }, json() { return this; } };
+      await ctrl.webhook({ rawBody: raw, headers: { 'x-line-signature': createHmac('sha256', SECRET_A).update(raw).digest('base64') }, body } as any, res as any);
+      await settle();
+      return res.code;
+    };
+    return { w, postMain };
   };
+  const nothingKept = (w: ReturnType<typeof world>) => [w.db.rows.inboxConversation ?? [], w.db.rows.inboxMessage ?? [], w.db.rows.lineProfile ?? []];
 
-  it('says nothing there, whatever is written; the group comes to the Inbox, read with the main token', async () => {
-    const { w, handle } = main();
+  it('says nothing and keeps nothing: joining, leaving, messages and buttons, in a group or a chat room', async () => {
+    const { w, postMain } = main({ agency: [{ id: 'ag1', name: 'Siam Test', lineBindCode: 'AG-ABCD12', lineUserId: null }] });
     const calls = fakeLine();
-    await handle({ type: 'join', timestamp: Date.now(), source: group('G9') });
-    for (const [id, said] of [['1', 'help'], ['2', 'status'], ['3', 'Lunch?'], ['4', 'AG-ABCD12']]) await handle(text(id, said, group('G9', 'U5')));
-    expect(calls.filter((c) => c.path === '/v2/bot/message/reply')).toEqual([]);
-    expect(calls.every((c) => c.auth === 'Bearer line-token')).toBe(true);
-    expect(w.db.rows.inboxConversation.map((c) => [c.accountId, c.contactId, c.groupKind, c.name])).toEqual([['line', 'G9', 'group', 'Group G9']]);
-    expect(w.db.rows.inboxMessage.map((m) => [m.externalId, m.senderName])).toEqual([['line:1', 'Member U5'], ['line:2', 'Member U5'], ['line:3', 'Member U5'], ['line:4', 'Member U5']]);
+    const room = { type: 'room', roomId: 'R9', userId: 'U5' };
+    expect(await postMain([
+      { type: 'join', timestamp: Date.now(), source: group('G9') },
+      ...[['1', 'help'], ['2', 'status'], ['3', 'Lunch?'], ['4', 'AG-ABCD12'], ['5', 'bind']].map(([id, said]) => text(id, said, group('G9', 'U5'))),
+      { type: 'postback', timestamp: Date.now(), source: group('G9', 'U5'), postback: { data: 'action=status' } },
+      { type: 'join', timestamp: Date.now(), source: { type: 'room', roomId: 'R9' } }, text('6', 'help', room),
+      { type: 'postback', timestamp: Date.now(), source: room, postback: { data: 'action=price_list' } },
+      { type: 'leave', timestamp: Date.now(), source: group('G9') }, { type: 'leave', timestamp: Date.now(), source: { type: 'room', roomId: 'R9' } },
+    ])).toBe(200);
+    // no answer, and no question to LINE either: not a name, not a group summary
+    expect(calls).toEqual([]);
+    expect(nothingKept(w)).toEqual([[], [], []]);
+    // a link code said in a group links nobody
+    expect(w.db.rows.agency[0]).toMatchObject({ lineUserId: null, lineBindCode: 'AG-ABCD12' });
   });
 
-  it('one person in their own chat still gets the bot', async () => {
-    const { handle } = main();
+  it('even asked directly, the Inbox keeps nothing of the main account\'s groups', async () => {
+    const w = world();
+    fakeLine();
+    await w.intake.lineEvent('line', { type: 'join', timestamp: Date.now(), source: group('G9') });
+    await w.intake.lineEvent('line', text('1', 'Hello', group('G9', 'U5')));
+    await w.intake.lineEvent('line', text('2', 'Hello', user('U5')));
+    expect(nothingKept(w)).toEqual([[], [], []]);
+  });
+
+  it('the same group line: the staff bot keeps nothing and says nothing, a connected account keeps it', async () => {
+    const { w, postMain } = main(OA);
+    const oa = new LineOaWebhookController(w.lineAccounts, w.intake);
     const calls = fakeLine();
-    await handle(text('1', 'hello', user('U7')));
+    const said = text('1', 'Is the lift fixed?', group('G1', 'U1'));
+    expect(await postMain([said, text('2', 'help', group('G1', 'U1'))])).toBe(200);
+    expect(nothingKept(w)).toEqual([[], [], []]);
+    expect(calls).toEqual([]);
+    expect((await post(oa, 'oa2', { events: [said] }, SECRET_B)).code).toBe(200);
+    await settle();
+    expect(w.db.rows.inboxConversation.map((c) => [c.accountId, c.contactId, c.groupKind, c.name])).toEqual([['line:oa2', 'G1', 'group', 'Group G1']]);
+    expect(w.db.rows.inboxMessage.map((m) => [m.externalId, m.text, m.senderName])).toEqual([['line:oa2:1', 'Is the lift fixed?', 'Member U1']]);
+    expect(calls.filter((c) => c.path === '/v2/bot/message/reply')).toEqual([]);
+    expect(calls.every((c) => c.auth === `Bearer ${TOKEN_B}`)).toBe(true);
+  });
+
+  it('one person in their own chat: kept, and answered by the bot, as before', async () => {
+    const { w, postMain } = main();
+    const calls = fakeLine();
+    await postMain([text('1', 'hello', user('U7'))]);
     expect(calls.filter((c) => c.path === '/v2/bot/message/reply').map((c) => c.body.messages[0].text)).toEqual(['🤖 Type "help" to see available commands.']);
+    expect(w.db.rows.inboxConversation.map((c) => [c.accountId, c.contactId, c.groupKind])).toEqual([['line', 'U7', null]]);
+    expect(w.db.rows.inboxMessage.map((m) => [m.externalId, m.text, m.senderName])).toEqual([['line:1', 'hello', null]]);
   });
 });
 

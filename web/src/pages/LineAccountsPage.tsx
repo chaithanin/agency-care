@@ -128,7 +128,7 @@ export default function LineAccountsPage() {
           </TableBody>
         </Table>
         <Typography variant="caption" color="text.secondary" display="block" mt={1}>
-          The staff notification bot. Its people get its commands and menu; in a group it now keeps quiet and the group's messages come to the Inbox.
+          The staff notification bot. Its people get its commands and menu. In a group or chat room it says nothing, and those chats are not kept in the Inbox.
         </Typography>
       </Paper>
 
@@ -205,7 +205,7 @@ export default function LineAccountsPage() {
           <li>Here: <b>Add a LINE account</b>, give its name and section, paste the Channel ID, the secret and the token, and save. Then press <b>Check</b>.</li>
           <li>Back on the <b>Messaging API</b> tab: paste the account's <b>Webhook URL</b> from the table above, press <b>Update</b>, turn on <b>Use webhook</b>, and press <b>Verify</b>. <i>Last webhook</i> above then shows the time.</li>
           <li>In LINE Official Account Manager, <b>Response settings</b>: keep <b>Webhooks</b> on. Turn off the <b>auto-response</b> and <b>greeting</b> messages you do not want people to get, since colleagues now answer from the Inbox.</li>
-          <li>For groups: allow the account to join groups (Messaging API tab, <b>Allow bot to join group chats</b>), then add it to the group in LINE.</li>
+          <li>For groups: allow the account to join groups (Messaging API tab, <b>Allow bot to join group chats</b>), then add it to the group in LINE. Only the accounts connected here bring their groups to the Inbox; the main account's groups are not kept.</li>
         </Box>
       </Paper>
 
