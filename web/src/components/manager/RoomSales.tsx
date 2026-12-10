@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { Alert, Box, Button, Chip, Link, Stack, Typography } from '@mui/material';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import DrillDown from '../DrillDown';
+import StaffName from '../StaffName';
 import { RowsTable, Section, Grid, num } from '../reportBlocks';
 import { formatDate, formatDateTime, formatMoney } from '../../utils/format';
 
@@ -9,7 +10,9 @@ import { formatDate, formatDateTime, formatMoney } from '../../utils/format';
 export type RoomState = 'sold' | 'cancelled' | 'reserved' | 'on_hold' | 'reservation_cancelled' | 'hold_released';
 export interface RoomRow {
   id: string; state: RoomState; date: string | null; project: string; room: string; size: number | null; type: string | null; value: number | null;
-  seller: string; agencyId: string | null; agency: string | null; customer: string | null; number: string | null;
+  /** The seller's account when the name is one of our people; the closer only when our deal names one. */
+  userId: string | null; seller: string; closerUserId: string | null; closer: string | null;
+  agencyId: string | null; agency: string | null; customer: string | null; number: string | null;
   source: 'mango' | 'booking' | 'board'; bookingId: string | null; url: string | null;
   /** The same customer's contract was cancelled and made again. */
   again: boolean; units: number;
@@ -51,6 +54,25 @@ export const bookingRead = (s: RoomSalesData) => s.booking.connected && !s.booki
 const sizeText = (n: number | null) => (n ? `${n.toLocaleString('en-US')} sq.m.` : '—');
 
 /**
+ * The seller and the closer of a room, each with their face and a word saying which is which
+ * (2026-12-10). Mango and Booking name no closer, so it is known only from our own deal for the room.
+ */
+function SellerAndCloser({ r }: { r: RoomRow }) {
+  const who = (role: string, name: string | null, userId: string | null) => (
+    <Box>
+      <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'text.secondary', textTransform: 'uppercase', letterSpacing: 0.4 }}>{role}</Typography>
+      {name ? <StaffName name={name} userId={userId} size={26} /> : <Typography variant="body2" color="text.disabled">Not recorded</Typography>}
+    </Box>
+  );
+  return (
+    <Stack spacing={0.75} sx={{ minWidth: 150 }}>
+      {who('Seller', r.seller || null, r.userId)}
+      {who('Closer', r.closer, r.closerUserId)}
+    </Stack>
+  );
+}
+
+/**
  * Which rooms were sold, reserved, held and given up, by which seller, with the room's size and price
  * (2026-12-08). Sales come from Mango and the rest from Booking, so nobody has to move a deal on the
  * board first. A source that could not be read is said, and its figures are left out rather than shown as 0.
@@ -71,10 +93,10 @@ export default function RoomSales({ sales, hint, rangeText, list, onList }: {
     else nav('/bookings/sold');
   };
   const table = (shown: RoomRow[], empty: string) => (
-    <RowsTable rows={shown} empty={empty} onRow={open} cards={[3, 8]}
+    <RowsTable rows={shown} empty={empty} onRow={open} cards={[4, 8]}
       search={{
-        placeholder: 'Search project, room, seller, agency or customer',
-        fields: (r) => [r.project, r.room, r.seller, r.agency, r.customer, r.number, r.type, STATE[r.state].label, SOURCE[r.source], r.date && formatDate(r.date)],
+        placeholder: 'Search project, room, seller, closer, agency or customer',
+        fields: (r) => [r.project, r.room, r.seller, r.closer, r.agency, r.customer, r.number, r.type, STATE[r.state].label, SOURCE[r.source], r.date && formatDate(r.date)],
       }}
       cols={[
         { label: 'Date', render: (r) => (r.date ? formatDate(r.date) : '—'), w: 110 },
@@ -84,11 +106,11 @@ export default function RoomSales({ sales, hint, rangeText, list, onList }: {
             {r.again && <Typography variant="body2" color="text.secondary">{r.state === 'cancelled' ? 'The same customer booked this room again' : 'Made again after a cancellation'}</Typography>}
           </>
         ) },
+        { label: 'Seller · closer', render: (r) => <SellerAndCloser r={r} /> },
         { label: 'Project', render: (r) => r.project },
         { label: 'Room', render: (r) => <>{r.room}{r.units > 1 && ` (${r.units} units)`}{r.type && <Typography variant="body2" color="text.secondary">{r.type}</Typography>}</> },
         { label: 'Size', align: 'right', render: (r) => <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{sizeText(r.size)}</Box> },
         { label: 'Price', align: 'right', render: (r) => <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{r.value ? formatMoney(r.value) : '—'}</Box> },
-        { label: 'Seller', render: (r) => r.seller || '—' },
         { label: 'Agency · customer', render: (r) => (
           <>
             {r.agencyId ? <Link component="button" sx={{ textAlign: 'left' }} onClick={(e) => { e.stopPropagation(); nav(`/agencies/${r.agencyId}`); }}>{r.agency || 'Agency'}</Link> : r.agency}

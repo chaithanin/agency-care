@@ -64,6 +64,17 @@ export class DashboardController {
     return this.service.activityToday(user, kind, team, seller);
   }
 
+  // The day's activity table on CRM 360: date = yyyy-mm-dd, today when none (activity-today.rules.ts)
+  @Get('activity-day')
+  activityDay(
+    @CurrentUser() user: RequestUser,
+    @Query('date') date?: string,
+    @Query('team') team?: string,
+    @Query('seller') seller?: string,
+  ) {
+    return this.service.activityDay(user, date?.trim() || undefined, team, seller);
+  }
+
   /**
    * Seller Performance drill-downs (2026-12-03): the plans behind one "done / planned" cell, and the
    * agencies behind a row's AGENCY figure. Same range and counting as `overview` - see the service.
