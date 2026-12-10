@@ -24,7 +24,7 @@ type Lead = { id: string; ownerIds?: string[]; closerIds?: string[]; teamId?: st
 type Deal = { leadId: string; saleId?: string | null; closerId?: string | null; createdById?: string | null; deletedAt?: Date | null };
 type Emp = { id: string; userId: string; teamId?: string | null };
 
-function make(opts: { leads?: Lead[]; deals?: Deal[]; employees?: Emp[]; records?: { id: string; customerLeadId: string; createdById?: string | null }[] } = {}) {
+function make(opts: { leaders?: { id: string; leaderId: string }[]; leads?: Lead[]; deals?: Deal[]; employees?: Emp[]; records?: { id: string; customerLeadId: string; createdById?: string | null }[] } = {}) {
   const leads = opts.leads ?? [];
   const deals = opts.deals ?? [];
   const emps = opts.employees ?? [];
@@ -46,7 +46,8 @@ function make(opts: { leads?: Lead[]; deals?: Deal[]; employees?: Emp[]; records
         emps.filter((e) => (where.id ? where.id.in.includes(e.id) : !!e.teamId && !!where.teamId?.in.includes(e.teamId)))
       ),
     },
-    team: { findMany: async () => [] },
+    // u-mate's employee is set as the leader of team-nick only in the test that says so
+    team: { findMany: async ({ where }: { where: { leaderId: string } }) => (opts.leaders ?? []).filter((l) => l.leaderId === where.leaderId).map((l) => ({ id: l.id })) },
     booking: {
       findFirst: async ({ where }: { where: { leadId: string; OR: Record<string, string>[] } }) => (
         deals.find((d) => d.leadId === where.leadId && !d.deletedAt && where.OR.some((c) => {
@@ -210,8 +211,8 @@ describe('the rules that did not change', () => {
   it('a teammate no longer may, unless they lead the team', async () => {
     const { service } = make(own);
     await expect(service.update('cust-1', { note: 'x' }, sales('u-mate'))).rejects.toThrow(/owned by you or your team/);
-    const lead = { id: 'u-mate', role: 'closer', activeRole: 'closer' };
-    await expect(service.update('cust-1', { note: 'x' }, lead)).resolves.toBeDefined();
+    const led = make({ ...own, leaders: [{ id: 'team-nick', leaderId: 'emp-mate' }] }).service;
+    await expect(led.update('cust-1', { note: 'x' }, sales('u-mate'))).resolves.toBeDefined();
   });
 
   it('a manager is never asked any of this', async () => {

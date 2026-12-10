@@ -1,7 +1,7 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { WorkVisibilityService, type EmployeeHolder } from './work-visibility';
+import { WorkVisibilityService, workVisibility, type EmployeeHolder } from './work-visibility';
 import type { RoleHolder } from './role-access';
 
 /**
@@ -11,9 +11,10 @@ import type { RoleHolder } from './role-access';
  * The owner's answers the same day settle the edges:
  *
  *   company  manager, super_admin, admin           every customer and every agency
- *   team     closer — the team lead, by role or    their team's customers and agencies, and their
- *            position (common/work-visibility.ts)  own ("only team leaders keep team access")
- *   self     everyone else: sales, online sale     their own
+ *   team     the leader set on a team              that team's customers and agencies, and their
+ *            (Team.leaderId), whatever their role  own ("only team leaders keep team access")
+ *   self     everyone else: sales, closer,         their own
+ *            online sale
  *
  * "Their own" is a customer whose seller (`ownerIds`) or closer (`closerIds`) they are, and an
  * agency assigned to them (an active `AgencyAssignment`). At every level it also takes in the
@@ -24,8 +25,9 @@ import type { RoleHolder } from './role-access';
  * kept every profile open). Online Sale still sees every online lead, but only on the Online Leads
  * page, which keeps its own rule (online-sale/online-sale.rules.ts).
  *
- * The level comes from `WorkVisibilityService`, the one ladder the rest of the app already uses for
- * "whose work may I see", so a closer's team here is the same team My Day and the Matrix show them.
+ * "Company" is `workVisibility` (common/work-visibility.ts), the roles every other gate uses. The
+ * team step is NOT that ladder's closer-by-role: the closer role used to open every deal, booking
+ * and agency in several modules; it now opens what a closer is on, and a team only if they lead one.
  */
 export type Sight =
   | { all: true }
@@ -101,20 +103,26 @@ export class CustomerSightService {
    * takes being its seller, closer or team lead; being on its deal lets you open it, not change it).
    */
   async sightFor(user: RoleHolder & EmployeeHolder, opts: { deals?: boolean } = {}): Promise<Sight> {
-    const level = await this.visibility.levelFor(user);
-    if (level === 'company') return { all: true };
+    if (workVisibility(user) === 'company') return { all: true };
 
     const me = await this.visibility.employeeIdFor(user);
     let employeeIds = me ? [me] : [];
     let userIds = [user.id];
     let teamIds: string[] = [];
-    if (level === 'team') {
-      // `null` = a lead with no team set: their own, as work-visibility does
-      const team = await this.visibility.teamEmployeeIds(user);
-      if (team) employeeIds = team;
-      const users = await this.visibility.teamScope(user.id);
-      if (users) userIds = users;
-      teamIds = me ? await this.visibility.teamIdsOf(me) : [];
+    if (me) {
+      // The leader SET ON THE TEAM (Team.leaderId), whatever their role — the owner's words were
+      // "the team leader set on the team". The closer role alone no longer opens a team, and a
+      // closer's own deals are theirs through the deal like anybody's.
+      const led = await this.prisma.team.findMany({ where: { leaderId: me, isActive: true }, select: { id: true } });
+      if (led.length) {
+        teamIds = led.map((t) => t.id);
+        const members = await this.prisma.employee.findMany({
+          where: { teamId: { in: teamIds }, isActive: true },
+          select: { id: true, userId: true },
+        });
+        employeeIds = [...new Set([me, ...members.map((m) => m.id)])];
+        userIds = [...new Set([user.id, ...members.map((m) => m.userId).filter((x): x is string => !!x)])];
+      }
     }
 
     const deals = opts.deals === false ? [] : await this.prisma.booking.findMany({

@@ -165,12 +165,6 @@ export class WorkVisibilityService {
     return ids.includes(me.id) ? ids : [...ids, me.id];
   }
 
-  /** The same teams as below, for a caller that filters on `teamId`; empty when neither names one. */
-  async teamIdsOf(employeeId: string): Promise<string[]> {
-    const me = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { teamId: true } });
-    return (await this.teamIdsFor(employeeId, me?.teamId ?? null)) ?? [];
-  }
-
   /** Teams this employee leads, plus the one they belong to. `null` when neither names a team. */
   private async teamIdsFor(employeeId: string, ownTeamId: string | null): Promise<string[] | null> {
     const led = await this.prisma.team.findMany({ where: { leaderId: employeeId }, select: { id: true } });

@@ -68,7 +68,7 @@ describe('which agencies a seller sees', () => {
 });
 
 describe('CustomerSightService.sightFor', () => {
-  function make(o: { emp?: { id: string; teamId?: string | null; position?: string | null } | null; deals?: { leadId: string | null; agencyId: string | null }[] }) {
+  function make(o: { emp?: { id: string; teamId?: string | null; position?: string | null } | null; deals?: { leadId: string | null; agencyId: string | null }[]; leads?: string[] }) {
     const calls: unknown[] = [];
     const prisma = {
       employee: {
@@ -76,7 +76,8 @@ describe('CustomerSightService.sightFor', () => {
         findUnique: async () => (o.emp ? { ...o.emp } : null),
         findMany: async () => [{ id: 'e-me', userId: 'u-me' }, { id: 'e-mate', userId: 'u-mate' }],
       },
-      team: { findMany: async () => [] },
+      // the teams this employee is set as the leader of
+      team: { findMany: async () => (o.leads ?? []).map((id) => ({ id })) },
       booking: { findMany: async (args: unknown) => { calls.push(args); return o.deals ?? []; } },
     };
     const svc = new CustomerSightService(prisma as never, new WorkVisibilityService(prisma as never));
@@ -95,14 +96,21 @@ describe('CustomerSightService.sightFor', () => {
     expect(s).toEqual({ all: false, employeeIds: ['e-me'], userIds: ['u-me'], teamIds: [], dealLeadIds: ['L9'], dealAgencyIds: ['A9'] });
   });
 
-  it('a closer leads their team', async () => {
-    const { svc } = make({ emp: { id: 'e-me', teamId: 't1' } });
-    const s = await svc.sightFor({ id: 'u-me', role: 'closer' } as never);
+  it('the leader set on a team sees it, whatever their role', async () => {
+    const { svc } = make({ emp: { id: 'e-me', teamId: 't1' }, leads: ['t1'] });
+    const s = await svc.sightFor({ id: 'u-me', role: 'sales' } as never);
     expect(s.all).toBe(false);
     if (!s.all) {
       expect(s.employeeIds.sort()).toEqual(['e-mate', 'e-me']);
+      expect(s.userIds.sort()).toEqual(['u-mate', 'u-me']);
       expect(s.teamIds).toEqual(['t1']);
     }
+  });
+
+  it('the closer role alone opens no team any more', async () => {
+    const { svc } = make({ emp: { id: 'e-me', teamId: 't1' } });
+    const s = await svc.sightFor({ id: 'u-me', role: 'closer' } as never);
+    expect(s).toMatchObject({ all: false, employeeIds: ['e-me'], teamIds: [] });
   });
 
   it('deals: false reads no deals', async () => {
