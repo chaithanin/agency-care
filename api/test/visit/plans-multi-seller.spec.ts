@@ -14,14 +14,23 @@ const MGR = { id: 'u-mgr', role: 'manager', activeRole: 'manager' } as never;
 const SALES = { id: 'u-anna', role: 'sales', activeRole: 'sales' } as never;
 const CLOSER = { id: 'u-cleo', role: 'closer', activeRole: 'closer' } as never;
 
-function svc(employeeForUser: Record<string, unknown> | null = { id: 'e-anna', teamId: 't1' }) {
+/**
+ * `leads` — the team this person is the leader SET ON (Team.leaderId) and its members, read by the
+ * shared customer sight (common/customer-sight.ts, owner 2026-12-10). Nobody leads one by default.
+ */
+function svc(
+  employeeForUser: Record<string, unknown> | null = { id: 'e-anna', teamId: 't1' },
+  leads: { teamId: string; members: string[] } | null = null,
+) {
   const visitPlan = { findMany: jest.fn().mockResolvedValue([]) };
   const db: any = {
     visitPlan,
     employee: {
       findFirst: jest.fn().mockResolvedValue(employeeForUser),
       findUnique: jest.fn().mockResolvedValue(employeeForUser),
+      findMany: jest.fn().mockResolvedValue((leads?.members ?? []).map((id) => ({ id, userId: `u-${id}` }))),
     },
+    team: { findMany: jest.fn().mockResolvedValue(leads ? [{ id: leads.teamId }] : []) },
   };
   return { svc: new VisitService(db as never, {} as never, {} as never, {} as never), visitPlan };
 }
@@ -66,33 +75,34 @@ describe('plans list - several sellers', () => {
   });
 
   /*
-   * These three asserted that a closer was held to their own team. The owner was asked which was
-   * right — the code let a closer read anyone's plans by id, while the comment above it said team
-   * only — and answered on 5 October that closers and managers must see all deals and search any
-   * seller's. So the rule changed, and these say what it is now rather than what it was.
+   * These three asserted that a closer was held to their own team; on 5 October the owner made a
+   * closer see every seller, like a manager. On 2026-12-10 the owner set the rule again ("every
+   * seller can only see this customer and agency list"): a closer is scoped like any seller, and
+   * the team opens only to the leader SET ON it (Team.leaderId). They say what it is now.
    */
-  it('a closer sees every seller, like a manager', async () => {
-    const { svc: s, visitPlan } = svc({ id: 'e-cleo', teamId: 't7' });
-    await s.listPlans(CLOSER, {});
-    expect(whereOf(visitPlan).employeeId).toBeUndefined();
-    expect(whereOf(visitPlan).employee).toBeUndefined();
-  });
-
-  it('a closer may narrow to a list of sellers, inside or outside their team', async () => {
+  it('a closer who leads no team sees their own plans, like a salesperson', async () => {
     const { svc: s, visitPlan } = svc({ id: 'e-cleo', teamId: 't7' });
     await s.listPlans(CLOSER, { employeeIds: ['e1', 'e2'] });
-    const w = whereOf(visitPlan);
-    expect(w.OR).toEqual([
-      { employeeId: { in: ['e1', 'e2'] } },
-      { attendees: { some: { employeeId: { in: ['e1', 'e2'] } } } },
+    expect(JSON.stringify(whereOf(visitPlan).OR)).not.toContain('e1');
+    expect(whereOf(visitPlan).OR).toEqual([
+      { employeeId: 'e-cleo' },
+      { attendees: { some: { employeeId: { in: ['e-cleo'] } } } },
     ]);
-    expect(w.employee).toBeUndefined();   // no team condition any more
   });
 
-  it('a closer with no team of their own is not narrowed to themselves', async () => {
-    const { svc: s, visitPlan } = svc({ id: 'e-cleo', teamId: null });
+  it('the leader set on a team sees the whole team by default', async () => {
+    const { svc: s, visitPlan } = svc({ id: 'e-cleo', teamId: 't7' }, { teamId: 't7', members: ['e-cleo', 'e1'] });
+    await s.listPlans(CLOSER, {});
+    expect(whereOf(visitPlan).OR?.[0]).toEqual({ employeeId: { in: ['e-cleo', 'e1'] } });
+  });
+
+  it('a team lead may narrow to sellers inside their team, and nobody outside it', async () => {
+    const { svc: s, visitPlan } = svc({ id: 'e-cleo', teamId: 't7' }, { teamId: 't7', members: ['e-cleo', 'e1'] });
     await s.listPlans(CLOSER, { employeeIds: ['e1', 'e2'] });
-    expect(whereOf(visitPlan).OR?.[0]).toEqual({ employeeId: { in: ['e1', 'e2'] } });
+    expect(whereOf(visitPlan).OR).toEqual([
+      { employeeId: 'e1' },
+      { attendees: { some: { employeeId: { in: ['e1'] } } } },
+    ]);
   });
 
   it('a salesperson is still the only role held to their own plans', async () => {

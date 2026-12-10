@@ -112,6 +112,12 @@ export interface GalleryAppointment {
   originalStartTime: string | null;
   createdAt: string;
   events?: GalleryEvent[];
+  /**
+   * Set when the slot is shown but its customer is not this person's (owner, 2026-12-10): the
+   * server has blanked the customer, agency, contact and notes. Only a manager or the people on the
+   * appointment may edit it.
+   */
+  identityHidden?: boolean;
 }
 
 /** What the form sends. Hidden fields are cleared before sending, so the server sees what the person saw. */

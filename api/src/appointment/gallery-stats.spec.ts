@@ -107,6 +107,10 @@ describe('the Dashboard endpoints', () => {
       user: { findMany: jest.fn().mockResolvedValue([]) },
       project: { findMany: jest.fn().mockResolvedValue([]) },
       customerLead: { findMany: jest.fn().mockResolvedValue([]) },
+      // what the customer sight reads since 2026-12-10 (common/customer-sight.ts): a seller with no team
+      employee: { findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn().mockResolvedValue({ id: 'e1', teamId: null, position: 'staff' }), findMany: jest.fn().mockResolvedValue([]) },
+      team: { findMany: jest.fn().mockResolvedValue([]) },
+      agency: { findMany: jest.fn().mockResolvedValue([]) },
     };
     return m;
   }
@@ -151,7 +155,8 @@ describe('the Dashboard endpoints', () => {
     expect(m.appointment.findMany.mock.calls[0][0].where).toMatchObject({ deletedAt: null });
     expect(m.appointment.findMany.mock.calls[0][0].where.OR)
       .toEqual(expect.arrayContaining([{ meetingMode: { not: null } }]));
-    expect(m.booking.findMany.mock.calls[0][0].where).toMatchObject({ leadId: { in: ['L1'] }, deletedAt: null, dataScope: { not: 'legacy' } });
+    // the last deal read: the first is the customer sight's own read of the caller's deals (2026-12-10)
+    expect(m.booking.findMany.mock.calls.at(-1)[0].where).toMatchObject({ leadId: { in: ['L1'] }, deletedAt: null, dataScope: { not: 'legacy' } });
     expect(r).toMatchObject({ from: '2026-09-01', to: '2026-09-22', booked: 1, arrived: 1 });
   });
 

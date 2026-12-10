@@ -44,8 +44,12 @@ function world(rows: Row[] = [], files: Record<string, number> = {}) {
       findFirst: jest.fn(async ({ where }: any) => EMPS.find((e) => e.userId === where.userId) ?? null),
       findMany: jest.fn(async ({ where }: any) => (where.OR
         ? EMPS.filter((e) => where.OR[0].id.in.includes(e.id) || where.OR[1].userId.in.includes(e.userId))
-        : EMPS.filter((e) => where.id.in.includes(e.id) && (where.isActive === undefined || e.isActive === where.isActive)))),
+        : where.teamId // the members of a team somebody leads (common/customer-sight.ts)
+          ? EMPS.filter((e) => where.teamId.in.includes(e.teamId) && e.isActive)
+          : EMPS.filter((e) => where.id.in.includes(e.id) && (where.isActive === undefined || e.isActive === where.isActive)))),
     },
+    // Team.leaderId: Lee is the leader set on team-a (2026-12-10 — the closer role alone opens no team)
+    team: { findMany: jest.fn(async ({ where }: any) => (where.leaderId === 'e-lee' ? [{ id: 'team-a' }] : [])) },
     task: {
       findMany: jest.fn(async ({ where }: any) => (where.sourceId?.startsWith
         ? tasks.filter((t) => t.sourceType === where.sourceType && t.sourceId?.startsWith(where.sourceId.startsWith))
@@ -176,9 +180,16 @@ describe('in Tasks', () => {
     const [t] = await w.svc.list(LEE, {});
     expect(t.teamRequest).toBe(true);
     const { where } = (w.prisma.task.findMany.mock.calls as any[])[0][0];
+    // Since 2026-12-10 the team comes from being its leader (Team.leaderId), through task-sight.ts;
+    // the tasks they are on and the ones they assigned are theirs too, as for every scoped role.
     expect(where.AND).toEqual([
       seenTaskWhere({ userId: 'u-lee', employeeId: 'e-lee', reportIds: [] }), // not a task kept private from them
-      { OR: [{ assignedTo: { teamId: 'team-a' } }, { createdById: 'e-lee', AND: [TEAM_REQUEST_WHERE] }] },
+      { OR: [
+        { assignedToId: 'e-lee' }, { assigneeIds: { has: 'e-lee' } },
+        { assignedTo: { teamId: { in: ['team-a'] } } },
+        { createdById: { in: ['e-lee', 'u-lee'] } },
+        { createdById: 'e-lee', AND: [TEAM_REQUEST_WHERE] },
+      ] },
     ]);
   });
 

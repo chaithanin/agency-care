@@ -89,7 +89,11 @@ describe('My Day lists every appointment the person has today', () => {
   it('and it still only ever shows ONE PERSON their own day', () => {
     // The widening must not reach across people. This OR is the whole access rule for this list.
     const body = myDay();
-    expect(body).toContain('resolveTarget(user, saleId)');
+    // Whose day is picked by `dayOf` since 2026-12-10 — the shared customer sight, so a closer opens
+    // a team's day only as the leader set on it (owner: "every seller can only see this customer
+    // and agency list"). It used to be `visibility.resolveTarget(user, saleId)`.
+    expect(body).toContain('const who = await this.dayOf(user, saleId);');
+    expect(SVC).toContain('return s.all || s.userIds.includes(saleId) ? saleId : user.id;');
     expect(body).toContain('OR: [{ createdById: who }, { saleId: who }, { closerId: who }, { coSaleIds: { has: who } }]');
     expect(body).toContain("status: { not: 'cancelled' }");
   });
@@ -100,7 +104,8 @@ describe('what stays gallery-only, on purpose', () => {
     // ReminderService.appointmentReminders (1 day / 2 hours / 30 minutes, LINE) filters on nothing,
     // so it already covers every appointment. Widening this one would add a second, unswitched
     // reminder to rows that are reminded already.
-    expect(between(SVC, 'async dueAlarms(', 'private async visibleTodayOr(')).toContain(GALLERY_ONLY);
+    // ends at the sight helpers, which took the place of visibleTodayOr on 2026-12-10
+    expect(between(SVC, 'async dueAlarms(', 'private get sights(')).toContain(GALLERY_ONLY);
   });
 
   it('and so does GET /gallery-appointments — it is the gallery list', () => {
