@@ -158,7 +158,7 @@ d('Booking sync and sign-in on PostgreSQL', () => {
 
   describe('sign-in exchange', () => {
     const prev = { ...process.env };
-    const asLoaded = (ok = true) => ({ startExternalSession: jest.fn(async (u: any) => ({ accessToken: 'a', refreshToken: 'r', user: u })) , ok });
+    const asLoaded = (ok = true) => ({ startExternalSession: jest.fn(async (u: any, _ip?: string) => ({ accessToken: 'a', refreshToken: 'r', user: u })) , ok });
     const sso = () => { const auth = asLoaded(); return { auth, svc: new BookingSsoService(db, auth as any) }; };
 
     beforeAll(async () => {
