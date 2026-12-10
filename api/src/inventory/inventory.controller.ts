@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { InventoryService } from './inventory.service';
-import { StockTxnType } from './inventory.rules';
+import { manualMoveInput } from './inventory.rules';
 
 /**
  * Multi-Location Inventory. Every mutation checks permission in the service
@@ -63,13 +63,18 @@ export class InventoryController {
     return this.svc.transactions({ itemId, locationId, type, limit: limit ? Number(limit) : undefined });
   }
 
-  /** receive / issue / adjustment / return at one location (not transfer). */
+  /**
+   * receive / issue / adjustment / return at one location, typed in by hand.
+   *
+   * The body is read through `manualMoveInput`: only these five fields are used, `refType`/`refId`
+   * are always the system's own ('manual'), and a `distribution` or `transfer` is refused — those
+   * have their own endpoints, which carry the proof and the second leg.
+   */
   @Post('transactions')
-  async post(
-    @CurrentUser() user: RequestUser,
-    @Body() dto: { itemId: string; locationId: string; type: StockTxnType; qty: number; note?: string },
-  ) {
-    return this.svc.post(await this.svc.actorOf(user), dto);
+  async post(@CurrentUser() user: RequestUser, @Body() body: unknown) {
+    const parsed = manualMoveInput(body);
+    if (!parsed.ok) throw new BadRequestException(parsed.error);
+    return this.svc.post(await this.svc.actorOf(user), parsed.move);
   }
 
   @Post('transfer')
