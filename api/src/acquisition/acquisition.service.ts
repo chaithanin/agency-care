@@ -1,9 +1,32 @@
-import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import { WorkVisibilityService, type EmployeeHolder } from '../common/work-visibility';
+import { CustomerSightService, type Sight } from '../common/customer-sight';
+import type { RoleHolder } from '../common/role-access';
 import { newestReport, shortenReport } from '../deals/seller-report';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { stripSystemFields } from '../common/sanitize';
 import { bangkokToday, businessInstants, dayRangeFilter } from '../common/day-range';
+
+/** The signed-in person a read is for. */
+export type AcquisitionViewer = RoleHolder & EmployeeHolder;
+
+export const NOT_YOUR_ACQUISITION_LEAD = 'This prospective agency is not yours. Ask a manager to assign it to you.';
+
+/**
+ * Prospective agencies in sight (owner, 2026-12-10: "every seller can only see this customer and
+ * agency list"). A manager, super_admin or admin: every one. Anybody else: the ones assigned to them
+ * (`assignedToId`, an EMPLOYEE id) or that they recorded (`recordedById`, a USER id) - and, for the
+ * leader set on a team, their team's. A recruiting lead has no deal yet, so deals do not widen it.
+ * `null` = no limit.
+ */
+export function acquisitionSightWhere(s: Sight): Prisma.AgencyLeadWhereInput | null {
+  if (s.all) return null;
+  const or: Prisma.AgencyLeadWhereInput[] = [{ recordedById: { in: s.userIds } }];
+  if (s.employeeIds.length) or.push({ assignedToId: { in: s.employeeIds } });
+  return { OR: or };
+}
 
 const STEP_ORDER = [
   'new_lead', 'assigned', 'qualification', 'contacted', 'appointment',
@@ -33,11 +56,25 @@ export class AcquisitionService {
     void this.audit?.log(actorId, action, 'agency_lead', lead.id, { name: lead.agencyName ?? null, ...moved, ...meta })?.catch(() => {});
   }
 
+  /** Built here rather than injected, so the specs that build this with a fake database keep working. */
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  private async scopeFor(viewer?: AcquisitionViewer): Promise<Prisma.AgencyLeadWhereInput | null> {
+    if (!viewer) return null; // internal callers
+    return acquisitionSightWhere(await this.sight.sightFor(viewer, { deals: false }));
+  }
+
   /** Lead fields that are contact details: a History entry names them as changed, never copies them. */
   private static readonly CONTACT_FIELDS = ['phone', 'email', 'facebook', 'website', 'contactPerson'];
 
-  async list(query: { status?: string; assignedTo?: string; search?: string; from?: string; to?: string }) {
+  async list(query: { status?: string; assignedTo?: string; search?: string; from?: string; to?: string }, viewer?: AcquisitionViewer) {
     const where: any = {};
+    // In an AND, so the search's OR below cannot replace it (2026-12-10)
+    const scoped = await this.scopeFor(viewer);
+    if (scoped) where.AND = [scoped];
     if (query.status && query.status !== 'all') where.status = query.status;
     if (query.assignedTo) where.assignedToId = query.assignedTo;
     if (query.search) {
@@ -94,6 +131,16 @@ export class AcquisitionService {
     });
     this.audited(userId, 'create', created, { after: { name: created?.agencyName ?? dto.agencyName ?? null, source: created?.source ?? null, status: created?.status ?? null } });
     return created;
+  }
+
+  /** `GET /acquisition/leads/:id`: {@link findOne}, refused unless the lead is in the caller's sight. */
+  async open(id: string, viewer: AcquisitionViewer) {
+    const lead = await this.findOne(id);
+    const scoped = await this.scopeFor(viewer);
+    if (scoped && !(await this.prisma.agencyLead.findFirst({ where: { AND: [{ id }, scoped] }, select: { id: true } }))) {
+      throw new ForbiddenException(NOT_YOUR_ACQUISITION_LEAD);
+    }
+    return lead;
   }
 
   async findOne(id: string) {

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { WorkVisibilityService } from '../common/work-visibility';
+import { CustomerSightService, agencySightWhere } from '../common/customer-sight';
 import { AGENCY_BULK_OMIT } from '../common/agency-bulk-omit';
 import { seenBy } from '../task/task-private.rules';
 
@@ -222,17 +223,27 @@ export class AgencyService {
   }
 
   /**
-   * Agencies for a picker (FR04). See the controller for why this is not scoped to the caller.
+   * Agencies for a picker (FR04), within the caller's sight since 2026-12-10.
    *
    * Searches the four things a person actually knows when they are looking for an agency: its
    * name, its code, the alias it trades under, and a phone number. `GET /agencies` searches only
    * name and code, which is the second half of the reported complaint - "search by agency name,
    * alias or phone" could not be done because two of those three were not searched.
    *
-   * A blank query returns the first page rather than everything, so the picker opens with
-   * something in it instead of looking broken.
+   * The owner's rule of 2026-12-10 ("every seller can only see this customer and agency list, only
+   * if we add him to deals") narrows it, but one flow still has to FIND an agency that is not yours:
+   * a transfer or share request is a request for somebody else's agency. So:
+   *
+   *   - an agency in your sight comes back as before: code, name, alias and who holds it, matched
+   *     on name, code, alias or phone;
+   *   - any other agency comes back as its id and name only (`inSight: false`), matched on its name
+   *     or code - never on a phone or an alias, so a search cannot tell you whose number it is - and
+   *     with no holder.
+   *
+   * A blank query returns the first page of your own agencies, so the picker opens with something
+   * in it instead of looking broken. A manager sees every agency in full, as before.
    */
-  async options(q?: string) {
+  async options(user: RequestUser, q?: string) {
     const term = String(q ?? '').trim();
     const where: Prisma.AgencyWhereInput = term
       ? {
@@ -244,8 +255,9 @@ export class AgencyService {
           ],
         }
       : {};
+    const mine = await this.viewerScope(user);
     const rows = await this.prisma.agency.findMany({
-      where,
+      where: mine ? { AND: [where, mine] } : where,
       orderBy: { name: 'asc' },
       take: 30,
       select: {
@@ -257,54 +269,57 @@ export class AgencyService {
         },
       },
     });
-    return rows.map((a) => ({
+    const yours = rows.map((a) => ({
       id: a.id,
-      code: a.code,
+      code: a.code as string | null,
       name: a.name,
       alias: a.customerAlias,
       ownerId: a.assignments[0]?.employee?.id ?? null,
       ownerName: a.assignments[0]?.employee?.name ?? null,
+      inSight: true,
     }));
+    if (!mine || !term || yours.length >= 30) return yours;
+
+    // Somebody else's agency, for a transfer request: which one it is, and nothing about it.
+    const others = await this.prisma.agency.findMany({
+      where: {
+        AND: [
+          { NOT: mine },
+          { OR: [{ name: { contains: term, mode: 'insensitive' } }, { code: { contains: term, mode: 'insensitive' } }] },
+        ],
+      },
+      orderBy: { name: 'asc' },
+      take: 30 - yours.length,
+      select: { id: true, name: true },
+    });
+    return [
+      ...yours,
+      ...others.map((a) => ({ id: a.id, code: null, name: a.name, alias: null, ownerId: null, ownerName: null, inSight: false })),
+    ];
+  }
+
+  /** Built here rather than injected, so the many tests that construct this service still can. */
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
   }
 
   /**
-   * Which agencies this viewer may see, as a `where.assignments` clause — or null for everything.
+   * Which agencies this viewer may see, as a `where` - or null for every agency.
    *
-   * RBAC: sales → own assignments, closer → the team's, manager/super_admin/admin → everything.
-   * The rule itself lives in common/work-visibility.ts; this turns it into a Prisma filter.
+   * The shared sight (common/customer-sight.ts; owner, 2026-12-10): a manager, super_admin or admin
+   * sees every agency; anybody else the agencies assigned to them, the agencies of the deals they
+   * are on, and - only for the leader set on a team (`Team.leaderId`) - that team's. The closer ROLE
+   * no longer widens it: this used to give a closer their whole team by role, which the owner ended
+   * the same day.
    *
-   * It is a method rather than two copies because of what the copies cost last time. This logic
-   * was once the NARROWEST of four hand-written versions: it tested `role === 'closer'` only
-   * (missing a closer by position), read `Employee.teamId` only (missing `Team.leaderId`, so a
-   * closer who LEADS a team they are not filed under saw only their own agencies here while the
-   * Visit Matrix showed them the whole team), and resolved the employee by `userId` alone. A
-   * second endpoint answering the same question is exactly how that happened, so `picker` calls
-   * this and does not re-derive it.
-   *
-   * The no-team fallback is own-assignments rather than an error: `list` answers with a bare array
-   * that `agency-mobile/app/(tabs)/agencies.tsx` also reads, so there is nowhere in the response
-   * to put a reason. It is logged instead — an unplaced closer seeing a short list is the silent
-   * failure, and one line is what makes it findable. `forLog` names the caller so the line says
-   * which endpoint the person was looking at.
+   * One method, so `list`, `picker`, `options` and the other lists here cannot answer differently.
+   * Four hand-written copies of this rule were once how a team lead saw a different set of agencies
+   * on each screen. Put the result in an `AND`, so a search's `OR` cannot replace it.
    */
-  private async viewerScope(
-    user: RequestUser,
-    forLog: string,
-  ): Promise<Prisma.AgencyWhereInput['assignments'] | null> {
-    const level = await this.visibility.levelFor(user);
-    if (level === 'company') return null;
-
-    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
-    const scope = level === 'team' ? await this.visibility.teamEmployeeIds(user) : null;
-    if (scope) return { some: { isActive: true, employeeId: { in: scope } } };
-
-    if (level === 'team') {
-      this.logger.warn(
-        `${forLog}: ${user.id} leads no team — showing only their own agencies. Set a team on their employee record.`,
-      );
-    }
-    // '__none__' keeps an account with no employee record seeing an empty list rather than all
-    return { some: { isActive: true, employeeId: emp?.id ?? '__none__' } };
+  private async viewerScope(user: RequestUser | undefined): Promise<Prisma.AgencyWhereInput | null> {
+    if (!user) return null; // internal callers; every controller route passes the caller
+    return agencySightWhere(await this.sight.sightFor(user));
   }
 
   /**
@@ -315,13 +330,8 @@ export class AgencyService {
    * it reads a 121-column row plus an assignments-and-employee join for every agency. A dropdown
    * that renders `code — name` was paying all of it.
    *
-   * `GET /agencies/options` could not be used instead, for two reasons that are invisible from the
-   * name and would both have lost rows in silence:
-   *
-   *   · it is a type-ahead, capped at **30 rows** in the service, so a dropdown meant to hold
-   *     every agency would quietly have shown thirty;
-   *   · it applies **no visibility rule at all**, so a salesperson would have started seeing every
-   *     agency in the company in a list that is supposed to be theirs.
+   * `GET /agencies/options` could not be used instead: it is a type-ahead, capped at **30 rows**
+   * in the service, so a dropdown meant to hold every agency would quietly have shown thirty.
    *
    * Hence this: the same visibility rule as `list` (shared, above), the three fields a picker
    * renders, and a cap that reports itself.
@@ -331,17 +341,20 @@ export class AgencyService {
    * notice that a name is missing from a dropdown.
    */
   async picker(user: RequestUser, q?: string) {
-    const where: Prisma.AgencyWhereInput = {};
-    const scoped = await this.viewerScope(user, 'agency picker');
-    if (scoped) where.assignments = scoped;
+    const and: Prisma.AgencyWhereInput[] = [];
+    const scoped = await this.viewerScope(user);
+    if (scoped) and.push(scoped);
 
     const term = String(q ?? '').trim();
     if (term) {
-      where.OR = [
-        { name: { contains: term, mode: 'insensitive' } },
-        { code: { contains: term, mode: 'insensitive' } },
-      ];
+      and.push({
+        OR: [
+          { name: { contains: term, mode: 'insensitive' } },
+          { code: { contains: term, mode: 'insensitive' } },
+        ],
+      });
     }
+    const where: Prisma.AgencyWhereInput = { AND: and };
 
     const [items, total] = await Promise.all([
       this.prisma.agency.findMany({
@@ -366,9 +379,10 @@ export class AgencyService {
       ];
     }
 
-    const scoped = await this.viewerScope(user, 'agency list');
-    if (scoped) where.assignments = scoped;
-    // Closer เห็นของทั้งทีม — ต้องแยกได้ว่าอันไหนของตัวเอง อันไหนของลูกทีม
+    // In an AND, so the search's OR above cannot replace it
+    const scoped = await this.viewerScope(user);
+    if (scoped) where.AND = [scoped];
+    // A team lead sees their team's and everybody sees their deals' agencies - tell their own apart
     const meEmp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
     const myEmployeeId = meEmp?.id ?? null;
 
@@ -422,7 +436,7 @@ export class AgencyService {
       const owners = a.assignments.map((x) => x.employeeId);
       return {
         ...a,
-        // 'mine' = ตัวเองดูแล, 'team' = คนอื่นในทีมดูแล (ใช้แยกรายการฝั่ง closer)
+        // 'mine' = assigned to them; 'team' = somebody else holds it (their team's, or a deal's agency)
         ownership: myEmployeeId && owners.includes(myEmployeeId) ? 'mine' : 'team',
         ownerNames: a.assignments.map((x) => x.employee?.name).filter(Boolean),
         lastVisitDate: a.visitPlans[0]?.planDate?.toISOString().slice(0, 10) ?? null,
@@ -560,12 +574,14 @@ export class AgencyService {
     return { ok: true };
   }
 
-  // Phase 7: สรุป pipeline (จำนวนต่อ stage + tier)
-  async pipelineStats() {
+  // Phase 7: สรุป pipeline (จำนวนต่อ stage + tier) — of the agencies in the caller's sight (2026-12-10)
+  async pipelineStats(user?: RequestUser) {
+    const scoped = await this.viewerScope(user);
+    const where: Prisma.AgencyWhereInput = { AND: [{ status: 'active' }, ...(scoped ? [scoped] : [])] };
     const [byStage, byTier, total] = await Promise.all([
-      this.prisma.agency.groupBy({ by: ['pipelineStage'], where: { status: 'active' }, _count: { _all: true } }),
-      this.prisma.agency.groupBy({ by: ['tier'], where: { status: 'active' }, _count: { _all: true } }),
-      this.prisma.agency.count({ where: { status: 'active' } }),
+      this.prisma.agency.groupBy({ by: ['pipelineStage'], where, _count: { _all: true } }),
+      this.prisma.agency.groupBy({ by: ['tier'], where, _count: { _all: true } }),
+      this.prisma.agency.count({ where }),
     ]);
     return {
       total,
@@ -581,11 +597,14 @@ export class AgencyService {
     return row;
   }
 
-  async focusList() {
+  /** The focus list, of the agencies in the caller's sight (owner, 2026-12-10); a manager's is everybody's. */
+  async focusList(user?: RequestUser) {
+    const scoped = await this.viewerScope(user);
     const rows = await this.prisma.agency.findMany({
       where: {
         status: 'active',
         OR: [{ isFocus: true }, { gradeRelationship: { in: ['A', 'A+'] } }],
+        ...(scoped ? { AND: [scoped] } : {}),
       },
       select: {
         id: true, code: true, name: true, zone: true, tier: true, isFocus: true,
@@ -614,8 +633,14 @@ export class AgencyService {
     });
   }
 
-  // ตรวจ duplicate ก่อนสร้าง — คืน array ของรายการที่น่าสงสัย
-  async checkDuplicate(name: string, phone?: string, email?: string, taxId?: string, excludeId?: string) {
+  /**
+   * ตรวจ duplicate ก่อนสร้าง — คืน array ของรายการที่น่าสงสัย
+   *
+   * It still searches EVERY agency, because a duplicate is a duplicate whoever holds it. Since the
+   * owner's rule of 2026-12-10 a hit outside the caller's sight says only that it exists and its
+   * name (`inSight: false`) - no code, phone, email, status or who added it.
+   */
+  async checkDuplicate(name: string, phone?: string, email?: string, taxId?: string, excludeId?: string, user?: RequestUser) {
     const notSelf = excludeId ? { id: { not: excludeId } } : {};
     const duplicates = (name?.trim() || phone || email)
       ? await this.prisma.agency.findMany({
@@ -655,7 +680,19 @@ export class AgencyService {
         }).catch(() => [] as any[])
       : [];
 
-    return { duplicates, taxIdTaken, phoneDuplicates };
+    const scoped = await this.viewerScope(user);
+    if (!scoped) return { duplicates, taxIdTaken, phoneDuplicates };
+    const ids = [...new Set([...duplicates.map((d) => d.id), ...phoneDuplicates.map((d: { id: string }) => d.id), ...(taxIdTaken ? [taxIdTaken.id] : [])])];
+    const seen = new Set(ids.length
+      ? (await this.prisma.agency.findMany({ where: { AND: [{ id: { in: ids } }, scoped] }, select: { id: true } })).map((a) => a.id)
+      : []);
+    // Out of sight: that it exists and what it is called, nothing more
+    const bare = (d: { id: string; name: string }) => ({ id: d.id, name: d.name, code: null, inSight: false });
+    return {
+      duplicates: duplicates.map((d) => (seen.has(d.id) ? { ...d, inSight: true } : bare(d))),
+      taxIdTaken: taxIdTaken && (seen.has(taxIdTaken.id) ? { ...taxIdTaken, inSight: true } : bare(taxIdTaken)),
+      phoneDuplicates: phoneDuplicates.map((d: { id: string; name: string }) => (seen.has(d.id) ? { ...d, inSight: true } : bare(d))),
+    };
   }
 
   /**
@@ -677,7 +714,8 @@ export class AgencyService {
   }
 
   /** หัวข้อ 3-6 ครบหรือยัง (ใช้ทั้งใน Matrix และหน้า agency) */
-  async profileStatus(id: string) {
+  async profileStatus(id: string, user?: RequestUser) {
+    await this.assertAgencyAccess(id, user);
     const a = await this.prisma.agency.findUnique({ where: { id } });
     if (!a) throw new NotFoundException('Agency not found');
     const missing = missingAgencyProfile(a as never);
@@ -848,18 +886,13 @@ export class AgencyService {
     return files.some((f) => f.path === path);
   }
 
-  /** sales/staff แก้ได้เฉพาะ agency ที่ถูก assign ให้ตัวเอง — manager ขึ้นไปแก้ได้ทุกตัว */
+  /**
+   * Who may edit an agency (`PATCH :id`): whoever may open it - the same question as every other
+   * `:id` route, asked by {@link assertAgencyAccess}. Kept as its own name because tests stub it.
+   * Before 2026-12-10 the closer role edited every agency and a seller only their assigned ones.
+   */
   private async assertCanEditAgency(agencyId: string, user?: RequestUser) {
-    if (!user) return;
-    const role = (user.role ?? '') as string;
-    if (['manager', 'super_admin', 'admin', 'closer'].includes(role)) return;
-    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
-    const mine = emp && await this.prisma.agencyAssignment.findFirst({
-      where: { agencyId, employeeId: emp.id, isActive: true }, select: { id: true },
-    });
-    if (!mine) {
-      throw new BadRequestException('You can only edit agencies assigned to you');
-    }
+    await this.assertAgencyAccess(agencyId, user);
   }
 
   // HR-00046 — log a communication action (WhatsApp / LINE opened) → shows in the agency timeline
@@ -1194,20 +1227,25 @@ export class AgencyService {
   }
 
   /**
-   * สิทธิ์เข้าถึง agency ระดับ record (ดูรายละเอียด/timeline/staff/commission/ไฟล์):
-   *   manager/super_admin/admin/closer → เข้าถึงได้ทั้งหมด
-   *   sales/staff → เฉพาะ agency ที่ถูก assign ให้ตัวเอง (active assignment)
-   * no-op เมื่อไม่ผูก user (internal callers) — controller ต้องส่ง user เข้ามาเสมอ
+   * May this person open this agency? The one question every `GET /agencies/:id` route and every
+   * `:id/*` sub-route asks (profile, ad context, relationship, timeline, staff, staff sales,
+   * commissions, profile status, files, the edit, and the writes a non-manager can reach).
+   *
+   * The shared sight (common/customer-sight.ts; owner, 2026-12-10, "own agencies only", replacing the
+   * 2026-12-09 decision that kept every profile open): managers every agency; anybody else an agency
+   * assigned to them, the agency of a deal they are on, and - for the leader set on a team - the
+   * team's. The closer role no longer opens every agency. Refuses with 403 `NOT_YOUR_AGENCY`.
+   *
+   * No-op without a user (internal callers) - every controller route passes the caller.
    */
   private async assertAgencyAccess(agencyId: string, user?: RequestUser) {
     if (!user) return;
-    const role = (user.role ?? '') as string;
-    if (['manager', 'super_admin', 'admin', 'closer'].includes(role)) return;
-    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
-    const mine = emp && await this.prisma.agencyAssignment.findFirst({
-      where: { agencyId, employeeId: emp.id, isActive: true }, select: { id: true },
-    });
-    if (!mine) throw new ForbiddenException('You can only access agencies assigned to you');
+    await this.sight.assertAgency(user, agencyId);
+  }
+
+  /** {@link assertAgencyAccess} for the controller, ahead of a write that takes no user. */
+  async assertCanOpen(agencyId: string, user: RequestUser): Promise<void> {
+    await this.assertAgencyAccess(agencyId, user);
   }
 
   async update(id: string, dto: UpdateAgencyDto, userId?: string, user?: RequestUser) {
@@ -1298,15 +1336,18 @@ export class AgencyService {
     });
   }
 
-  async getContractExpiryAlerts(): Promise<{ agencyId: string; name: string; expiry: Date; daysLeft: number }[]> {
+  /** Agreements running out within 90 days - of the agencies in the caller's sight (2026-12-10). */
+  async getContractExpiryAlerts(user?: RequestUser): Promise<{ agencyId: string; name: string; expiry: Date; daysLeft: number }[]> {
     const today = new Date();
     const in90 = new Date(today);
     in90.setDate(today.getDate() + 90);
+    const scoped = await this.viewerScope(user);
     const results = await this.prisma.agency.findMany({
       where: {
         agreementActive: true,
         agreementExpiry: { gte: today, lte: in90 },
         status: 'active',
+        ...(scoped ? { AND: [scoped] } : {}),
       },
       select: { id: true, name: true, agreementExpiry: true },
       orderBy: { agreementExpiry: 'asc' },
@@ -2023,9 +2064,11 @@ export class AgencyService {
     return updated;
   }
 
-  async listByApprovalStatus(status: string) {
+  /** The approval queue - of the agencies in the caller's sight; a manager's is everybody's (2026-12-10). */
+  async listByApprovalStatus(status: string, user?: RequestUser) {
+    const scoped = await this.viewerScope(user);
     return this.prisma.agency.findMany({
-      where: { approvalStatus: status },
+      where: { approvalStatus: status, ...(scoped ? { AND: [scoped] } : {}) },
       select: { id: true, code: true, name: true, zone: true, approvalStatus: true,
         createdAt: true, addedBy: { select: { name: true, code: true } } },
       orderBy: { createdAt: 'desc' },
