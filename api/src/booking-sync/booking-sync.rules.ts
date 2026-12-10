@@ -21,11 +21,15 @@
  *     revoked key or a wrong scope all look like "nobody is in Booking any more".
  */
 
+/** A project Booking says this login may work in. `code` is Booking's Project.code, null when Booking could not match one. */
+export interface BookingProject { key: string; code: string | null; name: string; status: string }
+
 export interface BookingAgencyUser {
   userId: string;
   name: string;
   agencyCode: string;
   active: boolean;
+  projects?: BookingProject[];
 }
 
 export interface AgencyRef { id: string; code: string }
@@ -46,6 +50,22 @@ export type MatchResult =
   | { kind: 'many'; agencies: AgencyRef[] };
 
 const trim = (s: string) => s.trim();
+
+/** What Booking sent, kept only if it is usable: a key and a name; duplicates by key collapse to the first. */
+export function cleanProjects(raw: unknown): BookingProject[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: BookingProject[] = [];
+  for (const p of raw) {
+    const key = typeof p?.key === 'string' ? p.key.trim().toLowerCase() : '';
+    const name = typeof p?.name === 'string' ? p.name.trim() : '';
+    if (!key || !name || seen.has(key)) continue;
+    seen.add(key);
+    const code = typeof p?.code === 'string' && p.code.trim() ? p.code.trim() : null;
+    out.push({ key, code, name, status: typeof p?.status === 'string' ? p.status : 'unknown' });
+  }
+  return out;
+}
 
 /**
  * The agency a Booking code points at. Exact match first. Otherwise a match ignoring case — accepted
@@ -83,6 +103,11 @@ export interface SyncPlan {
   /** a linked row that is not an agency account, or two Booking accounts that collide — never touched */
   conflicts: SyncIssue[];
   unchanged: number;
+  /**
+   * The projects each account that exists here (or is being created) may work in, as Booking says.
+   * Replaces the stored set for that account; an account not listed here keeps whatever it had.
+   */
+  projectSets: { bookingUserId: string; projects: BookingProject[] }[];
   /** why deactivation was skipped, when it was */
   deactivationSkipped: string | null;
 }
@@ -93,7 +118,7 @@ export function planAgencyUserSync(
   linked: LinkedUser[],
   opts: { fullList: boolean },
 ): SyncPlan {
-  const plan: SyncPlan = { create: [], update: [], deactivate: [], presentButOff: [], unmatched: [], ambiguous: [], conflicts: [], unchanged: 0, deactivationSkipped: null };
+  const plan: SyncPlan = { create: [], update: [], deactivate: [], presentButOff: [], unmatched: [], ambiguous: [], conflicts: [], unchanged: 0, projectSets: [], deactivationSkipped: null };
   const byBooking = new Map(linked.map((l) => [l.bookingUserId.toLowerCase(), l]));
   const seen = new Set<string>();
 
@@ -109,12 +134,16 @@ export function planAgencyUserSync(
 
     const have = byBooking.get(key);
     if (!have) {
-      if (b.active) plan.create.push({ bookingUserId: b.userId.trim(), name: b.name.trim() || b.userId.trim(), agencyId: m.agency.id, email: placeholderEmail(b.userId) });
+      if (b.active) {
+        plan.create.push({ bookingUserId: b.userId.trim(), name: b.name.trim() || b.userId.trim(), agencyId: m.agency.id, email: placeholderEmail(b.userId) });
+        plan.projectSets.push({ bookingUserId: b.userId.trim(), projects: cleanProjects(b.projects) });
+      }
       continue;
     }
     if (have.role !== 'agency_user') { plan.conflicts.push({ bookingUserId: b.userId, agencyCode: b.agencyCode, reason: `linked account has role ${have.role}, not agency_user` }); continue; }
     if (!have.isActive) { plan.presentButOff.push({ id: have.id, bookingUserId: have.bookingUserId }); continue; }
 
+    plan.projectSets.push({ bookingUserId: have.bookingUserId, projects: cleanProjects(b.projects) });
     const set: SyncUpdate['set'] = {};
     const name = b.name.trim();
     if (name && name !== have.name) set.name = name;

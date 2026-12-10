@@ -62,6 +62,7 @@ d('Booking sync and sign-in on PostgreSQL', () => {
     await exec(`DELETE FROM agencies WHERE id IN ('ag1','ag2')`);
     await exec(`DELETE FROM booking_sync_runs`);
     await exec(`DELETE FROM booking_sso_jti`);
+    await exec(`DELETE FROM booking_user_projects`);
   };
 
   beforeAll(async () => {
@@ -146,6 +147,48 @@ d('Booking sync and sign-in on PostgreSQL', () => {
       expect(await rows(`SELECT id, is_active FROM users ORDER BY id`)).toEqual(before);
       const run = (await rows<Record<string, any>>(`SELECT status, error FROM booking_sync_runs ORDER BY started_at DESC LIMIT 1`))[0];
       expect(run.status).toBe('failed');
+    });
+
+    it('stores the projects each account may work in, replaces the set on the next run, and ends access with the account', async () => {
+      await exec(`DELETE FROM booking_user_projects`);
+      await exec(`INSERT INTO projects (id, name, updated_at) VALUES ('prj-loveit','Project LOVEIT', now()) ON CONFLICT DO NOTHING`);
+      const withProjects = (userId: string, projects: unknown[]) => ({ ...bu(userId, 'AG-1'), projects });
+      const P = (key: string, code: string | null) => ({ key, code, name: `Project ${key}`, status: 'active' });
+      const stored = () => rows<Record<string, any>>(`SELECT booking_user_id, project_key, project_code, project_id FROM booking_user_projects ORDER BY booking_user_id, project_key`);
+
+      booking([withProjects('new1', [P('loveit', 'LOVEIT'), P('marina', null)])]);
+      await sync.run('agency_users');
+      // nothing is linked to a project here yet, so no project_id — never guessed from the name
+      expect(await stored()).toEqual([
+        { booking_user_id: 'new1', project_key: 'loveit', project_code: 'LOVEIT', project_id: null },
+        { booking_user_id: 'new1', project_key: 'marina', project_code: null, project_id: null },
+      ]);
+
+      // an administrator links the Booking code: the stored rows follow
+      await sync.linkProject('prj-loveit', 'LOVEIT');
+      expect((await stored())[0].project_id).toBe('prj-loveit');
+      // a project can only carry one Booking code, and a code only one project
+      await exec(`INSERT INTO projects (id, name, updated_at) VALUES ('prj-other','Other', now()) ON CONFLICT DO NOTHING`);
+      await expect(sync.linkProject('prj-other', 'LOVEIT')).rejects.toThrow(/already linked/);
+
+      // the set is replaced by what Booking says now, and the link is kept
+      booking([withProjects('new1', [P('loveit', 'LOVEIT')])]);
+      await sync.run('agency_users');
+      expect(await stored()).toEqual([{ booking_user_id: 'new1', project_key: 'loveit', project_code: 'LOVEIT', project_id: 'prj-loveit' }]);
+
+      // unlinking points the rows nowhere
+      await sync.unlinkProject('prj-loveit');
+      expect((await stored())[0].project_id).toBeNull();
+      await sync.linkProject('prj-loveit', 'LOVEIT');
+
+      // an account that leaves Booking loses its project rows with its access
+      booking([withProjects('someone-else', [P('marina', null)])]);
+      await sync.run('agency_users');
+      expect((await stored()).filter((r) => r.booking_user_id === 'new1')).toEqual([]);
+
+      await exec(`UPDATE projects SET booking_code = NULL WHERE id IN ('prj-loveit','prj-other')`);
+      await exec(`DELETE FROM booking_user_projects`);
+      await exec(`DELETE FROM projects WHERE id IN ('prj-loveit','prj-other')`);
     });
 
     it('reads every page', async () => {

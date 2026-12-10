@@ -135,7 +135,7 @@ export class BookingSyncService {
 
   /** Writes the plan. One transaction: either every change is made or none. */
   private async apply(plan: SyncPlan): Promise<void> {
-    if (!plan.create.length && !plan.update.length && !plan.deactivate.length) return;
+    if (!plan.create.length && !plan.update.length && !plan.deactivate.length && !plan.projectSets.length) return;
     // An account that signs in only through Booking still needs a password hash here; this one is of a
     // secret nobody is ever shown, so password sign-in with it is impossible.
     const unknowable = plan.create.length ? await argon2.hash(randomBytes(48).toString('hex')) : '';
@@ -152,6 +152,23 @@ export class BookingSyncService {
       }
       for (const d of plan.deactivate) {
         await tx.$executeRaw`UPDATE "users" SET "is_active" = false, "updated_at" = now() WHERE "id" = ${d.id} AND "role" = 'agency_user'::"UserRole" AND "booking_user_id" IS NOT NULL`;
+        // access ends with the account
+        await tx.$executeRaw`DELETE FROM "booking_user_projects" WHERE "booking_user_id" = ${d.bookingUserId}`;
+      }
+      // The projects each account may work in: the stored set becomes what Booking says. A row is only
+      // written when it differs, so a sync that changes nothing writes nothing.
+      for (const set of plan.projectSets) {
+        const keys = set.projects.map((p) => p.key);
+        await tx.$executeRaw`DELETE FROM "booking_user_projects" WHERE "booking_user_id" = ${set.bookingUserId} AND NOT ("project_key" = ANY(${keys}::text[]))`;
+        for (const p of set.projects) {
+          await tx.$executeRaw`
+            INSERT INTO "booking_user_projects" ("booking_user_id","project_key","project_code","project_id","project_name")
+            VALUES (${set.bookingUserId}, ${p.key}, ${p.code}, (SELECT "id" FROM "projects" WHERE "booking_code" = ${p.code}), ${p.name})
+            ON CONFLICT ("booking_user_id","project_key") DO UPDATE
+              SET "project_code" = EXCLUDED."project_code", "project_id" = EXCLUDED."project_id", "project_name" = EXCLUDED."project_name", "synced_at" = now()
+              WHERE ("booking_user_projects"."project_code", "booking_user_projects"."project_id", "booking_user_projects"."project_name")
+                    IS DISTINCT FROM (EXCLUDED."project_code", EXCLUDED."project_id", EXCLUDED."project_name")`;
+        }
       }
     });
   }
@@ -187,7 +204,11 @@ export class BookingSyncService {
     if (!mine.length) throw new NotFoundException('Project not found');
     const taken = await this.prisma.$queryRaw<{ id: string }[]>`SELECT "id" FROM "projects" WHERE "booking_code" = ${code.code} AND "id" <> ${projectId}`;
     if (taken.length) throw new ConflictException('Another project is already linked to this Booking code');
-    await this.prisma.$executeRaw`UPDATE "projects" SET "booking_code" = ${code.code} WHERE "id" = ${projectId}`;
+    await this.prisma.$transaction([
+      this.prisma.$executeRaw`UPDATE "projects" SET "booking_code" = ${code.code} WHERE "id" = ${projectId}`,
+      // the accounts already synced with this Booking code now point at the project
+      this.prisma.$executeRaw`UPDATE "booking_user_projects" SET "project_id" = ${projectId} WHERE "project_code" = ${code.code}`,
+    ]);
     recordAudit(this.audit, actorId, 'update', 'project', projectId, { name: mine[0].name, changes: ['bookingCode'], before: { bookingCode: mine[0].bookingCode }, after: { bookingCode: code.code } });
     return { id: projectId, bookingCode: code.code };
   }
@@ -195,7 +216,10 @@ export class BookingSyncService {
   async unlinkProject(projectId: string, actorId?: string) {
     const mine = await this.prisma.$queryRaw<{ name: string; bookingCode: string | null }[]>`SELECT "name", "booking_code" AS "bookingCode" FROM "projects" WHERE "id" = ${projectId}`;
     if (!mine.length) throw new NotFoundException('Project not found');
-    await this.prisma.$executeRaw`UPDATE "projects" SET "booking_code" = NULL WHERE "id" = ${projectId}`;
+    await this.prisma.$transaction([
+      this.prisma.$executeRaw`UPDATE "booking_user_projects" SET "project_id" = NULL WHERE "project_id" = ${projectId}`,
+      this.prisma.$executeRaw`UPDATE "projects" SET "booking_code" = NULL WHERE "id" = ${projectId}`,
+    ]);
     recordAudit(this.audit, actorId, 'update', 'project', projectId, { name: mine[0].name, changes: ['bookingCode'], before: { bookingCode: mine[0].bookingCode }, after: { bookingCode: null } });
     return { id: projectId, bookingCode: null };
   }

@@ -1,5 +1,5 @@
 import {
-  BookingAgencyUser, LinkedUser, checkBookingCode, matchAgencyCode, placeholderEmail, planAgencyUserSync, reportProjectLinks,
+  BookingAgencyUser, LinkedUser, checkBookingCode, cleanProjects, matchAgencyCode, placeholderEmail, planAgencyUserSync, reportProjectLinks,
 } from './booking-sync.rules';
 
 const agencies = [{ id: 'ag1', code: 'AG-1' }, { id: 'ag2', code: 'AG-2' }];
@@ -149,5 +149,47 @@ describe('checkBookingCode', () => {
   it('accepts trimmed text and refuses empty, long, non-text and control characters', () => {
     expect(checkBookingCode(' MGB ')).toEqual({ ok: true, code: 'MGB' });
     for (const bad of ['', '  ', 'x'.repeat(65), 5, null, 'a\nb']) expect(checkBookingCode(bad).ok).toBe(false);
+  });
+});
+
+describe('project sets', () => {
+  const proj = (key: string, code: string | null = key.toUpperCase()) => ({ key, code, name: `Project ${key}`, status: 'active' });
+
+  it('are planned for accounts being created and for accounts that already exist, replacing what was stored', () => {
+    const p = planAgencyUserSync(
+      [bu('new1', 'AG-1', { projects: [proj('loveit')] }), bu('old1', 'AG-1', { projects: [proj('marina'), proj('olympus', null)] })],
+      agencies, [lu('old1')], FULL,
+    );
+    expect(p.projectSets).toEqual([
+      { bookingUserId: 'new1', projects: [proj('loveit')] },
+      { bookingUserId: 'old1', projects: [proj('marina'), proj('olympus', null)] },
+    ]);
+  });
+
+  it('an account Booking lists with no projects is given an empty set (access ends)', () => {
+    expect(planAgencyUserSync([bu('old1', 'AG-1', { projects: [] })], agencies, [lu('old1')], FULL).projectSets).toEqual([{ bookingUserId: 'old1', projects: [] }]);
+    expect(planAgencyUserSync([bu('old1', 'AG-1')], agencies, [lu('old1')], FULL).projectSets).toEqual([{ bookingUserId: 'old1', projects: [] }]);
+  });
+
+  it('nothing is planned for an account that is unmatched, a conflict, or switched off here', () => {
+    const p = planAgencyUserSync(
+      [bu('a', 'AG-404', { projects: [proj('x')] }), bu('b', 'AG-1', { projects: [proj('x')] }), bu('c', 'AG-1', { projects: [proj('x')] })],
+      agencies, [lu('b', { role: 'admin' }), lu('c', { isActive: false })], FULL,
+    );
+    expect(p.projectSets).toEqual([]);
+  });
+
+  it('cleanProjects lowers the key, drops unusable entries and repeats, and never invents a code', () => {
+    expect(cleanProjects([
+      { key: ' LoveIt ', code: ' LOVEIT ', name: ' Project LOVEIT ', status: 'active' },
+      { key: 'loveit', code: 'X', name: 'dup' },
+      { key: '', name: 'no key' }, { key: 'k', name: '' }, null, 5,
+      { key: 'marina', code: '', name: 'Marina' },
+    ])).toEqual([
+      { key: 'loveit', code: 'LOVEIT', name: 'Project LOVEIT', status: 'active' },
+      { key: 'marina', code: null, name: 'Marina', status: 'unknown' },
+    ]);
+    expect(cleanProjects(undefined)).toEqual([]);
+    expect(cleanProjects('x')).toEqual([]);
   });
 });

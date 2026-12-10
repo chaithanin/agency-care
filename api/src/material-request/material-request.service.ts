@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
+import { flow2Ids, isFlow2 } from '../material-requisition/flow2.shared';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
@@ -126,6 +127,9 @@ export class MaterialRequestService implements OnModuleInit {
     }
     if (q.agencyId) where.agencyId = q.agencyId;
     if (!seesAllMaterialRequests(actor) || q.scope === 'mine') where.createdById = actor.userId;
+    // Flow-2 requests (the agencies' Marketing Materials requisitions) have their own screens and their own rules.
+    const flow2 = await flow2Ids(this.prisma);
+    if (flow2.length) where.id = { notIn: flow2 };
 
     const rows = await this.prisma.materialRequest.findMany({ where, orderBy: { createdAt: 'desc' }, take: 500 });
     if (!rows.length) return [];
@@ -163,6 +167,8 @@ export class MaterialRequestService implements OnModuleInit {
   private async load(actor: MaterialActor, id: string) {
     const r = await this.prisma.materialRequest.findUnique({ where: { id } });
     if (!r || !canSeeMaterialRequest(actor, r)) throw new NotFoundException('Request not found');
+    // A flow-2 request is not decided here: the old Approve/Deliver would skip its second level, its payment check and its partial hand-overs.
+    if (await isFlow2(this.prisma, id)) throw new NotFoundException('Request not found');
     return r;
   }
 

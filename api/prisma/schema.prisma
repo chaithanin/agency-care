@@ -7086,3 +7086,18 @@ model BookingSsoJti {
   @@index([expiresAt])
   @@map("booking_sso_jti")
 }
+
+/// The projects Booking says a login may work in (synced; replaced per account on every sync).
+/// `project_id` is set only when an administrator has linked that Booking project code to a project here.
+model BookingUserProject {
+  bookingUserId String   @map("booking_user_id")
+  projectKey    String   @map("project_key")
+  projectCode   String?  @map("project_code")
+  projectId     String?  @map("project_id")
+  projectName   String   @map("project_name")
+  syncedAt      DateTime @default(now()) @map("synced_at")
+
+  @@id([bookingUserId, projectKey])
+  @@index([projectId])
+  @@map("booking_user_projects")
+}

@@ -5,7 +5,7 @@ that module written out for review (a test fails if they drift).
 
 | File | What |
 |---|---|
-| `001_up.sql` | Adds nullable/defaulted columns to 6 existing tables and creates 8 new tables. Idempotent. |
+| `001_up.sql` | Adds nullable/defaulted columns to 6 existing tables and creates 9 new tables. Idempotent. |
 | `001_down.sql` | Removes all of it. **Destroys** the new tables' data and the new columns. Back up first; needs approval. |
 
 ## It does not run on its own
