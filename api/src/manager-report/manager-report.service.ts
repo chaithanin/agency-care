@@ -25,7 +25,7 @@ import { byPerson, sumOf } from '../work-ledger/work-ledger.rules';
 import { WorkLedgerService, type ItemQuery } from '../work-ledger/work-ledger.service';
 import {
   ALL_TEAMS, DealMove, MISSED_CALL_STATUSES, callsBySeller, cleanTarget, contactSource, dealMoveOf, eachDay, latestMovePerDeal,
-  monthEndOf, monthOf, monthStartOf, moveStands, platformKey, targetAsOf, targetFigure, teamTarget,
+  ledgerVisitRow, monthEndOf, monthOf, monthStartOf, moveStands, platformKey, targetAsOf, targetFigure, teamTarget,
 } from './manager-report.rules';
 
 /** The two Freya reports the Marketing Report links to (web/src/pages/MarketingReportPage.tsx). */
@@ -81,7 +81,7 @@ const READ_GUARD = 50_000;
 /** What each figure counts, in words the page shows under the figure. */
 const COUNTING = {
   visitors: 'Office visits recorded in the period, as CRM 360 counts them (new-agency visits are listed apart).',
-  agencyVisits: "Visits to an agency's office from the team's plans and reports. Made = checked in, reported or finished; a visit made without a report is counted and marked in red.",
+  agencyVisits: "Visits to an agency's office from the team's plans and reports, appointments to visit an agency that took place, and V ticked on the Agency Matrix with no plan behind it - one visit in more than one of them is counted once. Made = checked in, reported or finished; a visit made without a report is counted and marked in red.",
   calls: "Calls and messages from the team's plans and reports, and below them the phone call log. Made = recorded, reported or finished; a report that is missing is marked in red.",
   onlineLeads: 'Customers registered in the period with lead type Online, as the Dashboard counts new leads.',
   marketing: 'Meta ad spend and impressions by day, from the same synced figures as the Marketing Report.',
@@ -369,22 +369,35 @@ export class ManagerReportService {
     // "planned" counts the done ones as well, so its list is the done rows plus these
     const notDoneIn = (bucket: SellerActivityBucket) => plannedIn(bucket).filter((p) => !isDonePlan(p)).map(planRow).reverse();
     const weVisitDone = doneIn('weVisit');
+    // The visits no plan holds - an appointment to visit the agency that took place, a V ticked on the
+    // Matrix with nothing behind it - as the work ledger counted them, after it kept each visit once.
+    const otherVisits = work.items.filter((i) => i.source !== 'plan' && i.kinds.includes('visit_agency') && (!one || i.people.includes(one.id)));
+    const otherAgencyIds = [...new Set(otherVisits.map((i) => i.agencyId).filter(Boolean))] as string[];
+    const otherAgency = new Map((otherAgencyIds.length
+      ? await this.prisma.agency.findMany({ where: { id: { in: otherAgencyIds } }, select: { id: true, code: true, name: true } }).catch(reads.emptyOn('the agencies visited'))
+      : []).map((a) => [a.id, `${a.code ?? ''} ${a.name ?? ''}`.trim()]));
+    const otherRows = otherVisits.map((i) => ledgerVisitRow(i, { person: empName, agency: otherAgency }));
     const bySellerVisits = new Map<string, { employeeId: string; seller: string; count: number; missing: number; agencies: Set<string> }>();
-    for (const p of weVisitDone) for (const id of reportsFor(p.employeeId, p.attendees ?? [])) {
+    const creditVisit = (id: string, reported: boolean, agencyId: string | null | undefined) => {
       const r = bySellerVisits.get(id) ?? { employeeId: id, seller: empName.get(id) ?? '—', count: 0, missing: 0, agencies: new Set<string>() };
       r.count++;
-      if (!p.report) r.missing++;
-      if (p.agency?.id) r.agencies.add(p.agency.id);
+      if (!reported) r.missing++;
+      if (agencyId) r.agencies.add(agencyId);
       bySellerVisits.set(id, r);
-    }
+    };
+    for (const p of weVisitDone) for (const id of reportsFor(p.employeeId, p.attendees ?? [])) creditVisit(id, !!p.report, p.agency?.id);
+    for (const r of otherRows) for (const id of r.people) creditVisit(id, r.reportComplete, r.agencyId);
+    const otherMissing = otherRows.filter((r) => !r.reportComplete).length;
     const agencyVisits = {
-      done: weVisitDone.length,
-      reported: weVisitDone.length - missing(weVisitDone),
-      missing: missing(weVisitDone),
-      planned: plannedIn('weVisit').length,
-      agencies: new Set(weVisitDone.map((p) => p.agency?.id).filter(Boolean)).size,
+      done: weVisitDone.length + otherRows.length,
+      reported: weVisitDone.length - missing(weVisitDone) + otherRows.length - otherMissing,
+      missing: missing(weVisitDone) + otherMissing,
+      // "planned" counts the done ones as well; a visit nobody planned is still one that was made
+      planned: plannedIn('weVisit').length + otherRows.length,
+      agencies: new Set([...weVisitDone.map((p) => p.agency?.id), ...otherRows.map((r) => r.agencyId)].filter(Boolean)).size,
       bySeller: [...bySellerVisits.values()].sort((a, b) => b.count - a.count).map((r) => ({ employeeId: r.employeeId, seller: r.seller, count: r.count, missing: r.missing, agencies: r.agencies.size })),
-      rows: weVisitDone.map(planRow).reverse(),
+      rows: [...weVisitDone.map(planRow), ...otherRows]
+        .sort((a, b) => b.date.localeCompare(a.date) || (b.time ?? '').localeCompare(a.time ?? '')),
       notDoneRows: notDoneIn('weVisit'),
       /** The agency came to us: the "Visit us" figure of the sellers' table. */
       visitUsRows: doneIn('visitUs').map(planRow).reverse(),

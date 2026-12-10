@@ -333,3 +333,46 @@ export function basisNote(basis: SoldBasis, totalsOf: MangoSalesTotals): string 
     + 'months apart, so the same month gives three different numbers. Cancellations are excluded '
     + `from the count and reported separately (${totalsOf.cancelled} in this period).`;
 }
+
+// ── How current the copy of Mango is ─────────────────────────────────────────────────────────
+
+/**
+ * How old a read of one company may be before a page says the figure is out of date. Mango is read at
+ * 06:00, 10:00, 13:00, 16:00 and 19:00 Bangkok (mango-sales.service.ts). The longest wait between two
+ * reads is the night, 19:00 to 06:00, eleven hours; older than twelve means a read was missed.
+ */
+export const MANGO_STALE_AFTER_HOURS = 12;
+
+export interface MangoFreshness {
+  /** The oldest of the companies' last reads: a figure is as current as its oldest part. Null when one was never read. */
+  readAt: string | null;
+  companies: { maincode: string; readAt: string | null }[];
+  /** The companies never read, or not read for longer than MANGO_STALE_AFTER_HOURS. */
+  stale: string[];
+}
+
+/**
+ * When each company was last read (2026-12-10: "it shows not up to date information").
+ *
+ * Every read stamps `syncedAt` on each row Mango still has, so a company's newest stamp is the time of
+ * its last good read. The read of one company can fail while the others work: the scheduled read logs
+ * it and goes on, and the company's rows stay as they were. One newest stamp across all the rows — what
+ * the pages showed before — hid that, so the stamp is taken per company and the page names the oldest.
+ * `expected` is the companies the service reads (MANGO_MAINCODE); a company with rows that is no
+ * longer read is not expected to be current.
+ */
+export function syncFreshness(
+  expected: readonly string[], lastRead: readonly { maincode: string; syncedAt: Date | null }[], now: Date,
+): MangoFreshness {
+  const at = new Map(lastRead.map((r) => [r.maincode, r.syncedAt]));
+  const codes = expected.length ? [...expected] : [...at.keys()].sort();
+  const limit = MANGO_STALE_AFTER_HOURS * 3_600_000;
+  const companies = codes.map((maincode) => {
+    const t = at.get(maincode) ?? null;
+    return { maincode, readAt: t ? new Date(t).toISOString() : null };
+  });
+  const stale = companies.filter((c) => !c.readAt || now.getTime() - Date.parse(c.readAt) > limit).map((c) => c.maincode);
+  const times = companies.map((c) => c.readAt);
+  const readAt = !times.length || times.some((t) => !t) ? null : (times as string[]).reduce((a, b) => (a < b ? a : b));
+  return { readAt, companies, stale };
+}

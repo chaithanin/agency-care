@@ -15,6 +15,7 @@ import { FIELD_VISIT_POSITIONS } from '../common/positions';
 import { WorkVisibilityService } from '../common/work-visibility';
 import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
+import { APPOINTMENT_DONE_STATUSES, APPOINTMENT_MARK_NOTE, apptTypeToMatrix } from './matrix-letters.rules';
 
 export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -39,13 +40,7 @@ function ymd(d: Date): string {
 // The same value as everywhere else, from one place.
 const bkkToday = bangkokToday;
 
-// Appointment.apptType → ช่องใน Matrix (ตรงกับตัวเลือกในฟอร์มสร้างนัด)
-function apptTypeToMatrix(apptType?: string | null): 'visit' | 'visit_us' | 'call' | 'bring_customer' {
-  if (apptType === 'site_visit') return 'visit';            // V — เราไปหา agency
-  if (apptType === 'call') return 'call';                   // C — นัดคุยทางโทร/LINE
-  if (apptType === 'bring_customer') return 'bring_customer'; // B — agency พาลูกค้ามา
-  return 'visit_us';                                        // U — showroom/อื่นๆ = agency มาหาเรา
-}
+// Appointment.apptType → ช่องใน Matrix: matrix-letters.rules.ts, which the work ledger reads too
 
 // Flags a mark can carry (follow-up needs). Accepts array, JSON string, or comma-separated string.
 const ALLOWED_TAGS = ['need_answer', 'need_contract', 'report'];
@@ -365,7 +360,7 @@ export class AgencyMatrixService {
         seen.add(key);
         out.push({
           id: `ap:${ap.id}`, agencyId: ap.agencyId, date: dstr, activityType: type,
-          status: ['completed', 'done', 'checked_in'].includes(ap.status) ? 'done' : 'planned',
+          status: APPOINTMENT_DONE_STATUSES.includes(ap.status) ? 'done' : 'planned',
           note: `Appointment${ap.meetingRoom ? ' @' + ap.meetingRoom : ''}`, reason: null, purpose: null, customerName: ap.customerName ?? null, tags: [],
           hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: ap.createdAt as Date | null,
           visitPlanId: null, taskId: null,
@@ -730,7 +725,7 @@ export class AgencyMatrixService {
 
     const setMark = (activityType: string) => this.prisma.agencyActivityMark.upsert({
       where: { agencyId_employeeId_date_activityType: { agencyId: agencyId, employeeId, date, activityType } },
-      create: { agencyId: agencyId, employeeId, date, activityType, status: 'done', note: '[appointment]', createdById: userId },
+      create: { agencyId: agencyId, employeeId, date, activityType, status: 'done', note: APPOINTMENT_MARK_NOTE, createdById: userId },
       update: { status: 'done' },
     });
     // ล้างต้อง clear ทั้ง mark + VisitPlan ไม่งั้น matrix synth กลับมาโชว์ใหม่
@@ -742,7 +737,7 @@ export class AgencyMatrixService {
     } else if (action === 'edit') {
       await clearCells(['call', 'visit', 'visit_us']);         // Rule 3 — แผนใหม่ ต้องโทรยืนยันใหม่
       await setMark('plan');
-    } else if (['completed', 'checked_in', 'done'].includes(appt.status)) {
+    } else if (APPOINTMENT_DONE_STATUSES.includes(appt.status)) {
       const actual = apptTypeToMatrix(appt.apptType);           // V / U / C / B ตามประเภทนัด
       await setMark('plan');
       await setMark('call');                                   // Rule 2 — มีนัดได้ = โทรนัดมาแล้ว

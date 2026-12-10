@@ -17,6 +17,7 @@ import StaffName from '../components/StaffName';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeletonBlock } from '../components/Skeletons';
 import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
+import { MangoFreshness, mangoReadText } from '../utils/mangoFreshness';
 import { businessMonth, businessToday } from '../utils/today';
 import { motionProps } from '../components/ui/chartMotion';
 
@@ -86,7 +87,11 @@ interface MangoRow {
 interface MangoData {
   basis: 'book' | 'contract' | 'transfer';
   from: string; to: string;
-  status: { connected: boolean; companies: string[]; rows: number; lastSyncedAt: string | null; note: string };
+  status: {
+    connected: boolean; companies: string[]; rows: number; lastSyncedAt: string | null; note: string;
+    /** Each company's last good read (absent from a server older than 2026-12-10). */
+    freshness?: MangoFreshness | null;
+  };
   totals: {
     rooms: number; value: number; sellers: number; projects: number; companies: number;
     cancelled: number; cancelledValue: number; noDate: number;
@@ -596,14 +601,19 @@ export default function OneReportTab() {
           </Alert>
         ) : (
           <>
-            {mango.status.lastSyncedAt && (
-              <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-                Read from Mango {formatDate(mango.status.lastSyncedAt)} · {mango.status.rows.toLocaleString()} rows cached
-              </Typography>
-            )}
+            {mango.status.lastSyncedAt && (() => {
+              // per company, so one company whose read keeps failing is named instead of hidden
+              const read = mangoReadText(mango.status.freshness);
+              return (
+                <Typography variant="caption" color={read?.warn ? 'warning.dark' : 'text.secondary'} fontWeight={read?.warn ? 600 : 400} display="block" mb={1}>
+                  {read ? read.text : `Read from Mango ${formatDate(mango.status.lastSyncedAt)}`} · {mango.status.rows.toLocaleString()} rows cached
+                  {read?.warn && (maySync ? ' · press Sync now to read it again' : ' · it is read again at the next scheduled time')}
+                </Typography>
+              );
+            })()}
             {!mango.status.lastSyncedAt && (
               <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-                Mango has not been read yet. It is read by itself at 06:00 Bangkok time
+                Mango has not been read yet. It is read by itself at 06:00, 10:00, 13:00, 16:00 and 19:00 Bangkok time
                 {maySync ? ', or press Sync now.' : '.'}
               </Typography>
             )}

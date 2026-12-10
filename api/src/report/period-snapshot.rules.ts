@@ -1,4 +1,7 @@
+import { broughtACustomer } from '../common/agency-brought';
 import { effectiveStatus, isLive } from '../holding/holding.rules';
+import type { MangoFreshness } from '../integrations/mango-re/mango-sales.rules';
+import { officeVisitKinds } from '../work-ledger/work-ledger.rules';
 import type { SalesListRow } from './sales-list.rules';
 
 /**
@@ -21,14 +24,23 @@ export interface PeriodSnapshot {
    */
   closed: { deals: number; units: number; value: number; cancelled: number; source: 'mango' | 'agency_care' };
   /**
-   * The Holding / Reservation bucket of the deal board, as it stands now (owner, 2026-11-26), with
-   * how many of those entered it inside the period. `startedInPeriod` is that same count, kept under
-   * its old name for any reader that still asks for it.
+   * The Holding / Reservation bucket of the deal board, as it stands NOW (owner, 2026-11-26) — not
+   * for the period, whatever dates the page shows, and labelled so (2026-12-10: a one-day report of
+   * 7 December and a week's report both said 8, under their own dates). `enteredInPeriod` is the part
+   * of it that entered the column inside the period; `startedInPeriod` is that same count under its old
+   * name. `roomsGone` counts the deals whose room the unit list already has as booked or sold: they
+   * should have moved on to a sale, and are the "not up to date" part of the figure.
    */
   holding: {
     liveNow: number; holding: number; reservation: number; enteredInPeriod: number;
-    startedInPeriod: number; units: number; amount: number;
+    startedInPeriod: number; units: number; amount: number; roomsGone: number;
   };
+  /**
+   * How current each figure is. The customers and the deal board are read live; Mango is a copy of
+   * Mango, read five times a day, and `mango` says when each company was last read (null when Mango
+   * is not connected). `asOf` is when this answer was made: the moment "on hold now" means.
+   */
+  freshness: { asOf: string; mango: MangoFreshness | null };
   basis: { customers: string; closed: string; holding: string };
 }
 
@@ -44,6 +56,23 @@ export interface SnapshotVisit {
   customerKind?: string | null;
   agencyId?: string | null;
   broughtCustomer?: string | null;
+  visitType?: string | null;
+  purpose?: string | null;
+}
+
+/**
+ * Was a customer on this office visit? (2026-12-10: "this data is not correct")
+ *
+ * The figure counted every office visit as a customer, so an agent who came to the office alone was
+ * counted under the name the visit is filed under — the 12 "customers" of 7 December took in agencies
+ * that CRM 360 lists, that same day, as come without a customer. It is the work ledger's answer now (`officeVisitKinds`):
+ * a visit is a customer's when it is Have Customer or Old Customer. An agency alone, an orientation
+ * without a customer and a new agency met for the first time are not, and are counted under "They
+ * visited us" and "New agency" instead.
+ */
+export function isCustomerVisit(v: SnapshotVisit): boolean {
+  const kinds = officeVisitKinds(v);
+  return kinds.includes('have_customer') || kinds.includes('old_customer');
 }
 
 /**
@@ -63,17 +92,28 @@ export function customerIdentity(v: SnapshotVisit, index: number): string {
   return `person:${name}|${phone}`;
 }
 
+/** The visits of customers, in the order given: what the figure counts and its list shows. */
+export function customerVisits<V extends SnapshotVisit>(visits: readonly V[]): V[] {
+  return visits.filter(isCustomerVisit);
+}
+
+/** "By agency" is the CRM 360 answer to "Did the agency bring a customer?" (common/agency-brought). */
 export function customerTally(visits: SnapshotVisit[]): PeriodSnapshot['customers'] {
   const seen = new Set<string>();
   const newOnes = new Set<string>();
   const broughtBy = new Set<string>();
-  visits.forEach((v, i) => {
+  customerVisits(visits).forEach((v, i) => {
     const id = customerIdentity(v, i);
     seen.add(id);
     if (v.customerKind === 'new') newOnes.add(id);
-    if (v.agencyId && v.broughtCustomer === 'yes') broughtBy.add(id);
+    if (broughtACustomer(v)) broughtBy.add(id);
   });
   return { total: seen.size, newCustomers: newOnes.size, agencyBrought: broughtBy.size };
+}
+
+/** Of the deals on hold now, those whose room the unit list already has as booked or sold. */
+export function roomsGoneCount(rows: readonly { roomsGone?: readonly string[] | null }[]): number {
+  return rows.filter((r) => (r.roomsGone?.length ?? 0) > 0).length;
 }
 
 /**
@@ -131,15 +171,21 @@ export function holdingTally(holdings: SnapshotHolding[], now: Date): { startedI
 /** Kept with the figures so a reader never has to guess which question a number answers. */
 export const PERIOD_SNAPSHOT_BASIS = {
   customers:
-    'Distinct customers who came in during the period — a customer who visited three times counts '
-    + 'once. Identified by their lead record, or by name and phone when there is none.',
+    'Distinct customers who came to us during the period, from the office visits — a customer who '
+    + 'visited three times counts once. Identified by their lead record, or by name and phone when '
+    + 'there is none. An agent who came without a customer, an orientation without one and a new '
+    + 'agency are visits, not customers, and are not counted here.',
   closed:
     'Rooms booked in Mango in the period (by book date), cancellations not counted, valued at the net '
-    + 'price — the same figures as the Mango sales report. When Mango is not connected, the deals '
-    + 'moved to a won stage in Agency Care are shown instead.',
+    + 'price — the same figures as the Mango sales report. Cancelled: rooms Mango cancelled in the '
+    + 'period. Mango is read five times a day (06:00, 10:00, 13:00, 16:00 and 19:00) and the time of '
+    + 'the last read is shown beside the figure. When Mango is not connected, the deals moved to a won '
+    + 'stage in Agency Care are shown instead.',
   holding:
-    'Deals sitting in the Holding / Reservation column of the deal board right now — the same deals '
-    + 'the CRM 360° card lists — and how many of them entered that column during the period.',
+    'Deals sitting in the Holding / Reservation column of the deal board right now, whatever dates the '
+    + 'report shows — the same deals the CRM 360° card lists — and how many of them entered that '
+    + 'column during the period. A deal whose room the unit list already has as booked or sold is '
+    + 'counted, and flagged: it should have moved on to a sale.',
 };
 
 /** Which figure the drill-down is listing. */
