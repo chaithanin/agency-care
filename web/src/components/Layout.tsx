@@ -415,6 +415,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       // labelled "Units" and sat under Price List, where people looking for a unit
       // found a leaflet cupboard and the marketing team found nothing at all.
       { to: '/inventory', label: 'Marketing Materials', icon: <Inventory2RoundedIcon /> },
+      // The agency requisitions (approve, hand over, payments). The page itself says so when the account has no part in them.
+      { to: '/marketing-requisitions', label: 'Material Requisitions', icon: <Inventory2RoundedIcon /> },
       { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/construction', label: 'Construction', icon: <EngineeringRoundedIcon /> },
       { to: '/master-data', label: 'Master Data', icon: <StorageRoundedIcon /> },

@@ -58,7 +58,7 @@ let refreshing: Promise<string> | null = null;
 // - Redirects AT MOST ONCE (module flag; resets naturally on the full page load it causes).
 // - Never fires on public pages (login / LIFF) so a failed login attempt still shows its error.
 // - Clears ONLY the auth tokens (localStorage) — impersonation backups in sessionStorage are untouched.
-const PUBLIC_PATHS = ['/login', '/line-link', '/line'];
+const PUBLIC_PATHS = ['/login', '/line-link', '/line', '/sso/booking'];
 let sessionExpiredRedirected = false;
 function exitToLogin() {
   // The public-path check comes FIRST: on the login page there is no session to end and no poller

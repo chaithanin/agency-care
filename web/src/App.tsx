@@ -10,6 +10,8 @@ import PermissionGate from './components/PermissionGate';
 import DataNoticeGate from './components/DataNoticeGate';
 // Eager: pre-auth / public entry points — load instantly, no code-split.
 import LoginPage from './pages/LoginPage';
+import SsoBookingPage from './materials/SsoBookingPage';
+import AgencyPortalEntry from './materials/PortalApp';
 import LineLinkPage from './pages/LineLinkPage';
 // Marketing pages: the system administrator only, for now (owner, 2026-11-27)
 import { MarketingOnly } from './auth/marketingAccess';
@@ -20,6 +22,8 @@ import { AgencyInboxOnly } from './auth/agencyInboxAccess';
 // Route-level code-splitting (#20): every page below loads on demand, so the initial
 // bundle no longer ships all ~85 pages. Each becomes its own async chunk.
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const StaffListPage = lazy(() => import('./materials/StaffPages').then((m) => ({ default: m.StaffListPage })));
+const StaffDetailPage = lazy(() => import('./materials/StaffPages').then((m) => ({ default: m.StaffDetailPage })));
 const ChatPage = lazy(() => import('./pages/ChatPage'));
 const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
 const ActivityPlanPage = lazy(() => import('./pages/ActivityPlanPage'));
@@ -200,6 +204,7 @@ export default function App() {
       <AppThemeProvider>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/sso/booking" element={<SsoBookingPage />} />
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </AppThemeProvider>
@@ -210,7 +215,7 @@ export default function App() {
   // withdrawal of privileges (see auth/roleAccess).
   const isManager = isAboveSales(user);
 
-  return (
+  const tree = (
     <AppThemeProvider>
       {/* The daily data-property warning: nothing below mounts until it is accepted (2026-12-10). */}
       <DataNoticeGate>
@@ -219,6 +224,8 @@ export default function App() {
       <Layout>
       <Suspense fallback={<Splash />}>
       <Routes>
+        <Route path="/marketing-requisitions" element={<StaffListPage />} />
+        <Route path="/marketing-requisitions/:id" element={<StaffDetailPage />} />
         {isManager ? (
           <>
             <Route path="/" element={<Navigate to="/home" replace />} />
@@ -504,4 +511,7 @@ export default function App() {
       </DataNoticeGate>
     </AppThemeProvider>
   );
+  // An agency's own login gets the requisition portal when it is switched on; otherwise the screens it always had.
+  if (user.role === 'agency_user') return <AgencyPortalEntry fallback={tree} />;
+  return tree;
 }
