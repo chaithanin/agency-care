@@ -64,7 +64,9 @@ describe('Leads board card (#7)', () => {
   it('the card shows date AND time, in Bangkok', () => {
     const page = web('pages', 'DealsPage.tsx');
     expect(page).toMatch(/fmtDateTime = .*hour: '2-digit', minute: '2-digit'.*timeZone: 'Asia\/Bangkok'/);
-    expect(page).toContain('Added {fmtDateTime(d.createdAt)}');
+    // since 2026-12-10 with 'Today' and 'Yesterday' for the two latest days (components/deal/DealCardFacts.tsx)
+    expect(page).toContain('<DealAdded at={d.createdAt} />');
+    expect(web('components', 'deal', 'DealCardFacts.tsx')).toContain('Added {whenText(at)}');
     expect(page).toMatch(/<PhotoStrip photos=\{d\.latestVisit\.photos\}/);
   });
 });

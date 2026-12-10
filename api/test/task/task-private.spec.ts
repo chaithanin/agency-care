@@ -275,6 +275,7 @@ describe('every reader of tasks', () => {
     'agency-onboarding/agency-onboarding.service.ts': 'tasks it made itself, to move them',
     'agency-request-task/agency-request-task.service.ts': 'the task of its own request',
     'approvals/approval-request.service.ts': 'the task of its own request',
+    'audit-logs/audit-scope.ts': 'ids only, to narrow the History; the controller still removes the private ones (`hiddenTaskIds`) - test/audit/activity-history-online-scope.spec.ts',
     'automation/automation.scheduler.ts': 'reminders to the people on the task',
     'automation/automation.service.ts': 'looks for a duplicate',
     'deals/deal-activity.ts': 'asks with the rule deals.service.ts hands it (`seenTasks`) - test/deals/deal-activity.spec.ts',

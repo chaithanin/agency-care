@@ -110,7 +110,8 @@ describe('searching deals by tag', () => {
   it('every word must match something — two words are ANDed, each with its own tag matches', async () => {
     const { service, queries, manager } = make({ tagLabels: ['Online', 'VIP'] });
     await service.board(manager, { q: 'online vip' });
-    const clauses = and(queries[0]).filter((c) => c.OR);
+    // the search words' clauses; the board's own (the legacy scope, written with its NULL) are not words
+    const clauses = and(queries[0]).filter((c) => c.OR && JSON.stringify(c.OR).includes('customerName'));
     expect(clauses).toHaveLength(2);
     expect(clauses[0].OR).toContainEqual({ labels: { hasSome: ['Online'] } });
     expect(clauses[1].OR).toContainEqual({ labels: { hasSome: ['VIP'] } });

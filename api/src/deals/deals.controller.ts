@@ -210,8 +210,10 @@ export class DealsController {
     @Query('dateField') dateField?: string,
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
+    /** sales | online | all (default): the board the report is opened from - pipeline.rules.ts */
+    @Query('pipeline') pipeline?: string,
   ) {
-    return this.service.report(user, { period, owner, closer, dateField, dateFrom, dateTo });
+    return this.service.report(user, { period, owner, closer, dateField, dateFrom, dateTo, pipeline });
   }
 
   // ส่ง deal เข้า CTN Booking system (Google Sheet) — Manager/Admin only (ไม่รวม closer/sales)
