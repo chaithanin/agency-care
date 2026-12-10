@@ -256,8 +256,9 @@ describe('Manager Report: the numbers that opened nothing', () => {
   it('the numbers against a target, and in the sellers\' table, list the ledger\'s own items', async () => {
     const list = jest.fn(async () => ({ total: 0, rows: [] }));
     const svc = new ManagerReportService({} as never, {} as never, {} as never, { list } as never);
-    await svc.work({ from: '2026-12-01', to: '2026-12-31', employeeId: 'e1', kind: 'visit_agency' });
-    // everyone's: the roles that may open this report see every seller in it
+    await svc.work({ id: 'boss', role: 'manager' } as never, { from: '2026-12-01', to: '2026-12-31', employeeId: 'e1', kind: 'visit_agency' });
+    // everyone's for a manager; since the owner's 2026-12-10 rule a closer gets their own or their team's
+    // (manager-report.service.ts `reachFor`, tested in test/security/seller-sight-sc.spec.ts)
     expect(list).toHaveBeenCalledWith({ from: '2026-12-01', to: '2026-12-31', employeeId: 'e1', kind: 'visit_agency' }, null);
   });
 });

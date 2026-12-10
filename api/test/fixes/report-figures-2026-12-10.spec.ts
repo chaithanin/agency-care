@@ -66,7 +66,8 @@ describe('Customers: the people who came, not every visit', () => {
 
   it('the list is built from the same rule as the figure', () => {
     const service = API('report', 'report.service.ts');
-    expect(service).toContain('const visits = customerVisits(await this.prisma.officeVisit.findMany({');
+    // the customers' rule, over the visits the viewer may see (the sellers' sight rule)
+    expect(service).toContain('const visits = customerVisits(await this.dealsInSight(sight, everyVisit));');
     expect(service).toContain('customers: customerTally(visits)');
     expect(service).toContain('brought: broughtACustomer(v)');
   });

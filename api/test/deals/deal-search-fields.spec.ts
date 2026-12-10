@@ -137,9 +137,12 @@ describe("searching a deal by the customer's email", () => {
     const { service, queries } = make({ leadsByEmail: { somchai: ['lead-1'] } });
     const seller = { id: 'u2', role: 'sales', activeRole: 'sales' } as never;
     await service.board(seller, { q: 'somchai' });
-    const and = (queries[0].AND ?? []) as { OR?: Record<string, unknown>[] }[];
+    // Since the owner's 2026-12-10 rule the visibility clause is the shared deal sight
+    // (deals/deal-sight.ts), and reading that sight first reads the seller's own deals - so the board's
+    // query is the last one, not the first.
+    const and = (queries[queries.length - 1].AND ?? []) as { OR?: Record<string, unknown>[] }[];
     // the first AND member is the visibility OR; the search terms are separate members
-    expect(and[0].OR).toContainEqual({ saleId: 'u2' });
+    expect(and[0].OR).toContainEqual({ saleId: { in: ['u2'] } });
     expect(and.length).toBeGreaterThan(1);
   });
 

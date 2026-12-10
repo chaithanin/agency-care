@@ -16,6 +16,7 @@ import { WorkVisibilityService } from '../common/work-visibility';
 import { onTaskWhere, taskMatrixType } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
 import { APPOINTMENT_DONE_STATUSES, APPOINTMENT_MARK_NOTE, apptTypeToMatrix } from './matrix-letters.rules';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
 
 export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -66,7 +67,24 @@ export class AgencyMatrixService {
     private visibility: WorkVisibilityService,
     // History drawer (owner, 2026-12-01). Optional so the specs that build this with fakes keep working.
     @Optional() private audit?: AuditService,
+    // The seller's onboardings on their matrix (owner, 2026-12-10). Optional, like the audit above.
+    @Optional() private onboarding?: AgencyOnboardingService,
   ) {}
+
+  /**
+   * The seller's onboardings, beside the marks rather than among them (owner, 2026-12-10: "what is
+   * marked in onboarding needs to show in the agency matrix page also, as the plan of the seller").
+   * Kept apart from the cell letters on purpose: it adds no activity type and changes no mark, so the
+   * letters stay one concern. An agency of theirs the matrix does not list yet gets its row.
+   */
+  private async onboardingOf(employeeId: string, dayKeys: string[], agencies: Array<{ id: string } | null>) {
+    if (!this.onboarding) return null;
+    const got = await this.onboarding.onMatrix(employeeId, dayKeys).catch(() => null);
+    if (!got) return null;
+    const listed = new Set(agencies.map((a) => a?.id));
+    for (const a of got.agencies) if (!listed.has(a.id)) agencies.push(a as never);
+    return { rows: got.rows, cells: got.cells };
+  }
 
   /**
    * One History row for a person's own change to the Matrix, against the agency (the Matrix's
@@ -396,8 +414,11 @@ export class AgencyMatrixService {
       });
     }
 
+    const onboarding = await this.onboardingOf(employeeId, dayKeys, agencies);
+
     return {
       employee,
+      onboarding,
       days: dayKeys.map((d) => {
         const dt = new Date(d + 'T00:00:00.000Z');
         return { date: d, dow: dt.getUTCDay(), dom: dt.getUTCDate() };

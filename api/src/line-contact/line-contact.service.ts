@@ -5,6 +5,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from '../notification/line.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { isLineUserId } from '../line-rich-menu/rich-menu.definitions';
+import { CustomerSightService } from '../common/customer-sight';
+import { sightIds, sightService, type SightIds } from '../common/sight-ids';
 
 /** Broadcast types that are internal-only (rule 4) — may only go to the `sales` audience. */
 export const INTERNAL_TYPES = ['hr', 'it', 'training'];
@@ -42,6 +44,35 @@ export class LineContactService {
     // Optional so the specs that build this service by hand keep working (History, 2026-12-01).
     @Optional() private audit?: AuditService,
   ) {}
+
+  private sightSvc?: CustomerSightService;
+  private get sight(): CustomerSightService {
+    return (this.sightSvc ??= sightService(this.prisma));
+  }
+
+  /**
+   * Which LINE contacts a person may read (owner, 2026-12-10 — common/customer-sight.ts). A manager:
+   * every one. Anyone else: only the contacts linked to a customer or an agency in their sight. A
+   * contact linked to nobody (Unclassified), or only to staff, is nobody's customer or agency, and is
+   * left to the managers who classify it — the safe side of an open question, flagged to the owner.
+   * These used to be every follower's phone and email, and the customers matched to them, for anybody.
+   */
+  private async contactSight(user: RequestUser): Promise<{ ids: SightIds; where: Record<string, unknown> | null }> {
+    const ids = await sightIds(this.prisma, await this.sight.sightFor(user));
+    if (ids.all) return { ids, where: null };
+    return { ids, where: { roles: { some: { OR: [{ customerLeadId: { in: ids.leadIds } }, { agencyId: { in: ids.agencyIds } }] } } } };
+  }
+
+  /** Refuse a contact outside the sight; an id that does not exist is "not found". */
+  private async assertContact(user: RequestUser, id: string): Promise<SightIds> {
+    const { ids, where } = await this.contactSight(user);
+    if (!where) return ids;
+    const seen = await this.prisma.lineContact.findFirst({ where: { AND: [{ id }, where] }, select: { id: true } });
+    if (seen) return ids;
+    const exists = await this.prisma.lineContact.findUnique({ where: { id }, select: { id: true } });
+    if (!exists) throw new NotFoundException('Contact not found');
+    throw new ForbiddenException('This LINE contact is not linked to a customer or an agency of yours.');
+  }
 
   // ── Permissions (server-side; decided on user.role, matching this repo's convention) ──
   private isManager(user: Pick<RequestUser, 'role'>) {
@@ -146,8 +177,11 @@ export class LineContactService {
   }
 
   // ── Contacts list / detail ────────────────────────────────────────────────
-  async list(q: { search?: string; type?: string; status?: string; project?: string; agencyId?: string; assignedSellerId?: string }) {
+  async list(user: RequestUser, q: { search?: string; type?: string; status?: string; project?: string; agencyId?: string; assignedSellerId?: string }) {
     const where: any = {};
+    const { ids, where: inSight } = await this.contactSight(user);
+    // in an AND, so the type / agency / seller filters on `roles` cannot replace it
+    if (inSight) where.AND = [inSight];
     if (q.status) where.status = q.status;
     if (q.search?.trim()) {
       const s = q.search.trim();
@@ -166,7 +200,9 @@ export class LineContactService {
     const rows = await this.prisma.lineContact.findMany({
       where, orderBy: { followedAt: 'desc' }, take: 300, include: { roles: true },
     });
-    const agencyIds = [...new Set(rows.flatMap((r) => r.roles.map((x) => x.agencyId)).filter(Boolean))] as string[];
+    // the company shown is an agency in sight: another agency on the same person stays unnamed
+    const agencyIds = ([...new Set(rows.flatMap((r) => r.roles.map((x) => x.agencyId)).filter(Boolean))] as string[])
+      .filter((id) => ids.all || ids.agencyIds.includes(id));
     const agencies = agencyIds.length
       ? await this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } })
       : [];
@@ -182,11 +218,14 @@ export class LineContactService {
     }));
   }
 
-  async detail(id: string) {
+  /** One contact, for a person who may read it; `user` absent = an internal caller that already checked. */
+  async detail(id: string, user?: RequestUser) {
+    const ids: SightIds = user ? await this.assertContact(user, id) : { all: true };
     const c = await this.prisma.lineContact.findUnique({ where: { id }, include: { roles: true } });
     if (!c) throw new NotFoundException('Contact not found');
-    const agencyIds = c.roles.map((r) => r.agencyId).filter(Boolean) as string[];
-    const leadIds = c.roles.map((r) => r.customerLeadId).filter(Boolean) as string[];
+    // another seller's customer or agency on the same person is not named
+    const agencyIds = (c.roles.map((r) => r.agencyId).filter(Boolean) as string[]).filter((x) => ids.all || ids.agencyIds.includes(x));
+    const leadIds = (c.roles.map((r) => r.customerLeadId).filter(Boolean) as string[]).filter((x) => ids.all || ids.leadIds.includes(x));
     const empIds = [...c.roles.map((r) => r.employeeId), ...c.roles.map((r) => r.assignedSellerId)].filter(Boolean) as string[];
     const [agencies, leads, emps] = await Promise.all([
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
@@ -208,23 +247,30 @@ export class LineContactService {
   }
 
   /** Possible CustomerLead matches by phone (last 9 digits) or email — for the Customer role. */
-  async possibleLeads(id: string) {
+  async possibleLeads(id: string, user: RequestUser) {
+    // only for a contact the person may read, and only customers in their sight (owner, 2026-12-10)
+    const ids = await this.assertContact(user, id);
+    const inSight = (leadId: string) => ids.all || ids.leadIds.includes(leadId);
     const c = await this.prisma.lineContact.findUnique({ where: { id }, select: { phone: true, email: true } });
     if (!c) throw new NotFoundException('Contact not found');
     const out: { id: string; name: string; phone: string | null; matchedBy: string }[] = [];
     const digits = (c.phone ?? '').replace(/\D/g, '');
     if (digits.length >= 8) {
       const tail = digits.slice(-9);
+      // the sight goes into the query, so the five found are five of theirs
       const rows = await this.prisma.$queryRawUnsafe<{ id: string; name: string; phone: string | null }[]>(
         `SELECT id, name, phone FROM customer_leads
-         WHERE right(regexp_replace(coalesce(phone,''), '\\D', '', 'g'), 9) = $1
-            OR right(regexp_replace(coalesce(mobile,''), '\\D', '', 'g'), 9) = $1 LIMIT 5`, tail,
+         WHERE (right(regexp_replace(coalesce(phone,''), '\\D', '', 'g'), 9) = $1
+            OR right(regexp_replace(coalesce(mobile,''), '\\D', '', 'g'), 9) = $1)
+           ${ids.all ? '' : 'AND id = ANY($2::text[])'} LIMIT 5`,
+        ...(ids.all ? [tail] : [tail, ids.leadIds]),
       ).catch(() => []);
-      out.push(...rows.map((r) => ({ ...r, matchedBy: 'phone' })));
+      out.push(...rows.filter((r) => inSight(r.id)).map((r) => ({ ...r, matchedBy: 'phone' })));
     }
     if (c.email?.includes('@')) {
       const rows = await this.prisma.customerLead.findMany({
-        where: { email: { equals: c.email, mode: 'insensitive' } }, select: { id: true, name: true, phone: true }, take: 5,
+        where: { email: { equals: c.email, mode: 'insensitive' }, ...(ids.all ? {} : { id: { in: ids.leadIds } }) },
+        select: { id: true, name: true, phone: true }, take: 5,
       }).catch(() => []);
       for (const r of rows) if (!out.some((o) => o.id === r.id)) out.push({ ...r, matchedBy: 'email' });
     }

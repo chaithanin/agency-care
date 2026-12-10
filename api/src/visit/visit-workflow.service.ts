@@ -757,11 +757,16 @@ export class VisitWorkflowService {
   }
 
   // ── Manager dashboard: who is on which step, and how far along ────────────
-  async managerBoard(date?: string) {
+  /**
+   * `employeeIds` is whose plans the caller may see (VisitService.boardScope): `null` for management,
+   * a team lead's team, or just themselves. The closer role used to open every seller's board with
+   * the agency of each visit; since 2026-12-10 it opens what the shared sight does.
+   */
+  async managerBoard(date?: string, employeeIds: string[] | null = null) {
     const day = date ?? bangkokToday();
     const range = dayRangeFilter(day, day, 'The board date')!;
     const plans = await this.prisma.visitPlan.findMany({
-      where: { planDate: range },
+      where: { planDate: range, ...(employeeIds ? { employeeId: { in: employeeIds } } : {}) },
       include: {
         agency: { select: { id: true, name: true } },
         employee: { select: { id: true, name: true } },

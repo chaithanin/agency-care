@@ -97,7 +97,7 @@ describe('the page', () => {
   });
 
   it('the list under the figures is the filtered one, with a way back', () => {
-    expect(page).toContain('{overviewItems.map(a => (');
+    expect(page).toContain('{overviewItems.map(a => {');
     // 2026-11-18: the rule takes the server's Bangkok day, for the Overdue figure
     expect(page).toContain('dashboard.todayItems.filter((a) => inOverviewFilter(a, overviewFilter, dashboard.today))');
     expect(page).toContain(`onClick={() => setOverviewFilter('all')}>Show all</Button>`);

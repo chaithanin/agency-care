@@ -33,6 +33,7 @@ export class OfficeVisitController {
 
   @Get()
   list(
+    @CurrentUser() user: RequestUser,
     @CurrentUser('id') userId: string,
     @CurrentUser('role') role: string,
     @Query('from') from?: string,
@@ -51,7 +52,7 @@ export class OfficeVisitController {
   ) {
     return this.svc.list(userId, role, {
       from, to, saleId, agencyId, purpose, status, search, limit, leadId, customerKind, customerPurpose, project, unit,
-    });
+    }, user);
   }
 
   /**
@@ -70,8 +71,8 @@ export class OfficeVisitController {
   }
 
   @Get(':id/history')
-  history(@Param('id') id: string) {
-    return this.svc.history(id);
+  history(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    return this.svc.history(id, user);
   }
 
   @Patch(':id')

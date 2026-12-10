@@ -7,7 +7,7 @@ import { api, errMsg } from '../../../api/client';
 import EmptyState from '../../../components/EmptyState';
 import LoadError from '../../../components/LoadError';
 import { businessMonth, businessToday } from '../../../utils/today';
-import { dayLabel, monthWeeks, shiftMonth, type Channel } from '../../../utils/inbox';
+import { dayLabel, monthWeeks, shiftMonth, spaceParams, type Channel, type InboxSpace } from '../../../utils/inbox';
 import { ChannelIcon } from './ChannelAvatar';
 import { useInboxRefresh } from './useInboxRefresh';
 
@@ -16,7 +16,7 @@ const FITS = 3;
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 /** The follow-ups of a month. A press opens the chat; on a phone it is a list, day by day. */
-export default function FollowUpCalendar({ onOpenChat }: { onOpenChat: (id: string) => void }) {
+export default function FollowUpCalendar({ space, onOpenChat }: { space: InboxSpace; onOpenChat: (id: string) => void }) {
   const [sp, setSp] = useSearchParams();
   const theme = useTheme();
   const narrow = useMediaQuery(theme.breakpoints.down('md'));
@@ -29,9 +29,9 @@ export default function FollowUpCalendar({ onOpenChat }: { onOpenChat: (id: stri
 
   const load = useCallback(() => {
     const mine = ++asked.current;
-    api.get<Due[]>('/online-sale/inbox/calendar', { params: { month } })
+    api.get<Due[]>('/online-sale/inbox/calendar', { params: { month, ...spaceParams(space) } })
       .then((r) => { if (mine === asked.current) { setItems(r.data); setError(''); } }).catch((e) => { if (mine === asked.current) setError(errMsg(e)); });
-  }, [month]);
+  }, [month, space]);
   useEffect(() => { setItems(null); load(); }, [load]);
   useInboxRefresh(load);
 

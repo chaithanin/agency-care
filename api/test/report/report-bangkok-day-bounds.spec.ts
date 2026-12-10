@@ -110,8 +110,10 @@ describe('every timestamp column in the file takes the instant pair', () => {
 
 describe('the date-only columns keep their midnights', () => {
   it('periodDate and planDate still read the gte/lte pair in the seller dashboard', () => {
-    expect(code).toContain('where: { periodDate: { gte, lte } }');
-    expect(code).toContain('where: { planDate: { gte, lte } }');
+    // The `where` gained the reader's sight beside the date (owner, 2026-12-10), so the pair is
+    // matched as a clause rather than as the whole `where`.
+    expect(code).toContain('where: { periodDate: { gte, lte },');
+    expect(code).toMatch(/where: \{\s*planDate: \{ gte, lte \},/);
   });
 
   it('bookingDate and depositDate still read fromD/toD', () => {

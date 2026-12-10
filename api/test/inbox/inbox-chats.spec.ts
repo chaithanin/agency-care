@@ -12,8 +12,9 @@ const wa = (id: string, x = {}) => ({ id, wamid: `w-${id}`, phoneNumberId: NUMBE
 afterEach(() => { delete process.env.META_WA_REPLIES_ENABLED; delete process.env.META_DM_REPLIES_ENABLED; jest.restoreAllMocks(); });
 
 describe('who may use it', () => {
-  it('Online Sale and managers; a field seller is refused on every service', async () => {
-    const w = world({ inboxConversation: [chat('a')] });
+  it('Online Sale and managers; a field seller is refused the Unified Inbox on every service', async () => {
+    // a field seller may open the Agency Inbox (agency-inbox.spec.ts), never a chat with a customer or its card
+    const w = world({ inboxConversation: [chat('a')], inboxCard: [{ id: 'x', pipelineId: 'sales', subjectKey: 'chat:a', conversationId: 'a', stageId: 'received' }] });
     await expect(w.inbox.setup(ont)).resolves.toMatchObject({ me: { employeeId: 'e-ont', name: 'Ont Online' } });
     const sak = as('u-sal');
     for (const call of [
@@ -95,11 +96,16 @@ describe('the list and its filters', () => {
       lead('due', { ownerIds: ['e-sal'], nextFollowUpAt: ago(30) })],
     inboxConversation: [
       chat('1', { customerLeadId: 'mine', contactType: 'customer' }), chat('2', { customerLeadId: 'free', contactType: 'customer', lastDirection: 'out', labels: ['VIP'] }), chat('3', { customerLeadId: 'named', contactType: 'customer' }),
-      chat('4', { customerLeadId: 'lost', contactType: 'customer', status: 'resolved' }), chat('5', { assigneeId: 'e-ont' }), chat('6', { contactType: 'agency' }), chat('7', { customerLeadId: 'due', contactType: 'customer' }),
+      chat('4', { customerLeadId: 'lost', contactType: 'customer', status: 'resolved' }), chat('5', { assigneeId: 'e-ont' }), chat('6', { contactType: 'staff' }), chat('7', { customerLeadId: 'due', contactType: 'customer' }),
       chat('8', { blockedAt: new Date(), labels: ['Rude'] }), chat('9', { deletedAt: new Date(), labels: ['Gone'] }),
+      // with an agency: in the Agency Inbox (2026-12-10), so in none of the lists, counts or labels below
+      chat('g', { contactType: 'agency', agencyId: 'ag1', labels: ['Agent'], followUpAt: new Date(Date.now() + 3600_000 * 24) }),
       chat('w', { channel: 'whatsapp', accountId: NUMBER, contactId: '66812345678', name: null, followUpAt: new Date(Date.now() + 3600_000 * 24) }),
     ],
-    inboxMessage: [{ conversationId: '6', direction: 'in', text: 'Is 50% off real?', sentAt: ago(24 * 40) }, { conversationId: '5', direction: 'note', text: 'secret word', sentAt: ago(24 * 40) }],
+    inboxMessage: [
+      { conversationId: '6', direction: 'in', text: 'Is 50% off real?', sentAt: ago(24 * 40) }, { conversationId: '5', direction: 'note', text: 'secret word', sentAt: ago(24 * 40) },
+      { conversationId: 'g', direction: 'in', text: 'Is 50% commission real?', sentAt: ago(24 * 40) },
+    ],
     waMessage: [wa('w1', { waId: '66812345678', text: 'Sea view please', sentAt: ago(1) })],
   });
 
@@ -115,7 +121,8 @@ describe('the list and its filters', () => {
     expect(await get({ state: 'blocked' })).toEqual(['8']);
     expect(await get({ assignee: 'me' })).toEqual(['1', '5']);
     expect(await get({ assignee: 'e-sal' })).toEqual(['4', '7']);
-    expect(await get({ contact: 'agency' })).toEqual(['6']);
+    expect(await get({ contact: 'staff' })).toEqual(['6']);
+    expect(await get({ contact: 'agency' })).toEqual([]);
     expect(await get({ stage: 'prospect' })).toEqual(['1']);
     expect(await get({ stage: 'closed' })).toEqual(['4']);
     expect(await get({ label: 'VIP' })).toEqual(['2']);
@@ -153,7 +160,8 @@ describe('the list and its filters', () => {
     const w = seed();
     const r = await w.inbox.list(ont, {});
     expect(r.counts).toEqual({
-      channels: { all: 8, line: 7, whatsapp: 1, [`whatsapp:${NUMBER}`]: 1 },
+      // each LINE account is counted as each WhatsApp number is (2026-12-10); 'line' is the main one
+      channels: { all: 8, line: 7, 'line:line': 7, whatsapp: 1, [`whatsapp:${NUMBER}`]: 1 },
       states: { waiting_us: 6, waiting_customer: 1, unassigned: 3, resolved: 1, blocked: 1 }, followUps: { overdue: 1, today: 0, tomorrow: 1, all: 2 },
     });
     expect((await w.inbox.list(ont, { channel: 'line' })).counts.states.waiting_us).toBe(5);

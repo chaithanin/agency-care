@@ -41,8 +41,10 @@ import { InternalOnlyGuard, InternalSection } from '../common/internal-only.guar
 export class AcquisitionController {
   constructor(private svc: AcquisitionService) {}
 
+  // The caller's sight (owner, 2026-12-10): a manager every lead, anybody else the ones assigned to
+  // them or recorded by them (and their team's if they lead one) - AcquisitionService.scopeFor.
   @Get('leads')
-  list(@Query() q: any) { return this.svc.list(q); }
+  list(@CurrentUser() u: RequestUser, @Query() q: any) { return this.svc.list(q, u); }
 
   @Get('leads/dashboard')
   dashboard() { return this.svc.dashboard(); }
@@ -56,7 +58,7 @@ export class AcquisitionController {
   }
 
   @Get('leads/:id')
-  findOne(@Param('id') id: string) { return this.svc.findOne(id); }
+  findOne(@CurrentUser() u: RequestUser, @Param('id') id: string) { return this.svc.open(id, u); }
 
   @Patch('leads/:id')
   update(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() dto: any) { return this.svc.update(id, dto, u?.id); }

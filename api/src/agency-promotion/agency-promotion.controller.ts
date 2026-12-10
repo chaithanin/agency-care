@@ -11,7 +11,7 @@ import {
 import { effectiveRole } from '../common/role-access';
 
 type ReqUser = {
-  user: { id: string; name?: string; activeRole?: string; role?: string };
+  user: { id: string; name?: string; activeRole?: string; role?: string; employeeId?: string };
 };
 
 @Controller('agency-promotions')
@@ -34,9 +34,11 @@ export class AgencyPromotionController {
     return this.svc.projects();
   }
 
+  // The reads below are the caller's sight (owner, 2026-12-10): a manager every agency, anybody else
+  // their own agencies' - see AgencyPromotionService.agencyScope.
   @Get('meta/agencies')
-  agencies(@Query('search') search?: string) {
-    return this.svc.agencies(search);
+  agencies(@Req() req: ReqUser, @Query('search') search?: string) {
+    return this.svc.agencies(search, req.user);
   }
 
   @Get('meta/branding')
@@ -94,12 +96,12 @@ export class AgencyPromotionController {
 
   @Get()
   list(@Req() req: ReqUser, @Query() q: ListQueryDto) {
-    return this.svc.list(q, this.actor(req));
+    return this.svc.list(q, this.actor(req), req.user);
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.svc.findOne(id);
+  findOne(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.findOne(id, req.user);
   }
 
   // ── CRUD + workflow ───────────────────────────────────────────────────
@@ -174,7 +176,7 @@ export class AgencyPromotionByAgencyController {
   constructor(private readonly svc: AgencyPromotionService) {}
 
   @Get(':id/promotions')
-  byAgency(@Param('id') id: string) {
-    return this.svc.byAgency(id);
+  byAgency(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.byAgency(id, req.user);
   }
 }

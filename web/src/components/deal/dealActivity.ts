@@ -12,6 +12,10 @@ export interface ActivityEntry {
   byId: string | null; byName: string | null; byPhoto: string | null;
   /** A run of edits: the first of them. */
   since?: string;
+  /** An office visit's photos (public links). */
+  photos?: string[];
+  /** A customer's private photo, fetched with the viewer's login. */
+  photoRecordId?: string;
 }
 export interface DealActivityData {
   entries: ActivityEntry[]; reports: number;

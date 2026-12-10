@@ -9,14 +9,14 @@ import LoadError from '../../../components/LoadError';
 import StaffName from '../../../components/StaffName';
 import { toast } from '../../../components/toast';
 import { saveAuthedFile } from '../../../utils/download';
-import { bangkokTime } from '../../../utils/inbox';
+import { INBOX_PAGE, bangkokTime, spaceParams, type InboxSpace } from '../../../utils/inbox';
 import DayField from './DayField';
 
 interface Item { id: string; at: string; staff: string; activity: string; record: string; details: string }
 interface Page { total: number; capped: boolean; page: number; size: number; items: Item[] }
 
 /** Activity History of the Inbox: who changed what, with the old value and the new one. */
-export default function InboxHistoryDialog({ onClose }: { onClose: () => void }) {
+export default function InboxHistoryDialog({ space, onClose }: { space: InboxSpace; onClose: () => void }) {
   const theme = useTheme();
   const narrow = useMediaQuery(theme.breakpoints.down('md'));
   const [from, setFrom] = useState('');
@@ -35,14 +35,14 @@ export default function InboxHistoryDialog({ onClose }: { onClose: () => void })
   const load = useCallback(() => {
     const mine = ++asked.current;
     setLoading(true); setError('');
-    api.get<Page>('/online-sale/inbox/history', { params: { from: from || undefined, to: to || undefined, search: search || undefined, page, size } })
+    api.get<Page>('/online-sale/inbox/history', { params: { from: from || undefined, to: to || undefined, search: search || undefined, page, size, ...spaceParams(space) } })
       .then((r) => { if (mine === asked.current) setData(r.data); }).catch((e) => { if (mine === asked.current) setError(errMsg(e)); }).finally(() => { if (mine === asked.current) setLoading(false); });
-  }, [from, to, search, page, size]);
+  }, [from, to, search, page, size, space]);
   useEffect(load, [load]);
 
   const excel = async () => {
     setSaving(true);
-    try { await saveAuthedFile('/online-sale/inbox/history/excel', 'unified-inbox-history.xlsx', Object.fromEntries(Object.entries({ from, to, search }).filter(([, v]) => v))); } catch (e) { toast.error(errMsg(e)); } finally { setSaving(false); }
+    try { await saveAuthedFile('/online-sale/inbox/history/excel', INBOX_PAGE[space].history, Object.fromEntries(Object.entries({ from, to, search, ...spaceParams(space) }).filter(([, v]) => v))); } catch (e) { toast.error(errMsg(e)); } finally { setSaving(false); }
   };
 
   return (

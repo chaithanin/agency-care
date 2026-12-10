@@ -6,12 +6,26 @@ import AgencyPerformancePage from './AgencyPerformancePage';
 import FocusListPage from './FocusListPage';
 import AgencySalesPage from './AgencySalesPage';
 import MangoCommissionPage from './MangoCommissionPage';
+import SalesAgencyListPage from './SalesAgencyListPage';
 import { useAuth } from '../auth/AuthContext';
-import { can } from '../auth/roleAccess';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 import { PageHistoryButton } from '../components/ActivityHistoryDrawer';
 
 /** Agency Sales carries prices, payments and customer names: managers and admins only (owner, 2026-11-20). */
 const AGENCY_SALES_ROLES = ['manager', 'super_admin', 'admin'] as const;
+
+/**
+ * The Master Agency list - every agency with its figures, its import and its export - is for
+ * managers and admins only (owner, 2026-12-10: "this data base is only for admin user, its
+ * restricted for staff to see this page as its confidential").
+ *
+ * Everyone else who reaches this hub (a closer, HR, marketing...) gets "My Agencies" in its place:
+ * the agencies they or their team look after, the list a salesperson already has. Each of those
+ * agencies' own pages stays open to them. `?section=all` from an old link falls back to the first
+ * tab, which for them is My Agencies. The server closes the list's figures and its import the same
+ * way (`GET /agencies/master-stats`, `POST /agencies/bulk-import`).
+ */
+export const MASTER_AGENCY_ROLES = ADMIN_ROLES;
 
 // Combine Agency pages into one (all agencies / new acquisition / scores)
 export default function AgencyHub() {
@@ -20,7 +34,9 @@ export default function AgencyHub() {
     <HubTabs
       actions={<PageHistoryButton />}
       tabs={[
-        { key: 'all', label: 'All Agencies', render: () => <AgenciesPage /> },
+        can(user, MASTER_AGENCY_ROLES)
+          ? { key: 'all', label: 'All Agencies', render: () => <AgenciesPage /> }
+          : { key: 'mine', label: 'My Agencies', render: () => <SalesAgencyListPage /> },
         { key: 'focus', label: 'Focus List', render: () => <FocusListPage /> },
         { key: 'acquisition', label: 'New Acquisition', render: () => <AgencyAcquisitionPage /> },
         { key: 'scores', label: 'Scores', render: () => <AgencyScorePage /> },

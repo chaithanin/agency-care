@@ -4,7 +4,8 @@ import { AddRoleDto, AddTagDto, AudienceQueryDto } from './dto';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 // Every mutating action is authorised inside the service (server-side, on user.role) — the UI never
-// decides. Reads are available to any authenticated user of the CRM.
+// decides. Reads are the caller's sight (owner, 2026-12-10): a manager reads every contact, anyone
+// else the contacts linked to their own customers and agencies. The counters are counts, for all.
 @Controller('line-contacts')
 export class LineContactController {
   constructor(private readonly svc: LineContactService) {}
@@ -14,6 +15,7 @@ export class LineContactController {
 
   @Get()
   list(
+    @CurrentUser() user: RequestUser,
     @Query('search') search?: string,
     @Query('type') type?: string,
     @Query('status') status?: string,
@@ -21,14 +23,14 @@ export class LineContactController {
     @Query('agencyId') agencyId?: string,
     @Query('assignedSellerId') assignedSellerId?: string,
   ) {
-    return this.svc.list({ search, type, status, project, agencyId, assignedSellerId });
+    return this.svc.list(user, { search, type, status, project, agencyId, assignedSellerId });
   }
 
   @Get(':id')
-  detail(@Param('id') id: string) { return this.svc.detail(id); }
+  detail(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.detail(id, user); }
 
   @Get(':id/possible-leads')
-  possibleLeads(@Param('id') id: string) { return this.svc.possibleLeads(id); }
+  possibleLeads(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.possibleLeads(id, user); }
 
   @Post(':id/roles')
   addRole(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: AddRoleDto) {

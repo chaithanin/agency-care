@@ -90,12 +90,15 @@ describe('management sees every visit', () => {
     expect(planAccess({ role, employeeId: null }, plan())).toEqual({ read: true, write: true, refusal: null });
   });
 
-  it('the management list matches the one the attachments panel already used', () => {
+  it('the management list matches the one the attachments panel uses, except the closer', () => {
     // Two lists that disagree would put the page and the panel back out of step, which is the whole
-    // reason this file exists.
+    // reason this file exists. On 2026-12-10 the owner took the closer out of visit management
+    // ("every seller can only see this customer and agency list"); the attachments panel belongs to
+    // another module and still counts a closer as management for its files. That one difference is
+    // pinned here on purpose and reported to the owner, so it cannot grow unnoticed.
     const rules = readFileSync(join(__dirname, '..', '..', 'src', 'attachments', 'attachments.rules.ts'), 'utf8');
     const listed = /const MANAGER_ROLES = \[([^\]]*)\]/.exec(rules)?.[1] ?? '';
-    const names = listed.split(',').map((s) => s.trim().replace(/'/g, '')).filter(Boolean).sort();
+    const names = listed.split(',').map((s) => s.trim().replace(/'/g, '')).filter(Boolean).filter((r) => r !== 'closer').sort();
     expect(names).toEqual([...VISIT_MANAGER_ROLES].sort());
   });
 
@@ -115,7 +118,10 @@ describe('the decision is made on the PERMANENT role', () => {
     // which admins commonly have no record for.
     const src = SRC('visit', 'visit.service.ts');
     const getPlan = /async getPlan\(user: RequestUser[\s\S]*?\n  }/.exec(src)?.[0] ?? '';
-    expect(getPlan).toContain('assertPlanRead(await this.visitActor(user), plan)');
+    // 2026-12-10: the actor is built first and the teams a lead leads are added to it before the
+    // one shared check — still the permanent role, still assertPlanRead.
+    expect(getPlan).toContain('const actor = await this.visitActor(user);');
+    expect(getPlan).toContain('assertPlanRead({ ...actor, ledEmployeeIds: led }, plan)');
     expect(getPlan).not.toContain("activeRole === 'sales'");
   });
 

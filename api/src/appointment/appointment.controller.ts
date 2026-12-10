@@ -25,7 +25,11 @@ export function overviewSellerIds(raw: string | undefined | null): string[] {
 }
 import { WorkVisibilityService } from '../common/work-visibility';
 import type { RequestUser } from '../common/current-user.decorator';
-import { appointmentReadOr } from './appointment-access';
+import {
+  AppointmentKeys, AppointmentSight, HIDDEN_CUSTOMER_LABEL, appointmentInSight, appointmentReadOr, appointmentSightFor,
+  appointmentsFor, maskAppointment, officeVisitSightWhere, visitPlanSightWhere,
+} from './appointment-access';
+import { taskScopeFor, taskScopeWhere } from '../task/task-sight';
 import { MeetingLogService } from './meeting-log.service';
 import { nextPlanColor, nextPlanOnCalendar, nextPlanStatusLabel, NEXT_PLAN_DEFAULT_STATUS } from '../office-visit/next-plan.rules';
 
@@ -89,6 +93,42 @@ export class AppointmentController {
     return appt;
   }
 
+  /**
+   * The caller's appointment sight (appointment-access.ts, owner 2026-12-10).
+   *
+   * The controller sits behind `JwtAuthGuard`, so a request always carries a user. Only an in-process
+   * caller — the specs that drive these handlers directly — arrives without one, and gets no limit,
+   * which is what those specs were written against.
+   */
+  private sightOf(user?: RequestUser | null): Promise<AppointmentSight> {
+    return user ? appointmentSightFor(this.db, user) : Promise.resolve({ all: true });
+  }
+
+  /**
+   * Rows of the All Appointments list and its export, as this person may see them. The list keeps
+   * its own scope (own old-form rows, every gallery slot); a gallery appointment of somebody else's
+   * customer comes back as a slot with the customer blanked. The sight is read only when such a row
+   * is on the page — most pages hold none.
+   */
+  private async maskForeignSlots<T extends AppointmentKeys & { meetingMode?: string | null }>(user: RequestUser, rows: T[]): Promise<T[]> {
+    const own = (r: T) => [r.saleId, r.closerId, r.createdById].includes(user.id) || (r.coSaleIds ?? []).includes(user.id);
+    if (!rows.some((r) => r.meetingMode && !own(r))) return rows;
+    return appointmentsFor(await this.sightOf(user), rows);
+  }
+
+  /**
+   * A search on the customer's name or the agency, for a non-manager, matches only rows whose
+   * customer they may see: their own, and old-form rows (which the ownership clause already holds
+   * to their own). Otherwise typing a name would find another seller's gallery appointment and
+   * confirm that customer has one, even with the name blanked on the row (2026-12-10).
+   */
+  private searchClause(search: string, userId: string, isAdmin: boolean): Record<string, unknown> {
+    const has = { contains: search, mode: 'insensitive' };
+    const identity = [{ agency: { name: has } }, { contactPerson: has }, { customerName: has }];
+    const openTo = [{ meetingMode: null }, { saleId: userId }, { closerId: userId }, { createdById: userId }, { coSaleIds: { has: userId } }];
+    return { OR: [{ apptNo: has }, ...(isAdmin ? identity : [{ AND: [{ OR: openTo }, { OR: identity }] }])] };
+  }
+
   private async genApptNo(): Promise<string> {
     const d = new Date();
     const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
@@ -115,7 +155,13 @@ export class AppointmentController {
     @Query('closerIds') closerIds?: string,
     @Query('categories') categories?: string,
     @Query('status') status?: string,
+    @CurrentUser() user?: RequestUser,
   ) {
+    // Whose appointments and plans (owner, 2026-12-10): this listed every appointment, visit plan
+    // and customer in the company to any signed-in account. Now management sees all; everyone else
+    // what is in their sight (appointment-access.ts), plus every gallery slot with somebody else's
+    // customer blanked — the counts include those slots, which carry no names.
+    const sight = await this.sightOf(user);
     // apptDate / planDate เป็น @db.Date (เก็บเที่ยงคืน UTC) — Postgres จะ cast ขอบเวลาเป็น DATE ก่อนเทียบ
     // ขอบแบบ +07:00 จึงกลายเป็น 2026-07-15 ถึง 2026-07-16 = คร่อม 2 วัน ทำให้งานเมื่อวานปนเข้ามา
     // ต้องใช้ขอบ UTC ของวันเดียวกัน และคิด "วันนี้" ตามเวลาไทย ไม่ใช่ UTC (ก่อน 07:00 ไทย วันที่ UTC ยังเป็นเมื่อวาน)
@@ -143,6 +189,8 @@ export class AppointmentController {
     const overdueFrom = overdueBefore(bkkToday);
     const apptCategory = appointmentCategoryWhere(cats);
     const apptAnd = [apptCategory, appointmentStatusWhere(statusFilter, overdueFrom)].filter((w): w is Record<string, unknown> => !!w);
+    const readOr = appointmentReadOr(sight);
+    if (readOr) apptAnd.push({ OR: readOr });
     const appt = {
       apptDate: { gte: rangeStart, lte: rangeEnd },
       deletedAt: null,
@@ -157,7 +205,7 @@ export class AppointmentController {
     const planCategoryClause = planCategoryWhere(cats);
     const planStatusClause = planStatusWhere(statusFilter, overdueFrom);
     const plansCan = !closers.length && planCategoryClause !== false && planStatusClause !== false;
-    const planAnd = [planCategoryClause, planStatusClause].filter((w): w is Record<string, unknown> => !!w);
+    const planAnd = [planCategoryClause, planStatusClause, visitPlanSightWhere(sight)].filter((w): w is Record<string, unknown> => !!w);
 
     const [total, confirmed, pending, cancelled, completed, noShow, overdueAppts, apptInRange, plansInRange] = await Promise.all([
       countAppts(appt),
@@ -171,9 +219,12 @@ export class AppointmentController {
         where: appt,
         orderBy: { startTime: 'asc' },
         include: {
-          agency: { select: { id: true, name: true, code: true } },
+          agency: { select: { id: true, name: true, code: true, phone: true } },
           sale: { select: { id: true, name: true } },
           closer: { select: { id: true, name: true } },
+          createdBy: { select: { id: true, name: true } },
+          // The meeting report, shown in full on the Overview list (owner, 2026-12-10).
+          report: { select: { purpose: true, attendees: true, result: true, nextAction: true, remarks: true, nextApptDate: true, createdAt: true } },
         },
       }),
       // Site-visit plans for today ("+ Add Plan") — reflected on this dashboard too.
@@ -188,8 +239,14 @@ export class AppointmentController {
           ...(planAnd.length ? { AND: planAnd } : {}),
         },
         include: {
-          agency: { select: { id: true, name: true, code: true } },
+          agency: { select: { id: true, name: true, code: true, phone: true } },
           employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
+          // What was written about the activity (owner, 2026-12-10: "add full data of this
+          // activities texts and information" on the Overview list) - the report's own text.
+          report: { select: { summary: true, conversation: true, problems: true, actionPlan: true, interestLevel: true, nextVisitDate: true, recipientName: true, createdAt: true } },
+          // When it was done (owner, 2026-12-10: "add time of activities"): a plan with no planned
+          // time still has the moment the seller checked in or made the call.
+          checkin: { select: { checkinAt: true, checkOutAt: true } },
         },
       }).catch(() => [] as any[]),
     ]);
@@ -208,6 +265,27 @@ export class AppointmentController {
       endTime: null,
       agency: p.agency,
       sale: p.employee?.user ? { id: p.employee.user.id, name: p.employee.user.name } : undefined,
+      // The plan's own words, shown in full on the Overview list. `planTime` is a bare "HH:MM"
+      // (Bangkok) - see the VisitPlan model - so it is sent as it is, never turned into an instant.
+      planTime: p.planTime ?? null,
+      planNote: p.note ?? null,
+      planPurposes: Array.isArray(p.purpose) ? p.purpose : [],
+      requestDetails: p.requestDetails ?? null,
+      priority: p.priority ?? null,
+      // What was RECORDED (the call or text happened) and what was PLANNED are kept apart: the
+      // Overview shows the plan and the report as two sections.
+      communicationType: p.communicationType ?? null,
+      plannedCommunicationType: p.plannedCommunicationType ?? null,
+      communicationPlatform: p.communicationPlatform === 'Others' ? (p.communicationPlatformOther || 'Other') : (p.communicationPlatform ?? null),
+      communicationAt: p.communicationAt ?? null,
+      checkInAt: p.checkin?.checkinAt ?? null,
+      checkOutAt: p.checkin?.checkOutAt ?? null,
+      outcome: p.outcome ?? null,
+      outcomeNote: p.outcomeNote ?? null,
+      cancelNote: p.checkinSkippedReason ?? null,
+      nextActionType: p.nextActionType ?? null,
+      nextActionAt: p.nextActionAt ?? null,
+      planReport: p.report ?? null,
     }));
 
     // fold plan statuses into the same buckets (done→completed, cancelled→cancelled, else pending)
@@ -230,7 +308,7 @@ export class AppointmentController {
       today: bkkToday,
       // `todayItems` keeps its name so no caller breaks; `range` is what says what it covers.
       todayItems: [
-        ...(apptInRange as any[]).map((a) => ({ ...a, sourceType: 'appointment' as const, category: appointmentCategory(a) })),
+        ...appointmentsFor(sight, apptInRange as any[]).map((a) => ({ ...a, sourceType: 'appointment' as const, category: appointmentCategory(a) })),
         ...planItems,
       ],
       range: { from: fromDay, to: toDay, isToday: fromDay === bkkToday && toDay === bkkToday },
@@ -252,9 +330,20 @@ export class AppointmentController {
     /** Comma list of activity categories (appointment/activity-category.ts); empty = every category. */
     @Query('categories') categories?: string,
     @CurrentUser('id') viewerId?: string,
+    @CurrentUser() user?: RequestUser,
   ) {
     try {
       const seenTasks = await seenBy(this.db, viewerId);
+      // Whose work (owner, 2026-12-10). Every source below was read for the whole company, for any
+      // signed-in account. Each now takes the caller's sight (appointment-access.ts): management
+      // everything; everyone else their own, a team lead's team, and the activities of their
+      // customers and agencies — plus every gallery slot, with somebody else's customer blanked.
+      // Tasks follow the task list's own rule (task/task-sight.ts).
+      const sight = await this.sightOf(user);
+      const apptSight = appointmentReadOr(sight);
+      const planSight = visitPlanSightWhere(sight);
+      const ovSight = officeVisitSightWhere(sight);
+      const taskScope = user ? await taskScopeFor(this.db, user, { requireEmployee: false }) : null;
       const cats = activityCategoryKeys(categories);
       // The page sends `saleIds` as a comma list and this route only ever read `saleId`, so
       // picking sellers on the Calendar tab changed nothing at all - a filter that fails
@@ -287,7 +376,7 @@ export class AppointmentController {
       // built from both.
       const [appts, visits, officeVisits, tasks, nextPlans] = await Promise.all([
         this.db.appointment.findMany({
-          where: { apptDate: { gte: fromDate, lte: toDateEnd }, status: { not: 'cancelled' }, deletedAt: null },
+          where: { apptDate: { gte: fromDate, lte: toDateEnd }, status: { not: 'cancelled' }, deletedAt: null, ...(apptSight ? { AND: [{ OR: apptSight }] } : {}) },
           include: {
             agency: { select: { id: true, name: true } },
             sale: { select: { id: true, name: true } },
@@ -296,7 +385,7 @@ export class AppointmentController {
           orderBy: { startTime: 'asc' },
         }),
         this.db.visitPlan.findMany({
-          where: { planDate: { gte: fromDate, lte: toDateEnd } },
+          where: { planDate: { gte: fromDate, lte: toDateEnd }, ...(planSight ? { AND: [planSight] } : {}) },
           include: {
             agency: { select: { id: true, name: true } },
             employee: { include: { user: { select: { id: true, name: true } } } },
@@ -310,12 +399,15 @@ export class AppointmentController {
         }),
         this.db.officeVisit.findMany({
           // `visitAt` is a timestamp, so the calendar's days are its Bangkok instants (owner, 2026-11-19).
-          where: { deletedAt: null, visitAt: { gte: businessDayStart(fromDate), lt: businessDayStart(new Date(toDate.getTime() + 86_400_000)) } },
+          where: {
+            deletedAt: null, visitAt: { gte: businessDayStart(fromDate), lt: businessDayStart(new Date(toDate.getTime() + 86_400_000)) },
+            ...(ovSight ? { AND: [ovSight] } : {}),
+          },
           orderBy: { visitAt: 'asc' },
         }).catch(() => [] as any[]),
         // Tasks due in the range — they have to be clickable on the calendar
         this.db.task.findMany({
-          where: { dueDate: { gte: fromDate, lte: toDateEnd }, status: { notIn: ['cancelled'] as never }, AND: [seenTasks] },
+          where: { dueDate: { gte: fromDate, lte: toDateEnd }, status: { notIn: ['cancelled'] as never }, AND: [seenTasks, ...(taskScope ? [taskScopeWhere(taskScope)] : [])] },
           include: { agency: { select: { id: true, name: true } }, assignedTo: { select: { userId: true, name: true } } },
           orderBy: { dueDate: 'asc' },
         }).catch(() => [] as any[]),
@@ -323,7 +415,7 @@ export class AppointmentController {
         // midnight and takes the same gte/lte midnight pair as `apptDate` and `planDate` above —
         // NOT the Bangkok instant pair the timestamp columns need (see common/day-range.ts).
         this.db.officeVisit.findMany({
-          where: { deletedAt: null, nextVisitDate: { gte: fromDate, lte: toDateEnd } },
+          where: { deletedAt: null, nextVisitDate: { gte: fromDate, lte: toDateEnd }, ...(ovSight ? { AND: [ovSight] } : {}) },
           select: {
             id: true, customerName: true, agencyId: true, saleId: true, visitAt: true,
             nextVisitDate: true, nextPlanStatus: true, nextAction: true, purpose: true,
@@ -348,8 +440,9 @@ export class AppointmentController {
       const ovAgMap = new Map(ovAgs.map((a) => [a.id, a.name]));
       const ovSaleMap = new Map(ovSales.map((u) => [u.id, u.name]));
 
-      // Filter in code (more reliable than complex Prisma filters)
-      const filteredAppts = appts.filter(a => {
+      // Filter in code (more reliable than complex Prisma filters). A gallery slot outside the
+      // caller's sight is blanked first, so a search cannot find it by the customer's name.
+      const filteredAppts = appointmentsFor(sight, appts).filter(a => {
         if (sellerMismatch(a.saleId)) return false;
         if (meetingType && a.meetingType !== meetingType) return false;
         if (search) {
@@ -413,7 +506,10 @@ export class AppointmentController {
         ...filteredAppts.map(a => ({
         id: a.id,
         sourceType: 'appointment',
-        title: a.agency?.name ?? a.customerName ?? a.contactPerson ?? 'Direct customer',
+        title: (a as { identityHidden?: boolean }).identityHidden
+          ? HIDDEN_CUSTOMER_LABEL
+          : a.agency?.name ?? a.customerName ?? a.contactPerson ?? 'Direct customer',
+        identityHidden: (a as { identityHidden?: boolean }).identityHidden ?? false,
         date: toBKKDate(a.apptDate),
         startTime: toBKKTime(a.startTime),
         endTime: toBKKTime(a.endTime),
@@ -565,6 +661,7 @@ export class AppointmentController {
     /** Several sellers at once, comma separated (owner, 2026-10-02). `saleId` is unchanged. */
     @Query('saleIds') saleIds?: string,
     @Query('category') category?: string,
+    @CurrentUser() user?: RequestUser,
   ) {
     const isAdmin = ['manager', 'super_admin', 'admin'].includes(role);
     const saleIdList = (saleIds ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 20);
@@ -604,12 +701,7 @@ export class AppointmentController {
     // Several sellers (owner, 2026-10-02): its own AND clause, so a non-admin's own ownership scope
     // above still applies and this can only narrow within it.
     if (saleIdList.length) apptAnd.push({ saleId: { in: saleIdList } });
-    if (search) apptAnd.push({ OR: [
-      { agency: { name: { contains: search, mode: 'insensitive' } } },
-      { apptNo: { contains: search, mode: 'insensitive' } },
-      { contactPerson: { contains: search, mode: 'insensitive' } },
-      { customerName: { contains: search, mode: 'insensitive' } },
-    ] });
+    if (search) apptAnd.push(this.searchClause(search, userId, isAdmin));
     // Category: its own AND clause too, so it can only narrow within the ownership scope.
     if (apptCategory) apptAnd.push(apptCategory);
     if (status) apptWhere.status = status; // Appointment.status is a free String — its own vocabulary
@@ -679,7 +771,9 @@ export class AppointmentController {
       report: undefined,
     }));
 
-    const apptItems = (appts as any[]).map((a) => ({ ...a, sourceType: 'appointment' as const, workflowTemplate: null, category: appointmentCategory(a) }));
+    // somebody else's customer on a gallery slot is blanked (appointment-access.ts, 2026-12-10)
+    const shown = isAdmin ? (appts as any[]) : await this.maskForeignSlots(user ?? ({ id: userId, role, activeRole: role } as RequestUser), appts as any[]);
+    const apptItems = shown.map((a) => ({ ...a, sourceType: 'appointment' as const, workflowTemplate: null, category: appointmentCategory(a) }));
 
     // #all-appointments — deterministic newest-first union order (apptDate desc, then id desc) matching
     // each source's orderBy, so a page slice never drops or duplicates a boundary row.
@@ -840,6 +934,7 @@ export class AppointmentController {
     @Query('status') status?: string,
     @Query('saleId') saleId?: string,
     @Query('agencyId') agencyId?: string,
+    @CurrentUser() user?: RequestUser,
   ) {
     if (!from || !to) throw new BadRequestException('Select a From and To date (max 3 months) to export.');
     const fromBound = new Date(`${from}T00:00:00.000Z`);
@@ -855,18 +950,13 @@ export class AppointmentController {
     const and: any[] = [];
     if (!isAdmin) and.push({ OR: [{ saleId: userId }, { closerId: userId }, { createdById: userId }, { meetingMode: { not: null } }] });
     if (saleId) and.push({ saleId });
-    if (search) and.push({ OR: [
-      { agency: { name: { contains: search, mode: 'insensitive' } } },
-      { apptNo: { contains: search, mode: 'insensitive' } },
-      { contactPerson: { contains: search, mode: 'insensitive' } },
-      { customerName: { contains: search, mode: 'insensitive' } },
-    ] });
+    if (search) and.push(this.searchClause(search, userId, isAdmin));
     if (status) where.status = status;
     if (agencyId) where.agencyId = agencyId;
     where.apptDate = { gte: fromBound, lte: toBound };
     if (and.length) where.AND = and;
 
-    const appts = await this.db.appointment.findMany({
+    const found = await this.db.appointment.findMany({
       where,
       orderBy: [{ apptDate: 'desc' }, { id: 'desc' }],
       include: {
@@ -875,6 +965,8 @@ export class AppointmentController {
         closer: { select: { name: true } },
       },
     });
+    // the same blanking as the list it is exported from (2026-12-10)
+    const appts = isAdmin ? found : await this.maskForeignSlots(user ?? ({ id: userId, role, activeRole: role } as RequestUser), found);
     const rows = (appts as any[]).map((a) => ({
       date: a.apptDate,
       startTime: a.startTime,
@@ -979,7 +1071,8 @@ export class AppointmentController {
    */
   @Get(':id')
   async findOne(@Param('id') id: string, @CurrentUser() user: RequestUser) {
-    const visible = await appointmentReadOr(this.visibility, user);
+    const sight = await this.sightOf(user);
+    const visible = appointmentReadOr(sight);
     const appt = await this.db.appointment.findFirst({
       where: { id, deletedAt: null, ...(visible ? { OR: visible } : {}) },
       include: {
@@ -992,7 +1085,8 @@ export class AppointmentController {
       },
     });
     if (!appt) throw new NotFoundException('Appointment not found');
-    return appt;
+    // a gallery slot of somebody else's customer opens, blanked (2026-12-10)
+    return appointmentInSight(sight, appt) ? appt : maskAppointment(appt);
   }
 
   @Patch(':id')

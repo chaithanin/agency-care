@@ -29,6 +29,9 @@ import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { formatDate, formatDateTime } from '../utils/format';
 import { businessToday, monthRange, shiftYmd } from '../utils/today';
 import { can } from '../auth/roleAccess';
+import {
+  OnboardingDayLine, OnboardingDayMark, OnboardingLegend, OnboardingRowChip, onboardingIndex, type MatrixOnboarding,
+} from '../components/matrix/OnboardingOnMatrix';
 
 type ActType = 'plan' | 'call' | 'line' | 'visit' | 'visit_us' | 'bring_customer' | 'event' | 'other';
 const TYPES: ActType[] = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'];
@@ -147,7 +150,7 @@ const TAG_OPTIONS: { key: string; label: string; color: 'error' | 'warning' | 'i
   { key: 'need_contract', label: 'NEED CONTRACT', color: 'warning' },
   { key: 'report', label: 'REPORT', color: 'info' },
 ];
-interface MatrixResp { employee: { id: string; name: string; code: string }; days: Day[]; agencies: Agency[]; marks: Mark[] }
+interface MatrixResp { employee: { id: string; name: string; code: string }; days: Day[]; agencies: Agency[]; marks: Mark[]; onboarding?: MatrixOnboarding | null }
 interface Emp { id: string; name: string; code: string; position?: string }
 
 // Today where the business is. Not `toISOString()`, which is UTC and cuts the day at 07:00 here.
@@ -214,6 +217,8 @@ export default function AgencyMatrixPage() {
   }, [data]);
 
   const daysSlice = useMemo(() => (data?.days ?? []).slice(half * 10, half * 10 + 10), [data, half]);
+  // the seller's onboardings, beside the letters (components/matrix/OnboardingOnMatrix.tsx)
+  const onb = useMemo(() => onboardingIndex(data?.onboarding), [data]);
 
   // สรุปว่า agency ในตารางนี้เป็นสำนักงานแบบไหนบ้าง — โชว์ในช่องว่างใต้หัว "Agency"
   const officeSummary = useMemo(() => {
@@ -324,6 +329,7 @@ export default function AgencyMatrixPage() {
           <Chip key={t} size="small" className="notranslate" translate="no" label={`${META[t].code} · ${META[t].label}`}
             sx={{ bgcolor: META[t].color, color: t === 'visit_us' ? '#000' : '#fff', fontWeight: 700 }} />
         ))}
+        {!!data?.onboarding?.rows.length && <OnboardingLegend />}
         <Box flex={1} />
         {!isMobile && (
           <ToggleButtonGroup size="small" exclusive value={half} onChange={(_, v) => v != null && setHalf(v)}>
@@ -391,6 +397,7 @@ export default function AgencyMatrixPage() {
                       {OFFICE_META[officeKey(ag.officeType)].label}
                     </Box>
                   </Stack>
+                  <OnboardingDayLine cell={onb.cells.get(`${ag.id}|${selDay.date}`)} row={onb.rows.get(ag.id)} />
                 </Box>
                 <Stack direction="row" spacing={0.6}>
                   {TYPES.map((t) => {
@@ -486,6 +493,7 @@ export default function AgencyMatrixPage() {
                         {OFFICE_META[officeKey(ag.officeType)].label}
                       </Box>
                     </Stack>
+                    {onb.rows.get(ag.id) && <Box sx={{ mt: 0.25 }}><OnboardingRowChip row={onb.rows.get(ag.id)!} /></Box>}
                   </Box>
                   {daysSlice.map((d) => TYPES.map((t, i) => {
                     const mk = markMap.get(`${ag.id}|${d.date}|${t}`);
@@ -497,6 +505,9 @@ export default function AgencyMatrixPage() {
                         {mk && (mk.status === 'cancelled' ? <Close sx={{ fontSize: 13 }} /> : mk.hasPhoto ? '📷' : mk.status === 'done' ? <Check sx={{ fontSize: 13 }} /> : META[t].code)}
                         {mk?.tags && mk.tags.length > 0 && (
                           <Box title="Has follow-up tags" sx={{ position: 'absolute', top: 1, right: 1, width: 6, height: 6, borderRadius: '50%', bgcolor: 'error.main' }} />
+                        )}
+                        {i === 0 && onb.cells.get(`${ag.id}|${d.date}`) && (
+                          <OnboardingDayMark cell={onb.cells.get(`${ag.id}|${d.date}`)!} row={onb.rows.get(ag.id)} />
                         )}
                       </Box>
                     );

@@ -26,31 +26,20 @@ import { toast } from './toast';
 import AgencyTimeline from './AgencyTimeline';
 import CreateWorkflowDialog from './CreateWorkflowDialog';
 import AgencyTagsEditor from './agency/AgencyTagsEditor';
+import { AgencyNoteBanner, AgencyNoteChip, AgencyNoteDialog } from './agency/AgencyNote';
+import YouTubeIcon from '@mui/icons-material/YouTube';
+import { mapUrlOf, toUrl } from '../utils/agencyLinks';
 
 /** ฟิลด์ที่แก้ไขได้จากการ์ด — ตรงกับ UpdateAgencyDto ฝั่ง API */
 const EDITABLE = [
   'phone', 'email', 'address', 'ownerName', 'managerName', 'nationality',
-  'website', 'lineId', 'groupChatLink', 'facebook', 'instagram', 'tiktok', 'linkedin', 'otherSocial',
+  'website', 'lineId', 'lineOa', 'groupChatLink', 'facebook', 'instagram', 'tiktok', 'linkedin', 'youtube', 'otherSocial',
   'locationLink', 'promotions', 'marketingMaterials', 'remark',
   'numSalesAgents', 'totalUnitsSold',
 ] as const;
 
-/** ลิงก์บางอันเก็บเป็น handle (@name) ไม่ใช่ URL — เติม prefix ให้กดได้ */
-function toUrl(kind: string, raw?: string | null): string | null {
-  if (!raw) return null;
-  const v = String(raw).trim();
-  if (!v) return null;
-  if (/^https?:\/\//i.test(v)) return v;
-  const handle = v.replace(/^@/, '');
-  switch (kind) {
-    case 'facebook': return `https://facebook.com/${handle}`;
-    case 'instagram': return `https://instagram.com/${handle}`;
-    case 'tiktok': return `https://tiktok.com/@${handle}`;
-    case 'linkedin': return `https://linkedin.com/company/${handle}`;
-    case 'website': return `https://${v}`;
-    default: return v;
-  }
-}
+// Handles (@name) and bare domains are turned into links by utils/agencyLinks, the one rule the
+// agency page uses too (2026-12-10).
 
 function LinkChip({ icon, label, href, color }: { icon: React.ReactNode; label: string; href?: string | null; color?: any }) {
   if (!href) return null;
@@ -81,6 +70,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
 }) {
   const [tab, setTab] = useState(0);
   const [data, setData] = useState<any>(null);
+  const [noteOpen, setNoteOpen] = useState(false);
   const [err, setErr] = useState('');
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<Record<string, any>>({});
@@ -158,6 +148,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
                 {data?.paidAds && <Chip size="small" color="warning" label="Paid ads" sx={{ height: 18, fontSize: 10 }} />}
                 {/* the agency's tags, editable here (2026-11-26) */}
                 {data?.id && <AgencyTagsEditor agencyId={data.id} value={data.tags} onSaved={(next) => setData((d: any) => (d ? { ...d, tags: next } : d))} />}
+                {data?.id && !String(data.remark ?? '').trim() && <AgencyNoteChip onClick={() => setNoteOpen(true)} />}
               </Stack>
             </Box>
             <Tooltip title="Close">
@@ -179,21 +170,28 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
           {err && data && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
           {!data && !err && <LinearProgress />}
 
+          {/* the agency's note, in red, above everything else (2026-12-10) */}
+          {data && !editing && <AgencyNoteBanner value={data.remark} onEdit={() => setNoteOpen(true)} dense />}
+          {data?.id && (
+            <AgencyNoteDialog open={noteOpen} agencyId={data.id} value={data.remark} onClose={() => setNoteOpen(false)}
+              onSaved={(next) => setData((d: any) => (d ? { ...d, remark: next } : d))} />
+          )}
+
           {data && tab === 0 && !editing && (
             <Stack spacing={2}>
               {/* กดโทร / เปิดลิงก์ได้ทันที ไม่ต้องคัดลอก */}
               <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap>
                 <LinkChip icon={<PhoneIcon />} label={data.phone ?? ''} href={data.phone ? `tel:${data.phone}` : null} color="success" />
                 <LinkChip icon={<EmailIcon />} label="Email" href={data.email ? `mailto:${data.email}` : null} />
-                <LinkChip icon={<ChatIcon />} label="Group chat" href={toUrl('link', data.groupChatLink)} color="success" />
+                <LinkChip icon={<ChatIcon />} label="Group chat" href={toUrl('groupChat', data.groupChatLink)} color="success" />
                 <LinkChip icon={<LanguageIcon />} label="Website" href={toUrl('website', data.website)} />
                 <LinkChip icon={<FacebookIcon />} label="Facebook" href={toUrl('facebook', data.facebook)} color="primary" />
                 <LinkChip icon={<InstagramIcon />} label="Instagram" href={toUrl('instagram', data.instagram)} color="secondary" />
                 <LinkChip icon={<MusicNoteIcon />} label="TikTok" href={toUrl('tiktok', data.tiktok)} />
                 <LinkChip icon={<LinkedInIcon />} label="LinkedIn" href={toUrl('linkedin', data.linkedin)} />
-                <LinkChip icon={<PlaceIcon />} label="Map"
-                  href={data.locationLink || (data.latitude != null && data.longitude != null
-                    ? `https://www.google.com/maps?q=${data.latitude},${data.longitude}` : null)} color="error" />
+                <LinkChip icon={<YouTubeIcon />} label="YouTube" href={toUrl('youtube', data.youtube)} color="error" />
+                <LinkChip icon={<ChatIcon />} label="LINE OA" href={toUrl('lineOa', data.lineOa)} color="success" />
+                <LinkChip icon={<PlaceIcon />} label="Map" href={mapUrlOf(data)} color="error" />
               </Stack>
               {!data.groupChatLink && !data.instagram && !data.tiktok && !data.website && (
                 <Alert severity="info" sx={{ py: 0.2 }}>
@@ -235,7 +233,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
               <Grid container spacing={1.5}>
                 <Field label="Promotions" value={data.promotions} />
                 <Field label="Marketing materials" value={data.marketingMaterials} />
-                <Field label="Remark" value={data.remark} />
+                <Field label="Remark (the red note)" value={data.remark} />
               </Grid>
             </Stack>
           )}
@@ -249,6 +247,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
               {T('managerName', 'Manager')}
               {T('nationality', 'Nationality')}
               {T('lineId', 'LINE ID')}
+              {T('lineOa', 'LINE OA')}
               {T('address', 'Address', { grid: { sm: 12 } })}
 
               <Grid item xs={12}><Typography variant="caption" color="text.secondary">Chat & Social</Typography></Grid>
@@ -258,6 +257,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
               {T('instagram', 'Instagram')}
               {T('tiktok', 'TikTok')}
               {T('linkedin', 'LinkedIn')}
+              {T('youtube', 'YouTube')}
               {T('otherSocial', 'Other social')}
               {T('locationLink', 'Map link', { grid: { sm: 12 } })}
 
@@ -266,7 +266,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
               {T('totalUnitsSold', 'Units sold (total)', { props: { type: 'number', inputProps: { min: 0 } } })}
               {T('promotions', 'Promotions', { grid: { sm: 12 } })}
               {T('marketingMaterials', 'Marketing materials', { grid: { sm: 12 } })}
-              {T('remark', 'Remark', { grid: { sm: 12 }, props: { multiline: true, minRows: 2 } })}
+              {T('remark', 'Remark (shown in red as the agency note)', { grid: { sm: 12 }, props: { multiline: true, minRows: 2 } })}
             </Grid>
           )}
 

@@ -11,21 +11,22 @@ interface ReqUser { user: { id: string } }
 export class HomeController {
   constructor(private readonly svc: HomeService, private readonly week: PerformanceWeekService) {}
 
+  /** The activity feed, limited to the caller's sight of customers and agencies (owner, 2026-12-10). */
   @Get('feed')
-  feed(@Req() req: ReqUser, @Query() q: any) {
-    return this.svc.feed(req.user.id, q);
+  feed(@CurrentUser() user: RequestUser, @Query() q: any) {
+    return this.svc.feed(user, q);
   }
 
-  /** รายละเอียดของรายการใน Activity Feed — เปิดเป็น popup ตอนคลิก */
+  /** รายละเอียดของรายการใน Activity Feed — เปิดเป็น popup ตอนคลิก (only what the caller's feed could list) */
   @Get('feed/:id')
-  feedDetail(@Param('id') id: string, @CurrentUser('id') userId?: string) {
-    return this.svc.feedDetail(id, userId);
+  feedDetail(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    return this.svc.feedDetail(id, user);
   }
 
-  /** The comments on one feed item, oldest first. */
+  /** The comments on one feed item, oldest first — for whoever may open the item. */
   @Get('feed/:id/comments')
-  feedComments(@Param('id') id: string) {
-    return this.svc.feedComments(id);
+  feedComments(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    return this.svc.feedComments(id, user);
   }
 
   /**

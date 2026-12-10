@@ -4,6 +4,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { AgencyService } from './agency.service';
 import { AgencyScoreService } from './agency-score.service';
+import { CustomersBroughtService } from './customers-brought.service';
 import { CreateAgencyDto, UpdateAgencyDto } from './dto/agency.dto';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
@@ -16,6 +17,7 @@ export class AgencyController {
     private service: AgencyService,
     private agencyScoreService: AgencyScoreService,
     private storage: StorageService,
+    private customersBrought: CustomersBroughtService,
   ) {}
 
   // อัพโหลดเอกสารสัญญาของ agency → เก็บใน private bucket (คืน object path ไม่ใช่ public URL)
@@ -23,6 +25,7 @@ export class AgencyController {
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
   async uploadAgreementFile(@CurrentUser() user: RequestUser, @Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
     if (!file) throw new BadRequestException('Please attach a file');
+    await this.service.assertCanOpen(id, user);
     const { path } = await this.storage.savePrivate(file, 'agreements');
     return this.service.addAgreementFile(id, { name: file.originalname, path, type: file.mimetype, size: file.size }, user?.id);
   }
@@ -41,7 +44,8 @@ export class AgencyController {
   }
 
   @Delete(':id/agreement-file')
-  removeAgreementFile(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { path: string }) {
+  async removeAgreementFile(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { path: string }) {
+    await this.service.assertCanOpen(id, user);
     return this.service.removeAgreementFile(id, body.path, user?.id);
   }
 
@@ -64,10 +68,10 @@ export class AgencyController {
     return { url, name: file.originalname };
   }
 
-  /** หัวข้อ 3-6 ครบหรือยัง — Matrix ใช้ตรวจก่อนให้วางแผน */
+  /** หัวข้อ 3-6 ครบหรือยัง — Matrix ใช้ตรวจก่อนให้วางแผน. Whoever may open the agency (2026-12-10). */
   @Get(':id/profile-status')
-  profileStatus(@Param('id') id: string) {
-    return this.service.profileStatus(id);
+  profileStatus(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.profileStatus(id, user);
   }
 
   // Original message attachment (register contact) — 1 ไฟล์/agency
@@ -75,6 +79,7 @@ export class AgencyController {
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
   async uploadOriginalMessageFile(@CurrentUser() user: RequestUser, @Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
     if (!file) throw new BadRequestException('Please attach a file');
+    await this.service.assertCanOpen(id, user);
     const { path } = await this.storage.savePrivate(file, 'original-messages');
     return this.service.setOriginalMessageFile(id, { path, name: file.originalname }, user?.id);
   }
@@ -89,7 +94,8 @@ export class AgencyController {
     res.send(buffer);
   }
 
-  // อ่านได้ทุก role — sales เห็นเฉพาะ agency ที่ตัวเองดูแล, closer เห็นของทีม, manager เห็นทั้งหมด
+  // อ่านได้ทุก role — the shared sight (owner, 2026-12-10): own assignments, deal agencies, and a team
+  // leader's team; manager/super_admin/admin everything. See AgencyService.viewerScope.
   @Get()
   list(
     @CurrentUser() user: RequestUser,
@@ -103,63 +109,66 @@ export class AgencyController {
     return this.service.list(user, { zone, status, q: q ?? search, limit: limit ? Number(limit) : undefined });
   }
 
-  // Focus list — agency เป้าหมาย (ต้องอยู่ก่อน :id)
+  // Focus list — agency เป้าหมาย (ต้องอยู่ก่อน :id). The caller's sight (2026-12-10).
   @Get('focus-list')
-  focusList() {
-    return this.service.focusList();
+  focusList(@CurrentUser() user: RequestUser) {
+    return this.service.focusList(user);
   }
 
   @Roles('admin', 'closer')
   @Patch(':id/focus')
-  toggleFocus(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body('isFocus') isFocus: boolean) {
+  async toggleFocus(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body('isFocus') isFocus: boolean) {
+    await this.service.assertCanOpen(id, user);
     return this.service.setFocus(id, isFocus, user?.id);
   }
 
-  // Phase 7: สรุป pipeline (ต้องอยู่ก่อน :id)
+  // Phase 7: สรุป pipeline (ต้องอยู่ก่อน :id). A closer counts the agencies in their sight (2026-12-10).
   @Roles('admin', 'closer')
   @Get('pipeline')
-  pipeline() {
-    return this.service.pipelineStats();
+  pipeline(@CurrentUser() user: RequestUser) {
+    return this.service.pipelineStats(user);
   }
 
   // ตรวจ duplicate ก่อนสร้าง (ต้องอยู่ก่อน :id)
+  // Searches every agency; a hit outside the caller's sight is its name only (2026-12-10).
   @Roles('admin', 'closer')
   @Get('check-duplicate')
   checkDuplicate(
+    @CurrentUser() user: RequestUser,
     @Query('name') name: string,
     @Query('phone') phone?: string,
     @Query('email') email?: string,
     @Query('taxId') taxId?: string,
     @Query('excludeId') excludeId?: string,
   ) {
-    return this.service.checkDuplicate(name, phone, email, taxId, excludeId);
+    return this.service.checkDuplicate(name, phone, email, taxId, excludeId, user);
   }
 
   @Roles('admin', 'closer')
   @Get('contract-expiry-alerts')
-  getContractExpiryAlerts() {
-    return this.service.getContractExpiryAlerts();
+  getContractExpiryAlerts(@CurrentUser() user: RequestUser) {
+    return this.service.getContractExpiryAlerts(user);
   }
 
   /**
-   * Agencies for a picker, searchable, NOT scoped to the caller's own book (FR04, 2026-10-12).
+   * Agencies for a picker, searchable (FR04, 2026-10-12).
    *
-   * `GET /agencies` deliberately shows a salesperson only the agencies assigned to them. That is
-   * right for every other screen and wrong for exactly one: asking for an agency you do not have.
-   * A transfer request could therefore never be raised for somebody else's agency, because the
-   * requester could not find it. This endpoint exists so that one flow can work.
+   * `GET /agencies` deliberately shows a salesperson only their own agencies. That is right for
+   * every other screen and wrong for exactly one: asking for an agency you do not have. A transfer
+   * request could therefore never be raised for somebody else's agency, because the requester could
+   * not find it. This endpoint exists so that one flow can work.
    *
-   * It is the narrowest thing that answers "which agency do you mean": id, code, name, and who
-   * holds it now - no phone, no address, no financial field, no score. The owner's name is
-   * included because the requester is asking to take it from that person and should see who that
-   * is before sending; the transfer list already shows the same name.
+   * Since the owner's rule of 2026-12-10 it answers in two parts: the agencies in the caller's sight
+   * with code, name, alias and who holds them; any other agency by its id and name only, found by
+   * name or code (never by phone), with no holder. No phone, address, financial field or score
+   * either way. See `AgencyService.options`.
    *
    * MUST stay above `@Get(':id')`, or Nest matches 'options' as an agency id.
    */
   @Get('options')
   @Roles()
-  options(@Query('q') q?: string) {
-    return this.service.options(q);
+  options(@CurrentUser() user: RequestUser, @Query('q') q?: string) {
+    return this.service.options(user, q);
   }
 
   /**
@@ -168,7 +177,7 @@ export class AgencyController {
    * For a dropdown. `GET /agencies` was being used for this and is the slowest endpoint anyone
    * waits on (1.04s at p95, against 0.07s for everything else) because it reads a 121-column row
    * and an assignments join per agency. `GET /agencies/options` above is NOT the alternative: it
-   * caps at 30 rows and applies no visibility rule, either of which would have lost rows silently.
+   * caps at 30 rows, which would have lost rows silently.
    *
    * Returns `{ items, total, truncated }` rather than a bare array, so a caller can tell the
    * difference between "that is all of them" and "that is as many as you were given".
@@ -222,6 +231,21 @@ export class AgencyController {
   }
 
   /**
+   * The Master Agency list's figures per agency - units sold, last sale, projects, visits, calls,
+   * customers brought (owner, 2026-12-10). One answer for every agency, counted in grouped queries.
+   *
+   * Management only, like `performance`: it is every agency's figures side by side, and the owner
+   * called the Master Agency list confidential ("this data base is only for admin user"). A seller
+   * still reads the same figures for each agency they look after, on its own page
+   * (`:id/relationship`). Declared above `:id` for the same reason as everything here.
+   */
+  @Roles('manager', 'super_admin', 'admin')
+  @Get('master-stats')
+  masterStats() {
+    return this.service.masterStats();
+  }
+
+  /**
    * The agency approval queue - the /agency-approvals page.
    *
    * MUST stay above `@Get(':id')`, like `options`, `picker` and `performance`. It was declared
@@ -235,13 +259,15 @@ export class AgencyController {
    */
   @Get('approval-queue')
   @Roles('admin', 'super_admin', 'manager', 'closer')
-  approvalQueue(@Query('status') status?: string) {
-    return this.service.listByApprovalStatus(status ?? AGENCY_AWAITING_APPROVAL);
+  approvalQueue(@CurrentUser() user: RequestUser, @Query('status') status?: string) {
+    // a closer reads the queue of the agencies in their sight (owner, 2026-12-10)
+    return this.service.listByApprovalStatus(status ?? AGENCY_AWAITING_APPROVAL, user);
   }
 
   @Roles('admin', 'closer')
   @Get('score/:id')
-  calcScore(@Param('id') id: string) {
+  async calcScore(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    await this.service.assertCanOpen(id, user);
     return this.agencyScoreService.calcScore(id).then((score) => ({ score }));
   }
 
@@ -278,7 +304,8 @@ export class AgencyController {
 
   // HR-00046 — log WhatsApp / LINE chat opened
   @Post(':id/log-communication')
-  logComm(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { channel: string }) {
+  async logComm(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { channel: string }) {
+    await this.service.assertCanOpen(id, user);
     return this.service.logCommunication(user, id, body?.channel ?? 'other');
   }
 
@@ -288,9 +315,29 @@ export class AgencyController {
     return this.service.listStaff(id, user);
   }
 
+  /**
+   * Which units each of the agency's people sold with us, by the deals that name them (2026-12-10).
+   * Same access as the people list beside it: whoever may open the agency.
+   */
+  @Get(':id/staff-sales')
+  staffSales(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.staffSales(user, id);
+  }
+
+  /**
+   * Every customer this agency has brought us, one row each, from its leads, office visits, appointments
+   * and deals (owner, 2026-12-10). Whoever may open the agency; another seller's customer comes back as a
+   * name and dates only. See customers-brought.rules.ts.
+   */
+  @Get(':id/customers-brought')
+  customersBroughtList(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.customersBrought.forAgency(user, id);
+  }
+
   @Roles('admin', 'closer')
   @Post(':id/staff')
-  addStaff(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: any) {
+  async addStaff(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: any) {
+    await this.service.assertCanOpen(id, user);
     return this.service.addStaff(id, body, user?.id);
   }
 
@@ -319,7 +366,11 @@ export class AgencyController {
     return this.service.resolveMapLink(body?.url ?? '');
   }
 
-  @Roles('admin', 'closer')
+  /**
+   * The Master Agency list's CSV import. Management only since 2026-12-10, with the list itself: the
+   * owner closed the Master Agency list, its export and its import to everyone below management.
+   */
+  @Roles('manager', 'super_admin', 'admin')
   @Post('bulk-import')
   bulkImport(@CurrentUser() user: RequestUser, @Body() body: { rows: any[] }) {
     return this.service.bulkImport(body.rows ?? [], user?.id);
@@ -344,7 +395,7 @@ export class AgencyController {
     return this.service.remove(id, user?.id);
   }
 
-  // Sales แก้ได้เฉพาะ agency ที่ตัวเองดูแล — ตรวจระดับ record ใน service
+  // Whoever may open the agency may edit it - the shared sight, checked in the service (2026-12-10)
   @Roles('admin', 'super_admin', 'manager', 'closer', 'sales', 'staff')
   @Patch(':id')
   update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UpdateAgencyDto) {
@@ -360,17 +411,19 @@ export class AgencyController {
 
   @Roles('admin', 'closer', 'super_admin')
   @Post(':id/commissions')
-  addCommission(
+  async addCommission(
     @Param('id') id: string,
     @CurrentUser() user: RequestUser,
     @Body() body: { type: string; amount: number; periodDate: string; description?: string },
   ) {
+    await this.service.assertCanOpen(id, user);
     return this.service.addCommission(id, body, user.id);
   }
 
   @Roles('admin', 'closer', 'super_admin')
   @Delete(':id/commissions/:cid')
-  deleteCommission(@CurrentUser() user: RequestUser, @Param('id') id: string, @Param('cid') cid: string) {
+  async deleteCommission(@CurrentUser() user: RequestUser, @Param('id') id: string, @Param('cid') cid: string) {
+    await this.service.assertCanOpen(id, user);
     return this.service.deleteCommission(id, cid, user?.id);
   }
 
@@ -379,7 +432,8 @@ export class AgencyController {
 
   @Patch(':id/submit-approval')
   @Roles('admin', 'closer', 'sales')
-  submitApproval(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+  async submitApproval(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    await this.service.assertCanOpen(id, user);
     return this.service.submitForApproval(id, user.id);
   }
 
@@ -397,21 +451,24 @@ export class AgencyController {
 
   @Patch(':id/toggle-automation')
   @Roles('admin', 'closer')
-  toggleAutomation(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+  async toggleAutomation(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    await this.service.assertCanOpen(id, user);
     return this.service.toggleAutomation(id, user?.id);
   }
 
   // สร้างโค้ดผูก LINE ให้ agency (agency ส่งโค้ดนี้ให้ bot เพื่อรับ price list/promo)
   @Post(':id/line-bind-code')
   @Roles('admin', 'closer', 'super_admin', 'manager', 'sales')
-  lineBindCode(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+  async lineBindCode(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    await this.service.assertCanOpen(id, user);
     return this.service.generateLineBindCode(id, user?.id);
   }
 
   // ยกเลิกการผูก LINE ของ agency
   @Delete(':id/line')
   @Roles('admin', 'closer', 'super_admin', 'manager')
-  unlinkLine(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+  async unlinkLine(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    await this.service.assertCanOpen(id, user);
     return this.service.unlinkLine(id, user?.id);
   }
 }

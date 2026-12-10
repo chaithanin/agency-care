@@ -3,6 +3,8 @@ import { CLOSED_LEAD_STATES } from '../customer-lead/lead-status';
 import { WORK_END_HOUR } from '../online-sale/online-sale.rules';
 import { businessDay, parseDayUTC } from '../common/day-range';
 import { respondIoHidden } from '../common/feature-flags';
+import { MAIN_LINE_ACCOUNT } from '../line-account/line-account.rules';
+import { isFieldVisitPosition } from '../common/positions';
 
 /**
  * Unified Inbox (owner, 2026-12-08: "add a new function following this document, named Unified
@@ -22,8 +24,11 @@ export const CHANNEL_LABEL: Record<InboxChannel, string> = {
   whatsapp: 'WhatsApp', facebook: 'Facebook', instagram: 'Instagram', line: 'LINE', tiktok: 'TikTok', telegram: 'Telegram', webchat: 'Website chat', other: 'Other',
 };
 
-/** LINE has one official account, so its chats share one account id. */
-export const LINE_ACCOUNT = 'line';
+/**
+ * The main LINE account's chats share one account id. Each LINE account connected on Settings, LINE
+ * accounts (2026-12-10) has its own, `line:<its id>` (line-account.rules.ts).
+ */
+export const LINE_ACCOUNT = MAIN_LINE_ACCOUNT;
 
 /**
  * A chat held in respond.io has the account `respondio:<channel id>` and respond.io's contact id as its
@@ -187,21 +192,84 @@ export function phonePart(search: string): string | null {
 /** Text for a LIKE, where % and _ are ordinary characters. */
 export const likeText = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`;
 
+// ─── spaces ──────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Two places for the chats (owner, 2026-12-10: "make a place for online sales and a place for agency
+ * sales, separate view permission"). A chat the system knows is with an AGENCY is in the Agency Inbox;
+ * every other one stays in the Unified Inbox of Online Sale. Managers see both.
+ */
+export const SPACES = ['online', 'agency'] as const;
+export type InboxSpace = (typeof SPACES)[number];
+/** What the address asked for. Anything else is the Unified Inbox, so the page as it was keeps working. */
+export const spaceOf = (v: unknown): InboxSpace => (v === 'agency' ? 'agency' : 'online');
+/** The space a chat is in. */
+export const chatSpace = (chat: { contactType: string }): InboxSpace => (chat.contactType === 'agency' ? 'agency' : 'online');
+
+/**
+ * What one person sees of a space. Online: every chat in it; who may open it at all is Online Sale's
+ * own rule (online-sale.rules.ts). Agency: every agency chat for a manager (`agencyIds` null); for
+ * anybody else the chats of the agencies in their sight (common/customer-sight.ts), and the chats
+ * given to them (`employeeId`).
+ */
+export type SpaceScope =
+  | { space: 'online' }
+  | { space: 'agency'; agencyIds: string[] | null; employeeId: string | null };
+
+export const ONLINE_SPACE: Where = { contactType: { not: 'agency' } };
+export const AGENCY_SPACE: Where = { contactType: 'agency' };
+
+/** The chats of a space this person may see, as a `where`. */
+export function spaceWhere(s: SpaceScope): Where {
+  if (s.space === 'online') return ONLINE_SPACE;
+  if (!s.agencyIds) return AGENCY_SPACE;
+  const or: Where[] = [...(s.agencyIds.length ? [{ agencyId: { in: s.agencyIds } }] : []), ...(s.employeeId ? [{ assigneeId: s.employeeId }] : [])];
+  // nothing of theirs: an empty `in` matches nothing, which is the safe answer, and the list is empty, not refused
+  return { AND: [AGENCY_SPACE, or.length ? { OR: or } : { id: { in: [] } }] };
+}
+
+/** The same question for one chat already read. */
+export function inSpace(s: SpaceScope, chat: { contactType: string; agencyId?: string | null; assigneeId?: string | null }): boolean {
+  if (chatSpace(chat) !== s.space) return false;
+  if (s.space === 'online' || !s.agencyIds) return true;
+  return (!!chat.agencyId && s.agencyIds.includes(chat.agencyId)) || (!!s.employeeId && chat.assigneeId === s.employeeId);
+}
+
+/**
+ * Who an agency chat can be given to: a seller in the field (role or position Sales or Closer), not
+ * Online Sale, whose chats are the customers'. Managers are offered as well, by the caller.
+ */
+export function sellsToAgencies(role: string | null | undefined, position: string | null | undefined): boolean {
+  if (position === 'online_sale') return false;
+  return isFieldVisitPosition(position) || role === 'sales' || role === 'closer';
+}
+
+/**
+ * Is a line of Activity History shown in this space? A line about a chat (or a message, task or
+ * board card of it) follows the chat. The board templates are shared by both. Anything else, such
+ * as a customer's card, is Online Sale's.
+ */
+export function historyInSpace(s: SpaceScope, entity: string, chat: { contactType: string; agencyId?: string | null; assigneeId?: string | null } | null): boolean {
+  if (chat) return inSpace(s, chat);
+  return entity === 'inbox_pipeline' || s.space === 'online';
+}
+
 // ─── answering ───────────────────────────────────────────────────────────────────────────────
 
-export type ReplyBlock = 'blocked' | 'respondio' | 'off' | 'not_connected' | 'window';
+export type ReplyBlock = 'blocked' | 'respondio' | 'left' | 'off' | 'not_connected' | 'window';
 export const REPLY_HOURS = 24;
 
 /**
  * Whether a reply can go out now, and if not, why. WhatsApp, Facebook and Instagram take a free
  * answer only within 24 hours of the person's last message; LINE has no such limit. A chat from
- * respond.io is answered there.
+ * respond.io is answered there. A LINE group our account has left can no longer be written to.
  */
-export function replyState(chat: { channel: string; accountId: string; blockedAt: Date | null; lastInAt: Date | null }, channel: { connected: boolean; repliesOn: boolean }, now: Date):
+export function replyState(chat: { channel: string; accountId: string; blockedAt: Date | null; lastInAt: Date | null; leftAt?: Date | null }, channel: { connected: boolean; repliesOn: boolean }, now: Date):
   { can: boolean; why: ReplyBlock | null; until: Date | null } {
   const until = chat.channel === 'line' || !chat.lastInAt ? null : new Date(chat.lastInAt.getTime() + REPLY_HOURS * 3600_000);
   if (isRespondIo(chat)) return { can: false, why: chat.blockedAt ? 'blocked' : 'respondio', until: null };
   const why: ReplyBlock | null = chat.blockedAt ? 'blocked'
+    : chat.leftAt ? 'left'
     : !channel.connected ? 'not_connected'
     : !channel.repliesOn ? 'off'
     : chat.channel !== 'line' && (!until || until <= now) ? 'window' : null;

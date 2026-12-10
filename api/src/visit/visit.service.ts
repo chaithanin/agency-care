@@ -24,11 +24,13 @@ import { assertNotOnDayOff } from '../staff-schedule/day-off.guard';
 import { dayKey } from '../staff-schedule/day-off.rules';
 import { normalisePlanItems, spreadPlan, validDay } from './plan-spread.rules';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
-import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager } from './visit-access';
+import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager, planAccess } from './visit-access';
 import { progressOf } from '../common/activity-progress';
 import { planPurpose } from '../dashboard/plan-rows.rules';
 import { bangkokToday, businessDay, dayRangeFilter } from '../common/day-range';
 import { NOT_PRIVATE } from '../task/task-private.rules';
+import { CustomerSightService } from '../common/customer-sight';
+import { NOT_ALLOWED_MESSAGE, NOT_YOUR_TEAM_MESSAGE, WorkVisibilityService } from '../common/work-visibility';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -62,6 +64,41 @@ export class VisitService {
     return Number(this.config.get('CHECKIN_WARN_RADIUS_METERS', 300));
   }
 
+  /** The shared customer sight (common/customer-sight.ts), built lazily: the specs construct this service by hand. */
+  private sightSvc?: CustomerSightService;
+  private get sights(): CustomerSightService {
+    return (this.sightSvc ??= new CustomerSightService(this.prisma, new WorkVisibilityService(this.prisma)));
+  }
+
+  /**
+   * The employees of the teams this person LEADS (Team.leaderId), themselves included; empty when
+   * they lead none. Read through the shared sight so "who is a team leader" has one answer — the
+   * closer ROLE alone no longer opens a team (owner, 2026-12-10).
+   */
+  private async ledEmployeeIds(user: RequestUser, employeeId: string): Promise<string[]> {
+    const s = await this.sights.sightFor({ ...user, employeeId }, { deals: false });
+    return !s.all && s.teamIds.length ? s.employeeIds : [];
+  }
+
+  /**
+   * Whose visits a scoped person works on: `null` for management (visit-access.VISIT_MANAGER_ROLES),
+   * otherwise themselves — and, for the leader set on a team, that team (owner, 2026-12-10).
+   * `me` comes first in `ids`.
+   */
+  private async visitScope(user: RequestUser): Promise<{ me: string; ids: string[] } | null> {
+    if (!isSelfScoped({ role: user.role, employeeId: user.employeeId })) return null;
+    const me = (await this.requireEmployee(user.id)).id;
+    const led = await this.ledEmployeeIds(user, me);
+    return { me, ids: [...new Set([me, ...led])] };
+  }
+
+  /** Refuse a named person outside the caller's scope, with the reason. Management may name anybody. */
+  private assertInScope(scope: { ids: string[] } | null, employeeId: string) {
+    if (scope && !scope.ids.includes(employeeId)) {
+      throw new ForbiddenException(scope.ids.length > 1 ? NOT_YOUR_TEAM_MESSAGE : NOT_ALLOWED_MESSAGE);
+    }
+  }
+
   // หา employee ของ user ที่ login (เซลส์)
   private async requireEmployee(userId: string) {
     const emp = await this.prisma.employee.findUnique({ where: { userId } });
@@ -83,11 +120,10 @@ export class VisitService {
   private async visitActor(user: RequestUser): Promise<{ role: string; employeeId: string | null }> {
     const role = user.role;
     if (isExternalRole(role) || isVisitManager(role)) return { role, employeeId: null };
-    if (user.employeeId) return { role, employeeId: user.employeeId };
-    const emp = await this.prisma.employee
+    const employeeId = user.employeeId || (await this.prisma.employee
       .findFirst({ where: { userId: user.id }, select: { id: true } })
-      .catch(() => null);
-    return { role, employeeId: emp?.id ?? null };
+      .catch(() => null))?.id || null;
+    return { role, employeeId };
   }
 
   // manager/admin ทำ check-in/checkout/complete แทนได้ (role switcher เป็น UI-only ใช้ role ถาวรด้วย)
@@ -146,12 +182,10 @@ export class VisitService {
 
   async createPlan(dto: CreatePlanDto, user: RequestUser) {
     // Someone scoped to their own work can only create a plan for themselves — the submitted
-    // employeeId is never trusted for them. A manager or closer may create one for anybody,
-    // including somebody on another team, whatever their role switcher currently says.
-    if (isSelfScoped({ role: user.role, employeeId: user.employeeId })) {
-      const emp = await this.requireEmployee(user.id);
-      dto.employeeId = emp.id;
-    }
+    // employeeId is never trusted for them. A manager may create one for anybody, whatever their
+    // role switcher currently says; the leader set on a team, for a member of it (2026-12-10).
+    const scope = await this.visitScope(user);
+    if (scope && !(dto.employeeId && scope.ids.includes(dto.employeeId))) dto.employeeId = scope.me;
     // Call or text, chosen on the form (owner, 2026-11-30). Checked before anything is read or
     // written: a bad value, or a choice on a plan that is not Call / Text, is the caller's mistake.
     const callOrText = checkCallOrText(dto.plannedCommunicationType, dto.workflowTemplate);
@@ -399,7 +433,9 @@ export class VisitService {
      * leak being closed. This widens what a closer sees; it is deliberate.
      */
     const manyIds = (params.employeeIds ?? []).filter(Boolean);
-    const seesEveryone = !isSelfScoped({ role: user.role, employeeId: user.employeeId });
+    // 2026-12-10: the closer role left the managers (visit-access.ts). A scoped person sees their own
+    // plans, and the leader set on a team that team's; a list of ids can only pick within that.
+    const scope = await this.visitScope(user);
 
     /**
      * "This person's visits" means the ones they own AND the ones they attended (owner, 2026-10-05).
@@ -416,9 +452,10 @@ export class VisitService {
       ],
     });
 
-    if (!seesEveryone) {
-      const emp = await this.requireEmployee(user.id);
-      Object.assign(where, ownedOrAttended([emp.id]));
+    if (scope) {
+      const wanted = params.employeeId ? [params.employeeId] : manyIds;
+      const picked = wanted.filter((id) => scope.ids.includes(id));
+      Object.assign(where, ownedOrAttended(picked.length ? picked : scope.ids));
     } else if (params.employeeId) {
       Object.assign(where, ownedOrAttended([params.employeeId]));
     } else if (manyIds.length) {
@@ -484,7 +521,11 @@ export class VisitService {
      * Attendees are still admitted to read (owner, 2026-10-05): a visit that appears in someone's
      * report and refuses to open is worse than not listing it. Writing is checked in submitReport.
      */
-    assertPlanRead(await this.visitActor(user), plan);
+    const actor = await this.visitActor(user);
+    // A team lead reads their team's plans (visit-access.ts, owner 2026-12-10). The teams they lead
+    // are read only when their own claim — owner or attendee — does not already open the plan.
+    const led = actor.employeeId && !planAccess(actor, plan).read ? await this.ledEmployeeIds(user, actor.employeeId) : [];
+    assertPlanRead({ ...actor, ledEmployeeIds: led }, plan);
     return plan;
   }
 
@@ -1015,10 +1056,13 @@ export class VisitService {
 
   /** compliance ของ user ปัจจุบัน (หรือ employeeId ที่ manager ระบุ) */
   async complianceForUser(user: RequestUser, employeeId?: string) {
+    // a named person is honoured for management, themselves, or a team lead's team (2026-12-10)
+    if (employeeId) this.assertInScope(await this.visitScope(user), employeeId);
     const empId = employeeId || (await this.requireEmployee(user.id)).id;
     return this.compliance(empId);
   }
   async pendingReportsForUser(user: RequestUser, employeeId?: string) {
+    if (employeeId) this.assertInScope(await this.visitScope(user), employeeId);
     const empId = employeeId || (await this.requireEmployee(user.id)).id;
     return this.pendingReports(empId);
   }
@@ -1027,14 +1071,23 @@ export class VisitService {
    * The field staff whose work this caller may look at — the ONE list that both the
    * "Pending Reports" figure and the list behind it are built from.
    *
-   * It follows the module's own rule (`visit-access.isSelfScoped`), not a new one: a manager,
-   * admin or closer sees every active field visitor, and everybody else sees themselves. That is
+   * It follows the module's own rule (`visit-access.isSelfScoped`), not a new one: a manager or
+   * admin sees every active field visitor, the leader set on a team its members, and everybody else
+   * themselves (a closer included, since 2026-12-10). That is
    * the same question `buildRoleFilter` answers for plans, asked about people instead.
    */
   private async visibleFieldStaff(user: RequestUser): Promise<{ id: string; name: string }[]> {
     if (isSelfScoped({ role: user.role, employeeId: user.employeeId })) {
       const me = await this.requireEmployee(user.id);
-      return [{ id: me.id, name: (me as { name?: string }).name ?? 'You' }];
+      const self = { id: me.id, name: (me as { name?: string }).name ?? 'You' };
+      // the leader set on a team also sees its field visitors (2026-12-10)
+      const team = (await this.ledEmployeeIds(user, me.id)).filter((id) => id !== me.id);
+      if (!team.length) return [self];
+      const members = await this.prisma.employee.findMany({
+        where: { id: { in: team }, isActive: true, userId: { not: null }, position: { in: [...FIELD_VISIT_POSITIONS] as never } },
+        select: { id: true, name: true },
+      });
+      return [self, ...members];
     }
     return this.prisma.employee.findMany({
       where: { isActive: true, userId: { not: null }, position: { in: [...FIELD_VISIT_POSITIONS] as never } },
@@ -1598,11 +1651,10 @@ export class VisitService {
    * the owner asked for — they may bring in somebody from another team to do the report.
    */
   private async assertReportIsTheirs(user: RequestUser, plan: { employeeId: string }) {
-    if (isSelfScoped({ role: user.role, employeeId: user.employeeId })) {
-      const emp = await this.requireEmployee(user.id);
-      if (plan.employeeId !== emp.id) {
-        throw new ForbiddenException('You attended this visit, but its report belongs to the salesperson who made it');
-      }
+    // the leader set on a team writes the reports of its visits too (2026-12-10)
+    const scope = await this.visitScope(user);
+    if (scope && !scope.ids.includes(plan.employeeId)) {
+      throw new ForbiddenException('You attended this visit, but its report belongs to the salesperson who made it');
     }
   }
 
@@ -2013,11 +2065,20 @@ export class VisitService {
     };
   }
 
+  /**
+   * The plans a report may show (owner, 2026-12-10): management every plan; the leader set on a team
+   * that team's; everyone else, closers included, their own and the ones they attended. Returned as
+   * an AND, so a caller that sets `employeeId` beside it narrows within it and can never replace it —
+   * it used to be `{ employeeId: mine }`, which a `?employeeId=` written after it simply overwrote.
+   */
   private async buildRoleFilter(user: RequestUser): Promise<Prisma.VisitPlanWhereInput> {
-    if (isSelfScoped({ role: user.role, employeeId: user.employeeId })) {
-      const emp = await this.requireEmployee(user.id);
-      return { employeeId: emp.id };
-    }
-    return {};
+    const scope = await this.visitScope(user);
+    if (!scope) return {};
+    return { AND: [{ OR: [{ employeeId: { in: scope.ids } }, { attendees: { some: { employeeId: { in: scope.ids } } } }] }] };
+  }
+
+  /** The employees whose plans the workflow board may show: `null` = everybody (management). */
+  async boardScope(user: RequestUser): Promise<string[] | null> {
+    return (await this.visitScope(user))?.ids ?? null;
   }
 }

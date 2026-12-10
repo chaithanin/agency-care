@@ -97,7 +97,17 @@ export function detailClause(meta: AuditMeta): string | null {
   const m = meta as Record<string, unknown>;
   const parts: string[] = [];
 
+  // How it was done, when the writer named a step rather than a field: "contacted by call".
+  const how = str(m.action);
+  if (how) {
+    const method = str(m.method);
+    parts.push(`${how.replace(/_/g, ' ')}${method ? ` by ${method.replace(/_/g, ' ')}` : ''}`);
+  }
+
   const changes = list(m.changes);
+  // True when the one changed field is shown with its before and after - the remark below would only
+  // say the same thing again ("stage: open to booking" and then "Moved stage: open → booking").
+  let explained = false;
   if (changes.length) {
     // A single field change can show its before and after; several cannot, readably.
     const before = m.before && typeof m.before === 'object' ? (m.before as Record<string, unknown>) : null;
@@ -108,6 +118,7 @@ export function detailClause(meta: AuditMeta): string | null {
       const a = str(after[f]);
       if (b !== null || a !== null) {
         parts.push(`${f}: ${b ?? 'empty'} to ${a ?? 'empty'}`);
+        explained = true;
       } else {
         parts.push(`changed ${f}`);
       }
@@ -115,6 +126,13 @@ export function detailClause(meta: AuditMeta): string | null {
       parts.push(`changed ${changes.join(', ')}`);
     }
   }
+
+  // Who looks after a customer now (a reassignment): `sales` and `closer` are already written as
+  // "Anna → Ben" with the names, so they are shown as they are.
+  const sales = str(m.sales);
+  if (sales) parts.push(`Sales: ${sales}`);
+  const closer = str(m.closer);
+  if (closer) parts.push(`Closer: ${closer}`);
 
   const reason = str(m.reason);
   if (reason) parts.push(`reason: ${reason}`);
@@ -128,13 +146,30 @@ export function detailClause(meta: AuditMeta): string | null {
   const note = str(m.note);
   if (note && note !== reason) parts.push(note);
 
+  // The writer's own words for what happened (owner, 2026-12-08: rows read "details: remark", the
+  // name of the key, while the words were right there). A remark that only repeats the verb and the
+  // record ("Created new deal") says nothing the sentence has not, and is left out.
+  const remark = remarkText(m.remark);
+  if (remark && !explained && remark !== reason && remark !== note) parts.push(remark);
+
   if (!parts.length) {
     // Nothing structured, but something is there - name the keys rather than dumping the JSON.
-    const keys = Object.keys(m).filter((k) => !['before', 'after'].includes(k));
+    const keys = Object.keys(m).filter((k) => !['before', 'after', 'remark', 'action', 'sales', 'closer'].includes(k));
     if (keys.length) parts.push(`details: ${keys.slice(0, 6).join(', ')}`);
   }
 
   return parts.length ? parts.join(' - ') : null;
+}
+
+/**
+ * A remark without the words the sentence already says: "Created new deal" is nothing, "Deleted
+ * deal: wrong customer" is "wrong customer", "Converted from lead" stays as it is.
+ */
+export function remarkText(v: unknown): string | null {
+  const r = str(v);
+  if (!r) return null;
+  const rest = r.replace(/^(created|updated|deleted|added|removed)(\s+(a|an|new|the))*\s+[\w-]+\s*(?:[:\-–—]\s*|$)/i, '').trim();
+  return rest || null;
 }
 
 /**
@@ -147,19 +182,100 @@ export function describeAudit(
   action: string | null | undefined,
   entity: string | null | undefined,
   meta: AuditMeta,
+  known?: AuditKnown | null,
 ): string {
   const act = String(action ?? '').trim();
   const verb = VERB[act] ?? (act ? `${act.charAt(0).toUpperCase()}${act.slice(1).replace(/_/g, ' ')}` : 'Changed');
-  const clause = detailClause(meta);
 
   if (act === 'login' || act === 'impersonate') {
+    const clause = detailClause(meta);
     return clause ? `${verb} - ${clause}` : verb;
   }
 
+  const ent = String(entity ?? '').trim();
+  const m = meta && typeof meta === 'object' ? (meta as Record<string, unknown>) : null;
+  const special = describeDealStep(ent, m, known) ?? describeCustomerWork(act, ent, m, known);
+  if (special) return special;
+
+  const clause = detailClause(meta);
   const noun = humanEntity(entity);
-  const subject = subjectOf(meta);
+  // A deal is named by what the board shows - its number and its customer, as they are now - which
+  // the row itself carries only on its creation, and then without the customer.
+  const subject = ent === 'deal' ? (str(known?.subject) ?? subjectOf(meta)) : (subjectOf(meta) ?? str(known?.subject));
   const head = subject
     ? `${verb} ${noun} ${subject}`
     : `${verb} ${withArticle(noun)}`;
   return clause ? `${head} - ${clause}` : head;
+}
+
+/**
+ * What the reader of a row knows that the row does not say: the record's name as it is now (looked
+ * up by the endpoint), and for a customer record its kind. Optional - without it the sentence is
+ * built from the metadata alone, as it always was.
+ */
+export interface AuditKnown {
+  subject?: string | null;
+  kind?: string | null;
+}
+
+/**
+ * The steps on a deal that are logged as an "update" with an `action` saying which step it was.
+ *
+ * "add task" is the one the owner saw (2026-12-08): its row carries the TASK's title, which the
+ * generic sentence took for the deal's name - "Updated deal Follow up: Mr. Dylan". The deal is named
+ * here from what is known about it, and the task's title is what was added.
+ */
+function describeDealStep(entity: string, m: Record<string, unknown> | null, known?: AuditKnown | null): string | null {
+  if (entity !== 'deal' || !m) return null;
+  const step = str(m.action);
+  if (!step) return null;
+  const subj = str(known?.subject) ?? str(m.bookingNo);
+  const deal = subj ? `deal ${subj}` : 'a deal';
+  if (step === 'add_task') {
+    const title = str(m.title);
+    const many = typeof m.created === 'number' ? m.created : null;
+    return `Added a task to ${deal}${title ? ` - ${title}` : many != null ? ` - ${many} repeating task${many === 1 ? '' : 's'}` : ''}`;
+  }
+  if (step === 'send_to_booking') {
+    // the deal timeline's words for it (deals/deal-activity.rules.ts)
+    return `Sent ${deal} to the booking system${m.ok === false ? ` - not accepted${str(m.status) ? ` (${str(m.status)})` : ''}` : ''}`;
+  }
+  if (step === 'hold_follow_up') {
+    const withWhom = str(m.withWhom);
+    const channel = str(m.channel);
+    const how = [withWhom ? `with ${withWhom.replace(/_/g, ' ')}` : null, channel ? `via ${channel.replace(/_/g, ' ')}` : null].filter(Boolean).join(' ');
+    return `Followed up the hold on ${deal}${how ? ` - ${how}` : ''}`;
+  }
+  if (step === 'hold') {
+    // the step is the sentence's head; the clause is what changed on the hold
+    const rest = { ...m };
+    delete rest.action;
+    const clause = detailClause(rest);
+    return `Updated the hold on ${deal}${clause ? ` - ${clause}` : ''}`;
+  }
+  return null;
+}
+
+const RECORD_VERB: Record<string, string> = { create: 'Added', update: 'Edited', delete: 'Deleted' };
+
+/**
+ * The online team's work on a customer, in the words of that work: "Added a photo for Mr. Dylan",
+ * "Changed who looks after Mr. Pavel - Sales: Anna → Ben". The generic sentence said "Created a
+ * customer record" for every note and photo, and "Assigned customer lead ... - details: sales".
+ */
+function describeCustomerWork(act: string, entity: string, m: Record<string, unknown> | null, known?: AuditKnown | null): string | null {
+  if (entity === 'customer_record') {
+    const snap = (k: 'after' | 'before') => (m?.[k] && typeof m[k] === 'object' ? (m[k] as Record<string, unknown>) : {});
+    const kind = str(known?.kind) ?? str(snap('after').kind) ?? str(snap('before').kind);
+    // the kind as stored (photo, conversation, contact log, file ... - schema.prisma CustomerRecord.kind)
+    const noun = kind ? kind.replace(/_/g, ' ') : 'customer record';
+    const who = str(known?.subject);
+    return `${RECORD_VERB[act] ?? VERB[act] ?? 'Changed'} ${withArticle(noun)}${who ? ` for ${who}` : ''}`;
+  }
+  if (entity === 'customer_lead' && act === 'assign') {
+    const who = subjectOf(m) ?? str(known?.subject);
+    const clause = detailClause(m);
+    return `Changed who looks after ${who ?? 'a customer'}${clause ? ` - ${clause}` : ''}`;
+  }
+  return null;
 }
