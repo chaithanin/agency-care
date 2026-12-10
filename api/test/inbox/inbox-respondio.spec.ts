@@ -371,8 +371,12 @@ describe('the rules', () => {
   });
 
   it('only its own file hosts and Meta\'s', () => {
-    const ok = ['https://cdn.chatapi.net/files/a.jpg', 'https://files.respond.io/a', 'https://scontent.fbcdn.net/a.jpg'];
-    const bad = ['http://cdn.chatapi.net/a', 'https://chatapi.net.evil.example/a', 'https://evilchatapi.net/a', 'https://cdn.chatapi.net:8443/a', 'https://u@cdn.chatapi.net/a', 'https://169.254.169.254/', 'x', null, 5];
+    const ok = ['https://cdn.chatapi.net/files/a.jpg', 'https://files.respond.io/a', 'https://scontent.fbcdn.net/a.jpg', 'https://production--bucket.s3-accelerate.amazonaws.com/1/a.jpg?X-Amz-Signature=x'];
+    const bad = ['http://cdn.chatapi.net/a', 'https://chatapi.net.evil.example/a', 'https://evilchatapi.net/a', 'https://cdn.chatapi.net:8443/a', 'https://u@cdn.chatapi.net/a', 'https://169.254.169.254/', 'x', null, 5,
+      // respond.io's bucket and no other: not another bucket, not a look-alike, not plain http, not another port
+      'https://other.s3-accelerate.amazonaws.com/a', 'https://x.production--bucket.s3-accelerate.amazonaws.com/a', 'https://production--bucket.s3-accelerate.amazonaws.com.evil.example/a',
+      'http://production--bucket.s3-accelerate.amazonaws.com/a', 'https://production--bucket.s3-accelerate.amazonaws.com:8443/a', 'https://u:p@production--bucket.s3-accelerate.amazonaws.com/a',
+      'https://s3-accelerate.amazonaws.com/production--bucket/a'];
     expect([ok.every(isRespondIoFileUrl), bad.some(isRespondIoFileUrl)]).toEqual([true, false]);
     // of any other address, the log names the host and nothing else
     const at = (url: unknown) => otherFileHost({ type: 'attachment', attachment: { url } });
