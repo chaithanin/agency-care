@@ -5,6 +5,25 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Agency Inbox: agency chats in a place of their own
+
+- **Agency → Agency Inbox** (new, decided 2026-12-10): every chat the system knows is with an agency moves
+  out of the Unified Inbox into this page. It works as the Unified Inbox does: List, Pipeline, Calendar,
+  Activity History, reply, notes, tasks, reminders, follow-ups and labels.
+- **Who sees what**: a manager (manager, admin, super admin) sees every agency chat. A seller (Sales or
+  Closer) sees the chats of their own agencies, the same agencies the agency list shows them (assigned to
+  them, their team's for a team lead, or on a deal they are on), and any chat given to them. Somebody with no
+  agency sees an empty list. Sales see it in their menu; Closers and managers under the Agency group.
+- **Online Sale → Unified Inbox** ("Unified Inbox — Online Sales") keeps the chats with customers and
+  everybody else, for Online Sale staff and managers as before. Online Sale staff no longer see agency chats
+  unless the agency is theirs.
+- A chat opened by its link is checked against its own inbox; another seller's agency chat is refused with
+  the reason. **Assigned to** in the Agency Inbox offers the agencies' sellers and managers, and the person
+  given a chat is told with a link to the Agency Inbox.
+- The Pipeline templates are shared by both inboxes and still kept by Online Sale and managers; each inbox
+  shows the cards of its own chats. Activity History shows the lines about each inbox's own chats.
+- No new table, column or setting. After a rollback the agency chats are back in the Unified Inbox.
+
 ## Unreleased — More LINE official accounts, and their groups, in the Unified Inbox
 
 - **Settings → LINE accounts** (managers and administrators) connects LINE official accounts such as GTG

@@ -24,14 +24,15 @@ import type { RequestUser } from '../common/current-user.decorator';
 import { InboxIntakeService } from './inbox-intake.service';
 import { InboxFileService } from './inbox-file.service';
 import { InboxRespondIoService } from './inbox-respondio.service';
+import { InboxSpaceService } from './inbox-space.service';
 import { isRespondIoFileUrl, respondIoChannelId } from './inbox-respondio.rules';
 import { LineAccountService, type InboxLineAccount } from '../line-account/line-account.service';
 import { LINE_SECTIONS, MAIN_LINE_SECTION, isMainLine, sectionAccounts, sectionOf } from '../line-account/line-account.rules';
 import type { InboxTaskDto } from './inbox.dto';
 import {
-  CHANNEL_LABEL, CONTACT_TYPES, DRAFT_RULES, RINGS, FILE_LIMIT, FOLLOW_UPS, FROM_RESPONDIO, FollowUpFilter, InboxChannel, InboxState, LINE_ACCOUNT, NOT_FROM_RESPONDIO, RESPONDIO_ACCOUNT, STATES, assignedWhere,
-  attachedMime, channelWhere, cleanLabels, clip, cutText, draftPrompt, fileKind, fileNameOf, followUpInstant, followUpOf, followUpRange, followUpWhere, hasFile, isRespondIo, isWorked,
-  lifecycleWhere, likeText, phonePart, replyState, ringsAt, staleWhere, stateWhere, visible, waFileKind, waitingOn,
+  CHANNEL_LABEL, CONTACT_TYPES, DRAFT_RULES, RINGS, FILE_LIMIT, FOLLOW_UPS, FROM_RESPONDIO, FollowUpFilter, InboxChannel, InboxSpace, InboxState, LINE_ACCOUNT, NOT_FROM_RESPONDIO, RESPONDIO_ACCOUNT, STATES, assignedWhere,
+  attachedMime, channelWhere, chatSpace, cleanLabels, clip, cutText, draftPrompt, fileKind, fileNameOf, followUpInstant, followUpOf, followUpRange, followUpWhere, hasFile, isRespondIo, isWorked,
+  lifecycleWhere, likeText, phonePart, replyState, ringsAt, sellsToAgencies, spaceOf, staleWhere, stateWhere, visible, waFileKind, waitingOn,
 } from './inbox.rules';
 
 const PAGE = 50;
@@ -53,6 +54,8 @@ export interface ListQuery {
   from?: string; to?: string; search?: string; page?: string;
   /** LINE (2026-12-10): the chats of the LINE accounts of one section */
   section?: string;
+  /** `agency`: the Agency Inbox (2026-12-10); anything else, the Unified Inbox */
+  space?: string;
 }
 /** `by`: who wrote it, when that is not one of our own logins. */
 interface Line { id: string; direction: string; type: string; text: string | null; sentAt: Date; status: string | null; sentById: string | null; by?: string | null; raw: unknown }
@@ -78,8 +81,9 @@ export function dayOf(at: Date | null | undefined): string | null {
 }
 
 /**
- * Unified Inbox (owner, 2026-12-08), inside Online Sale: the same people may use it, checked by
- * OnlineSaleService on every call. The messages themselves come in through InboxIntakeService.
+ * Unified Inbox (owner, 2026-12-08), inside Online Sale, and since 2026-12-10 the Agency Inbox beside
+ * it: the chats with agencies have a place of their own, for the agencies' sellers. Who sees which is
+ * InboxSpaceService's one rule, asked on every call. The messages come in through InboxIntakeService.
  *
  * Nothing about a customer is kept twice. A chat's seller is the customer's seller unless the chat was
  * given to somebody else, and its follow-up is the customer's own; both are changed through the
@@ -104,21 +108,25 @@ export class InboxService {
     private readonly intake: InboxIntakeService,
     private readonly files: InboxFileService,
     private readonly rio: InboxRespondIoService,
+    private readonly spaces: InboxSpaceService,
     @Optional() private readonly lineAccounts?: LineAccountService,
   ) {}
 
   // ─── the page ──────────────────────────────────────────────────────────────────────────────
 
   /** What the page needs once: the channels and whether each works, the people, the labels in use. */
-  async setup(user: RequestUser) {
-    const me = await this.online.viewer(user);
+  async setup(user: RequestUser, space: InboxSpace = 'online') {
+    const { me } = await this.spaces.access(user, space);
     await this.rio.catchUp(); // a channel gets its tab with its first chat
-    const [channels, people, labels] = await Promise.all([this.channels(), this.people(), this.labels()]);
-    return { me, channels, people: people.map(({ userId, ...p }) => p), labels, ai: this.aiOn };
+    const [channels, people, labels] = await Promise.all([this.channels(), this.people(space), this.labels(space)]);
+    return { me, space, channels, people: people.map(({ userId, ...p }) => p), labels, ai: this.aiOn };
   }
 
-  private async labels(): Promise<string[]> {
-    const rows = await this.prisma.$queryRaw<{ label: string }[]>`SELECT DISTINCT unnest("labels") AS label FROM "inbox_conversations" WHERE "deleted_at" IS NULL ORDER BY 1 LIMIT 500`;
+  /** The labels in use; in one space only when it is named. */
+  private async labels(space?: InboxSpace): Promise<string[]> {
+    const rows = space
+      ? await this.prisma.$queryRaw<{ label: string }[]>`SELECT DISTINCT unnest("labels") AS label FROM "inbox_conversations" WHERE "deleted_at" IS NULL AND ("contact_type" = 'agency') = ${space === 'agency'} ORDER BY 1 LIMIT 500`
+      : await this.prisma.$queryRaw<{ label: string }[]>`SELECT DISTINCT unnest("labels") AS label FROM "inbox_conversations" WHERE "deleted_at" IS NULL ORDER BY 1 LIMIT 500`;
     return rows.map((r) => r.label);
   }
 
@@ -203,17 +211,24 @@ export class InboxService {
     ];
   }
 
-  /** Everybody a chat can be given to: sellers, and the people who can open this page. */
-  private async people() {
+  /**
+   * Everybody a chat can be given to. Unified Inbox: sellers, and the people who can open it. Agency
+   * Inbox: the agencies' sellers (Sales and Closer, not Online Sale) and managers, who all open it.
+   */
+  private async people(space: InboxSpace = 'online') {
+    const roles = space === 'agency' ? [...MANAGER_ROLES, 'sales', 'closer'] : [...MANAGER_ROLES];
     const rows = await this.prisma.employee.findMany({
-      where: { isActive: true, OR: [{ position: { in: [...SELLING_POSITIONS] as never } }, { user: { is: { isActive: true, role: { in: [...MANAGER_ROLES] as never } } } }] },
+      where: { isActive: true, OR: [{ position: { in: [...SELLING_POSITIONS] as never } }, { user: { is: { isActive: true, role: { in: roles as never } } } }] },
       select: { id: true, name: true, position: true, userId: true, user: { select: { role: true, isActive: true } } },
       orderBy: { name: 'asc' },
     });
-    return rows.map((e) => ({
-      id: e.id, name: e.name, position: e.position as string | null, userId: e.userId, sells: isSellingPosition(e.position),
-      opensInbox: !!e.user?.isActive && canUseOnlineSale({ role: e.user.role } as never, e.position),
-    }));
+    const manager = (e: (typeof rows)[number]) => !!e.user?.isActive && (MANAGER_ROLES as readonly string[]).includes(e.user.role);
+    return rows
+      .filter((e) => space === 'online' || manager(e) || sellsToAgencies(e.user?.isActive ? e.user.role : null, e.position))
+      .map((e) => ({
+        id: e.id, name: e.name, position: e.position as string | null, userId: e.userId, sells: isSellingPosition(e.position),
+        opensInbox: space === 'agency' ? !!e.user?.isActive : !!e.user?.isActive && canUseOnlineSale({ role: e.user.role } as never, e.position),
+      }));
   }
 
   /** Bring the list up to date before it is read. A problem here is logged; the list still opens. */
@@ -272,7 +287,7 @@ export class InboxService {
   }
 
   async list(user: RequestUser, q: ListQuery) {
-    const me = await this.online.viewer(user);
+    const { me, where: inSpace } = await this.spaces.access(user, spaceOf(q.space));
     const now = new Date();
     await this.refresh(now);
     const channel = channelWhere(q.channel);
@@ -281,7 +296,8 @@ export class InboxService {
     // a section is a part of LINE, so its counts follow it as they follow a channel
     const section = q.section ? sectionAccounts(q.section, (await this.lineAccounts?.forInbox()) ?? []) : null;
     const inChannel: Where[] = [...(channel ? [channel] : []), ...(section ? [{ channel: 'line', accountId: { in: section } }] : [])];
-    const VISIBLE = visible();
+    // every list and every count is of the chats of this space this person may see
+    const VISIBLE: Where = { ...visible(), AND: [inSpace] };
     const BLOCKED: Where = { ...VISIBLE, blockedAt: { not: null } };
 
     const and: Where[] = [state === 'blocked' ? BLOCKED : VISIBLE, ...inChannel];
@@ -368,11 +384,14 @@ export class InboxService {
     });
   }
 
-  /** A chat somebody may open: every Online Sale person sees every chat, as they see every online lead. */
+  /**
+   * A chat somebody may open, asked in the chat's own space: every Online Sale person sees every chat
+   * with a customer, as they see every online lead; an agency's seller the chats of their agencies.
+   */
   async chat(user: RequestUser, id: string): Promise<Chat> {
-    await this.online.viewer(user);
     const chat = await this.prisma.inboxConversation.findUnique({ where: { id }, include: { customer: CUSTOMER } });
     if (!chat || chat.deletedAt || (isRespondIo(chat) && respondIoHidden())) throw new NotFoundException('This chat is not here any more');
+    await this.spaces.assertChat(user, chat);
     return chat;
   }
 
@@ -519,7 +538,7 @@ export class InboxService {
    * page: they work from the customer's page, so they can only be given their own customers or new ones.
    */
   private async give(user: RequestUser, chat: Chat, employeeId: string | null): Promise<{ assigneeId: string | null; change: [string | null, string | null] } | null> {
-    const people = await this.people();
+    const people = await this.people(chatSpace(chat));
     const named = async (id: string | null | undefined) =>
       (id ? people.find((p) => p.id === id)?.name ?? (await this.prisma.employee.findUnique({ where: { id }, select: { name: true } }))?.name ?? null : null);
     const owners = chat.customer?.ownerIds ?? [];
@@ -563,7 +582,7 @@ export class InboxService {
       refId: `inbox-assign:${chat.id}:${person.id}:${Date.now()}`,
       title: 'A chat was assigned to you',
       body: `${nameOf(chat)} on ${CHANNEL_LABEL[chat.channel as InboxChannel] ?? chat.channel}. Assigned by ${user.name}.`,
-      link: person.opensInbox ? `/online-sale/inbox?chat=${chat.id}` : `/customers/${chat.customerLeadId}`,
+      link: person.opensInbox ? `${chatSpace(chat) === 'agency' ? '/agency-inbox' : '/online-sale/inbox'}?chat=${chat.id}` : `/customers/${chat.customerLeadId}`,
     });
   }
 
@@ -761,13 +780,13 @@ export class InboxService {
   // ─── the calendar ──────────────────────────────────────────────────────────────────────────
 
   /** Chats by the day they are to be followed up, for the weeks a month's page shows. */
-  async calendar(user: RequestUser, month: unknown) {
-    await this.online.viewer(user);
+  async calendar(user: RequestUser, month: unknown, space: InboxSpace = 'online') {
+    const { where: inSpace } = await this.spaces.access(user, space);
     const m = typeof month === 'string' ? monthRangeUTC(month) : undefined;
     if (!m) throw new BadRequestException('Choose a month');
     const week = 7 * 86_400_000;
     const range = businessInstants({ gte: new Date(m.start.getTime() - week), lt: new Date(m.endExclusive.getTime() + week) })!;
-    const rows = await this.prisma.inboxConversation.findMany({ where: { AND: [visible(), followUpWhere(range)] }, include: { customer: CUSTOMER }, orderBy: { lastAt: 'desc' }, take: 2000 });
+    const rows = await this.prisma.inboxConversation.findMany({ where: { AND: [visible(), inSpace, followUpWhere(range)] }, include: { customer: CUSTOMER }, orderBy: { lastAt: 'desc' }, take: 2000 });
     const today = bangkokToday();
     return (await this.describe(user, rows)).map((c) => ({
       id: c.id, name: c.name, channel: c.channel, on: c.followUpOn!, overdue: c.followUpOn! < today, assignee: c.assignee?.name ?? null, lastText: c.lastText, status: c.status,

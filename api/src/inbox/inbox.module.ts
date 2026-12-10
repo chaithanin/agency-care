@@ -14,11 +14,16 @@ import { InboxBoardService } from './inbox-board.service';
 import { InboxFileService } from './inbox-file.service';
 import { InboxHistoryService } from './inbox-history.service';
 import { InboxRespondIoService } from './inbox-respondio.service';
+import { InboxSpaceService } from './inbox-space.service';
 
-/** Unified Inbox (owner, 2026-12-08), inside Online Sale. Messages come in through InboxIntakeModule; respond.io's are read where its sync keeps them. */
+/**
+ * Unified Inbox (owner, 2026-12-08), inside Online Sale, and the Agency Inbox beside it (2026-12-10). Messages
+ * come in through InboxIntakeModule; respond.io's are read where its sync keeps them. Who sees which chats:
+ * InboxSpaceService, with CustomerSightService from the global WorkVisibilityModule.
+ */
 @Module({
   imports: [PrismaModule, StorageModule, NotificationOutboxModule, TaskModule, CustomerLeadModule, OnlineSaleModule, MetaModule, InboxIntakeModule],
   controllers: [InboxController],
-  providers: [InboxService, InboxBoardService, InboxFileService, InboxHistoryService, InboxRespondIoService, LineService],
+  providers: [InboxService, InboxBoardService, InboxFileService, InboxHistoryService, InboxRespondIoService, InboxSpaceService, LineService],
 })
 export class InboxModule {}

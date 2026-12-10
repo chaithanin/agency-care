@@ -13,7 +13,8 @@ import StaffName from '../../../components/StaffName';
 import { confirmAction } from '../../../components/confirm';
 import { toast } from '../../../components/toast';
 import { businessToday } from '../../../utils/today';
-import { dayLabel, listTime, type Channel, type Pipeline } from '../../../utils/inbox';
+import { dayLabel, listTime, spaceParams, type Channel, type InboxSpace, type Pipeline } from '../../../utils/inbox';
+import { useSeesOnlineSale } from '../../../auth/onlineSaleAccess';
 import { ChannelIcon } from './ChannelAvatar';
 import AddCardDialog from './AddCardDialog';
 import PipelineTemplates from './PipelineTemplates';
@@ -28,9 +29,14 @@ interface Board { pipeline: Pipeline; more: boolean; cards: Card[] }
 /**
  * Pipeline: the team's own board of conversations. People are put on it by hand and dragged from stage to
  * stage, or moved with the card's own menu on a phone or by keyboard. It changes no deal and no customer.
+ *
+ * The Agency Inbox (2026-12-10) shows the same templates with the cards of its own chats; the templates
+ * are kept by Online Sale and managers, so an agency's seller is not offered to change them.
  */
-export default function PipelineView({ onOpenChat }: { onOpenChat: (id: string) => void }) {
+export default function PipelineView({ space, onOpenChat }: { space: InboxSpace; onOpenChat: (id: string) => void }) {
   const [sp, setSp] = useSearchParams();
+  const editsTemplates = useSeesOnlineSale();
+  const agency = space === 'agency';
   const [pipelines, setPipelines] = useState<Pipeline[] | null>(null);
   const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState('');
@@ -43,16 +49,16 @@ export default function PipelineView({ onOpenChat }: { onOpenChat: (id: string) 
   const current = pipelines?.find((p) => p.id === wanted) ?? pipelines?.[0] ?? null;
   const id = current?.id ?? null;
 
-  const loadPipelines = useCallback(() => api.get<Pipeline[]>('/online-sale/inbox/pipelines').then((r) => { setPipelines(r.data); setError(''); }).catch((e) => setError(errMsg(e))), []);
+  const loadPipelines = useCallback(() => api.get<Pipeline[]>('/online-sale/inbox/pipelines', { params: spaceParams(space) }).then((r) => { setPipelines(r.data); setError(''); }).catch((e) => setError(errMsg(e))), [space]);
   useEffect(() => { void loadPipelines(); }, [loadPipelines]);
   const load = useCallback(() => {
     if (!id) return;
     const mine = ++asked.current;
-    api.get<Board>(`/online-sale/inbox/pipelines/${id}/cards`)
+    api.get<Board>(`/online-sale/inbox/pipelines/${id}/cards`, { params: spaceParams(space) })
       // a card in somebody's hand is not moved under them
       .then((r) => { if (mine === asked.current && !dragging.current) { setBoard(r.data); setError(''); } })
       .catch((e) => { if (mine === asked.current) setError(errMsg(e)); });
-  }, [id]);
+  }, [id, space]);
   useEffect(() => { setBoard(null); load(); }, [load]);
   useInboxRefresh(load);
 
@@ -85,11 +91,11 @@ export default function PipelineView({ onOpenChat }: { onOpenChat: (id: string) 
         <TextField select size="small" label="Template" value={id ?? ''} onChange={(e) => choose(e.target.value)} sx={{ minWidth: 190 }} disabled={!pipelines}>
           {(pipelines ?? []).map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
         </TextField>
-        <TextField size="small" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search a customer" inputProps={{ 'aria-label': 'Search a customer on this board' }} sx={{ flex: '1 1 200px', maxWidth: 360 }}
+        <TextField size="small" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={agency ? 'Search a chat' : 'Search a customer'} inputProps={{ 'aria-label': agency ? 'Search a chat on this board' : 'Search a customer on this board' }} sx={{ flex: '1 1 200px', maxWidth: 360 }}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }} />
         <Box sx={{ flex: 1 }} />
-        <Button variant="outlined" startIcon={<ViewColumnRoundedIcon />} disabled={!pipelines} onClick={() => void loadPipelines().then(() => setTemplates(true))}>Templates</Button>
-        <Button variant="contained" startIcon={<AddRoundedIcon />} disabled={!board} onClick={() => setAdding(stages[0]?.id ?? '')}>Add Customer</Button>
+        {editsTemplates && <Button variant="outlined" startIcon={<ViewColumnRoundedIcon />} disabled={!pipelines} onClick={() => void loadPipelines().then(() => setTemplates(true))}>Templates</Button>}
+        <Button variant="contained" startIcon={<AddRoundedIcon />} disabled={!board} onClick={() => setAdding(stages[0]?.id ?? '')}>{agency ? 'Add Chat' : 'Add Customer'}</Button>
       </Stack>
       {error && <LoadError what="the board" error={error} onRetry={() => { void loadPipelines(); load(); }} />}
       {board?.more && <Alert severity="info" sx={{ mb: 1.5 }}>Only the 1,000 people moved most recently are shown.</Alert>}
@@ -108,7 +114,7 @@ export default function PipelineView({ onOpenChat }: { onOpenChat: (id: string) 
                       <Stack direction="row" alignItems="center" gap={1} sx={{ px: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
                         <Typography component="h2" fontWeight={800} fontSize={15} sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{stage.name}</Typography>
                         <Typography variant="body2" color="text.secondary" fontWeight={700}>{here.length}</Typography>
-                        <Tooltip title={`Add a customer to ${stage.name}`}><IconButton size="small" aria-label={`Add a customer to ${stage.name}`} onClick={() => setAdding(stage.id)}><AddRoundedIcon fontSize="small" /></IconButton></Tooltip>
+                        <Tooltip title={`Add ${agency ? 'a chat' : 'a customer'} to ${stage.name}`}><IconButton size="small" aria-label={`Add ${agency ? 'a chat' : 'a customer'} to ${stage.name}`} onClick={() => setAdding(stage.id)}><AddRoundedIcon fontSize="small" /></IconButton></Tooltip>
                       </Stack>
                       <Box ref={drop$.innerRef} {...drop$.droppableProps} sx={{ p: 1, minHeight: 120 }}>
                         {here.map((c, i) => (
@@ -132,8 +138,8 @@ export default function PipelineView({ onOpenChat }: { onOpenChat: (id: string) 
           </Box>
         </DragDropContext>
       )}
-      {templates && pipelines && <PipelineTemplates pipelines={pipelines} startId={id} onClose={() => setTemplates(false)} onChanged={async (pick) => { await loadPipelines(); if (pick) choose(pick); load(); }} />}
-      {adding !== null && board && <AddCardDialog pipeline={board.pipeline} stageId={adding} onClose={() => setAdding(null)} onAdded={load} />}
+      {templates && pipelines && editsTemplates && <PipelineTemplates pipelines={pipelines} startId={id} onClose={() => setTemplates(false)} onChanged={async (pick) => { await loadPipelines(); if (pick) choose(pick); load(); }} />}
+      {adding !== null && board && <AddCardDialog space={space} pipeline={board.pipeline} stageId={adding} onClose={() => setAdding(null)} onAdded={load} />}
     </Box>
   );
 }

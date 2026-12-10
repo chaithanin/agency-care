@@ -41,7 +41,20 @@ export const sectionLabel = (key: string | null | undefined) => LINE_SECTIONS.fi
 /** Sections mean something once LINE has a tab for each of our accounts, that is once a second one is connected. */
 export const hasLineSections = (channels: ChannelInfo[]) => channels.some((c) => c.channel === 'line' && !!c.section);
 export interface Person { id: string; name: string; position: string | null; sells: boolean; opensInbox: boolean }
-export interface Setup { me: { employeeId: string | null; name: string | null }; channels: ChannelInfo[]; people: Person[]; labels: string[]; ai: boolean }
+export interface Setup { me: { employeeId: string | null; name: string | null }; space?: InboxSpace; channels: ChannelInfo[]; people: Person[]; labels: string[]; ai: boolean }
+
+/**
+ * The two inboxes (owner, 2026-12-10): the Unified Inbox of Online Sale keeps the chats with customers,
+ * and the Agency Inbox has the chats with agencies. One page, one set of routes: the ones that list chats
+ * are told which inbox, as api/src/inbox/inbox.rules.ts reads it.
+ */
+export type InboxSpace = 'online' | 'agency';
+/** What a request that lists chats adds for its inbox: nothing for the Unified Inbox, which asks as it always did. */
+export const spaceParams = (space: InboxSpace): { space?: 'agency' } => (space === 'agency' ? { space } : {});
+export const INBOX_PAGE: Record<InboxSpace, { path: string; title: string; history: string }> = {
+  online: { path: '/online-sale/inbox', title: 'Unified Inbox — Online Sales', history: 'unified-inbox-history.xlsx' },
+  agency: { path: '/agency-inbox', title: 'Agency Inbox', history: 'agency-inbox-history.xlsx' },
+};
 
 export interface ChatItem {
   id: string; channel: Channel; accountId: string; account: string | null; name: string; contact: string | null; pictureUrl: string | null; contactType: string;

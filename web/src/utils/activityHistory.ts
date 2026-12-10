@@ -57,6 +57,8 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/online-sale\/pipeline(?:\/|$)/, label: 'Online pipeline', entities: DEAL_FAMILY },
   { re: /^\/online-sale\/dashboard(?:\/|$)/, label: 'Online sale', entities: ['customer_lead', 'deal'] },
   { re: /^\/online-sale\/inbox(?:\/|$)/, label: 'Unified Inbox', entities: ['inbox_conversation', 'inbox_message', 'inbox_pipeline', 'inbox_card', 'wa_message'] },
+  // the chats with agencies have a page of their own (2026-12-10); their records are the Inbox's
+  { re: /^\/agency-inbox(?:\/|$)/, label: 'Agency Inbox', entities: ['inbox_conversation', 'inbox_message', 'inbox_pipeline', 'inbox_card', 'wa_message'] },
   { re: /^\/online-sale(?:\/|$)/, label: 'Online leads', entities: ['customer_lead', 'customer_record'] },
   { re: /^\/deals\/departed(?:\/|$)/, label: 'Departed deals', entities: ['deal', 'legacy_activate_deal'] },
   { re: /^\/deals\/hidden(?:\/|$)/, label: 'Hidden deals', entities: ['deal'] },
