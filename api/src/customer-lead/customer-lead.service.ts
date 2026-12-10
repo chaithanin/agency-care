@@ -895,7 +895,12 @@ export class CustomerLeadService {
     );
   }
 
-  async update(id: string, dto: any, user?: EditUser) {
+  /**
+   * `assign.rule`: the online-lead rules gave the seller (2026-12-10, online-sale/lead-rules.rules.ts).
+   * It goes into the `assign` entry beside "A → B", which is how the lead later reads "Automatic, by the
+   * online rules" and not "Manual" (lead-brief.ts assignedOf).
+   */
+  async update(id: string, dto: any, user?: EditUser, assign?: { rule: string; reason?: string | null }) {
     await this.assertLeadAccess(id, user);
     const userId = user?.id;
     // Reassignment tracking — capture the Sales/Closer assignment before the update so we can log
@@ -1017,6 +1022,10 @@ export class CustomerLeadService {
         const meta: Record<string, unknown> = {};
         if (salesChanged) meta.sales = `${names(bOwn)} → ${names(aOwn)}`;
         if (closerChanged) meta.closer = `${names(bClo)} → ${names(aClo)}`;
+        if (salesChanged && assign?.rule) {
+          meta.rule = assign.rule;
+          if (assign.reason) meta.ruleReason = assign.reason;
+        }
         void this.audit.log(userId, 'assign', 'customer_lead', id, meta);
         // ASSIGN-MULTI: keep the linked deals' single primary saleId/closerId in sync (= first assignee's User id).
         const dealData: Record<string, unknown> = {};

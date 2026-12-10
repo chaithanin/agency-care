@@ -90,6 +90,20 @@ describe('assigned automatically or by a person', () => {
   it('at registration, by whoever registered the customer', () => {
     expect(assignedOf({ owners: [nicky], dataSource: 'system', log: [log('create', 'Nicky')] })).toMatchObject({ how: 'registration', by: 'Nicky' });
   });
+  it('the online-lead rules (2026-12-10): automatic, on arrival with nobody\'s name, or applied by the manager who applied them', () => {
+    const ruled = (by: string | null, sales: string, rule: string) => ({ ...log('assign', by, sales), rule });
+    expect(assignedOf({ owners: [osman], dataSource: 'meta_lead_ads', log: [ruled(null, '— → Osman', 'Russian-speaking')] }))
+      .toEqual({ how: 'automatic', by: null, at: '2026-12-07T05:00:00.000Z', rule: 'Russian-speaking' });
+    expect(assignedOf({ owners: [nicky], log: [ruled('Nina', '— → Nicky', 'Other foreigners, shared across the online team')] }))
+      .toEqual({ how: 'automatic', by: 'Nina', at: '2026-12-07T05:00:00.000Z', rule: 'Other foreigners, shared across the online team' });
+    // a person who gave the lead to somebody else after the rules: by that person
+    expect(assignedOf({ owners: [nicky], log: [ruled(null, '— → Osman', 'Russian-speaking'), log('assign', 'Nina', 'Osman → Nicky')] }))
+      .toEqual({ how: 'by_person', by: 'Nina', at: '2026-12-07T05:00:00.000Z' });
+    // the rules' entry no longer explains today's seller: not recorded, never "the rules"
+    expect(assignedOf({ owners: [nicky], log: [ruled(null, '— → Osman', 'Russian-speaking')] }).how).toBe('not_recorded');
+    // a blank mark is no mark
+    expect(assignedOf({ owners: [osman], log: [ruled('Nina', '— → Osman', '  ')] })).toEqual({ how: 'by_person', by: 'Nina', at: '2026-12-07T05:00:00.000Z' });
+  });
   it('is never guessed', () => {
     // the last entry ends at another seller: something that writes no entry changed it since
     expect(assignedOf({ owners: [osman], log: [log('assign', 'Nina', 'Osman → Nicky')] }).how).toBe('not_recorded');

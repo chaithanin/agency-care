@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, Optional, 
 import { PrismaService } from '../../prisma/prisma.service';
 import { InboxIntakeService } from '../../inbox/inbox-intake.service';
 import { markFirstContact } from '../../online-sale/first-contact';
+import { OnlineArrival } from '../../online-sale/online-arrival';
 import { MetaConnectionService } from './meta-connection.service';
 import { appSecretProof } from './meta.rules';
 import { canReply } from './meta-whatsapp.rules';
@@ -25,6 +26,7 @@ export class MetaMessagingService {
     private readonly prisma: PrismaService,
     private readonly conn: MetaConnectionService,
     @Optional() private readonly inbox?: InboxIntakeService,
+    @Optional() private readonly arrival?: OnlineArrival,
   ) {}
 
   get repliesEnabled() { return process.env.META_DM_REPLIES_ENABLED === 'true'; }
@@ -61,14 +63,19 @@ export class MetaMessagingService {
       where: { channel_accountId_contactId: { channel: m.channel, accountId: m.accountId, contactId: m.contactId } }, select: { name: true, customerLeadId: true },
     });
     let contact = {};
+    let made: string | null = null;
     if (!chat?.customerLeadId) {
       const name = chat?.name ?? (await this.nameOf(m));
       // only somebody who wrote to us becomes a lead; an answer sent from Meta's own inbox does not make one
-      contact = m.direction === 'in' ? { name, customerLeadId: await this.customerFor(m, name), contactType: 'customer' } : { name };
+      const customer = m.direction === 'in' ? await this.customerFor(m, name) : null;
+      if (customer?.created) made = customer.id;
+      contact = customer ? { name, customerLeadId: customer.id, contactType: 'customer' } : { name };
     }
     const saved = await this.inbox!.record({ ...m, externalId, contact });
     // an answer is an answer wherever it was typed: the 1-hour target stops here too
     if (saved && m.direction === 'out') await markFirstContact(this.prisma, chat?.customerLeadId, m.sentAt);
+    // a new online lead, its first message in its chat: the online-lead rules may give it a seller (2026-12-10)
+    if (made) void this.arrival?.arrived([made]);
     return !!saved;
   }
 
@@ -86,17 +93,17 @@ export class MetaMessagingService {
    * One person at a time: somebody new who sends two messages in a second, or whose first message Meta
    * delivers twice, would otherwise become two leads, and the spare one would be chased by the reminders.
    */
-  private async customerFor(m: DirectMessage, name: string | null): Promise<string> {
+  private async customerFor(m: DirectMessage, name: string | null): Promise<{ id: string; created: boolean }> {
     const externalRecordId = externalIdOfDm(m.channel, m.contactId);
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${externalRecordId}))`;
       const known = await tx.customerLead.findFirst({ where: { externalRecordId }, select: { id: true } });
-      if (known) return known.id;
+      if (known) return { id: known.id, created: false };
       const created = await tx.customerLead.create({ data: customerFromDm(m, name, new Date()) as never, select: { id: true } });
       await tx.customerRecord.create({
         data: { customerLeadId: created.id, kind: 'attribution', data: { source: 'meta', platform: m.channel, accountId: m.accountId, contactId: m.contactId } as never },
       });
-      return created.id;
+      return { id: created.id, created: true };
     });
   }
 
