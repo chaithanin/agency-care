@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { CurrentUser, Roles } from '../auth/guards';
 import type { RequestUser } from '../common/current-user.decorator';
 import { OnlineSaleService } from './online-sale.service';
@@ -25,6 +25,12 @@ export class OnlineSaleController {
   @Get('queue')
   queue(@CurrentUser() user: RequestUser, @Query() q: QueueQuery) {
     return this.list.queue(user, q);
+  }
+
+  /** One customer's contacts, chat days, appointments and changes of seller, newest first. */
+  @Get('leads/:id/history')
+  history(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.list.history(user, id);
   }
 
   /** Whoever holds an online record now, for the list's seller filter. `sellers` is who one can be GIVEN to. */
