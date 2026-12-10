@@ -112,11 +112,17 @@ export class RequisitionReportService {
     } else {
       head = ['Handed over at', 'Request no', 'Agency', 'Items', 'Handed over by', 'Note'];
       const r = await db.$queryRaw<Record<string, unknown>[]>`
-        SELECT x."issued_at", r."request_no", COALESCE(a."name", r."agency_id") AS agency, x."lines", x."issued_by_name", x."note"
+        SELECT x."issued_at", x."request_id", r."request_no", COALESCE(a."name", r."agency_id") AS agency, x."lines", x."issued_by_name", x."note"
         FROM "material_request_issues" x JOIN "material_requests" r ON r."id" = x."request_id" LEFT JOIN "agencies" a ON a."id" = r."agency_id"
         WHERE r."flow_version" = 2 AND x."issued_at" >= ${fromTs} AND x."issued_at" < ${toTs} ORDER BY x."issued_at", x."id" LIMIT ${cap}`;
+      // a hand-over stores only which item and how many; the name is the request's own line
+      const ids = [...new Set(r.map((x) => String(x.request_id)))];
+      const names = new Map<string, string>();
+      if (ids.length) {
+        for (const l of await db.$queryRaw<{ requestId: string; itemId: string; name: string }[]>`SELECT "request_id" AS "requestId", "item_id" AS "itemId", "name" FROM "material_request_items" WHERE "request_id" = ANY(${ids}::text[])`) names.set(`${l.requestId}|${l.itemId}`, l.name);
+      }
       rows = r.map((x) => [safeCell((x.issued_at as Date).toISOString()), safeCell(x.request_no), safeCell(x.agency),
-        safeCell(Array.isArray(x.lines) ? (x.lines as { name?: string; materialId?: string; qty?: number }[]).map((l) => `${l.name ?? l.materialId} x ${l.qty}`).join('; ') : ''), safeCell(x.issued_by_name), safeCell(x.note)]);
+        safeCell(Array.isArray(x.lines) ? (x.lines as { materialId?: string; qty?: number }[]).map((l) => `${names.get(`${x.request_id}|${l.materialId}`) ?? l.materialId} x ${l.qty}`).join('; ') : ''), safeCell(x.issued_by_name), safeCell(x.note)]);
     }
 
     const cut = rows.length > MAX_REPORT_ROWS;

@@ -160,7 +160,7 @@ export function PortalDetailPage() {
       {req.handovers.length > 0 && (
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Typography variant="subtitle2">{m('portal.handovers')}</Typography>
-          {req.handovers.map((h, i) => <Typography key={i} variant="body2">{dateTime(h.at)} — {h.lines.map((x) => `${x.name ?? x.materialId} × ${x.qty}`).join(', ')}</Typography>)}
+          {req.handovers.map((h, i) => <Typography key={i} variant="body2">{dateTime(h.at)} — {h.lines.map((x) => `${x.name ?? req.lines.find((l) => l.materialId === x.materialId)?.name ?? x.materialId} × ${x.qty}`).join(', ')}</Typography>)}
         </Paper>
       )}
 

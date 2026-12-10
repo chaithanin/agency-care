@@ -14,7 +14,7 @@ const TH: Record<string, string> = {
   'Partly handed over': 'ส่งมอบบางส่วน', 'Handed over — confirm receipt': 'ส่งมอบแล้ว — โปรดยืนยันการรับ', 'Completed': 'เสร็จสมบูรณ์',
   'Rejected': 'ไม่อนุมัติ', 'Cancelled': 'ยกเลิก',
   // availability
-  'Available': 'มีของ', 'Low stock': 'เหลือน้อย', 'Out of stock': 'หมด',
+  'avail.available': 'มีของ', 'avail.low': 'เหลือน้อย', 'avail.out': 'หมด',
   // portal
   'portal.title': 'ขอเบิกสื่อการตลาด', 'portal.catalogue': 'เลือกสื่อ', 'portal.mine': 'ใบขอเบิกของฉัน', 'portal.logout': 'ออกจากระบบ',
   'portal.project': 'โครงการ', 'portal.noProject': 'ยังไม่มีโครงการที่ขอเบิกได้ — โปรดติดต่อทีมการตลาด', 'portal.projectNoStock': 'โครงการนี้ยังไม่เปิดให้เบิก',
@@ -63,6 +63,7 @@ export function useM() {
 
 /** English for the dotted keys (a plain English sentence from the server is its own key). */
 const EN: Record<string, string> = {
+  'avail.available': 'Available', 'avail.low': 'Low stock', 'avail.out': 'Out of stock',
   'portal.title': 'Request marketing materials', 'portal.catalogue': 'Choose materials', 'portal.mine': 'My requests', 'portal.logout': 'Sign out',
   'portal.project': 'Project', 'portal.noProject': 'No project you can request for yet — please contact the marketing team', 'portal.projectNoStock': 'This project is not open for requests yet',
   'portal.search': 'Search materials', 'portal.all': 'All', 'portal.free': 'Free', 'portal.paid': 'Paid', 'portal.exVat': 'excl. VAT', 'portal.inVat': 'incl. VAT',

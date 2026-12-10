@@ -8,7 +8,7 @@ import { portal, type DraftBody, type PortalMaterial, type PortalProject, type P
 import { baht, newKey } from './format';
 import { useM } from './text';
 
-const availColor = (a: PortalMaterial['availability']) => (a === 'Available' ? 'success' : a === 'Low stock' ? 'warning' : a === 'Out of stock' ? 'error' : 'default') as 'success' | 'warning' | 'error' | 'default';
+const availColor = (a: PortalMaterial['availability']) => (a === 'available' ? 'success' : a === 'low' ? 'warning' : a === 'out' ? 'error' : 'default') as 'success' | 'warning' | 'error' | 'default';
 
 /**
  * Choose materials and send the request. Used for a new request and for rewriting one that is a draft or was
@@ -87,7 +87,7 @@ export default function RequestForm({ existing, onSaved }: { existing?: PortalRe
             <Paper key={x.id} variant="outlined" sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
               <Stack direction="row" justifyContent="space-between" spacing={1} alignItems="flex-start">
                 <Typography fontWeight={600} sx={{ wordBreak: 'break-word' }}>{x.name}</Typography>
-                {x.availability && <Chip size="small" color={availColor(x.availability)} label={m(x.availability)} />}
+                {x.availability && <Chip size="small" color={availColor(x.availability)} label={m(`avail.${x.availability}`)} />}
               </Stack>
               <Typography variant="caption" color="text.secondary">{x.code} · {x.category} · {x.unit}</Typography>
               {x.description && <Typography variant="body2" color="text.secondary" sx={{ wordBreak: 'break-word' }}>{x.description}</Typography>}
@@ -98,8 +98,8 @@ export default function RequestForm({ existing, onSaved }: { existing?: PortalRe
               <Box sx={{ flex: 1 }} />
               <Stack direction="row" spacing={1} alignItems="center">
                 <TextField id={`mr-qty-${x.id}`} size="small" type="number" label="Qty" value={qty[x.id] ?? ''} onChange={(e) => setQ(x.id, Number(e.target.value))}
-                  slotProps={{ htmlInput: { min: 0, max: x.maxPerRequest ?? undefined } }} sx={{ width: 100 }} disabled={x.availability === 'Out of stock'} />
-                <Button size="small" variant="outlined" disabled={x.availability === 'Out of stock'} onClick={() => setQ(x.id, (qty[x.id] ?? 0) + 1)}>{m('portal.add')}</Button>
+                  slotProps={{ htmlInput: { min: 0, max: x.maxPerRequest ?? undefined } }} sx={{ width: 100 }} disabled={x.availability === 'out'} />
+                <Button size="small" variant="outlined" disabled={x.availability === 'out'} onClick={() => setQ(x.id, (qty[x.id] ?? 0) + 1)}>{m('portal.add')}</Button>
               </Stack>
             </Paper>
           ))}

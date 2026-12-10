@@ -6,7 +6,7 @@ export interface PortalProject { code: string; name: string; canRequest: boolean
 export interface PortalMaterial {
   id: string; code: string; name: string; category: string; description: string | null; unit: string; imageUrl: string | null;
   pricingType: 'FREE' | 'PAID'; unitPrice: string | null; priceIncludesVat: boolean; vatApplicable: boolean; maxPerRequest: number | null;
-  availability: 'Available' | 'Low stock' | 'Out of stock' | null;
+  availability: 'available' | 'low' | 'out' | null;
 }
 export interface PortalLine {
   materialId: string; code: string; name: string; unit: string; pricingType: 'FREE' | 'PAID'; requestedQty: number; approvedQty: number | null; issuedQty: number;

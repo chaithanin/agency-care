@@ -128,5 +128,10 @@ d('reports on PostgreSQL', () => {
     expect(pays[1][4]).toBe(500);
     const hand = await read((await reports.workbook(MGR, 'handovers', today, today)).bytes, 'handovers');
     expect(hand.length).toBe(1); // header only: nothing handed over yet
+    // hand one over: the sheet names the item, not its id
+    const row = (await rows<{ id: string }>(`SELECT id FROM material_requests WHERE request_no = (SELECT request_no FROM material_requests WHERE stage = 'approved' AND flow_version = 2 LIMIT 1)`))[0];
+    await exec(`INSERT INTO material_request_issues (id, request_id, location_id, lines, idempotency_key, issued_by_id, issued_by_name) VALUES ('fx-iss-1', '${row.id}', '${FX.loc1}', '[{"materialId":"${FX.paid}","qty":1}]'::jsonb, 'fx-key-12345678', '${FX.staffWh}', 'Staff wh')`);
+    const after = await read((await reports.workbook(MGR, 'handovers', today, today)).bytes, 'handovers');
+    expect(after[1][3]).toBe('Paid banner x 1');
   });
 });
