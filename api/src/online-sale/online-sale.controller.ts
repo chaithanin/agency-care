@@ -4,6 +4,7 @@ import type { RequestUser } from '../common/current-user.decorator';
 import { OnlineSaleService } from './online-sale.service';
 import { OnlineQueueService } from './online-queue.service';
 import { OnlineSourcesService } from './online-sources.service';
+import { OnlineSummaryService, type SummaryQuery } from './online-summary.service';
 import type { QueueQuery } from './online-queue.rules';
 
 /**
@@ -14,7 +15,10 @@ import type { QueueQuery } from './online-queue.rules';
 @Roles('manager', 'admin', 'super_admin', 'sales')
 @Controller('online-sale')
 export class OnlineSaleController {
-  constructor(private readonly svc: OnlineSaleService, private readonly list: OnlineQueueService, private readonly sourceState: OnlineSourcesService) {}
+  constructor(
+    private readonly svc: OnlineSaleService, private readonly list: OnlineQueueService, private readonly sourceState: OnlineSourcesService,
+    private readonly report: OnlineSummaryService,
+  ) {}
 
   /** Whether the signed-in person may use Online Sale — the menu asks this. */
   @Get('access')
@@ -52,5 +56,11 @@ export class OnlineSaleController {
   @Get('summary')
   summary(@CurrentUser() user: RequestUser, @Query() q: { from?: string; to?: string }) {
     return this.svc.summary(user, q);
+  }
+
+  /** The Online Pipeline's Summary report: `from`, `to` (Bangkok days), `group` day|week|month, `seller` (management). */
+  @Get('summary-report')
+  summaryReport(@CurrentUser() user: RequestUser, @Query() q: SummaryQuery) {
+    return this.report.report(user, q);
   }
 }
