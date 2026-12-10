@@ -7,7 +7,9 @@ import { RolesGuard, ROLES_KEY } from '../../src/auth/guards';
 import { assertMayChangeAccount, accountRank, rankOf } from '../../src/common/role-assignment';
 import { UserService } from '../../src/user/user.service';
 import { UserController } from '../../src/user/user.controller';
+import { EmployeeService } from '../../src/employee/employee.service';
 import { PeopleController } from '../../src/people/people.controller';
+import { PeopleService } from '../../src/people/people.service';
 import { ZohoController } from '../../src/integrations/zoho/zoho.controller';
 import { MetaController } from '../../src/integrations/meta/meta.controller';
 import { AgencyController } from '../../src/agency/agency.controller';
@@ -215,5 +217,80 @@ describe('the People master writes roles too, and is held to the same rule', () 
   });
   it('editing a person’s roles goes through UserService.update, which checks', () => {
     expect(svc).toContain('await this.users.update(userId, login as never, user.id)');
+  });
+});
+
+/**
+ * The staff page saves in three steps: the staff record, the work fields, then the login account. The
+ * rule ran only in the last one, so a refused save had already written the first two (2026-12-08). The
+ * real services here, on one set of rows, so a write by any of the three is seen.
+ */
+describe('a staff save the rule refuses writes nothing at all', () => {
+  const make = () => {
+    const accounts: Record<string, any> = {
+      m1: { id: 'm1', role: 'manager', additionalRoles: [], email: 'm@x', name: 'M' },
+      a1: { id: 'a1', role: 'admin', additionalRoles: [], email: 'a@x', name: 'A' },
+      // a manager by permanent role who also holds super_admin
+      h1: { id: 'h1', role: 'manager', additionalRoles: ['super_admin'], email: 'h@x', name: 'H' },
+      s9: { id: 's9', role: 'sales', additionalRoles: [], email: 's@x', name: 'S' },
+    };
+    const staff: Record<string, any> = Object.fromEntries(Object.values(accounts).map((a) => [`e-${a.id}`, {
+      id: `e-${a.id}`, code: a.id, userId: a.id, positionId: null, position: 'sales', phone: '080', departmentId: 'd1', user: { email: a.email },
+    }]));
+    const writes: string[] = [];
+    const prisma: any = {
+      user: {
+        findUnique: async ({ where }: any) => accounts[where.id] ?? null,
+        findFirst: async () => null,
+        update: async ({ where, data }: any) => { writes.push(`user ${where.id}`); return Object.assign(accounts[where.id], JSON.parse(JSON.stringify(data))); },
+      },
+      employee: {
+        findUnique: async ({ where }: any) => staff[where.id] ?? null,
+        findFirst: async () => null,
+        update: async ({ where, data }: any) => { writes.push(`employee ${where.id}`); return Object.assign(staff[where.id], JSON.parse(JSON.stringify(data))); },
+        updateMany: async ({ where }: any) => { writes.push(`employee of ${where.userId}`); return { count: 1 }; },
+      },
+      department: { findUnique: async ({ where }: any) => ({ id: where.id }) },
+    };
+    const audit = { log: jest.fn(async () => undefined) };
+    const svc = new PeopleService(prisma, audit as never, new EmployeeService(prisma, audit as never), new UserService(prisma, audit as never, {} as never));
+    return { svc, staff, accounts, writes, audit };
+  };
+  const manager = { id: 'm1', role: 'manager', activeRole: 'manager' } as never;
+
+  it.each([
+    ['an administrator’s account', 'e-a1', { systemRole: 'sales' }],
+    ['an account above by an additional role', 'e-h1', { systemRole: 'super_admin' }],
+    ['a role above their own, given to a seller', 'e-s9', { systemRole: 'admin' }],
+    ['an additional role above their own', 'e-s9', { additionalRoles: ['super_admin'] }],
+    ['their own role', 'e-m1', { systemRole: 'sales' }],
+    ['an administrator’s login email', 'e-a1', { email: 'new@x' }],
+    ['an administrator’s photo, which is the account’s', 'e-a1', { photoUrl: '/p.jpg' }],
+    ['switching an administrator off', 'e-a1', { isActive: false }],
+  ])('%s: the phone and the department sent with it are not saved either', async (_what, id, login) => {
+    const t = make();
+    const before = JSON.stringify([t.staff, t.accounts]);
+    await expect(t.svc.updateEmployeeProfile(manager, id, { phone: '099', departmentId: 'd2', ...login } as never)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(t.writes).toEqual([]);
+    expect(JSON.stringify([t.staff, t.accounts])).toBe(before);
+    expect(t.audit.log).not.toHaveBeenCalled();
+  });
+
+  it('linking an account above their own, with a login change, does not make the link', async () => {
+    const t = make();
+    t.staff['e-s9'].userId = null;
+    await expect(t.svc.updateEmployeeProfile(manager, 'e-s9', { existingUserId: 'a1', systemRole: 'sales' } as never)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(t.writes).toEqual([]);
+    expect(t.staff['e-s9'].userId).toBeNull();
+  });
+
+  it('what was allowed still is: a seller’s role with the rest, and an administrator’s staff fields alone', async () => {
+    const t = make();
+    await t.svc.updateEmployeeProfile(manager, 'e-s9', { phone: '099', departmentId: 'd2', systemRole: 'closer' } as never);
+    expect(t.staff['e-s9']).toMatchObject({ phone: '099', departmentId: 'd2' });
+    expect(t.accounts.s9.role).toBe('closer');
+    await t.svc.updateEmployeeProfile(manager, 'e-a1', { phone: '099', departmentId: 'd2' } as never);
+    expect(t.staff['e-a1']).toMatchObject({ phone: '099', departmentId: 'd2' });
+    expect(t.accounts.a1.role).toBe('admin');
   });
 });

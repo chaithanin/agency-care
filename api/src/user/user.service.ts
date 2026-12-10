@@ -205,12 +205,18 @@ export class UserService {
     return email;
   }
 
-  async update(id: string, dto: UpdateUserDto, actorId?: string) {
+  /** The account, if the actor may make this change to it; throws if not. Also used by the one staff page. */
+  async checkMayUpdate(id: string, dto: Pick<UpdateUserDto, 'role' | 'additionalRoles'>, actorId?: string) {
     const before = await this.getOrThrow(id);
     await this.assertActorMay(actorId, {
       targetId: id, targetRole: before.role, targetAdditionalRoles: before.additionalRoles,
       newRole: dto.role, newAdditionalRoles: dto.additionalRoles,
     });
+    return before;
+  }
+
+  async update(id: string, dto: UpdateUserDto, actorId?: string) {
+    const before = await this.checkMayUpdate(id, dto, actorId);
 
     // แก้ email — normalize (ไม่มี @ → เติม domain) + กันซ้ำกับ user คนอื่น
     const email = dto.email !== undefined && dto.email.trim() !== '' ? await this.checkEmail(id, dto.email) : undefined;
