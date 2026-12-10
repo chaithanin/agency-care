@@ -106,7 +106,10 @@ function makeBKK(date: string, time: string) {
   return `${date}T${time}:00+07:00`;
 }
 // Who the appointment is with — the agency, or (Direct Customer gallery appointment) the customer.
-function apptWho(a: { agency?: { name?: string } | null; customerName?: string | null; contactPerson?: string | null }) {
+function apptWho(a: { agency?: { name?: string } | null; customerName?: string | null; contactPerson?: string | null; identityHidden?: boolean }) {
+  // Another seller's customer: the server sends the slot with the customer blanked
+  // (api appointment-access.ts maskAppointment) - say so rather than "Direct customer".
+  if (a.identityHidden) return 'Booked (customer hidden)';
   return a.agency?.name ?? a.customerName ?? a.contactPerson ?? 'Direct customer';
 }
 /** A stored key read as words: "bring_customer" → "Bring customer". Text that is already words is left alone. */
