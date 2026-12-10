@@ -3,7 +3,9 @@ import { Box, Button, Checkbox, Chip, Stack, TableCell, TableRow, Typography } f
 import StaffName from '../../components/StaffName';
 import WrittenReport from '../../components/WrittenReport';
 import { formatDate, formatDateTime } from '../../utils/format';
-import { originLabel } from './onlineLeads';
+import { NextStep } from '../../components/LeadBriefView';
+import { assignedText, type LeadBrief } from '../../utils/leadBrief';
+import { howLong, originLabel } from './onlineLeads';
 
 interface Entry { at: string; how: string; by: string | null; text: string | null }
 export interface LeadItem {
@@ -14,6 +16,16 @@ export interface LeadItem {
   /** What respond.io says, when the customer is joined to a contact there. `seller` is set only when it is somebody else than the owners. */
   respondIo: { stage: string | null; seller: { id: string; name: string } | null } | null;
   last: { contact: Omit<Entry, 'text'> | null; words: Entry | null; found: Entry | null } | null;
+  /** The next planned step on the calendar (lead-brief.ts). */
+  next?: LeadBrief['next'];
+  /** Contacts counted, the wait for a seller, the appointment (api lead-journey.ts). Null when it could not be read. */
+  journey?: Journey | null;
+}
+
+export interface Journey {
+  contacts: { total: number; chatDays: number };
+  assignment: { state: 'waiting'; minutes: number } | { state: 'assigned'; how: LeadBrief['assigned']['how'] | null; by: string | null; at: string | null; minutes: number | null };
+  appointment: { state: 'came' | 'booked' | 'no_show' | 'not_came' | 'none'; at: string | null; booked: number; came: number };
 }
 
 /** Cells of a row; the empty and loading rows span the same number. */
@@ -41,6 +53,45 @@ function Sellers({ it }: { it: LeadItem }) {
       {!it.owners.length && here && <StaffName name={it.ownerName!} size={28} sub="Name on the record only" />}
       {there && <StaffName employeeId={there.id} name={there.name} size={28} sub={here ? 'In respond.io' : 'In respond.io, not assigned here'} />}
       {!here && !there && <Chip size="small" variant="outlined" color="warning" label="No seller yet" />}
+      <Assignment it={it} />
+    </Stack>
+  );
+}
+
+/** How the seller was given and how long the customer waited for one. */
+function Assignment({ it }: { it: LeadItem }) {
+  const a = it.journey?.assignment;
+  if (!a) return null;
+  if (a.state === 'waiting') return <Typography variant="body2" color="warning.main" fontWeight={600}>Waiting {howLong(a.minutes)} for a seller</Typography>;
+  const how = a.how ? assignedText({ how: a.how, by: a.by, at: a.at }) : null;
+  return (
+    <Typography variant="body2" color="text.secondary">
+      {how && <>{how}<br /></>}
+      {a.minutes != null ? <>Given <b>{howLong(a.minutes)}</b> after arriving</> : 'Time it was given: not recorded'}
+    </Typography>
+  );
+}
+
+const APPOINTMENT: Record<Journey['appointment']['state'], { label: (at: string | null) => string; color: 'success' | 'info' | 'error' | 'warning' | 'default' }> = {
+  came: { label: (at) => `Came to us${at ? ` ${formatDate(at)}` : ''}`, color: 'success' },
+  booked: { label: (at) => `Appointment ${at ? formatDate(at) : 'booked'}`, color: 'info' },
+  no_show: { label: () => 'Did not come to the appointment', color: 'error' },
+  not_came: { label: () => 'Appointment booked, did not come', color: 'warning' },
+  none: { label: () => 'No appointment yet', color: 'default' },
+};
+
+/** How many times we contacted the customer and whether they came to an appointment. */
+function JourneyChips({ it }: { it: LeadItem }) {
+  const j = it.journey;
+  if (!j) return null;
+  const a = APPOINTMENT[j.appointment.state];
+  const talks = j.contacts.total - j.contacts.chatDays;
+  return (
+    <Stack direction="row" gap={0.75} flexWrap="wrap" sx={{ mb: 0.5 }}>
+      <Chip size="small" color={j.contacts.total ? 'primary' : 'warning'} variant={j.contacts.total ? 'filled' : 'outlined'} sx={{ fontWeight: 700, ...WRAPS, mt: 0 }}
+        label={j.contacts.total ? `Contacted ${j.contacts.total} time${j.contacts.total === 1 ? '' : 's'}` : 'Never contacted'}
+        title={j.contacts.total ? `${talks} call${talks === 1 ? '' : 's'}, visit${talks === 1 ? '' : 's'} or note${talks === 1 ? '' : 's'} that reached the customer, and ${j.contacts.chatDays} day${j.contacts.chatDays === 1 ? '' : 's'} of chat (a chat counts once a day)` : undefined} />
+      <Chip size="small" color={a.color} variant="outlined" sx={{ fontWeight: 700, ...WRAPS, mt: 0 }} label={a.label(j.appointment.at)} />
     </Stack>
   );
 }
@@ -53,6 +104,7 @@ function LastContact({ it, query }: { it: LeadItem; query: string }) {
   const same = l.words && l.contact && l.words.at === l.contact.at;
   return (
     <>
+      <JourneyChips it={it} />
       <Typography variant="body2" color={l.contact ? 'text.primary' : 'text.secondary'}>
         {l.contact ? <><b>{l.contact.how}</b> · {formatDateTime(l.contact.at)}{l.contact.by ? ` · ${l.contact.by}` : ''}</> : 'Not contacted yet'}
       </Typography>
@@ -64,7 +116,13 @@ function LastContact({ it, query }: { it: LeadItem; query: string }) {
           <WrittenReport text={l.found.text} query={query} fontSize={16} lines={3} />
         </>
       )}
-      {it.nextFollowUpAt && (
+      {it.next !== undefined ? (
+        // the next step on the calendar: a task, an appointment, a visit's next plan, a deal's or the customer's follow-up
+        <Box sx={{ mt: 0.5 }}>
+          <Typography variant="body2" color="text.secondary" fontWeight={700}>Next plan</Typography>
+          <NextStep next={it.next} />
+        </Box>
+      ) : it.nextFollowUpAt && (
         <Typography variant="body2" fontWeight={600} color={new Date(it.nextFollowUpAt).getTime() < Date.now() ? 'error.main' : 'text.primary'} sx={{ mt: 0.25 }}>
           Next follow-up {formatDateTime(it.nextFollowUpAt)}
         </Typography>
@@ -73,8 +131,8 @@ function LastContact({ it, query }: { it: LeadItem; query: string }) {
   );
 }
 
-export default function OnlineLeadRow({ it, query, picked, onPick, onContacted }: {
-  it: LeadItem; query: string; picked: boolean; onPick: () => void; onContacted: () => void;
+export default function OnlineLeadRow({ it, query, picked, onPick, onContacted, onHistory }: {
+  it: LeadItem; query: string; picked: boolean; onPick: () => void; onContacted: () => void; onHistory: () => void;
 }) {
   const reach = [it.phone || it.mobile, it.email].filter(Boolean).join(' · ');
   const from = [...new Set([it.source, it.campaign, it.leadForm].filter(Boolean))].join(' · ');
@@ -103,7 +161,12 @@ export default function OnlineLeadRow({ it, query, picked, onPick, onContacted }
       </TableCell>
       <TableCell sx={{ minWidth: 130 }}><Sellers it={it} /></TableCell>
       <TableCell sx={{ width: '32%', minWidth: 220 }}><LastContact it={it} query={query} /></TableCell>
-      <TableCell align="right"><Button size="small" variant="outlined" onClick={onContacted} aria-label={`Record a contact with ${it.name}`}>Contacted</Button></TableCell>
+      <TableCell align="right">
+        <Stack gap={0.75} alignItems="flex-end">
+          <Button size="small" variant="outlined" onClick={onContacted} aria-label={`Record a contact with ${it.name}`}>Contacted</Button>
+          <Button size="small" onClick={onHistory} aria-label={`History of ${it.name}`}>History</Button>
+        </Stack>
+      </TableCell>
     </TableRow>
   );
 }

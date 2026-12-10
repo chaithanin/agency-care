@@ -30,7 +30,11 @@ export function LeadDiscussed({ brief: b, query, lines }: { brief: LeadBrief; qu
 
 export function LeadNext({ brief: b }: { brief: LeadBrief }) {
   if (b.restricted) return <Quiet>{KEPT_BACK}</Quiet>;
-  const n = b.next;
+  return <NextStep next={b.next} />;
+}
+
+/** The next planned step on the calendar, for a list that has the step and not the whole brief. */
+export function NextStep({ next: n }: { next: LeadBrief['next'] }) {
   if (!n) return <Quiet>Nothing planned</Quiet>;
   return (
     <Box>

@@ -32,41 +32,64 @@ export interface LastContactDb { $queryRawUnsafe<T>(sql: string, ...values: unkn
 /** Longer than any list shows at once; the customer page has the whole text. */
 const MAX_TEXT = 1200;
 
+/**
+ * Every entry that says somebody spoke to, wrote to or met the customer, as rows of one UNION (2026-12-10):
+ * `lead_id, src, at, how, by_id, by_name, text, parts, reached, chat`. `at` is plain UTC like the columns;
+ * `reached` is false for a note or a call that rang out; `chat` marks a message in a chat, which the
+ * count of contacts takes once a day, or a conversation of twenty messages would count as twenty.
+ *
+ * The last contact, the count of contacts and a customer's history all read these same parts, so the
+ * three can never disagree about what a contact is.
+ */
+export function contactEntryParts(p: Params, $ids: string, $now: string, showRespondIo: boolean): string[] {
+  const zohoAt = utc('COALESCE(z."occurred_at", z."zoho_created_at")');
+  const parts = [
+    `SELECT r."customer_lead_id" AS lead_id, 'contact_log' AS src, r."created_at" AS at, r."data"->>'method' AS how, r."created_by_id" AS by_id, NULL::text AS by_name,
+      r."data"->>'note' AS text, NULL::jsonb AS parts, COALESCE(r."data"->>'method', '') <> 'note' AS reached, false AS chat
+      FROM "customer_records" r WHERE r."customer_lead_id" = ANY (${$ids}) AND r."kind" = 'contact_log'`,
+    // a note moved here from the old single note box was not a contact
+    `SELECT r."customer_lead_id", 'conversation', r."created_at", r."data"->>'conversationType', r."created_by_id", NULL,
+      concat_ws(E'\\n', r."data"->>'callOutcome', r."data"->>'description', r."data"->>'note'), NULL, COALESCE(r."data"->>'imported', '') <> 'true', false
+      FROM "customer_records" r WHERE r."customer_lead_id" = ANY (${$ids}) AND r."kind" = 'conversation'`,
+    `SELECT v."lead_id", 'office_visit', v."visit_at", CASE WHEN v."meeting_mode" = 'online_meeting' THEN 'online_meeting' ELSE 'visit' END, v."sale_id", NULL,
+      concat_ws(E'\\n', v."note", v."result", v."next_action", v."feedback"),
+      jsonb_build_object('note', v."note", 'result', v."result", 'nextAction', v."next_action", 'feedback', v."feedback"), true, false
+      FROM "office_visits" v WHERE v."lead_id" = ANY (${$ids}) AND v."deleted_at" IS NULL AND v."visit_at" <= ${$now}`,
+    `SELECT c."customer_lead_id", 'conversation_log', c."created_at", 'conversation', c."author_id", NULL,
+      concat_ws(E'\\n', c."topic", c."details", c."customer_needs", c."result", c."next_action"), NULL, true, false
+      FROM "conversation_logs" c WHERE c."customer_lead_id" = ANY (${$ids})`,
+    // Zoho's own calls, meetings and notes. Its tasks are plans, and a missed call reached nobody.
+    `SELECT z."customer_lead_id", 'zoho', ${zohoAt}, CASE z."module" WHEN 'Calls' THEN 'call' WHEN 'Events' THEN 'meeting' ELSE 'note' END, NULL, z."zoho_owner",
+      concat_ws(E'\\n', z."title", z."body"), NULL, z."module" <> 'Notes' AND lower(COALESCE(z."kind", '')) <> 'missed', false
+      FROM "zoho_activities" z WHERE z."customer_lead_id" = ANY (${$ids}) AND z."module" IN ('Calls', 'Events', 'Notes')
+        AND ${zohoAt} <= ${$now}`,
+    // a call logged against the customer. One that rang out, or failed, reached nobody (lead-brief.ts callReached).
+    `SELECT h."lead_id", 'call', COALESCE(h."started_at", h."created_at"), 'call', NULL, (SELECT e."name" FROM "employees" e WHERE e."id" = h."employee_id"),
+      concat_ws(E'\\n', h."summary", h."follow_up"), NULL,
+      h."status" = 'completed' AND COALESCE(h."duration_sec", 1) <> 0 AND COALESCE(h."campaign_call_status", '') NOT IN ('no_answer', 'busy', 'invalid_number'), false
+      FROM "call_history" h WHERE h."lead_id" = ANY (${$ids})`,
+    `SELECT w."customer_lead_id", 'whatsapp', ${utc('w."sent_at"')}, 'whatsapp', w."sent_by_id", NULL, w."text", NULL, true, true
+      FROM "wa_messages" w WHERE w."customer_lead_id" = ANY (${$ids}) AND w."direction" = 'out' AND COALESCE(w."status", '') <> 'failed'`,
+    // what a person answered in the Unified Inbox: Facebook, Instagram, LINE. An automatic reply has nobody's name on it.
+    `SELECT c."customer_lead_id", 'inbox', ${utc('m."sent_at"')}, c."channel", m."sent_by_id", NULL, NULL, NULL, true, true
+      FROM "inbox_messages" m JOIN "inbox_conversations" c ON c."id" = m."conversation_id"
+      WHERE c."customer_lead_id" = ANY (${$ids}) AND m."direction" = 'out' AND m."sent_by_id" IS NOT NULL AND COALESCE(m."status", '') <> 'failed'`,
+  ];
+  // when, not the words: the conversation itself is on the customer page, for managers
+  if (showRespondIo) {
+    parts.push(`SELECT k."customer_lead_id", 'respondio', m."sent_at", 'respondio', NULL, NULL, NULL, NULL, true, true
+      FROM "respondio_contact_links" k JOIN "respondio_messages" m ON m."contact_id" = k."respondio_contact_id"
+      WHERE k."customer_lead_id" = ANY (${$ids}) AND ${RESPONDIO_ANSWER_SQL} AND m."sent_at" IS NOT NULL`);
+  }
+  return parts;
+}
+
 export function lastContactSql(ids: string[], words: string[], now: Date, showRespondIo: boolean): { sql: string; params: unknown[] } {
   const p = new Params();
   const $ids = `${p.add(ids)}::text[]`;
   const $now = p.time(now);
-  const zohoAt = utc('COALESCE(z."occurred_at", z."zoho_created_at")');
   const found = words.length ? `e.text ILIKE ANY (${p.add(words.map(likePattern))}::text[])` : 'false';
-  const parts = [
-    `SELECT r."customer_lead_id" AS lead_id, 'contact_log' AS src, r."created_at" AS at, r."data"->>'method' AS how, r."created_by_id" AS by_id, NULL::text AS by_name,
-      r."data"->>'note' AS text, NULL::jsonb AS parts, COALESCE(r."data"->>'method', '') <> 'note' AS reached
-      FROM "customer_records" r WHERE r."customer_lead_id" = ANY (${$ids}) AND r."kind" = 'contact_log'`,
-    // a note moved here from the old single note box was not a contact
-    `SELECT r."customer_lead_id", 'conversation', r."created_at", r."data"->>'conversationType', r."created_by_id", NULL,
-      concat_ws(E'\\n', r."data"->>'callOutcome', r."data"->>'description', r."data"->>'note'), NULL, COALESCE(r."data"->>'imported', '') <> 'true'
-      FROM "customer_records" r WHERE r."customer_lead_id" = ANY (${$ids}) AND r."kind" = 'conversation'`,
-    `SELECT v."lead_id", 'office_visit', v."visit_at", CASE WHEN v."meeting_mode" = 'online_meeting' THEN 'online_meeting' ELSE 'visit' END, v."sale_id", NULL,
-      concat_ws(E'\\n', v."note", v."result", v."next_action", v."feedback"),
-      jsonb_build_object('note', v."note", 'result', v."result", 'nextAction', v."next_action", 'feedback', v."feedback"), true
-      FROM "office_visits" v WHERE v."lead_id" = ANY (${$ids}) AND v."deleted_at" IS NULL AND v."visit_at" <= ${$now}`,
-    `SELECT c."customer_lead_id", 'conversation_log', c."created_at", 'conversation', c."author_id", NULL,
-      concat_ws(E'\\n', c."topic", c."details", c."customer_needs", c."result", c."next_action"), NULL, true
-      FROM "conversation_logs" c WHERE c."customer_lead_id" = ANY (${$ids})`,
-    // Zoho's own calls, meetings and notes. Its tasks are plans, and a missed call reached nobody.
-    `SELECT z."customer_lead_id", 'zoho', ${zohoAt}, CASE z."module" WHEN 'Calls' THEN 'call' WHEN 'Events' THEN 'meeting' ELSE 'note' END, NULL, z."zoho_owner",
-      concat_ws(E'\\n', z."title", z."body"), NULL, z."module" <> 'Notes' AND lower(COALESCE(z."kind", '')) <> 'missed'
-      FROM "zoho_activities" z WHERE z."customer_lead_id" = ANY (${$ids}) AND z."module" IN ('Calls', 'Events', 'Notes')
-        AND ${zohoAt} <= ${$now}`,
-    `SELECT w."customer_lead_id", 'whatsapp', ${utc('w."sent_at"')}, 'whatsapp', w."sent_by_id", NULL, w."text", NULL, true
-      FROM "wa_messages" w WHERE w."customer_lead_id" = ANY (${$ids}) AND w."direction" = 'out' AND COALESCE(w."status", '') <> 'failed'`,
-  ];
-  // when, not the words: the conversation itself is on the customer page, for managers
-  if (showRespondIo) {
-    parts.push(`SELECT k."customer_lead_id", 'respondio', max(m."sent_at"), 'respondio', NULL, NULL, NULL, NULL, true
-      FROM "respondio_contact_links" k JOIN "respondio_messages" m ON m."contact_id" = k."respondio_contact_id"
-      WHERE k."customer_lead_id" = ANY (${$ids}) AND ${RESPONDIO_ANSWER_SQL} AND m."sent_at" IS NOT NULL GROUP BY k."customer_lead_id"`);
-  }
+  const parts = contactEntryParts(p, $ids, $now, showRespondIo);
   const sql = `WITH e AS (
   ${parts.join('\n  UNION ALL\n  ')}
 ), ranked AS (
@@ -85,6 +108,8 @@ WHERE (r.reached AND r.rn_reached = 1) OR (r.has_words AND r.rn_words = 1) OR (r
 
 const HOW: Record<string, string> = {
   ...CONTACT_LABEL, visit: 'Visit', online_meeting: 'Online meeting', conversation: 'Conversation', respondio: 'respond.io',
+  // a chat answered in the Unified Inbox is named by its channel
+  facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok', telegram: 'Telegram', webchat: 'Website chat',
 };
 /** "Phone call", "Visit", "LINE": the way an entry reads in the list. */
 export function howLabel(src: string, how: string | null): string {

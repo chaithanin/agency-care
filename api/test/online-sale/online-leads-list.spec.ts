@@ -120,6 +120,9 @@ describe('a page of the list', () => {
       customerLead: { findMany: async () => [...o.rows].reverse() }, customerRecord: { findMany: async () => [] },
       employee: { findMany: async ({ where }: any) => (where.id ? [{ id: 'e1', name: 'Kaew', isActive: true }, { id: 'e2', name: 'Mark', isActive: false }].filter((e) => where.id.in.includes(e.id)) : []) },
       respondIoContact: { count },
+      // the lead brief's reads (next plan, how the seller was given): nothing recorded
+      ...Object.fromEntries(['conversationLog', 'officeVisit', 'callHistory', 'waMessage', 'appointment', 'booking', 'dealStage', 'auditLog', 'task', 'dealFollowUp', 'user']
+        .map((m) => [m, { findMany: async () => [], findFirst: async () => null, findUnique: async () => null }])),
     };
     return { count, list: new OnlineQueueService(prisma, { viewer: async () => ({ employeeId: null }) } as never) };
   };
@@ -152,8 +155,9 @@ describe('a page of the list', () => {
   it('a part that could not be read is named, not shown as nothing', async () => {
     const { list } = service({ rows: [lead('a')], fail: 'zoho_activities' });
     const r = await list.queue(manager, { view: 'all' });
-    expect(r).toMatchObject({ incomplete: true, missing: ['the last contacts'] });
-    expect(r.items[0].last).toBeNull();
+    // the count of contacts reads the same entries, so it is missing too, and says so
+    expect(r).toMatchObject({ incomplete: true, missing: ['the last contacts', 'the contact counts and appointments'] });
+    expect(r.items[0]).toMatchObject({ last: null, journey: null });
   });
   it('tells managers how many wrote in respond.io and are in neither list; nobody else, and not while hidden', async () => {
     const { list, count } = service({ rows: [] });

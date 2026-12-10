@@ -5,7 +5,22 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
-## Unreleased — respond.io's pictures in the Unified Inbox
+## Unreleased — Online Leads: contacts, the wait for a seller, appointments and history
+
+- Every row of **Online Sale → Online Leads** says how many times we contacted the customer (calls, visits,
+  logged contacts and Zoho calls and meetings once each; WhatsApp, Unified Inbox and respond.io chats once a day; a
+  note is not a contact), whether they came to an appointment or have one booked, and the next plan on the
+  calendar with its day, what and who.
+- Under the seller: automatic or manual and by whom, and how long after the customer wrote the seller was
+  given. A lead without a seller says how long it has been waiting. A seller copied from Zoho or respond.io
+  has no time on record, and the row says so.
+- **History** on each row opens everything that happened with the customer, newest first: each contact with
+  its words, each day of chat, the appointments and every change of seller.
+- The last contact now also counts answers written in the Unified Inbox (Facebook, Instagram, LINE) and calls
+  of the phone log that were logged against the customer.
+- No new table, setting or secret. New route `GET /api/online-sale/leads/:id/history`.
+
+## 2026-12-10 — respond.io's pictures in the Unified Inbox (`agency-care-01521-vef`)
 
 - Pictures and files that respond.io keeps in its Amazon S3 bucket now open in the Inbox's chats. Only that
   one bucket is read, over HTTPS, without redirects and within the usual size limit. No new setting.
