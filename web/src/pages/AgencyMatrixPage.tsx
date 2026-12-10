@@ -7,7 +7,7 @@ import {
 } from '@mui/material';
 import {
   Refresh, MyLocation, CameraAlt, UploadFile, Delete, SwapHoriz, Phone, Check, Close, EventRepeat as EventRepeatIcon, Lock, Search,
-  ChevronLeft, ChevronRight, CalendarMonth as CalendarMonthIcon,
+  ChevronLeft, ChevronRight, CalendarMonth as CalendarMonthIcon, ManageSearch, History as HistoryIcon,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
@@ -28,7 +28,11 @@ import { OFFICE_PURPOSES } from '../constants/purposes';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { formatDate, formatDateTime } from '../utils/format';
 import { businessToday, monthRange, shiftYmd } from '../utils/today';
-import { can } from '../auth/roleAccess';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
+import SearchField from '../components/SearchField';
+import AgencyCard from '../components/AgencyCard';
+import { RowNoCell, RowNoHead } from '../components/RowNo';
+import { textMatches } from '../utils/textMatch';
 
 type ActType = 'plan' | 'call' | 'line' | 'visit' | 'visit_us' | 'bring_customer' | 'event' | 'other';
 const TYPES: ActType[] = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'];
@@ -79,6 +83,8 @@ interface Mark {
   preCheck?: PreCheckSaved | null;
   visitPlanId?: string | null; // #visit-agency-redesign — set for Plan/Visit cells → open the workflow
   taskId?: string | null; // a task given under this agency (2026-12-05) → the cell opens the task
+  /** Done with no plan made before it (2026-12-09) — the server decides; see agency-matrix.rules.ts. */
+  unplanned?: boolean;
 }
 
 // #12 — ONE shared master Purpose list (17 items) used across Plan / Call / LINE / Visit Agency,
@@ -147,7 +153,8 @@ const TAG_OPTIONS: { key: string; label: string; color: 'error' | 'warning' | 'i
   { key: 'need_contract', label: 'NEED CONTRACT', color: 'warning' },
   { key: 'report', label: 'REPORT', color: 'info' },
 ];
-interface MatrixResp { employee: { id: string; name: string; code: string }; days: Day[]; agencies: Agency[]; marks: Mark[] }
+interface MatrixResp { employee: { id: string; name: string; code: string }; days: Day[]; agencies: Agency[]; marks: Mark[]; unplannedCount?: number }
+const TAG_LABEL: Record<string, string> = Object.fromEntries(TAG_OPTIONS.map((t) => [t.key, t.label]));
 interface Emp { id: string; name: string; code: string; position?: string }
 
 // Today where the business is. Not `toISOString()`, which is UTC and cuts the day at 07:00 here.
@@ -167,7 +174,10 @@ function getGps(): Promise<{ latitude: number; longitude: number } | null> {
 export default function AgencyMatrixPage() {
   const { user } = useAuth();
   const mgrRoles = ['manager', 'super_admin', 'admin', 'closer'];
+  // Picks a seller: management anybody, a closer their team (the server sends only those).
   const isManager = can(user, mgrRoles);
+  // Changes a day after it has passed: management only — a closer is held to it like the team (2026-12-09).
+  const isMgmt = can(user, ADMIN_ROLES);
 
   const [employees, setEmployees] = useState<Emp[]>([]);
   const [employeeId, setEmployeeId] = useState('');
@@ -214,6 +224,32 @@ export default function AgencyMatrixPage() {
   }, [data]);
 
   const daysSlice = useMemo(() => (data?.days ?? []).slice(half * 10, half * 10 + 10), [data, half]);
+
+  /**
+   * The search box over the grid (owner, 2026-12-09: "search box with any key words or agency name
+   * finder"). Every word must be found — in the agency's name, code, phone or office type, or in
+   * anything written on its cells in these twenty days (report, customer, purpose, reason, tags).
+   * Older days are the history search's job, which asks the server.
+   */
+  const [query, setQuery] = useState('');
+  const [onlyUnplanned, setOnlyUnplanned] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const shownAgencies = useMemo(() => {
+    const all = data?.agencies ?? [];
+    if (!query.trim() && !onlyUnplanned) return all;
+    const byAgency = new Map<string, Mark[]>();
+    for (const mk of data?.marks ?? []) byAgency.set(mk.agencyId, [...(byAgency.get(mk.agencyId) ?? []), mk]);
+    return all.filter((ag) => {
+      const mks = byAgency.get(ag.id) ?? [];
+      if (onlyUnplanned && !mks.some((m) => m.unplanned)) return false;
+      return textMatches([
+        ag.name, ag.code, ag.phone, OFFICE_META[officeKey(ag.officeType)].label,
+        ...mks.flatMap((m) => [m.note, m.customerName, m.purpose, m.reason, ...(m.tags ?? []).map((t) => TAG_LABEL[t] ?? t)]),
+      ], query);
+    });
+  }, [data, query, onlyUnplanned]);
+  const unplannedCount = data?.unplannedCount ?? (data?.marks ?? []).filter((m) => m.unplanned).length;
+  const filtering = !!query.trim() || onlyUnplanned;
 
   // สรุปว่า agency ในตารางนี้เป็นสำนักงานแบบไหนบ้าง — โชว์ในช่องว่างใต้หัว "Agency"
   const officeSummary = useMemo(() => {
@@ -265,6 +301,15 @@ export default function AgencyMatrixPage() {
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center">
+          {/* Find an agency or anything written on these twenty days; older days are in History. */}
+          <SearchField value={query} onChange={setQuery} width={220}
+            placeholder="Search agency or any keyword" />
+          <Tooltip title="Search past activities — any keyword, any agency, up to a year back">
+            <Button size="small" variant="outlined" startIcon={<ManageSearch />} onClick={() => setHistoryOpen(true)}
+              disabled={!data}>
+              History
+            </Button>
+          </Tooltip>
           {/*
             Stepping between sellers (owner, 2026-10-05). The grid is one seller by twenty working
             days, so comparing people means looking at them one after another. The dropdown was the
@@ -324,6 +369,24 @@ export default function AgencyMatrixPage() {
           <Chip key={t} size="small" className="notranslate" translate="no" label={`${META[t].code} · ${META[t].label}`}
             sx={{ bgcolor: META[t].color, color: t === 'visit_us' ? '#000' : '#fff', fontWeight: 700 }} />
         ))}
+        {/*
+          Activities done without a plan (owner, 2026-12-09: "show if any new activities been make
+          withouht plan for the seller user"), on the days loaded. The server decides which: a mark
+          recorded with no P, plan, appointment or task for that agency and day made before it.
+          Clicking it shows only the agencies that have one; each such cell carries the amber dot.
+        */}
+        {data && (
+          <Tooltip title={unplannedCount
+            ? 'Done with no plan made before it for that agency and day. Click to show only those agencies; each such cell has an amber dot.'
+            : 'Every activity on these days had a plan made before it.'}>
+            <Chip size="small" icon={<Box component="span" sx={unplannedDot} />}
+              label={unplannedCount ? `${unplannedCount} ${unplannedCount === 1 ? 'activity' : 'activities'} without a plan` : 'No activity without a plan'}
+              color={unplannedCount ? 'warning' : 'default'} variant={onlyUnplanned ? 'filled' : 'outlined'}
+              onClick={unplannedCount || onlyUnplanned ? () => setOnlyUnplanned((v) => !v) : undefined}
+              onDelete={onlyUnplanned ? () => setOnlyUnplanned(false) : undefined}
+              sx={{ fontWeight: 700, '& .MuiChip-icon': { ml: 0.75 } }} />
+          </Tooltip>
+        )}
         <Box flex={1} />
         {!isMobile && (
           <ToggleButtonGroup size="small" exclusive value={half} onChange={(_, v) => v != null && setHalf(v)}>
@@ -377,7 +440,7 @@ export default function AgencyMatrixPage() {
 
           {/* agency list for the selected day */}
           <Stack spacing={1}>
-            {data.agencies.map((ag, ri) => (
+            {shownAgencies.map((ag, ri) => (
               <Paper key={ag.id} variant="outlined" sx={{ p: 1.2, borderRadius: 2 }}>
                 <Box minWidth={0} mb={0.9}>
                   <Typography variant="body2" fontWeight={700} noWrap sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
@@ -397,17 +460,21 @@ export default function AgencyMatrixPage() {
                     const mk = markMap.get(`${ag.id}|${selDay.date}|${t}`);
                     return (
                       <Box key={t} onClick={() => openCell(ag, selDay, t, mk)}
-                        role="button" aria-label={`${META[t].label}: ${mk ? mk.status : 'no record'}${mk?.hasPhoto ? ', with photo' : ''}`}
+                        role="button" aria-label={`${META[t].label}: ${mk ? mk.status : 'no record'}${mk?.hasPhoto ? ', with photo' : ''}${mk?.unplanned ? ', done without a plan' : ''}`}
                         sx={{ flex: 1, textAlign: 'center', py: 1, borderRadius: 1.5, cursor: 'pointer', fontWeight: 800, fontSize: 14,
-                          border: '1px solid', borderColor: 'divider',
+                          position: 'relative', border: '1px solid', borderColor: 'divider',
                           ...(mk ? cellStyle(mk, t) : { color: META[t].color }) }}>
-                        {mk ? (mk.status === 'cancelled' ? '✕' : mk.hasPhoto ? '📷' : mk.status === 'done' ? '✓' : META[t].code) : META[t].code}
+                        {mk ? <CellFace mk={mk} t={t} /> : META[t].code}
                       </Box>
                     );
                   })}
                 </Stack>
               </Paper>
             ))}
+            {data.agencies.length > 0 && shownAgencies.length === 0 && (
+              <EmptyState title="No agency matches" message="Nothing on these days matches the search. Try History for older days."
+                onCreate={() => { setQuery(''); setOnlyUnplanned(false); }} createLabel="Clear search" />
+            )}
             {data.agencies.length === 0 && (
               <EmptyState title="No agencies assigned yet"
                 message={isManager ? 'Choose another sales rep, or assign agencies from the Agency List.' : 'Agencies assigned to you will appear here.'} />
@@ -421,7 +488,7 @@ export default function AgencyMatrixPage() {
               {/* day header row */}
               <Box component="tr">
                 <Box component="th" sx={{ ...stickyHead, left: 0, zIndex: 5, minWidth: 210, textAlign: 'left', px: 1.5 }}>
-                  Agency <span style={{ color: '#888', fontWeight: 400 }}>({data.agencies.length})</span>
+                  Agency <span style={{ color: '#888', fontWeight: 400 }}>({filtering ? `${shownAgencies.length} of ${data.agencies.length}` : data.agencies.length})</span>
                 </Box>
                 {daysSlice.map((d) => {
                   const wknd = d.dow === 0 || d.dow === 6;
@@ -465,7 +532,7 @@ export default function AgencyMatrixPage() {
               </Box>
             </thead>
             <tbody>
-              {data.agencies.map((ag, ri) => (
+              {shownAgencies.map((ag, ri) => (
                 <Box component="tr" key={ag.id} sx={{ '&:hover td': { bgcolor: 'action.hover' } }}>
                   <Box component="td" sx={{ ...stickyCell, left: 0 }}>
                     {/* คลิกชื่อ = เปิดข้อมูล agency (ดู/แก้ไข) — ไม่ไปชนกับการคลิกช่องในตาราง */}
@@ -492,9 +559,9 @@ export default function AgencyMatrixPage() {
                     return (
                       <Box component="td" key={d.date + t}
                         onClick={() => openCell(ag, d, t, mk)}
-                        aria-label={`${ag.name}, day ${d.dom}, ${META[t].label}: ${mk ? mk.status : 'no record'}${mk?.tags?.length ? ', has follow-up tags' : ''}`}
+                        aria-label={`${ag.name}, day ${d.dom}, ${META[t].label}: ${mk ? mk.status : 'no record'}${mk?.tags?.length ? ', has follow-up tags' : ''}${mk?.unplanned ? ', done without a plan' : ''}`}
                         sx={{ ...cellBase, position: 'relative', borderLeft: i === 0 ? '2px solid' : '1px solid', borderLeftColor: 'divider', ...cellStyle(mk, t) }}>
-                        {mk && (mk.status === 'cancelled' ? <Close sx={{ fontSize: 13 }} /> : mk.hasPhoto ? '📷' : mk.status === 'done' ? <Check sx={{ fontSize: 13 }} /> : META[t].code)}
+                        {mk && <CellFace mk={mk} t={t} />}
                         {mk?.tags && mk.tags.length > 0 && (
                           <Box title="Has follow-up tags" sx={{ position: 'absolute', top: 1, right: 1, width: 6, height: 6, borderRadius: '50%', bgcolor: 'error.main' }} />
                         )}
@@ -503,6 +570,12 @@ export default function AgencyMatrixPage() {
                   }))}
                 </Box>
               ))}
+              {data.agencies.length > 0 && shownAgencies.length === 0 && (
+                <Box component="tr"><Box component="td" colSpan={1 + daysSlice.length * TYPES.length} sx={{ p: 0 }}>
+                  <EmptyState title="No agency matches" message="Nothing on these days matches the search. Try History for older days."
+                    onCreate={() => { setQuery(''); setOnlyUnplanned(false); }} createLabel="Clear search" />
+                </Box></Box>
+              )}
               {data.agencies.length === 0 && (
                 <Box component="tr"><Box component="td" colSpan={1 + daysSlice.length * TYPES.length} sx={{ p: 0 }}>
                   <EmptyState title="No agencies assigned to this sales rep yet"
@@ -520,13 +593,23 @@ export default function AgencyMatrixPage() {
           existing={markMap.get(`${cell.agency.id}|${cell.day.date}|${cell.type}`) ?? null}
           agencies={data?.agencies ?? []}
           employeeId={isManager ? employeeId : undefined}
-          isManager={isManager}
+          isManager={isMgmt}
           onClose={() => setCell(null)}
           onSaved={() => { setCell(null); load(); }}
         />
       )}
 
       <AgencyInfoDialog agencyId={infoAgencyId} onClose={() => setInfoAgencyId(null)} onSaved={load} />
+
+      {historyOpen && data && (
+        <MatrixHistoryDialog
+          employeeId={isManager ? data.employee.id : undefined}
+          employeeName={data.employee.name}
+          initialQuery={query}
+          onClose={() => setHistoryOpen(false)}
+          onOpenDay={(day) => { setHistoryOpen(false); setHalf(0); setMobileDay(day); setStart(day); }}
+        />
+      )}
     </Box>
   );
 }
@@ -666,12 +749,13 @@ function ConversationVersions({ activityId, agencyId, markStatus }: { activityId
 
 // ─────────── cell dialog ───────────
 function CellDialog({
-  cell, existing, agencies, employeeId, isManager, onClose, onSaved,
+  cell, existing, agencies, employeeId, isManager: isManagement, onClose, onSaved,
 }: {
   cell: { agency: Agency; day: Day; type: ActType };
   existing: Mark | null;
   agencies: Agency[];
   employeeId?: string;
+  /** Management (manager, admin, super admin): may change a day after it has passed. Not a closer. */
   isManager?: boolean;
   onClose: () => void;
   onSaved: () => void;
@@ -679,7 +763,7 @@ function CellDialog({
   const m = META[cell.type];
   // ล็อกตามวัน (เวลาไทย GMT+7) ให้ตรงกับฝั่ง API: แก้สถานะได้ตลอดวันนั้น พอข้ามเที่ยงคืนแล้วล็อก
   // (วันในอนาคต = วางแผนล่วงหน้า ยังแก้ได้; manager แก้ย้อนหลังได้)
-  const locked = cell.day.date < todayStr() && !isManager;
+  const locked = cell.day.date < todayStr() && !isManagement;
   const [status, setStatus] = useState(existing?.status ?? (cell.type === 'plan' ? 'planned' : 'done'));
   const [note, setNote] = useState(existing?.note ?? '');
   const [reason, setReason] = useState(existing?.reason ?? '');
@@ -1226,7 +1310,7 @@ function CellDialog({
           {/* #visit-agency-redesign — no silent Delete for Plan/Visit cells: a planned Visit Agency
               must be cancelled (with a reason, preserving the record) via the workflow's Cancel Plan,
               not erased here. Other activity types keep the existing Delete. */}
-          {!profileBlocked && !isNewPlan && step === 'form' && existing && cell.type !== 'plan' && cell.type !== 'visit' && (!locked || isManager)
+          {!profileBlocked && !isNewPlan && step === 'form' && existing && cell.type !== 'plan' && cell.type !== 'visit' && (!locked || isManagement)
             ? <Button color="error" startIcon={<Delete />} onClick={del} disabled={saving}>Delete</Button>
             : <span />}
           <Box>
@@ -1363,6 +1447,167 @@ function RescheduleDialog({
   );
 }
 
+// ─────────── what a cell shows ───────────
+/**
+ * The cell's own letter, always (owner, 2026-12-09: "need to write in small plan , call or others tags
+ * similar to those write so we can see"). A done cell used to show only ✓ and a photo cell only 📷, so a row of ticks
+ * could not be read without the column header. Now the letter leads; ✓ or ✕ says done or cancelled,
+ * a small camera says a photo is attached, and the amber dot says it was done without a plan.
+ */
+function CellFace({ mk, t }: { mk: Mark; t: ActType }) {
+  return (
+    <>
+      <Box component="span" sx={{ textDecoration: mk.status === 'cancelled' ? 'line-through' : undefined }}>{META[t].code}</Box>
+      {mk.status === 'done' && <Check sx={{ fontSize: 10, ml: '1px', verticalAlign: 'middle' }} />}
+      {mk.status === 'cancelled' && <Close sx={{ fontSize: 10, ml: '1px', verticalAlign: 'middle' }} />}
+      {mk.hasPhoto && (
+        <Box component="span" aria-hidden sx={{ position: 'absolute', bottom: 0, right: 1, fontSize: 8, lineHeight: 1 }}>📷</Box>
+      )}
+      {mk.unplanned && <Box component="span" title="Done without a plan" sx={{ ...unplannedDot, position: 'absolute', top: 1, left: 1 }} />}
+    </>
+  );
+}
+
+// ─────────── history search ───────────
+interface HistoryRow extends Mark { agency: { id: string; code: string; name: string; phone: string | null } | null }
+interface HistoryResp {
+  employee: { id: string; name: string; code: string };
+  from: string; to: string;
+  rows: HistoryRow[]; total: number; truncated: boolean; cap: number; unplannedCount: number;
+}
+
+/**
+ * Past activities of the seller on screen (owner, 2026-12-09: "be able to search history"), by any
+ * keyword or agency name, over up to a year. The server builds the rows exactly as the grid draws its
+ * cells, and decides whose history may be read the way it decides whose grid. A row opens that day on
+ * the grid; the clock icon opens the agency's own history (its timeline).
+ */
+function MatrixHistoryDialog({ employeeId, employeeName, initialQuery, onClose, onOpenDay }: {
+  employeeId?: string; employeeName: string; initialQuery: string;
+  onClose: () => void; onOpenDay: (day: string) => void;
+}) {
+  const [q, setQ] = useState(initialQuery);
+  const [to, setTo] = useState(todayStr());
+  const [from, setFrom] = useState(shiftYmd(todayStr(), -89));
+  const [onlyUnplanned, setOnlyUnplanned] = useState(false);
+  const [res, setRes] = useState<HistoryResp | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+  const [timelineFor, setTimelineFor] = useState<string | null>(null);
+
+  const search = useCallback(() => {
+    setLoading(true); setErr('');
+    const params: Record<string, string> = { from, to };
+    if (employeeId) params.employeeId = employeeId;
+    if (q.trim()) params.q = q.trim();
+    if (onlyUnplanned) params.unplanned = 'true';
+    api.get<HistoryResp>('/agency-matrix/history', { params })
+      .then((r) => setRes(r.data))
+      .catch((e) => setErr(errMsg(e)))
+      .finally(() => setLoading(false));
+  }, [employeeId, q, from, to, onlyUnplanned]);
+  // Searches once on opening, with whatever was typed in the grid's box; after that on Search / Enter.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { search(); }, []);
+
+  const detail = (r: HistoryRow) => [r.note, r.customerName && `Customer: ${r.customerName}`, r.purpose, r.reason && `Reason: ${r.reason}`,
+    ...(r.tags ?? []).map((t) => TAG_LABEL[t] ?? t)].filter(Boolean).join(' · ');
+
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="lg">
+      <DialogTitle>
+        History — <span className="notranslate" translate="no">{employeeName}</span>
+      </DialogTitle>
+      <DialogContent dividers>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} flexWrap="wrap" useFlexGap mb={1.5}
+          component="form" onSubmit={(e: React.FormEvent) => { e.preventDefault(); search(); }}>
+          <SearchField value={q} onChange={setQ} placeholder="Agency name, code, phone or any keyword" width={300} autoFocus />
+          <TextField size="small" type="date" label="From" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <TextField size="small" type="date" label="To" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <FormControlLabel label="Only without a plan"
+            control={<Checkbox size="small" checked={onlyUnplanned} onChange={(e) => setOnlyUnplanned(e.target.checked)} />} />
+          <Button type="submit" variant="contained" startIcon={loading ? <CircularProgress size={14} color="inherit" /> : <Search />} disabled={loading}>
+            Search
+          </Button>
+        </Stack>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        {res && (
+          <Typography variant="body2" color="text.secondary" mb={1}>
+            {res.total.toLocaleString('en-US')} {res.total === 1 ? 'activity' : 'activities'} from {formatDate(res.from)} to {formatDate(res.to)}
+            {res.unplannedCount > 0 && ` · ${res.unplannedCount} done without a plan in these dates`}
+            {res.truncated && ` · showing the newest ${res.cap} — narrow the dates or add a word to see the rest`}
+          </Typography>
+        )}
+        {loading && !res ? <ListSkeleton rows={6} /> : res && res.rows.length === 0 ? (
+          <EmptyState title="Nothing found" message="No activity in these dates matches. Widen the dates or try another word." />
+        ) : res && (
+          <TableContainer sx={{ maxHeight: '60vh' }}>
+            <Table size="small" stickyHeader>
+              <TableHead>
+                <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                  <RowNoHead />
+                  <TableCell>Date</TableCell>
+                  <TableCell>Agency</TableCell>
+                  <TableCell>Activity</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell>Details</TableCell>
+                  <TableCell />
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {res.rows.map((r, i) => {
+                  const t = (TYPES.includes(r.activityType) ? r.activityType : 'other') as ActType;
+                  return (
+                    <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => onOpenDay(r.date)}>
+                      <RowNoCell n={i + 1} />
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(r.date)}</TableCell>
+                      <TableCell className="notranslate" translate="no" sx={{ maxWidth: 240 }}>
+                        <Typography variant="body2" fontWeight={600} noWrap>{r.agency?.name ?? '—'}</Typography>
+                        {r.agency?.phone && <Typography variant="caption" color="text.secondary">{r.agency.phone}</Typography>}
+                      </TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                        <Chip size="small" className="notranslate" translate="no" label={`${META[t].code} · ${META[t].label}`}
+                          sx={{ bgcolor: META[t].color, color: t === 'visit_us' ? '#000' : '#fff', fontWeight: 700 }} />
+                      </TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                        {r.status}
+                        {r.unplanned && (
+                          <Chip size="small" color="warning" variant="outlined" label="No plan" sx={{ ml: 0.75, height: 20, fontWeight: 700 }} />
+                        )}
+                      </TableCell>
+                      <TableCell sx={{ maxWidth: 360 }}>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                          {detail(r) || '—'}
+                        </Typography>
+                      </TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
+                        <Tooltip title="Open this day on the matrix">
+                          <IconButton size="small" aria-label={`Open ${r.date} on the matrix`} onClick={() => onOpenDay(r.date)}>
+                            <CalendarMonthIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                        {r.agency && (
+                          <Tooltip title="This agency's whole history">
+                            <IconButton size="small" aria-label={`History of ${r.agency.name}`} onClick={() => setTimelineFor(r.agency!.id)}>
+                              <HistoryIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        )}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+      <AgencyCard agencyId={timelineFor} initialTab={1} onClose={() => setTimelineFor(null)} />
+    </Dialog>
+  );
+}
+
 // ─────────── styles ───────────
 const stickyHead = {
   position: 'sticky' as const, top: 0, bgcolor: 'background.paper', zIndex: 3,
@@ -1381,6 +1626,12 @@ const cellBase = {
   width: 26, minWidth: 26, height: 34, textAlign: 'center' as const, cursor: 'pointer',
   borderBottom: '1px solid', borderColor: 'divider', fontSize: 12, fontWeight: 700,
   userSelect: 'none' as const, p: 0,
+};
+
+/** The amber dot of an activity done without a plan — ringed in white so it shows on every cell colour. */
+const unplannedDot = {
+  display: 'inline-block', width: 7, height: 7, borderRadius: '50%', bgcolor: '#F59E0B',
+  boxShadow: '0 0 0 1.5px #fff', flexShrink: 0,
 };
 
 function cellStyle(mk: Mark | undefined, t: ActType) {

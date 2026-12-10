@@ -20,7 +20,13 @@ import { assertCanSeeDeal, assertInternal, seesEveryDeal, visibleDealOr } from '
 import {
   OLD_CUSTOMER_PURPOSE_KEYS, PURCHASE_STATUS_LABEL, interestedOnly, isOldCustomerVisit, oldCustomerPatch, purchaseStatusOf,
   purchasedDealWhere, purchasedUnitLabel, reportComplete as reportIsComplete, searchWords,
+  CustomerAnchor, MANGO_UNIT_MARK, MangoRef, MangoSaleForUnit, PurchasedUnitView, anchorIsEmpty, anchorOf, anchorPrefilter,
+  customerFirst, isAnchorCustomer, mangoKeyOf, mangoNotOnADeal, mangoRefOfUnitNo, mangoSaleVisible, mangoUnitNo, mangoUnitView,
+  mangoWordWhere, purchasedUnitWrite, roomSplit, storedMangoUnitView,
 } from './old-customer.rules';
+import { buildCandidateIndex, resolveSeller } from '../deals/seller-link.rules';
+
+export type { PurchasedUnitView } from './old-customer.rules';
 
 /** The deal fields a purchased unit is read from - the picker and the report use the same ones. */
 const PURCHASED_DEAL_SELECT = {
@@ -38,25 +44,18 @@ type PurchasedDealRow = {
   interestedProjects?: string[] | null;
 };
 
-/** One purchased unit, as the Office Visit form offers it and the report shows it. */
-export type PurchasedUnitView = {
-  bookingId: string;
-  bookingNo: string;
-  leadId: string | null;
-  customerName: string | null;
-  customerPhone: string | null;
-  projectName: string | null;
-  /** Only when the deal has no project: the projects it was interested in. Never the project bought. */
-  interestedProjects: string[];
-  unit: string | null;
-  building: string | null;
-  floor: string | null;
-  propertyType: string | null;
-  purchaseStatus: 'purchased' | 'reserved' | null;
-  purchaseStatusLabel: string | null;
-  label: string;
-  dealDeleted: boolean;
-};
+/** The Mango fields a purchased unit is read from (`MangoSaleForUnit`). */
+const MANGO_UNIT_SELECT = {
+  maincode: true, docno: true, bookNumber: true, contractNumber: true, projectName: true, unitCode: true, room: true,
+  building: true, roomType: true, customerName: true, saleName: true, bookDate: true, contractDate: true, transferDate: true,
+  cancelled: true,
+} as const;
+
+/** The visit's customer as the form knows them: the lead it is filed under, the name and phone typed. */
+type VisitCustomer = { leadId?: unknown; name?: unknown; phone?: unknown };
+
+/** How many units the picker lists. The visit's customer's own come first, so they are never cut. */
+const PURCHASED_UNIT_LIMIT = 50;
 
 const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
 
@@ -237,6 +236,7 @@ export class OfficeVisitService {
         purchaseStatus: purchaseStatusOf(d, won, lost),
         purchaseStatusLabel: null as string | null,
         dealDeleted: !!d.deletedAt,
+        source: 'deal' as const,
       };
       view.purchaseStatusLabel = view.purchaseStatus ? PURCHASE_STATUS_LABEL[view.purchaseStatus] : null;
       return { ...view, label: purchasedUnitLabel(view) };
@@ -246,38 +246,162 @@ export class OfficeVisitService {
   /**
    * The units this customer bought, for the Old Customer section of the form (2026-12-03).
    *
-   * Searched by customer name, phone, project or unit - every word must match somewhere, so
-   * "Harmonia 1203" narrows rather than widens. Who sees which deal is the one rule the deal board,
-   * Payments and Commission already share (`common/deal-visibility`); agency accounts get nothing.
-   * With no search, the visit's own customer (`leadId`) is shown, or the most recent units.
+   * Searched by customer name, phone, project, unit or contract number - every word must match
+   * somewhere, so "Harmonia 1203" narrows rather than widens. Agency accounts get nothing.
+   *
+   * Whose units (2026-12-10, see "Whose units" in old-customer.rules):
+   *  - management: every purchased unit, deals and Mango sales alike.
+   *  - anybody else: the deals they may see (`common/deal-visibility`, the deal board's rule), their
+   *    own Mango sales, AND every unit of the visit's customer - the lead the visit names, the same
+   *    person's other lead records, and deals or Mango sales under the same phone or exact name. The
+   *    person at the office desk is rarely the seller on the deal, and that was an empty list.
+   *
+   * With no search, the visit's customer's units are listed; with no customer either, the most recent
+   * deals. The customer's units come first and are fetched apart from the search, so they cannot be
+   * pushed out of the list by other customers' more recent deals.
+   *
+   * Holding is not offered: a unit kept aside for a customer who has not paid is not a purchase
+   * (`purchaseStatusOf`), and the helper text under the picker says so.
    */
-  async purchasedUnits(user: RequestUser, q?: string, leadId?: string): Promise<PurchasedUnitView[]> {
+  async purchasedUnits(user: RequestUser, q?: string, leadId?: string, name?: string, phone?: string): Promise<PurchasedUnitView[]> {
     assertInternal(user, 'Purchased units');
     const keys = await this.wonLostKeys();
-    const and: Record<string, unknown>[] = [purchasedDealWhere(keys.won, keys.lost)];
-    if (!seesEveryDeal(user)) and.push({ OR: await visibleDealOr(this.db, user) });
+    const purchased = purchasedDealWhere(keys.won, keys.lost);
+    const everyDeal = seesEveryDeal(user);
+    const anchor = await this.customerAnchor({ leadId, name, phone });
     const words = searchWords(q);
-    for (const w of words) and.push({ OR: await this.purchasedUnitWordOr(w) });
-    if (!words.length && leadId) and.push({ leadId: String(leadId) });
-    const rows = await this.db.booking.findMany({
-      where: { AND: and } as never,
-      select: PURCHASED_DEAL_SELECT,
-      orderBy: { updatedAt: 'desc' },
-      take: 50,
-    });
-    const views = await this.purchasedUnitViews(rows as PurchasedDealRow[]);
-    // the visit's own customer first, then as found
-    if (leadId) views.sort((a, b) => Number(b.leadId === leadId) - Number(a.leadId === leadId));
-    return views.slice(0, 30);
+    const wordAnd: Record<string, unknown>[] = [];
+    for (const w of words) wordAnd.push({ OR: await this.purchasedUnitWordOr(w) });
+
+    const [customerDeals, searched] = await Promise.all([
+      this.customerDeals(anchor, [purchased, ...wordAnd], 100),
+      // with a customer and no words the list is that customer's - nobody else's recent deals
+      words.length || anchorIsEmpty(anchor)
+        ? this.db.booking.findMany({
+          where: { AND: [purchased, ...(everyDeal ? [] : [{ OR: await visibleDealOr(this.db, user) }]), ...wordAnd] } as never,
+          select: PURCHASED_DEAL_SELECT,
+          orderBy: { updatedAt: 'desc' },
+          take: PURCHASED_UNIT_LIMIT,
+        }) as Promise<PurchasedDealRow[]>
+        : Promise.resolve([] as PurchasedDealRow[]),
+    ]);
+    const seen = new Set<string>();
+    const deals = [...customerDeals, ...searched].filter((d) => !seen.has(d.id) && !!seen.add(d.id));
+    const dealViews = await this.purchasedUnitViews(deals);
+
+    const mango = await this.mangoSalesFor(user, everyDeal, anchor, words);
+    const mangoViews = mangoNotOnADeal(mango, dealViews).map(mangoUnitView);
+
+    const isCustomer = (v: PurchasedUnitView) => (v.source === 'mango'
+      ? isAnchorCustomer({ name: v.customerName }, anchor, true)
+      : isAnchorCustomer({ leadId: v.leadId, name: v.customerName, phones: [v.customerPhone] }, anchor, !v.leadId));
+    return customerFirst([...dealViews, ...mangoViews], isCustomer, PURCHASED_UNIT_LIMIT);
   }
 
-  /** Where one search word may match a purchased unit: the deal, its customer, its project, its rooms. */
+  /**
+   * The visit's customer, as the picker recognises them (`anchorOf`): the lead the visit names, the
+   * name and phone typed on the form, and the other lead records of the same person - same phone, or
+   * same exact name with no other phone. Duplicate lead records are common; this is why a customer
+   * whose deal sits under their second record still finds it.
+   */
+  private async customerAnchor(c: VisitCustomer): Promise<CustomerAnchor> {
+    const people: { name?: unknown; phones?: unknown[] }[] = [{ name: c.name, phones: [c.phone] }];
+    const leadId = typeof c.leadId === 'string' ? c.leadId.trim() : '';
+    if (leadId) {
+      const lead = await this.db.customerLead.findFirst({
+        where: { id: leadId }, select: { id: true, name: true, phone: true, mobile: true },
+      }).catch(() => null);
+      if (lead) people.push({ name: lead.name, phones: [lead.phone, lead.mobile] });
+    }
+    const leadIds = leadId ? [leadId] : [];
+    const anchor = anchorOf(people, leadIds);
+    const pre = anchorPrefilter(anchor);
+    const or = [
+      ...pre.nameWords.map((w) => ({ name: { contains: w, mode: 'insensitive' } })),
+      ...pre.phoneTails.flatMap((t) => [{ phone: { contains: t } }, { mobile: { contains: t } }]),
+    ];
+    if (!or.length) return anchor;
+    const leads = await this.db.customerLead.findMany({
+      where: { OR: or } as never, select: { id: true, name: true, phone: true, mobile: true }, take: 500,
+    }).catch(() => [] as { id: string; name: string; phone: string | null; mobile: string | null }[]);
+    const same = leads.filter((l) => isAnchorCustomer({ name: l.name, phones: [l.phone, l.mobile] }, anchor, true));
+    return { ...anchor, leadIds: [...new Set([...anchor.leadIds, ...same.map((l) => l.id)])] };
+  }
+
+  /**
+   * The customer's deals that pass `where`: filed under one of their leads, or with no lead and their
+   * phone or exact name. The database is asked loosely (`anchorPrefilter`), the match is made here.
+   */
+  private async customerDeals(anchor: CustomerAnchor, where: Record<string, unknown>[], take: number): Promise<PurchasedDealRow[]> {
+    if (anchorIsEmpty(anchor)) return [];
+    const pre = anchorPrefilter(anchor);
+    const or = [
+      ...(anchor.leadIds.length ? [{ leadId: { in: anchor.leadIds } }] : []),
+      ...pre.nameWords.map((w) => ({ customerName: { contains: w, mode: 'insensitive' } })),
+      ...pre.phoneTails.map((t) => ({ customerPhone: { contains: t } })),
+    ];
+    if (!or.length) return [];
+    const rows = await this.db.booking.findMany({
+      where: { AND: [...where, { OR: or }] } as never,
+      select: PURCHASED_DEAL_SELECT,
+      orderBy: { updatedAt: 'desc' },
+      take,
+    }) as PurchasedDealRow[];
+    return rows.filter((d) => isAnchorCustomer({ leadId: d.leadId, name: d.customerName, phones: [d.customerPhone] }, anchor, !d.leadId));
+  }
+
+  /**
+   * Sales Mango has that are not cancelled: the visit's customer's (by exact name), and those the
+   * search words find - all of them for management, only the person's own sales for anybody else.
+   */
+  private async mangoSalesFor(
+    user: RequestUser, everyDeal: boolean, anchor: CustomerAnchor, words: { word: string }[],
+  ): Promise<MangoSaleForUnit[]> {
+    const wordWhere = words.map(mangoWordWhere);
+    const nameWords = anchorPrefilter(anchor).nameWords;
+    const find = (and: Record<string, unknown>[]) => this.db.mangoSale.findMany({
+      where: { cancelled: false, AND: and } as never, select: MANGO_UNIT_SELECT, orderBy: { bookDate: 'desc' }, take: 100,
+    }).catch(() => [] as MangoSaleForUnit[]) as Promise<MangoSaleForUnit[]>;
+    const [customers, searched] = await Promise.all([
+      nameWords.length
+        ? find([...wordWhere, { OR: nameWords.map((w) => ({ customerName: { contains: w, mode: 'insensitive' } })) }])
+        : Promise.resolve([] as MangoSaleForUnit[]),
+      words.length ? find(wordWhere) : Promise.resolve([] as MangoSaleForUnit[]),
+    ]);
+    const sellerOf = !everyDeal && searched.length ? await this.mangoSellerResolver() : null;
+    const seen = new Set<string>();
+    return [...customers, ...searched].filter((r) => {
+      const k = mangoKeyOf(r);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return mangoSaleVisible(r, anchor, { everyDeal, userId: user.id, sellerId: sellerOf ? sellerOf(r.saleName) : null });
+    });
+  }
+
+  /** Who sold a Mango sale, the way imported sales are credited: an administrator's mapping first. */
+  private async mangoSellerResolver(): Promise<(name: string | null) => string | null> {
+    const [users, links] = await Promise.all([
+      this.db.user.findMany({ where: { isActive: true }, select: { id: true, name: true } }).catch(() => [] as { id: string; name: string }[]),
+      this.db.sellerNameLink.findMany().catch(() => [] as { key: string; userId: string | null; ignored: boolean }[]),
+    ]);
+    const index = buildCandidateIndex(users);
+    const map = new Map(links.map((l) => [l.key, { key: l.key, userId: l.userId, ignored: l.ignored }]));
+    return (name) => resolveSeller(name, index, map).userId;
+  }
+
+  /**
+   * Where one search word may match a purchased unit: the deal, its customer, its project, its rooms.
+   * "B320" is also read as building B, room 320 - the unit master keeps them apart, so the whole word
+   * matched no unit there.
+   */
   private async purchasedUnitWordOr(w: { word: string; digits: string | null }): Promise<Record<string, unknown>[]> {
     const t = w.word;
+    const split = roomSplit(t);
     const or: Record<string, unknown>[] = [
       { customerName: { contains: t, mode: 'insensitive' } },
       { dealName: { contains: t, mode: 'insensitive' } },
       { bookingNo: { contains: t, mode: 'insensitive' } },
+      { contractNo: { contains: t, mode: 'insensitive' } },
       { projectName: { contains: t, mode: 'insensitive' } },
       { unit: { contains: t, mode: 'insensitive' } },
       { building: { contains: t, mode: 'insensitive' } },
@@ -297,9 +421,15 @@ export class OfficeVisitService {
         where: { OR: [{ name: { contains: t, mode: 'insensitive' } }, { nameTh: { contains: t, mode: 'insensitive' } }] },
         select: { id: true }, take: 50,
       }).catch(() => [] as { id: string }[]),
-      this.db.unit.findMany({ where: { room: { contains: t, mode: 'insensitive' } }, select: { id: true }, take: 200 })
-        .catch(() => [] as { id: string }[]),
+      this.db.unit.findMany({
+        where: { OR: [
+          { room: { contains: t, mode: 'insensitive' } },
+          ...(split ? [{ building: { equals: split.building, mode: 'insensitive' }, room: { contains: split.room } }] : []),
+        ] } as never,
+        select: { id: true }, take: 200,
+      }).catch(() => [] as { id: string }[]),
     ]);
+    if (split) or.push({ building: { equals: split.building, mode: 'insensitive' }, unit: { contains: split.room } });
     if (leads.length) or.push({ leadId: { in: leads.map((l) => l.id) } });
     if (projects.length) or.push({ projectId: { in: projects.map((p) => p.id) } });
     if (units.length) {
@@ -311,11 +441,17 @@ export class OfficeVisitService {
 
   /**
    * The deal an old customer's visit is being linked to: one the person can see (the same rule as
-   * the picker), and a unit that was actually bought or reserved. Its customer is the visit's
-   * customer from then on - the unit names whose visit this was.
+   * the picker - their own deals, or the visit's customer's), and a unit that was actually bought or
+   * reserved. Its customer is the visit's customer from then on - the unit names whose visit this was.
    */
-  private async purchasedDealToLink(user: RequestUser, bookingId: string): Promise<{ id: string; leadId: string | null }> {
-    await assertCanSeeDeal(this.db, user, bookingId);
+  private async purchasedDealToLink(user: RequestUser, bookingId: string, customer: VisitCustomer): Promise<{ id: string; leadId: string | null }> {
+    // agency accounts first: the customer rule below must never reopen what this closes
+    assertInternal(user, 'This deal');
+    try {
+      await assertCanSeeDeal(this.db, user, bookingId);
+    } catch (e) {
+      if (!(e instanceof ForbiddenException) || !(await this.isCustomersDeal(bookingId, customer))) throw e;
+    }
     const deal = await this.db.booking.findFirst({
       where: { id: bookingId, deletedAt: null },
       select: { id: true, leadId: true, status: true, subStatus: true, soldAt: true },
@@ -328,16 +464,66 @@ export class OfficeVisitService {
     return { id: deal.id, leadId: deal.leadId };
   }
 
-  /** The purchased unit of each old-customer visit that names one, keyed by visit id. */
+  /** Is this deal one of the visit's customer's - the picker's rule, asked about one deal? */
+  private async isCustomersDeal(bookingId: string, customer: VisitCustomer): Promise<boolean> {
+    const anchor = await this.customerAnchor(customer);
+    if (anchorIsEmpty(anchor)) return false;
+    const deal = await this.db.booking.findFirst({
+      where: { id: bookingId, deletedAt: null }, select: { leadId: true, customerName: true, customerPhone: true },
+    }).catch(() => null);
+    return !!deal && isAnchorCustomer({ leadId: deal.leadId, name: deal.customerName, phones: [deal.customerPhone] }, anchor, !deal.leadId);
+  }
+
+  /**
+   * The Mango sale an old customer's visit is being given as its unit: still in Mango, not cancelled,
+   * and one the person may see in the picker (management, their own sale, or the visit's customer's).
+   */
+  private async mangoSaleToLink(user: RequestUser, ref: MangoRef, customer: VisitCustomer): Promise<MangoSaleForUnit> {
+    assertInternal(user, 'This sale');
+    const row = await this.db.mangoSale.findUnique({
+      where: { maincode_docno: { maincode: ref.maincode, docno: ref.docno } }, select: MANGO_UNIT_SELECT,
+    }).catch(() => null) as MangoSaleForUnit | null;
+    if (!row) throw new NotFoundException('That sale is no longer in Mango.');
+    if (row.cancelled) throw new BadRequestException('That sale was cancelled in Mango, so it cannot be the customer\'s purchased unit.');
+    const everyDeal = seesEveryDeal(user);
+    const anchor = everyDeal ? anchorOf([]) : await this.customerAnchor(customer);
+    const sellerId = everyDeal ? null : (await this.mangoSellerResolver())(row.saleName);
+    if (!mangoSaleVisible(row, anchor, { everyDeal, userId: user.id, sellerId })) {
+      throw new ForbiddenException('This Mango sale is not this visit\'s customer\'s, nor one of your sales.');
+    }
+    return row;
+  }
+
+  /**
+   * The purchased unit of each old-customer visit that names one, keyed by visit id: the deal in
+   * `bookingId`, or the Mango sale whose key the visit's Unit carries (`mangoUnitNo`).
+   */
   private async purchasedUnitsForVisits(rows: any[]): Promise<Map<string, PurchasedUnitView>> {
     const own = rows.filter((r) => r.bookingId && isOldCustomerVisit(r));
-    if (!own.length) return new Map();
-    const deals = await this.db.booking.findMany({
-      where: { id: { in: [...new Set(own.map((r) => r.bookingId as string))] } },
-      select: PURCHASED_DEAL_SELECT,
-    }).catch(() => [] as PurchasedDealRow[]);
+    const fromMango = rows
+      .filter((r) => !r.bookingId && isOldCustomerVisit(r))
+      .map((r) => ({ r, ref: mangoRefOfUnitNo(r.unitNo) }))
+      .filter((x): x is { r: any; ref: MangoRef } => !!x.ref);
+    if (!own.length && !fromMango.length) return new Map();
+    const [deals, sales] = await Promise.all([
+      own.length ? this.db.booking.findMany({
+        where: { id: { in: [...new Set(own.map((r) => r.bookingId as string))] } },
+        select: PURCHASED_DEAL_SELECT,
+      }).catch(() => [] as PurchasedDealRow[]) : [],
+      fromMango.length ? this.db.mangoSale.findMany({
+        where: { OR: fromMango.map((x) => ({ maincode: x.ref.maincode, docno: x.ref.docno })) },
+        select: MANGO_UNIT_SELECT,
+      }).catch(() => [] as MangoSaleForUnit[]) : [],
+    ]);
     const views = new Map((await this.purchasedUnitViews(deals as PurchasedDealRow[])).map((v) => [v.bookingId, v]));
-    return new Map(own.filter((r) => views.has(r.bookingId)).map((r) => [r.id as string, views.get(r.bookingId)!]));
+    const out = new Map(own.filter((r) => views.has(r.bookingId)).map((r) => [r.id as string, views.get(r.bookingId)!]));
+    const sale = new Map((sales as MangoSaleForUnit[]).map((s) => [mangoKeyOf(s), s]));
+    for (const { r, ref } of fromMango) {
+      const s = sale.get(mangoKeyOf(ref));
+      // a sale that has since left Mango is still the unit the visit was about - shown as stored
+      out.set(r.id as string, s ? mangoUnitView(s) : storedMangoUnitView(String(r.unitNo), ref));
+    }
+    return out;
   }
 
   // Edit-history log for one office visit (create + each update), newest first — shown in the dialog
@@ -512,8 +698,15 @@ export class OfficeVisitService {
     // The purchased unit: a deal this person may see, that was bought or reserved. Its customer is
     // the visit's customer, so the visit is filed under the right customer record. (Any other visit
     // keeps `bookingId` exactly as before - this is only the old-customer picker's rule.)
+    // A sale only Mango has is not a deal: it is written to the visit's Unit, never to `bookingId`.
+    const asker = user ?? ({ id: userId } as RequestUser);
+    const customer: VisitCustomer = { leadId: dto.leadId, name: dto.customerName, phone: dto.customerPhone };
+    const unitWrite = purchasedUnitWrite({ sent: dto.bookingId, sentProvided: dto.bookingId !== undefined, oldCustomer: isOldCustomerVisit(dto) });
+    if (unitWrite.error) throw new BadRequestException(unitWrite.error);
+    if (unitWrite.mango) dto.unitNo = mangoUnitNo(await this.mangoSaleToLink(asker, unitWrite.mango, customer));
+    if (unitWrite.bookingId === null) dto.bookingId = null;
     if (dto.bookingId && isOldCustomerVisit(dto)) {
-      const deal = await this.purchasedDealToLink(user ?? ({ id: userId } as RequestUser), String(dto.bookingId));
+      const deal = await this.purchasedDealToLink(asker, String(dto.bookingId), customer);
       if (deal.leadId) dto.leadId = deal.leadId;
     }
 
@@ -770,7 +963,12 @@ export class OfficeVisitService {
       }
       // no cap: a cap would silently drop visits past it, and only ids are read
       const deals = await this.db.booking.findMany({ where: { AND: deal } as never, select: { id: true } });
-      where.bookingId = { in: deals.map((d) => d.id) };
+      // a Mango sale is the visit's Unit text, which carries its project and room (`mangoUnitNo`)
+      const mangoUnit = { AND: [
+        { unitNo: { contains: MANGO_UNIT_MARK } },
+        ...[project, unit].filter(Boolean).map((t) => ({ unitNo: { contains: t, mode: 'insensitive' } })),
+      ] };
+      where.AND = [...(where.AND ?? []), { OR: [{ bookingId: { in: deals.map((d) => d.id) } }, mangoUnit] }];
     }
     const take = Math.min(parseInt(q.limit || '200') || 200, 500);
     const rows = await this.db.officeVisit.findMany({ where, orderBy: { visitAt: 'desc' }, take });
@@ -856,9 +1054,21 @@ export class OfficeVisitService {
     if (data.bookingId === '') data.bookingId = null;
     // A NEWLY chosen purchased unit is checked like on create; one already on the visit is not
     // re-judged, so somebody who cannot see that deal can still correct the rest of the report.
-    if (data.bookingId && data.bookingId !== row.bookingId
-      && isOldCustomerVisit({ purpose: effPurpose, customerKind: eff('customerKind') as string | null })) {
-      const deal = await this.purchasedDealToLink(user ?? ({ id: userId, role } as RequestUser), String(data.bookingId));
+    const isOld = isOldCustomerVisit({ purpose: effPurpose, customerKind: eff('customerKind') as string | null });
+    const asker = user ?? ({ id: userId, role } as RequestUser);
+    const customer: VisitCustomer = { leadId: eff('leadId'), name: eff('customerName'), phone: eff('customerPhone') };
+    // A Mango sale lives in the visit's Unit (see create); choosing another unit, or no unit, or
+    // leaving the old-customer report, takes it away again.
+    const unitWrite = purchasedUnitWrite({
+      sent: data.bookingId, sentProvided: data.bookingId !== undefined, storedUnitNo: row.unitNo,
+      unitNoSent: data.unitNo !== undefined, oldCustomer: isOld,
+    });
+    if (unitWrite.error) throw new BadRequestException(unitWrite.error);
+    if (unitWrite.mango) data.unitNo = mangoUnitNo(await this.mangoSaleToLink(asker, unitWrite.mango, customer));
+    if (unitWrite.unitNo === null) data.unitNo = null;
+    if (unitWrite.bookingId === null) data.bookingId = null;
+    if (data.bookingId && data.bookingId !== row.bookingId && isOld) {
+      const deal = await this.purchasedDealToLink(asker, String(data.bookingId), customer);
       if (deal.leadId) data.leadId = deal.leadId;
     }
     if (data.nextVisitTime !== undefined) data.nextVisitTime = timeText(data.nextVisitTime);
@@ -889,6 +1099,11 @@ export class OfficeVisitService {
       if (typeSent) {
         clearPatch = typed.patch;
         cleared = typed.cleared;
+        // an old customer's Mango unit is the purchased unit, not the free-text Unit the type hides
+        if (isOld && 'unitNo' in clearPatch && mangoRefOfUnitNo(eff('unitNo'))) {
+          delete clearPatch.unitNo;
+          cleared = cleared.filter((f) => f !== 'unitNo');
+        }
       }
       // the name is required in the database: a type without a customer stores what create stores
       if ('customerName' in clearPatch) {

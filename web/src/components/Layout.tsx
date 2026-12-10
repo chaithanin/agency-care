@@ -337,7 +337,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
       // Booking (owner, 2026-11-20): Bookings, Holding and Sold Deals are ONE entry and one page with
       // three tabs (BookingHubPage). /holdings and /closed-deals still answer and hand over to the tab.
-      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
+      // Management only since 2026-12-09 — not closers, not the sales menu (auth/managementAccess.tsx).
+      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon />, adminOnly: true },
       { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon />, hidden: HIDDEN_FOR_NOW },
       { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true , hidden: HIDDEN_FOR_NOW },
       { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> , hidden: HIDDEN_FOR_NOW },
@@ -462,9 +463,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
-    // One entry for Bookings, Holding and Sold Deals (owner, 2026-11-20). A seller sees the
-    // holdings and sold deals they are on; the server decides that.
-    { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
+    // Booking is not here since 2026-12-09: it is management's (owner: "restriction sales team cannot
+    // enter this page only managment"). A seller's own deals, holds and sales are on Leads.
     { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     // My Day and Task are one page since 2026-12-04 (it opens on Today)

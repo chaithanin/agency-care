@@ -1536,7 +1536,10 @@ export class DealsService {
     const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((s) => s.key);
     const lostKeys = (await this.prisma.dealStage.findMany({ where: { isLost: true }, select: { key: true } })).map((s) => s.key);
     const statusKeys = f.status === 'lost' ? lostKeys : f.status === 'all' ? [...wonKeys, ...lostKeys] : wonKeys;
-    const where: any = { deletedAt: null, status: { in: statusKeys.length ? statusKeys : ['completed'] } };
+    // Imported history (`legacy`) is left out, as on the board and the other Booking tabs
+    // (2026-12-09): it is on /venio, and here nothing kept it out of "Won deals".
+    // The start date does not apply: a sale made is a sale made, whenever its customer arrived.
+    const where: any = { deletedAt: null, dataScope: { not: 'legacy' }, status: { in: statusKeys.length ? statusKeys : ['completed'] } };
     const and: any[] = [];
     if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
     if (f.owner) and.push({ OR: await this.ownerOr(f.owner) });

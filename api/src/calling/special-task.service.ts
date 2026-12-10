@@ -7,11 +7,11 @@ import { WorkVisibilityService, NO_TEAM_MESSAGE, NOT_YOUR_TEAM_MESSAGE } from '.
 import { AuditService } from '../audit/audit.service';
 import { recordAudit } from '../audit/audit-record';
 import { CallingService, CALL_HISTORY_ENTITY } from './calling.service';
-import { CAMPAIGN_RESPONSES, mayTagCall, readResponse } from './call-campaign.rules';
+import { CAMPAIGN_RESPONSES, mayTagCall, readGuestCount, readResponse, takesGuestCount } from './call-campaign.rules';
 import {
-  CALL_STATUSES, MAX_TARGET_ROWS, NO_ACCESS_MESSAGE, attemptStatus, foldSpecialTask, isPendingFollowUp, mayRecordAttempt,
+  CALL_STATUSES, MAX_TARGET_ROWS, NO_ACCESS_MESSAGE, attemptStatus, foldByAgency, foldSpecialTask, isPendingFollowUp, mayRecordAttempt,
   otherNumber, phoneKey, phoneStatusFor, readCallStatus, readTargetRow, specialTaskLevel,
-  type TaskCall, type TaskLevel, type TaskTarget, type TargetRowInput,
+  type CustomerState, type InviteeAgency, type TaskCall, type TaskLevel, type TaskTarget, type TargetRowInput,
 } from './special-task.rules';
 
 /** Audit entity for the customer list of a special task: customers added, reassigned, removed. */
@@ -104,6 +104,39 @@ export class SpecialTaskService {
 
   // ── the report ─────────────────────────────────────────────────────────
 
+  /**
+   * The report by agency (owner, 2026-12-10: "how many agency we invited, their name, how many people
+   * will attened under each agency"). A customer's agency is the one they were listed under (for a
+   * call that is not on the list, the agency the call or its number matched); else the agency on
+   * their CRM customer record - picked from the list of agencies, or typed when the agency is not in
+   * the system; else none, a direct customer. Counting is in special-task.rules.ts foldByAgency.
+   */
+  private async invitationsByAgency(
+    customers: Array<{ key: string; listed: boolean; agencyId: string | null; customerLeadId: string | null }>,
+    states: Map<string, CustomerState>,
+  ) {
+    const leadIds = [...new Set(customers.filter((c) => !c.agencyId && c.customerLeadId).map((c) => c.customerLeadId as string))];
+    const leads = leadIds.length
+      ? await this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, agencyId: true, agencyName: true } }).catch(() => [])
+      : [];
+    const leadOf = new Map(leads.map((l) => [l.id, l]));
+    const resolved = customers.map((c) => {
+      const lead = !c.agencyId && c.customerLeadId ? leadOf.get(c.customerLeadId) : undefined;
+      return { c, lead, agencyId: c.agencyId ?? lead?.agencyId ?? null };
+    });
+    const agencyIds = [...new Set(resolved.map((r) => r.agencyId).filter(Boolean) as string[])];
+    const agencies = agencyIds.length
+      ? await this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }).catch(() => [])
+      : [];
+    const agencyName = new Map(agencies.map((a) => [a.id, a.name]));
+    return foldByAgency(resolved.map(({ c, lead, agencyId }) => {
+      const agency: InviteeAgency = agencyId
+        ? { agencyId, name: agencyName.get(agencyId) ?? lead?.agencyName ?? null }
+        : { agencyId: null, name: lead?.agencyName ?? null };
+      return { agency, listed: c.listed, state: states.get(c.key) ?? { result: null, answered: false, guests: null } };
+    }));
+  }
+
   async report(user: RequestUser, id: string, q: SpecialTaskQuery) {
     const s = await this.scope(user);
     const campaign = await this.campaign(id);
@@ -130,6 +163,7 @@ export class SpecialTaskService {
       leadId: c.leadId ?? c.matchedLeadId ?? null, agencyId: c.agencyId ?? c.matchedAgencyId ?? null,
       direction: c.direction, fromNumber: c.fromNumber, toNumber: c.toNumber, contactName: c.contactName,
       status: c.status, campaignCallStatus: c.campaignCallStatus ?? null, campaignResponse: c.campaignResponse ?? null,
+      guestCount: c.campaignGuestCount ?? null,
       at: c.startedAt ?? c.createdAt,
     }));
     const taskTargets: TaskTarget[] = targets.map((t) => ({
@@ -150,7 +184,7 @@ export class SpecialTaskService {
     const userName = new Map(users.map((u) => [u.id, u.name]));
     const byCall = new Map(decorated.map((c) => [c.id, c]));
 
-    const customers = fold.customers.map(({ key, target, state, sample }) => {
+    const everyCustomer = fold.customers.map(({ key, target, state, sample }) => {
       const last = state.lastCallId ? byCall.get(state.lastCallId) : undefined;
       const any = sample ? byCall.get(sample.id) : undefined;
       return {
@@ -166,13 +200,19 @@ export class SpecialTaskService {
         attempts: state.attempts,
         firstAt: state.firstAt, lastAt: state.lastAt,
         lastStatus: state.lastStatus, result: state.result,
+        // the newest headcount anybody recorded; it counts as people coming only while Confirmed
+        guests: state.guests,
         answered: state.answered, pendingFollowUp: isPendingFollowUp(state),
         lastEmployeeId: state.lastEmployeeId,
         lastEmployeeName: state.lastEmployeeId ? emp.get(state.lastEmployeeId)?.name ?? null : null,
         lastRemark: last?.summary ?? null,
         mayRecord: !!target && campaign.active && mayRecordAttempt(s.level, target, s.me),
       };
-    }).filter((c) => (!callStatus || c.lastStatus === callStatus) && (!result || (result === 'none' ? !c.result : c.result === result)));
+    });
+    const customers = everyCustomer
+      .filter((c) => (!callStatus || c.lastStatus === callStatus) && (!result || (result === 'none' ? !c.result : c.result === result)));
+    // By agency, from every customer - the status and result filters narrow the lists, not the figures.
+    const byAgency = await this.invitationsByAgency(everyCustomer, new Map(fold.customers.map((c) => [c.key, c.state])));
 
     const callRows = decorated.map((c) => {
       const key = fold.keyOf.get(c.id) ?? '';
@@ -189,7 +229,7 @@ export class SpecialTaskService {
         employeeCode: c.employeeId ? emp.get(c.employeeId)?.code ?? null : null,
         employeeUserId: c.employeeId ? emp.get(c.employeeId)?.userId ?? null : null,
         employeePhotoUrl: c.employeeId ? emp.get(c.employeeId)?.photoUrl ?? null : null,
-        callStatus: st, result: readResponse(c.campaignResponse), remark: c.summary ?? null,
+        callStatus: st, result: readResponse(c.campaignResponse), guestCount: c.campaignGuestCount ?? null, remark: c.summary ?? null,
         source: c.provider === 'manual' ? 'recorded' : 'phone',
         createdById: c.createdById, createdByName: c.createdById ? userName.get(c.createdById) ?? null : null,
         createdAt: c.createdAt, updatedAt: c.updatedAt,
@@ -202,6 +242,7 @@ export class SpecialTaskService {
       campaign: { id: campaign.id, name: campaign.name, active: campaign.active, startsOn: day(campaign.startsOn), endsOn: day(campaign.endsOn) },
       access: { level: s.level, mayManage: s.level === 'admin', mayRecord: s.level === 'admin' || s.level === 'own' || s.level === 'team', note: s.note },
       totals: fold.totals,
+      byAgency,
       people: fold.people.map((p) => {
         const e = p.employeeId ? emp.get(p.employeeId) : undefined;
         return { ...p, name: e?.name ?? (p.employeeId ? 'Unknown' : 'Not assigned'), code: e?.code ?? null, userId: e?.userId ?? null, photoUrl: e?.photoUrl ?? null };
@@ -239,8 +280,32 @@ export class SpecialTaskService {
       ['Successful contacts', t.successful], ['Confirmed', t.confirmed], ['Interested', t.interested],
       ['Declined', t.declined], ['Pending follow-ups', t.pending], ['Not contacted yet', t.notContacted],
       ['Contacted, not on the list', t.unlisted], ['Contact completion %', t.completionPct],
+      ['Agencies invited', r.byAgency.agencies], ['People coming (Confirmed)', r.byAgency.totals.guests],
+      ['Confirmed without a headcount', r.byAgency.totals.confirmedWithoutCount],
+      ['Possible guests (Interested)', r.byAgency.totals.possibleGuests],
     ] as Array<[string, string | number]>) sum.addRow({ k, v });
     sum.getRow(1).font = { bold: true };
+
+    // Who was invited under which agency, and how many people each is bringing (owner, 2026-12-10),
+    // under the figures on the first sheet - the page a manager opens. The same rows as the page's
+    // "By agency" tab. The four sheets keep their names and order, so nothing reading them breaks.
+    sum.addRow([]);
+    sum.addRow(['By agency']).font = { bold: true };
+    sum.addRow([
+      'Agency', 'Agency ID', 'Customers invited', 'On the list', 'Confirmed', 'Interested', 'Declined', 'Pending', 'Not reached',
+      'People coming (Confirmed)', 'Confirmed without a headcount', 'Possible guests (Interested)',
+    ]).font = { bold: true };
+    const agencyCells = (f: typeof r.byAgency.totals) => [
+      f.invited, f.listed, f.confirmed, f.interested, f.declined, f.pending, f.notReached, f.guests, f.confirmedWithoutCount, f.possibleGuests,
+    ];
+    for (const row of r.byAgency.rows) {
+      const label = row.key === 'none' ? 'No agency (direct customers)' : row.name ?? 'Agency not found';
+      sum.addRow([label, row.agencyId ?? '', ...agencyCells(row)]);
+    }
+    sum.addRow([`Total - ${r.byAgency.agencies} ${r.byAgency.agencies === 1 ? 'agency' : 'agencies'}`, '', ...agencyCells(r.byAgency.totals)])
+      .font = { bold: true };
+    sum.getColumn(2).width = 26;
+    for (let c = 3; c <= 12; c += 1) sum.getColumn(c).width = 14;
 
     const sp = wb.addWorksheet('Sales performance');
     sp.columns = [
@@ -261,13 +326,16 @@ export class SpecialTaskService {
       { header: 'On the list', key: 'listed', width: 10 }, { header: 'Assigned To', key: 'assignedName', width: 22 },
       { header: 'Call Attempts', key: 'attempts', width: 10 }, { header: 'First Call', key: 'firstAt', width: 18 },
       { header: 'Last Call', key: 'lastAt', width: 18 }, { header: 'Last Call Status', key: 'lastStatus', width: 14 },
-      { header: 'Invitation Result', key: 'result', width: 14 }, { header: 'Pending Follow-up', key: 'pending', width: 12 },
+      { header: 'Invitation Result', key: 'result', width: 14 }, { header: 'People Coming', key: 'guests', width: 10 },
+      { header: 'Pending Follow-up', key: 'pending', width: 12 },
       { header: 'Last Called By', key: 'lastEmployeeName', width: 22 }, { header: 'Last Remark', key: 'lastRemark', width: 40 },
     ];
     for (const c of r.customers) {
       cs.addRow({
         ...c, eventId: r.campaign.id, listed: c.listed ? 'Yes' : 'No', firstAt: fmt(c.firstAt), lastAt: fmt(c.lastAt),
         lastStatus: statusLabel(c.lastStatus), result: resultLabel(c.result), pending: c.pendingFollowUp ? 'Yes' : '',
+        // only beside an answer that takes a headcount - a Declined customer's old number is not "coming"
+        guests: takesGuestCount(c.result) ? c.guests ?? '' : '',
       });
     }
     for (const col of ['firstAt', 'lastAt']) cs.getColumn(col).numFmt = 'dd/mm/yyyy hh:mm';
@@ -454,6 +522,8 @@ export class SpecialTaskService {
     if (!callStatus) throw new BadRequestException('Pick how the call went');
     const result = body.result ? readResponse(body.result) : null;
     if (body.result && !result) throw new BadRequestException(`Unknown invitation result: ${String(body.result)}`);
+    const guests = readGuestCount(body.guestCount, result);
+    if ('error' in guests) throw new BadRequestException(guests.error);
     const employeeId = s.level === 'admin'
       ? (body.employeeId ? await this.assertEmployee(String(body.employeeId)) : target.assignedEmployeeId ?? s.me)
       : s.me;
@@ -465,17 +535,18 @@ export class SpecialTaskService {
         status: phoneStatusFor(callStatus), startedAt: this.readWhen(body.calledAt), provider: 'manual',
         summary: remark || null,
         campaignId: id, campaignTargetId: target.id, campaignCallStatus: callStatus, campaignResponse: result,
+        campaignGuestCount: guests.value,
         createdById: user.id,
       },
     });
     recordAudit(this.audit, user.id, 'create', CALL_HISTORY_ENTITY, call.id, {
-      after: { campaignId: id, campaignTargetId: target.id, campaignCallStatus: callStatus, campaignResponse: result, employeeId },
+      after: { campaignId: id, campaignTargetId: target.id, campaignCallStatus: callStatus, campaignResponse: result, campaignGuestCount: guests.value, employeeId },
     });
     return call;
   }
 
   /**
-   * Correct an attempt: how it went, the answer, the remark, the time (recorded ones only - a call
+   * Correct an attempt: how it went, the answer and its headcount, the remark, the time (recorded ones only - a call
    * from the phone keeps the phone's time), or which listed customer it was for. Its maker or an admin.
    */
   async updateAttempt(user: RequestUser, id: string, callId: string, body: Record<string, unknown>) {
@@ -497,6 +568,16 @@ export class SpecialTaskService {
       if (body.result && !r) throw new BadRequestException(`Unknown invitation result: ${String(body.result)}`);
       data.campaignResponse = r;
     }
+    // The headcount is checked against the answer the attempt will hold after this change. An answer
+    // changed to one that takes no headcount (Declined, Pending, none) drops the number it had.
+    const answer = 'campaignResponse' in data ? (data.campaignResponse as ReturnType<typeof readResponse>) : readResponse(call.campaignResponse);
+    if (body.guestCount !== undefined) {
+      const guests = readGuestCount(body.guestCount, answer);
+      if ('error' in guests) throw new BadRequestException(guests.error);
+      data.campaignGuestCount = guests.value;
+    } else if (call.campaignGuestCount != null && !takesGuestCount(answer)) {
+      data.campaignGuestCount = null;
+    }
     if (body.remark !== undefined) data.summary = clean(body.remark, 2000) || null;
     if (body.calledAt !== undefined && call.provider === 'manual') data.startedAt = this.readWhen(body.calledAt);
     if (body.targetId !== undefined) {
@@ -512,7 +593,7 @@ export class SpecialTaskService {
     }
     if (!Object.keys(data).length) return call;
     const saved = await this.prisma.callHistory.update({ where: { id: callId }, data: data as never });
-    const shown = ['campaignCallStatus', 'campaignResponse', 'campaignTargetId'];
+    const shown = ['campaignCallStatus', 'campaignResponse', 'campaignGuestCount', 'campaignTargetId'];
     const pick = (o: Record<string, unknown>) => Object.fromEntries(shown.filter((k) => k in data).map((k) => [k, o[k] ?? null]));
     recordAudit(this.audit, user.id, 'update', CALL_HISTORY_ENTITY, callId, {
       changes: Object.keys(data), before: pick(call as never), after: pick(saved as never),

@@ -4,6 +4,7 @@ import { memoryStorage } from 'multer';
 import { BookingService } from './booking.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+import { BOOKING_REGISTER_ROLES } from './booking-list.rules';
 
 // HR-00047 manage roles: Admin / Marketing (+ manager/super_admin). Agency Support Manager (a position)
 // gets access via their manager/admin role; the RolesGuard keys off UserRole, not job position.
@@ -37,7 +38,12 @@ export class BookingController {
     return this.service.deletePriceListFile(id, userId);
   }
 
+  // The Booking page's list, its counts and every write on it are management's (2026-12-09; see
+  // BOOKING_REGISTER_ROLES). Until now any signed-in account could list every deal and edit,
+  // advance, revert or cancel any of them by id. Units, the price list and the quota report below
+  // stay open: the Price List and the deal window read them.
   @Get()
+  @Roles(...BOOKING_REGISTER_ROLES)
   list(
     @CurrentUser() user: RequestUser,
     @Query('status') status?: string,
@@ -48,8 +54,9 @@ export class BookingController {
   }
 
   @Get('summary')
-  summary(@CurrentUser() user: RequestUser) {
-    return this.service.summary(user);
+  @Roles(...BOOKING_REGISTER_ROLES)
+  summary(@CurrentUser() user: RequestUser, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.service.summary(user, { from, to });
   }
 
   // ── Units (ห้อง) ──
@@ -122,26 +129,31 @@ export class BookingController {
   }
 
   @Post()
+  @Roles(...BOOKING_REGISTER_ROLES)
   create(@CurrentUser() user: RequestUser, @Body() body: Record<string, unknown>) {
     return this.service.create(user, body);
   }
 
   @Patch(':id')
+  @Roles(...BOOKING_REGISTER_ROLES)
   update(@Param('id') id: string, @Body() body: Record<string, unknown>, @CurrentUser('id') userId?: string) {
     return this.service.update(id, body, userId);
   }
 
   @Post(':id/advance')
+  @Roles(...BOOKING_REGISTER_ROLES)
   advance(@Param('id') id: string, @CurrentUser('id') userId?: string) {
     return this.service.advance(id, userId);
   }
 
   @Post(':id/revert')
+  @Roles(...BOOKING_REGISTER_ROLES)
   revert(@Param('id') id: string, @CurrentUser('id') userId?: string) {
     return this.service.revert(id, userId);
   }
 
   @Post(':id/cancel')
+  @Roles(...BOOKING_REGISTER_ROLES)
   cancel(@Param('id') id: string, @Body() body: { lostReason?: string }, @CurrentUser('id') userId?: string) {
     return this.service.cancel(id, body?.lostReason, userId);
   }

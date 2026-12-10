@@ -57,11 +57,15 @@ export class OfficeVisitController {
   /**
    * Old Customer report (2026-12-03): the units a customer bought, for the form's searchable
    * dropdown. Declared before `:id` so it is not read as a visit id. Who sees which deal is the
-   * shared deal-visibility rule; agency accounts are refused.
+   * shared deal-visibility rule, plus the visit's customer's units - the lead, name and phone the
+   * form holds (2026-12-10); agency accounts are refused.
    */
   @Get('purchased-units')
-  purchasedUnits(@CurrentUser() user: RequestUser, @Query('q') q?: string, @Query('leadId') leadId?: string) {
-    return this.svc.purchasedUnits(user, q, leadId);
+  purchasedUnits(
+    @CurrentUser() user: RequestUser, @Query('q') q?: string, @Query('leadId') leadId?: string,
+    @Query('name') name?: string, @Query('phone') phone?: string,
+  ) {
+    return this.svc.purchasedUnits(user, q, leadId, name, phone);
   }
 
   @Get(':id')

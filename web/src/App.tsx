@@ -14,6 +14,7 @@ import LineLinkPage from './pages/LineLinkPage';
 import { MarketingOnly } from './auth/marketingAccess';
 // Online Sale (owner, 2026-11-27): Online Sale staff and managers
 import { OnlineSaleOnly } from './auth/onlineSaleAccess';
+import { ManagementOnly } from './auth/managementAccess';
 
 // Route-level code-splitting (#20): every page below loads on demand, so the initial
 // bundle no longer ships all ~85 pages. Each becomes its own async chunk.
@@ -427,13 +428,14 @@ export default function App() {
         <Route path="/blueprint" element={<BlueprintPage />} />
         <Route path="/agency-matrix" element={<AgencyMatrixPage />} />
         {/* Booking (owner, 2026-11-20): one page, three tabs; the tab is the path (utils/bookingTabs).
-            The two old addresses still answer and hand over to their tab; ?legacy=1 shows the old page. */}
+            The two old addresses still answer and hand over to their tab; ?legacy=1 shows the old page.
+            Management only since 2026-12-09: the hub guards itself, and the two old pages are guarded here. */}
         <Route path="/bookings" element={<BookingHubPage />} />
         <Route path="/bookings/holding" element={<BookingHubPage />} />
         <Route path="/bookings/sold" element={<BookingHubPage />} />
-        <Route path="/holdings" element={<FoldedRoute to="/bookings/holding" legacy={<HoldingUnitsPage />} />} />
+        <Route path="/holdings" element={<FoldedRoute to="/bookings/holding" legacy={<ManagementOnly page="Booking"><HoldingUnitsPage /></ManagementOnly>} />} />
         <Route path="/deals" element={<DealsPage key="sales" pipeline="sales" />} />
-        <Route path="/closed-deals" element={<FoldedRoute to="/bookings/sold" legacy={<ClosedDealsPage />} />} />
+        <Route path="/closed-deals" element={<FoldedRoute to="/bookings/sold" legacy={<ManagementOnly page="Booking"><ClosedDealsPage /></ManagementOnly>} />} />
         {/* Open deals whose seller has left — they are in nobody's figures until somebody takes them on */}
         <Route path="/deals/departed" element={<DepartedDealsPage />} />
         {/* Open deals the board draws nowhere — imported history, a switched-off stage, or too old */}

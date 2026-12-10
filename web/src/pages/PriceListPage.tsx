@@ -119,6 +119,8 @@ export default function PriceListPage() {
   const { user } = useAuth();
   // #3 — manage = Admin / Project Admin / Marketing (+ manager); Agency = read-only
   const canManage = ['admin', 'super_admin', 'manager', 'marketing'].includes(user?.role ?? '');
+  // Booking is management's (2026-12-09) — marketing manages the price list but cannot book from it.
+  const canBook = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
 
   const [stats, setStats] = useState<ProjectStat[]>([]);
   /**
@@ -526,7 +528,7 @@ export default function PriceListPage() {
                           </Tooltip>
                           {/* Straight through to Booking with this unit already chosen (owner,
                               2026-10-02). Only a unit that is still available can be booked. */}
-                          {canManage && (u.status ?? 'available') === 'available' && (
+                          {canBook && (u.status ?? 'available') === 'available' && (
                             <Tooltip title="Create a booking for this unit">
                               <IconButton
                                 size="small" color="primary" aria-label={`Create a booking for unit ${u.room}`}

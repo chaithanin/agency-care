@@ -317,7 +317,8 @@ const CONVERTED = [
   'src/audit-logs/audit-logs.controller.ts',
   'src/automation/automation.scheduler.ts',
   'src/automation/automation.service.ts',
-  'src/booking/booking.service.ts',
+  // the booking list's start-date floor moved into its rules file, shared with the stage counts (2026-12-09)
+  'src/booking/booking-list.rules.ts',
   'src/commission/commission.service.ts',
   'src/crm360/crm360.service.ts',
   'src/customer-lead/customer-lead.service.ts',

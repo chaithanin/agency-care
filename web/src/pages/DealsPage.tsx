@@ -2307,7 +2307,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         owners={owners}
         onClose={() => setConvertOpen(false)}
         onCreated={() => { void load(); onSaved(); }}
-        onViewSoldDeal={() => { setConvertOpen(false); navigate('/bookings/sold'); }}
+        // The Sold tab is management's (2026-12-09): a seller is not offered a page that would refuse them.
+        onViewSoldDeal={canSendBooking ? () => { setConvertOpen(false); navigate('/bookings/sold'); } : undefined}
       />
     )}
     <ReasonDialog

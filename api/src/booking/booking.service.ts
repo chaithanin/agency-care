@@ -20,7 +20,8 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { CommissionService } from '../commission/commission.service';
 import { CommissionSettingsService } from '../commission/commission-settings.service';
-import { businessDayStart, parseDayUTC } from '../common/day-range';
+import { LIST_CAP, applyCap, cappedTake } from '../common/capped-list';
+import { BookingListFilter, bookingListWhere, newestBookedFirst } from './booking-list.rules';
 import { UnitHoldService } from '../deals/unit-hold.service';
 import {
   AVAILABLE_STATUS, BOOKED_STATUS, STATUS_LADDER, UNIT_JUST_TAKEN, cancelReleaseWhere, feedStatusOf, feedUnitWrite,
@@ -105,34 +106,26 @@ export class BookingService {
     return `${prefix}-${p(count + 1)}`;
   }
 
-  async list(user: RequestUser, params: { status?: string; from?: string; to?: string }) {
+  /** The start date set in Deals → Stage Settings, which floors this list as it floors the board. */
+  private async startDate(): Promise<string | null> {
+    const setting = await this.prisma.dealsSetting.findUnique({ where: { id: 'singleton' } }).catch(() => null);
+    return setting?.startDate ?? null;
+  }
+
+  async list(user: RequestUser, params: BookingListFilter) {
     // Booking กับ Deal คือตารางเดียวกัน — ต้อง sync ตัวกรองให้ตรงกับหน้า Deals
     // ไม่งั้น /bookings โชว์ legacy/ที่ถูกลบ/ก่อนวันเริ่ม ในขณะที่ /deals ไม่โชว์
-    const where: Record<string, unknown> = {
-      deletedAt: null,                    // ดีลที่ลบแล้วไม่โชว์ (เหมือน /deals)
-      dataScope: { not: 'legacy' },       // ข้อมูล import อยู่ที่ /venio
-    };
-    if (params.status) where.status = params.status;
-    // Booking date range (owner, 2026-10-02 — management asked to "search from date to date"). Filters
-    // on the booking date, which is what people mean by when a booking happened; `to` counts in full.
-
-    const from = parseDayUTC(params.from);
-    const to = parseDayUTC(params.to);
-    if (from || to) {
-      where.bookingDate = {
-        ...(from ? { gte: from } : {}),
-        ...(to ? { lt: new Date(to.getTime() + 86400000) } : {}),
-      };
-    }
-    // RBAC: sales เห็นเฉพาะของตัวเอง
+    // The same definition the stage chips count with — see bookingListWhere.
+    const where = bookingListWhere(params, await this.startDate());
+    // RBAC: sales เห็นเฉพาะของตัวเอง (the route is management's now; kept so the service never relies on it)
     if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { createdById: user.id }];
-    // วันเริ่มต้นเดียวกับ Deals (ตั้งใน Deals → Stage Settings)
-    const setting = await this.prisma.dealsSetting.findUnique({ where: { id: 'singleton' } }).catch(() => null);
-    if (setting?.startDate) {
-      const d = new Date(`${setting.startDate}T00:00:00.000Z`);
-      if (!isNaN(d.getTime())) where.createdAt = { gte: businessDayStart(d) }; // the same Bangkok-day floor as Deals
-    }
-    const rows = await this.prisma.booking.findMany({ where, orderBy: { createdAt: 'desc' }, take: 500 });
+    // Capped, and it says so: it was a silent 500. The newest entered are read, then shown newest
+    // booked first.
+    const read = applyCap(
+      await this.prisma.booking.findMany({ where, orderBy: { createdAt: 'desc' }, take: cappedTake(LIST_CAP.bookings) }),
+      LIST_CAP.bookings,
+    );
+    const rows = newestBookedFirst(read.rows);
 
     // resolve ชื่อ agency / project / sale (ไม่มี relation ตรง — join เอง)
     const agencyIds = [...new Set(rows.map((r) => r.agencyId).filter(Boolean) as string[])];
@@ -146,12 +139,13 @@ export class BookingService {
     const aMap = new Map(agencies.map((a) => [a.id, a.name]));
     const pMap = new Map(projects.map((p) => [p.id, p.name]));
     const sMap = new Map(sales.map((s) => [s.id, s.name]));
-    return rows.map((r) => ({
+    const items = rows.map((r) => ({
       ...r,
       agencyName: r.agencyId ? aMap.get(r.agencyId) ?? null : null,
       projectDisplay: r.projectId ? pMap.get(r.projectId) ?? null : r.projectName,
       saleName: r.saleId ? sMap.get(r.saleId) ?? null : null,
     }));
+    return { items, truncated: read.truncated, cap: LIST_CAP.bookings };
   }
 
   async create(user: RequestUser, body: Record<string, unknown>) {
@@ -574,8 +568,14 @@ export class BookingService {
     return { created, updated, priceChanges, statusKept };
   }
 
-  async summary(user: RequestUser) {
-    const where: Record<string, unknown> = {};
+  /**
+   * How many deals are at each stage, for the chips above the list. It counted every row in the
+   * table — deleted deals, imported history and deals from before the start date included — so a
+   * chip disagreed with the list under it. Now it counts the list's own deals, in the dates chosen;
+   * only the stage is left open, since that is what it splits by.
+   */
+  async summary(user: RequestUser, params: Pick<BookingListFilter, 'from' | 'to'> = {}) {
+    const where = bookingListWhere({ from: params.from, to: params.to }, await this.startDate());
     if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { createdById: user.id }];
     const grouped = await this.prisma.booking.groupBy({ by: ['status'], where, _count: { _all: true } });
     const map: Record<string, number> = {};

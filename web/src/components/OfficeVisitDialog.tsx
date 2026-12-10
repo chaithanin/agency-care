@@ -592,6 +592,8 @@ export default function OfficeVisitDialog({
           {isOld && (
             <OldCustomerVisitSection
               leadId={leadId}
+              customerName={customerName}
+              customerPhone={customerPhone}
               unit={purchasedUnit}
               onUnit={(u) => {
                 setPurchasedUnit(u);

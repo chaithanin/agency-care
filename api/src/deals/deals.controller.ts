@@ -5,6 +5,7 @@ import { DepartedDealsService } from './departed-deals.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
 import { CreateTaskDto } from '../task/dto/task.dto';
+import { BOOKING_REGISTER_ROLES } from '../booking/booking-list.rules';
 
 @Controller('deals')
 export class DealsController {
@@ -114,8 +115,10 @@ export class DealsController {
     return this.service.incompleteSummary(user);
   }
 
-  // #10 — Closed Deals module
+  // #10 — Closed Deals module. It is the Sold tab of Booking, which is management's (2026-12-09):
+  // the same roles as the rest of that page. A seller's own won deals stay on the Deals board.
   @Get('closed')
+  @Roles(...BOOKING_REGISTER_ROLES)
   closed(
     @CurrentUser() user: RequestUser,
     @Query('q') q?: string,
@@ -143,6 +146,7 @@ export class DealsController {
   }
 
   @Post('closed/:id/restore')
+  @Roles(...BOOKING_REGISTER_ROLES)
   restore(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.service.restoreDeal(user, id);
   }

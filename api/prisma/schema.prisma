@@ -3277,6 +3277,9 @@ model CallHistory {
   // (called | no_answer | busy | invalid_number | call_back) - see special-task.rules.ts
   campaignTargetId   String? @map("campaign_target_id")
   campaignCallStatus String? @map("campaign_call_status")
+  // how many people are coming, told with a confirmed / interested answer (the invitee included) -
+  // see call-campaign.rules.ts readGuestCount. On the attempt, like the answer it belongs to.
+  campaignGuestCount Int?    @map("campaign_guest_count")
   createdById    String?   @map("created_by_id")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")

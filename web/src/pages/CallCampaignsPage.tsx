@@ -28,7 +28,11 @@ import {
   CALL_STATUSES, CAMPAIGN_RESPONSES, campaignDays, responseColor, responseLabel, statusColor, statusLabel, type CallCampaign,
 } from '../utils/callCampaigns';
 import { AddCustomersDialog, AttemptDialog, ReassignDialog } from '../components/specialTask/SpecialTaskDialogs';
-import { empLabel, type EmpOption, type TaskCall, type TaskCustomer, type TaskPerson, type TaskReport } from '../components/specialTask/types';
+import {
+  empLabel, takesGuestCount, type AgencyInvitationFigures, type AgencyInvitationRow, type EmpOption, type TaskCall, type TaskCustomer,
+  type TaskPerson, type TaskReport,
+} from '../components/specialTask/types';
+import { RowNoCell, RowNoHead } from '../components/RowNo';
 
 /**
  * Special tasks: calling customers to invite them to an event (owner's spec, 2026-12-06: "Special
@@ -45,7 +49,7 @@ import { empLabel, type EmpOption, type TaskCall, type TaskCustomer, type TaskPe
  * their own customers; nobody else.
  */
 
-type View = 'people' | 'customers' | 'calls';
+type View = 'people' | 'agencies' | 'customers' | 'calls';
 const PAGE = 50;
 
 function Figure({ label, value, color, hint, onClick, active }: {
@@ -232,6 +236,7 @@ export default function CallCampaignsPage() {
   };
 
   const t = report?.totals;
+  const ag = report?.byAgency;
   const personName = employeeId ? filterPeople.find((p) => p.id === employeeId)?.name ?? 'Unknown' : '';
 
   return (
@@ -340,6 +345,15 @@ export default function CallCampaignsPage() {
                   onClick={() => { setView('customers'); setOnlyPending(onlyPending === 'pending' ? '' : 'pending'); }} />
                 <Figure label="Contact completion" value={pct(t.completionPct)} color="#7C3AED"
                   hint="Listed customers successfully contacted ÷ listed customers" />
+                {ag && (
+                  <>
+                    <Figure label="Agencies invited" value={ag.agencies.toLocaleString()} color="#0E7490" active={view === 'agencies'}
+                      hint="Agencies with at least one customer invited - listed, or called for this event"
+                      onClick={() => setView('agencies')} />
+                    <Figure label="People coming" value={ag.totals.guests.toLocaleString()} color="#15803D"
+                      hint={guestsHint(ag.totals)} onClick={() => setView('agencies')} />
+                  </>
+                )}
               </Grid>
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
                 Each customer counts once, by their newest result - three calls to the same customer are three attempts but one customer.
@@ -349,10 +363,11 @@ export default function CallCampaignsPage() {
 
               <Tabs value={view} onChange={(_, v) => setView(v)} sx={{ mb: 1 }} variant="scrollable">
                 <Tab value="people" label={`Sales performance (${report.people.length})`} />
+                <Tab value="agencies" label={`By agency (${report.byAgency.agencies})`} />
                 <Tab value="customers" label={`Customers (${report.customers.length})`} />
                 <Tab value="calls" label={`Call history (${report.calls.length}${report.capped ? '+' : ''})`} />
               </Tabs>
-              {view !== 'people' && (
+              {view !== 'people' && view !== 'agencies' && (
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ mb: 1 }}>
                   <TextField size="small" placeholder="Search name, phone or salesperson" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 280 }} />
                   {view === 'customers' && (
@@ -413,6 +428,8 @@ export default function CallCampaignsPage() {
                 </Paper>
               )}
 
+              {view === 'agencies' && <AgencyInvitationsTable byAgency={report.byAgency} />}
+
               {view === 'customers' && (
                 <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
                   <Table size="small" sx={{ minWidth: 1000, '& td': { verticalAlign: 'top' } }}>
@@ -450,6 +467,7 @@ export default function CallCampaignsPage() {
                               <TableCell>{c.lastStatus ? <Chip size="small" variant="outlined" color={statusColor(c.lastStatus)} label={statusLabel(c.lastStatus)} /> : '—'}</TableCell>
                               <TableCell>
                                 <Chip size="small" color={responseColor(c.result)} label={responseLabel(c.result)} />
+                                <GuestsNote result={c.result} guests={c.guests} />
                                 {c.pendingFollowUp && <Typography variant="caption" color="warning.main" display="block">Follow up</Typography>}
                               </TableCell>
                               <TableCell sx={{ maxWidth: 260, whiteSpace: 'pre-wrap' }}>{c.lastRemark ?? ''}</TableCell>
@@ -554,7 +572,10 @@ function AttemptsTable({ calls, compact, onEdit }: { calls: TaskCall[]; compact?
             )}
             <TableCell>{c.employeeName ? <StaffName name={c.employeeName} employeeId={c.employeeId} userId={c.employeeUserId} photoUrl={c.employeePhotoUrl} /> : '—'}</TableCell>
             <TableCell>{c.callStatus ? <Chip size="small" variant="outlined" color={statusColor(c.callStatus)} label={statusLabel(c.callStatus)} /> : '—'}</TableCell>
-            <TableCell><Chip size="small" color={responseColor(c.result)} label={responseLabel(c.result)} /></TableCell>
+            <TableCell>
+              <Chip size="small" color={responseColor(c.result)} label={responseLabel(c.result)} />
+              <GuestsNote result={c.result} guests={c.guestCount} />
+            </TableCell>
             <TableCell sx={{ maxWidth: 300, whiteSpace: 'pre-wrap' }}>{c.remark ?? ''}</TableCell>
             <TableCell sx={{ whiteSpace: 'nowrap' }}>
               <Typography variant="caption" display="block">{c.source === 'phone' ? 'From the phone' : `By ${c.createdByName ?? '—'}`}</Typography>
@@ -572,6 +593,102 @@ function AttemptsTable({ calls, compact, onEdit }: { calls: TaskCall[]; compact?
         )}
       </TableBody>
     </Table>
+  );
+}
+
+/** "4 coming" beside a result that takes a headcount; nothing beside one that does not. */
+function GuestsNote({ result, guests }: { result: string | null; guests: number | null }) {
+  if (!takesGuestCount(result)) return null;
+  if (guests == null) {
+    return result === 'confirmed'
+      ? <Typography variant="caption" color="text.disabled" display="block">Headcount not given</Typography>
+      : null;
+  }
+  return (
+    <Typography variant="caption" color={result === 'confirmed' ? 'success.main' : 'text.secondary'} display="block">
+      {result === 'confirmed' ? `${guests} coming` : `${guests} if they come`}
+    </Typography>
+  );
+}
+
+/** What the "People coming" figure does and does not include, in one sentence. */
+function guestsHint(f: AgencyInvitationFigures): string {
+  const parts = ['Headcounts of the Confirmed customers, each counting the customer too'];
+  if (f.confirmedWithoutCount) parts.push(`${f.confirmedWithoutCount} confirmed without a headcount yet`);
+  if (f.possibleGuests) parts.push(`${f.possibleGuests} more if the Interested come`);
+  return parts.join(' · ');
+}
+
+/**
+ * The report by agency (owner, 2026-12-10: "how many agency we invited, their name, how many people
+ * will attened under each agency"). One row per agency with where its invitations stand and how many
+ * people are coming; customers with no agency are one row at the end. The server groups and counts
+ * (special-task.rules.ts foldByAgency), so this table and the Excel file cannot disagree.
+ */
+function AgencyInvitationsTable({ byAgency }: { byAgency: TaskReport['byAgency'] }) {
+  const name = (r: AgencyInvitationRow) => {
+    if (r.key === 'none') return <Typography variant="body2" color="text.secondary">No agency (direct customers)</Typography>;
+    if (r.agencyId) return <Link component={RouterLink} to={`/agencies/${r.agencyId}`} fontWeight={600} underline="hover">{r.name ?? 'Agency not found'}</Link>;
+    return <>{r.name}<Typography component="span" variant="caption" color="text.secondary"> · typed on the customer, not in the agency list</Typography></>;
+  };
+  const cells = (f: AgencyInvitationFigures) => (
+    <>
+      <TableCell align="right">{f.invited}</TableCell>
+      <TableCell align="right">{f.confirmed || ''}</TableCell>
+      <TableCell align="right">{f.interested || ''}</TableCell>
+      <TableCell align="right">{f.declined || ''}</TableCell>
+      <TableCell align="right">{f.pending || ''}</TableCell>
+      <TableCell align="right">{f.notReached || ''}</TableCell>
+      <TableCell align="right" sx={{ fontWeight: 800, color: 'success.main' }}>
+        {f.guests || (f.confirmed ? 0 : '')}
+        {f.confirmedWithoutCount > 0 && (
+          <Typography variant="caption" color="text.secondary" display="block">+ {f.confirmedWithoutCount} without a headcount</Typography>
+        )}
+      </TableCell>
+      <TableCell align="right">{f.possibleGuests || ''}</TableCell>
+    </>
+  );
+  return (
+    <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
+      <Table size="small" sx={{ minWidth: 980, '& td': { verticalAlign: 'top' } }}>
+        <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+          <RowNoHead />
+          <TableCell>Agency</TableCell>
+          <TableCell align="right">Customers invited</TableCell>
+          <TableCell align="right">Confirmed</TableCell>
+          <TableCell align="right">Interested</TableCell>
+          <TableCell align="right">Declined</TableCell>
+          <TableCell align="right">Pending</TableCell>
+          <TableCell align="right">Not reached</TableCell>
+          <TableCell align="right">People coming</TableCell>
+          <TableCell align="right">Possible (Interested)</TableCell>
+        </TableRow></TableHead>
+        <TableBody>
+          {byAgency.rows.map((r, i) => (
+            <TableRow key={r.key} hover>
+              <RowNoCell n={i + 1} />
+              <TableCell>{name(r)}</TableCell>
+              {cells(r)}
+            </TableRow>
+          ))}
+          {!byAgency.rows.length && (
+            <TableRow><TableCell colSpan={10}><Typography variant="body2" color="text.secondary">Nobody has been invited yet.</Typography></TableCell></TableRow>
+          )}
+          {byAgency.rows.length > 0 && (
+            <TableRow sx={{ '& td': { fontWeight: 800, borderTop: 2, borderColor: 'divider' } }}>
+              <TableCell />
+              <TableCell>Total - {byAgency.agencies.toLocaleString()} {byAgency.agencies === 1 ? 'agency' : 'agencies'}</TableCell>
+              {cells(byAgency.totals)}
+            </TableRow>
+          )}
+        </TableBody>
+      </Table>
+      <Typography variant="caption" color="text.secondary" display="block" sx={{ p: 1 }}>
+        A customer is under the agency they were listed with, else the agency on their customer record. People coming counts
+        everyone a Confirmed customer said would come, the customer included. Pending: answered, nothing decided yet. Not
+        reached: not called yet, or nobody answered.
+      </Typography>
+    </Paper>
   );
 }
 
