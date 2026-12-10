@@ -1,17 +1,20 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { bangkokToday, dayRangeFilter } from '../common/day-range';
+import { SELLING_POSITIONS } from '../common/positions';
 import { StaffEntry, staffDirectory, staffMatching } from '../common/staff-search';
+import { WorkVisibility, WorkVisibilityService } from '../common/work-visibility';
 import { searchWords } from '../common/written-report';
 import { taskDaysOverdue } from '../task/task-overdue.rules';
-import { onTaskWhere, peopleOnTask } from '../task/task-people.rules';
+import { onAnyTaskWhere, onTaskWhere, peopleOnTask } from '../task/task-people.rules';
 import { seenBy } from '../task/task-private.rules';
 import { MGMT_TASKS, ManagementService } from './management.service';
 import { TaskExtrasService } from './task-extras.service';
+import { QuickViewer, quickMoves, workersOf } from './task-quick.rules';
 import {
-  BoardTask, PIPELINE, REPORT_BOXES, boardOrder, columnOf, dueWhere, filterWhere, firstDueDay, inDays, inFilter, isBoardFilter, likeWord, taskWordWhere,
+  BoardTask, PIPELINE, REPORT_BOXES, boardOrder, columnOf, dueWhere, filterWhere, firstDueDay, inDays, inFilter, isBoardFilter, likeWord, namedPeople, taskWordWhere,
 } from './task-board.rules';
 
 export interface BoardQuery {
@@ -30,6 +33,24 @@ export interface BoardQuery {
   each?: string;
 }
 
+/**
+ * Which tasks a list holds, and what the person looking may do on them.
+ *
+ *   board   Management › All tasks: the work handed out there (MGMT_TASKS) - managers all of it,
+ *           anybody else the tasks they are on
+ *   sales   Sales › Sales team tasks: every task of the sales team, whichever page made it - managers
+ *           every seller's, a team leader their team's, a seller their own (common/work-visibility.ts)
+ */
+export type BoardKind = 'board' | 'sales';
+interface Scope {
+  kind: BoardKind;
+  where: Prisma.TaskWhereInput[];
+  viewer: QuickViewer;
+  /** The faces beside the list are of these people only; null: everybody on the tasks. */
+  among: Set<string> | null;
+  level?: WorkVisibility;
+}
+
 /** The most tasks one calendar answer carries. Its figures are counted from every task. */
 export const CALENDAR_ROWS = 800;
 const MAX_WORDS = 8;
@@ -39,8 +60,12 @@ const count = (v: string | undefined, fallback: number, max: number) => {
   const n = Number.parseInt(v ?? '', 10);
   return Number.isFinite(n) && n > 0 ? Math.min(n, max) : fallback;
 };
+const isManager = (user: RequestUser) => ['manager', 'super_admin', 'admin'].includes(user.role ?? user.activeRole ?? '');
 
-type Hit = BoardTask & { assignedToId: string; assigneeIds: string[] };
+type Hit = BoardTask & {
+  assignedToId: string; assigneeIds: string[]; createdById: string | null; privateOwnerId: string | null;
+  tag: string | null; helpRequestId: string | null; sourceType: string | null; sourceId: string | null; workflowInstanceId: string | null;
+};
 
 /**
  * The Management board found by words and days, and shown three ways. Which day a task belongs to,
@@ -48,19 +73,41 @@ type Hit = BoardTask & { assignedToId: string; assigneeIds: string[] };
  *
  * Who sees what is the rule of the board's own list (ManagementService.list): managers the whole
  * board, anybody else the tasks they are on - and a task kept private from the person looking is in
- * no list, no figure and no search (task/task-private.rules.ts).
+ * no list, no figure and no search (task/task-private.rules.ts). The sales team's copy of the page
+ * is the same search over the sales team's tasks (`BoardKind`).
  */
 @Injectable()
 export class TaskBoardService {
-  constructor(private prisma: PrismaService, private management: ManagementService, private extras: TaskExtrasService) {}
+  constructor(
+    private prisma: PrismaService, private management: ManagementService, private extras: TaskExtrasService,
+    @Optional() private visibility?: WorkVisibilityService,
+  ) {}
 
-  private async access(user: RequestUser): Promise<Prisma.TaskWhereInput[]> {
-    const and: Prisma.TaskWhereInput[] = [MGMT_TASKS, await seenBy(this.prisma, user.id)];
-    if (!['manager', 'super_admin', 'admin'].includes(user.role ?? user.activeRole ?? '')) {
-      const me = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
-      and.push(me ? onTaskWhere(me.id) : { id: { in: [] } });
-    }
-    return and;
+  private async scope(user: RequestUser, kind: BoardKind): Promise<Scope> {
+    const seen = await seenBy(this.prisma, user.id);
+    if (kind === 'sales') return this.salesScope(user, seen);
+    const manager = isManager(user);
+    const me = manager ? null : await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+    const where: Prisma.TaskWhereInput[] = [MGMT_TASKS, seen];
+    if (!manager) where.push(me ? onTaskWhere(me.id) : { id: { in: [] } });
+    return { kind, where, viewer: { manager, employeeId: me?.id ?? null }, among: null };
+  }
+
+  /** The sales team as the person looking may see it: everybody, their team, or themselves. */
+  private async salesScope(user: RequestUser, seen: Prisma.TaskWhereInput): Promise<Scope> {
+    if (!this.visibility) throw new Error('WorkVisibilityService is needed for the sales team list');
+    const level = await this.visibility.levelFor(user);
+    const me = await this.visibility.employeeIdFor(user);
+    // a team leader with no team set still has their own tasks
+    const mine = level === 'company' ? null : level === 'team' ? ((await this.visibility.teamEmployeeIds(user)) ?? [me]) : [me];
+    const ids = mine
+      ? mine.filter((v): v is string => !!v)
+      : (await this.prisma.employee.findMany({ where: { isActive: true, position: { in: [...SELLING_POSITIONS] as never } }, select: { id: true } })).map((e) => e.id);
+    return {
+      kind: 'sales', level,
+      where: [seen, ids.length ? onAnyTaskWhere(ids) : { id: { in: [] } }],
+      viewer: { manager: isManager(user), employeeId: me }, among: new Set(ids),
+    };
   }
 
   /** Tasks with the word in a comment, or in the report handed in (a JSON column). */
@@ -73,8 +120,11 @@ export class TaskBoardService {
     return [...new Set([...comments.flatMap((c) => c.taskId ?? []), ...reports.map((r) => r.id)])];
   }
 
-  /** Every task of the search, in order. The lists are cut from this; the figures are its length. */
-  private async hits(q: BoardQuery, access: Prisma.TaskWhereInput[], today: string, staff?: StaffEntry[]): Promise<Hit[]> {
+  /**
+   * Every task of the search, in order. The lists are cut from this; the figures are its length.
+   * `named`: the people the whole search names, whose tasks it then is (task-board.rules.ts `namedPeople`).
+   */
+  private async hits(q: BoardQuery, access: Prisma.TaskWhereInput[], today: string, staff?: StaffEntry[]): Promise<{ found: Hit[]; named: string[] }> {
     const filter = q.filter?.trim() || 'all';
     if (!isBoardFilter(filter)) throw new BadRequestException('Unknown filter');
     const from = q.from?.trim() || undefined;
@@ -84,29 +134,52 @@ export class TaskBoardService {
     const and = [...access, filterWhere(filter)];
     if (q.employeeId?.trim()) and.push(onTaskWhere(q.employeeId.trim()));
     if (range) and.push(dueWhere(range));
+    let named: string[] = [];
     if (words.length) {
       const among = staff ?? await staffDirectory(this.prisma);
-      for (const w of words) and.push(taskWordWhere(w, { ...staffMatching(among, w), taskIds: await this.writtenOn(w) }, today));
+      named = namedPeople(among, words);
+      if (named.length) and.push(onAnyTaskWhere(named));
+      else for (const w of words) and.push(taskWordWhere(w, { ...staffMatching(among, w), taskIds: await this.writtenOn(w) }, today));
     }
     const found = await this.prisma.task.findMany({
       where: { AND: and },
-      select: { id: true, status: true, dueDate: true, carryCount: true, doneAt: true, createdAt: true, assignedToId: true, assigneeIds: true },
+      select: {
+        id: true, status: true, dueDate: true, carryCount: true, doneAt: true, createdAt: true, assignedToId: true, assigneeIds: true,
+        createdById: true, privateOwnerId: true, tag: true, helpRequestId: true, sourceType: true, sourceId: true, workflowInstanceId: true,
+      },
     });
-    return found
-      .filter((t) => inFilter(t, filter, today) && inDays(firstDueDay(t), { from, to }))
-      .sort(boardOrder(today));
+    return {
+      found: found.filter((t) => inFilter(t, filter, today) && inDays(firstDueDay(t), { from, to })).sort(boardOrder(today)),
+      named,
+    };
   }
 
-  private async rows(hits: Hit[]) {
-    return this.extras.add(await this.management.rowsById(hits.map((t) => t.id)));
+  /**
+   * The rows as the lists show them, with the quick buttons this person may press on each
+   * (task-quick.rules.ts). On the sales team's list a team leader also reads tasks they are not on,
+   * so whether they may write on one is the task page's own rule, asked of it.
+   */
+  private async rows(hits: Hit[], scope?: Scope, user?: RequestUser) {
+    const rows = await this.extras.add(await this.management.rowsById(hits.map((t) => t.id)));
+    if (!scope) return rows;
+    const hit = new Map(hits.map((t) => [t.id, t]));
+    return Promise.all(rows.map(async (r) => {
+      const t = hit.get(r.id)!;
+      const onIt = scope.viewer.manager || (!!scope.viewer.employeeId && workersOf(t).includes(scope.viewer.employeeId));
+      return {
+        ...r,
+        quick: quickMoves(t, scope.viewer),
+        canComment: onIt || scope.kind === 'board' || (!!user && await this.management.mayOpen(user, t)),
+      };
+    }));
   }
 
   /** Everybody on these tasks, with how many each has: the faces beside the list, the most work first. */
-  private async peopleOf(hits: Hit[], today: string) {
+  private async peopleOf(hits: Hit[], today: string, among?: Set<string> | null) {
     const by = new Map<string, { total: number; late: number }>();
     for (const t of hits) {
       const late = taskDaysOverdue(t, today) > 0 ? 1 : 0;
-      for (const id of peopleOnTask(t)) {
+      for (const id of peopleOnTask(t, among ?? undefined)) {
         const n = by.get(id) ?? { total: 0, late: 0 };
         by.set(id, { total: n.total + 1, late: n.late + late });
       }
@@ -120,47 +193,55 @@ export class TaskBoardService {
       .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
   }
 
-  /** `all` is the search; `hits` the ones of the faces picked. The faces are always those of `all`, so a second can be added. */
-  private async board(user: RequestUser, q: BoardQuery) {
+  /**
+   * `all` is the search; `hits` the ones of the faces picked. The faces are always those of `all`, so a
+   * second can be added. `focus`: the people picked or named by the search, whom each card shows first.
+   */
+  private async board(user: RequestUser, q: BoardQuery, kind: BoardKind) {
     const today = bangkokToday();
-    const all = await this.hits(q, await this.access(user), today);
+    const scope = await this.scope(user, kind);
+    const { found: all, named } = await this.hits(q, scope.where, today);
     const picked = new Set((q.people ?? '').split(',').map((x) => x.trim()).filter(Boolean));
-    return { today, all, hits: picked.size ? all.filter((t) => peopleOnTask(t, picked).length > 0) : all };
+    return {
+      today, all, scope, focus: [...new Set([...picked, ...named])],
+      hits: picked.size ? all.filter((t) => peopleOnTask(t, picked).length > 0) : all,
+    };
   }
 
-  async list(user: RequestUser, q: BoardQuery) {
-    const { today, all, hits } = await this.board(user, q);
+  async list(user: RequestUser, q: BoardQuery, kind: BoardKind = 'board') {
+    const { today, all, hits, scope, focus } = await this.board(user, q, kind);
     const pageSize = count(q.pageSize, 25, 100);
     const last = Math.max(0, Math.ceil(hits.length / pageSize) - 1);
     const page = Math.min(Math.max(0, Number.parseInt(q.page ?? '0', 10) || 0), last);
     return {
-      total: hits.length, page, pageSize, people: await this.peopleOf(all, today),
-      rows: await this.rows(hits.slice(page * pageSize, (page + 1) * pageSize)),
+      total: hits.length, page, pageSize, focus, ...(scope.level ? { level: scope.level } : {}),
+      people: await this.peopleOf(all, today, scope.among),
+      rows: await this.rows(hits.slice(page * pageSize, (page + 1) * pageSize), scope, user),
     };
   }
 
   /** The tasks of the days the calendar shows. `undated` are those of the same search it has no square for. */
-  async calendar(user: RequestUser, q: BoardQuery & { start?: string; end?: string }) {
+  async calendar(user: RequestUser, q: BoardQuery & { start?: string; end?: string }, kind: BoardKind = 'board') {
     const month = dayRangeFilter(q.start, q.end, 'The month');
     if (!month?.gte || !month.lt) throw new BadRequestException('Ask for the first and the last day the calendar shows.');
     if (month.lt.getTime() - month.gte.getTime() > 45 * 86_400_000) throw new BadRequestException('Ask for one month at a time.');
-    const { today, all, hits } = await this.board(user, q);
+    const { today, all, hits, scope, focus } = await this.board(user, q, kind);
     const shown = (t: Hit) => !!t.dueDate && inDays(firstDueDay(t), { from: q.start, to: q.end });
     const inMonth = hits.filter(shown);
     return {
-      today, total: inMonth.length, undated: hits.filter((t) => !t.dueDate).length,
-      people: await this.peopleOf(all.filter(shown), today),
-      rows: await this.rows(inMonth.slice(0, CALENDAR_ROWS)),
+      today, total: inMonth.length, undated: hits.filter((t) => !t.dueDate).length, focus, ...(scope.level ? { level: scope.level } : {}),
+      people: await this.peopleOf(all.filter(shown), today, scope.among),
+      rows: await this.rows(inMonth.slice(0, CALENDAR_ROWS), scope, user),
     };
   }
 
-  async pipeline(user: RequestUser, q: BoardQuery) {
-    const { today, all, hits } = await this.board(user, q);
+  async pipeline(user: RequestUser, q: BoardQuery, kind: BoardKind = 'board') {
+    const { today, all, hits, scope, focus } = await this.board(user, q, kind);
     const each = count(q.each, 20, 200);
     const columns = PIPELINE.map((c) => ({ key: c.key, label: c.label, hits: hits.filter((t) => columnOf(t.status) === c.key) }));
-    const rows = new Map((await this.rows(columns.flatMap((c) => c.hits.slice(0, each)))).map((r) => [r.id, r]));
+    const rows = new Map((await this.rows(columns.flatMap((c) => c.hits.slice(0, each)), scope, user)).map((r) => [r.id, r]));
     return {
-      total: hits.length, people: await this.peopleOf(all, today),
+      total: hits.length, focus, ...(scope.level ? { level: scope.level } : {}), people: await this.peopleOf(all, today, scope.among),
       columns: columns.map((c) => ({
         key: c.key, label: c.label, total: c.hits.length, late: c.hits.filter((t) => taskDaysOverdue(t, today) > 0).length,
         rows: c.hits.slice(0, each).flatMap((t) => rows.get(t.id) ?? []),
@@ -170,7 +251,7 @@ export class TaskBoardService {
 
   /** The first few of a search, and how many there are: Home. */
   async found(user: RequestUser, q: Pick<BoardQuery, 'q' | 'from' | 'to'>, staff: StaffEntry[], take: number) {
-    const hits = await this.hits(q, await this.access(user), bangkokToday(), staff);
+    const { found: hits } = await this.hits(q, (await this.scope(user, 'board')).where, bangkokToday(), staff);
     return { total: hits.length, rows: await this.rows(hits.slice(0, take)) };
   }
 
@@ -181,7 +262,7 @@ export class TaskBoardService {
   async teamDays(user: RequestUser, q: Pick<BoardQuery, 'from' | 'to'>) {
     if (!q.from?.trim() && !q.to?.trim()) throw new BadRequestException('Choose the days');
     const today = bangkokToday();
-    const hits = await this.hits({ from: q.from, to: q.to }, [MGMT_TASKS, await seenBy(this.prisma, user.id)], today);
+    const { found: hits } = await this.hits({ from: q.from, to: q.to }, [MGMT_TASKS, await seenBy(this.prisma, user.id)], today);
     return (await this.peopleOf(hits, today)).map(({ id, total, late }) => ({ employeeId: id, total, late }));
   }
 }

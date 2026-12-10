@@ -2,9 +2,9 @@ import { BadRequestException } from '@nestjs/common';
 import { bangkokToday, dayRangeFilter } from '../../src/common/day-range';
 import { ROLES_KEY } from '../../src/auth/guards';
 import { ManagementController } from '../../src/management/management.controller';
-import { MgmtSearchController, TaskBoardController } from '../../src/management/task-board.controller';
+import { DailyReportController, MgmtSearchController, SalesTasksController, TaskBoardController } from '../../src/management/task-board.controller';
 import {
-  BOARD_FILTERS, BoardTask, PIPELINE, boardOrder, columnOf, dueWhere, filterWhere, firstDueDay, inDays, inFilter, lastWritten, likeWord, taskReportText, taskWordWhere,
+  BOARD_FILTERS, BoardTask, PIPELINE, boardOrder, columnOf, dueWhere, filterWhere, firstDueDay, inDays, inFilter, lastWritten, likeWord, namedPeople, taskReportText, taskWordWhere,
 } from '../../src/management/task-board.rules';
 import { CALENDAR_ROWS, TaskBoardService } from '../../src/management/task-board.service';
 import { TaskExtrasService } from '../../src/management/task-extras.service';
@@ -153,16 +153,27 @@ const COMMENTS = [
   { taskId: 'private', authorId: 'u-boss', body: 'nobody must read pineapple', createdAt: day(0), reminder: false },
 ];
 
-function world(tasks = TASKS()) {
+function world(tasks = TASKS(), more: Record<string, Row[]> = {}) {
   const prisma = {
-    employee: table(EMPLOYEES), user: table(USERS), task: table(tasks), taskComment: table(COMMENTS),
+    employee: table(EMPLOYEES), user: table(USERS), task: table(tasks), taskComment: table(more.taskComment ?? COMMENTS),
+    sellerFollowUp: table(more.sellerFollowUp ?? []), visitPlan: table(more.visitPlan ?? []), booking: table(more.booking ?? []), dealStage: table(more.dealStage ?? []),
     // the report is JSON, searched in SQL: every row, whoever may see it, so that the rest must hide it
     $queryRaw: async (_sql: unknown, _keys: unknown, like: string) => tasks
       .filter((t) => t.report && Object.values(t.report).join(' ').toLowerCase().includes(like.slice(1, -1).toLowerCase())).map((t) => ({ id: t.id })),
   };
-  const management = { rowsById: async (ids: string[]) => ids.map((id) => ({ id, title: tasks.find((t) => t.id === id)!.title })) };
+  const management = {
+    rowsById: async (ids: string[]) => ids.map((id) => ({ id, title: tasks.find((t) => t.id === id)!.title })),
+    // the task page's own rule, stood in for: Ben's team leader may open what his team leads
+    mayOpen: async (who: { id: string }, t: Row) => who.id === 'u-ben' && t.assignedToId === 'e-ann',
+  };
+  // Ann and Ben are one team, led by Ben; Boss and Other run the company
+  const visibility = {
+    levelFor: async (u: { role: string }) => (['manager', 'admin', 'super_admin'].includes(u.role) ? 'company' : u.role === 'closer' ? 'team' : 'self'),
+    employeeIdFor: async (u: { id: string }) => EMPLOYEES.find((e) => e.userId === u.id)?.id ?? null,
+    teamEmployeeIds: async (u: { id: string }) => (u.id === 'u-ben' ? ['e-ann', 'e-ben'] : null),
+  };
   const extras = new TaskExtrasService(prisma as never);
-  return { prisma, extras, svc: new TaskBoardService(prisma as never, management as never, extras) };
+  return { prisma, extras, svc: new TaskBoardService(prisma as never, management as never, extras, visibility as never) };
 }
 const user = (id: string, role: string) => ({ id, role, activeRole: role }) as never;
 const BOSS = user('u-boss', 'manager');
@@ -334,5 +345,140 @@ describe('who may ask', () => {
     const HOME = roles(ManagementController, 'dashboard');
     expect(HOME).toEqual(['admin', 'manager', 'super_admin', 'closer']);
     expect([roles(TaskBoardController, 'teamDays'), roles(MgmtSearchController, 'search')]).toEqual([HOME, HOME]);
+  });
+
+  it("the sales team's tasks: everybody, for whom they may see; the daily report: management only", () => {
+    const roles = (c: { prototype: object }, m: string) => Reflect.getMetadata(ROLES_KEY, (c.prototype as Row)[m]);
+    expect(['list', 'calendar', 'pipeline'].map((m) => roles(SalesTasksController, m))).toEqual([undefined, undefined, undefined]);
+    expect(roles(DailyReportController, 'report')).toEqual(['admin', 'manager', 'super_admin']);
+  });
+});
+
+// ── 2026-12-10: a person picked or searched, quick buttons, the person's own words, the calendar's kinds ──
+
+describe('a search that names a person is that person (71.jpg)', () => {
+  const staff = [
+    { employeeId: 'e-1', name: 'Iurii Petrov', nickname: null, code: 'S012' },
+    { employeeId: 'e-2', name: 'Callum Reid', nickname: 'Cal', code: null },
+    { employeeId: 'e-3', name: 'Iurii Sokolov', nickname: null, code: null },
+    { employeeId: null, name: 'System Admin', nickname: null, code: null },
+  ];
+  it('every word a whole word of one name, nickname or staff code', () => {
+    expect(namedPeople(staff, ['iurii'])).toEqual(['e-1', 'e-3']);
+    expect([namedPeople(staff, ['IURII', 'petrov']), namedPeople(staff, ['s012']), namedPeople(staff, ['cal'])]).toEqual([['e-1'], ['e-1'], ['e-2']]);
+  });
+  it('a part of a name, a word that is not one, or a login with no staff record names nobody', () => {
+    expect([namedPeople(staff, ['call']), namedPeople(staff, ['iur']), namedPeople(staff, ['iurii', 'lagoon']), namedPeople(staff, ['system']), namedPeople(staff, [])])
+      .toEqual([[], [], [], [], []]);
+  });
+
+  const ABOUT_ANN = () => [...TASKS(), task('about-ann', ['e-ben'], { title: 'Call Ann about the price' })];
+  it('the name alone: only the tasks they are on, not those they gave or that mention them', async () => {
+    const { svc } = world(ABOUT_ANN());
+    expect(ids(await svc.list(OTHER, { q: 'ann' }))).toEqual(['late', 'shared', 'done']);
+    expect(ids(await svc.list(OTHER, { q: 'Annie' }))).toEqual(['late', 'shared', 'done']);
+    // Boss gave every one of them and is on none
+    expect((await svc.list(OTHER, { q: 'boss' })).total).toBe(0);
+  });
+  it('a name with other words is the search word by word, as before', async () => {
+    const { svc } = world(ABOUT_ANN());
+    expect(ids(await svc.list(OTHER, { q: 'ann price' }))).toEqual(['shared', 'about-ann']);
+  });
+  it('the people picked or named come back, so each card can show them first', async () => {
+    const { svc } = world();
+    expect((await svc.list(OTHER, { people: 'e-ben' })).focus).toEqual(['e-ben']);
+    expect((await svc.list(OTHER, { q: 'annie', people: 'e-ben' })).focus).toEqual(['e-ben', 'e-ann']);
+    expect((await svc.calendar(OTHER, { ...MONTH, q: 'ben' })).focus).toEqual(['e-ben']);
+    expect((await svc.pipeline(OTHER, { q: 'lagoon' })).focus).toEqual([]);
+  });
+});
+
+describe('the quick buttons and the chat on each row', () => {
+  const MORE = () => [
+    ...TASKS(),
+    task('assigned', ['e-ann'], { tag: 'general', status: 'in_progress', dueDate: day(1) }),
+    task('to-approve', ['e-ann'], { tag: 'general', status: 'submitted', dueDate: day(2) }),
+  ];
+  const quick = async (who: never, kind: 'board' | 'sales' = 'board') =>
+    Object.fromEntries((await world(MORE()).svc.list(who, {}, kind)).rows.map((r) => [r.id, (r as Row).quick]));
+
+  it('what the server takes from this person on this task, and nothing more', async () => {
+    expect(await quick(ANN)).toMatchObject({ late: ['start', 'done'], assigned: ['report'], 'to-approve': [], done: [] });
+    expect(await quick(OTHER)).toMatchObject({ late: ['start', 'done'], today: ['start', 'done'], assigned: ['report'], 'to-approve': ['approve'] });
+  });
+
+  it("a team leader writes on their team's tasks as the task page lets them, and acts only on their own", async () => {
+    const BEN = user('u-ben', 'closer');
+    const rows = new Map((await world(MORE()).svc.list(BEN, {}, 'sales')).rows.map((r) => [r.id, r as Row]));
+    expect([rows.get('late')!.quick, rows.get('late')!.canComment]).toEqual([[], true]);
+    expect([rows.get('today')!.quick, rows.get('today')!.canComment]).toEqual([['start', 'done'], true]);
+  });
+});
+
+describe("the sales team's tasks (a copy of All tasks for Sales)", () => {
+  const BEN = user('u-ben', 'closer');
+  it('every task of the sales team, whichever page made it: managers all, a team leader the team, a seller their own', async () => {
+    const { svc } = world();
+    expect(ids(await svc.list(BOSS, {}, 'sales'))).toEqual(['late', 'private', 'elsewhere', 'today', 'shared', 'no-date', 'done']);
+    expect(ids(await svc.list(OTHER, {}, 'sales'))).toEqual(['late', 'elsewhere', 'today', 'shared', 'no-date', 'done']);
+    expect(ids(await svc.list(BEN, {}, 'sales'))).toEqual(['late', 'elsewhere', 'today', 'shared', 'no-date', 'done']);
+    expect(ids(await svc.list(ANN, {}, 'sales'))).toEqual(['late', 'private', 'elsewhere', 'shared', 'done']);
+    expect((await svc.list(user('u-nobody', 'sales'), {}, 'sales')).total).toBe(0);
+  });
+
+  it('the faces are of the people in view only, and the level is said', async () => {
+    const r = await world().svc.list(ANN, {}, 'sales');
+    expect([r.people.map((p) => p.id), r.level]).toEqual([['e-ann'], 'self']);
+    expect((await world().svc.list(ANN, { people: 'e-ben' }, 'sales')).total).toBe(1);
+  });
+
+  it('the calendar and the pipeline are the same search', async () => {
+    const { svc } = world();
+    expect(ids(await svc.calendar(ANN, MONTH, 'sales'))).toEqual(['late', 'private', 'elsewhere', 'shared', 'done']);
+    expect((await svc.pipeline(ANN, {}, 'sales')).total).toBe(5);
+  });
+});
+
+describe("each row: the people's own last word, and what kind of work it is", () => {
+  const more = {
+    taskComment: [
+      ...COMMENTS,
+      // written on the activity, not on the task: the task's chat shows it all the same
+      { taskId: null, recordType: 'visit_plan', recordId: 'p1', authorId: 'u-ann', body: 'Customer wants a 2-bed', createdAt: day(0), reminder: false },
+      { taskId: 'from-activity', recordType: 'visit_plan', recordId: 'p1', authorId: 'u-boss', body: 'Good, send the price', createdAt: day(-1), reminder: false },
+    ],
+    visitPlan: [{ id: 'p1', workflowTemplate: 'call_appointment', actionType: null, customerType: null }, { id: 'p2', workflowTemplate: 'old_customer' }],
+    booking: [{ id: 'b-won', status: 'completed' }, { id: 'b-open', status: 'negotiation' }],
+    dealStage: [{ key: 'completed', isWon: true }, { key: 'negotiation', isWon: false }],
+  };
+  const TASKS2 = () => [
+    ...TASKS(),
+    task('from-activity', ['e-ann'], { visitPlanId: 'p1', dueDate: day(1) }),
+    task('old', ['e-ann'], { visitPlanId: 'p2', tag: 'visit', dueDate: day(1) }),
+    task('won', ['e-ann'], { dealId: 'b-won', tag: 'followup', dueDate: day(1) }),
+    task('open-deal', ['e-ann'], { dealId: 'b-open', tag: 'followup', dueDate: day(1) }),
+    task('party', ['e-ann'], { tag: 'event', dueDate: day(1) }),
+  ];
+  const rowsOf = async () => new Map((await world(TASKS2(), more).svc.list(BOSS, { pageSize: '100' }, 'sales')).rows.map((r) => [r.id, r as Row]));
+
+  it("a manager's question after the seller's update does not hide the update", async () => {
+    const rows = await rowsOf();
+    // Ben's task: Ann asked last; what Ben himself wrote is kept beside it
+    expect(rows.get('no-date')!.lastWritten).toMatchObject({ text: 'Ask the lagoon team first', byName: 'Ann' });
+    expect(rows.get('no-date')!.theirLast).toMatchObject({ text: 'Started', byName: 'Ben' });
+    // the newest was theirs: said once
+    expect(rows.get('done')!.theirLast).toBeNull();
+  });
+
+  it("a line written on the task's activity is on the task", async () => {
+    const rows = await rowsOf();
+    expect(rows.get('from-activity')!.lastWritten).toMatchObject({ text: 'Customer wants a 2-bed', byName: 'Ann' });
+    expect(rows.get('from-activity')!.theirLast).toBeNull();
+  });
+
+  it('the kind, from what the task records', async () => {
+    const rows = await rowsOf();
+    const kinds = Object.fromEntries(['from-activity', 'old', 'won', 'open-deal', 'party', 'late'].map((id) => [id, rows.get(id)!.category.label]));
+    expect(kinds).toEqual({ 'from-activity': 'Call', old: 'Old customer', won: 'Sold', 'open-deal': 'Customer', party: 'Others', late: 'Task' });
   });
 });

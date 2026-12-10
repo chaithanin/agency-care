@@ -11,6 +11,8 @@ import LoadError from '../../components/LoadError';
 import MgmtResults from './MgmtResults';
 import { useMgmtSearch } from './MgmtSearchBar';
 import TaskCard, { Face } from './TaskCard';
+import { useAuth } from '../../auth/AuthContext';
+import { ADMIN_ROLES, can } from '../../auth/roleAccess';
 
 interface Member { employeeId: string; name: string; position?: string; photoUrl?: string | null; active: number; overdue: number; workload: string }
 interface Dash { date: string; kpi: { today: number; dueSoon: number; overdue: number; awaiting: number }; urgent: TaskRow[]; team: Member[] }
@@ -33,6 +35,7 @@ export default function ManagementDashboard() {
   const [open, setOpen] = useState(false);
   const nav = useNavigate();
   const { search, on } = useMgmtSearch();
+  const { user } = useAuth();
 
   const [loadError, setLoadError] = useState('');
   const load = useCallback(() => {
@@ -51,9 +54,17 @@ export default function ManagementDashboard() {
           <Typography component="h1" sx={{ fontSize: BIG.title, fontWeight: 800 }}>Management</Typography>
           <Typography sx={{ fontSize: BIG.body }} color="text.secondary">{today}</Typography>
         </Box>
-        <Button variant="contained" onClick={() => setOpen(true)} sx={{ ...bigBtn, px: 4, fontSize: 20 }}>
-          + Assign a new task
-        </Button>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+          {/* the managers' day, printable (owner, 2026-12-10); the report reads every manager's tasks and calls, so management only */}
+          {can(user, ADMIN_ROLES) && (
+            <Button variant="outlined" onClick={() => nav('/management/daily-report')} sx={{ ...bigBtn, px: 4, fontSize: 20, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>
+              Make report
+            </Button>
+          )}
+          <Button variant="contained" onClick={() => setOpen(true)} sx={{ ...bigBtn, px: 4, fontSize: 20 }}>
+            + Assign a new task
+          </Button>
+        </Stack>
       </Stack>
 
       <MgmtNav />

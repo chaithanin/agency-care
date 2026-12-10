@@ -25,6 +25,7 @@ import { TEAM_REQUEST_WHERE, isTeamRequestTask } from '../task/agency-team-reque
 import { NOT_PRIVATE, maySeeTask, maySetVisibility, cannotBePrivate, privateOwnerFor, seenBy, taskViewer, visibilityOf } from '../task/task-private.rules';
 import { describeTaskEvent, followUpCount, waitingForReply } from './task-conversation.rules';
 import { TASK_CATEGORIES } from './task-categories';
+import { workersOf } from './task-quick.rules';
 import { describeRepeat, normaliseTime, repeatDates, type RepeatRule } from '../task/task-repeat.rules';
 import { conversationOfTask, type TaskForChat } from '../record-chat/conversation';
 import { keptAs, linesOf, type Conversation } from '../record-chat/record-chat.rules';
@@ -807,9 +808,8 @@ export class ManagementService {
     // the manager above them may be a team leader, whom the role rule does not let in
     if (seen && task.privateOwnerId && action === 'view') return;
     const empId = await this.myEmployeeId(user);
-    const assignees = ((task.assigneeIds && task.assigneeIds.length ? task.assigneeIds : [task.assignedToId]) ?? [])
-      .filter(Boolean) as string[];
-    if (empId && assignees.includes(empId)) return;
+    // the quick buttons on the lists ask the same rule (task-quick.rules.ts)
+    if (empId && workersOf(task).includes(empId)) return;
     // whoever made it, by either id: the Tasks page and the Add task dialog write an employee id
     if (seen && action === 'view' && mayOpenTask(user, empId, task)) return;
     if (seen && action === 'view' && await this.leadsTheirTeam(user, task.assignedToId)) return;
