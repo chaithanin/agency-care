@@ -228,7 +228,11 @@ describe('relationship() gained the metadata without changing what it had', () =
   const svc = SRC('agency', 'agency.service.ts');
 
   it('unitsSold is still returned exactly as before', () => {
-    expect(svc).toContain('const unitsSold = wonDeals.reduce((n, d) => n + (d.unitCount ?? 1), 0);');
+    // The count moved into agency-master.rules on 2026-12-10, so the Master Agency list counts with
+    // the same line as this page. The line itself is unchanged: a won deal counts its units, 1 when unset.
+    const rules = SRC('agency', 'agency-master.rules.ts');
+    expect(rules).toContain('unitsSold: deals.reduce((n, d) => n + (d.unitCount ?? 1), 0),');
+    expect(svc).toContain('const won = wonDealFigures(await this.withProjectNames(wonDeals));');
     expect(svc).toContain('      unitsSold,\n');
   });
 

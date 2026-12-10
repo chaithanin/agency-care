@@ -166,6 +166,7 @@ export const PAGE_RULES: PageRule[] = [
   { re: /^\/settings\/integrations\/social(?:\/|$)/, label: 'Social accounts', entities: ['social_account', 'social_account_group'] },
   { re: /^\/settings\/integrations\/zoho(?:\/|$)/, label: 'Zoho', entities: ZOHO_FAMILY },
   { re: /^\/settings\/integrations\/meta(?:\/|$)/, label: 'Meta', entities: META_FAMILY },
+  { re: /^\/settings\/integrations\/line(?:\/|$)/, label: 'LINE accounts', entities: ['line_account'] },
   { re: /^\/marketing\/drafts\/([^/]+)/, label: 'Ad drafts', entities: ['ad_draft'], record: ['ad_draft'] },
   { re: /^\/marketing\/drafts(?:\/|$)/, label: 'Ad drafts', entities: ['ad_draft'] },
   { re: /^\/marketing\/campaigns(?:\/|$)/, label: 'Campaigns', entities: ['meta_campaign'] },

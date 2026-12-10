@@ -69,7 +69,8 @@ import { statusColor, statusLabel } from '../utils/status';
 import DownloadIcon from '@mui/icons-material/Download';
 import AgencyQuickActions from '../components/agency/AgencyQuickActions';
 import { useAuth } from '../auth/AuthContext';
-import { can } from '../auth/roleAccess';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
+import { useRealtime } from '../realtime/realtime';
 
 /** ค่าพิเศษของฟิลเตอร์ Seller = agency ที่ยังไม่ได้ assign ใครเลย */
 const SELLER_NONE = '__none__';
@@ -77,7 +78,45 @@ const SELLER_NONE = '__none__';
 /** คอลัมน์ที่คลิกหัวตารางเพื่อเรียงได้ */
 type SortKey =
   | 'code' | 'name' | 'grade' | 'tags' | 'seller' | 'lastVisit'
-  | 'visits' | 'calls' | 'clients' | 'commission' | 'tier' | 'zone';
+  | 'visits' | 'calls' | 'clients' | 'commission' | 'tier' | 'zone'
+  | 'units' | 'lastSale' | 'visitsMade' | 'callsMade' | 'customers';
+
+/**
+ * One agency's figures on the Master Agency list (owner, 2026-12-10: "how many units they sold for
+ * us, what is the last sales, which projects, how many time we visited them, call them, they bring
+ * us customer"). From `GET /agencies/master-stats`, by the agency page's own definitions; an agency
+ * the answer leaves out did nothing that is counted, and reads as zeros.
+ */
+interface MasterFigures {
+  unitsSold: number; dealsWon: number; salesValue: number; projects: string[];
+  lastSale: { date: string; basis: string; project: string | null; unit: string | null } | null;
+  undatedWon: number;
+  visitsWeMade: number; lastVisitWeMade: string | null;
+  callsWeMade: number; theyVisitedUs: number; customersBrought: number;
+}
+const NO_FIGURES: MasterFigures = {
+  unitsSold: 0, dealsWon: 0, salesValue: 0, projects: [], lastSale: null, undatedWon: 0,
+  visitsWeMade: 0, lastVisitWeMade: null, callsWeMade: 0, theyVisitedUs: 0, customersBrought: 0,
+};
+
+/** The agency page, opened on the tab that lists the rows behind a figure. */
+const agencyTab = (id: string, tab: string) => `/agencies/${id}?tab=${encodeURIComponent(tab)}`;
+
+/** A figure on the list that opens its rows on the agency's page. */
+function FigureLink({ value, to, title, muted }: { value: string; to: string; title: string; muted?: boolean }) {
+  const navigate = useNavigate();
+  return (
+    <Tooltip title={title}>
+      <Typography variant="body2" role="link" tabIndex={0} aria-label={title}
+        color={muted ? 'text.disabled' : undefined}
+        sx={{ cursor: 'pointer', whiteSpace: 'nowrap', '&:hover': { textDecoration: 'underline' } }}
+        onClick={() => navigate(to)}
+        onKeyDown={(e) => { if (e.key === 'Enter') navigate(to); }}>
+        {value}
+      </Typography>
+    </Tooltip>
+  );
+}
 
 function SortHead({ k, label, minWidth, width, align, sortKey, sortDir, onSort }: {
   k: SortKey; label: string; minWidth: number; width?: number | string; align?: 'center' | 'right';
@@ -132,6 +171,7 @@ interface Agency {
   appointmentCount?: number;
   totalCommission?: number;
   totalBonus?: number;
+  logo?: string | null;
 }
 
 interface CommissionRecord {
@@ -559,6 +599,23 @@ export default function AgenciesPage() {
       .then((r) => setMango(r.data?.agencies ?? {})).catch(() => setMango(null));
   }, [seesMango]);
   const mangoOf = (id: string) => mango?.[id];
+  /**
+   * The Master Agency list, its figures, its import and its export are management's (owner,
+   * 2026-12-10). AgencyHub mounts this page for managers and admins only; the checks here keep the
+   * import and the export closed if it is ever mounted somewhere else.
+   */
+  const seesMaster = can(user, ADMIN_ROLES);
+  // Loaded beside the list, like the Mango figures: the list must draw even if this read fails.
+  const [stats, setStats] = useState<Record<string, MasterFigures> | null>(null);
+  const [statsBasis, setStatsBasis] = useState<Record<string, string>>({});
+  const loadStats = () => {
+    if (!seesMaster) return;
+    api.get<{ agencies: Record<string, MasterFigures>; basis?: Record<string, string> }>('/agencies/master-stats')
+      .then((r) => { setStats(r.data?.agencies ?? {}); setStatsBasis(r.data?.basis ?? {}); })
+      .catch(() => setStats(null));
+  };
+  useEffect(loadStats, [seesMaster]);
+  const figuresOf = (id: string): MasterFigures | null => (stats ? stats[id] ?? NO_FIGURES : null);
   const [rows, setRows] = useState<Agency[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -651,6 +708,11 @@ export default function AgenciesPage() {
       case 'commission': return (a.totalCommission ?? 0) + (a.totalBonus ?? 0);
       case 'tier': return `${a.tier ?? 'gold'} ${a.pipelineStage ?? 'active'}`;
       case 'zone': return a.zone ?? '';
+      case 'units': return figuresOf(a.id)?.unitsSold ?? '';
+      case 'lastSale': return figuresOf(a.id)?.lastSale?.date ?? '';
+      case 'visitsMade': return figuresOf(a.id)?.visitsWeMade ?? '';
+      case 'callsMade': return figuresOf(a.id)?.callsWeMade ?? '';
+      case 'customers': return figuresOf(a.id)?.customersBrought ?? '';
       default: return '';
     }
   };
@@ -712,7 +774,8 @@ export default function AgenciesPage() {
       if (typeof vx === 'number' && typeof vy === 'number') return (vx - vy) * dir;
       return String(vx).localeCompare(String(vy), undefined, { numeric: true, sensitivity: 'base' }) * dir;
     });
-  }, [filtered, sortKey, sortDir]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtered, sortKey, sortDir, stats]);
   // ─────────────────────────────────────────────────────────────────────────
 
   // ── Multi-select & Bulk Plan ───────────────────────────────────────────────
@@ -838,6 +901,13 @@ export default function AgenciesPage() {
       .finally(() => setLoading(false));
   };
   const retryLoad = () => { setLoading(true); load(); };
+  /**
+   * Reload when who looks after an agency changes (2026-12-10). The list was read once and never
+   * told: a seller given an agency after the page opened stayed "Not assigned" here while the
+   * agency's own page, opened later, named them - the "unassigned on the list, assigned on the
+   * profile" the owner reported. Assignment and transfer approval both announce `agencies` now.
+   */
+  useRealtime('agencies', () => { load(); loadStats(); });
   useEffect(() => {
     load();
     // Agency List is a sales screen, and `/employees` is admin/closer - the three seller
@@ -896,12 +966,16 @@ export default function AgenciesPage() {
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
         <Typography variant="h5" fontWeight={700}>{t('page.agencies')}</Typography>
         <Stack direction="row" spacing={1}>
-          <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => { setImportMsg(''); setImportErr(''); setImportRows([]); setImportOpen(true); }}>
-            Import CSV
-          </Button>
-          <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={handleExportPdf}>
-            Export PDF
-          </Button>
+          {seesMaster && (
+            <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => { setImportMsg(''); setImportErr(''); setImportRows([]); setImportOpen(true); }}>
+              Import CSV
+            </Button>
+          )}
+          {seesMaster && (
+            <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={handleExportPdf}>
+              Export PDF
+            </Button>
+          )}
           <Button variant="contained" onClick={openCreate}>{t('ag.add')}</Button>
         </Stack>
       </Stack>
@@ -1004,7 +1078,7 @@ export default function AgenciesPage() {
         ) : !loading && rows.length === 0 ? (
           <EmptyState title="No agencies yet" message="Add your first agency, or import a list from a CSV file."
             onCreate={openCreate} createLabel={t('ag.add')}
-            onImport={() => { setImportMsg(''); setImportErr(''); setImportRows([]); setImportOpen(true); }} importLabel="Import CSV" />
+            onImport={seesMaster ? () => { setImportMsg(''); setImportErr(''); setImportRows([]); setImportOpen(true); } : undefined} importLabel="Import CSV" />
         ) : !loading && filtered.length === 0 ? (
           <EmptyState title="No matching agencies" message="Try other search words or clear the filters.">
             <Button size="small" onClick={() => { clearFilters(); setOwnerScope('all'); }}>{t('ag.clearFilter')}</Button>
@@ -1022,6 +1096,7 @@ export default function AgenciesPage() {
                     <Stack direction="row" spacing={0.5} alignItems="flex-start" sx={{ minWidth: 0 }}>
                       <RowNoText n={firstNo + i} />
                       <Checkbox size="small" sx={{ p: 0.25 }} checked={isSelected} onChange={() => toggleSelect(a.id)} />
+                      {a.logo && <Avatar src={a.logo} alt="" variant="rounded" sx={{ width: 28, height: 28, mt: 0.2 }} />}
                       <Box sx={{ minWidth: 0 }}>
                         <Typography variant="body2" sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
                           onClick={() => navigate(`/agencies/${a.id}`)}>
@@ -1076,6 +1151,16 @@ export default function AgenciesPage() {
                         <b>Mango commission:</b> {formatMoney(mangoOf(a.id)?.total ?? 0)} · this month {formatMoney(mangoOf(a.id)?.month ?? 0)}
                       </Typography>
                     )}
+                    {(() => {
+                      const f = figuresOf(a.id);
+                      if (!f) return null;
+                      return (
+                        <Typography variant="caption" sx={{ cursor: 'pointer' }} onClick={() => navigate(`/agencies/${a.id}`)}>
+                          <b>Units sold:</b> {f.unitsSold} · <b>Last sale:</b> {f.lastSale ? formatDate(f.lastSale.date) : f.dealsWon ? 'Not recorded' : '—'}
+                          {' · '}<b>We visited:</b> {f.visitsWeMade} · <b>Calls:</b> {f.callsWeMade} · <b>Customers:</b> {f.customersBrought}
+                        </Typography>
+                      );
+                    })()}
                     <Typography variant="caption"><b>Contact:</b> {a.ownerName || '—'}{a.province ? ` · ${a.province}` : ''}</Typography>
                   </Stack>
 
@@ -1150,13 +1235,22 @@ export default function AgenciesPage() {
               <TableCell>Contact Person</TableCell>
               <TableCell>Office</TableCell>
               <SortHead k="seller" label={t('ag.assignedSeller')} minWidth={150} {...sortProps} />
+              {stats && (
+                <>
+                  <SortHead k="units" label="Units sold" minWidth={80} align="right" {...sortProps} />
+                  <SortHead k="lastSale" label="Last sale" minWidth={110} {...sortProps} />
+                  <SortHead k="visitsMade" label="We visited" minWidth={80} align="right" {...sortProps} />
+                  <SortHead k="callsMade" label="Calls" minWidth={70} align="right" {...sortProps} />
+                  <SortHead k="customers" label="Customers" minWidth={80} align="right" {...sortProps} />
+                </>
+              )}
               {seesMango && mango && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>Mango commission</TableCell>}
               <TableCell align="right" sx={{ width: '1px', whiteSpace: 'nowrap' }} />
 
             </TableRow>
           </TableHead>
           <TableBody>
-            {loading && <TableSkeleton cols={seesMango && mango ? 15 : 14} />}
+            {loading && <TableSkeleton cols={14 + (seesMango && mango ? 1 : 0) + (stats ? 5 : 0)} />}
             {!loading && paged.map((a, i) => {
               const isSelected = selectedIds.has(a.id);
               return (
@@ -1179,17 +1273,21 @@ export default function AgenciesPage() {
                       same thing the code beside it and the History button at the end of the row
                       both do - which left the agency page reachable only from the phone layout.
                     */}
-                    <Tooltip title={`Open ${a.name}`}>
-                      <Typography variant="body2" role="link" tabIndex={0}
-                        aria-label={`Open ${a.name}`}
-                        sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
-                        onClick={() => navigate(`/agencies/${a.id}`)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/agencies/${a.id}`); }
-                        }}>
-                        {a.name}
-                      </Typography>
-                    </Tooltip>
+                    <Stack direction="row" spacing={1} alignItems="center">
+                      {/* the agency's logo, when one was uploaded (2026-12-10) */}
+                      {a.logo && <Avatar src={a.logo} alt="" variant="rounded" sx={{ width: 28, height: 28 }} />}
+                      <Tooltip title={`Open ${a.name}`}>
+                        <Typography variant="body2" role="link" tabIndex={0}
+                          aria-label={`Open ${a.name}`}
+                          sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
+                          onClick={() => navigate(`/agencies/${a.id}`)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/agencies/${a.id}`); }
+                          }}>
+                          {a.name}
+                        </Typography>
+                      </Tooltip>
+                    </Stack>
                     <Stack direction="row" spacing={0.3} flexWrap="wrap" useFlexGap sx={{ mt: 0.3 }}>
                       {/* tags in front of the agency's data (2026-11-26); a click filters the list by it */}
                       {splitTags(a.tags).map((t) => (
@@ -1233,6 +1331,38 @@ export default function AgenciesPage() {
                       <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>
                     )}
                   </TableCell>
+                  {stats && (() => {
+                    const f = figuresOf(a.id) ?? NO_FIGURES;
+                    const sale = f.lastSale;
+                    return (
+                      <>
+                        <TableCell align="right">
+                          <FigureLink value={String(f.unitsSold)} muted={!f.unitsSold} to={agencyTab(a.id, 'Booking')}
+                            title={`${statsBasis.units ?? 'Won deals only.'}${f.projects.length ? ` Projects: ${f.projects.join(', ')}.` : ''} Opens the agency's bookings.`} />
+                        </TableCell>
+                        <TableCell>
+                          {sale
+                            ? <FigureLink value={formatDate(sale.date)} to={agencyTab(a.id, 'Booking')}
+                                title={`${[sale.project ?? 'Project not recorded', sale.unit ? `unit ${sale.unit}` : null].filter(Boolean).join(' · ')}. ${statsBasis.saleDate ?? ''}`} />
+                            : f.dealsWon
+                              ? <Tooltip title={statsBasis.saleDate ?? ''}><Typography variant="caption" color="text.disabled" fontStyle="italic">Not recorded</Typography></Tooltip>
+                              : <Typography variant="caption" color="text.disabled">—</Typography>}
+                        </TableCell>
+                        <TableCell align="right">
+                          <FigureLink value={String(f.visitsWeMade)} muted={!f.visitsWeMade} to={agencyTab(a.id, 'Visits')}
+                            title={`${statsBasis.visits ?? ''}${f.lastVisitWeMade ? ` Last: ${formatDate(f.lastVisitWeMade)}.` : ''} They visited us ${f.theyVisitedUs} time${f.theyVisitedUs === 1 ? '' : 's'}. Opens the agency's visits.`} />
+                        </TableCell>
+                        <TableCell align="right">
+                          <FigureLink value={String(f.callsWeMade)} muted={!f.callsWeMade} to={agencyTab(a.id, 'Activity')}
+                            title={`${statsBasis.calls ?? ''} Opens the agency's activity.`} />
+                        </TableCell>
+                        <TableCell align="right">
+                          <FigureLink value={String(f.customersBrought)} muted={!f.customersBrought} to={agencyTab(a.id, 'Leads & Deals')}
+                            title={`${statsBasis.customers ?? ''} Opens the agency's leads.`} />
+                        </TableCell>
+                      </>
+                    );
+                  })()}
                   {seesMango && mango && (
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                       {mangoOf(a.id)

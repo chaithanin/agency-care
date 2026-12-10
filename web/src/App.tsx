@@ -151,6 +151,7 @@ const InboxPage = lazy(() => import('./pages/online-sale/InboxPage'));
 const SocialSettingsPage = lazy(() => import('./pages/social/SocialSettingsPage'));
 const ZohoConnectionPage = lazy(() => import('./pages/ZohoConnectionPage'));
 const MetaConnectionPage = lazy(() => import('./pages/MetaConnectionPage'));
+const LineAccountsPage = lazy(() => import('./pages/LineAccountsPage'));
 const MetaCampaignsPage = lazy(() => import('./pages/MetaCampaignsPage'));
 const MetaLeadsPage = lazy(() => import('./pages/MetaLeadsPage'));
 const WhatsAppInboxPage = lazy(() => import('./pages/WhatsAppInboxPage'));
@@ -465,6 +466,7 @@ export default function App() {
         <Route path="/settings/integrations/social" element={<MarketingOnly><SocialSettingsPage /></MarketingOnly>} />
         <Route path="/settings/integrations/zoho" element={<ZohoConnectionPage />} />
         <Route path="/settings/integrations/meta" element={<MetaConnectionPage />} />
+        <Route path="/settings/integrations/line" element={<LineAccountsPage />} />
         <Route path="/marketing/campaigns" element={<MarketingOnly><MetaCampaignsPage /></MarketingOnly>} />
         <Route path="/marketing/leads" element={<MarketingOnly><MetaLeadsPage /></MarketingOnly>} />
         <Route path="/marketing/whatsapp" element={<MarketingOnly><WhatsAppInboxPage /></MarketingOnly>} />

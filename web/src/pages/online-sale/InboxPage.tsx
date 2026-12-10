@@ -7,7 +7,10 @@ import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import EventNoteRoundedIcon from '@mui/icons-material/EventNoteRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
+import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import { api, errMsg } from '../../api/client';
+import { useAuth } from '../../auth/AuthContext';
+import { ADMIN_ROLES, can } from '../../auth/roleAccess';
 import LoadError from '../../components/LoadError';
 import type { Setup } from '../../utils/inbox';
 import ListView from './inbox/ListView';
@@ -31,6 +34,7 @@ const VIEWS: { key: View; label: string; icon: JSX.Element }[] = [
 ];
 
 export default function InboxPage() {
+  const { user } = useAuth();
   const [sp, setSp] = useSearchParams();
   const view = (VIEWS.some((v) => v.key === sp.get('view')) ? sp.get('view') : 'list') as View;
   const [setup, setSetup] = useState<Setup | null>(null);
@@ -59,6 +63,8 @@ export default function InboxPage() {
         </ToggleButtonGroup>
         <Button size="small" variant="outlined" startIcon={<EventNoteRoundedIcon />} component={RouterLink} to="/calendar">Task Calendar</Button>
         <Button size="small" variant="outlined" startIcon={<HistoryRoundedIcon />} onClick={() => setHistory(true)}>Activity History</Button>
+        {/* the LINE accounts whose chats come here (2026-12-10): managers connect them */}
+        {can(user, ADMIN_ROLES) && <Button size="small" variant="outlined" startIcon={<SettingsRoundedIcon />} component={RouterLink} to="/settings/integrations/line">LINE accounts</Button>}
       </Stack>
 
       {error && <LoadError what="the inbox" error={error} onRetry={loadSetup} />}

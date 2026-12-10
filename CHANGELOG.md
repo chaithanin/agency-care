@@ -25,6 +25,39 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 - New table `data_notice_acceptances`, created at startup. New routes `GET /api/data-notice/today` and
   `POST /api/data-notice/accept`. No new setting or secret.
 
+## Unreleased — More LINE official accounts, and their groups, in the Unified Inbox
+
+- **Settings → LINE accounts** (managers and administrators) connects LINE official accounts such as GTG
+  Agency Support, RentalGlobalTopGrop, Premiereresidence and each building's juristic office. A manager types
+  each account's channel secret and access token; they are kept encrypted and never shown again. **Check**
+  asks LINE whose token it is and whether its webhook points here. Each account has its own Webhook URL.
+- In the Unified Inbox each account has its own tab and count, with a section (Sales, Rental, Juristic,
+  Accounting, IT, HR, Online, Other; the main account is Sales), and the list filters by LINE section.
+  Answers, pictures and names go through the chat's own account; the LINE switch in Notification Center
+  stops these answers too.
+- LINE groups and chat rooms a connected account is added to are chats: each line says who wrote it, an
+  answer goes to the whole group, and a group the account has left can no longer be written to.
+- The staff bot no longer answers in groups, and its groups are not kept in the Inbox (decided 2026-12-10).
+- New tables `line_accounts`, `line_profiles`; new empty columns on the Inbox's chats and messages, made at
+  start-up (approved 2026-12-10). Nothing is seeded and no schedule writes. After a rollback the older version
+  answers in groups again and cannot answer the other accounts' chats.
+
+## Unreleased — Agencies: the master list for management, and what each agency has done with us
+
+- **Agencies → All Agencies** is for managers and admins only (decided 2026-12-10). Everyone else has **My
+  Agencies** in its place; each agency's own page stays open to whoever looks after it. The list's CSV import
+  is management's too (closers no longer have it).
+- All Agencies shows, per agency, units sold, the last sale, our visits, calls and customers brought, and the
+  agency's logo; each figure opens the agency on the tab that lists it. Counted the way the agency page counts.
+- The agency page shows its logo, address with a map link, website, Facebook, Instagram, TikTok, LinkedIn,
+  YouTube, LINE OA and group chat. **Edit details & links** changes them, logo included; a link emptied there
+  is now removed. History with us adds the last sale, every project sold and the tags.
+- The agency's people have a photo, their contact details, and the units each one sold with us; a person no
+  deal names says "Not recorded".
+- A seller given or taken off an agency shows on the list and the agency page at once. An agency with no
+  seller says "Not assigned" on its page as on the list; it used to show the agency's own owner there.
+  No new table or setting.
+
 ## Unreleased — Quick buttons on tasks, Sales Team Tasks, and the managers' daily report
 
 - **Management → All tasks**: each task has quick buttons for what its status allows: **Start**, **Done**

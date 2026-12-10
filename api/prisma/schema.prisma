@@ -4410,6 +4410,10 @@ model InboxConversation {
   lastInAt       DateTime? @map("last_in_at")
   lastText       String?   @map("last_text")
   lastDirection  String    @default("in") @map("last_direction") // in | out
+  /// LINE (2026-12-10): a group or a chat room our account is in; empty = one person. Its contactId is the group's or room's id.
+  groupKind      String?   @map("group_kind") // group | room
+  /// LINE: when our account left the group or was removed from it. Nothing can be sent there after that.
+  leftAt         DateTime? @map("left_at")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
@@ -4433,10 +4437,57 @@ model InboxMessage {
   status         String? // out: sent | delivered | read | failed
   sentById       String?  @map("sent_by_id") // User
   raw            Json?
+  /// LINE groups (2026-12-10): which member wrote it, and their LINE name at that time
+  senderId       String?  @map("sender_id")
+  senderName     String?  @map("sender_name")
   createdAt      DateTime @default(now()) @map("created_at")
 
   @@index([conversationId, sentAt])
   @@map("inbox_messages")
+}
+
+/// LINE official accounts connected to the Unified Inbox (owner, 2026-12-10: GTG Agency Support,
+/// RentalGlobalTopGrop, Premiereresidence and each building's juristic office). The main account of
+/// LINE_CHANNEL_ACCESS_TOKEN is not a row here. These accounts only bring chats to the Inbox: no bot
+/// commands, no account binding, no rich menu, no automatic answer.
+/// The secret and the token are encrypted with INTEGRATION_TOKEN_KEY and never leave the server.
+model LineAccount {
+  id               String    @id @default(cuid())
+  name             String
+  section          String    @default("other") // sales | rental | juristic | accounting | it | hr | online | other
+  building         String? // the building or project of a juristic office
+  channelId        String?   @map("channel_id") // the Channel ID in LINE Developers
+  botUserId        String?   @map("bot_user_id") // the webhook's "destination"; read by Check
+  botName          String?   @map("bot_name") // the name LINE gave on the last Check
+  basicId          String?   @map("basic_id")
+  pictureUrl       String?   @map("picture_url")
+  secretCipher     String?   @map("secret_cipher")
+  tokenCipher      String?   @map("token_cipher")
+  enabled          Boolean   @default(false)
+  lastCheckedAt    DateTime? @map("last_checked_at")
+  lastCheckOk      Boolean?  @map("last_check_ok")
+  lastCheckMessage String?   @map("last_check_message")
+  lastEventAt      DateTime? @map("last_event_at") // the last webhook signed with this account's secret
+  createdById      String?   @map("created_by_id") // User
+  updatedById      String?   @map("updated_by_id") // User
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@map("line_accounts")
+}
+
+/// What LINE says a member, a friend or a group is called, per Inbox account ('line' or
+/// 'line:<line account id>'): one person has a different id under each LINE provider. Read again
+/// after a week, so a busy group does not ask LINE for every message.
+model LineProfile {
+  accountId   String   @map("account_id")
+  userId      String   @map("user_id") // a person's, or a group's own id for its name
+  displayName String?  @map("display_name")
+  pictureUrl  String?  @map("picture_url")
+  fetchedAt   DateTime @map("fetched_at")
+
+  @@id([accountId, userId])
+  @@map("line_profiles")
 }
 
 // The file of a message (either table), once it is in our own private storage.
