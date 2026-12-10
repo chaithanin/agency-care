@@ -1,28 +1,34 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  KIND_LABEL, LIST_CAP, REQUEST_TABS, approvalProblem, deliverProblem, isOpenRequest, itemOptionLabel, linesToItems, materialFormProblem, materialStageTone,
-  mergeRequests, monitorLine, pathForRequest, pathForTab, tabForPath,
+  KIND_LABEL, REQUEST_TABS, approvalProblem, deliverProblem, isOpenRequest, itemOptionLabel, linesToItems, materialFormProblem, materialStageTone,
+  pathForRequest, pathForTab, tabForPath, workPathFor,
 } from '../../../web/src/utils/agencyRequests';
 import { MATERIAL_STAGES, proofRefusal } from '../../src/material-request/material-request.rules';
+import { CLOSED_STAGES, rowKey } from '../../src/agency-requests/agency-requests.rules';
+import { KIND_CAP } from '../../src/agency-requests/agency-requests.service';
 
 /**
  * Agency Requests - the one page (2026-11-18): "so we can add up here all requests for agency
  * for monitoring".
  *
- * The page that was Advertising Support Requests became one tab of three (four since 2026-12-05). The two things such a
- * page gets quietly wrong are both here: a link that lands on the wrong tab, and a combined list
- * whose rows open the wrong record or whose count reads as more than it is.
+ * The page that was Advertising Support Requests became one tab of three (four since 2026-12-05,
+ * six since Agency Approvals joined it on 2026-12-10). The two things such a page gets quietly
+ * wrong are both here: a link that lands on the wrong tab, and a combined list whose rows open the
+ * wrong record or whose count reads as more than it is. The combined list itself is the server's
+ * since 2026-12-10 (api/src/agency-requests, test/agency-requests).
  */
 
 const WEB = (...p: string[]) => readFileSync(join(__dirname, '../../../web/src', ...p), 'utf8');
 
 describe('the tab is the URL', () => {
-  it('five tabs, in this order', () => {
+  it('six tabs, in this order', () => {
     // 2026-12-05: General Request Support added ("Add another topic data here as General request support")
     expect(REQUEST_TABS.map((t) => [t.key, t.label])).toEqual([
+      // 2026-12-10: Agency Approvals joined the page ("it is the same concept")
+      ['all', 'All'], ['approvals', 'Agency Approvals'],
       // 2026-12-08: the requests sent to staff from Agency Approvals ("show the request ... also in agency request")
-      ['all', 'All'], ['team', 'Team Requests'], ['advertising', 'Advertising Support'], ['materials', 'Marketing Materials'],
+      ['team', 'Team Requests'], ['advertising', 'Advertising Support'], ['materials', 'Marketing Materials'],
       ['support', 'General Request Support'],
     ]);
   });
@@ -60,9 +66,9 @@ describe('the tab is the URL', () => {
     expect(tabForPath(pathForRequest('materials', 'm1'))).toBe('materials');
   });
 
-  it('the application serves all four addresses with the one page', () => {
+  it('the application serves all five addresses with the one page', () => {
     const app = WEB('App.tsx');
-    for (const path of ['/advertising', '/advertising/:id', '/material-requests', '/material-requests/:id']) {
+    for (const path of ['/advertising', '/advertising/:id', '/material-requests', '/material-requests/:id', '/agency-approvals']) {
       expect(app).toContain(`<Route path="${path}" element={<AgencyRequestsPage />} />`);
     }
     expect(app).not.toContain('<AdvertisingRequestsPage />');
@@ -75,57 +81,27 @@ describe('the tab is the URL', () => {
   });
 });
 
-describe('both kinds as one list', () => {
-  const ads = [
-    { id: 'x1', requestNo: 'AD-1', campaignName: 'Year-end', stage: 'approved', stageLabel: 'Approved', agency: { name: 'World Class', code: 'C1' }, fileCount: 2, createdAt: '2026-11-10T03:00:00.000Z' },
-    { id: 'x2', requestNo: 'AD-2', campaignName: null, stage: 'completed', agency: null, createdAt: '2026-11-18T03:00:00.000Z' },
-  ];
-  const mats = [
-    { id: 'x1', requestNo: 'MR-1', summary: 'Brochure A x100', stage: 'pending', stageLabel: 'Waiting Approval', agency: { name: 'Baan Dee', code: null }, fileCount: 0, createdAt: '2026-11-15T03:00:00.000Z' },
-    { id: 'y2', requestNo: 'MR-2', summary: '', purpose: 'Restock', stage: 'delivered', createdAt: '2026-11-18T03:00:00.000Z' },
-  ];
-
-  it('newest first, whichever kind', () => {
-    expect(mergeRequests(ads, mats).map((r) => r.requestNo)).toEqual(['AD-2', 'MR-2', 'MR-1', 'AD-1']);
+describe('every kind as one list (the server\'s since 2026-12-10)', () => {
+  it('the same id in two kinds is two different rows - the APIs number independently', () => {
+    expect(rowKey('advertising', 'x1')).not.toBe(rowKey('materials', 'x1'));
+    expect(rowKey('advertising', 'x1')).toBe('advertising:x1');
   });
 
-  it('the same id in both kinds is two different rows - the two APIs number independently', () => {
-    const rows = mergeRequests(ads, mats);
-    expect(new Set(rows.map((r) => r.key)).size).toBe(4);
-    // each key says which kind it is: an id alone is unique only until both kinds issue the same one
-    expect(rows.map((r) => r.key)).toEqual(['advertising:x2', 'materials:y2', 'materials:x1', 'advertising:x1']);
-    expect(rows.filter((r) => r.id === 'x1').map((r) => r.kind).sort()).toEqual(['advertising', 'materials']);
-  });
-
-  it('each row opens its own kind of request', () => {
-    const rows = mergeRequests(ads, mats);
-    const byNo = Object.fromEntries(rows.map((r) => [r.requestNo, pathForRequest(r.kind, r.id)]));
-    expect(byNo).toEqual({ 'AD-1': '/advertising/x1', 'AD-2': '/advertising/x2', 'MR-1': '/material-requests/x1', 'MR-2': '/material-requests/y2' });
-  });
-
-  it('"what" is the campaign for one kind and the items for the other', () => {
-    const what = Object.fromEntries(mergeRequests(ads, mats).map((r) => [r.requestNo, r.what]));
-    expect(what).toEqual({ 'AD-1': 'Year-end', 'AD-2': '', 'MR-1': 'Brochure A x100', 'MR-2': 'Restock' });
-  });
-
-  it('missing pieces are blanks and zeros, not "undefined" on the screen', () => {
-    const bare = mergeRequests(ads.slice(1), mats.slice(1));
-    for (const r of bare) {
-      expect(r.agencyName).toBe('');
-      expect(r.agencyCode).toBe('');
-      expect(r.fileCount).toBe(0);
-      expect(r.stageLabel).toBe(r.stage);
-    }
-  });
-
-  it('the order does not shuffle between loads when two were made in the same moment', () => {
-    const a = mergeRequests(ads, mats).map((r) => r.key);
-    const b = mergeRequests([...ads].reverse(), [...mats].reverse()).map((r) => r.key);
-    expect(a).toEqual(b);
+  it('each row opens its own kind of request, through the one function', () => {
+    expect(workPathFor({ kind: 'advertising', id: 'x1' })).toBe('/advertising/x1');
+    expect(workPathFor({ kind: 'materials', id: 'x1' })).toBe('/material-requests/x1');
+    expect(tabForPath(workPathFor({ kind: 'advertising', id: 'a1' }))).toBe('advertising');
+    expect(tabForPath(workPathFor({ kind: 'materials', id: 'm1' }))).toBe('materials');
   });
 
   it('a kind has a short name for the Type column', () => {
     expect(KIND_LABEL).toEqual({ team: 'Team request', advertising: 'Advertising', materials: 'Materials', support: 'General support' });
+  });
+
+  it('the server and the page agree on what is closed', () => {
+    for (const kind of ['team', 'advertising', 'materials', 'support'] as const) {
+      for (const stage of CLOSED_STAGES[kind]) expect(isOpenRequest(kind, stage)).toBe(false);
+    }
   });
 });
 
@@ -150,23 +126,9 @@ describe('is somebody still expected to do something?', () => {
   });
 });
 
-describe('the line above the combined list', () => {
-  const row = (open: boolean) => ({ open }) as never;
-
-  it('counts what was loaded and how many are still open', () => {
-    expect(monitorLine([row(true), row(false), row(true)], 2, 1)).toBe('3 requests · 2 still open');
-    expect(monitorLine([row(false)], 1, 0)).toBe('1 request · 0 still open');
-    expect(monitorLine([], 0, 0)).toBe('0 requests · 0 still open');
-  });
-
-  it('says so when a list came back full - the count is then not the whole business', () => {
-    expect(monitorLine([row(true)], LIST_CAP, 3)).toBe(`1 request · 1 still open · showing the newest ${LIST_CAP} of each kind`);
-    expect(monitorLine([row(true)], 3, LIST_CAP)).toContain('showing the newest');
-    expect(monitorLine([row(true)], LIST_CAP - 1, LIST_CAP - 1)).not.toContain('showing the newest');
-  });
-
-  it('the cap is the one the two APIs use', () => {
-    expect(LIST_CAP).toBe(500);
+describe('the cap', () => {
+  it('each kind of the combined list is read to the cap its own list uses', () => {
+    expect(KIND_CAP).toBe(500);
     expect(readFileSync(join(__dirname, '../../src/material-request/material-request.service.ts'), 'utf8')).toContain("orderBy: { createdAt: 'desc' }, take: 500");
     expect(readFileSync(join(__dirname, '../../src/advertising/advertising.service.ts'), 'utf8')).toContain("orderBy: { createdAt: 'desc' }, take: 500");
   });
@@ -230,14 +192,16 @@ describe('the pages', () => {
   });
 
   it('the combined list survives one kind failing to load, and says which', () => {
-    expect(page).toContain('Promise.allSettled([');
+    const svc = readFileSync(join(__dirname, '../../src/agency-requests/agency-requests.service.ts'), 'utf8');
+    expect(svc).toContain('await Promise.allSettled(kinds.map(');
     expect(page).toContain('The list below is missing them - it is not the whole picture.');
     // and "no requests yet" is not shown over a list that failed to load
-    expect(page).toContain('{!loading && rows.length === 0 && failed.length === 0 && (');
+    expect(page).toContain('rows.length === 0 && !narrowed && failed.length === 0 && (');
   });
 
-  it('a row in the combined list opens the request through the one function', () => {
-    expect(page).toContain('onClick={() => nav(pathForRequest(r.kind, r.id))}');
+  it('a row in the combined list opens its activity, and from there the request through the one function', () => {
+    expect(page).toContain('onClick={() => setOpened(r)}');
+    expect(WEB('components', 'agency', 'RequestActivity.tsx')).toContain('to={workPathFor(r)}');
     expect(panel).toContain("onClick={() => nav(pathForRequest('materials', r.id))}");
   });
 

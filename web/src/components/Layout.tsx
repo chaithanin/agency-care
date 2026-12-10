@@ -354,7 +354,6 @@ export default function Layout({ children }: { children: ReactNode }) {
       // the chats with agencies, out of the Unified Inbox (owner, 2026-12-10); whose chats: the server's rule
       { to: '/agency-inbox', label: 'Agency Inbox', icon: <ForumRoundedIcon /> },
       { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
-      { to: '/agency-approvals', label: 'Agency Approvals', icon: <HowToRegRoundedIcon /> },
       { to: '/agency-transfers', label: 'Agency Transfers', icon: <SwapHorizRoundedIcon /> },
       { to: '/agency-location-verification', label: 'Location Verification', icon: <MyLocationRoundedIcon /> },
       { to: '/onboarding', label: 'Onboarding', icon: <RocketLaunchRoundedIcon /> },
@@ -363,6 +362,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       // Agency Requests sits with the other agency pages (requested 2026-12-03). It was under
       // Requests & Documents, where staff looking for something to do with an agency did not look.
       { to: '/advertising', label: 'Agency Requests', icon: <CampaignRoundedIcon /> },
+      // Agency Approvals is a tab of the same page since 2026-12-10 ("the same concept"): two entries,
+      // side by side, each landing on its own tab - Requests on All, Approvals on the approvals tab
+      { to: '/agency-approvals', label: 'Agency Approvals', icon: <HowToRegRoundedIcon /> },
     ] },
     { key: 'activity', label: 'Activity', items: [
       // Visits is the one record set — Site Visit Report and Visit Summary Report fold into it

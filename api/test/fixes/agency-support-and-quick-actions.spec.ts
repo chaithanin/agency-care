@@ -1,9 +1,10 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  REQUEST_TABS, SUPPORT_CAP, SUPPORT_CATEGORY, isOpenRequest, mergeRequests, monitorLine, pathForRequest, pathForTab,
-  tabForPath, type SupportListRow,
+  REQUEST_TABS, SUPPORT_CAP, SUPPORT_CATEGORY, isOpenRequest, pathForRequest, pathForTab, tabForPath,
 } from '../../../web/src/utils/agencyRequests';
+import { CLOSED_STAGES, KIND_LABEL } from '../../src/agency-requests/agency-requests.rules';
+import { KIND_CAP } from '../../src/agency-requests/agency-requests.service';
 import { HELP_CATEGORIES } from '../../src/help-request/help-request.service';
 import { CallingService } from '../../src/calling/calling.service';
 
@@ -37,40 +38,26 @@ describe('General Request Support on Agency Requests', () => {
     expect(WEB('pages', 'HelpRequestsPage.tsx')).toContain("sp.get('id')");
   });
 
-  const sup = (id: string, status: string, createdAt: string): SupportListRow => ({
-    id, requestNo: `HR-${id}`, subject: `ask ${id}`, status, priority: 'normal',
-    agencyId: 'a1', agencyName: 'Alpha', requesterId: 'u1', requesterName: 'Ann', createdAt,
-    attachments: [{}, {}],
-  });
-
-  it('is in the All list with the other kinds, newest first, open until done', () => {
-    const rows = mergeRequests(
-      [{ id: 'ad1', requestNo: 'AD-1', stage: 'running', createdAt: '2026-12-01T00:00:00Z' }],
-      [{ id: 'm1', requestNo: 'MR-1', stage: 'delivered', createdAt: '2026-12-03T00:00:00Z' }],
-      [sup('s1', 'pending', '2026-12-04T00:00:00Z'), sup('s2', 'completed', '2026-12-02T00:00:00Z')],
-    );
-    expect(rows.map((r) => r.requestNo)).toEqual(['HR-s1', 'MR-1', 'HR-s2', 'AD-1']);
-    const s1 = rows.find((r) => r.id === 's1')!;
-    expect(s1).toMatchObject({ kind: 'support', agencyName: 'Alpha', what: 'ask s1', stageLabel: 'Pending', fileCount: 2, open: true });
-    expect(rows.find((r) => r.id === 's2')!.open).toBe(false);
+  // the All list is the server's since 2026-12-10 (api/src/agency-requests, test/agency-requests)
+  it('is in the All list with the other kinds, open until done', () => {
+    expect(KIND_LABEL.support).toBe('General support');
+    expect(CLOSED_STAGES.support).toEqual(['completed', 'cancelled', 'rejected']);
+    for (const stage of CLOSED_STAGES.support) expect(isOpenRequest('support', stage)).toBe(false);
+    expect(isOpenRequest('support', 'pending')).toBe(true);
     expect(isOpenRequest('support', 'waiting')).toBe(true);
-    expect(isOpenRequest('support', 'rejected')).toBe(false);
-    expect(isOpenRequest('support', 'cancelled')).toBe(false);
   });
 
-  it('the old two-list call still works (support is optional)', () => {
-    expect(mergeRequests([], [])).toEqual([]);
-  });
-
-  it('says so when the support list came back full', () => {
-    expect(monitorLine([], 0, 0, SUPPORT_CAP)).toBe(`0 requests · 0 still open · showing the newest ${SUPPORT_CAP} general support requests`);
-    expect(monitorLine([], 0, 0, 3)).toBe('0 requests · 0 still open');
+  it('All reads the same requests as the tab: this category, and at least as many as the tab shows', () => {
+    const svc = readFileSync(join(__dirname, '../../src/agency-requests/agency-requests.service.ts'), 'utf8');
+    expect(svc).toContain("const SUPPORT_CATEGORY = 'general_support';");
+    expect(svc).toContain('[{ category: SUPPORT_CATEGORY, status: this.stageWhere(\'support\', opts.status) }]');
+    expect(KIND_CAP).toBeGreaterThanOrEqual(SUPPORT_CAP);
   });
 
   it('the page has the tab, loads support requests into All, and the panel can ask for one', () => {
     const page = WEB('pages', 'AgencyRequestsPage.tsx');
     expect(page).toContain("{tab === 'support' && <GeneralSupportPanel />}");
-    expect(page).toContain('mergeRequests(ads, materials, support, team)');
+    expect(page).toContain('agencyRequestsApi.list({ status, q: q || undefined, from: from || undefined, to: to || undefined })');
     const panel = WEB('pages', 'GeneralSupportPanel.tsx');
     expect(panel).toContain("api.get<SupportListRow[]>('/help-requests', { params: { category: SUPPORT_CATEGORY, limit: SUPPORT_CAP } })");
     expect(panel).toMatch(/<RequestHelpDialog[\s\S]{0,200}defaultCategory=\{SUPPORT_CATEGORY\} pickAgency/);
