@@ -72,10 +72,11 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
   moved or worked on. New options: Added to the board and Worked on; "Expected close" is now "Hold ends".
 - **Cards**: Today / Yesterday, "Updated x ago" from real activity, the earliest open follow-up and how late
   it is, the lead source and the journey. Columns and the list sort by last activity.
-- **Deal window**: journey steps from visits and appointments, a Journey picker, meeting photos as thumbnails
+- **Deal window**: journey steps from visits and appointments, meeting photos as thumbnails
   in the history, the customer's current name in the title. Activity History on the Online pipeline shows the
   online team's deals only, and can be searched by customer or deal.
-- New nullable column `bookings.journey_status`, added at start-up.
+- No new column. The Journey picker (deciding / plans to buy) waits for the owner to approve its column
+  `bookings.journey_status`.
 
 ## Unreleased — Manager Report: tasks done, and what each meeting says
 
