@@ -5,6 +5,26 @@ Notable changes. The app deploys continuously to Cloud Run (revisions `agency-ca
 > Not kept up between 2026-09 and 2026-11: that work is in the merged pull requests (#200-#488) and
 > `git log`. Entries resume from 2026-12-03.
 
+## Unreleased — Daily warning: the data belongs to the company
+
+- On the first visit of each day, every account sees a warning that all data in the system belongs to the
+  company and may not be copied, downloaded, exported, published or passed on without permission. The app
+  cannot be used until **รับทราบและยอมรับ (Acknowledge & Accept)** is pressed. The wording is the owner's, in
+  Thai, and Google Translate leaves it alone.
+- Once a day per account: after pressing it, refreshes, other pages and new logins that day do not ask again.
+  The next day asks again; a tab left open past midnight asks over the open page, so nothing typed is lost.
+  The day is Asia/Bangkok's, decided by the server, not by the device's clock.
+- Each acceptance is recorded: account, day, time, IP address (as the login audit records it), browser and
+  the version of the wording shown. Only the first press of a day is kept.
+- "View as": the administrator at the keyboard is the one who accepts, recorded under their own account with
+  the account on screen beside it. An administrator who accepted today is not asked again for "view as".
+- Read-only accounts can accept it (the one write they can make). The mobile app, the LINE pages and the rest
+  of the API are not blocked: only the web app's screen is.
+- If the server cannot be reached, the warning is still shown; pressing it lets the person in, and the record
+  is sent again later without asking a second time that day.
+- New table `data_notice_acceptances`, created at startup. New routes `GET /api/data-notice/today` and
+  `POST /api/data-notice/accept`. No new setting or secret.
+
 ## Unreleased — More LINE official accounts, and their groups, in the Unified Inbox
 
 - **Settings → LINE accounts** (managers and administrators) connects LINE official accounts such as GTG
